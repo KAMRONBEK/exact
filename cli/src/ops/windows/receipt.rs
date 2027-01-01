@@ -659,17 +659,49 @@ pub(super) fn under(
     Ok(())
 }
 
-/// Cut `crop` out of the rows of a window as RGB bytes.
-pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
+/// PrintWindow can succeed without writing a pixel outside a signed-in session.
+/// A real colour stays the same when we change the background of the copy.
+pub(super) fn printed(
+    mut read: impl FnMut(u32) -> Result<Vec<u8>, Problem>,
+) -> Result<Vec<u8>, Problem> {
+    let fill = [0x5a, 0xd3, 0x72];
+    let other = fill.map(|byte: u8| !byte);
+    let colour = |[r, g, b]: [u8; 3]| u32::from_be_bytes([0, r, g, b]);
+    let rgb = read(colour(fill))?;
+    if rgb.chunks_exact(3).any(|p| p == fill)
+        && rgb
+            .chunks_exact(3)
+            .zip(read(colour(other))?.chunks_exact(3))
+            .any(|(a, b)| a == fill && b == other)
+    {
+        return Err(Problem::Incomplete(
+            "Windows left part of the screenshot unpainted. Run exact test windows in a signed-in Windows session.".into(),
+        ));
+    }
+    Ok(rgb)
+}
+
+pub(super) fn crop_rows(
+    len: usize,
+    width: usize,
+    crop: Crop,
+) -> Result<impl Iterator<Item = std::ops::Range<usize>>, Problem> {
     let ((x, y), (w, h)) = (crop.at, crop.size);
-    if width == 0 || x + w > width || (y + h) * width > window.len() {
+    if width == 0 || x + w > width || (y + h) * width > len {
         // At a fractional scale, a crop that ends at the edge can round to one more pixel.
         return Err(Problem::Failed(
             "The screenshot region crosses the edge of the window at this display scale. Leave a pixel of space there.".into(),
         ));
     }
-    let rows = window.chunks_exact(width).skip(y).take(h);
-    let pixels = rows.flat_map(|row| &row[x..x + w]);
+    Ok((y..y + h).map(move |row| {
+        let start = row * width + x;
+        start..start + w
+    }))
+}
+
+/// Cut `crop` out of the rows of a window as RGB bytes.
+pub(super) fn cut(window: &[u32], width: usize, crop: Crop) -> Result<Vec<u8>, Problem> {
+    let pixels = crop_rows(window.len(), width, crop)?.flat_map(|range| &window[range]);
     Ok(pixels
         .flat_map(|p| [16, 8, 0].map(|s| (p >> s) as u8))
         .collect())
@@ -1157,6 +1189,24 @@ mod tests {
         under(&mut window, 3, &drawn, |x, y| (x, y) == (2, 1)).unwrap();
         let expected = [0x10_2000, 0x10_2001, 0x10_2002, 0x10_2003, 0x10_2004, 7];
         assert_eq!(window, expected);
+    }
+
+    #[test]
+    fn a_successful_print_must_write_every_pixel_in_the_crop() {
+        let read = |fill: u32, pixel| {
+            cut(
+                &[fill, 0, pixel],
+                3,
+                Crop {
+                    at: (1, 0),
+                    size: (2, 1),
+                },
+            )
+        };
+        let missing = printed(|fill| read(fill, fill));
+        assert!(matches!(missing, Err(Problem::Incomplete(why)) if why.contains("signed-in")));
+        let painted = printed(|fill| read(fill, 0x5ad372)).ok().unwrap();
+        assert_eq!(painted, [0, 0, 0, 0x5a, 0xd3, 0x72]);
     }
 
     #[test]

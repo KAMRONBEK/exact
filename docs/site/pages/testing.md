@@ -1311,6 +1311,8 @@ test "A tap leaves the bar alone" on windows:
 
 To see that the test can fail, add `tap "high"` before the last line. The bar then covers the crop.
 
+Run `exact test windows` in a signed-in Windows session. Exact opens the window on a private desktop. In a remote shell such as SSH, Windows can report success without writing the picture. If any pixel in the crop stays unwritten, Exact reports `unknown`.
+
 The [offsets, sizes, `within N` and `except P%`](../../@main/contract/reference/docs/contract-grammar.md#steps-that-need-a-host) are those of `exact test web`. At a display scale such as 150%, Exact compares every physical pixel of the crop and names the first difference in CSS pixels. The picture includes native fields, so keep the caret outside the crop. Exact waits until each canvas in the crop shows its latest arguments and input. A canvas in the crop that draws on every display frame makes the test `unknown` after 15 seconds. One that draws at later times, such as a clock, is compared as it looks in between. If a canvas starts to draw later by itself, for example after it has read a file, first wait with `expect text` for something it reports.
 
 Windows gives no picture of an `iframe` on the private desktop. A crop over one makes the test `unknown`, as does a crop over a password field.

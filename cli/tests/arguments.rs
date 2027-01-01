@@ -734,6 +734,11 @@ fn seeded_windows_drives_and_compares_the_rust_meter() {
             Input::Pointer(p) if p.phase == Phase::Move => { let _ = cx.send("move"); }
             Input::Pinch(p) => {"#,
     );
+    let meter = meter.replace(
+        "let bar = self.bar",
+        r#"if self.level == 0.25 { return Err("stopped".into()); }
+        let bar = self.bar"#,
+    );
     fs::write(app.join("src/lib.rs"), meter).unwrap();
     let cargo = read("Cargo.toml")
         .replace(r#"workspace = "../../game""#, "")
@@ -806,6 +811,7 @@ test "edit and move":
   expect text "last" == "move"
 test "focus on release":
   tap "meter" drag 24 -8 from 12 16 mouse
+  expect text "last" == "move"
   tap "Text"
   tap "meter" drag 0 0 from 12 16 mouse
   expect focused "words"
@@ -829,6 +835,22 @@ test "moved bar":
 test "one pixel":
   remember screenshot "meter" at 112 12 size 32 24 as edge
   expect screenshot "meter" at 113 12 size 32 24 matches edge
+test "single pixel":
+  remember screenshot "meter" at 144 12 size 1 1 as dot
+  tap "high"
+  expect screenshot "meter" at 144 12 size 1 1 matches dot
+test "outside":
+  remember screenshot "meter" at 99999 12 size 32 24 as outside
+test "enough":
+  remember screenshot "meter" at 112 12 size 32 24 as allowed
+  expect screenshot "meter" at 113 12 size 32 24 matches allowed except 7%
+test "too few":
+  remember screenshot "meter" at 112 12 size 32 24 as short
+  expect screenshot "meter" at 113 12 size 32 24 matches short except 1%
+test "stopped":
+  remember screenshot "meter" at 144 12 size 32 24 as stopped
+  tap "low"
+  expect screenshot "meter" at 144 12 size 32 24 matches stopped
 "#,
     )
     .unwrap();
@@ -844,8 +866,20 @@ test "one pixel":
         String::from_utf8_lossy(&output.stderr)
     );
     assert_eq!(output.status.code(), Some(1), "{text}");
+    for line in text
+        .lines()
+        .filter(|line| line.contains("[verify.false]") || line.contains("tests, "))
+    {
+        eprintln!("{line}");
+    }
     assert!(
-        text.contains("7 tests, 3 failed")
+        text.contains("12 tests, 7 failed")
+            && text.contains("has stopped drawing")
+            && text.contains("inside the visible part")
+            && text.contains(r#""dot" at crop pixel (0, 0)"#)
+            && text.contains(r#""short" at crop pixel"#)
+            && text.contains("(1%)")
+            && !text.contains("enough:")
             && text.contains("missed surface")
             && text.contains("Taps 0")
             && !text.contains("same picture")
