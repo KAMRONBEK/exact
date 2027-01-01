@@ -1,10 +1,10 @@
 # LLP 1277: What a build derives, and what it learns by running
 
 **Type:** RFC
-**Status:** Implemented, 2026-12-26; D7, 2026-12-30
+**Status:** Implemented, 2026-12-26; D7, 2026-12-30; D9, 2027-01-01
 **Systems:** Contract lowering, virtualized lists, the native release recipe
 **Related:** LLP 1010 §6, LLP 1172 (P9, P13, P18), LLP 1172.006 (E10, §5, §6), LLP 1190 (C8, C9), LLP 1242
-**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5 and D6; the iPhone and Mac releases of every app for D7, and per-app iOS releases for D8.
+**Scope:** Values that change how fast an app is and not what it means. Implementer: the toolchain lane. Consumers: `apps/files`, `apps/player` and `apps/notes` for D2; the iOS, Mac and Android releases of `apps/notes` for D3; every app that links the engine for D5 and D6; the iPhone and Mac releases of every app for D7, per-app iOS releases for D8, and the iPhone and Mac releases of apps whose engine breaks the lines of text for D9.
 **Governs:** `apple/tool/src/build/core_archive.rs`, `apple/tool/src/build/core_product.rs`, `contract/lower/src/collection.rs`, `kernel/sort/`, `toolchain/device/release.toml`, `toolchain/device/remap-rustc`, `engine/core-cost/tests/deciding.rs`, `loop/tables/units/core-cost-deciding-hourly.toml`
 
 ## Properties
@@ -151,6 +151,22 @@ In the iPhone archives of `apple/ledger.toml`, flex grows by 41,604 to 44,416 B 
 An iOS release with generated Core links and at least 65,536 binding rows builds `exact-plan` at level 3. This uses the row threshold for reusing validation on large flat tables as a proxy for launch work. Padding the code pool alone cannot select it. Smaller plans keep `z`. Compiling every reader at level 3 grows the Hello device executable from 682,024 to 698,408 bytes, above its 688,128-byte limit.
 
 A release probe opened a mapped 53,095,142-byte plan with 666,197 flat bindings, booted Core and checked the first text. Each of 20 pairs started fresh processes in alternating order after warmup. On the iPhone 17 Pro simulator with iOS 27.0, the median time from process start to the first display target for a label fell from 511.5 to 491.3 ms. Level 3 won 16 pairs. The executable shrank by 72,160 bytes. On an M5 Ultra the same Core call retired 4.18 and 3.75 billion instructions respectively. The probe uses dynamic iOS links and omits the worker and full window layout. The Notes, Shop and Apple Tabs plans showed no consistent launch gain across the two hosts.
+
+## D9. Compile text for speed
+
+`exact-text` compiles at level 3. It finds the words and the glyphs of a text and breaks its lines, in an app whose engine does that and not Apple's own text. Every app with the uniform renderer is one.
+
+Retired instructions of the engine for a scroll of 300 points, by this recipe on an M5 Pro, from the host's report to the measured rows:
+
+| | At "z" | At level 3 |
+|---|---:|---:|
+| 20,000 paragraphs of 360 letters | 2.95 M | 2.75 M |
+| A document of 3 MB, drawn by a Markdown reader | 13.64 M | 12.40 M |
+| 20,000 rows with two words each | 3.69 M | 3.70 M |
+
+For an iPhone, an app with one list of paragraphs and the uniform renderer grows from 12,741,656 to 12,807,192 B, 75,808 B of it in `exact-text`. `apps/apple-list`, which has Apple's own text, keeps its 5,328,752 B. A Markdown reader for the Mac grows by 82,080 B.
+
+`harfrust`, `read-fonts` and `exact-scene` at level 3 take at most another 0.4 % off these. `exact-scene` also takes 14 % off a revision of the document, 0.3 M, for about 0.7 MB, and stays at "z".
 
 ## Not proposed
 

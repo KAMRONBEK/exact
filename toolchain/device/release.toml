@@ -18,7 +18,7 @@ lto = "fat"
 opt-level = "z"
 strip = false
 
-# Speed up engine work, layout and UTF-8 validation in app replies.
+# Speed up engine work, layout, text and UTF-8 validation in app replies.
 [profile.release.package.exact-core]
 opt-level = 3
 [profile.release.package.exact-core-plan]
@@ -42,6 +42,8 @@ opt-level = 3
 [profile.release.package.exact-layout-flex]
 opt-level = 3
 [profile.release.package.exact-layout-grid]
+opt-level = 3
+[profile.release.package.exact-text]
 opt-level = 3
 [profile.release.package.simdutf8]
 opt-level = 3
