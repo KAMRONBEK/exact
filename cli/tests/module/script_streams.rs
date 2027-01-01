@@ -497,7 +497,9 @@ fn block(text: &str, language: &str) -> String {
 fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
     let guide = include_str!("../../../docs/site/pages/typescript.md");
     let section = guide.split_once("## Wait for a promise\n").unwrap().1;
-    let example = section.split("\n## ").next().unwrap();
+    let section = section.split("\n## ").next().unwrap();
+    // The example starts at its `app.json`, below a shorter one about presses.
+    let example = &section[section.find("```json\n").unwrap()..];
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::create_dir_all(app.join("modules/workspace")).unwrap();
