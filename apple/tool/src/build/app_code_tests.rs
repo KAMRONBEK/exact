@@ -77,7 +77,7 @@ fn verify_macos_release_and_dev(
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("app.contract"), APP_CONTRACT).unwrap();
     fs::write(dir.path().join(file), body).unwrap();
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let target = &format!("{}-apple-darwin", std::env::consts::ARCH);
     let build = Build {
         app: dir.path(),
@@ -205,7 +205,7 @@ fn releases_link_rust_c_and_swift_with_grants_hide_other_names_and_open_cleanly(
 #[test]
 fn an_error_in_app_rs_is_the_compilers_own() {
     let app = app(&APP.replace("String::new()", "missing"));
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let build = Build {
         app: app.path(),
         manifest: &serde_json::Value::Null,
@@ -406,7 +406,7 @@ fn check_ios_allows_combined_features_and_checks_source_ownership() {
 #[test]
 fn ios_simulator_bundles_a_reusable_dylib_and_device_isolates_static_objects() {
     let app = app(APP);
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:9"]});
 
     let sim_build = Build {
@@ -469,7 +469,7 @@ fn a_development_library_is_signed_and_names_what_it_was_compiled_from() {
     ));
     let app = app.path().canonicalize().unwrap();
     fs::write(app.join("shared part.rs"), "").unwrap();
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let build = Build {
         app: &app,
         manifest: &serde_json::Value::Null,
@@ -727,7 +727,7 @@ EXACT_EXPORT(CPart, addNote);
     .unwrap();
 
     let manifest = serde_json::json!({"grants": ["net.fetch http://127.0.0.1:4799"]});
-    let work = tempfile::tempdir().unwrap();
+    let work = crate::build::cargo_fixture();
     let mac_target = format!("{}-apple-darwin", std::env::consts::ARCH);
     let mac = Build {
         app: dir.path(),

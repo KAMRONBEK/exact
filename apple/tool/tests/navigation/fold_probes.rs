@@ -5,9 +5,13 @@ fn scroll_methods() -> String {
     let reader = include_str!("../../../list-placement/ReadingPosition.swift");
     let extents = include_str!("../../../scroll/ScrollExtents.swift");
     let applier = include_str!("../../../swift/Applier.swift");
+    let layer = applier
+        .lines()
+        .find(|line| line.contains("func mountedLayer(") && line.contains("layers[id]"))
+        .unwrap();
     let order = crate::applier_helpers::extract_applier_order_methods(applier);
     let dismissal = crate::applier_helpers::keyboard_dismissal();
-    format!("{reader}\n{extents}\n{order}\n{dismissal}\n")
+    format!("{reader}\n{extents}\n{order}\nextension SessionView {{ {layer} }}\n{dismissal}\n")
 }
 
 /// Compile the production `ApplierApply.swift` + `FoldHost.swift` mount/reversal probe and its
@@ -48,6 +52,7 @@ pub fn compile_applier_probe(
         let res = std::process::Command::new("xcrun")
             .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
             .args(["-sdk", sdk, "-target", triple, "-swift-version", "5"])
+            .arg("-whole-module-optimization")
             .args(["-DREPORTS", "-DVIEWPORT"])
             .args(["-DSCROLL", "-DTYPOGRAPHY", "-Xcc", "-DNATIVE_HINTS"])
             .arg("-I")

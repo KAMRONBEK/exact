@@ -934,6 +934,17 @@ An undeclared, plain Cargo build preparation for another tracked workspace and i
 check receive the same private `CARGO_TARGET_DIR`. An opaque check still reserves
 `build-directory`. Declared shell pairs use their configured output directories.
 
+For an hourly test that runs Cargo offline, set `prepare = "cargo fetch --locked"`
+and declare the nested builds in `builds`. The fetch fills the package cache.
+A parsed Cargo check can still use a private build directory. Put the fixture's
+Cargo outputs and any explicit lockfile under `EXACT_HOURLY_PRIVATE_TARGET`
+when set. For example, to run the Apple catalogue fixture on a Mac, run
+
+```sh
+cargo fetch --locked
+cargo test -p exact-apple-tool --lib metadata_follows_recipe_override_and_classifies_its_local_source
+```
+
 Other shell commands that build or commands that select an explicit target directory
 declare `builds = "<reason>"` and name their output directories and platform services
 in `exclusive`. A copied row's declarations live in `settings.hourly_builds` and

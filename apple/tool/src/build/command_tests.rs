@@ -36,6 +36,7 @@ fn check_editor(plan: &Plan, key: &str, files: &[&str]) {
                         "command.setSelectionRange",
                         "command.selectText",
                         "command.format",
+                        "command.setRangeText",
                     ]
                     .contains(&key)
                 }

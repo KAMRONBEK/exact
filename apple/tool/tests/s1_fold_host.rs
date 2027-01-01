@@ -29,15 +29,16 @@ fn sim_target() -> String {
     format!("{swift_arch}-apple-ios16.0-simulator")
 }
 
-fn compile_with_bridge(dir: &Path, sdk: &str, files: &[&Path], out_bin: &Path) {
+fn compile_with_bridge(stubs: &Path, sdk: &str, files: &[&Path], out_bin: &Path) {
     let triple = sim_target();
     let root = repo_root();
-    let stubs_o = fold_seeds::prepare_fold_bridge(dir, &root, sdk, &triple);
+    let dir = stubs.parent().unwrap();
     let probe_h = dir.join("ProbeBridge.h");
 
     let mut swift = Command::new("xcrun");
     swift
         .args(["--sdk", "iphonesimulator", "swiftc", "-parse-as-library"])
+        .arg("-whole-module-optimization")
         .args(["-sdk", sdk, "-target", &triple, "-swift-version", "5"])
         .args(["-Xcc", "-DNATIVE_HINTS", "-I"])
         .arg(dir)
@@ -56,7 +57,7 @@ fn compile_with_bridge(dir: &Path, sdk: &str, files: &[&Path], out_bin: &Path) {
     }
     let out = swift
         .args(files)
-        .arg(&stubs_o)
+        .arg(stubs)
         .arg("-o")
         .arg(out_bin)
         .output()
@@ -135,8 +136,8 @@ component App:
 #[test]
 fn glass_alone_reaches_the_session_before_open() {
     let applier = include_str!("../../swift/Applier.swift");
-    let open = &applier[applier.find("  func open(_ location:").unwrap()
-        ..applier.find("  func refuse(_ message:").unwrap()];
+    let open = &applier
+        [applier.find("  func open(").unwrap()..applier.find("  func refuse(_ message:").unwrap()];
     let probe = concat!(
         include_str!("../../glass/Availability.swift"),
         include_str!("navigation/GlassOpening.swift"),
@@ -178,6 +179,11 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
         .unwrap()
         .0;
     use fold_seeds::{CLOCK, STRIPS};
+    // The viewport and the scroll position probes use different scene doubles.
+    let strips = STRIPS.replace(
+        "_: Snapshot, _: UInt32, _ point:",
+        "_: ProbeSnapshot, _: UInt32, _ point:",
+    );
     let reports = include_str!("../../swift/Reports.swift");
     let axis = &reports[reports.find("struct ScrollOrigins").unwrap()
         ..reports.find("@MainActor func reportDirectOffset").unwrap()];
@@ -244,13 +250,15 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
     };
     fs::write(
         &harness_path,
-        format!("{geometry}\n{harness}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{STRIPS}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
+        format!("{geometry}\n{harness}\n{search}\n{probe}\n{axis}\nclass MountedScroll: ViewportScroll {{{bounds}}}\n{strips}\n{CLOCK}\n{fitted}\n{sheets}\n{title}\n{short}\n{chain}\n{sidebar}\n{anim}\nprivate let hasHingeSDK = {hinge}\n"),
     )
     .unwrap();
     let visibility = exact_apple_tool::build::wakelock::visibility_sources();
+    let triple = sim_target();
+    let stubs = fold_seeds::prepare_fold_bridge(tmp.path(), &root, &sdk, &triple);
     let compile = |fold: &Path, out: &Path| {
         compile_with_bridge(
-            tmp.path(),
+            &stubs,
             &sdk,
             &[
                 &source,
@@ -277,6 +285,8 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
     if let Some(marker) = expected {
         return run_preference_probe(&bin, marker);
     }
+    let (applier_bin, applier_seeds) =
+        fold_seeds::compile_applier_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
     let harness = fs::read_to_string(&harness_path).unwrap();
     fs::write(&harness_path, harness.replace(&axis, &backing)).unwrap();
     let backing_bin = tmp.path().join("backing_axis");
@@ -525,9 +535,6 @@ fn fold_host_probe(harness: &str, expected: Option<&str>) {
     ));
     seeds.extend(inline_seeds);
 
-    let triple = sim_target();
-    let (applier_bin, applier_seeds) =
-        fold_seeds::compile_applier_probe(tmp.path(), &root, &sdk, &triple, &fold_path);
     seeds.extend(applier_seeds.into_iter().map(|(b, e, i)| (b, e, i, None)));
 
     let Some(sim) = acquire_duo_or_ios_simulator() else {

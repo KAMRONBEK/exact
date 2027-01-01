@@ -202,7 +202,7 @@ fn simulator_metadata_respects_an_empty_offline_cache() {
 
 #[test]
 fn broken_lockfile_is_not_a_cache_miss() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::build::cargo_fixture();
     let manifest = dir.path().join("Cargo.toml");
     fs::write(dir.path().join("lib.rs"), "").unwrap();
     fs::write(
@@ -256,10 +256,8 @@ fn local_itoa(directory: &Path, recipe: &[String]) -> String {
 
 #[test]
 fn metadata_follows_recipe_override_and_classifies_its_local_source() {
-    let directory = root()
-        .join("target")
-        .join(format!("archive-metadata-{}", std::process::id()));
-    let _cleanup = prebuilt::Building(directory.clone());
+    let fixture = crate::build::cargo_fixture();
+    let directory = fixture.path().canonicalize().unwrap();
     let workspace = directory.join("workspace");
     let override_path = directory.join("override");
     fs::create_dir_all(workspace.join("src")).unwrap();

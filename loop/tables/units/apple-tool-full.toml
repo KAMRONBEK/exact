@@ -1,3 +1,5 @@
+prepare = "cargo fetch --locked"
+builds = "The app and catalogue fixtures run Cargo offline in the unit’s private target."
 check = "cargo test -p exact-apple-tool"
 exclusive = ["simulator"]
 

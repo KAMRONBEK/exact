@@ -211,7 +211,8 @@ pub(crate) fn shared_writer(unit: &crate::units::Unit) -> bool {
         && !unit.exclusive.is_empty()
         && (unit.workspaces.mismatched
             || plan_command(&unit.check, unit.workspaces.check.as_deref()).is_none()
-            || unit.prepare.is_some()
+            // A locked fetch fills Cargo's package cache without writing build outputs.
+            || unit.prepare.as_deref().is_some_and(|step| step != "cargo fetch --locked")
             || unit.build_prepare.as_ref().is_some_and(|p| plan_command(p, None).is_none()))
 }
 

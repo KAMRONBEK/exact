@@ -397,7 +397,7 @@ fn reply_buttons_need_an_immediate_reminder_and_a_click_handler() {
     for (host, fix) in [
         ("web", "Remove actions"),
         ("android", "Remove actions"),
-        ("linux", "Remove actions"),
+        ("linux", "Set `placeholder=none`"),
     ] {
         let errors = contract::compile_path_ported_for_target(&entry, host)
             .err()

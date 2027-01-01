@@ -11,6 +11,16 @@ use std::{
 };
 use swift_hooks::swift;
 
+/// The hourly runner checks both Cargo output directories and explicit lockfile paths.
+#[cfg(test)]
+fn cargo_fixture() -> tempfile::TempDir {
+    match std::env::var_os("EXACT_HOURLY_PRIVATE_TARGET") {
+        Some(target) => tempfile::tempdir_in(target),
+        None => tempfile::tempdir(),
+    }
+    .unwrap()
+}
+
 /// App surfaces and shader canvases share the GPU archive with games but keep the app's UIKit
 /// session.
 pub(crate) fn standalone_drawing(manifest: &serde_json::Value) -> bool {
