@@ -900,14 +900,6 @@ fn row_refusal(r: &ResourceDecl) -> Option<String> {
             "Row resource `{name}` cannot use `with`. Pass the context in the source call so it identifies the answer."
         ));
     }
-    if r.tests_idle {
-        let remedy = if r.gate.is_some() {
-            "Test the `when` condition directly."
-        } else {
-            "Remove the test. A read without `when` is never idle."
-        };
-        return Some(format!("A row cannot test `{name} is Idle`. {remedy}"));
-    }
     if r.keep
         || r.pages.is_some()
         || r.name != name

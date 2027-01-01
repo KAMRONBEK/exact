@@ -1479,7 +1479,7 @@ Its timers and requests do not wait for the tab to be selected, and they continu
 
 #### A read per keyed row
 
-Keep a screen's read in the component that shows the answer. Give each live screen a unique key. Swapping two screens keeps both requests. Removing a key cancels its request and discards its answer. Opening that key again starts a fresh read.
+Give each row a unique key. In the component that owns the request, use `match` to show the answer or a retry button. If the rows move after a failure, **Retry 2** still asks for item 2 alone.
 
 ```contract
 source load(id: number) -> string:
@@ -1488,21 +1488,33 @@ source load(id: number) -> string:
 component App:
   state ids = [1, 2]
   view:
-    column:
+    scroll width="100%" height="100%":
       for id in ids key=id:
         Item(id=id)
 
 component Item(id: number):
   resource name = load(id) as shape string
+  action reload:
+    refresh name
   view:
-    text name
+    match name:
+      case Ok(value):
+        text value
+      case Pending:
+        text "Loading"
+      case Failed(error):
+        button `Retry ${id}` press=reload
 ```
+
+Swapping two rows keeps both requests. Removing a key cancels its request and discards its answer. Adding that key again starts a fresh read. If the resource has a `when` condition, add `case Idle` for when the condition is false. While it is false, `refresh name` sends no request.
 
 The child must stay mounted for the whole row. Use one `for` outside other branches and loops, without virtualization. The key, request arguments and `when` condition can use the item, values available at the root and a view `let` made from them. Keep the index, row state and other row answers out of them.
 
 A row read starts with the shape's empty value. Pass all inputs in the source call. Each input identifies the answer, so a row read cannot use `with`. Keep `pages`, `keep` and custom placeholders outside the row.
 
-`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. To show when a read is idle, test its `when` condition in the view. For shared status, outcome matching or refresh, declare a list resource in the root. Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
+`pending(name)`, `failed(name)`, `failure(name)` and `current(name)` follow the key when rows move. A child that receives `name` sees the same status. Pass it the `reload` action too if it draws the retry button. To refresh all rows together, declare a list resource in the root.
+
+Device facts such as `exactViewport()` are shared across rows. Declare them without `when` and put the condition in the view.
 
 ### Accessible controls
 

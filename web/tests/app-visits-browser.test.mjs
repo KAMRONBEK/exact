@@ -280,11 +280,14 @@ test('resource status follows the input and row key', () =>
     writeFileSync(join(app, 'app.contract'), readFileSync(fixture));
     writeFileSync(join(app, 'app.json'), JSON.stringify({app: {id: 'dev.example.status', name: 'Orders'}}));
     const requests = new Map();
+    const asked = [];
     const page = await publishedPage(app, join(app, 'site'), {
       async newPage() {
         const page = await browser.newPage();
         await page.route('https://notes.example/**', route => {
-          requests.set(new URL(route.request().url()).pathname.slice(1), route);
+          const id = new URL(route.request().url()).pathname.slice(1);
+          asked.push(id);
+          requests.set(id, route);
         });
         return page;
       },
@@ -296,6 +299,7 @@ test('resource status follows the input and row key', () =>
     {ids, expected}), expected.join(', '));
     await until(() => requests.size === ids.length, 'all four reads');
     await check();
+    await page.getByTestId('idle-c').click();
     for (const id of ['b', 'order', 'docs', 'a']) {
       if (id === 'order') {
         await page.getByTestId('swap').click();
@@ -322,4 +326,29 @@ test('resource status follows the input and row key', () =>
     });
     expected[ids.indexOf('order')] = 'false|false||true|Ready';
     await check();
+
+    expect(await page.getByTestId('again-b').textContent()).toBe('b');
+    requests.delete('b');
+    await page.getByTestId('again-b').click();
+    await until(() => requests.has('b'), 'the reordered row asks again');
+    await page.getByTestId('waiting-b').waitFor();
+    await requests.get('b').fulfill({
+      headers: {'access-control-allow-origin': '*', 'content-type': 'application/json'},
+      body: JSON.stringify('Second'),
+    });
+    expected[ids.indexOf('b')] = 'false|false||true|Second';
+    await check();
+    expect(await page.getByTestId('answer-b').textContent()).toBe('Second');
+    expect(await page.getByTestId('again-a').textContent()).toBe('a');
+    expect(asked.sort()).toEqual(['a', 'b', 'b', 'docs', 'order', 'order']);
+
+    requests.delete('a');
+    await page.getByTestId('again-a').click();
+    await until(() => requests.has('a'), 'row a retries');
+    const retry = requests.get('a').request();
+    const cancelled = page.waitForEvent('requestfailed', request => request === retry);
+    await page.getByTestId('remove').click();
+    await cancelled;
+    expect(await page.getByTestId('a').count()).toBe(0);
+    expect(await page.getByTestId('answer-b').textContent()).toBe('Second');
   }), 30000);

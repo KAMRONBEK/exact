@@ -147,6 +147,23 @@ impl Member {
 }
 
 impl ResourceRows<'_> {
+    /// Resolve the captured key before the action's edits reorder or remove rows.
+    /// A member removed in this turn cannot give its ID to a new row until the next turn.
+    pub fn refresh_member(&self, resource: usize, key: Value, pc: usize) -> Result<Demand, Trap> {
+        let key = MemberKey::from_value(key, pc)?;
+        let family = self
+            .rows
+            .get(resource)
+            .and_then(Resource::family)
+            .ok_or(Trap::Malformed { pc })?;
+        Ok(family
+            .live
+            .keys
+            .get(&key)
+            .copied()
+            .map_or(Demand::Observe, Demand::Member))
+    }
+
     /// Route resources use the numeric visit ID as their member key.
     pub fn visit_lookup(&self, resource: usize, visit: u64) -> Option<VisitLookup> {
         let row = self.rows.get(resource)?;
@@ -659,11 +676,6 @@ impl Family {
             )
             .map_err(|t| t.asking(QuestionSite::Key))?;
             let key = MemberKey::from_value(keyed, key_pc)?;
-            let asks = match demand {
-                Demand::Refresh => true,
-                Demand::Visit(visit) => key == MemberKey::Number(visit),
-                _ => false,
-            };
             let id = if same_order && self.live.keys.get(&key) == Some(&self.live.order[i]) {
                 let id = self.live.order[i];
                 if self.live.positions[id].first() != i {
@@ -726,6 +738,7 @@ impl Family {
                 .as_deref()
                 .expect("listed member")
                 .asked;
+            let asks = demand == Demand::Refresh || demand == Demand::Member(id);
             let question = resource.ask_one(
                 asked_ref,
                 plan,

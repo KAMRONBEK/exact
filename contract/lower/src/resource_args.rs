@@ -8,6 +8,19 @@ use contract_syntax::{data_name, Component, Expr, OwnedRow};
 use contract_types::{Ref, Scope, Ty};
 
 impl Lowerer<'_> {
+    /// The key, arguments and gate all bind the same list item.
+    pub(crate) fn bind_resource_item(
+        &self,
+        each: &contract_syntax::ast::ResourceEach,
+        scope: &mut Scope,
+    ) {
+        let item = match scope.probe(&each.list, &self.types.shapes) {
+            Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
+            _ => Ty::Unknown,
+        };
+        scope.push(vec![(each.item.clone(), Ref::Param(0), item)]);
+    }
+
     pub(crate) fn resource_args(
         &mut self,
         root: &Component,
@@ -51,11 +64,7 @@ impl Lowerer<'_> {
                     });
                 }
                 let list = self.expr_code(&each.list, scope, 0)?;
-                let item = match scope.probe(&each.list, &self.types.shapes) {
-                    Ok(Ty::List(t) | Ty::BoundedList(t, _)) => *t,
-                    _ => Ty::Unknown,
-                };
-                inner.push(vec![(each.item.clone(), Ref::Param(0), item)]);
+                self.bind_resource_item(each, &mut inner);
                 let element = Expr::Ident(each.item.clone(), each.span);
                 let key = self.expr_code(each.key.as_ref().unwrap_or(&element), &inner, 0)?;
                 self.b.set_resource_each(self.resources[i], list, key);

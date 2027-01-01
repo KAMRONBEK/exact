@@ -1050,8 +1050,16 @@ component App:
 
 component Item(id: number):
   resource name = load() as shape string
+  action again:
+    refresh name
   view:
-    text name testId=`item-${id}`
+    match name:
+      case Ok(value):
+        text value testId=`item-${id}`
+      case Failed(error):
+        button "Retry" press=again testId=`retry-${id}`
+      case Pending:
+        text name testId=`item-${id}`
 "#;
     let plan = contract::compile(source).unwrap();
     let viewport = Viewport {
@@ -1088,21 +1096,34 @@ component Item(id: number):
     assert_eq!(one.url, two.url);
     press(&mut engine, "swap");
     assert!(engine.take_work().is_empty());
+    let failed = Reply::Response {
+        status: 500,
+        headers: vec![],
+        body: vec![],
+    };
+    assert_eq!(engine.deliver(&one.capability, failed), Verdict::Accepted);
     assert_eq!(
         engine.deliver(&two.capability, reply("two")),
         Verdict::Accepted
     );
+    press(&mut engine, "reopen");
+    assert!(engine.take_work().is_empty());
+    press(&mut engine, "retry-1");
+    let retry = engine.take_work();
+    let [again] = retry.as_slice() else {
+        panic!("{retry:?}")
+    };
     assert_eq!(text(&mut engine, "item-2"), "two");
     assert_eq!(text(&mut engine, "item-1"), "");
     press(&mut engine, "pop");
-    assert_eq!(engine.take_cancelled(), [one.capability.ticket()]);
+    assert_eq!(engine.take_cancelled(), [again.capability.ticket()]);
     press(&mut engine, "reopen");
     let fresh = engine.take_work();
     let [new] = fresh.as_slice() else {
         panic!("{fresh:?}")
     };
     assert_eq!(
-        engine.deliver(&one.capability, reply("late")),
+        engine.deliver(&again.capability, reply("late")),
         Verdict::Cancelled
     );
     assert_eq!(text(&mut engine, "item-1"), "");

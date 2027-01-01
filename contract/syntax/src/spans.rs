@@ -295,7 +295,7 @@ structs! {
     Sequence { name, gate, key, tracks, options, ended, span }
     Persist { name, restore, span }
     Binding { name, expr, span }
-    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, tests_idle, span }
+    ResourceDecl { name, source, args, identity, shape, placeholder, each, pages, transient, keep, gate, span }
     ResourcePages { cursor, cursor_ty, page, params, prev, next, max_pages, span }
     ResourceEach { item, list, key, span }
     Placeholder { source, args, span }

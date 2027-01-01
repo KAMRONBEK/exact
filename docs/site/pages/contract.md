@@ -1517,7 +1517,7 @@ A task that waits until the person stops typing can live in the root, at such a 
 
 - `live` in the source, which [keeps the answer up to date](#keep-a-resource-up-to-date) and tries again after a lost connection.
 - `refreshes name` on each mutation that changes what the source returns.
-- `refresh name` in an action, such as the one behind a **Try again** button.
+- `refresh name` in an action, such as the one behind a **Try again** button. In a [keyed row](contract-grammar.md#a-read-per-keyed-row), the action asks again for that row alone.
 
 Until the new answer arrives, `name` still reads the last one, which answered the earlier arguments. (If another resource already holds the new answer, [`name` starts from that one](#keep-a-preview-while-the-selected-day-loads).) Where that would be wrong, as when one game opens after another, show the value only if `current(name)` is true:
 
