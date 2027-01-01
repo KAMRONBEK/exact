@@ -50,13 +50,21 @@ extension ExactMacAppDelegate {
     press("open-tools")
     until("tools toolbar") { labels(window) == ["Back", "Refresh"] }
     let unified = band()
-    precondition(unified > title && host.frame.size == content)
+    func checkToolbar(_ label: String) {
+      guard unified > title, band() == unified, window.frame == frame,
+        host.frame.size == window.contentLayoutRect.size
+      else {
+        fatalError(
+          "\(label) gave frame \(window.frame), band \(band()), content \(host.frame.size)")
+      }
+    }
+    checkToolbar("tools")
     press("tools-plain")
     until("plain page over tools") { find("toggle") != nil }
     checkBare("plain page over tools")
     back(window)
     until("restore the tools toolbar") { labels(window) == ["Back", "Refresh"] }
-    precondition(band() == unified && host.frame.size == content)
+    checkToolbar("restored tools")
 
     // The setting can change while its page is on top.
     press("tools-plain")
@@ -64,7 +72,7 @@ extension ExactMacAppDelegate {
     checkBare("plain page again")
     press("toggle")
     until("show the bar") { labels(window) == ["Back", "Share"] }
-    precondition(band() == unified && host.frame.size == content)
+    checkToolbar("shown bar")
     press("toggle")
     checkBare("hide the bar")
     back(window)
@@ -99,11 +107,17 @@ extension ExactMacAppDelegate {
       return host.views[detail]?.isHiddenOrHasHiddenAncestor == false
         && host.views[home]?.isHiddenOrHasHiddenAncestor == false
     }
-    until("detail without a toolbar") { window.toolbar == nil && band() == title }
+    func detailItems() -> [String]? {
+      guard let items = window.toolbar?.items,
+        items.prefix(2).map(\.itemIdentifier) == [.toggleSidebar, .sidebarTrackingSeparator]
+      else { return nil }
+      return items.dropFirst(2).map(\.label)
+    }
+    until("sidebar alone") { detailItems() == [] }
     press("toggle")
-    until("detail with its bar") { labels(window) == ["Back", "Share"] }
+    until("detail with its bar") { detailItems() == ["Back", "Share"] }
     press("toggle")
-    until("detail hides its bar") { window.toolbar == nil && band() == title }
+    until("detail hides its bar") { detailItems() == [] }
     back(window)
     until("home alone") { find("toggle") == nil }
   }
