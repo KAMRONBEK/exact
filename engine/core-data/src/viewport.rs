@@ -5,6 +5,10 @@ use exact_core::layout_seam::{LayoutEnv, SegmentRect, ViewportFold};
 use exact_plan::pointers::{keywords, Pointers};
 use exact_plan::Items;
 
+/// Android uses the browser's dynamic range bit for its font scale preference.
+/// Native viewport samples always report standard dynamic range.
+pub const ANDROID_LARGE_TEXT: u32 = 1 << 10;
+
 /// Complete host viewport sample observed synchronously by `exactViewport()`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sample {
@@ -243,7 +247,10 @@ pub fn project(plan: &Plan, ty: TypesId, sample: &Sample) -> Option<Value> {
             "anyHover" => Value::str(keywords(!pointers.fine).1),
             "update" => Value::str("fast"),
             "accessibilityTextSize" => match plan.type_(field.ty).kind {
-                TypeKind::Bool => Value::Bool(sample.ios_accessibility_text_size.unwrap_or(false)),
+                TypeKind::Bool => Value::Bool(sample.ios_accessibility_text_size.unwrap_or(
+                    cfg!(any(not(exact_core_product), exact_android_large_text))
+                        && sample.preferences & ANDROID_LARGE_TEXT != 0,
+                )),
                 TypeKind::Number => Value::Number(1.0),
                 _ => Value::str("normal"),
             },

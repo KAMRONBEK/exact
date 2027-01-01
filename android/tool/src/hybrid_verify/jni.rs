@@ -158,7 +158,8 @@ fn bridge_classes(
     let layers = exact_core_plan::reads_points(plan)
         && (exact_core_link::plan_uses_dialogs(plan)
             || exact_core_link::plan_uses_route_sheets(plan));
-    let screen_turn = (plan.resources.iter()).any(|r| exact_core_plan::reads_orientation(plan, &r));
+    let screen_sample = exact_core_plan::plan_reads_orientation(plan)
+        || exact_core_link::plan_uses_large_text(plan);
     // These bridges use the JNI short name. No identifier needs escaping.
     let classes: [(&str, bool, &[&str]); _] = [
         ("ProgressKt", progress, &[]),
@@ -301,7 +302,7 @@ fn bridge_classes(
             &["set"],
         ),
         ("DisplayCornerStubKt", false, &[]),
-        ("ScreenTurnNative", screen_turn, &["set"]),
+        ("ScreenTurnNative", screen_sample, &["set"]),
         ("ScreenTurnStubKt", false, &[]),
         ("PointersNative", pointers, &["set"]),
         ("PointersStubKt", false, &[]),

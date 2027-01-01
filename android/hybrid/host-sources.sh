@@ -77,7 +77,21 @@ for f in "$host_dir"/*.kt; do
         KeyboardMotionStub.kt) [ "$has_keyboard" = 0 ] || f="$host_dir/keyboard/KeyboardMotion.kt" ;;
         DisplayCornerStub.kt) [ "$has_display_corner" = 0 ] || f="$host_dir/window/DisplayCorner.kt" ;;
         PointersStub.kt) [ "$has_pointers" = 0 ] || f="$host_dir/window/Pointers.kt" ;;
-        ScreenTurnStub.kt) [ "$has_screen_turn" = 0 ] || f="$host_dir/window/ScreenTurn.kt" ;;
+        ScreenTurnStub.kt)
+            if [ "$has_screen_sample" = 1 ]; then
+                f="$host_dir/window/ScreenTurn.kt"
+                reads="$host_dir/window/WindowReads.kt"
+                if [ "$has_screen_turn$has_large_text" != 11 ]; then
+                    reads="$stage/WindowReads.kt"
+                    cat > "$reads" <<EOF
+package exact.android
+internal const val READ_ROTATION = $has_screen_turn == 1
+internal const val READ_LARGE_TEXT = $has_large_text == 1
+EOF
+                fi
+                set -- "$@" "$reads"
+            fi
+            ;;
         StatusBarStub.kt) [ "$has_status_bar" = 0 ] || f="$host_dir/window/StatusBar.kt" ;;
         BorderPatternStub.kt) [ "$has_border_patterns" = 0 ] || f="$host_dir/paint/BorderPattern.kt" ;;
         ImageFadeStub.kt) [ "$has_image_fade" = 0 ] || f="$host_dir/paint/ImageFade.kt" ;;

@@ -14,6 +14,9 @@ public class Resources {
         return id == LINK && linkLabel != null ? linkLabel : fallback;
     }
 
+    private final Configuration configuration = new Configuration();
+    public Configuration getConfiguration() { return configuration; }
+
     private final DisplayMetrics metrics = new DisplayMetrics();
     public DisplayMetrics getDisplayMetrics() { return metrics; }
 }

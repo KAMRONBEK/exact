@@ -17,6 +17,7 @@ internal object ScreenTurnNative {
 
 // Added to `Display.getRotation` for a display that is naturally landscape.
 private const val WIDE = 4
+private const val LARGE_TEXT = 8
 
 // Android gives a turned window its new size well within this time.
 private const val SETTLE_MS = 1000L
@@ -41,19 +42,26 @@ internal open class TurnInsets : CornerInsets() {
     var watch: TurnWatch? = null
 
     fun readTurn(activity: Activity, width: Float, height: Float, last: WindowSample?): Int {
-        val screen = activity.screen() ?: return last?.turn ?: 0
+        val large = READ_LARGE_TEXT && activity.resources.configuration.fontScale >= 1.3f
+        val rotation = if (READ_ROTATION) rotation(activity, width, height, last) else 0
+        return rotation or if (large) LARGE_TEXT else 0
+    }
+
+    private fun rotation(activity: Activity, width: Float, height: Float, last: WindowSample?): Int {
+        val previous = (last?.turn ?: 0) and LARGE_TEXT.inv()
+        val screen = activity.screen() ?: return previous
         val mode = screen.mode
         val now = screen.rotation + if (mode.physicalWidth > mode.physicalHeight) WIDE else 0
         // Android can turn the display before layout gives the window its new size.
         if (last == null) return now
         val waits = width == last.width && height == last.height &&
-            isLandscape(now) != isLandscape(last.turn)
-        return if (watch?.waitForSize(now, waits) ?: waits) last.turn else now
+            isLandscape(now) != isLandscape(previous)
+        return if (watch?.waitForSize(now, waits) ?: waits) previous else now
     }
 }
 
 internal fun ExactWindowInsets.watchTurn(activity: Activity) {
-    activity.registerActivityLifecycleCallbacks(TurnWatch(this, activity))
+    if (READ_ROTATION) activity.registerActivityLifecycleCallbacks(TurnWatch(this, activity))
 }
 
 // A half turn changes the display and sends no configuration change.

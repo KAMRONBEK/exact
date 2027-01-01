@@ -856,7 +856,7 @@ component App:
           text "The next stop is Central Station."
 ```
 
-- `accessibilityTextSize` is `true` on iOS once the reader picks one of the large accessibility sizes. Use it to stack a row that no longer fits.
+- `accessibilityTextSize` is `true` on iOS at an accessibility size and on Android when the system font scale is 1.3 or higher. It follows the system setting even when the app fixes its root font size. Use it to stack a row that no longer fits.
 - `screenReader` is `"on"` or `"off"` on iOS and macOS and `"unknown"` everywhere else. Treat `"unknown"` as "maybe".
 - [Respect reduced motion](motion.md#respect-reduced-motion) covers `prefersReducedMotion`.
 - `prefersContrast` and `prefersReducedTransparency` follow Increase Contrast and Reduce Transparency on iOS and macOS, and the browser's media features on the web.

@@ -549,7 +549,11 @@ fn seeded_viewport_bridges_match_their_fields() {
         ("MotionNative", &["prefersReducedMotion: bool"][..]),
         (
             "ScreenTurnNative",
-            &["orientationType: string", "orientationAngle: number"],
+            &[
+                "orientationType: string",
+                "orientationAngle: number",
+                "accessibilityTextSize: bool",
+            ],
         ),
         (
             "PointersNative",

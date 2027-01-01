@@ -102,6 +102,7 @@ const FLAGS: &[(&str, Predicate)] = &[
     ("--has-key-shortcuts", features::key_shortcuts),
     ("--has-keyboard-dismissal", features::keyboard_dismissal),
     ("--has-keyframes", link::plan_uses_entry_keyframes),
+    ("--has-large-text", link::plan_uses_large_text),
     ("--has-layout-motion", |plan| {
         features::presentation::uses_layout_motion(plan) || features::shared_elements(plan)
     }),

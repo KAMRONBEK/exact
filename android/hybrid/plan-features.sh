@@ -123,6 +123,7 @@ read_plan_features() {
         has_routes:--has-routes \
         has_rtl_strip:--has-rtl-strip \
         has_scene_overflow:--has-scene-overflow \
+        has_large_text:--has-large-text \
         has_screen_turn:--has-screen-turn \
         has_scroll_clip:--has-scroll-clip \
         has_scroll_drags:--has-scroll-drags \

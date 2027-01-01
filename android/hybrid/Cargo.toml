@@ -375,6 +375,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_quiet_push)',
   'cfg(exact_reduced_motion)',
   'cfg(exact_display_corner)',
+  'cfg(exact_android_large_text)',
   'cfg(exact_screen_turn)',
   'cfg(exact_pointers)',
   'cfg(exact_geometry_observers)',

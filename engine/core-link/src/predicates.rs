@@ -1189,6 +1189,13 @@ pub fn plan_uses_refresh(p: &Plan) -> bool {
         })
 }
 
+pub fn plan_uses_large_text(p: &Plan) -> bool {
+    p.resources.iter().any(|row| {
+        p.str(row.source) == "exactViewport"
+            && p.field_index(row.ty, "accessibilityTextSize").is_some()
+    })
+}
+
 pub fn plan_uses_reduced_motion(p: &Plan) -> bool {
     p.resources.iter().any(|row| {
         p.str(row.source) == "exactViewport"

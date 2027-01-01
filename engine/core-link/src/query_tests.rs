@@ -741,3 +741,19 @@ component App:
         assert!(error.contains("value.style.animation"), "{part}: {error}");
     }
 }
+
+#[test]
+fn large_text_and_rotation_have_independent_window_readers() {
+    for (field, large, turn) in [
+        ("accessibilityTextSize: bool", true, false),
+        ("orientationAngle: number", false, true),
+        ("width: number", false, false),
+    ] {
+        let source = format!(
+            "type Screen = {{ {field} }}\ncomponent App:\n  resource screen = exactViewport() as shape Screen\n  view:\n    text \"Page\"\n"
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(super::answer(&plan, "--has-large-text"), Some(large));
+        assert_eq!(super::answer(&plan, "--has-screen-turn"), Some(turn));
+    }
+}

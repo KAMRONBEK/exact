@@ -167,9 +167,9 @@ pub mod source_jni {
 }
 
 pub type JBoolean = u8;
-#[cfg(exact_screen_turn)]
+#[cfg(any(exact_screen_turn, exact_android_large_text))]
 pub type JWindowPreferences = JInt;
-#[cfg(not(exact_screen_turn))]
+#[cfg(not(any(exact_screen_turn, exact_android_large_text)))]
 pub type JWindowPreferences = JBoolean;
 type JByte = i8;
 type JInt = i32;
@@ -665,11 +665,11 @@ impl WindowArgs {
         #[cfg(not(exact_material_type))]
         let font = self.font;
         let inputs = crate::BootInputs {
-            #[cfg(not(exact_screen_turn))]
+            #[cfg(not(any(exact_screen_turn, exact_android_large_text)))]
             dark: self.preferences != 0,
-            #[cfg(exact_screen_turn)]
+            #[cfg(any(exact_screen_turn, exact_android_large_text))]
             dark: self.preferences & 1 != 0,
-            #[cfg(exact_screen_turn)]
+            #[cfg(any(exact_screen_turn, exact_android_large_text))]
             screen_turn: self.preferences as u32 >> 1,
             #[cfg(exact_wall_clock)]
             wall_clock: self.wall_clock,
@@ -1010,7 +1010,7 @@ session_jni!(Java_exact_android_CornerNative_set(
     session.set_display_corner(radius, now_ms.max(0) as u64);
 });
 
-#[cfg(exact_screen_turn)]
+#[cfg(any(exact_screen_turn, exact_android_large_text))]
 session_jni!(Java_exact_android_ScreenTurnNative_set(
     _env, session: &mut Session,
     turn: JInt,

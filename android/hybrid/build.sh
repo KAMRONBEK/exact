@@ -419,6 +419,7 @@ if [ "$all_features$profile$has_tier2$drawn" = 1host-dev0 ]; then
         esac
     done
 fi
+has_screen_sample=$((has_screen_turn | has_large_text))
 . "$root/android/hybrid/sounds.sh"
 languages_source=clock/PreferredLanguagesStub.kt
 if [ "$has_catalogs" = 1 ]; then
@@ -589,6 +590,7 @@ for option in \
     "$has_frame_counts:--cfg exact_frame_counts" \
     "$has_reduced_motion:--cfg exact_reduced_motion" \
     "$has_display_corner:--cfg exact_display_corner" \
+    "$has_large_text:--cfg exact_android_large_text" \
     "$has_screen_turn:--cfg exact_screen_turn" \
     "$has_pointers:--cfg exact_pointers" \
     "$has_resize:--cfg exact_geometry_observers" \
@@ -899,7 +901,7 @@ for option in \
     "$has_video_picture:picture:Java_exact_android_PictureNative_unavailable;" \
     "$has_reduced_motion:motion:Java_exact_android_MotionNative_set;" \
     "$has_display_corner:corner:Java_exact_android_CornerNative_set;" \
-    "$has_screen_turn:turn:Java_exact_android_ScreenTurnNative_set;" \
+    "$has_screen_sample:turn:Java_exact_android_ScreenTurnNative_set;" \
     "$has_pointers:pointers:Java_exact_android_PointersNative_set;" \
     "$((has_dialogs * has_point_reads)):layers:Java_exact_android_LayerNative_show;" \
     "$has_set_scheme:scheme:Java_exact_android_SchemeNative_take;" \

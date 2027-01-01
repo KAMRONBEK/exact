@@ -148,7 +148,7 @@ together. See [how to keep a date selected when the week moves](../docs/site/pag
 | `differentiateWithoutColor` | `bool` | iOS, macOS | `false` |
 | `showBorders` | `bool` | iOS 26.1 and macOS 26.1 or later | `false` |
 | `screenReader` | `string` | iOS and macOS (`"on"` or `"off"`) | `"unknown"` |
-| `accessibilityTextSize` | `bool` | iOS | `false` |
+| `accessibilityTextSize` | `bool` | iOS, Android | `false` |
 | `liquidGlassAvailable` | `bool` | Standalone iOS and macOS apps on OS 26 or later | `false` on older systems and other platforms |
 | `arrangementAvailable` | `bool` | iOS 27.1 or later | `false` |
 | `devicePosture` | `string` | Web, iOS 27.1 or later, Android | `"continuous"` |
