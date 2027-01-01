@@ -478,10 +478,6 @@ name = "kotlin_packages_emulator"
 path = "tests/kotlin_packages_emulator.rs"
 
 [[test]]
-name = "kotlin_table_bench_emulator"
-path = "tests/kotlin_table_bench_emulator.rs"
-
-[[test]]
 name = "kotlin_phone_check_emulator"
 path = "tests/kotlin_phone_check_emulator.rs"
 

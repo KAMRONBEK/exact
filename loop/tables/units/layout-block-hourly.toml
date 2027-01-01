@@ -1,8 +1,8 @@
-check = "cargo test --release -p exact-layout-block --test all -- end_to_end_reuse_and_receipts:: edited_and_fresh:: --ignored --nocapture"
+check = "cargo test --release -p exact-layout-block --test all -- end_to_end_reuse_and_receipts:: edited_and_fresh:: plain_text:: scrolled_texts:: --ignored --nocapture"
 
 gate = false
 platform = "linux"
 
 package = "exact-layout-block"
 
-reason = "Large block, grid and text workloads exercise slicing and cancellation, and 128 generated mixed trees compare reused, fresh, uncached and rehydrated fragments. Compare edited random trees with fresh layouts in release mode."
+reason = "Large block, grid and text workloads exercise slicing and cancellation, and 128 generated mixed trees compare reused, fresh, uncached and rehydrated fragments. Compare edited random trees with fresh layouts in release mode, short texts with the paragraph path, and a scrolled text after random edits with a fresh one."

@@ -686,8 +686,8 @@ fn run_by_device_recipe(command: &str) {
 #[test]
 #[ignore = "compiles the engine by the device recipe and reads retired instructions; run alone"]
 fn the_shipping_engine_keeps_its_deciding_bounds() {
-    core_product::dynamic_recipe_compiles_the_engine_on_the_host();
     run_by_device_recipe(
         "cargo test --locked --release -p exact-core-cost --test deciding -- --ignored --skip hold_for_profile --test-threads=1 --nocapture",
     );
+    core_product::dynamic_recipe_compiles_the_engine_on_the_host();
 }

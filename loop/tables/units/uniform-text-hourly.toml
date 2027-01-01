@@ -1,0 +1,8 @@
+check = "cargo test --release -p exact-uniform-text --test pairs -- --ignored"
+
+gate = false
+platform = "linux"
+
+package = "exact-uniform-text"
+
+reason = "Shape every three characters that have pairs in each face and compare the glyphs, cuts and joins read from the pairs with the font's own."

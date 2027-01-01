@@ -677,7 +677,7 @@ owns_output() {
  case "$resolved" in "$private_root"*) return 0;; esac
  [ "$resolved" = "${carrier_output-}" ] && return 0
  case "$resolved" in
-  */app-code/*/cargo/|*/rust-core/*|*/rust-core-*/*) owns_session_product "$resolved" && return 0;;
+  */app-code/*/cargo/|*/rust-core/*|*/rust-core-*/*|*/world-target/|*/world-target-*/) owns_session_product "$resolved" && return 0;;
  esac
  # The builder of compiled app code holds a lock on each app's folder here.
  case "$resolved" in "$guard_root/target/app-code-check/"?*/cargo/) return 0;; esac

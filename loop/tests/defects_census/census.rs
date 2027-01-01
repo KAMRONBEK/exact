@@ -666,6 +666,8 @@ fn web_orphans<'a>(
                         continue 'invocation;
                     }
                 }
+                ("bun", true, "--concurrent") => (),
+                ("bun", true, option) if option.starts_with("--max-concurrency=") => (),
                 (_, _, option) if option.starts_with('-') => continue 'invocation,
                 (_, _, file) => {
                     if let Some(file) = join(&cwd, file) {

@@ -514,6 +514,17 @@ fn defects_census_inventories_web_tests_below_src() {
 }
 
 #[test]
+fn defects_census_credits_concurrent_web_tests() {
+    let fixture = Fixture::new();
+    fixture.write("web/tests/window.test.mjs", "// A test module that runs beside others.\n");
+    fixture.write(
+        "loop/tables/units/control.toml",
+        "check = 'bun test --concurrent --max-concurrency=4 web/tests/window.test.mjs'\n",
+    );
+    fixture.refuses(&[]);
+}
+
+#[test]
 fn defects_census_withholds_web_credit_under_nonexecution_options() {
     let fixture = Fixture::new();
     fixture.write("web/tests/orphan.test.mjs", "// A test module with an unsupported command.\n");

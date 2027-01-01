@@ -1,0 +1,20 @@
+prepare = "cargo fetch --locked"
+check = "cargo test -p exact-android --test swift_phone_check_emulator -- --ignored --nocapture"
+
+builds = "Build the host tools, the release APK of Phone Check in Swift and the Swift fixture suite for Android."
+exclusive = ["android-emulator", "build-directory", "build:android-tool-apk", "target/phone-check"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-android"
+paths = ["android/hybrid", "android/tool", "app-library", "services", "modules/packages/background", "tools/browser/cargo.rs"]
+requires = [
+    "command -v adb",
+    "command -v java",
+    'test -n "$EXACT_SWIFT_TOOLCHAIN" && { test -x "$EXACT_SWIFT_TOOLCHAIN/usr/bin/swiftc" || test -x "$EXACT_SWIFT_TOOLCHAIN/bin/swiftc"; }',
+    'for sdk in "$EXACT_SWIFT_ANDROID_SDK" "$EXACT_SWIFT_ANDROID_SDK/swift-android" "$EXACT_SWIFT_ANDROID_SDK/swift-6.4.4-RELEASE_android.artifactbundle/swift-android"; do test -f "$sdk/swift-resources/usr/lib/swift_static-aarch64/android/libswiftCore.a" && exit 0; done; exit 1',
+    'root="$HOME/.cache/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
+]
+
+reason = "Run every service of compiled app code from app.swift in a release APK on a fresh emulator, then the network rules and the Swift fixture suite on the same emulator."

@@ -1,0 +1,22 @@
+check = "cargo test -p exact-apple-tool --test app_code_combine --test swift_packages_simulator --test swift_phone_check_simulator -- --ignored --nocapture --test-threads=1"
+
+builds = "Build five simulator apps with app.rs, one with Swift packages, and Phone Check in Swift for the simulator and for a device without a signature."
+exclusive = ["simulator", "cache:apple-session", "target/phone-check"]
+prebuilt = ["cache:apple-simulator", "cache:apple-device"]
+simulator_slots = 1
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "app-library", "delivery", "game", "services", "modules/packages/background"]
+requires = [
+    "xcrun --find simctl",
+    "xcrun --find swiftc",
+    "xcrun --find metal",
+    "xcrun --find xcodebuild",
+    "xcrun --sdk iphoneos --show-sdk-path",
+    'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
+]
+
+reason = "Run compiled app code on fresh iOS simulators: app.rs beside a collection, background tasks, a data actor, signed updates and a 3D world; app.swift with four kinds of Swift package; and every service of app.swift."

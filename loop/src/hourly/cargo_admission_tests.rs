@@ -199,21 +199,34 @@ RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
             0,
         ),
         (
-            &["macos-surface-colours"],
+            &["macos-surface-colours", "macos-host-app-code"],
             r#"directory="$PWD/target/app/.exact/build/macos/work/rust-core"
 snapshot="$directory/remap-rustc-$digest"
-mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+mkdir -p "$directory" && rm -f "$snapshot" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
 RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
   --target-dir "$directory" --config toolchain/device/release.toml --config "build.rustc-wrapper='$snapshot'""#,
             0,
         ),
         (
-            &["macos-surface-colours"],
+            &["macos-surface-colours", "macos-host-app-code"],
             r#"directory="$fixture/app/.exact/build/macos/work/rust-core"
 snapshot="$directory/remap-rustc-$digest"
-mkdir -p "$directory" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
+mkdir -p "$directory" && rm -f "$snapshot" && cp "$published" "$snapshot" && chmod 555 "$snapshot" &&
 RUSTC_WRAPPER="$snapshot" RUSTC_WORKSPACE_WRAPPER= cargo rustc --help \
   --target-dir "$directory" --config toolchain/device/release.toml --config "build.rustc-wrapper='$snapshot'""#,
+            125,
+        ),
+        (
+            &["apple-tool-app-code-simulator"],
+            r#"mkdir -p apple/tool && cd apple/tool && product="$EXACT_HOURLY_PRODUCTS/simulator-world-core-release" &&
+cargo run --help --locked --manifest-path ../../game/Cargo.toml -p world --example bake_shaders -- --contract ios-simulator &&
+CARGO_TARGET_DIR="$product/world-target" cargo build --help --release \
+  --manifest-path "$product/world-link/Cargo.toml" --config 'profile.release.panic="unwind"'"#,
+            0,
+        ),
+        (
+            &["apple-tool-app-code-simulator"],
+            r#"CARGO_TARGET_DIR="$fixture/products/simulator-world-core-release/world-target" cargo build --help"#,
             125,
         ),
         (

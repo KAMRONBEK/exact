@@ -84,13 +84,23 @@ fn notes(source: &[u8]) -> Scratch {
 /// Each host reads the same app in the two environments that the builds inherit.
 #[test]
 fn a_variant_is_another_app_on_every_host() {
+    const CHILD: &str = "EXACT_TEST_VARIANT_CHILD";
+    if std::env::var_os(CHILD).is_some() {
+        identities::linux_data_and_compiled_plans();
+        identities::windows_data();
+        identities::apple_keychain_and_extensions();
+        identities::android_package();
+        return;
+    }
     for variant in ["", "dev"] {
         let status = Command::new(std::env::current_exe().unwrap())
-            .args(["variants::identities::", "--ignored"])
+            .args(["--exact", "--nocapture"])
+            .arg("variants::a_variant_is_another_app_on_every_host")
+            .env(CHILD, "1")
             .env("EXACT_VARIANT", variant)
             .status()
             .unwrap();
-        assert!(status.success());
+        assert!(status.success(), "EXACT_VARIANT={variant}");
     }
 }
 
@@ -104,9 +114,7 @@ mod identities {
         }
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn linux_data_and_compiled_plans() {
+    pub fn linux_data_and_compiled_plans() {
         let (app, suffix, name) = build();
         let id = format!("org.example.notes{suffix}");
         let source = app.0.join("app.contract");
@@ -128,18 +136,14 @@ mod identities {
         }
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn windows_data() {
+    pub fn windows_data() {
         let (app, suffix, _) = build();
         let windows = exact_windows_api::describe(&app.0, false).unwrap();
         let data = app.0.join(format!("Exact/apps/org.example.notes{suffix}"));
         assert_eq!(windows.data_dir(&app.0), data);
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn apple_keychain_and_extensions() {
+    pub fn apple_keychain_and_extensions() {
         use exact_apple_stamp::{
             plist::{declared_bundle_id, Entitlements},
             SdkTarget,
@@ -168,9 +172,7 @@ mod identities {
         );
     }
 
-    #[test]
-    #[ignore = "run in both build environments"]
-    fn android_package() {
+    pub fn android_package() {
         let (app, suffix, name) = build();
         let settings = || exact_android_tool::hybrid_settings(&app.0, false);
         let android = settings().unwrap();

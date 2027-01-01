@@ -1,14 +1,14 @@
 tool_build = "cargo build --locked -p exact-cli --bin exact"
-check = "cargo test -p exact-android --test phone_check_emulator -- --ignored --exact phone_check_runs_every_service_on_android_emulator --nocapture"
+check = "cargo test -p exact-android --test phone_check_emulator -- --ignored --nocapture --test-threads=1"
 
-builds = "Build the release APK for a fresh Android emulator."
+builds = "Build a release APK for each of two fresh Android emulators."
 exclusive = ["android-emulator", "build-directory", "build:android-tool-apk"]
 
 gate = false
 daily = true
 platform = "macos"
 package = "exact-android"
-paths = ["android/hybrid", "android/tool", "app-library", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
+paths = ["android/hybrid", "android/tool", "app-library", "apple/tool/tests/gestures/down-capture", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
 requires = ["command -v adb", "command -v java"]
 
-reason = "Drive compiled app services through Phone Check on Android, including Keystore, document picking and a background job."
+reason = "Drive compiled app services through Phone Check on Android, including Keystore, document picking and a background job. Tap a card and its children to check which of three listeners hear the press before the button."
