@@ -2,7 +2,8 @@
 use exact_core::{
     layout_seam::{Constraints, LayoutKind, OwnerBlock},
     style_ir::{
-        Selector, StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite, StyleValue as V,
+        Direction, Selector, StyleIr, StyleOperand, StylePropId as P, StyleRule, StyleSite,
+        StyleValue as V,
     },
     CoreSession, SlotId,
 };
@@ -104,6 +105,143 @@ fn a_layer_keeps_its_place_when_the_controller_of_its_page_comes_and_goes() {
                     check(&s, step + 1);
                 }
             }
+        }
+    }
+}
+
+/// A fixed box in a page belongs to the window along an axis with an inset. Without one it stands
+/// after the box before it, wherever the controller puts the page.
+#[test]
+fn a_fixed_box_keeps_to_the_window_when_the_controller_of_its_page_comes_and_goes() {
+    let window = Constraints::new(320 * 64, 300 * 64);
+    let owner = OwnerBlock {
+        size: window,
+        ..Default::default()
+    };
+    let (wide, high) = (px(50), px(10));
+    let size = [(P::WIDTH, wide), (P::HEIGHT, high)];
+    let absolute = (P::POSITION, V::Keyword(2));
+    let pages = [
+        vec![(P::WIDTH, px(150))],
+        vec![absolute, (P::WIDTH, px(150))],
+        vec![absolute, (P::TOP, px(0)), (P::LEFT, px(0))],
+    ];
+    // The insets of a fixed box, and its place in the window where they decide it.
+    let fixed = [
+        (vec![], [None, None]),
+        (vec![(P::TOP, px(30))], [None, Some(30)]),
+        (vec![(P::BOTTOM, px(30))], [None, Some(260)]),
+        (vec![(P::LEFT, px(20))], [Some(20), None]),
+        (vec![(P::RIGHT, px(20))], [Some(250), None]),
+        (
+            vec![(P::TOP, px(30)), (P::RIGHT, px(20))],
+            [Some(250), Some(30)],
+        ),
+    ];
+    for i in 0..2 * 3 * 6 * 6 {
+        let (rtl, page) = (i % 2 == 1, &pages[i / 2 % 3]);
+        let (outer, inner) = (&fixed[i / 6 % 6], &fixed[i / 36]);
+        let mut s = CoreSession::new(1);
+        s.set_layout_driver(Some(exact_core_layout::driver_all_without_inline()));
+        let style =
+            |insets: &[(P, V)]| [&size[..], &[(P::POSITION, V::Keyword(4))], insets].concat();
+        let boxes = [
+            (
+                0,
+                vec![(
+                    P::DIRECTION,
+                    V::Direction([Direction::Ltr, Direction::Rtl][usize::from(rtl)]),
+                )],
+            ),
+            (0, vec![(P::HEIGHT, px(60))]),
+            (0, vec![(P::WIDTH, px(200)), (P::MARGIN_LEFT, px(25))]),
+            (2, page.clone()),
+            (3, vec![(P::HEIGHT, high)]),
+            (3, style(&outer.0)),
+            (5, vec![(P::HEIGHT, high)]),
+            (5, style(&inner.0)),
+        ];
+        let ids = s.turn(|t| {
+            let mut ids: Vec<SlotId> = Vec::new();
+            for (up, style) in &boxes {
+                let parent = ids.get(*up).copied();
+                let space = parent.map_or(window, |_| Constraints::default());
+                ids.push(t.layout_node("", parent, LayoutKind::Container, space, site(style))?);
+            }
+            Ok(ids)
+        });
+        let ids = ids.unwrap();
+        let place = |s: &CoreSession, mut at: usize| {
+            let (wide, mut x, mut y) = (s.layout_output(ids[at]).unwrap().rect.width, 0, 0);
+            while at != 0 {
+                let rect = s.layout_output(ids[at]).unwrap().rect;
+                (at, x, y) = (boxes[at].0, x + rect.x, y + rect.y);
+            }
+            [x / 64, y / 64, wide / 64]
+        };
+        let check = |s: &CoreSession, step, outer: [Option<i32>; 2]| {
+            for (at, [x, y]) in [(5, outer), (7, inner.1)] {
+                let before = place(s, at - 1);
+                let start = before[0] + if rtl { before[2] - 50 } else { 0 };
+                let want = [x.unwrap_or(start), y.unwrap_or(before[1] + 10), 50];
+                let case = format!("{rtl} {page:?} {outer:?} {inner:?} {step} box {at}");
+                assert_eq!(place(s, at), want, "{case}");
+            }
+        };
+        let reports = [None, Some(owner), None, Some(owner)];
+        for (step, report) in reports.into_iter().enumerate() {
+            s.turn(|t| t.set_owner(ids[3], report, None)).unwrap();
+            check(&s, step, outer.1);
+        }
+        // Here the first fixed box gets the insets that leave it where it is in the layout.
+        if !rtl && page.len() == 3 && outer.0.is_empty() {
+            let insets = [(P::TOP, high), (P::LEFT, px(0))];
+            s.turn(|t| t.set_layout_style(ids[5], site(&style(&insets))))
+                .unwrap();
+            check(&s, 4, [Some(0), Some(10)]);
+            s.turn(|t| t.set_layout_style(ids[5], site(&style(&[]))))
+                .unwrap();
+            check(&s, 5, [None, None]);
+        }
+    }
+}
+
+/// The work grows with the boxes: if each fixed box doubled it, this would not end.
+#[test]
+fn fixed_boxes_in_one_another_each_keep_to_the_window() {
+    let window = Constraints::new(320 * 64, 300 * 64);
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(exact_core_layout::driver_all_without_inline()));
+    let (absolute, fixed) = (V::Keyword(2), V::Keyword(4));
+    let size = [(P::WIDTH, px(50)), (P::HEIGHT, px(10))];
+    let ids = s.turn(|t| {
+        let root = t.layout_node("", None, LayoutKind::Container, window, site(&[]))?;
+        let mut ids = vec![root];
+        let bar = [(P::PAD_TOP, px(60)), (P::PAD_LEFT, px(25))];
+        let page = [(P::POSITION, absolute), (P::WIDTH, px(150))];
+        let box_ = [(P::POSITION, fixed), (P::TOP, px(30)), size[0], size[1]];
+        for style in [&bar[..], &page]
+            .into_iter()
+            .chain((0..60).map(|_| &box_[..]))
+        {
+            let up = ids.last().copied();
+            let space = Constraints::default();
+            ids.push(t.layout_node("", up, LayoutKind::Container, space, site(style))?);
+        }
+        Ok(ids)
+    });
+    let ids = ids.unwrap();
+    let owner = OwnerBlock {
+        size: window,
+        ..Default::default()
+    };
+    for report in [None, Some(owner), None] {
+        s.turn(|t| t.set_owner(ids[2], report, None)).unwrap();
+        let rects = ids.iter().map(|&id| s.layout_output(id).unwrap().rect);
+        let mut y = 0;
+        for (i, rect) in rects.enumerate() {
+            y += rect.y;
+            assert!(i < 3 || y == 30 * 64, "box {i} at {y}");
         }
     }
 }

@@ -1,5 +1,7 @@
 //! Out-of-flow native modal dialog containing blocks (`HostBlock { width: Is(W), height: Fit(H) }`).
 use super::*;
+use crate::convert::POSITION;
+use exact_core::style_ir::StyleValue;
 
 /// The box a root is laid out in: its viewport, positioned so that it is the containing
 /// block of a box with no positioned box above it.
@@ -256,7 +258,8 @@ impl CoreLayoutDriver {
         let Some(parent) = meta.parent else {
             return meta.placed_offset;
         };
-        let owner = || self.observations.as_ref()?.owners.get(&slot);
+        let owners = self.observations.as_ref().map(|o| &o.owners);
+        let owner = |slot| owners?.get(&slot);
         let find = |slot: Option<SlotId>| Some((slot?, self.nodes.find(&slot_key(slot?))?));
         if meta.viewport().is_some() {
             let mut at = meta.placed_offset;
@@ -265,7 +268,7 @@ impl CoreLayoutDriver {
                 at.y = at.y + top;
                 return at;
             }
-            if let Some(owner) = owner() {
+            if let Some(owner) = owner(slot) {
                 let [top, _, _, left] = owner.clearance();
                 at.x = at.x + LayoutUnit::from_raw(left);
                 at.y = at.y + LayoutUnit::from_raw(top);
@@ -285,26 +288,53 @@ impl CoreLayoutDriver {
             }
             return at;
         }
-        let (placed_parent, mut at) = self.placement_past_tables(meta);
+        let (placed_parent, at) = self.placement_past_tables(meta);
         // A mounted controller already places the pane. Subtracting intervening
         // static boxes again moves its content outside the controller.
-        if placed_parent == self.key_of(parent) || owner().is_some() {
+        if placed_parent == self.key_of(parent) || owner(slot).is_some() {
             return at;
         }
-        let mut cur = find(Some(parent));
-        while let Some((p, pm)) = cur.filter(|(_, pm)| pm.key != placed_parent) {
-            let (next_parent, mut step) = self.placement_past_tables(pm);
-            let mut above = next_parent.and_then(|key| self.key_to_slot.find(&key).copied());
-            if pm.parent.is_none() || pm.viewport().is_some() {
-                step = self.dom_offset(p, pm);
-                above = None;
+        // The place of a box in its parent, both where the layout has them.
+        let laid_out = |meta: &NodeMeta, parent| {
+            let (placed_parent, mut at) = self.placement_past_tables(meta);
+            let mut cur = find(Some(parent));
+            while let Some((p, pm)) = cur.filter(|(_, pm)| pm.key != placed_parent) {
+                let (next_parent, mut step) = self.placement_past_tables(pm);
+                let mut above = next_parent.and_then(|key| self.key_to_slot.find(&key).copied());
+                if pm.parent.is_none() || pm.viewport().is_some() {
+                    step = self.dom_offset(p, pm);
+                    above = None;
+                }
+                at.x = at.x - step.x;
+                at.y = at.y - step.y;
+                if next_parent == placed_parent {
+                    break;
+                }
+                cur = find(above.or(pm.parent));
             }
-            at.x = at.x - step.x;
-            at.y = at.y - step.y;
-            if next_parent == placed_parent {
-                break;
+            at
+        };
+        let mut at = laid_out(meta, parent);
+        // A reported page is published away from its place in the layout. A fixed box goes with it
+        // along an axis without an inset and keeps to its container along one with an inset.
+        let kept = |meta: &NodeMeta| {
+            let fixed = POSITION[usize::from(meta.style.position)] == Position::Fixed;
+            let inset = meta.style.insets.map(|v| fixed && v != StyleValue::Auto);
+            [inset[1] || inset[3], inset[0] || inset[2]]
+        };
+        let [mut x, mut y] = kept(meta);
+        let mut cur = find(Some(parent)).filter(|_| owners.is_some_and(|o| !o.is_empty()));
+        while let Some((p, pm)) = cur.filter(|(_, pm)| (x || y) && pm.key != placed_parent) {
+            if let Some(up) = pm.parent.filter(|_| owner(p).is_some()) {
+                let (to, from) = (laid_out(pm, up), self.placement_past_tables(pm).1);
+                at.x = if x { at.x + to.x - from.x } else { at.x };
+                at.y = if y { at.y + to.y - from.y } else { at.y };
+            } else {
+                // A fixed box around this one that keeps to the same container ends the search.
+                let [kept_x, kept_y] = kept(pm);
+                (x, y) = (x && !kept_x, y && !kept_y);
             }
-            cur = find(above.or(pm.parent));
+            cur = find(pm.parent);
         }
         at
     }
