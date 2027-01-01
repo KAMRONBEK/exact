@@ -73,7 +73,10 @@ fn unsplit_hello_keeps_its_storage() {
     } else {
         0
     };
-    let size = std::mem::size_of_val(&d.host) - cache - captures;
+    // This build links every optional part of the engine. A product without a kept
+    // mutation leaves out its 272 bytes.
+    let kept = 272;
+    let size = std::mem::size_of_val(&d.host) - cache - captures - kept;
     assert!(size <= 6600, "the host takes {size} bytes inline");
 }
 

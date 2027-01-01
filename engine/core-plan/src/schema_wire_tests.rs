@@ -26,12 +26,12 @@ fn decimal_percent_parses_exact_basis_points_and_admits() {
         let missing = inspect(&source.replace("0.29%", value));
         assert!(missing.is_empty(), "{value}: {missing:?}");
     }
-    for value in ["0.291%", "21474836.48%"] {
-        assert!(
-            inspect(&source.replace("0.29%", value)).contains_key("value.style.width"),
-            "{value}"
-        );
-    }
+    assert!(inspect(&source.replace("0.29%", "0.291%")).contains_key("value.style.width"));
+    let refused = contract::compile(&source.replace("0.29%", "21474836.48%")).unwrap_err();
+    assert!(
+        refused.message.contains("at most 21,474,836.47%"),
+        "{refused:?}"
+    );
 }
 
 #[test]

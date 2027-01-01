@@ -72,6 +72,8 @@ ImageFadeStubKt.class
 InlineControlsStubKt.class
 InputEditTextStubKt.class
 InterestStubKt.class
+KeptBuildKt.class
+KeptMutationsStubKt.class
 KeptSecretsStubKt.class
 KeySurfaceStubKt.class
 KeyboardDismissalStubKt.class
@@ -136,8 +138,6 @@ ScrollZoomStubKt.class
 SelectMenuStubKt.class
 SelectionEventsStubKt.class
 SettingsStubKt.class
-KeptMutationsStubKt.class
-KeptBuildKt.class
 ShapedSelectionStubKt.class
 SharePicturesStubKt.class
 ShareStubKt.class
