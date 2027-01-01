@@ -14,7 +14,7 @@ impl Extent {
         self.above + self.below
     }
 
-    fn include(&mut self, other: Self, down: f64) {
+    pub(super) fn include(&mut self, other: Self, down: f64) {
         self.above = self.above.max(other.above - down);
         self.below = self.below.max(other.below + down);
     }

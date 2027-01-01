@@ -170,27 +170,32 @@ impl Pieces {
         Some([(piece.first, piece.edges[0]), (piece.last, piece.edges[1])])
     }
 
+    pub(super) fn box_index(&self, piece: usize) -> usize {
+        self.members[piece].box_index
+    }
+
     /// Whether the cell sets the box's piece baseline: one alignment lookup
     /// a piece.
     pub(super) fn sets_baseline(&self, index: usize, cell: usize) -> bool {
         self.piece(index).first == cell
     }
 
-    /// A descendant's margin lies inside its ancestor's piece.
+    /// Neighbouring cells of the box, between their two ends. A descendant's
+    /// margin lies inside its ancestor's piece.
     pub(super) fn place(
         &mut self,
         index: usize,
-        cell: usize,
+        cells: Range<usize>,
         baseline: Option<LayoutUnit>,
         interval: &mut [f64; 2],
     ) {
         let piece = self.piece_mut(index);
-        if piece.first == cell {
+        if piece.first == cells.start {
             piece.left = interval[0] - piece.edges[0].decoration.to_f64();
             piece.baseline = baseline.unwrap_or_default();
             interval[0] = piece.left - piece.edges[0].margin.to_f64();
         }
-        if piece.last == cell {
+        if piece.last + 1 == cells.end {
             piece.right = interval[1] + piece.edges[1].decoration.to_f64();
             interval[1] = piece.right + piece.edges[1].margin.to_f64();
         }

@@ -128,6 +128,9 @@ pub struct PreparedCore {
     pub(super) has_negative_edges: bool,
     /// Prefix differences suffice for measuring line candidates.
     pub(super) plain_measure: bool,
+    /// Every line runs from left to right on one baseline, and prefix differences
+    /// give the sum of its advances and inline edges. The paragraph has inline boxes.
+    pub(super) boxed_ltr: bool,
     /// Plain prefix differences give the same sum as adding each cluster.
     pub(super) exact_advances: bool,
     pub(crate) estimated_heap_bytes: u32,

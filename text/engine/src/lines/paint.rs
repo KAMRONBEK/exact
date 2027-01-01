@@ -6,6 +6,7 @@ use crate::no_std_prelude::*;
 use crate::shaping::{IsolatedShape, LineSource};
 use core::ops::Range;
 mod alignment;
+mod boxed;
 mod ends;
 pub(super) mod fast;
 use alignment::{Alignment, Attachment, Extent};
@@ -331,6 +332,9 @@ impl PaintJob {
             if let Some(done) = self.try_paint_simple_ltr(p, shaper, budget) {
                 return done;
             }
+            if let Some(done) = self.try_paint_boxed_ltr(p, shaper, budget) {
+                return done;
+            }
             self.try_start_direct_ltr(p, shaper);
         }
         while budget.charge(1) {
@@ -556,7 +560,8 @@ impl PaintJob {
                         unit(self.ascent + a.box_offset(*index), Rounding::Trunc)
                     })
                 });
-                self.pieces.place(*index, *cell, piece_baseline, interval);
+                self.pieces
+                    .place(*index, *cell..*cell + 1, piece_baseline, interval);
                 if !bx.culled && !trimmed && !(c.is_bidi_control() || c.is_forced_break()) {
                     let i = *cell - self.start;
                     // The opener travels beside the next cell. Its level

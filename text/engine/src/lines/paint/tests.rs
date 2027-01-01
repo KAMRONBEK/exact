@@ -34,6 +34,27 @@ impl PieceWork {
     }
 }
 
+/// Paints a line with the state machine alone.
+pub(in crate::lines) fn paint_slow(
+    p: &Prepared,
+    start: usize,
+    b: BreakPoint,
+    origin: f64,
+    available: f64,
+    shaper: &mut dyn Shaper,
+) -> (Line, f64) {
+    let p = p.as_ref();
+    let mut job = PaintJob::new(p, start, b, LayoutUnit::ZERO, origin, available);
+    job.synchronous = true;
+    // Bypass fast path by stepping the state machine directly.
+    while job.find_ends(p) {}
+    loop {
+        if job.step(p, shaper) == Poll::Ready(true) {
+            return job.finish(p);
+        }
+    }
+}
+
 #[test]
 fn justified_text_snaps_at_most_two_ranges_per_candidate() {
     for cells in [64usize, 512] {
@@ -263,6 +284,8 @@ fn inline_piece_work_counts_each_cell_ancestry_visit_and_piece() {
                 1e6,
             );
             job.lookup_every_cell = duplicate_observation;
+            // Only the state machine visits each cell.
+            while job.find_ends(p.as_ref()) {}
             let started = std::time::Instant::now();
             if duplicate_observation {
                 // Repeat the real observation at every ancestry link.

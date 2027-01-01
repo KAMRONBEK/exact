@@ -334,7 +334,7 @@ impl Prepared {
             || self.flow.byte(first) < run.run.bytes.start
             || self.flow.byte(end) > run.run.bytes.end
             || !self.tabs().is_empty()
-            || !self.edge_prefix().is_empty()
+            || !self.itemization.edges.is_empty()
             || run.run.level.0 & 1 != 0
         {
             return used_unit;
@@ -1138,7 +1138,9 @@ impl Scan {
                 }
                 self.measuring = Some(end);
             }
-            let (mut b, end) = if p.filter != BreakFilter::Layout || p.itemization.edges.is_empty()
+            let (mut b, end) = if p.filter != BreakFilter::Layout
+                || p.plain_measure
+                || p.itemization.edges.is_empty()
             {
                 (b, end)
             } else if let Some(pair) = core::task::ready!(self.fit_edges(p, b, end, soft, budget)) {
@@ -1158,8 +1160,8 @@ impl Scan {
                 work.edge_check(overflows);
                 fits_line = !overflows();
             }
-            // A plain soft break has no inline edges or out-of-flow
-            // positions that could override the prefix fit.
+            // A plain soft break has no inline edge with a width and no
+            // out-of-flow position that could override the prefix fit.
             let action = if b.kind == BreakKind::Soft && p.plain_measure && fits_line {
                 CandidateAction::Push
             } else {

@@ -549,14 +549,14 @@ impl Prepared {
             }),
         )
         .await;
-        let has_edges = !itemization.edges.is_empty();
+        let has_edges = itemization.edges.iter().any(|edge| edge.width != 0.);
         let mut edge_width = if has_edges {
             crate::work::filled(work, (0., 0.), cells).await
         } else {
             Vec::new()
         };
         let mut has_negative_edges = false;
-        for e in &itemization.edges {
+        for e in itemization.edges.iter().filter(|_| has_edges) {
             charge!(work);
             has_negative_edges |= e.width < 0.;
             let i = flow.index(e.byte);
@@ -760,7 +760,20 @@ impl Prepared {
         }
         let shaper_caps = shaper.capabilities();
         let runs_contiguous_same_level = !runs.is_empty() && contiguous == Some(flow.text.len());
-        let plain_measure = itemization.boxes.is_empty()
+        let boxes = !itemization.boxes.is_empty();
+        // Boxes that neither add to a line nor change where it ends.
+        let plain_boxes = boxes
+            && !(flow.has_non_text && flow.cells.iter().any(|cell| cell.is_empty_inline()))
+            && owned_styles.iter().all(|style| {
+                style.vertical_align == VerticalAlign::Baseline
+                    && style.letter_spacing == LayoutUnit::ZERO
+                    && style.word_spacing == LayoutUnit::ZERO
+                    && !matches!(
+                        style.white_space,
+                        WhiteSpace::PreWrap | WhiteSpace::BreakSpaces
+                    )
+            });
+        let plain_measure = (!boxes || plain_boxes)
             && tabs.is_empty()
             && edge_prefix.is_empty()
             && spaced_hyphens.is_empty()
@@ -768,6 +781,7 @@ impl Prepared {
         let simple_header = flow.cells.is_empty()
             || (shaper_caps.unsafe_to_break
                 && owned_styles.len() == 1
+                && !boxes
                 && !flow.has_non_text
                 && all_at_base
                 && bases.is_empty()
@@ -825,6 +839,17 @@ impl Prepared {
             })
         });
         merged.compact(false, bases.is_empty() && resolved_default_base == 0);
+        let exact_advances = exact_advances && prefix[cells] < f64::from(1u32 << 28);
+        let boxed_ltr = plain_boxes
+            && exact_advances
+            && resolved_default_base == 0
+            && bases.is_empty()
+            && merged.levels.is_empty()
+            && spaced_hyphens.is_empty()
+            && !flow.has_place
+            && !has_negative_edges
+            && shape_failure.is_none()
+            && (itemization.boxes.iter()).all(|bx| bx.align == VerticalAlign::Baseline);
         let vertical_calc = settings.vertical_calc.clone();
         let rare = if bases.is_empty()
             && break_space_items.is_empty()
@@ -874,7 +899,8 @@ impl Prepared {
             direction: settings.direction,
             joining: settings.joining,
             shaper_caps,
-            exact_advances: exact_advances && prefix[cells] < f64::from(1u32 << 28),
+            exact_advances,
+            boxed_ltr,
             all_breaks_prefix_exact,
             soft_breaks_prefix_exact,
             plain_prefix_header: simple_header,

@@ -43,7 +43,7 @@ fn check_simple_ltr(
     fit_end: usize,
     b: BreakPoint,
     caps: ShaperCapabilities,
-    mut glyph_limit: usize,
+    glyph_limit: usize,
     mut visit: impl FnMut(&CachedRun, Range<usize>),
 ) -> Option<SimpleLtrHeader> {
     let [style] = p.styles.as_slice() else {
@@ -63,6 +63,7 @@ fn check_simple_ltr(
         let cells = &p.flow.cells;
         if base > 1
             || !p.plain_measure
+            || !p.itemization.boxes.is_empty()
             || p.shape_failure.is_some()
             || style.vertical_align != VerticalAlign::Baseline
             || style.white_space == WhiteSpace::BreakSpaces
@@ -91,35 +92,12 @@ fn check_simple_ltr(
         }
         (base, forced_break)
     };
-    let first_byte = p.flow.byte(first);
-    let last_byte = p.flow.byte(fit_end);
-    let start_run = p.runs.partition_point(|c| c.run.bytes.end <= first_byte);
-    let mut r = start_run;
-    let mut covered = first_byte;
     let mut mixed = false;
-    while covered < last_byte {
-        let cache = p.runs.get(r)?;
-        let end = cache.run.bytes.end.min(last_byte);
+    let runs = cached_runs(p, first..fit_end, caps, glyph_limit, |cache, indices| {
         mixed |= cache.run.level.0 != base;
-        if cache.run.level.0 > 2
-            || cache.run.bytes.start.max(first_byte) != covered
-            || end <= covered
-        {
-            return None;
-        }
-        let seg = covered..end;
-        let edges = p.shaping_edges(cache, &seg, false);
-        let LineSource::Cached(indices) =
-            cache.line_source(style, seg, p.settings.joining, edges, caps)
-        else {
-            return None;
-        };
-        // One cell can supply more glyphs than a poll can visit.
-        glyph_limit = glyph_limit.checked_sub(indices.len())?;
         visit(cache, indices);
-        covered = end;
-        r += 1;
-    }
+        cache.run.level.0 <= 2
+    })?;
     // X9 removals can inherit a different level for painting.
     if (base == 1 || mixed) && p.bidi.levels[first..fit_end].contains(&None) {
         return None;
@@ -138,10 +116,105 @@ fn check_simple_ltr(
     }
     Some(SimpleLtrHeader {
         mixed,
-        runs: start_run..r,
+        runs,
         base,
         forced_break,
     })
+}
+
+/// The runs that hold these cells, if the line can use their cached glyphs and
+/// `visit` takes each one.
+pub(super) fn cached_runs(
+    p: PreparedRef<'_>,
+    cells: Range<usize>,
+    caps: ShaperCapabilities,
+    mut glyph_limit: usize,
+    mut visit: impl FnMut(&CachedRun, Range<usize>) -> bool,
+) -> Option<Range<usize>> {
+    let bytes = p.flow.byte(cells.start)..p.flow.byte(cells.end);
+    let start_run = p.runs.partition_point(|c| c.run.bytes.end <= bytes.start);
+    let mut r = start_run;
+    let mut covered = bytes.start;
+    while covered < bytes.end {
+        let cache = p.runs.get(r)?;
+        let end = cache.run.bytes.end.min(bytes.end);
+        if cache.run.bytes.start.max(bytes.start) != covered || end <= covered {
+            return None;
+        }
+        let seg = covered..end;
+        let edges = p.shaping_edges(cache, &seg, false);
+        let style = &p.styles[cache.run.style];
+        let LineSource::Cached(indices) =
+            cache.line_source(style, seg, p.settings.joining, edges, caps)
+        else {
+            return None;
+        };
+        // One cell can supply more glyphs than a poll can visit.
+        glyph_limit = glyph_limit.checked_sub(indices.len())?;
+        if !visit(cache, indices) {
+            return None;
+        }
+        covered = end;
+        r += 1;
+    }
+    Some(start_run..r)
+}
+
+/// Places a cluster at the pen, and moves the pen by its advance.
+#[inline]
+pub(super) fn place_cluster(
+    glyphs: &mut Vec<PlacedGlyph>,
+    cluster: &[Glyph],
+    source: &Range<usize>,
+    font: FontId,
+    baseline: LayoutUnit,
+    pen: &mut f64,
+) {
+    let mut advance = 0.;
+    let mut inline = *pen;
+    for glyph in cluster {
+        glyphs.push(PlacedGlyph {
+            glyph: *glyph,
+            source: source.clone(),
+            font,
+            inline: unit(inline, Rounding::Trunc),
+            baseline,
+        });
+        inline += f64::from(glyph.advance);
+        advance += f64::from(glyph.advance);
+    }
+    *pen += advance;
+}
+
+/// The rectangle of the newline that ends a line with these glyphs.
+pub(super) fn newline_range(
+    p: PreparedRef<'_>,
+    cell: usize,
+    glyphs: &[PlacedGlyph],
+    pen: f64,
+    baseline: LayoutUnit,
+) -> PlacedTextRange {
+    let gap = glyphs.last().map_or(LayoutUnit::ZERO, |last| {
+        unit(
+            pen - last.inline.to_f64() - f64::from(last.glyph.advance),
+            Rounding::NearestAway,
+        )
+    });
+    PlacedTextRange {
+        byte: p.flow.cells[cell].byte(),
+        glyphs_before: glyphs.len(),
+        gap,
+        advance: LayoutUnit::ZERO,
+        range: LineTextRange {
+            character: p.flow.cells[cell].ch(),
+            source: p.flow.source(cell),
+            position: LayoutPoint {
+                x: unit(pen, Rounding::Trunc),
+                y: baseline,
+            },
+            width: LayoutUnit::ZERO,
+        },
+    }
 }
 
 fn add_run_used(cache: &CachedRun, indices: Range<usize>, pen: &mut f64) {
@@ -431,20 +504,14 @@ impl PaintJob {
                 } else {
                     p.flow.source_start(start)..p.flow.source_end(after - 1)
                 };
-                let mut advance = 0.;
-                let mut inline = pen;
-                for glyph in cluster {
-                    glyphs.push(PlacedGlyph {
-                        glyph: glyph.clone(),
-                        source: source.clone(),
-                        font: cache.font,
-                        inline: unit(inline, Rounding::Trunc),
-                        baseline,
-                    });
-                    inline += f64::from(glyph.advance);
-                    advance += f64::from(glyph.advance);
-                }
-                pen += advance;
+                place_cluster(
+                    &mut glyphs,
+                    cluster,
+                    &source,
+                    cache.font,
+                    baseline,
+                    &mut pen,
+                );
             }
         };
         if slice.mixed {
@@ -466,28 +533,7 @@ impl PaintJob {
         let used = precomputed_used.unwrap_or(pen - self.origin);
         let typed = line_width(used, self.available);
         let text_ranges = slice.forced_break.map_or_else(Vec::new, |i| {
-            let cell = p.flow.cells[i];
-            let gap = glyphs.last().map_or(LayoutUnit::ZERO, |last| {
-                unit(
-                    pen - last.inline.to_f64() - f64::from(last.glyph.advance),
-                    Rounding::NearestAway,
-                )
-            });
-            alloc::vec![PlacedTextRange {
-                byte: cell.byte(),
-                glyphs_before: glyphs.len(),
-                gap,
-                advance: LayoutUnit::ZERO,
-                range: LineTextRange {
-                    character: cell.ch(),
-                    source: p.flow.source(i),
-                    position: LayoutPoint {
-                        x: unit(pen, Rounding::Trunc),
-                        y: baseline,
-                    },
-                    width: LayoutUnit::ZERO,
-                },
-            }]
+            alloc::vec![newline_range(p, i, &glyphs, pen, baseline)]
         });
         let line = Line {
             bytes: p.flow.byte(self.start)..self.b.byte(),

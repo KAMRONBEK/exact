@@ -1,24 +1,5 @@
 use super::*;
-
-fn paint_slow(
-    p: &Prepared,
-    start: usize,
-    b: BreakPoint,
-    origin: f64,
-    available: f64,
-    shaper: &mut dyn Shaper,
-) -> (Line, f64) {
-    let p = p.as_ref();
-    let mut job = PaintJob::new(p, start, b, LayoutUnit::ZERO, origin, available);
-    job.synchronous = true;
-    // Bypass fast path by stepping the state machine directly.
-    while job.find_ends(p) {}
-    loop {
-        if job.step(p, shaper) == Poll::Ready(true) {
-            return job.finish(p);
-        }
-    }
-}
+use crate::lines::paint::tests::paint_slow;
 
 #[test]
 fn fast_ltr_paint_and_intrinsic_match_full_state_machine() {
