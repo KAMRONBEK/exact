@@ -31,6 +31,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.Implementation
 import org.robolectric.annotation.Implements
 import org.robolectric.annotation.GraphicsMode
+import org.robolectric.util.ReflectionHelpers
 
 private const val KEYS = FLAG_FOCUSABLE or (1 shl 14)
 private const val PASSED_BY = 1 shl 16
@@ -190,6 +191,33 @@ abstract class FocusStopCases {
         scene.nodes.getValue(BOX).flags = KEYS or FLAG_DISABLED
         update()
         assertEquals("a disabled element keeps no focus", null, focused())
+    }
+
+    @Test fun theCanvasDrawsAPageOfWholeFramesWhileAnElementHasTheRing() {
+        scene.nodes.getValue(1).children = intArrayOf(BOX, DRAWING)
+        for (id in listOf(FIRST, LAST)) fields.bindings.getValue(id).view.isFocusable = false
+        update()
+        assertTrue(canvas.requestFocusFromTouch())
+        val screen = UniformScreen(canvas)
+        ReflectionHelpers.setField(scene.uniform, "screen", screen)
+        ReflectionHelpers.setField(scene.uniform, "page", canvas)
+        fun draws() {
+            ReflectionHelpers.setField(screen, "shows", true)
+            canvas.invalidate()
+        }
+        // It learns where the fields are.
+        draws()
+        draws()
+        assertTrue("Nothing needs the window", screen.shows)
+        for (id in listOf(BOX, DRAWING)) {
+            assertEquals(id, move(View.FOCUS_FORWARD))
+            assertFalse("The window shows the ring of $id", screen.shows)
+            draws()
+            assertFalse("It moves with the page", screen.shows)
+        }
+        canvas.stops.leave()
+        draws()
+        assertTrue(screen.shows)
     }
 
     @Test fun tabEntersTheOnlyButtonInEitherDirection() {

@@ -59,6 +59,9 @@ abstract class StopCanvas(context: Context) : PointerCanvas(context) {
     }
 }
 
+/** Whether an element has a ring, as the keyboard brought the focus to it. */
+internal val StopCanvas.showsRing get() = stops.showsRing
+
 /** Puts the stops of the canvas and the views beside it in the order in which a screen reader goes. */
 internal abstract class StopLayout(context: Context) : ControlLayout(context) {
     override fun addFocusables(views: ArrayList<View>, direction: Int, mode: Int) {
@@ -85,6 +88,7 @@ internal class FocusStops(private val view: StopCanvas) : FocusGroups() {
     private var pressed: SceneNode? = null
     /** Whether the keyboard brought the focus here. A touch shows no ring. */
     private var shown = false
+    val showsRing get() = shown && focused() != null
 
     private inner class Stop(private val id: Int) : View(view.context) {
         init {
