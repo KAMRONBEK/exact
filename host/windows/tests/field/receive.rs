@@ -2,6 +2,8 @@ use super::*;
 use std::sync::Once;
 use windows::Win32::System::DataExchange::GetClipboardSequenceNumber;
 use windows_core::{Owned, HRESULT};
+#[path = "hint.rs"]
+mod hint;
 #[allow(dead_code)]
 #[path = "../../src/win32/ole.rs"]
 mod offer;
@@ -69,7 +71,11 @@ unsafe extern "system" fn dispatch(hwnd: HWND, msg: u32, w: WPARAM, l: LPARAM) -
     DefWindowProcW(hwnd, msg, w, l)
 }
 
-unsafe fn editor(parent: HWND, host: &Rc<Host>) -> Result<Rc<Control>> {
+unsafe fn editor(
+    parent: HWND,
+    host: &Rc<Host>,
+    placeholder: Option<super::super::super::Hint>,
+) -> Result<Rc<Control>> {
     let class = WNDCLASSW {
         hInstance: GetModuleHandleW(None)?.into(),
         lpszClassName: w!("ExactField"),
@@ -92,7 +98,7 @@ unsafe fn editor(parent: HWND, host: &Rc<Host>) -> Result<Rc<Control>> {
         submit: false,
         spellcheck: false,
         markdown: false,
-        placeholder: None,
+        placeholder,
         colors: None,
         keyboard: None,
         max_length: None,
@@ -145,7 +151,7 @@ fn seeded_drop_copy_inserts_once_and_restores_the_old_selection_on_undo() -> Res
         let parent = window::window()?;
         window::show(parent.0)?;
         let host = Rc::new(Host::default());
-        let field = editor(parent.0, &host)?;
+        let field = editor(parent.0, &host, None)?;
         let store = field.store();
         let register = || TextReceiver::register(&field, Rc::<Host>::downgrade(&host));
         let receiver = register()?;
@@ -245,7 +251,7 @@ fn a_press_or_a_key_in_a_field_without_room_for_text_leaves_the_caret() -> Resul
         let parent = window::window()?;
         window::show(parent.0)?;
         let host = Rc::new(Host::default());
-        let field = editor(parent.0, &host)?;
+        let field = editor(parent.0, &host, None)?;
         field.store().select_span(3..3)?;
         SetFocus(Some(field.hwnd))?;
         field.handle(&*host, WM_SETFOCUS, WPARAM(0), LPARAM(0))?;
@@ -281,7 +287,7 @@ fn a_paste_is_dropped_if_the_field_changes_while_the_clipboard_is_read() -> Resu
         let parent = window::window()?;
         window::show(parent.0)?;
         let host = Rc::new(Host::default());
-        let field = editor(parent.0, &host)?;
+        let field = editor(parent.0, &host, None)?;
         let store = field.store();
         let enter = || -> Result<()> {
             SetFocus(Some(field.hwnd))?;

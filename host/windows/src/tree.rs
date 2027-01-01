@@ -157,6 +157,8 @@ pub struct Tree {
     keeper: Option<Id>,
     /// What `aria-controls` names on such elements, such as a list of options.
     controls: HashMap<u32, Vec<Id>>,
+    /// The hints of fields that have another name.
+    hints: HashMap<u32, String>,
 }
 
 impl Tree {
@@ -195,16 +197,24 @@ impl Tree {
         self.keeper.is_some()
     }
 
+    /// The hint of a field, if its name has other words.
+    pub fn hint(&self, id: Id) -> Option<&str> {
+        self.at(id)?;
+        self.hints.get(&id.node).map(String::as_str)
+    }
+
     /// The elements that this one controls.
     pub fn controls(&self, id: Id) -> impl Iterator<Item = &Element> {
         let named = self.at(id).and_then(|e| self.controls.get(&e.id.node));
         named.into_iter().flatten().filter_map(|&id| self.at(id))
     }
 
-    /// Whether an element, or what it controls, is not as it was in `before`.
+    /// Whether an element, its hint, or what it controls is not as it was in `before`.
     pub fn changed(&self, before: &Tree, id: Id) -> bool {
         let controls = |tree: &Tree| tree.controls(id).map(|e| e.id).collect::<Vec<_>>();
-        before.at(id) != self.at(id) || controls(before) != controls(self)
+        before.at(id) != self.at(id)
+            || before.hint(id) != self.hint(id)
+            || controls(before) != controls(self)
     }
 
     /// The deepest element at a point of the window.
@@ -620,6 +630,13 @@ fn build<C: Sources>(
             }
             if let Some(ids) = facts.and_then(|m| m.described_by.as_deref()) {
                 explain(node, ids, &mut description);
+            }
+            if let (Kind::Field { .. }, Some(hint)) =
+                (kind, facts.and_then(|m| m.placeholder.as_ref()))
+            {
+                if !hint.is_empty() && *hint != name {
+                    tree.hints.insert(node, hint.clone());
+                }
             }
             tree.items.push(Element {
                 id,

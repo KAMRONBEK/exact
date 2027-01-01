@@ -52,6 +52,20 @@ pub struct Hint {
     pub size: Option<u8>,
 }
 
+impl Hint {
+    fn of(meta: &TerminalNodeMeta) -> Option<Self> {
+        let text = meta.placeholder.clone().filter(|s| !s.is_empty())?;
+        let prefs = meta.preferences.as_deref();
+        Some(Self {
+            text,
+            colour: prefs
+                .and_then(|p| p.placeholder_colour)
+                .map_or(0x58697aff, |pair| pair[0]),
+            size: meta.dataset.as_deref().and_then(placeholder_size),
+        })
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub struct Face {
     pub field: Field,
@@ -83,9 +97,6 @@ impl Face {
     ) -> Self {
         let row = snap.item(node).unwrap().node;
         let prefs = meta.preferences.as_deref();
-        let colour = prefs
-            .and_then(|p| p.placeholder_colour)
-            .map_or(0x58697aff, |pair| pair[0]);
         let read_only = prefs.is_some_and(|p| p.read_only);
         Self {
             field: Field {
@@ -98,15 +109,7 @@ impl Face {
             area,
             label: snap.name(node).unwrap_or_default(),
             colors: None,
-            placeholder: meta
-                .placeholder
-                .as_ref()
-                .filter(|s| !s.is_empty())
-                .map(|s| Hint {
-                    text: s.clone(),
-                    colour,
-                    size: meta.dataset.as_deref().and_then(placeholder_size),
-                }),
+            placeholder: Hint::of(meta),
             read_only,
             spellcheck: !meta.secure
                 && !read_only
@@ -675,6 +678,8 @@ impl<C: Sources> Display<C> {
             .find(|c| c.node == face.field.node)?;
         face.area = target.rect.intersect(target.clip);
         face.colors = self.host.dark_field_colors(face.field.node);
+        // Another hint of several can fit the field since its editor opened.
+        face.placeholder = Hint::of(self.host.companion().node(face.field.node)?);
         Some((face, self.view.targets.version.load(Ordering::Acquire)))
     }
 }

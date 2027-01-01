@@ -404,6 +404,36 @@ fn seeded_placeholder_is_separate_from_the_field_value() {
 }
 
 #[test]
+fn a_form_field_shows_the_first_hint_that_fits() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join("letter.contract");
+    let source = LETTER.replacen(
+        r#"placeholder="Add a subject""#,
+        r#"placeholder=["Add a subject", "Subject"]"#,
+        1,
+    );
+    assert_ne!(source, LETTER);
+    std::fs::write(&path, source).unwrap();
+    let compiled = contract::compile_path_ported_for_target(&path, "windows");
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = compiled else {
+        panic!("{:?}", compiled.err());
+    };
+    let plan = FormPlan::decode(&plan.encode()).unwrap();
+    let mut form = plan.open((640, 480)).unwrap();
+    for (width, expected) in [
+        (640, "Add a subject"),
+        (110, "Subject"),
+        (640, "Add a subject"),
+    ] {
+        let shown = form.stage().unwrap();
+        form.present(shown.painted).unwrap();
+        form.resize((width, 480)).unwrap();
+        let hint = form.stage().unwrap().fields[0].placeholder.clone();
+        assert_eq!(hint.unwrap().text, expected, "{width}");
+    }
+}
+
+#[test]
 fn a_placeholder_can_have_its_own_size() {
     let folder = tempfile::tempdir().unwrap();
     let path = folder.path().join("letter.contract");

@@ -1427,14 +1427,14 @@ fn placeholder_choices_reach_one_native_field() {
     let choices = r#"["Search by title\nor author", "\n", "Search"]"#;
     std::fs::write(&path, app("input type=\"search\"", choices)).unwrap();
     let compile = |host| contract::CompileSession::for_target(Some(host)).compile_path(&path);
-    for host in ["ios", "macos", "android"] {
+    for host in ["ios", "macos", "android", "linux", "windows"] {
         let plan = compile(host).unwrap();
         let (_, scene, nodes) = mount(plan, &["q"]);
         let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
         assert_eq!(words, "Search by title or author\n \nSearch");
         assert_ne!(row.editor_events & (1 << 17), 0);
     }
-    for host in ["linux", "windows", "tvos", "watchos"] {
+    for host in ["tvos", "watchos"] {
         let (_, scene, nodes) = mount(compile(host).unwrap(), &["q"]);
         let (row, words) = scene.row::<exact_scene::FieldHints>(nodes[0]).unwrap();
         assert_eq!(words, "Search");

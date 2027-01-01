@@ -310,7 +310,7 @@ impl HostConfig {
         }
     }
 
-    fn text_measure(&self) -> MeasurePoints {
+    pub(super) fn text_measure(&self) -> MeasurePoints {
         #[cfg(all(target_os = "ios", exact_button_subtitles))]
         return self.measure.text.clone();
         #[cfg(not(all(target_os = "ios", exact_button_subtitles)))]

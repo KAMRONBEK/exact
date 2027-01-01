@@ -25,17 +25,23 @@ pub(crate) fn is_dataset_value(plan: &Plan, node: &NodesRow, key: &str, value: &
     dataset_key::<true>(plan, node, key, Some(value)) == Some(DatasetKey::Present)
 }
 
-/// The size of a text field's hint, if its dataset gives one that a host can draw and nothing else.
+/// The size of a text field's hint, if its dataset gives only that, one that a host can draw, and
+/// whether the hint is one of several. Zero is the size of the field.
 #[cfg(not(exact_core_no_std))]
 pub fn only_hint_size(plan: &Plan, node: &NodesRow) -> Option<u8> {
-    use crate::native_tables::{literal_string, placeholder_size, HINT_SIZE_KEY};
+    use crate::native_tables::{literal_string, placeholder_size, CHOICES, HINT_SIZE_KEY};
     use crate::{page_motion::only_keys, vocab::NodeType};
     use exact_plan::{bytecode::instructions_of, Opcode};
     if node.node_type != NodeType::TextInput as u8
         || crate::color_input(plan, node)
-        || !only_keys(plan, node, [HINT_SIZE_KEY])
+        || !only_keys(plan, node, [CHOICES, HINT_SIZE_KEY])
     {
         return None;
+    }
+    if holds_dataset_key(plan, node, HINT_SIZE_KEY) == Some(false) {
+        return node_bindings(plan, node)
+            .any(|b| b.is_prop(PropId::Dataset))
+            .then_some(0);
     }
     node_bindings(plan, node)
         .filter(|b| b.is_prop(PropId::Dataset))

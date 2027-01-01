@@ -174,7 +174,7 @@ pub struct Contrast {
 }
 
 struct Hint {
-    text: Vec<u16>,
+    text: RefCell<Vec<u16>>,
     brush: ID2D1SolidColorBrush,
     /// None draws it in the editor's type.
     face: RefCell<Option<HintFace>>,
@@ -290,12 +290,26 @@ impl Line {
     pub fn with_placeholder(mut self, text: &str, rgba: u32) -> Result<Self> {
         let brush = self.brush(rgba)?;
         self.placeholder = Some(Hint {
-            text: text.encode_utf16().collect(),
+            text: RefCell::new(text.encode_utf16().collect()),
             brush,
             face: RefCell::default(),
         });
         self.rendered.take();
         Ok(self)
+    }
+
+    /// Say something else in an empty field that has a placeholder. Returns whether the words are new.
+    pub fn set_placeholder(&self, text: &str) -> bool {
+        let Some(hint) = &self.placeholder else {
+            return false;
+        };
+        let text: Vec<u16> = text.encode_utf16().collect();
+        let changed = *hint.text.borrow() != text;
+        if changed {
+            hint.text.replace(text);
+            self.rendered.take();
+        }
+        changed
     }
 
     /// Draw the placeholder in this type. The caret and the layout stay the editor's.
@@ -461,7 +475,7 @@ impl Line {
             let row = view.paragraphs.front().ok_or(E_FAIL)?;
             let right = view.wrap_width.unwrap_or(width as f32);
             let (w, h) = (right - row.x, height as f32 - row.y);
-            let face = face.borrow();
+            let (face, text) = (face.borrow(), &*text.borrow());
             let layout = if !text.is_empty() && w > 0. && h > 0. {
                 let format = &view.format;
                 let layout = self.factory.CreateTextLayout(text, &format.text, w, h)?;

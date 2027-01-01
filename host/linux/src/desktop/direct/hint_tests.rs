@@ -98,3 +98,57 @@ fn seeded_a_painted_hint_has_its_size_on_the_baseline_of_the_text() {
         }
     }
 }
+
+/// The painted hint and the one a screen reader hears are the first that fits in Pango's font.
+#[test]
+fn a_painted_field_shows_and_speaks_the_first_hint_that_fits() {
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir(folder.path().join("strings")).unwrap();
+    for (language, words) in [
+        ("en", r#"{"long":"Find books","short":"Find"}"#),
+        (
+            "de",
+            r#"{"long":"Nach Titel oder Autor in allen Regalen suchen","short":"Suchen"}"#,
+        ),
+    ] {
+        let path = folder.path().join(format!("strings/{language}.json"));
+        std::fs::write(path, words).unwrap();
+    }
+    let path = folder.path().join("app.contract");
+    let source = r##"component App:
+  action german:
+    setLocale("de")
+  action english:
+    setLocale("en")
+  view:
+    column align-items="stretch" width="100%" height="100%" background-color="#ffffff":
+      input aria-label="Catalog" placeholder=[t("long"), t("short")] height=30
+      button "Deutsch" press=german height=30
+      button "English" press=english height=30
+"##;
+    std::fs::write(&path, source).unwrap();
+    let plan = contract::compile_path_ported_for_target(&path, "linux");
+    let Ok(contract::PortCompiled::Ordinary(plan, _)) = plan else {
+        panic!("{:?}", plan.err());
+    };
+    let mut window = Window::start(plan, ONE, Some(folder.path()));
+    let hint = |window: &Window| {
+        let mut shown = access::Shown::default();
+        let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+        let mut nodes = update.nodes.iter();
+        let (_, field) = nodes.find(|(_, n)| n.label() == Some("Catalog")).unwrap();
+        field.placeholder().map(str::to_owned)
+    };
+    assert_eq!(hint(&window).as_deref(), Some("Find books"));
+    for (y, expected) in [(45., "Suchen"), (75., "Find books")] {
+        window.host.press(100., y, true);
+        window.host.press(100., y, false);
+        window.next();
+        assert_eq!(hint(&window).as_deref(), Some(expected));
+    }
+    for (width, expected) in [(60, "Find"), (SIZE.0, "Find books")] {
+        window.host.resize(width, SIZE.1, ONE).unwrap();
+        window.next();
+        assert_eq!(hint(&window).as_deref(), Some(expected), "{width}");
+    }
+}

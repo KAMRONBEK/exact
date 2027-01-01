@@ -161,6 +161,35 @@ fn seeded_field_colours_follow_the_local_scheme_without_remounting() {
 }
 
 #[test]
+fn a_resize_gives_an_open_editor_the_hint_that_fits() {
+    let source = SOURCE.replace("\"Filter\" aria", "[\"Filter by name\", \"Filter\"] aria");
+    let plan = contract::compile(&source).unwrap();
+    let mut display = Display::with_calls(plan, App, (360, 200), 96, || {}).unwrap();
+    display.dispatch(Expose, |f, _| Ok(f)).unwrap();
+    let (face, mut version) = display.input_face().unwrap();
+    let (field, mut hint) = (face.field, face.placeholder);
+    for (width, expected) in [
+        (360, "Filter by name"),
+        (80, "Filter"),
+        (360, "Filter by name"),
+    ] {
+        let resize = Resize((width, 200), 96);
+        display.dispatch(resize, |f, _| Ok(f)).unwrap();
+        let (face, next) = display.input_face().unwrap();
+        // The window places the editor again for a new version.
+        assert!(next > version || face.placeholder == hint, "{width}");
+        (hint, version) = (face.placeholder, next);
+        assert_eq!(hint.as_ref().unwrap().text, expected, "{width}");
+        assert_eq!(face.field, field);
+    }
+    // No hint changes at one width, and none comes or goes.
+    let source = SOURCE.replace("\"Filter\" aria", "[query, \"Filter\"] aria");
+    let plan = contract::compile(&source).unwrap();
+    let refused = Display::with_calls(plan, App, (360, 200), 96, || {}).err();
+    assert_eq!(refused.as_deref(), Some("use a constant placeholder"));
+}
+
+#[test]
 fn seeded_textarea_preserves_rows_and_rejects_invalid_replacements() {
     let source = SOURCE.replace("input value", "textarea value");
     let plan = contract::compile(&source).unwrap();

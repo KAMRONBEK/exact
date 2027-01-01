@@ -1,6 +1,7 @@
 //! What a host reads of one node beside the scene, and how it is read from the row.
 use super::*;
 use exact_core::scene_delta::columns::Set;
+use exact_core_plan::native_tables::placeholder_choices;
 
 pub(super) type Columns<'a> = Option<&'a dyn Set>;
 
@@ -31,6 +32,9 @@ pub struct FieldPreferences {
     pub read_only: bool,
     pub invalid: Option<String>,
     pub placeholder_colour: Option<[u32; 2]>,
+    /// The hints to choose from, one on each line, for a system control with a font and a box of its
+    /// own. The field's `placeholder` is the choice for those of the layout.
+    pub hints: Option<String>,
     /// The painted ranges of the text. Later ones win.
     #[cfg(feature = "field-decorations")]
     pub decorations: Option<Box<[FieldDecoration]>>,
@@ -66,6 +70,7 @@ pub(super) fn preferences(
     columns: Columns<'_>,
     control: Option<&str>,
     colour: Option<[u32; 2]>,
+    placeholder: Option<String>,
 ) -> Option<Box<FieldPreferences>> {
     let flag = |prop: PropId| match columns?.get(prop as u16)? {
         Column::Bool(value) => Some(*value),
@@ -96,6 +101,9 @@ pub(super) fn preferences(
         read_only: flag(PropId::Editable) == Some(false),
         invalid: text(columns, PropId::AccessibilityInvalid),
         placeholder_colour: colour,
+        hints: text(columns, PropId::Dataset)
+            .filter(|data| placeholder_choices(data))
+            .and(placeholder),
         #[cfg(feature = "field-decorations")]
         decorations: None,
     };

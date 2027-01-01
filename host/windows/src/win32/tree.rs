@@ -510,6 +510,7 @@ impl IRawElementProviderSimple_Impl for Node_Impl {
             UIA_FullDescriptionPropertyId if !e.description.is_empty() => {
                 BSTR::from(e.description.as_str()).into()
             }
+            UIA_HelpTextPropertyId => BSTR::from(tree.hint(e.id).unwrap_or_default()).into(),
             UIA_AcceleratorKeyPropertyId => match &e.keys {
                 Some(keys) => BSTR::from(keys.as_str()).into(),
                 None => VARIANT::default(),
@@ -1122,6 +1123,10 @@ fn raise(root: &ComObject<Root>, active: bool, listening: bool) {
         if p.description != e.description {
             let (from, to) = (words(&p.description), words(&e.description));
             turned(UIA_FullDescriptionPropertyId, from, to);
+        }
+        let hint = |tree: &Tree| words(tree.hint(id).unwrap_or_default());
+        if previous.hint(id) != tree.hint(id) && node.editor().is_none() {
+            turned(UIA_HelpTextPropertyId, hint(&previous), hint(&tree));
         }
         if let (Some(from), Some(to)) = (&p.value, &e.value) {
             // The editor reports what a person types in it.

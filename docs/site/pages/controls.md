@@ -434,7 +434,7 @@ component App:
       input bind=name placeholder="ชื่อผู้รับ" aria-label="Name" border="1px solid -exact-separator" padding=8
 ```
 
-Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, macOS and the web, the field shows the first hint that fits, or the last if none fits. Android measures the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. The initial HTML uses the last hint until the browser measures the field.
+Give a fixed single-line `input` a list of hints in order of preference. Put the longest first. On Android, iOS, Linux, macOS, Windows and the web, the field shows the first hint that fits, or the last if none fits. Android, Linux and Windows measure the hint inside the field’s padding at its `::placeholder` font size, or the editor’s size if you omit it. Without a `font-size`, an `input` in a GTK window has the font and size of the system’s theme, and the field chooses for that font. Screen readers get the hint that the field shows. The initial HTML uses the last hint until the browser measures the field.
 
 ```contract
 component App:
@@ -446,7 +446,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint]
 ```
 
-On hosts without fitting, including Linux, Windows and the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
+On hosts without fitting, such as the terminal, the same component shows the last nonempty hint. If the translation of `shortHint` is empty, the field shows `longHint`. If both are empty, the hint disappears.
 
 You can pass translations or other string expressions to `Search` or write `placeholder=[t("long"), t("short")]` directly. The field chooses again when its width or font changes and when the language changes at the same width. On macOS it measures inside the field’s insets. In a tokenized search field it also leaves room for tokens and search buttons. It keeps the text and selection. The hint appears when the field is empty. Each line break becomes a space. Use a nonempty list and nonempty string literals. The field skips empty translations and computed strings and shows no hint if all are empty.
 

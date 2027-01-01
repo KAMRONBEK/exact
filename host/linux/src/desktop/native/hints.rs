@@ -148,8 +148,52 @@ fn pixels(size: u8) -> pango::AttrSize {
     pango::AttrSize::new_size_absolute(i32::from(size) * pango::SCALE)
 }
 
-/// The look of an entry's hint, which GTK shows in a label over the empty text.
+/// The hints that an entry chooses from. It measures them itself, because the theme gives it a border
+/// and, without an authored size, a font that the engine does not know.
+struct Choices {
+    hints: String,
+    size: Option<u8>,
+    width: i32,
+}
+
+impl Choices {
+    fn of(c: &Control) -> Option<Self> {
+        Some(Self {
+            hints: c.meta.preferences.as_ref()?.hints.clone()?,
+            size: text::hint_size(&c.meta),
+            width: c.rect.w,
+        })
+    }
+
+    /// The first hint that fits, or the last one with words.
+    fn show(&self, field: &Entry) {
+        #[allow(deprecated)]
+        let style = field.style_context();
+        #[allow(deprecated)]
+        let edges = [style.padding(), style.border()];
+        let sides: i32 = edges.iter().map(|e| i32::from(e.left() + e.right())).sum();
+        let layout = field.create_pango_layout(None);
+        // The field's language, which GTK also gives the hint.
+        let attrs = field.attributes().and_then(|attrs| attrs.copy());
+        let attrs = attrs.unwrap_or_default();
+        if let Some(size) = self.size {
+            attrs.insert(pixels(size));
+        }
+        layout.set_attributes(Some(&attrs));
+        let fits = |hint: &&str| {
+            layout.set_text(hint);
+            layout.pixel_size().0 <= self.width - sides
+        };
+        let hints = || self.hints.split('\n').filter(|hint| !hint.is_empty());
+        let hint = hints().find(fits).or_else(|| hints().next_back());
+        field.set_placeholder_text(hint);
+    }
+}
+
+/// The hint of an entry, which GTK shows in a label over the empty text.
 pub(super) struct Line {
+    field: glib::WeakRef<Entry>,
+    choices: RefCell<Option<Choices>>,
     label: Label,
     text: gtk4::Text,
     css: RefCell<css::Background>,
@@ -168,6 +212,11 @@ impl Drop for Line {
 }
 
 pub(super) fn line(kept: &mut Option<Rc<Line>>, field: &Entry, c: &Control) {
+    let choices = Choices::of(c);
+    match &choices {
+        Some(choices) => choices.show(field),
+        None => field.set_placeholder_text(c.meta.placeholder.as_deref()),
+    }
     let text = field.delegate().and_downcast::<gtk4::Text>().unwrap();
     // GTK makes another label when a hint comes back.
     let label = text.first_child().and_downcast::<Label>();
@@ -178,10 +227,12 @@ pub(super) fn line(kept: &mut Option<Rc<Line>>, field: &Entry, c: &Control) {
     let look = look(c);
     if kept.as_ref().is_none_or(|line| line.label != label) {
         *kept = None;
-        if look == (None, None) {
+        if look == (None, None) && choices.is_none() {
             return;
         }
         *kept = Some(Rc::new(Line {
+            field: field.downgrade(),
+            choices: Default::default(),
             label,
             text,
             css: Default::default(),
@@ -192,7 +243,9 @@ pub(super) fn line(kept: &mut Option<Rc<Line>>, field: &Entry, c: &Control) {
     }
     let line = kept.as_ref().unwrap();
     line.look.set(look);
-    if look.1.is_some() && line.settings.borrow().is_empty() {
+    let themed = look.1.is_some() || choices.is_some();
+    line.choices.replace(choices);
+    if themed && line.settings.borrow().is_empty() {
         line.follow();
     }
     // Large letters reach into the padding above and below the text and end at the border, as in a
@@ -217,7 +270,7 @@ fn room(field: &Entry, c: &Control) -> [i32; 2] {
 }
 
 impl Line {
-    /// Keep a sized hint in its place as the field around it changes.
+    /// Keep a sized hint in its place, and a chosen one in its room, as the field's font changes.
     fn follow(self: &Rc<Self>) {
         // The theme's font, which a field without a size has, follows the system's text size.
         let settings = self.label.settings();
@@ -225,6 +278,11 @@ impl Line {
             let line = Rc::downgrade(self);
             let handler = settings.connect_notify_local(Some(name), move |_, _| {
                 if let Some(line) = line.upgrade() {
+                    if let (Some(choices), Some(field)) =
+                        (line.choices.borrow().as_ref(), line.field.upgrade())
+                    {
+                        choices.show(&field);
+                    }
                     line.style();
                 }
             });

@@ -239,3 +239,107 @@ fn seeded_a_sized_hint_follows_the_line_of_the_systems_text() {
     assert_eq!(lines[0].1, lines[1].1);
     window.close();
 }
+
+/// GTK cuts a hint that is wider than the entry's text. The widths around the one where the longer
+/// hint starts to fit find a margin or a font that the choice did not count.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_entry_shows_the_first_hint_that_gtk_does_not_cut() {
+    const LONG: &str = "Search by title";
+    for style in [
+        "",
+        " font-family=\"Exeter\"",
+        " padding=\"6px 20px\" border-width=3 border-style=\"solid\"",
+        " padding=\"6px 8px\" font-family=\"Exeter\" font-size=22 letter-spacing=1",
+        " padding=\"6px 8px\":\n          ::placeholder:\n            font-size=12",
+    ] {
+        let widths = (60..260).step_by(4);
+        let fields: Vec<String> = widths
+            .map(|width| format!("        input bind=note placeholder=[\"{LONG}\", \"Find\"] aria-label=\"Note\" testId=\"{width}\" width={width}{style}\n"))
+            .collect();
+        let mut found = [0; 2];
+        for some in fields.chunks(10) {
+            let (_folder, shown) = show(&format!("      column:\n{}", some.concat()));
+            composition::wait_for_editor_frame(&shown.state.window);
+            for id in shown.controls.keys() {
+                let widget = shown.widget(id);
+                let entry = widget.downcast_ref::<Entry>().unwrap();
+                let text = entry.delegate().and_downcast::<gtk4::Text>().unwrap();
+                let label = text.first_child().and_downcast::<Label>().unwrap();
+                let (said, room) = (label.text(), text.width());
+                assert_eq!(entry.placeholder_text(), Some(said.clone()));
+                assert!(!label.layout().is_ellipsized(), "{style} {id}: {said}");
+                let long = label.layout().copy();
+                long.set_width(-1);
+                long.set_text(LONG);
+                let fits = long.pixel_size().0 <= room;
+                assert!(said == LONG || !fits, "{style} {id}: {said} in {room}");
+                found[usize::from(said == LONG)] += 1;
+            }
+        }
+        assert!(found[0] > 2 && found[1] > 2, "{style}: {found:?}");
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_entry_chooses_its_hint_again_when_the_theme_font_grows() {
+    // GTK keeps the hint while the field has a text.
+    for text in ["", "typed"] {
+        let field = format!("      input value=\"{text}\" placeholder=[\"Search by title\", \"Find\"] aria-label=\"Note\" testId=\"field\" width=140\n");
+        let (_folder, shown) = show(&field);
+        composition::wait_for_editor_frame(&shown.state.window);
+        let widget = shown.widget("field");
+        let entry = widget.downcast_ref::<Entry>().unwrap();
+        assert_eq!(entry.text(), text);
+        let says = |hint: &str| entry.placeholder_text().as_deref() == Some(hint);
+        assert!(says("Search by title"));
+        let settings = entry.settings();
+        let font = settings.gtk_font_name();
+        settings.set_gtk_font_name(Some("Sans 20"));
+        let grown = says("Find");
+        settings.set_gtk_font_name(font.as_deref());
+        assert!(grown && says("Search by title"), "{text}");
+    }
+}
+
+/// The entry's attributes hold its language, and GTK draws the hint with them.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_entry_measures_its_hint_with_its_attributes() {
+    let field = "      input bind=note placeholder=[\"Search by title\", \"Find\"] aria-label=\"Note\" testId=\"field\" width=140\n";
+    let (_folder, shown) = show(field);
+    let widget = shown.widget("field");
+    let entry = widget.downcast_ref::<Entry>().unwrap();
+    assert_eq!(entry.placeholder_text().as_deref(), Some("Search by title"));
+    let attrs = pango::AttrList::new();
+    attrs.insert(pango::AttrInt::new_letter_spacing(10 * pango::SCALE));
+    entry.set_attributes(&attrs);
+    let settings = entry.settings();
+    let font = settings.gtk_font_name();
+    settings.set_gtk_font_name(Some("Sans 9"));
+    let hint = entry.placeholder_text();
+    settings.set_gtk_font_name(font.as_deref());
+    assert_eq!(hint.as_deref(), Some("Find"));
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn an_entry_chooses_its_hint_again_when_its_width_changes() {
+    let app = "component App:\n  state note = \"\"\n  view:\n    column:\n      input bind=note placeholder=[\"Search by title\", \"Find\"] aria-label=\"Note\" testId=\"field\" width=\"20%\"\n";
+    let folder = tempfile::tempdir().unwrap();
+    let host = Host::boot(compile(folder.path(), app), "/", (), (), (800, 400)).unwrap();
+    let sizes = [(1, 400), (2, 800)];
+    let steps = sizes.map(|(shown, width)| [Action::Presented(shown), Action::Size(width, 400)]);
+    let frames = replies(host, steps.into_iter().flatten().chain([Action::End]));
+    let mut state = super::super::semantics::button_window(mpsc::channel().0);
+    let hints = frames.into_iter().map(|frame| {
+        let is_field = |c: &&Control| c.kind == Kind::Field;
+        let target = frame.controls.iter().find(is_field).unwrap().target;
+        state.present(frame).unwrap();
+        let entry = state.widgets[&target].widget.downcast_ref::<Entry>();
+        entry.unwrap().placeholder_text().unwrap().to_string()
+    });
+    let hints: Vec<String> = hints.collect();
+    assert_eq!(hints, ["Search by title", "Find", "Search by title"]);
+}

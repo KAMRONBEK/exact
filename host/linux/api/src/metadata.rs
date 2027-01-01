@@ -21,13 +21,14 @@ fn join(stack: &mut Stack, other: &Stack) -> Option<()> {
 }
 
 fn reserved(key: &str) -> bool {
-    // The painter reads a dialog's backdrop and the size of a field's hint from the dataset. Pages
-    // change at once here. A frame without a height always takes that of its document.
+    // The dataset gives a dialog's backdrop, and the size of a field's hint and whether it is one of
+    // several. Pages change at once here. A frame without a height always takes that of its document.
     !matches!(
         key,
         "exact-backdrop-color"
             | "exact-backdrop-filter"
             | "exact-frame-sizing"
+            | "exact-placeholder-choices"
             | "exact-placeholder-size"
             | "exact-view-transition-new"
             | "exact-view-transition-old"

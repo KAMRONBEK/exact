@@ -994,6 +994,29 @@ fn a_list_that_opens_changes_the_field_that_controls_it() {
     assert!(!after.changed(&before, id("Show")));
 }
 
+#[test]
+fn a_field_says_its_hint_beside_its_name() {
+    let mut display = open(
+        r#"component App:
+  view:
+    column align-items="stretch" height=300:
+      input aria-label="Catalog" placeholder=["Find books", "Find"]
+      input aria-label="Town" placeholder="Town"
+"#,
+    );
+    let watch = read(&mut display);
+    let before = watch.tree();
+    let field = named(&before, "Catalog").id;
+    assert_eq!(before.hint(field), Some("Find books"));
+    // A reader hears the same words once.
+    assert_eq!(before.hint(named(&before, "Town").id), None);
+    send(&mut display, Input::Resize((70, 300), 96));
+    send(&mut display, Input::Expose);
+    let after = watch.tree();
+    assert_eq!(after.hint(field), Some("Find"));
+    assert!(after.changed(&before, field));
+}
+
 /// The roles and states are those that Chromium gives the same page.
 #[test]
 fn seeded_an_item_of_a_tree_or_a_menu_says_whether_it_is_on() {

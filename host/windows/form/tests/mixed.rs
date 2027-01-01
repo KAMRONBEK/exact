@@ -22,6 +22,8 @@ mod alone;
 mod conversion;
 #[path = "desktop/device.rs"]
 mod device;
+#[path = "desktop/hints.rs"]
+mod hints;
 #[path = "../../tests/desktop/isolated.rs"]
 mod isolated;
 #[path = "../../tests/desktop/process.rs"]
@@ -209,7 +211,7 @@ impl IUIAutomationPropertyChangedEventHandler_Impl for Changes_Impl {
         id: UIA_PROPERTY_ID,
         new: &windows::Win32::System::Variant::VARIANT,
     ) -> Result<()> {
-        if id == UIA_ValueValuePropertyId {
+        if [UIA_ValueValuePropertyId, UIA_HelpTextPropertyId].contains(&id) {
             let _ = self.0.send(windows_core::BSTR::try_from(new)?.to_string());
         }
         Ok(())
@@ -502,6 +504,7 @@ unsafe fn check_supplied_plan() -> Result<()> {
 
 unsafe fn exercise() -> Result<()> {
     check_supplied_plan()?;
+    hints::check()?;
     let page = Form::open((640, 480)).unwrap().stage().unwrap();
     let mut app = App(Command::new(env!("CARGO_BIN_EXE_exact-windows-form"))
         .spawn()

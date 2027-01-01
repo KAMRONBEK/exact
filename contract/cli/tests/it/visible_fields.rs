@@ -1005,16 +1005,14 @@ component Search(name: string, longHint: string, shortHint: string):
             "/",
         )
         .unwrap();
-        let fallback = matches!(host, "linux" | "windows");
         let field = id(&r, "query");
-        for (language, fitted, last) in [
-            ("en", "Find books\nFind", "Find"),
-            ("de", "Nach Titel oder Autor suchen\nSuchen", "Suchen"),
-            ("fr", "Par titre\n", "Par titre"),
-            ("it", "\n", ""),
-            ("en", "Find books\nFind", "Find"),
+        for (language, expected) in [
+            ("en", "Find books\nFind"),
+            ("de", "Nach Titel oder Autor suchen\nSuchen"),
+            ("fr", "Par titre\n"),
+            ("it", "\n"),
+            ("en", "Find books\nFind"),
         ] {
-            let expected = if fallback { last } else { fitted };
             r.dispatch(id(&r, language), Event::Press).unwrap();
             assert_eq!(field, id(&r, "query"));
             for node in [field, id(&r, "direct")] {

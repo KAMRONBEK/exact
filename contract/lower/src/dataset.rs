@@ -685,7 +685,7 @@ impl Lowerer<'_> {
         self.profile != crate::Profile::Terminal
             && matches!(
                 self.cx.named_host,
-                None | Some("ios" | "macos" | "web" | "android")
+                None | Some("ios" | "macos" | "web" | "android" | "linux" | "windows")
             )
     }
 

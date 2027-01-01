@@ -23,7 +23,13 @@ pub fn hint_size(plan: &Plan) -> bool {
         any(not(exact_core_product), exact_apple_hint_choices, exact_hint_size)
     )
 ))]
-pub(super) const CHOICES: &str = "exact-placeholder-choices";
+pub(crate) const CHOICES: &str = "exact-placeholder-choices";
+
+/// Whether this dataset says that each line of the placeholder is a hint of its own.
+#[cfg(not(exact_core_no_std))]
+pub fn placeholder_choices(data: &str) -> bool {
+    exact_core_eval::native_props::string_property(data, CHOICES).as_deref() == Some("true")
+}
 
 #[cfg(not(exact_core_no_std))]
 pub fn hint_choices(plan: &Plan) -> bool {

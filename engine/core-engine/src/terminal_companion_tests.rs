@@ -14,6 +14,37 @@ impl StyledPlatform for Cell {
     }
 }
 
+/// A hint is drawn in the language of its field, where the same words can take another width.
+#[test]
+fn a_hint_is_measured_in_the_language_of_its_field() {
+    struct Wide;
+    impl StyledPlatform for Wide {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let wide = r.runs[0].style.language.tag() == "ja";
+            Metrics::new(if wide { 200. } else { 50. }, 16., 12.)
+        }
+    }
+    for (language, expected) in [("en", "Search by title"), ("ja", "Find")] {
+        let source = format!("component App\n  state note = \"\"\n  view\n    input bind=note lang=\"{language}\" placeholder=[\"Search by title\", \"Find\"] aria-label=\"Note\" width=120\n");
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("app.contract");
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::CompileSession::for_target(Some("linux")).compile_path(&path);
+        let viewport = Viewport {
+            width: 640.,
+            height: 384.,
+            font: 16.,
+        };
+        let links = exact_core_link::terminal();
+        let mut engine: CoreEngine =
+            CoreEngine::open_terminal(plan.unwrap(), 1, Box::new(Wide), viewport, links).unwrap();
+        engine.open("/").unwrap();
+        let (_, companion) = engine.take_revision_with_terminal(None).unwrap().unwrap();
+        let hint = companion.nodes.values().find_map(|m| m.placeholder.clone());
+        assert_eq!(hint.as_deref(), Some(expected), "{language}");
+    }
+}
+
 fn open_terminal(source: &str) -> CoreEngine {
     let plan = contract::compile(source).unwrap();
     let mut engine: CoreEngine = CoreEngine::open_terminal(

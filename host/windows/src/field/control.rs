@@ -312,6 +312,18 @@ impl Control {
         })
     }
 
+    /// Show other words for the hint of the editor that is open. It keeps its text, selection and
+    /// composition. An editor whose hint comes or goes is opened again.
+    pub fn set_hint(&self, hint: Option<&super::Hint>) -> Result<()> {
+        let Some(hint) = hint.filter(|hint| self.line.set_placeholder(&hint.text)) else {
+            return Ok(());
+        };
+        if let Some(access) = &self.access {
+            access.set_help(&hint.text);
+        }
+        unsafe { self.invalidate(WM_SIZE) }
+    }
+
     pub fn set_width(&self, dips: i32) -> Result<()> {
         if self.multiline {
             self.store()
