@@ -294,13 +294,17 @@ impl Pages {
     }
 
     /// Two pages without pictures, first the one beneath, which are each drawn once and then show as `frames` say. Each has a
-    /// box, and the one beneath stays in its own.
+    /// box, and the one beneath stays in its own. Only Android shows pages like this. On Windows there are none, as
+    /// Direct3D 11 takes no constants from the middle of a buffer.
     pub fn cards(
         &mut self,
         [width, height]: [u32; 2],
         pages: [(&Page, [f32; 4]); 2],
         frames: &[[Card; 2]],
     ) -> Vec<Vec<u8>> {
+        if cfg!(windows) {
+            return vec![];
+        }
         let mut next = || {
             self.next += 1 << 10;
             self.next
