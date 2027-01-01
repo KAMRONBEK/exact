@@ -26,6 +26,7 @@ fn caltrain_app(app: &Path) {
         fs::copy(entry.path(), data.join("src").join(entry.file_name())).unwrap();
     }
     let seam = toml::Value::try_from(tree.join("data/seam")).unwrap();
+    let schedule = toml::Value::try_from(tree.join("apps/caltrain/schedule")).unwrap();
     fs::write(
         data.join("Cargo.toml"),
         format!(
@@ -34,6 +35,7 @@ name = "caltrain-data"
 version = "0.1.0"
 edition = "2021"
 [dependencies]
+caltrain-schedule = {{ path = {schedule} }}
 exact-data-seam = {{ path = {seam} }}
 "#
         ),

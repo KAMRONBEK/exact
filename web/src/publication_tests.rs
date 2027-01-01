@@ -830,12 +830,17 @@ fn the_accent_is_written_where_the_app_or_its_design_sets_one() {
     // use both has no use for the variable.
     let local = "accent-color:#224466ff;--exact-accent:#224466ff;";
     assert!(page(&request).contains(local));
+    // A link keeps the accent of the page.
+    let link = ":root{--exact-linktext:var(--exact-accent, light-dark(#0b66d6ff, #68a5feff))}";
+    assert!(page(&request).contains(link));
     let source = request.app.join("app.contract");
     let both = std::fs::read_to_string(&source).unwrap();
     for (used, other) in [("AccentColor", "Canvas"), (" accent-color=\"#224466\"", "")] {
         assert!(both.contains(used));
         std::fs::write(&source, both.replace(used, other)).unwrap();
-        assert!(!page(&request).contains("--exact-accent:"), "{used}");
+        let html = page(&request);
+        assert!(!html.contains("--exact-accent:"), "{used}");
+        assert!(!html.contains("--exact-linktext:"), "{used}");
     }
     std::fs::write(&source, both).unwrap();
     std::fs::write(

@@ -82,10 +82,11 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
     for host in ["ios", "macos", "android"] {
         let error = refusal(&app, host).expect(host);
-        assert!(
-            error.contains("`frames`") && error.contains("without dataActor"),
-            "{error}"
-        );
+        let fix = match host {
+            "android" => "remove dataActor",
+            _ => "without dataActor",
+        };
+        assert!(error.contains("`frames`") && error.contains(fix), "{error}");
     }
     app.write(
         "app.ts",

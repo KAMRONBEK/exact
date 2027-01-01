@@ -402,7 +402,9 @@ fn build_request_checks_the_plan_before_prebuilding() {
     let refused = build_request_from(&request, &unsupported, prebuild_probe);
     assert_eq!(refused.findings[0].id, "apple.check-failed");
     assert!(
-        refused.findings[0].message.contains("a local HTML file"),
+        refused.findings[0]
+            .message
+            .contains("an HTTPS address needs `navigate=`"),
         "{refused:?}"
     );
 

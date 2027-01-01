@@ -4887,7 +4887,7 @@ path too, but [Android treats a query path as a wildcard](https://developer.andr
 
 The app controls backup. Exact ignores a library’s `android:allowBackup`,
 `android:fullBackupContent` and `android:dataExtractionRules`. To keep a device ID
-on one device, set `host.android.backupExcludes` in [app.json](../contract/reference/APP-JSON.md).
+on one device, set `host.android.backupExcludes` in `app.json` (see `contract/reference/APP-JSON.md`).
 
 Inside `<application>`, copy a `<meta-data>` with a literal value or an
 [XML file](#name-an-xml-file-in-the-manifest), or a

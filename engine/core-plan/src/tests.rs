@@ -473,6 +473,15 @@ component Page
             .filter(|k| support::keys().any(|name| name == k.as_str()))
             .cloned(),
     );
+    let peers = contract::compile(
+        "routes nav:\n  tab feed \"/\"\n    newest \"/new\" peer\ncomponent App:\n  view:\n    main:\n      outlet\ncomponent Feed:\n  view:\n    text \"Feed\"\n",
+    )
+    .unwrap();
+    let peers = DYNAMIC.admit(&peers).unwrap();
+    assert!(peers.missing.is_empty(), "{:?}", peers.missing);
+    let peer = "routes.presentation.peer";
+    assert_eq!(peers.used.get(peer), Some(&1));
+    keys.insert(peer.into());
     let poll_src = r#"
 type Reading = {
   timestamp: number,

@@ -652,13 +652,7 @@ fn seeded_missing_account_app_sources_are_refused_before_linking() {
         ),
     ] {
         std::fs::write(&module, &script).unwrap();
-        if name == "emptyProfile" {
-            // A computed placeholder still needs a synchronous value.
-            let error = check(&source).err().expect(name);
-            assert!(error.to_string().contains("resources.placeholder"));
-        } else {
-            check(&source).unwrap();
-        }
+        check(&source).unwrap();
         std::fs::remove_file(&module).unwrap();
         let refusal = check(&source).err().expect(name).outcome();
         let [finding] = refusal.findings.as_slice() else {

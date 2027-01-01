@@ -8,6 +8,6 @@ gate = false
 
 package = "exact-engine-carrier"
 
-paths = ["engine/carrier", "apps/caltrain/data"]
+paths = ["engine/carrier", "apps/caltrain/data", "apps/caltrain/schedule"]
 
 reason = "Caltrain's carrier built from its data crate, cold and then from its cache, answering defaultLocation over the pipe, and a data crate with a workspace, a lock, a build script and state of its own. A cold build compiles the runner: about 12 s of wall time on the shared machine."

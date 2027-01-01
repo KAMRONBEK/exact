@@ -39,7 +39,7 @@ component Probe:
       text "exists" testId="now"
       text "old" testId="status"
       button "Disabled" testId="disabled" disabled=true press=under
-      input type="password" value=value input=edit maxlength=1 aria-label="PIN" testId="pin"
+      input type="password" value=value input=edit aria-label="PIN" testId="pin"
       column role="button" testId="outer" press=under width="12rem" height=42:
         button "Inner" testId="inner" press=over width="12rem" height=42
       column role="button" testId="parent" press=under width="12rem" height=42:
@@ -49,7 +49,7 @@ component Probe:
       column testId="group":
         text "Control"
         input type="range" value=amount min=0 max=9 step=3 change=slide testId="range" aria-label="Range"
-      button "Far" testId="far" press=under position="absolute" top=4000
+      button "Far" testId="far" press=under position="absolute" top=-4000
 "#;
 
 fn run(steps: &str, seed: &str) -> Value {
@@ -655,7 +655,7 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
         (
             "",
             "  type \"q\" \"AB\"\n  expect text \"echo\" == \"A\"",
-            "expected \"AB\", got \"A\"",
+            "at most 1 characters, its `maxlength`",
         ),
         (
             "",
@@ -674,7 +674,11 @@ fn seeded_web_inputs_need_the_intended_control_and_value() {
             "  type \"q\" \"X\"",
             "expected \"X\", got \"Z\"",
         ),
-        ("", "  type \"pin\" \"private\"", "secure value withheld"),
+        (
+            "transformed",
+            "  type \"pin\" \"private\"",
+            "secure value withheld",
+        ),
     ] {
         let out = run(steps, seed);
         assert_eq!(out["findings"][0]["id"], "verify.false", "{out}");
