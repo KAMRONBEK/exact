@@ -1386,18 +1386,23 @@ fn prepare_inner(
                     .then(|| "404.html".into()),
             )
             .collect::<Vec<_>>();
-        Some(
-            chunk_api::policies(
-                &docs,
-                &files,
-                &import_map,
-                false,
-                plan.facts.links_wasm(),
-                plan.facts.modules.workers,
-                &collected.head_sources,
+        // The host recognizes head directives by head_policies or web_previews.
+        if docs.is_empty() && deployment.is_some() {
+            None
+        } else {
+            Some(
+                chunk_api::policies(
+                    &docs,
+                    &files,
+                    &import_map,
+                    false,
+                    plan.facts.links_wasm(),
+                    plan.facts.modules.workers,
+                    &collected.head_sources,
+                )
+                .map_err(input_error("Check host.web.head in app.json"))?,
             )
-            .map_err(input_error("Check host.web.head in app.json"))?,
-        )
+        }
     } else {
         None
     };

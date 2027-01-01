@@ -1,6 +1,10 @@
 //! The public addresses of the editor and its previews (LLP 1199 D4).
 
-use std::{collections::BTreeSet, net::SocketAddr};
+use std::{
+    collections::BTreeSet,
+    io,
+    net::{Ipv4Addr, SocketAddr, TcpListener},
+};
 
 /// A valid HTTP URL can have a host that cannot appear in frame-src or frame-ancestors.
 pub(super) fn check_policy_hosts(
@@ -110,4 +114,33 @@ pub(super) fn editor_origins(bound: SocketAddr, public_url: &str) -> Result<Stri
         origins.push(public);
     }
     Ok(origins.join(" "))
+}
+
+pub(super) fn bind_port(address: Ipv4Addr, port: u16) -> io::Result<TcpListener> {
+    TcpListener::bind((address, checked_port(address, port)?))
+}
+
+pub(super) fn checked_port(address: Ipv4Addr, port: u16) -> io::Result<u16> {
+    // On macOS a wildcard bind can succeed while another listener receives
+    // the requests for localhost on that port.
+    if address.is_unspecified() {
+        return Ok(TcpListener::bind((Ipv4Addr::LOCALHOST, port))?
+            .local_addr()?
+            .port());
+    }
+    Ok(port)
+}
+
+pub(super) fn bind_range(address: Ipv4Addr, from: u16, to: u16) -> Result<TcpListener, String> {
+    let mut last = None;
+    for port in from..=to {
+        match bind_port(address, port) {
+            Ok(listener) => return Ok(listener),
+            Err(err) => last = Some(err),
+        }
+    }
+    Err(format!(
+        "no free port on {address} in {from}..={to}: {}",
+        last.map_or_else(|| "unavailable".into(), |e| e.to_string())
+    ))
 }

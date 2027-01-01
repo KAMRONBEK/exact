@@ -463,7 +463,9 @@ EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 Give the two origins the same parent domain, as here. Use hostnames without
 underscores so the browser can match both origins in the Content Security
 Policy. If a save adds the first such preview and either hostname is invalid,
-the server reports the error and keeps serving the previous build.
+the server reports the error and keeps serving the working page. Undo that
+edit and save to see `built` again without reloading the page. If the browser
+already shows a build error, the new error replaces it.
 
 The preview port also accepts a frame whose `Sec-Fetch-Site` is `same-site`,
 but answers 403 if it is `cross-site`.

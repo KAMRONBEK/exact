@@ -2,6 +2,41 @@
 use super::*;
 
 #[test]
+fn dev_shows_the_preview_refusal_when_it_replaces_a_syntax_error() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.json"),
+        r#"{"app":{"id":"org.example.gallery","name":"Gallery"},"web_previews":{"paths":"dev"}}"#,
+    )
+    .unwrap();
+    let entry = dir.path().join("app.contract");
+    fs::write(&entry, "component Broken\n").unwrap();
+    let mut server = DevServer::bind(dir.path().into(), Some(0), false, false).unwrap();
+    server.preview_origin = Some("https://bad_host.example".into());
+    let syntax = server.refresh();
+    assert!(!syntax.passed);
+    fs::write(
+        &entry,
+        r#"component App:
+  view:
+    iframe src="/story" title="Story" sandbox="allow-scripts allow-same-origin"
+"#,
+    )
+    .unwrap();
+    let refused = server.refresh();
+    assert!(
+        !refused.passed && refused.summary.contains("EXACT_DEV_PREVIEW_URL"),
+        "{}",
+        refused.summary
+    );
+    let (status, _, body) = request(&server, "GET", "/", "");
+    assert_eq!(status, 500);
+    assert!(body.contains("bad_host.example"), "{body}");
+    assert_ne!(refused.revision, syntax.revision);
+    assert!(server.refresh().repeated);
+}
+
+#[test]
 fn dev_server_reads_public_url_from_environment() {
     const EXPECTED: &str = "EXACT_TEST_EXPECTED_PUBLIC_URL";
     if let Ok(expected) = std::env::var(EXPECTED) {

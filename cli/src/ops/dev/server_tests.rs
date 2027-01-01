@@ -63,6 +63,12 @@ fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
 }
 
 #[test]
+fn lan_dev_chooses_an_ephemeral_port_on_loopback_before_the_wildcard_bind() {
+    assert_ne!(origins::checked_port(Ipv4Addr::UNSPECIFIED, 0).unwrap(), 0);
+    assert_eq!(origins::checked_port(Ipv4Addr::LOCALHOST, 0).unwrap(), 0);
+}
+
+#[test]
 fn lan_dev_accepts_an_implicit_port_only_for_http_port_80() {
     let ip = Ipv4Addr::new(192, 168, 1, 20);
     let mut bound = SocketAddr::from((Ipv4Addr::UNSPECIFIED, 80));
@@ -86,6 +92,26 @@ fn serve_files(dir: &Path) -> DevServer {
 fn request(server: &DevServer, method: &str, path: &str, headers: &str) -> (u16, String, String) {
     let stream = TcpStream::connect(server.bound).unwrap();
     super::super::dev_tests::http_request(stream, method, path, headers)
+}
+
+#[test]
+fn dev_refuses_head_with_the_get_headers_and_no_body() {
+    let dir = tempfile::tempdir().unwrap();
+    let server = serve_files(dir.path());
+    let oversized = "/".repeat(MAX_HEADER_LINE);
+    for (path, extra, status) in [
+        ("/", "Origin: https://other.example\r\n", 403),
+        ("/", "Bad header\r\n", 400),
+        (oversized.as_str(), "", 431),
+    ] {
+        let (code, headers, body) = request(&server, "GET", path, extra);
+        assert_eq!(code, status);
+        assert!(!body.is_empty());
+        assert_eq!(
+            request(&server, "HEAD", path, extra),
+            (code, headers, String::new())
+        );
+    }
 }
 
 #[test]

@@ -1252,6 +1252,12 @@ fn a_compile_budget_refusal_keeps_the_page_until_a_smaller_edit() {
     assert_eq!(refused.revision, first.revision);
     assert_eq!(http_get(server.port(), "/").2, page.2);
 
+    edit("text \"First\"");
+    let undone = server.refresh();
+    assert!(undone.passed && !undone.repeated);
+    assert_eq!(undone.revision, first.revision);
+    assert!(server.refresh().repeated);
+
     edit("text \"Recovered\"");
     let recovered = server.refresh();
     assert!(recovered.passed, "{}", recovered.summary);

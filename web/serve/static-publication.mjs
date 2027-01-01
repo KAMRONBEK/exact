@@ -265,7 +265,8 @@ export function staticPublication(dist, {previewOrigin} = {}) {
   // A worker runs the module of a provider or of the app's sources, written in Rust.
   const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
   const stateless = [...files.keys()].some(file => /^assets\/call\.[0-9a-f]{12}\.mjs$/.test(file));
-  const shape = policyShape(!!result.head_policies, !!views);
+  const head = !!(result.head_policies || result.web_previews);
+  const shape = policyShape(head, !!views);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
     if (policies.has(file)) throw Error('Duplicate recorded policy for ' + file);
@@ -374,7 +375,7 @@ export function staticPublication(dist, {previewOrigin} = {}) {
       maps.pop();
     }
     const sharedBoot = scripts.some(({regionBoot}) => regionBoot);
-    if (!policy && (sharedBoot || maps.length || reader && all.length || result.head_policies && all.some(s => s.inHead))) {
+    if (!policy && (sharedBoot || maps.length || reader && all.length || head && all.some(s => s.inHead))) {
       throw Error('Missing recorded policy for ' + file);
     }
     if (policy) {
@@ -405,7 +406,7 @@ export function staticPublication(dist, {previewOrigin} = {}) {
         }
         inventoried(app.slice(1), source);
       }
-      if (prefix !== '/regions/' || (maps[0].inHead && result.head_policies
+      if (prefix !== '/regions/' || (maps[0].inHead && head
           ? !validSiteMap({...other, imports: site})
           : Object.keys(other).length || Object.keys(site).length)) {
         throw Error(source + ' has unsupported entries');
