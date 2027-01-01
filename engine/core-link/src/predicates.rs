@@ -194,7 +194,9 @@ pub fn native_tabs(p: &Plan, photos: bool) -> NativeTabs {
 /// Follows the engine's projection. A bound value counts for every word it can take.
 pub fn select_tab_bars(p: &Plan, photos: bool, include: impl Fn(NodesId) -> bool) -> NativeTabs {
     let mut found = NativeTabs::default();
-    exact_core_plan::visit_native_tab_bars(p, photos, include, |_, remote| {
+    let mut index = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(p, &mut index);
+    exact_core_plan::visit_native_tab_bars(&mounts, photos, include, |_, remote| {
         found.bar = true;
         found.remote_icons |= remote;
     });

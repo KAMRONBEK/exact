@@ -3,10 +3,12 @@
 //! such a panel by `navigation.tab-panel`. Beside it, the navigation choices a product's
 //! links hold: whether the plan declares a tab, and whether it sets a native bar.
 use crate::{
+    closed_words,
     sites::{enclosing, node_bindings, BindingKey},
     vocab::PropId,
 };
-use exact_plan::{BindingKind, NodesId, Opcode, Plan, StrId};
+use alloc::{collections::BTreeSet, vec::Vec};
+use exact_plan::{ArmsId, BindingKind, BindingsRow, NodesId, Opcode, Plan, StrId};
 
 /// Panels under a navigation root, in declaration order. The admission census
 /// counts only direct literals. Tab selection also recognises a constant derive.
@@ -60,18 +62,19 @@ pub fn tabs(p: &Plan) -> u32 {
     }
 }
 
-/// Visits each tab list that can become a native bar, with whether it needs remote icons.
-pub fn visit_native_tab_bars(
-    p: &Plan,
+/// Visits each tab list that can become a native bar, with whether it needs remote icons. An icon
+/// can stand in a component that the tab calls.
+pub fn visit_native_tab_bars<const SELECT: u32>(
+    mounts: &crate::Mounts<'_, SELECT>,
     photos: bool,
     include: impl Fn(NodesId) -> bool,
     mut visit: impl FnMut(NodesId, bool),
 ) {
     use crate::native_tables::{bundled_tab_icon, remote_tab_icon};
     use crate::vocab::{NodeType, StyleId};
-    use crate::{any_word, enclosing_row};
     use alloc::collections::BTreeMap;
     use exact_plan::NodesRow;
+    let p = mounts.plan;
     if p.routes.iter().filter(|r| r.tab).nth(1).is_none() {
         return;
     }
@@ -92,33 +95,91 @@ pub fn visit_native_tab_bars(
             })
         })
     };
+    let nearest = |n: &NodesRow| mounts.nearest(n.parent, n.arm);
     let mut bars = BTreeMap::new();
     let images = NodeType::Image as u8;
     for image in p.nodes.iter().filter(|n| n.node_type == images) {
-        // A for inside an if has no direct node parent until the enclosing arm.
-        let row = |n: &NodesRow| enclosing_row(p, n).map(|id| (id, p.node(id)));
-        let Some((id, tab)) = row(&image).filter(|(_, tab)| role(tab, "tab")) else {
-            continue;
-        };
-        let Some((bar, _)) =
-            row(&tab).filter(|(id, bar)| include(*id) && role(bar, "tablist") && !drawn(bar))
-        else {
-            continue;
-        };
-        for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
-            let local = any_word(p, &b, |s| s.starts_with("symbol:") || bundled_tab_icon(s));
-            let remote = photos && any_word(p, &b, remote_tab_icon);
-            if !local && !remote {
-                continue;
+        let tabs = nearest(&image).into_iter().map(|id| (id, p.node(id)));
+        for (id, tab) in tabs.filter(|(_, tab)| role(tab, "tab")) {
+            for bar in nearest(&tab) {
+                let row = p.node(bar);
+                if !include(bar) || !role(&row, "tablist") || drawn(&row) {
+                    continue;
+                }
+                let (mut local, mut remote) = (false, false);
+                for b in node_bindings(p, &image).filter(|b| b.is_prop(PropId::ImageSource)) {
+                    mounts.visit_sources(id, b, |word| {
+                        local |=
+                            word.is_none_or(|s| s.starts_with("symbol:") || bundled_tab_icon(s));
+                        remote |= photos && word.is_none_or(remote_tab_icon);
+                    });
+                }
+                if !local && !remote {
+                    continue;
+                }
+                let (first, many, photo) = bars.entry(bar).or_insert((id, false, false));
+                *many |= id != *first || tab.parent.is_none() && tab.arm.is_some();
+                *photo |= remote;
             }
-            let (first, many, photo) = bars.entry(bar).or_insert((id, false, false));
-            *many |= id != *first || tab.parent.is_none() && tab.arm.is_some();
-            *photo |= remote;
         }
     }
     for (bar, (_, many, remote)) in bars {
         if many {
             visit(bar, remote);
+        }
+    }
+}
+
+impl<const SELECT: u32> crate::Mounts<'_, SELECT> {
+    fn nearest(&self, parent: Option<NodesId>, arm: Option<ArmsId>) -> Vec<NodesId> {
+        self.ancestors_until(parent, arm, None, |_, _, _| true)
+    }
+
+    /// Visits each word that `binding` of a child of `tab` can take, and `None` where it can take
+    /// others. A prop of a component takes what the calls in `tab` pass, so that the same component
+    /// elsewhere has no say.
+    fn visit_sources(
+        &self,
+        tab: NodesId,
+        binding: BindingsRow,
+        mut visit: impl FnMut(Option<&str>),
+    ) {
+        let p = self.plan;
+        let mut seen = BTreeSet::new();
+        let mut pending = Vec::from([binding]);
+        while let Some(binding) = pending.pop() {
+            let (mut props, mut closed) = (Vec::new(), false);
+            if SELECT & crate::COMPONENTS != 0 {
+                let results = crate::code::results::<true>(p, binding.expr, |id| {
+                    props.extend(p.component_prop(id).map(|prop| (id, prop)));
+                    true
+                });
+                closed = results.iter().all(Option::is_some);
+                let words = results.iter().flatten().filter_map(|v| v.as_str());
+                words.for_each(|s| visit(Some(s)));
+            }
+            // The values of a state slot are known where the whole binding reads it.
+            closed = closed || props.is_empty() && closed_words(p, &binding, |s| visit(Some(s)));
+            if !closed {
+                visit(None);
+            }
+            for (id, (def, prop)) in props {
+                if !seen.insert(id) {
+                    continue;
+                }
+                for call in p.component_uses.iter().filter(|u| u.def == def) {
+                    if !self.nearest(call.parent, call.arm).contains(&tab) {
+                        continue;
+                    }
+                    match call.args.iter().nth(prop as usize) {
+                        Some(arg) => pending.push(BindingsRow {
+                            expr: p.arg(arg).expr,
+                            ..binding
+                        }),
+                        None => visit(None),
+                    }
+                }
+            }
         }
     }
 }

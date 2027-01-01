@@ -307,9 +307,10 @@ component Framed(src: string):
     }
 }
 
-/// iOS draws its own tab bar when it finds an icon among the children of the tabs.
+/// iOS draws its own tab bar when the children of the tabs include icons. A shared icon is such a
+/// child. An icon in a box is not, whether the box is shared or not.
 #[test]
-fn an_image_root_in_a_tab_keeps_the_native_bar() {
+fn a_shared_icon_keeps_the_native_tab_bar() {
     let source = r#"routes nav:
   tab home "/"
   tab search "/search"
@@ -317,33 +318,82 @@ component App:
   action pick(name: string):
     nav = select(nav, name)
   view:
-    main navigationKey=`${top(nav).id}`:
-      for t in nav.tabs key=t.name:
-        column role="tabpanel" id=`panel-${t.name}`:
-          for e in t.stack key=e.id:
-            column navigationKey=`${e.id}`:
-              Icon(src="https://example.com/a.png")
-              Icon(src="https://example.com/b.png")
+    column:
+      Icon(src="https://example.com/a.png", on=true)
+      Icon(src="https://example.com/b.png", on=false)
       row role="tablist":
-        button role="tab" appearance="none" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home"):
-          Icon(src="https://example.com/home.png")
+        button role="tab" appearance="none" aria-selected=(nav.tab == "home") press=pick("home"):
+          Icon(src="HOME", on=(nav.tab == "home"))
           text "Home"
-        button SEARCH appearance="none" aria-controls="panel-search" aria-selected=(nav.tab == "search") press=pick("search"):
-          Icon(src="https://example.com/search.png")
+        button SEARCH appearance="none" aria-selected=(nav.tab == "search") press=pick("search"):
+          Icon(src="FIND", on=(nav.tab == "search"))
           text "Search"
-component Icon(src: string):
+component Icon(src: string, on: bool):
+  derive url = on ? src : src
+  view:
+ICON
+component Picture(src: string):
   view:
     image src alt="" width=20 height=20
 "#;
-    for search in [
+    let image = r#"    image src alt="" width=20 height=20"#;
+    let arms = r#"    if on:
+      image src alt="" width=20 height=20
+    else:
+      image src alt="" width=20 height=20 opacity=0.5"#;
+    let boxed = r#"    view:
+      image src alt="" width=20 height=20"#;
+    let derived = r#"    image url alt="" width=20 height=20"#;
+    let nested_choice = "    Picture(src=(on ? src : src))";
+    let (tab, search) = (
         r#"role="tab""#,
         r#"role="tab button" rel="search" tabPlacement="separate""#,
+    );
+    let https = [
+        "https://example.com/home.png",
+        "https://example.com/find.png",
+    ];
+    let bundled = ["assets/home.png", "assets/find.png"];
+    let other = ["assets/home.jpg", "assets/find.jpg"];
+    let remote = Some(true);
+    for (name, icon, role, [home, find], bar) in [
+        ("image", image, tab, https, remote),
+        ("search", image, search, https, remote),
+        ("conditional", arms, tab, https, remote),
+        ("nested", "    Picture(src=src)", tab, https, remote),
+        ("bundled", image, tab, bundled, Some(false)),
+        ("not an icon", image, tab, other, None),
+        ("boxed", boxed, tab, https, None),
+        ("derived", derived, tab, https, remote),
+        ("derived bundled", derived, tab, bundled, Some(false)),
+        ("derived, not an icon", derived, tab, other, None),
+        ("choice", nested_choice, tab, https, remote),
+        ("choice bundled", nested_choice, tab, bundled, Some(false)),
+        ("choice, not an icon", nested_choice, tab, other, None),
     ] {
-        let source = source.replace("SEARCH", search);
-        shares_alike(search, &source, &[("Icon", 2)]);
-        let (shared, _) = accepted(&source);
-        let mut bars = 0;
-        exact_core_plan::visit_native_tab_bars(&shared, true, |_| true, |_, _| bars += 1);
-        assert_eq!(bars, 1, "{search}");
+        let source = source
+            .replace("ICON", icon)
+            .replace("SEARCH", role)
+            .replace("HOME", home)
+            .replace("FIND", find);
+        let (shared, inline) = accepted(&source);
+        assert!(uses(&shared).contains(&("Icon", 4)), "{name}: not shared");
+        for (sharing, plan) in [("shared", &shared), ("inline", &inline)] {
+            let tabs = exact_core_link::native_tabs(plan, true);
+            let found = tabs.bar.then_some(tabs.remote_icons);
+            assert_eq!(found, bar, "{name}, {sharing}");
+            let bundled = exact_core_link::plan_uses_native_tab_bar(plan);
+            assert_eq!(bundled, bar == Some(false), "{name}, {sharing}");
+            let mut index = exact_core_plan::ComponentCache::default();
+            let mounts: exact_core_plan::Mounts<'_> =
+                exact_core_plan::Mounts::new(plan, &mut index);
+            let can_hide = mounts.apple_visibility(true);
+            let list = plan.nodes.iter().position(|n| {
+                exact_core_plan::node_bindings(plan, &n)
+                    .any(|b| exact_core_plan::BindingKey::direct_text(&b, plan) == Some("tablist"))
+            });
+            let list = exact_plan::NodesId(list.unwrap() as u32);
+            assert_eq!(can_hide(list), bar.is_none(), "{name}, {sharing}");
+        }
     }
 }

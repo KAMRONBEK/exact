@@ -475,7 +475,7 @@ impl<'p, const SELECT: u32> crate::Mounts<'p, SELECT> {
             // AppKit only replaces sidebar tabs, already covered by toolbarPlacement.
             if uikit && SELECT & crate::TABS != 0 {
                 crate::visit_native_tab_bars(
-                    p,
+                    self,
                     true,
                     |_| true,
                     |id, _| sites[id.0 as usize].bar = true,

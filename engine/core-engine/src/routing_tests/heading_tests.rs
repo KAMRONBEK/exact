@@ -682,6 +682,50 @@ component App
 }
 
 #[test]
+fn a_tab_publishes_the_icon_of_a_shared_component() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    main navigationKey=`${top(nav).id}`:
+      column flex=1 navigationKey=`${top(nav).id}`:
+        text "Page"
+      row role="tablist" height=56:
+        button role="tab" appearance="none" press=pick("home") testId="home":
+          Icon(src="assets/home.png")
+          text "Home"
+        button role="tab" appearance="none" press=pick("saved") testId="saved":
+          Icon(src="assets/saved.png")
+          text "Saved"
+component Icon(src: string):
+  derive url = src
+  view:
+    image url alt="" width=22 height=22
+"#;
+    for (folder, bundled) in [("assets/", true), ("https://example.com/", false)] {
+        let plan = contract::compile(&source.replace("assets/", folder)).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        assert!(exact_core_link::native_tabs(&plan, true).bar);
+        assert_eq!(exact_core_link::plan_uses_native_tab_bar(&plan), bundled);
+        if !bundled && cfg!(not(exact_tab_images)) {
+            continue;
+        }
+        let mut h = Host::new(&plan);
+        h.apply(&Op::Open("/"));
+        h.apply(&Op::Present);
+        for (id, title) in [("home", "4:Home"), ("saved", "5:Saved")] {
+            let tab = h.node(id);
+            let (_, spec) = h.scene.row::<exact_scene::TabBarItem>(tab).unwrap();
+            let src = format!("{folder}{id}.png");
+            assert_eq!(*spec, format!("{title}{}:{src}0:", src.len()));
+        }
+    }
+}
+
+#[test]
 fn only_the_marked_search_tab_stands_apart() {
     let source = r#"routes nav:
   tab home "/"
