@@ -98,6 +98,62 @@ fn reader_files(tmp: &tempfile::TempDir, mut sources: [String; 8]) -> Vec<PathBu
 }
 
 #[test]
+#[ignore = "checks the font sources of embedded labels and fields on iOS"]
+fn embedded_fonts_without_a_text_area() {
+    let lines = |view: &str| {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        exact_apple_tool::build::native_session::Host::default()
+            .field()
+            .native_hints()
+            .command_drain()
+            .text_styles()
+            .typography()
+            .emit(&plan)
+            .unwrap()
+            .required_sources
+            .into_iter()
+            .filter(|path| path.ends_with("NormalBox.swift") || path.ends_with("NormalLine.swift"))
+            .collect::<Vec<_>>()
+    };
+    assert!(lines(r#"text "Heading""#).is_empty());
+    let fonts = lines(r#"text "Heading" font-family="Arial, sans-serif""#);
+    assert_eq!(
+        fonts,
+        lines(r#"input aria-label="Name" font-family="Arial, sans-serif""#)
+    );
+    assert_eq!(fonts.len(), 2, "{fonts:?}");
+    let tmp = tempfile::tempdir().unwrap();
+    let (header, scene) =
+        exact_apple_tool::build::scene_headers(false, false, true, true, false, false);
+    let bridge = tmp.path().join("Scene.h");
+    let swift = tmp.path().join("Scene.swift");
+    fs::write(&bridge, header).unwrap();
+    fs::write(&swift, scene).unwrap();
+    let probe = tmp.path().join("Probe.swift");
+    fs::write(
+        &probe,
+        r#"import UIKit
+@main struct Probe {
+  static func main() {
+    let font = UIFont(name: "ArialMT", size: 64)!
+    let expected = font.ascender.rounded() - font.descender.rounded() + font.leading.rounded()
+    let label = NSAttributedString(string: "Name", attributes: [.font: font])
+    precondition(normalLineHeight(label, font) == expected)
+    precondition(normalLineHeight(font, "Name") == expected)
+    print("PASS")
+  }
+}"#,
+    )
+    .unwrap();
+    let bin = tmp.path().join("probe");
+    compile_swift_with(&[], &[&bridge, &swift, &probe, &fonts[0], &fonts[1]], &bin);
+    let sim = Simulator::fresh_named("embedded-fonts").unwrap();
+    assert!(simctl(&["spawn", &sim.id, bin.to_str().unwrap()])
+        .unwrap()
+        .contains("PASS"));
+}
+
+#[test]
 #[ignore = "compares wrapped labels and selectable text with system text on the simulator"]
 fn font_leading_matches_system_text() {
     let mut sources = line_sources(

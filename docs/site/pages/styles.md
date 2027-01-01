@@ -904,7 +904,7 @@ A placeholder colour can follow state, such as `color=(invalid ? "#bc002d" : "#6
 
 This app passes `exact check` on the web, iOS, Android and macOS. Linux refuses `::selection`.
 
-Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. Clear the field to see the hint again. Omit the size to use the editor’s font size.
+Give a search hint a fixed size while the entered text follows the reader’s body size. Here the hint stays at 16 points on iOS and macOS, 16dp on Android and 16px on Linux and the web. The field’s `letter-spacing` applies to both the hint and the entered text. Clear the field to see the hint again. Omit the size to use the editor’s font size.
 
 ```contract
 component App:
@@ -912,7 +912,7 @@ component App:
   action change(value: string):
     query = value
   view:
-    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body":
+    input value=query input=change placeholder="Search by title or author" aria-label="Search" font="-exact-body" letter-spacing=1:
       ::placeholder:
         font-size=16
 ```

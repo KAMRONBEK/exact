@@ -530,3 +530,18 @@ fn shared_host_restores_only_windows_of_plans_with_restore_state() {
         .unwrap()
         .contains("guard macRestoreWindows"));
 }
+
+#[test]
+fn menu_edits_invalidate_the_development_host() {
+    let swift = tempfile::tempdir().unwrap();
+    let key = |edit: &str| {
+        super::dev::host_key("14.0", swift.path(), |path| {
+            Ok(vec![u8::from(path.ends_with(edit))])
+        })
+        .unwrap()
+    };
+    let original = key("unrelated");
+    for source in ["MenuImage.swift", "MenuLabels.swift", "MenuPicture.swift"] {
+        assert_ne!(key(source), original, "{source}");
+    }
+}

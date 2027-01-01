@@ -495,6 +495,15 @@ fn embedded_plain_areas_use_the_same_lines_as_standalone_editors() {
 }
 
 #[test]
+fn embedded_reader_without_an_editor_uses_the_fonts_of_its_lines() {
+    let page = plan(r#"text "Read" user-select="text" font-family="Georgia, serif""#);
+    let files = host_without("").emit(&page).unwrap().required_sources;
+    let linked = |name: &str| files.iter().any(|path| path.ends_with(name));
+    assert!(linked("ReaderLayout.swift") && linked("LayoutLines.swift"));
+    assert!(!linked("EditorLines.swift"));
+}
+
+#[test]
 fn embedded_reader_and_editor_share_the_line_layout() {
     let page = plan(
         r#"column:

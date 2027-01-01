@@ -1278,7 +1278,6 @@ pub(crate) fn select_with_modules(
     s.archive_plan.mac_presenter_title = !matches!(session, Session::Origin | Session::Account)
         && s.nav_chrome
         && s.native_hints
-        && s.clear_bars
         && s.document_head
         && crate::links_optional::route_toolbars(&s);
     let piece = match s.captured {

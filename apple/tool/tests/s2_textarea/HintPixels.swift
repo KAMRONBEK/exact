@@ -165,6 +165,19 @@ extension TextAreaProbeMain {
           && attrs?[.foregroundColor] as? UIColor == .placeholderText
           && field.font?.pointSize == CGFloat(size), "uncoloured search hint")
     }
+    scene.fonts[1] = 40
+    scene.hints[1]!.editor_events = 55 << 9
+    scene.styles[1] = ExactSceneTextStyle()
+    scene.styles[1]!.node = 1
+    for spacing: Float in [2, 0] {
+      scene.styles[1]!.spacing = spacing
+      host.fieldFace(1)
+      let font =
+        field.attributedPlaceholder?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
+      check(
+        font?.pointSize == 55, "spacing \(spacing) changed the hint to \(String(describing: font))")
+    }
+    scene.hints[1]!.editor_events = 16 << 9
     let reference = UILabel()
     reference.numberOfLines = 0
     for area in [SceneTextArea(frame: frame), GrowingTextArea(frame: frame)] {

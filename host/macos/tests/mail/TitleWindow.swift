@@ -40,6 +40,7 @@ extension ExactMacAppDelegate {
     press("local")
     until("local title") { window.title == "First edition" }
     checkSheet("First edition")
+    if !macosHasHiddenTitle { return }
 
     func mark() -> Bool { window.toolbar?.items.contains { $0.view is NSImageView } == true }
     var visible: [String] = []

@@ -3,6 +3,14 @@ use super::*;
 
 /// Compute the cache invalidation key for `ExactDevHost.app` (`LLP 1258.002` D2).
 pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, String> {
+    host_key(minimum_os, swift_dir, |path| fs::read(path))
+}
+
+pub(super) fn host_key(
+    minimum_os: &str,
+    swift_dir: &Path,
+    read: impl Fn(&Path) -> std::io::Result<Vec<u8>>,
+) -> Result<String, String> {
     let mut hash = Sha256::new();
     for field in [
         env!("CARGO_PKG_VERSION"),
@@ -23,6 +31,8 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "url-result/URLPolicy.swift",
         "motion/SavedLinkFile.swift",
         "scene/SceneReads.swift",
+        "scene/MenuImage.swift",
+        "scene/MenuLabels.swift",
         "scene/MenuPicture.swift",
         "scene/Suggestions.swift",
         "scene/TokenSuggestions.swift",
@@ -56,7 +66,7 @@ pub fn dev_host_cache_key(minimum_os: &str, swift_dir: &Path) -> Result<String, 
         "../modules/packages/clipboard/swift/Sanitizer.swift",
     ] {
         let path = apple.join(source);
-        let bytes = fs::read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
+        let bytes = read(&path).map_err(|e| format!("read {}: {e}", path.display()))?;
         hash.update((bytes.len() as u64).to_le_bytes());
         hash.update(bytes);
     }

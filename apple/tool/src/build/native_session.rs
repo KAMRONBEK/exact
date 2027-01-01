@@ -540,11 +540,11 @@ impl Host {
             sources.swift(!hooks.growing_textarea, "swift/GrowingTextArea");
             hooks.growing_textarea = true;
             hooks.resize_textarea = exact_core_link::plan_uses_growing_textarea(plan);
-            hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
-            sources.swift(hooks.font_lines, "fonts/NormalBox");
-            sources.swift(hooks.font_lines, "fonts/NormalLine");
-            hooks.select_line_layout(&mut sources);
         }
+        hooks.font_lines = exact_core_link::plan_uses_custom_fonts(plan);
+        sources.swift(hooks.font_lines, "fonts/NormalBox");
+        sources.swift(hooks.font_lines, "fonts/NormalLine");
+        hooks.select_line_layout(&mut sources, editor);
         super::system_colours::attach_colours(hooks, plan, false, false, &mut sources);
         let mut selected = Selected::default();
         let vectors = selected

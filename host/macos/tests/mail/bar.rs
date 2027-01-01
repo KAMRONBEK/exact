@@ -267,6 +267,18 @@ component App:
 }
 
 #[test]
+#[ignore = "opens a titled sheet above a standard AppKit toolbar"]
+fn automatic_toolbar_keeps_the_presenting_title() {
+    let source = include_str!("title.contract").replace(r#""clear""#, r#""auto""#);
+    exercise_list_fixture(
+        false,
+        "AutoTitle",
+        &source,
+        include_str!("TitleWindow.swift"),
+    );
+}
+
+#[test]
 #[ignore = "scrolls a reading page and presents a sheet in one of two AppKit windows"]
 fn clear_toolbar_follows_the_reading_page() {
     exercise_list_fixture(
@@ -315,11 +327,7 @@ fn only_a_possible_clear_bar_links_the_window_appearance() {
         let flags = selected.archive_plan.product_rustflags();
         let lookup = "exact_mac_presenter_title";
         assert_eq!(swift.contains("applyClearToolbar"), clear, "{source}");
-        assert_eq!(
-            swift.contains("macClearToolbarTitle"),
-            presenter,
-            "{source}"
-        );
+        assert_eq!(swift.contains("macPresenterTitle"), presenter, "{source}");
         assert_eq!(swift.contains(lookup), presenter, "{source}");
         assert_eq!(header.contains(lookup), presenter, "{source}");
         assert_eq!(flags.contains(&lookup), presenter, "{source}");
@@ -332,7 +340,7 @@ fn only_a_possible_clear_bar_links_the_window_appearance() {
         (r#""auto""#, false),
     ] {
         let source = include_str!("paper.contract").replace(r#""clear""#, bar);
-        check(&source, linked, linked);
+        check(&source, linked, true);
     }
     let page = include_str!("paper.contract").replace("modal Notes", "Notes");
     let selected = check(&page, true, false);

@@ -21,7 +21,7 @@ pub(in super::super) fn exercise_list_fixture(
     fs::write(dir.join("app.contract"), contract).unwrap();
     if matches!(
         case,
-        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title"
+        "Spring" | "Share" | "Atoms" | "FieldAtoms" | "PaperTitle" | "Title" | "AutoTitle"
     ) {
         fs::create_dir(dir.join("assets")).unwrap();
         fs::write(
@@ -30,7 +30,7 @@ pub(in super::super) fn exercise_list_fixture(
         )
         .unwrap();
     }
-    if case == "Title" {
+    if matches!(case, "Title" | "AutoTitle") {
         fs::write(dir.join("assets/broken.png"), b"invalid").unwrap();
     }
     if case == "SharedPhoto" {
