@@ -1094,3 +1094,37 @@ fn a_nested_swipe_components_content_yields_its_look() {
     drop(s);
     contract::compile_path(&dir.join("app.contract")).unwrap();
 }
+
+#[test]
+fn a_type_token_write_checks_a_family_helper() {
+    let dir = reading();
+    std::fs::create_dir_all(dir.join("assets")).unwrap();
+    std::fs::copy(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../layout/corpus/data/flow-square.ttf"),
+        dir.join("assets/fixture.ttf"),
+    )
+    .unwrap();
+    let design = "forma t\n\ntheme\n  ink = #111111\n  body = 400 1rem\n";
+    let source = r#"use Card from "@acme/reading"
+font "Fixture Sans" = "assets/fixture.ttf"
+fn face(on: bool) -> string = on ? "Fixture Sans" : "serif"
+component App:
+  state on = true
+  view:
+    column:
+      text "x" font-family=face(on) font="body"
+      Card()
+"#;
+    dir.write("app.contract", source);
+    dir.write("app.forma", design);
+    let mut server = Serve::start(&dir, &[]);
+    let reply = transaction(
+        &mut server,
+        &dir,
+        json!({"op":"set-token","name":"body","value":"700 1rem"}),
+    );
+    assert_eq!(
+        reply["error"]["diagnostics"][0]["id"], "lower-font-face",
+        "{reply}"
+    );
+}

@@ -315,6 +315,7 @@ pub(crate) fn bundled_family(
     }
     crate::fonts::font_uses(
         attrs,
+        |_| None,
         |name| {
             family_tokens
                 .get(name.trim())

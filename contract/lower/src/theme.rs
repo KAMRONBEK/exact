@@ -360,10 +360,16 @@ impl Lowerer<'_> {
             self.push(LowerError { span, ..e });
         }
         crate::params::add_to(&mut design, &kinded, &identities);
-        let declared = std::sync::Arc::new(rows::Declared::new(
-            self.declared_fonts.clone(),
-            self.font_files.clone(),
-        ));
+        let mut declared =
+            rows::Declared::new(self.declared_fonts.clone(), self.font_files.clone());
+        if self.cx.keep_design_scan && !self.declared_fonts.is_empty() {
+            declared.helpers = self
+                .fns
+                .keys()
+                .filter_map(|name| Some((name.to_string(), self.string_body(name)?.clone())))
+                .collect();
+        }
+        let declared = std::sync::Arc::new(declared);
         let mut said = retained::scan(
             &mut self.cx,
             file,

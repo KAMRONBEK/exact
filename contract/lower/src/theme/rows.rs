@@ -137,6 +137,7 @@ pub struct Fonts {
 pub struct Declared {
     fonts: BTreeMap<String, DeclaredFont>,
     files: Vec<FontFile>,
+    pub(super) helpers: BTreeMap<String, Expr>,
 }
 
 /// A font file a build read: its path as the app names it, the file that
@@ -150,7 +151,11 @@ pub(crate) type FontFile = (
 
 impl Declared {
     pub(crate) fn new(fonts: BTreeMap<String, DeclaredFont>, files: Vec<FontFile>) -> Declared {
-        Declared { fonts, files }
+        Declared {
+            fonts,
+            files,
+            helpers: BTreeMap::new(),
+        }
     }
 
     /// Whether a file the build read has changed since, or its path now resolves to
@@ -935,13 +940,21 @@ fn judge(
     let (a, fonts) = (&r.attr, r.fonts.as_ref());
     // A `font-family` lowering can't read stops its element before any
     // row, and every element inside it.
-    let unread = |f: &Fonts| crate::fonts::font_use(cx, &f.declared.fonts, &f.attrs).is_err();
-    if r.within.iter().flat_map(|w| w.iter()).any(unread) {
+    let uses = |f: &Fonts| {
+        crate::fonts::font_use(cx, &f.declared.fonts, &f.attrs, |name| {
+            f.declared.helpers.get(name)
+        })
+    };
+    if r.within
+        .iter()
+        .flat_map(|w| w.iter())
+        .any(|f| uses(f).is_err())
+    {
         return Ok(false);
     }
     // A family list lowering refuses stops the element before any font
     // check (`nodes.rs`'s `font_use(expanded)?`): not judged here.
-    let uses = match fonts.map(|f| crate::fonts::font_use(cx, &f.declared.fonts, &f.attrs)) {
+    let uses = match fonts.map(uses) {
         Some(Err(_)) => return Ok(false),
         Some(Ok(uses)) => uses,
         None => Vec::new(),
