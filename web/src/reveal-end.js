@@ -4,13 +4,13 @@
 let carriedReveal=null;
 const openReveals=[];
 const revealPlaces=aims=>aims.flatMap(([port])=>[port.scrollLeft,port.scrollTop]).join();
-// The scrollers that still have to move. A row with an offset is placed at once and has no aim.
-const revealAhead=aims=>aims.filter(([port,x,y])=>x!=null&&(Math.abs(x-port.scrollLeft)>=1||Math.abs(y-port.scrollTop)>=1)).map(([port])=>port);
+// The scrollers that still have to move.
+const revealAhead=aims=>aims.filter(([port,x,y])=>Math.abs(x-port.scrollLeft)>=1||Math.abs(y-port.scrollTop)>=1).map(([port])=>port);
 // Runs just before a reveal moves anything, which takes the scrollers over from the ones before.
 // `look` tells where each scroller goes, or null once the target is not shown.
 function beginReveal(look){
-  const aims=look(),moves=aims?revealAhead(aims):[],takes=(aims??[]).filter(([,x])=>x==null).map(([port])=>port).concat(moves);
-  for(const open of openReveals)if(!open.outcome&&open.moves.some(port=>takes.includes(port)))open.outcome='superseded';
+  const aims=look(),moves=aims?revealAhead(aims):[];
+  for(const open of openReveals)if(!open.outcome&&open.moves.some(port=>moves.includes(port)))open.outcome='superseded';
   carriedReveal={look,moves,places:aims&&revealPlaces(aims),rest:0};
 }
 // Joins the reveal just before it.
@@ -66,9 +66,10 @@ function revealShown(node){
   return node.isConnected&&node.checkVisibility()&&!node.closest('[inert],dialog:modal')?.matches('[inert]')&&(!dialogs.length||dialogs.some(dialog=>dialog.contains(node)));
 }
 // Where the browser puts each scroller around an element (CSSOM View, "scroll a target into view").
-function revealAims(target,block,inline,offset){
+function revealAims(target,block,inline/*offset{*/,saved/*}else{*//*}offset*/){
   if(!revealShown(target))return null;
   const aims=[],box=target.getBoundingClientRect(),own=getComputedStyle(target);
+  /*offset{*/if(saved)aims.push([target,saved.left??target.scrollLeft,saved.top??target.scrollTop]);/*}else{*//*}offset*/
   // A script can set a percentage on an ancestor after the page loads.
   const px=(value,size)=>/*percent{*/value.includes('%')?revealPercent(value,size):parseFloat(value)||0/*}else{*/(parseFloat(value)||0)*(value.endsWith('%')?size/100:1)/*}percent*/;
   const aligned=(now,size,low,high,align)=>{
@@ -85,7 +86,6 @@ function revealAims(target,block,inline,offset){
     if(position==='absolute'&&style.position==='static'&&!page)continue;
     position=style.position;
     if(!page&&(port===document.body||!/auto|scroll|hidden/.test(style.overflow)))continue;
-    if(offset){aims.push([port,null,null]);continue;}
     const edge=page?{left:0,top:0}:port.getBoundingClientRect(),rtl=style.direction==='rtl';
     const {clientWidth:width,clientHeight:height,scrollLeft:x,scrollTop:y}=port;
     const left=x-edge.left-port.clientLeft*!page,top=y-edge.top-port.clientTop*!page;

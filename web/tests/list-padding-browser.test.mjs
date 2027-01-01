@@ -392,3 +392,87 @@ component App:
     await run('toggle', 'insert', 'toggle');
     await checkRow(page, 'a', 0);
   });
+
+published('an offset restores the row when a computed height and a margin keep every row mounted', 'restore-all',
+  `component App:
+  state h = 100
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("rows", 40, block="start")
+  action zero:
+    scrollIntoView("rows", 40, offset=0, behavior="smooth", then=done)
+  action again:
+    scrollIntoView("rows", 40, offset=0, behavior="instant")
+  action within:
+    scrollIntoView("rows", 40, offset=7)
+  view:
+    column width=390:
+      list id="rows" testId="rows" virtualized=true height=300 estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5 testId=\`row-\${i}\`
+      button "Jump" press=jump
+      button "Zero" press=zero
+      button "Again" press=again
+      button "Within" press=within
+      text result testId="result"
+`, '/', async page => {
+    expect(await page.getByTestId('row-40').count()).toBe(1);
+    await page.getByRole('button', {name: 'Zero'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+    expect(await place(page, 40)).toBe(6);
+    const events = await page.getByRole('button', {name: 'Again'}).evaluate(async button => {
+      let count = 0;
+      const list = document.querySelector('#rows');
+      list.addEventListener('scroll', () => count++, {once: true});
+      button.click();
+      // The browser delivers scroll events before the next animation frame.
+      await new Promise(requestAnimationFrame);
+      return count;
+    });
+    expect(events).toBe(0);
+    for (const [name, top] of [['Jump', 25], ['Within', -1]]) {
+      await page.getByRole('button', {name}).click();
+      expect(await place(page, 40), name).toBe(top);
+    }
+  });
+
+published('a saved strip position waits for the page and keeps its vertical offset', 'strip-page',
+  `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action slide:
+    scrollIntoView("shelf", 1, inline="start", offset=0, then=done)
+  action within:
+    result = ""
+    scrollIntoView("shelf", 40, block="nearest", offset=7, behavior="instant", then=done)
+  view:
+    column width=390:
+      button "Slide" press=slide
+      button "Within" press=within
+      text result testId="result" height=24
+      view height=1500
+      list id="shelf" testId="shelf" virtualized=true display="flex" height=100 gap=14 estimated-item-width=100 scroll-padding-left=20 overflow-x="scroll" overflow-y="hidden":
+        for i in range(1000) key=i:
+          view width=100 height=200 flex-shrink=0 testId=\`card-\${i}\`
+      view height=1000
+`, '/', async page => {
+    // Only the page animates. The strip itself can arrive in the first frame.
+    await page.addStyleTag({content: 'html{scroll-behavior:smooth}'});
+    expect(await page.getByTestId('card-40').count()).toBe(0);
+    const restore = async name => {
+      await page.getByRole('button', {name}).evaluate(button => button.click());
+      const at = await page.waitForFunction(() => {
+        const result = document.querySelector('[data-testid=result]').textContent;
+        const list = document.querySelector('#shelf');
+        return result && [result, list.scrollLeft, list.scrollTop, list.getBoundingClientRect().top];
+      });
+      return at.jsonValue();
+    };
+    expect(await restore('Slide')).toEqual(['arrived', 114, 0, 0]);
+    await page.getByTestId('shelf').evaluate(node => { node.scrollTop = 36; });
+    expect(await restore('Within')).toEqual(['arrived', 4567, 36, 0]);
+  });

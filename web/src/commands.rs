@@ -49,6 +49,7 @@ pub(crate) struct Selection {
     exit_fullscreen: bool,
     reveal: bool,
     pub(crate) seek: bool,
+    seek_offset: bool,
     /// `scrollIntoView` names a row and asks for a smooth scroll.
     pub(crate) smooth_seek: bool,
     /// A command can scroll. The browser scrolls to a field that takes the focus.
@@ -489,7 +490,11 @@ pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
                 return;
             }
             let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
-            seen.seek |= instruction.args[1] == 7 && name == "scrollIntoView";
+            if instruction.args[1] == 7 && name == "scrollIntoView" {
+                seen.seek = true;
+                // The final argument is None only when the call omits offset.
+                seen.seek_offset |= at > 0 && ops[at - 1].op != Opcode::None;
+            }
             match name {
                 "setMode" => seen.window = true,
                 "setScheme" => seen.scheme = true,
@@ -1231,6 +1236,7 @@ pub(crate) fn wire(
             let across = crate::list_window::across(plan);
             // `glides` contains the others.
             for (choice, taken) in [
+                ("offset", selection.seek_offset),
                 ("percent", percent),
                 ("across", across),
                 ("windows", windows),
@@ -1249,6 +1255,7 @@ pub(crate) fn wire(
         }
         if selection.reveal_end {
             let end = select_template(include_str!("reveal-end.js"), "percent", percent);
+            let end = select_template(&end, "offset", selection.seek_offset);
             let end = select_template(&end, "own", selection.own_reveal_end.get());
             script.push_str(&crate::events::compact_script(&end));
         }

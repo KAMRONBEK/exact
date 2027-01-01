@@ -75,15 +75,26 @@ after measurement and when it checks for arrival. The shared cases in
 Ordinary margins affect the distance between items. They add no clearance.
 On native hosts and in the test runner a key names a wrapper, so subtract
 the distance from each wrapper edge to the item from that edge's scroll margin.
-An explicit offset counts from the wrapper. On the web, a document list
-reads the root's scroll padding at each jump, including styles added after
-publication. A reveal checks scrollers across shadow boundaries to report
-movement of the page. A vertical list mounts the target before the jump
-and keeps it mounted while a smooth scroll follows its measurements.
-A strip first builds the item and
-puts it in its measured place. Then it calls the item's own `scrollIntoView` with
-the arguments that the app gave, so scroll padding, scroll margins and the
-scrollers around the strip count as for any element.
+Apply this rule even on the first placement of a list in an authored test.
+An explicit `offset`, including zero, counts from the indexed start of the row
+before its ordinary margin. It bypasses alignment and scroll spacing.
+The same rule places a window opened directly at a key with offset zero.
+
+On the web, a document list reads the root's scroll padding at each jump,
+including styles added after publication. A reveal checks scrollers across
+shadow boundaries to report movement of the page. A vertical list mounts the
+target before the jump and keeps it mounted while a smooth scroll follows its
+measurements.
+
+A strip first builds the item and puts it in its measured place. Without an
+offset it calls the item's own `scrollIntoView` with the arguments the app
+gave. Scroll padding, scroll margins and surrounding scrollers count as for
+any element. With an offset it scrolls the strip to the saved position and
+calls `scrollIntoView` on the strip itself. This moves the scrollers around
+the strip without aligning the card a second time. The completion action waits
+for all of them (LLP 1070.000). A list with its own scrollport that mounts
+every item uses the same rule, measuring the item's outer margin in place of
+an index.
 
 ## H4. The gap belongs to the index
 

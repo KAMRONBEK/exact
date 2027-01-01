@@ -86,26 +86,31 @@ test('a reveal reuses one style for CSS math and clears an earlier result', () =
 });
 
 // CSSOM View cancels a pending smooth scroll when another scroll starts.
-function instantiateReveal(scrollBehavior = 'auto') {
+function instantiateReveal(scrollBehavior = 'auto', margin = 0, clearance = 0) {
   let pending;
-  const node = { scrollTop: 0, dataset: { exactList: 'true' } };
+  const node = {
+    scrollTop: 0, clientTop: 0, clientHeight: 200, scrollHeight: 5000, dataset: { exactList: 'true' },
+    scrollIntoView() {},
+    getBoundingClientRect: () => ({top: 0}),
+  };
   function scroll(top, behavior = 'auto') {
     const smooth = (behavior === 'auto' ? scrollBehavior : behavior) === 'smooth';
     pending = smooth ? top : null;
     if (!smooth) node.scrollTop = top;
   }
-  node.scrollBy = (x, y) => {
-    if (typeof x === 'object') scroll(node.scrollTop + x.top, x.behavior);
-    else scroll(node.scrollTop + y);
-  };
+  node.scrollTo = ({ top, behavior }) => scroll(top, behavior);
   node.children = Array.from({ length: 100 }, (_, i) => ({
     dataset: { k: `n1[[2,"${i}:0"]]` },
-    scrollIntoView: ({ behavior }) => scroll(i * 50, behavior),
+    marginTop: margin + 'px',
+    getBoundingClientRect: () => ({top: i * 50 + margin - node.scrollTop}),
+    scrollIntoView: ({ behavior }) => scroll(i * 50 + margin - clearance, behavior),
   }));
   const source = ['list-window-item.js', 'reveal-row.js'].map(f => readFileSync(resolve(root, 'web/src', f), 'utf8')).join('\n')
-    // The page windows no list.
+    // The page uses offsets and windows no list.
+    .replaceAll('/*}else{*//*}offset*/', '')
     .replace(/\/\*(windows|across)\{\*\/.*?\/\*\}else\{\*\/(.*?)\/\*\}\1\*\//gs, '$2');
-  const seek = new Function('focusById', 'beginReveal', `${source}\nreturn seek;`)((id, key, run) => run(node), () => {});
+  const seek = new Function('focusById', 'beginReveal', 'getComputedStyle', `${source}\nreturn seek;`)(
+    (id, key, run) => run(node), () => {}, element => element);
   return (behavior, offset) => {
     node.scrollTop = 0;
     pending = null;
@@ -124,6 +129,9 @@ test('a row reveal jumps to the signed offset and preserves smooth scrolling for
   const cssSmooth = instantiateReveal('smooth');
   expect(cssSmooth(null, 7)).toEqual({ top: 2007, pending: null });
   expect(cssSmooth(null, null)).toEqual({ top: 0, pending: 2000 });
+  const spaced = instantiateReveal('auto', 6, 25);
+  expect(spaced('smooth', 0)).toEqual({ top: 0, pending: 2000 });
+  expect(spaced('smooth', null)).toEqual({ top: 0, pending: 1981 });
 });
 
 for (const exit of ['pointer', 'removal', 'cache return']) {

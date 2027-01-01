@@ -337,9 +337,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         self.list(id).map(|list| list.anchor_shift)
     }
 
-    /// Seek a virtualized list window named by `id="list_id"` to the logical row matching `key`.
-    /// When multiple sibling or nested windows share `list_id`, resolves `(list_id, key)` together
-    /// before moving any window so an unrelated sibling is never scrolled or misrouted.
+    /// Place the window at the indexed start of the row, including its ordinary margin.
+    /// Resolve `(list_id, key)` together so windows that share the id keep their position
+    /// when the key belongs to a different window.
     pub fn seek_window_by_id(&mut self, list_id: &str, key: &Value) -> Result<bool, ActionError> {
         Ok(self
             .seek_row(
