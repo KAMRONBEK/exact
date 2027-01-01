@@ -26,7 +26,7 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
     }
     val host = ExactFieldHost(
         context, context.packageName, root, scene, null,
-        onDispatchText = { _, _, _, _, _, _ -> error("unexpected edit") },
+        onDispatchText = { _, _, _, value, _, _ -> node.text = value },
         onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
     )
@@ -239,5 +239,68 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         }
         actual.recycle()
         background.recycle()
+    }
+
+    node.radiusTL = 0f
+    node.borderTop = 0f
+    node.placeholder = "Hint"
+    node.fontSize = windowFont(context.resources.displayMetrics, null)
+    node.flags = FLAG_FIELD_MULTILINE
+    val plain = FieldHints(0, 0)
+    fun compose(hint: Int) {
+        val sized = plain.copy(traits = hint shl 25)
+        val edit = layout(plain, 64f)
+        check(edit.requestFocus())
+        edit.isCursorVisible = false
+        fun caret() = listOf(edit.baseline, edit.layout.getLineTop(0), edit.layout.getLineBottom(0),
+            edit.layout.getPrimaryHorizontal(0).roundToInt(), edit.height)
+        val origin = caret()
+        val ime = checkNotNull(edit.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+        fun showHint() = if (hint == 12) checkLine(sized, 64f, hint) else layout(sized, 64f)
+        showHint()
+        check(caret() == origin)
+        check(ime.setComposingText("H", 1))
+        layout(sized, 64f)
+        check(edit.text.toString() == "H" && caret() == origin)
+        check(android.view.inputmethod.BaseInputConnection.getComposingSpanStart(edit.text) == 0)
+        check(ime.finishComposingText())
+        checkLine(sized, 64f, hint)
+        check(ime.deleteSurroundingText(1, 0))
+        showHint()
+        check(edit.text.isEmpty() && edit.selectionStart == 0 && caret() == origin)
+        edit.clearFocus()
+        edit.isCursorVisible = true
+    }
+    compose(12)
+
+    // A wrapped hint must have the same ink and line spacing as a plain hint at that size.
+    node.width = 120f
+    node.placeholder = "Search by title or author"
+    fun frame(font: Float, hints: FieldHints, height: Float = 240f): Bitmap {
+        node.fontSize = font
+        val field = layout(hints, height)
+        return Bitmap.createBitmap(field.width, field.height, Bitmap.Config.ARGB_8888).also {
+            root.draw(Canvas(it))
+        }
+    }
+    node.fontSize = 14f
+    compose(28)
+    val large = plain.copy(traits = 28 shl 25)
+    fun compare(expected: Bitmap, actual: Bitmap, label: String) {
+        if (!actual.sameAs(expected)) errors += "$label at density=$density"
+        expected.recycle()
+        actual.recycle()
+    }
+    val expected = frame(28f, plain)
+    layout(plain.copy(traits = CONTENT_SIZING_BIT), 240f)
+    compare(expected, frame(14f, large), "Wrapped hint after content sizing")
+    compare(frame(28f, plain, 48f), frame(14f, large, 48f), "Hint in a short field")
+    val resized = frame(32f, large)
+    frame(32f, plain).recycle()
+    compare(resized, frame(32f, large), "Hint after increasing editor size")
+    compare(frame(14f, large), frame(28f, plain), "Hint after decreasing editor size")
+    for (height in listOf(20f, 40f)) {
+        node.lineHeight = height
+        compare(frame(28f, plain), frame(14f, large), "Hint with line height $height")
     }
 }

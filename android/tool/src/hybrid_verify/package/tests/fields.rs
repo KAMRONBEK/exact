@@ -1,18 +1,20 @@
 use super::*;
 
 #[test]
-fn only_an_input_with_a_hint_size_links_the_span() {
+fn only_a_field_with_a_hint_size_links_the_span() {
     let dir = tempfile::tempdir().unwrap();
     let root = crate::workspace().unwrap().join(android::KOTLIN);
-    for part in ["", ":\n      ::placeholder:\n        font-size=16"] {
-        let field = format!(r#"input aria-label="Name" placeholder="Name"{part}"#);
-        let plan = hello_plan(dir.path(), &field);
-        let sources = Features::for_plan(&plan)
-            .kotlin_sources(&root, dir.path())
-            .unwrap();
-        let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
-        assert_eq!(has("fields/HintSize.kt"), !part.is_empty());
-        assert_eq!(has("HintSizeStub.kt"), part.is_empty());
+    for tag in ["input", "textarea"] {
+        for part in ["", ":\n      ::placeholder:\n        font-size=16"] {
+            let field = format!(r#"{tag} aria-label="Name" placeholder="Name"{part}"#);
+            let plan = hello_plan(dir.path(), &field);
+            let sources = Features::for_plan(&plan)
+                .kotlin_sources(&root, dir.path())
+                .unwrap();
+            let has = |name: &str| sources.iter().any(|p| p.ends_with(name));
+            assert_eq!(has("fields/HintSize.kt"), !part.is_empty());
+            assert_eq!(has("HintSizeStub.kt"), part.is_empty());
+        }
     }
 }
 

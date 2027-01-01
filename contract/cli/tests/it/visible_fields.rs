@@ -597,7 +597,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
             "",
             "input\n  ::placeholder\n    font-style=\"italic\"",
             "lower-unknown-attr",
-            "style the field itself",
+            "macOS or Android",
         ),
         (
             "style S\n  ::placeholder\n    opacity=0.5\n",
@@ -661,7 +661,7 @@ fn a_placeholder_part_colours_a_text_field_and_nothing_else() {
 }
 
 #[test]
-fn android_accepts_only_fixed_single_line_hint_sizes() {
+fn android_accepts_fixed_hint_sizes_for_text_editors() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
     let check = |tag, size| {
@@ -672,16 +672,18 @@ fn android_accepts_only_fixed_single_line_hint_sizes() {
     for size in ["1", "16", r#""127px""#] {
         assert!(check("input", size).is_ok(), "{size}");
     }
+    assert!(check("textarea", "16").is_ok());
+    assert!(check(r#"textarea field-sizing="fixed""#, "28").is_ok());
     for (tag, size) in [
-        ("input", "0"),
-        ("input", "128"),
-        ("input", "12.5"),
-        ("input", r#""1rem""#),
-        ("textarea", "16"),
+        (r#"textarea field-sizing="content" font-size=14"#, "28"),
         (
             r#"input -exact-text-axis="vertical" field-sizing="content""#,
             "16",
         ),
+        ("input", "0"),
+        ("input", "128"),
+        ("input", "12.5"),
+        ("input", r#""1rem""#),
     ] {
         let errors = check(tag, size).err().unwrap();
         assert!(

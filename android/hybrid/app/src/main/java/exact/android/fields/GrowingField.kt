@@ -199,7 +199,8 @@ internal class GrowingEditText(context: Context) : MarkdownEditText(context) {
             appliedTightHintPx = tightHintPx,
             appliedTightHintText = tightHintText,
             currentHint = current,
-            currentHintIsSpanned = current is Spanned,
+            currentHintIsSpanned = current is Spanned && current.isNotEmpty() &&
+                current.nextSpanTransition(-1, current.length, LineHeightSpan.Standard::class.java) == 0,
         ) { text, px ->
             val span = tightLineHeightSpan?.takeIf { tightLineHeightPx == px }
                 ?: LineHeightSpan.Standard(px)
