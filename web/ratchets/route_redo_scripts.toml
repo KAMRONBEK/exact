@@ -136,7 +136,7 @@
 "member-window-dev" = [294, 21319] # The script checks arguments in bytecode order and settles cancelled edits.
 "members-dev" = [19377] # The script checks arguments in bytecode order and settles cancelled edits.
 # The note editor settles cancelled composition and keeps ordered argument checks.
-"notes/404.html-dev" = [20526] # A failed write says whether the page was offline before it was sent.
+"notes/404.html-dev" = [20575] # A refused replace keeps the other writes of its action.
 # The note editor settles cancelled composition and keeps ordered argument checks.
 "notes/routes/1.html-dev" = [2310, 19870] # A failed write says whether the page was offline before it was sent.
 # The measured window spends its opening mark on the first route verb.
@@ -190,7 +190,7 @@
 "member-ordinary-panels-release" = [621, 12410]
 "member-owned-version-64-release" = [268, 10531]
 "member-owned-version-8-release" = [268, 9156]
-"member-replace-release" = [268, 8245] # Earlier focus on return adds 13 bytes, and the press and tab repairs 19. Ten more for the variation of Brotli.
+"member-replace-release" = [268, 8257] # A refused replace keeps the other writes of its action. Ten more for the variation of Brotli.
 # These documents name their modules. A name is a digest, so the test measures them with fixed names:
 # the size of an import map depends on the number of its modules alone, and its limit is exact. The
 # other scripts have at most 16 B for the change of their compression when text around them changes.

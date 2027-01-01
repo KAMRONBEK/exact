@@ -104,5 +104,6 @@
 # An action replaces a visit under the current page, and Back opens the page in its place (+44 lines).
 # Back reaches a visit whose address a save replaced from a screen above it (+38 lines).
 # A control with autofocus takes focus when its page or its row mounts (+9 lines).
+# A refused replace keeps the other writes of its action (+26 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6262
+lines = 6318
