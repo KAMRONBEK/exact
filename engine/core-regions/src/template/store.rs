@@ -22,7 +22,7 @@ pub(super) fn check_bindings<E: From<&'static str>>(
     tree: &super::Topology,
     scopes: &[ComponentScope],
     check_node: impl Fn(&exact_plan::NodesRow) -> Result<(), E>,
-    mut check_field: impl FnMut(&exact_plan::BindingsRow) -> Result<(), E>,
+    mut check_field: impl FnMut(BindingsId) -> Result<(), E>,
 ) -> Result<(), E> {
     let (fact_count, fact_slot) = p.bindings.fact_slots();
     let use_facts = fact_count < p.bindings.len();
@@ -45,7 +45,7 @@ pub(super) fn check_bindings<E: From<&'static str>>(
             check_node(&node)?;
             for b in node.bindings.iter() {
                 if !use_facts || mark_visited(&mut checked_facts, fact_count, fact_slot(b)) {
-                    check_field(&p.binding(b))?;
+                    check_field(b)?;
                 }
             }
             Ok(())

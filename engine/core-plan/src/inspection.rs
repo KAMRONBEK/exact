@@ -117,7 +117,7 @@ pub(super) fn inspect_rows<const DATA: bool, const SELECT: u32, const DOCUMENT: 
         support(&mut a, false);
         return Ok(a);
     }
-    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, record);
+    let parent = plan_checks::nodes_and_regions::<SELECT>(p, links, host, &mut site, record);
     let rule_key = |kind: BindingKind, id: u16| (u128::from(kind as u8) << 16) | u128::from(id);
     let mut rules = KeyTable::<(String, Option<Lower>, usize, [u16; 4])>::new();
     use selected::{BindingPage, CheckedBinding};

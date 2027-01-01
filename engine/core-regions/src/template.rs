@@ -635,7 +635,7 @@ impl Template {
         p: &Plan,
         scopes: Vec<ComponentScope>,
         kind: impl Fn(&exact_plan::NodesRow) -> Option<LayoutKind>,
-        field: impl Fn(&exact_plan::BindingsRow) -> Result<Option<Field>, &'static str>,
+        mut field: impl FnMut(BindingsId) -> Result<Option<Field>, &'static str>,
     ) -> Result<(), &'static str> {
         let tree = build_topology(p, &scopes, &kind)?;
         store::check_bindings(

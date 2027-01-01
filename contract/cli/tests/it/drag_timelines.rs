@@ -7,6 +7,7 @@ fn check(target: &str, card: &str, mark: &str) -> [Vec<contract::CompileError>; 
   from opacity=0
   to opacity=1
 component App:
+  state end = "20"
   view:
     column timeline-scope="--grade":
       column {card} width=80 height=40
@@ -42,14 +43,14 @@ fn names_what_cannot_follow(target: &str) {
     let still = "No gesture on this element";
     let range = "needs an `animation-range` of two lengths";
     for (card, mark, line, said) in [
-        (&*DRAG.replace("--grade x", "--grade y"), MARK, 7, still),
-        (r#"-exact-drag-timeline="--grade x""#, MARK, 7, still),
-        (DRAG, r#"animation-timeline="--grade""#, 8, range),
-        (DRAG, &MARK.replace("64px", "50%"), 8, range),
+        (&*DRAG.replace("--grade x", "--grade y"), MARK, 8, still),
+        (r#"-exact-drag-timeline="--grade x""#, MARK, 8, still),
+        (DRAG, r#"animation-timeline="--grade""#, 9, range),
+        (DRAG, &MARK.replace("64px", "50%"), 9, range),
         (
             DRAG,
             &format!(r#"{MARK} {}"#, DRAG.replace("right", "both")),
-            8,
+            9,
             "An element cannot animate on its own drag",
         ),
     ] {
@@ -82,6 +83,30 @@ fn only_a_swipe_gives_a_drag_a_knee() {
                     "{errors:?}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn an_interpolated_knee_range_still_needs_a_swipe() {
+    for target in ["android", "linux"] {
+        for range in ["knee 0% knee ${end}%", "KNEE -${end}% KNEE ${end}%"] {
+            let mark = format!(r#"animation-timeline="--grade" animation-range=`{range}`"#);
+            for errors in check(target, "", &mark) {
+                assert!(
+                    errors
+                        .iter()
+                        .any(|e| e.message.contains("knee") && e.message.contains("swipe")),
+                    "{target}: {errors:?}"
+                );
+            }
+        }
+        let mark = r#"animation-timeline="--grade" animation-range=(end == "knee" ? "0% 100%" : `0% ${end}%`)"#;
+        for errors in check(target, "", mark) {
+            assert!(
+                !errors.iter().any(|e| e.message.contains("knee")),
+                "{errors:?}"
+            );
         }
     }
 }

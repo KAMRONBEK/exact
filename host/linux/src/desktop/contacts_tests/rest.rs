@@ -282,7 +282,7 @@ const REPAINTED: &str = r##"component App:
     log = `${log}photo; `
   view:
     column width=400 height=400:
-      column width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right") pointerdown=grip pointerup=free pointercancel=free
+      column width=(held ? 240 : 300) height=40 background-color=(held ? "#ff0000" : "#0000ff") gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right") pointerdown=grip pointerup=free pointercancel=free
       column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right"):
         box width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") pointerdown=grip pointerup=free pointercancel=free
       column width=300 height=40 pointerdown=grip pointerup=free pointercancel=free:

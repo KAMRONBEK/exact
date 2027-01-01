@@ -731,3 +731,43 @@ fn mac_store_plans_refuse_every_category_key_that_macos_reads() {
         assert!(blockers.contains("infoPlist"), "{key}: {blockers}");
     }
 }
+
+const KEYFRAMES: &str = r#"keyframes shrink:
+  to scale=0.5 color="red"
+
+component App:
+  state busy = false
+  view:
+    column:
+      box animation=(busy ? "shrink 200ms linear" : "none")
+"#;
+
+#[test]
+fn macos_keyframe_remedy_inside_a_conditional() {
+    let app = KEYFRAMES.replace("      box", "      if busy:\n        box");
+    let mixed = format!("{app}        text \"Lake\" filter=(busy ? \"none\" : \"blur(65px)\")\n");
+    for command in ["exact check macos", "exact build macos --plan"] {
+        let check = |text: &str| run(command, &[("app.contract", text.as_bytes())]).0;
+        let out = check(&app);
+        let key = "host.macos.keyframe-animations";
+        assert_eq!(finding_sites(&out, key), [("app.contract", 9)]);
+        assert_eq!(out.findings.len(), 1, "{:?}", out.findings);
+        let out = check(&mixed);
+        assert_eq!(finding_sites(&out, key), [("app.contract", 9)]);
+        assert_eq!(
+            finding_sites(&out, "regions.style-binding.computed"),
+            [("app.contract", 10)]
+        );
+    }
+}
+
+#[test]
+fn macos_keyframe_remedy_once_per_binding_in_a_build_plan() {
+    let files: Files = &[("app.contract", KEYFRAMES.as_bytes())];
+    for command in ["exact check macos", "exact build macos --plan"] {
+        let (out, _) = run(command, files);
+        let key = "host.macos.keyframe-animations";
+        assert_eq!(finding_sites(&out, key), [("app.contract", 8)]);
+        assert_eq!(out.findings.len(), 1, "{command}: {:?}", out.findings);
+    }
+}

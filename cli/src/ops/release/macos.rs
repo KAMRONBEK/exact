@@ -11,25 +11,27 @@ fn macos_build_refusal(cwd: &Path, failure: exact_macos::build::PresentationFail
         host: "macos",
     };
     let mut out = Outcome::default();
-    for r in failure.refusals {
-        if let Some(gaps) = r.gaps {
-            admit::push_admission_missing(
-                &ctx,
-                &gaps.missing,
-                &gaps.sites,
-                |key, _, sites| {
-                    exact_macos::refusal_guidance(&failure.plan, key, sites.into_iter().flatten())
-                },
-                &mut out.findings,
-            );
-        } else {
-            let ranges = match r.range {
-                Some(range) => vec![range],
-                None => admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites),
-            };
-            out.findings
-                .push(admit::host_finding(r.message, r.key, r.guidance, ranges));
-        }
+    let (links, refusals): (Vec<_>, Vec<_>) =
+        failure.refusals.into_iter().partition(|r| r.gaps.is_some());
+    for mut gaps in links.into_iter().filter_map(|r| r.gaps) {
+        admit::prefer_keyframe_refusal(&mut gaps.missing, &mut gaps.sites, &refusals);
+        admit::push_admission_missing(
+            &ctx,
+            &gaps.missing,
+            &gaps.sites,
+            |key, _, sites| {
+                exact_macos::refusal_guidance(&failure.plan, key, sites.into_iter().flatten())
+            },
+            &mut out.findings,
+        );
+    }
+    for r in refusals {
+        let ranges = match r.range {
+            Some(range) => vec![range],
+            None => admit::refusal_ranges(&ctx, r.key.as_deref(), &r.sites),
+        };
+        out.findings
+            .push(admit::host_finding(r.message, r.key, r.guidance, ranges));
     }
     for finding in &mut out.findings {
         finding.fixes.push(check_source_fix("macos"));

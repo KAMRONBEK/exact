@@ -721,7 +721,10 @@ fn large_flat_tables_reuse_computed_styles_across_pages_and_in_closed_arms() {
         let (unit, read, column) = links.region_styles::<{ u32::MAX }>().unwrap();
         let styles = (AdmissionHost::UIKit, *unit, read, column);
         state::work_tests::allocations(|| {
-            (links.regions.unwrap().shape)(&plan, Some(&styles), links.columns).unwrap();
+            (links.regions.unwrap().shape)(&plan, Some(&styles), links.columns, &mut |_, key| {
+                panic!("{key}")
+            })
+            .unwrap();
         })
     };
     let region = check(links) - check(DYNAMIC);

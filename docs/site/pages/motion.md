@@ -426,7 +426,7 @@ component Status:
 
 `exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
 
-To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` points to each `animation` or `-exact-exit-animation` that can play it. Choose text that contrasts with the fill in both appearances throughout the animation.
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` and `exact build macos --plan` point to each `animation` or `-exact-exit-animation` that can play it, even inside an `if`. Choose text that contrasts with the fill in both appearances throughout the animation.
 
 ```contract
 keyframes settle:
@@ -670,7 +670,7 @@ On Android a header stays at the top until the bottom of its parent pushes it aw
 
 ### Follow a drag
 
-On iOS, Android, macOS, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As this card moves right, "Good" fades in with it, half visible at 32 points and fully visible at 64:
+On iOS, Android, macOS, Linux and the web, an animation can follow an element that a [gesture](#gestures) moves. Name the drag with `-exact-drag-timeline` on that element. As the card moves right, "Good" fades in. It reaches full opacity when the card has moved a quarter of its width.
 
 ```contract
 keyframes fade:
@@ -689,17 +689,17 @@ component App:
     result = "Again"
   view:
     column:
-      box width="100%" height=160 gesture="swipe(both, knee=64)" swiperight=good swipeleft=again -exact-drag-timeline="--grade x":
-        text "Good" class=Mark animation-range="0px 64px"
-        text "Again" class=Mark animation-range="0px -64px"
+      box width="100%" height=160 gesture="swipe(both, knee=25%)" swiperight=good swipeleft=again -exact-drag-timeline="--grade x":
+        text "Good" class=Mark animation-range="knee 0% knee 100%"
+        text "Again" class=Mark animation-range="knee 0% knee -100%"
       text result
 ```
 
 - The value is a name and an axis, `x` or `y`. Without an axis it is `y`. The timeline reads how far the element has moved on screen, during the drag and while it springs back. No action runs until the swipe commits.
-- For a fixed distance, write `animation-range` as two lengths. A drag to the left or up is negative, so its range descends.
-- To follow a swipe from rest to its commit distance, use `animation-range="knee 0% knee 100%"` for the right or `animation-range="knee 0% knee -100%"` for the left. Use `knee 0% knee 20%` to finish in the first fifth. Moving the card with a `translate` transition while it is at rest leaves the swipe at 0%.
-- Write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It cannot check for `knee` in a string assembled at runtime on another timeline. A drag has no total length, so the check refuses bare percentages.
-- With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. If the card narrows to 300 points while held at 80, the mark stays at 80% and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
+- For a fixed distance, use two lengths, as in `animation-range="0px 64px"`. A drag to the left or up is negative, so its range descends.
+- The `knee` percentages measure distance from rest to the point where the swipe commits. Use `knee 0% knee 20%` to finish in the first fifth. Moving the card with a `translate` transition while it is at rest leaves the swipe at 0%.
+- For a drag, write the whole range as a literal or choose between literals. Every value of `animation-timeline` for a `knee` range must name a swipe. The check refuses a choice between a swipe and `auto` or `none`. It also refuses `knee` on a scroll or view timeline even when you interpolate the offset. A drag has no total length, so the check refuses bare percentages.
+- With `knee=25%` on a 400-point card, the right mark reaches half opacity at 50 points and full opacity at 100. The swipe uses the width at pointer down. If the card narrows to 300 points before the first movement, dragging 80 points still gives 80% opacity and releasing there commits nothing. The next swipe reaches full opacity and commits at 75 points.
 - Put the style on the element that moves along the named axis. On iOS, if a separate handle uses `transformDragFor="photo"`, put the timeline on the ancestor with `id="photo"`. Otherwise give the element its own `gesture`. A `swipe` moves along `x`, `detents(translate, ...)` along `y` and `photo-transform` along both. The check refuses the style on any other element, such as one that only takes a `tap` or `long-press`, on a drag handle for another element and beside `scroll-timeline`.
 - Animate an element inside or outside the dragged one, not the dragged one itself, because its gesture already sets its `translate`, `scale`, `rotate` and `opacity`. To fade the whole card, put its look and the animation on a `box` inside it.
 - Give a drag timeline a different name from any `scroll-timeline` or `view-timeline`. The check refuses a shared name anywhere in the app.

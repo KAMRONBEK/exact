@@ -512,6 +512,7 @@ pub(super) fn prefer_keyframe_refusal(
     };
     for key in [
         exact_core_link::COMPUTED,
+        "regions.style-binding.computed",
         "value.style.animation",
         "value.style.exit_animation",
     ] {
