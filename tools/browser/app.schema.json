@@ -2592,6 +2592,26 @@
               },
               "description": "The channels on which scheduleLocal can post."
             },
+            "backupExcludes": {
+              "type": "array",
+              "uniqueItems": true,
+              "description": "Files or directories to omit from Android Auto Backup and device-to-device transfer.",
+              "items": {
+                "type": "object",
+                "required": ["domain", "path"],
+                "additionalProperties": false,
+                "properties": {
+                  "domain": {
+                    "enum": ["file", "database", "sharedpref", "external", "root", "device_file", "device_database", "device_sharedpref", "device_root"]
+                  },
+                  "path": {
+                    "type": "string",
+                    "pattern": "^([.]?[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*/)*[.]?[a-zA-Z0-9_-]+([.][a-zA-Z0-9_-]+)*$",
+                    "x-hint": "Use a relative file or directory name such as sdk/device-id. Omit wildcards and parent directories."
+                  }
+                }
+              }
+            },
             "carMessagingService": {
               "type": "boolean",
               "description": "Show this app in the Android Auto launcher with the built-in messaging screen."
@@ -2708,7 +2728,7 @@
             "metadata": {
               "type": "object",
               "additionalProperties": { "type": "string" },
-              "description": "Extra Android `<meta-data>` entries inside `<application>` declared for compiled app code."
+              "description": "Extra Android `<meta-data>` entries inside `<application>`, such as an SDK app ID."
             },
             "appLinks": {
               "type": "array",

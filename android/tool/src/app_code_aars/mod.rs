@@ -20,6 +20,7 @@ use std::process::Command;
 
 pub(crate) const RECEIPT_ASSET: &str = "assets/ExactKotlinAars.json";
 mod manifest;
+pub(crate) use manifest::author_attribute;
 mod verify_receipt;
 #[cfg(test)]
 use manifest::merge_manifests;

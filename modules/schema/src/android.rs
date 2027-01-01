@@ -22,7 +22,11 @@ impl Metadata {
             Self::Value(value) => ("value", value),
             Self::File { resource } => ("resource", resource),
         };
-        format!(r#"<meta-data android:name="{name}" android:{attribute}="{value}"/>"#)
+        format!(
+            r#"<meta-data android:name="{}" android:{attribute}="{}"/>"#,
+            escaped(name),
+            escaped(value)
+        )
     }
 }
 
@@ -38,6 +42,35 @@ pub struct Component {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub properties: BTreeMap<String, String>,
     pub filters: Vec<String>,
+}
+
+/// A query for the apps that take one kind of link or file, such as a browser.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+pub struct QueryIntent {
+    pub action: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub category: Option<String>,
+    /// The attributes of its one `<data>` element.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub data: BTreeMap<String, String>,
+}
+
+impl QueryIntent {
+    pub fn xml(&self) -> String {
+        let mut xml = format!(r#"<intent><action android:name="{}"/>"#, self.action);
+        if let Some(name) = &self.category {
+            xml.push_str(&format!(r#"<category android:name="{name}"/>"#));
+        }
+        if !self.data.is_empty() {
+            xml.push_str("<data");
+            for (key, value) in &self.data {
+                xml.push_str(&format!(r#" android:{key}="{}""#, escaped(value)));
+            }
+            xml.push_str("/>");
+        }
+        xml.push_str("</intent>");
+        xml
+    }
 }
 
 fn escaped(text: &str) -> String {
@@ -120,6 +153,7 @@ pub fn assemble_with_legacy_permissions<'a>(
                     r#"<intent><action android:name="{name}"/></intent>"#
                 ));
             }
+            BundleContribution::AndroidQueryIntent(intent) => queries.push_str(&intent.xml()),
             BundleContribution::AndroidQueryPackage { name } => {
                 queries.push_str(&format!(r#"<package android:name="{name}"/>"#));
             }

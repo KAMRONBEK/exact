@@ -46,13 +46,13 @@ pub fn sources(app: &Path) -> Result<Vec<String>> {
     exact_library_build::sources(app)
 }
 
-/// Collects extra Android manifest permissions, features, queries, metadata, and optional
+/// Collects extra Android manifest permissions, features, queries, and optional
 /// `android/AndroidManifest.xml` fragment declared for compiled app code (LLP 1279 step 5c).
 pub fn manifest_contributions(
     app: &Path,
     config: &serde_json::Value,
 ) -> Result<Vec<exact_module_schema::BundleContribution>> {
-    use exact_module_schema::{android::Metadata, BundleContribution};
+    use exact_module_schema::BundleContribution;
     if !present(app) {
         return Ok(Vec::new());
     }
@@ -96,19 +96,6 @@ pub fn manifest_contributions(
             if let Some(pkg) = q["package"].as_str().filter(|s| !s.is_empty()) {
                 out.push(BundleContribution::AndroidQueryPackage {
                     name: pkg.to_owned(),
-                });
-            }
-        }
-    }
-    if let Some(meta) = config
-        .pointer("/host/android/metadata")
-        .and_then(|v| v.as_object())
-    {
-        for (name, val) in meta {
-            if let Some(s) = val.as_str() {
-                out.push(BundleContribution::AndroidMetadata {
-                    name: name.clone(),
-                    value: Metadata::Value(s.to_owned()),
                 });
             }
         }

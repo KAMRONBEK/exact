@@ -122,7 +122,8 @@ fn seeded_rules_name_the_classes_of_a_library_what_it_uses_and_what_uses_it() {
 -dontwarn javax.annotation.**
 -if class net.Ca*
 -keepclassmembers class exact.android.<1> { *; }
--assumevalues class net.Flags { int level return -1; }";
+-assumevalues class net.Flags { int level return -1; }
+-keep interface io.Sink$-CC { *; }";
     let (staged, rules, said) = resolve(
         tmp.path(),
         &library(&[("acme/Api", "")], ""),
@@ -137,7 +138,11 @@ fn seeded_rules_name_the_classes_of_a_library_what_it_uses_and_what_uses_it() {
                 library(&[("net/Call", ""), ("net/Hidden", "")], net),
                 &["io"],
             ),
-            ("io", library(&[("io/Sink", "")], ""), &[]),
+            (
+                "io",
+                library(&[("io/Sink", ""), ("io/Sink$-CC", "")], ""),
+                &[],
+            ),
             ("store", library(&[("store/Table", "")], ""), &["io"]),
         ],
         &library(
@@ -151,6 +156,7 @@ fn seeded_rules_name_the_classes_of_a_library_what_it_uses_and_what_uses_it() {
 -keep class net.Call,exact.local.one.Read { *; }
 -keep class app.Feed extends net.Call
 -dontwarn javax.annotation.**
+-keep interface io.Sink$-CC { *; }
 "
     );
     let source = "net.jar!/META-INF/proguard/rules.pro";

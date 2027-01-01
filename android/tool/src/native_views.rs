@@ -8,6 +8,7 @@ use providers::{
     clipboard_sources, google_client, granted, passkey_sources, permitted, retain_reached,
 };
 pub(crate) mod activities;
+pub(crate) mod backup;
 pub(crate) mod car;
 mod catalog;
 pub(crate) mod wear;
@@ -358,6 +359,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
     contract::native::check_protocol_routes(plan, &routes)?;
     let config = crate::hybrid_verify::app_config(app)?;
     contract::native::android_share_target(plan, &config)?;
+    let settings = libraries::settings(app, &config)?;
     let (car, messaging) = car::declared(app, &config)?;
     let wear = wear::declared(app, &config)?;
     let catalog = catalog::declared(app, &config)?;
@@ -414,6 +416,7 @@ pub fn check_manifests(plan: &exact_plan::Plan, app: &Path, min_sdk: u32) -> Res
             libraries.refusals.push(error);
         }
     }
+    libraries.metadata(&settings)?;
     if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
     }
@@ -534,9 +537,11 @@ pub(crate) fn stage_or_check_with_cleartext(
     let catalog = catalog::declared(app, &config)?;
     let activities = activities::used(plan, &config);
     let share_target = contract::native::android_share_target(plan, &config)?;
+    let settings = libraries::settings(app, &config)?;
+    let requires_staging = libraries::staging_setting(&settings, !icons.is_empty());
     let needs_activity = (out.is_some() && target != crate::TARGET_SDK)
         || offline
-        || !icons.is_empty()
+        || requires_staging.is_some()
         || activities
         || share_target.is_some()
         || orientation.is_some()
@@ -556,10 +561,11 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !has_account && !has_views && !has_local && !linked && !needs_activity && !tabs {
         return Ok((0, min_sdk));
     }
-    let out = out.ok_or(if icons.is_empty() {
-        "Android resource linking does not support generated host providers."
-    } else {
-        "Build an app with alternate_icons for Android on macOS or Linux, or remove alternate_icons."
+    let out = out.ok_or_else(|| match requires_staging {
+        Some(key) => {
+            format!("Build an app with {key} for Android on macOS or Linux, or remove {key}.")
+        }
+        None => "Android resource linking does not support generated host providers.".into(),
     })?;
     let root = app.canonicalize().map_err(|e| e.to_string())?;
     let parent = out
@@ -1126,6 +1132,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     if !shared && maps::used(plan) {
         maps::link(&mut libraries, dir, min_sdk)?;
     }
+    libraries.metadata(&settings)?;
     if car.is_some() || catalog.is_some() || messaging {
         car::check_descriptor(&mut libraries);
     }
@@ -1231,6 +1238,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     };
     contributions.extend(bluetooth_manifest);
     contributions.extend(app_code_manifest);
+    backup::stage(dir, &settings, &mut contributions)?;
     let mut manifest = exact_module_schema::android::assemble_with_legacy_permissions(
         &base,
         &contributions,

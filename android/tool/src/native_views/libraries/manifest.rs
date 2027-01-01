@@ -121,6 +121,10 @@ pub(super) fn manifest(
                     "queries/"
                 };
                 for attr in node.attributes() {
+                    if parent == "application/" && archive.is_some() && backup_attribute(node, attr)
+                    {
+                        continue;
+                    }
                     let known = attr.namespace() == Some(ANDROID)
                         && match attr.name() {
                             "supportsRtl" => attr.value() == "true",
@@ -152,6 +156,21 @@ pub(super) fn manifest(
                 }
             }
         }
+    }
+}
+
+// A library can mark its own backup policy as a replacement. Neither reaches the app.
+fn backup_attribute(node: roxmltree::Node, attr: roxmltree::Attribute) -> bool {
+    use crate::native_views::backup;
+    match (attr.namespace(), attr.name()) {
+        (Some(ANDROID), name) => backup::attribute(name),
+        (Some(approvals::TOOLS), "replace") => attr.value().split(',').all(|key| {
+            let Some((prefix, name)) = key.trim().split_once(':') else {
+                return false;
+            };
+            node.lookup_namespace_uri(Some(prefix)) == Some(ANDROID) && backup::attribute(name)
+        }),
+        _ => false,
     }
 }
 

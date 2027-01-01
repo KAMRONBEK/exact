@@ -48,6 +48,23 @@ The current host packs require iOS 17.0 on a device and iOS 16.0 in the Simulato
 
 Set `host.android.minSdkVersion` to the oldest Android API level the app supports. Use an integer from 29 through 36 supported by the installed NDK. Write `30` without a decimal point. The default is 29. With an embedded world or app surfaces choose 30 through 36. The default for either is 33. A lower choice reaches older devices under the [limits below API 33](../../game/GUIDE.md#android-below-api-33). Without NDK metadata, `exact check` enforces the declared bounds alone. Every selected AAR must support the app's minimum.
 
+Use `host.android.backupExcludes` to keep files or directories out of [Android Auto Backup](https://developer.android.com/identity/data/autobackup) and device-to-device transfers. For example, keep a device ID under `getFilesDir()` and a shared preferences file on this device only.
+
+```json
+{
+  "host": {
+    "android": {
+      "backupExcludes": [
+        { "domain": "file", "path": "sdk/device-id" },
+        { "domain": "sharedpref", "path": "device.xml" }
+      ]
+    }
+  }
+}
+```
+
+Use an Android backup domain (`file`, `sharedpref`, `database`, `root`, their `device_` variants or `external`) and a path relative to that directory. Use letters, digits, underscores, hyphens and dots in names, with a slash between directories. Wildcards and `..` are refused. Exact writes both Android rule formats. Library backup settings have no effect. Omit the list to keep Android’s defaults. When you use the list, leave `android:fullBackupContent` and `android:dataExtractionRules` out of the manifest beside `app.kt`. Build on macOS or Linux so Exact can generate the resources.
+
 Set `host.android.glesFallback` to `true` for a direct APK with an embedded game that can run on OpenGL ES 3.1. For example, to try [ChronoBounce](../../apps/chronobounce/app.json) on Android 11 or later, use this `host` entry in its `app.json` and run `android/hybrid/build.sh apps/chronobounce --out chrono.apk` from the checkout.
 
 ```json

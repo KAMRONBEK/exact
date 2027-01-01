@@ -12,7 +12,10 @@ use crate::world_table::WorldPackage;
 use crate::{Result, PAGE, TARGET_SDK};
 use std::path::Path;
 
+const BACKUP_FILES: [&str; 2] = ["res/xml/exact_backup.xml", "res/xml/exact_extraction.xml"];
+
 pub(crate) struct MockTools {
+    backup: [String; 2],
     pub(crate) languages: Option<String>,
     pub(crate) badge: String,
     pub(crate) tree: String,
@@ -70,6 +73,7 @@ impl MockTools {
             "N: android=http://schemas.android.com/apk/res/android (line=1)\n  E: manifest (line=1)\n      E: application (line=2)\n        A: http://schemas.android.com/apk/res/android:extractNativeLibs(0x010104ea)=false\n{clear}"
         );
         Self {
+            backup: Default::default(),
             languages: None,
             badge,
             tree,
@@ -101,11 +105,18 @@ impl HybridTools for MockTools {
       () (file) res/xml/exact_locales.xml type=XML
     resource 0x7f010001 xml/automotive_app_desc
       () (file) res/xml/automotive_app_desc.xml type=XML
+    resource 0x7f010002 xml/exact_backup
+      () (file) res/xml/exact_backup.xml type=XML
+    resource 0x7f010003 xml/exact_extraction
+      () (file) res/xml/exact_extraction.xml type=XML
 "
         .into())
     }
 
     fn compiled_xml(&self, file: &str) -> Result<String> {
+        if let Some(i) = BACKUP_FILES.iter().position(|f| *f == file) {
+            return Ok(self.backup[i].clone());
+        }
         if file == crate::activity::LOCALES {
             if let Some(xml) = &self.languages {
                 return Ok(xml.clone());
@@ -1086,4 +1097,109 @@ fn android_abis_validate_options_and_manifest() {
         .unwrap();
         assert!(crate::hybrid_settings(tmp.path(), false).is_err(), "{host}");
     }
+}
+
+#[test]
+fn seeded_hybrid_verify_checks_the_app_backup_policy() {
+    let attrs = "        A: http://schemas.android.com/apk/res/android:fullBackupContent(0x010104eb)=@0x7f010002
+        A: http://schemas.android.com/apk/res/android:dataExtractionRules(0x0101063e)=@0x7f010003
+";
+    let legacy = r#"E: full-backup-content (line=1)
+    E: exclude (line=1)
+      A: domain="file" (Raw: "file")
+      A: path="id" (Raw: "id")
+"#;
+    let entry = legacy
+        .lines()
+        .skip(1)
+        .map(|line| format!("    {line}\n"))
+        .collect::<String>();
+    let modern = format!("E: data-extraction-rules (line=1)\n    E: cloud-backup (line=1)\n{entry}    E: device-transfer (line=1)\n{entry}");
+    let so = elf(PAGE);
+    let dex = minimal_dex("Lexact/android/ExactActivity;");
+    let check = |declared: bool, files: &[&str], attributes: &str, old: &str, new: &str| {
+        let mut manifest = contract::Manifest::default();
+        manifest.json = serde_json::json!({});
+        if declared {
+            manifest.json["host"]["android"]["backupExcludes"] =
+                serde_json::json!([{"domain":"file","path":"id"}]);
+        }
+        let exp = HybridExpectation {
+            manifest: Some(manifest),
+            package: "com.exact.hello".into(),
+            world: None,
+            surfaces: false,
+            min_sdk: 29,
+            allow_cleartext: false,
+        };
+        let mut tools = MockTools::plain(&exp.package, false);
+        tools.tree += attributes;
+        tools.backup = [old.into(), new.into()];
+        let mut entries = vec![
+            ("AndroidManifest.xml", b"manifest".as_slice(), 0),
+            ("resources.arsc", b"res", 0),
+            ("classes.dex", &dex, 0),
+            ("assets/app.plan", minimal_plan_bytes(), 0),
+            ("lib/arm64-v8a/libexact_android.so", &so, 0),
+        ];
+        entries.extend(files.iter().map(|f| (*f, b"xml".as_slice(), 0)));
+        verify_hybrid_with(
+            &build_zip(&entries, true),
+            &HybridVerifyOptions::default(),
+            &exp,
+            &tools,
+        )
+        .map(|_| ())
+    };
+    let files = &BACKUP_FILES;
+    let modern = modern.as_str();
+    check(false, &[], "", "", "").unwrap();
+    check(true, files, attrs, legacy, modern).unwrap();
+    let wrong_id = attrs.replace("7f010002", "7f010003");
+    let wrong_path = legacy.replace("id", "other");
+    let wrong_domain = modern.replace("file", "root");
+    let wrong_section = modern.replace("device-transfer", "cloud-backup");
+    let extra = format!("{modern}{entry}");
+    for result in [
+        check(false, files, "", legacy, modern),
+        check(false, &[], attrs, "", ""),
+        check(true, &[], "", "", ""),
+        check(true, &files[..1], attrs, legacy, modern),
+        check(true, files, "", legacy, modern),
+        check(true, files, &wrong_id, legacy, modern),
+        check(true, files, attrs, &wrong_path, modern),
+        check(true, files, attrs, legacy, &wrong_domain),
+        check(true, files, attrs, legacy, &wrong_section),
+        check(true, files, attrs, legacy, &extra),
+    ] {
+        let why = result.unwrap_err();
+        assert!(why.contains("backupExcludes"), "{why}");
+    }
+}
+
+#[test]
+fn seeded_kotlin_backup_requires_the_apps_own_declaration() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(app.join("app.kt"), "").unwrap();
+    std::fs::write(app.join("app.json"), "{}").unwrap();
+    let declare = |value| {
+        let xml = format!(
+            r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <application android:fullBackupContent="{value}"/></manifest>"#
+        );
+        std::fs::write(app.join("AndroidManifest.xml"), xml).unwrap();
+    };
+    let tools = MockTools::plain("com.exact.hello", false);
+    let check = |value| {
+        let tree = format!("{}        A: http://schemas.android.com/apk/res/android:fullBackupContent(0x010104eb)={value}\n", tools.tree);
+        let entries = [(crate::activity::LOCALES, b"xml".as_slice())].into();
+        crate::native_views::backup::verify(&tree, &entries, None, Some(app), &tools)
+    };
+    declare("false");
+    check("false").unwrap();
+    assert!(check("true").is_err());
+    declare("@xml/exact_locales");
+    check("@0x7f010000").unwrap();
+    assert!(check("@0x7f010001").is_err());
 }

@@ -544,6 +544,7 @@ pub enum BundleContribution {
     AndroidQueryAction {
         name: String,
     },
+    AndroidQueryIntent(android::QueryIntent),
     AndroidQueryPackage {
         name: String,
     },
@@ -555,7 +556,6 @@ pub enum BundleContribution {
         name: String,
         value: android::Metadata,
     },
-    /// An attribute of the application element, such as its layout direction.
     AndroidApplication {
         attribute: String,
         value: String,

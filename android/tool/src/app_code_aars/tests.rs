@@ -389,7 +389,9 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
     fs::write(
         &m1,
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.a">
-  <application android:largeHeap="true" android:allowBackup="false" android:networkSecurityConfig="@xml/net" android:usesCleartextTraffic="false" />
+  <application android:largeHeap="true" android:allowBackup="false"
+      android:dataExtractionRules="@xml/sdk_rules" android:fullBackupContent="@xml/sdk_backup"
+      android:networkSecurityConfig="@xml/net" android:usesCleartextTraffic="false" />
 </manifest>"#,
     )
     .unwrap();
@@ -402,7 +404,6 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
     .unwrap();
     for expected in [
         r#"android:largeHeap="true""#,
-        r#"android:allowBackup="false""#,
         r#"android:networkSecurityConfig="@xml/net""#,
         r#"android:usesCleartextTraffic="false""#,
     ] {
@@ -413,12 +414,18 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
         );
     }
 
+    assert!(
+        !merged.xml.contains("Backup") && !merged.xml.contains("dataExtractionRules"),
+        "{}",
+        merged.xml
+    );
+
     // Conflicting application attributes between two AARs must refuse naming both packages.
     let m2 = dir.path().join("m2.xml");
     fs::write(
         &m2,
         r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="com.b">
-  <application android:allowBackup="true" />
+  <application android:largeHeap="false" />
 </manifest>"#,
     )
     .unwrap();
@@ -429,7 +436,7 @@ fn manifest_merger_merges_application_attributes_and_refuses_conflicts() {
         29,
     )
     .err()
-    .expect("conflicting allowBackup must fail");
+    .expect("conflicting largeHeap must fail");
     assert!(
         err.contains("com.a:lib:1.0") && err.contains("com.b:lib:1.0"),
         "{err}"
@@ -901,4 +908,45 @@ fn author_manifest_schema_placeholders_and_conflict_resolution() {
         "{err}"
     );
     std::env::remove_var("EXACT_TEST_ANDROID_MAPS_KEY");
+}
+
+#[test]
+fn seeded_a_kotlin_archive_cannot_remove_app_backup_exclusions() {
+    let dir = tempfile::tempdir().unwrap();
+    let peer = dir.path().join("peer.xml");
+    let author = dir.path().join("AndroidManifest.xml");
+    let write = |file: &Path, attrs| {
+        fs::write(file, format!(r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+        xmlns:tools="http://schemas.android.com/tools" package="sdk.one"><application {attrs}/></manifest>"#)).unwrap();
+    };
+    write(
+        &peer,
+        r#"tools:remove="android:allowBackup,android:fullBackupContent,android:dataExtractionRules""#,
+    );
+    let base = STD_BASE_MANIFEST.replace("<application", r#"<application android:fullBackupContent="@xml/exact_backup" android:dataExtractionRules="@xml/exact_extraction""#);
+    let merge = || {
+        merge_manifests_with_author(
+            &base,
+            &[mk_dep("sdk.one:lib:1", &peer)],
+            Some(&author),
+            &BTreeMap::new(),
+            "dev.exact.demo",
+            29,
+        )
+    };
+    let xml = merge().unwrap().xml;
+    assert!(
+        xml.contains("@xml/exact_backup") && xml.contains("@xml/exact_extraction"),
+        "{xml}"
+    );
+    for attrs in [
+        r#"android:fullBackupContent="@xml/own""#,
+        r#"android:dataExtractionRules="@xml/own""#,
+        r#"tools:remove="android:fullBackupContent""#,
+        r#"android:dataExtractionRules="@xml/own" tools:replace="android:dataExtractionRules""#,
+    ] {
+        write(&author, attrs);
+        let why = merge().err().expect("conflicting backup rules");
+        assert!(why.contains("backupExcludes"), "{why}");
+    }
 }

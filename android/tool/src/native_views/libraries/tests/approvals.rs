@@ -478,9 +478,10 @@ fn seeded_an_aidl_file_may_only_name_compiled_classes() {
             &[
                 ("AndroidManifest.xml", b"<manifest/>", 0),
                 ("aidl/sdk/Event.aidl", aidl.as_bytes(), 8),
-                // Neither changes what the library does.
+                // These files do not contribute code or rules to this build.
                 ("baseline-prof.txt", b"HSPLsdk/Event;-><init>()V", 8),
                 ("inspector.jar", b"inspector", 0),
+                ("dexguard.txt", b"-keepresourcefiles assets/sdk", 0),
                 ("classes.jar", &jar, 0),
             ],
             false,
@@ -1010,4 +1011,169 @@ fn seeded_locked_xml_archive_must_match_the_gradle_digest() {
     let bad = stage("0".repeat(64));
     assert!(!bad.status.success());
     assert!(String::from_utf8_lossy(&bad.stderr).contains("expected locked SHA-256"));
+}
+
+#[test]
+fn seeded_the_app_approves_which_apps_a_library_looks_for() {
+    let browser = r#"<intent><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/></intent>"#;
+    let sms = r#"<intent><action android:name="android.intent.action.VIEW"/><data android:scheme="sms"/></intent>"#;
+    let dial = r#"<intent><action android:name="android.intent.action.DIAL"/><data android:path="tel:"/></intent>"#;
+    let insert = r#"<intent><action android:name="android.intent.action.INSERT"/><data android:mimeType="vnd.android.cursor.dir/event"/></intent>"#;
+    let library = format!(
+        r#"</application><queries>{browser}{sms}{dial}{insert}</queries><application>
+        <activity android:name="sdk.Ad" android:enableOnBackInvokedCallback="false" android:exported="false"/>
+        <meta-data android:name="sdk.id" android:value="pub-1~2"/>"#
+    );
+    let merged = approved(&library, &[("sdk", &library)]).unwrap();
+    for kept in [
+        browser,
+        sms,
+        dial,
+        insert,
+        r#" android:enableOnBackInvokedCallback="false""#,
+        r#" android:value="pub-1~2""#,
+    ] {
+        assert_eq!(merged.matches(kept).count(), 1, "{merged}");
+    }
+    for (part, other) in [
+        (r#"scheme="https""#, r#"scheme="http""#),
+        ("category.BROWSABLE", "category.DEFAULT"),
+        ("action.VIEW", "action.SEND"),
+        (r#"<data android:scheme="https"/>"#, ""),
+        (r#"path="tel:""#, r#"path="other""#),
+        ("vnd.android.cursor.dir/event", "image/*"),
+    ] {
+        let error = approved(&library.replace(part, other), &[("sdk", &library)]).unwrap_err();
+        assert!(error.contains("matching attributes"), "{error}");
+    }
+    for changed in [
+        library.replace("Callback=\"false", "Callback=\"true"),
+        library.replace("pub-1~2", "pub-1~3"),
+    ] {
+        assert!(approved(&changed, &[("sdk", &library)]).is_err());
+    }
+    let reordered = library.replace(browser, r#"<intent><data android:scheme="https"/><category android:name="android.intent.category.BROWSABLE"/><action android:name="android.intent.action.VIEW"/></intent>"#);
+    assert_eq!(approved(&reordered, &[("sdk", &library)]).unwrap(), merged);
+    let data = r#"<data android:scheme="https"/>"#;
+    for invalid in [
+        data.repeat(2),
+        r#"<action android:name="sdk.Other"/>"#.into(),
+        r#"<category android:name="sdk.Other"/>"#.into(),
+        r#"<data android:host="example.org"><bad/></data>"#.into(),
+        r#"<data android:scheme="@string/sdk"/>"#.into(),
+        r#"<data android:port="80"/>"#.into(),
+        "<data/>".into(),
+    ] {
+        let invalid = library.replace(data, &invalid);
+        let error = approved(&invalid, &[("sdk", &invalid)]).unwrap_err();
+        assert!(error.contains("per library query intent"), "{error}");
+    }
+}
+
+#[test]
+fn seeded_a_library_does_not_decide_about_the_backup_of_the_app() {
+    let open = |attributes: &str| format!("</application><application {attributes}>");
+    let library = open(
+        r#"android:allowBackup="true" android:dataExtractionRules="@xml/sdk_rules" android:fullBackupContent="@xml/sdk_backup""#,
+    );
+    let merged = approved("", &[("sdk", &library)]).unwrap();
+    assert!(
+        !merged.contains("ackup") && !merged.contains("dataExtraction"),
+        "{merged}"
+    );
+    assert!(approved(&library, &[]).is_err());
+    let replace = |name| {
+        open(&format!(
+            r#"android:allowBackup="true" tools:replace="{name}""#
+        ))
+    };
+    approved("", &[("sdk", &replace("android:allowBackup"))]).unwrap();
+    for bad in [
+        replace("android:allowBackup,android:label"),
+        open(r#"tools:allowBackup="true""#),
+        open(r#"android:backupAgent="sdk.Agent""#),
+    ] {
+        assert!(approved("", &[("sdk", &bad)]).is_err());
+    }
+}
+
+#[test]
+fn seeded_an_app_can_supply_the_id_absent_from_a_library() {
+    let (tmp, plan) = resource_app();
+    let root = tmp.path().join("app");
+    let out = tmp.path().join("stage");
+    let mut config = crate::hybrid_verify::app_config(&root).unwrap();
+    config["host"]["android"]["metadata"] = serde_json::json!({"sdk.id":"pub-1~2"});
+    std::fs::write(root.join("app.json"), config.to_string()).unwrap();
+    stage_android_native_views(&plan, &root, &out).unwrap();
+    let xml = std::fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(
+        xml.contains(r#"<meta-data android:name="sdk.id" android:value="pub-1~2"/>"#),
+        "{xml}"
+    );
+}
+
+#[test]
+fn seeded_app_metadata_is_literal_and_agrees_with_selected_libraries() {
+    let entry = r#"<meta-data android:name="sdk.id" android:value="pub-1~2"/>"#;
+    let mut libs = super::selected(entry, &[("sdk", entry)]).unwrap();
+    let mut set = |name: &str, value: serde_json::Value| {
+        libs.metadata(&serde_json::json!({"metadata":{(name):value}}))
+    };
+    set("sdk.id", "pub-1~2".into()).unwrap();
+    for (name, value) in [("sdk.id", "other".into()), ("sdk.type", 123.into())] {
+        let error = set(name, value).unwrap_err();
+        assert!(
+            error.contains(&format!("host.android.metadata.{name}")),
+            "{error}"
+        );
+    }
+    for name in ["bad key", "sdk.EXACT_PACKAGE", "sdk..id"] {
+        assert!(set(name, "id".into()).is_err(), "{name}");
+    }
+    for value in [
+        "",
+        "  ",
+        "x\ny",
+        "@string/id",
+        "?attr/id",
+        "${id}",
+        "EXACT_PACKAGE",
+        "EXACT_APP_NAME",
+    ] {
+        assert!(set("sdk.key", value.into()).is_err(), "{value:?}");
+    }
+    assert_eq!(libs.approvals.selected.len(), 1);
+}
+
+#[test]
+fn seeded_remove_only_the_matching_query_intent() {
+    let queries = |body: &str| format!("</application><queries>{body}</queries><application>");
+    let bare = r#"<intent><action android:name="sdk.VIEW"/></intent>"#;
+    for tag in ["<action", "<intent"] {
+        let marker = bare.replace(tag, &format!(r#"{tag} tools:node="remove""#));
+        let xml = approved(&queries(&marker), &[("sdk.one", &queries(bare))]).unwrap();
+        assert!(!xml.contains("sdk.VIEW"), "{xml}");
+    }
+    let intent = r#"<intent><action android:name="sdk.VIEW"/><category android:name="sdk.BROWSE"/><data android:scheme="https"/></intent>"#;
+    let other = intent.replace("https", "sms");
+    let library = queries(&format!("{intent}{other}"));
+    let remove = intent.replace(
+        "<intent>",
+        r#"<intent tools:node="remove" tools:selector="sdk.one">"#,
+    );
+    let app = queries(&format!("{remove}{other}"));
+    let merged = approved(&app, &[("sdk.one", &library)]).unwrap();
+    assert!(
+        merged.contains(&other) && !merged.contains(intent),
+        "{merged}"
+    );
+    for wrong in [
+        app.replace("https", "http"),
+        app.replace("sdk.one", "sdk.two"),
+        app.replace("<intent tools:", r#"<intent android:name="extra" tools:"#),
+    ] {
+        assert!(approved(&wrong, &[("sdk.one", &library)]).is_err());
+    }
+    assert!(approved(&app, &[("sdk.one", &app)]).is_err());
 }
