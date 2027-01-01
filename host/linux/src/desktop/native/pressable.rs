@@ -82,9 +82,10 @@ impl ButtonLook {
     }
 }
 
-// Keep a label when its words add to the accessible name.
+// Keep a label when its words add to the accessible name, or for a line that Pango cannot place.
 pub(in crate::desktop) fn plain_caption(c: &Control) -> bool {
     c.symbol.is_none()
+        && !inline::moves_lines(c)
         && c.graphic.is_none()
         && c.photo.is_none()
         && !c.title.is_empty()
@@ -126,8 +127,8 @@ impl Pressable {
         if self.child().is_some() {
             self.set_child(None::<&Widget>);
         }
-        // A run does not hold the colours of its lines, so equal runs can differ in them.
-        let alone = |run: &&text::Run| c.runs.len() == 1 && run.decoration & text::COLOURED == 0;
+        // A run does not hold the looks of its lines, so equal runs can differ in them.
+        let alone = |run: &&text::Run| c.runs.len() == 1 && run.decoration & text::OWN_LINES == 0;
         let run = c.runs.first().filter(alone).copied();
         let attrs = LazyCell::new(|| sources.caption(c, run));
         if !caption.borrow().as_ref().is_some_and(|(title, list, old)| {

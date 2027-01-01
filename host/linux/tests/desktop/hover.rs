@@ -316,3 +316,27 @@ fn an_opacity_can_rise_above_the_one_at_rest() {
     page.enter(Some("faded"));
     assert_eq!(alpha(), 255);
 }
+
+/// The style sheet has the colour of these letters, and their run has none.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_moved_underline_is_as_opaque_as_letters_that_change_on_hover() {
+    let page = Page::of(
+        r##"component App:
+  view:
+    column width=400 height=300:
+      text "HHHHH" testId="text" height=60 font-size=20 line-height="40px" color="#ff000080" text-decoration="underline #00ff00" text-underline-offset="6px":
+        :hover:
+          color="#ff0000"
+"##,
+        &["text"],
+    );
+    let line = || {
+        let column = (0..60).map(|y| page.pixel("text", 30., y as f32));
+        let green = column.filter(|p| p >> 8 & 255 > p >> 16 & 255);
+        green.map(|p| p >> 24).max()
+    };
+    assert_eq!(line(), Some(0x80));
+    page.enter(Some("text"));
+    assert_eq!(line(), Some(0xff));
+}

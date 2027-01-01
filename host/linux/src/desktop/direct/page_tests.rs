@@ -1475,3 +1475,6 @@ fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
 
 #[path = "pressed_tests.rs"]
 mod pressed_boxes;
+
+#[path = "underline_tests.rs"]
+mod underlines;

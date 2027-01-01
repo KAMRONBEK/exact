@@ -531,7 +531,7 @@ fn seeded_field_font_size_changes_without_an_edit() {
 }
 
 /// The picture of a widget without its caret.
-fn picture(window: &Window, widget: &impl IsA<Widget>) -> Vec<u8> {
+pub(super) fn picture(window: &Window, widget: &impl IsA<Widget>) -> Vec<u8> {
     use gtk4::cairo::{Context, Format, ImageSurface};
     wait_for_editor_frame(window);
     let (w, h) = (widget.width(), widget.height());

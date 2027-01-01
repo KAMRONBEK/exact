@@ -119,7 +119,7 @@ impl From<String> for Refusal {
 struct Report<'a> {
     plan: &'a Plan,
     refusals: Vec<Refusal>,
-    /// The page has a control that the plain program does not draw.
+    /// The page has a control or a style that the plain program does not draw.
     controls: bool,
     head: bool,
     /// Some box has a transform.

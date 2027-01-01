@@ -11,10 +11,12 @@ use std::{borrow::Cow, cell::RefCell, collections::HashMap, rc::Rc};
 
 #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
 mod caption;
-#[cfg(feature = "wayland-desktop")]
-pub(crate) use caption::px;
+#[cfg(any(feature = "desktop", feature = "frames"))]
+mod moved;
 #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
 pub(crate) use caption::{fit, Caption};
+#[cfg(any(feature = "desktop", feature = "frames"))]
+pub(crate) use moved::{px, Moved, Stroke};
 
 // The core prefixes padded runs with the room on either side, in pixels.
 fn room(raw: &str) -> Option<([f32; 2], &str)> {
@@ -91,15 +93,15 @@ pub(crate) fn units(px: f32) -> i32 {
     (px * SCALE).round() as i32
 }
 
-/// A bit of [`Run::decoration`]: its owner keeps a colour for one of the lines.
-pub(crate) const COLOURED: u8 = 4;
+/// A bit of [`Run::decoration`]: its owner keeps a [`LineLook`](crate::paint::LineLook) for it.
+pub(crate) const OWN_LINES: u8 = 4;
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(crate) struct Run {
     pub end: u32,
     pub face: ParagraphFacts,
     pub italic: bool,
-    /// The lines as in `text_decoration_line`, and [`COLOURED`].
+    /// The lines as in `text_decoration_line`, and [`OWN_LINES`].
     pub decoration: u8,
     pub ink: Option<u32>,
     language: Language,

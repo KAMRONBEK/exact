@@ -318,6 +318,28 @@ fn label(halign: gtk4::Align) -> Label {
         .build()
 }
 
+/// Show the caption of a button in `held`, or in a new widget that `hold` takes.
+fn caption(held: Option<Widget>, c: &Control, hold: impl FnOnce(&Widget)) {
+    let moves = inline::moves_lines(c);
+    let fits = |w: &Widget| inline::label(w).is_some() && w.is::<inline::Paragraph>() == moves;
+    let held = held.filter(fits).unwrap_or_else(|| {
+        // The label fills its paragraph, which draws the underline from its own corner.
+        let new: Widget = match moves {
+            true => inline::Paragraph::caption(label(gtk4::Align::Fill)).upcast(),
+            false => label(gtk4::Align::Center).upcast(),
+        };
+        new.set_halign(gtk4::Align::Center);
+        hold(&new);
+        new
+    });
+    let text = inline::label(&held).unwrap();
+    text.set_text(&c.title);
+    text::apply(text, c);
+    if let Some(paragraph) = held.downcast_ref::<inline::Paragraph>() {
+        paragraph.update(c);
+    }
+}
+
 fn captioned_symbol(button: &Button, c: &Control) {
     let row = button
         .child()
@@ -337,8 +359,6 @@ fn captioned_symbol(button: &Button, c: &Control) {
             icon.set_halign(gtk4::Align::Center);
             icon.set_valign(gtk4::Align::Center);
             row.append(&icon);
-            let text = label(gtk4::Align::Center);
-            row.append(&text);
             row.set_can_target(false);
             row.set_halign(gtk4::Align::Center);
             button.set_child(Some(&row));
@@ -360,9 +380,11 @@ fn captioned_symbol(button: &Button, c: &Control) {
         graphic.apply(&icon, c.palette.dark);
     }
     icon.set_size_request(16, 16);
-    let text = row.last_child().and_downcast::<Label>().unwrap();
-    text.set_text(&c.title);
-    text::apply(&text, c);
+    let text = icon.next_sibling();
+    caption(text.clone(), c, |new| {
+        text.inspect(|old| row.remove(old));
+        row.append(new);
+    });
 }
 
 // A semantic container must leave its empty space available to controls
@@ -1422,13 +1444,7 @@ impl Native {
             if let Some(icon) = c.symbol {
                 button.set_icon_name(icon);
             } else {
-                let text = button.child().and_downcast::<Label>().unwrap_or_else(|| {
-                    let text = label(gtk4::Align::Center);
-                    button.set_child(Some(&text));
-                    text
-                });
-                text.set_text(&c.title);
-                text::apply(&text, c);
+                caption(button.child(), c, |new| button.set_child(Some(new)));
             }
         } else if c.kind == Kind::Text {
             if let Some(text) = inline::label(w) {

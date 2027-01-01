@@ -226,8 +226,12 @@ impl Runs {
         let lead = Face::of(view, label.face);
         runs.push("", WhiteSpace::Pre, lead, None, language(view, label.face));
         for run in label.runs {
+            #[cfg(feature = "forms")]
+            let own = lines::own(run.decoration, run.line_look.as_deref());
+            #[cfg(not(feature = "forms"))]
+            let own = [false; 2];
             let face = Face {
-                decoration: run.decoration,
+                decoration: run.decoration & !(u8::from(own[0]) | u8::from(own[1]) << 1),
                 ..Face::of(view, run.node)
             };
             let ink = (run.ink != label.ink).then_some(run.ink);

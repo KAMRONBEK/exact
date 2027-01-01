@@ -49,7 +49,7 @@ pub(super) fn runs(
     let inline::Parts {
         spans,
         spaces,
-        line_inks,
+        line_looks,
         links,
     } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
@@ -155,15 +155,15 @@ pub(super) fn runs(
             ink.filter(|_| !follows),
             language(scene, id),
         );
-        let (shown, inks) = palette.text_lines(scene, id, lines);
+        let (shown, look) = palette.text_lines(scene, id, lines);
         run.decoration = shown;
         let mut push = |run: Run| {
-            if let Some(inks) = inks {
-                line_inks.push((runs.len(), inks));
+            if let Some(look) = look {
+                line_looks.push((runs.len(), look));
             }
             runs.push(run);
         };
-        run.decoration |= if inks.is_some() { COLOURED } else { 0 };
+        run.decoration |= if look.is_some() { OWN_LINES } else { 0 };
         let Some(markdown) = markdown else {
             push(run);
             continue;
@@ -213,6 +213,31 @@ pub(super) fn runs(
     runs
 }
 
+fn line_looks(c: &Control) -> &[(usize, crate::paint::LineLook)] {
+    c.inner
+        .as_ref()
+        .map_or(&[], |inner| &inner.parts.line_looks)
+}
+
+/// The underlines that a presenter draws itself.
+pub(super) fn moved(c: &Control) -> Vec<Moved> {
+    let moved = line_looks(c).iter().filter_map(|(i, look)| {
+        let run = c.runs.get(*i)?;
+        let start = i.checked_sub(1).map_or(0, |before| c.runs[before].end);
+        Moved::new(look, start..run.end, run.ink)
+    });
+    moved.collect()
+}
+
+/// How far an underline can be from its baseline.
+#[cfg(feature = "wayland-desktop")]
+pub(super) fn most_moved(c: &Control) -> i32 {
+    let offsets = line_looks(c).iter().filter_map(|(_, look)| look.offset);
+    offsets
+        .fold(0., |most, offset| offset.abs().max(most))
+        .ceil() as i32
+}
+
 /// The font size of a field's hint in logical pixels, if it is not that of the field.
 pub(super) fn hint_size(meta: &exact_core_engine::TerminalNodeMeta) -> Option<u8> {
     let data = meta.dataset.as_deref()?;
@@ -225,17 +250,21 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         part.space.apply(&attrs, &c.title);
     }
     let mut start = 0;
-    let inks = c.inner.as_ref().map_or(&[][..], |i| &i.parts.line_inks);
-    let mut inks = inks.iter().peekable();
+    let mut looks = line_looks(c).iter().peekable();
+    let link = c.role == Role::Link;
     for (i, &run) in c.runs.iter().enumerate() {
         let mut run = run;
         // The theme has a colour for a link.
         if links(c).iter().any(|(r, _)| r.contains(&(start as usize))) {
             run.ink = None;
         }
+        let look = looks.next_if(|(run, _)| *run == i).map(|(_, look)| look);
+        if link && look.is_none_or(|look| look.offset.is_none()) {
+            run.decoration |= 1;
+        }
         run.apply(&attrs, start);
-        if let Some((_, inks)) = inks.next_if(|(run, _)| *run == i) {
-            run.colour_lines(&attrs, start, inks);
+        if let Some(look) = look {
+            run.colour_lines(&attrs, start, &look.inks);
         }
         start = run.end;
     }
@@ -246,10 +275,8 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
         if let Some(style) = c.style {
             run.face.weight = style.weight as u16;
         }
+        run.decoration |= u8::from(link);
         run.apply(&attrs, 0);
-    }
-    if c.role == Role::Link {
-        attrs.insert(pango::AttrInt::new_underline(pango::Underline::Single));
     }
     attrs
 }

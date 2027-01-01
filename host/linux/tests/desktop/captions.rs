@@ -325,7 +325,7 @@ fn only_an_app_that_colours_a_line_keeps_its_colour() {
     assert!(controls
         .iter()
         .flat_map(|c| &c.runs)
-        .all(|run| run.decoration < text::COLOURED));
+        .all(|run| run.decoration < text::OWN_LINES));
     // A colour in the run would make each one larger.
     assert_eq!(std::mem::size_of::<text::Run>(), 56);
 
@@ -337,4 +337,158 @@ fn only_an_app_that_colours_a_line_keeps_its_colour() {
     );
     assert_eq!(lines, [text, format!("Underline 0..3, {green} 0..3")]);
     assert!(controls.iter().all(|c| inline::parts(c).is_none()));
+}
+
+#[test]
+fn a_link_keeps_its_underline_beside_a_run_that_moves_its_own() {
+    let link = |offset: &str| {
+        let (controls, lines, _) = decorated(&format!(
+            "      link href=\"/\":\n        text:\n          text \"Plain \"\n          text \"Offset\" text-decoration=\"underline\" {offset}\n"
+        ));
+        assert_eq!(controls[0].role, Role::Link);
+        (lines, text::moved(&controls[0]).len())
+    };
+    let plain = "Underline 0..6";
+    assert_eq!(link(""), (vec![format!("{plain}, Underline 6..12")], 0));
+    assert_eq!(
+        link("text-underline-offset=\"4px\""),
+        (vec![plain.to_owned()], 1)
+    );
+}
+
+/// The tops of the rows that a colour leads in, in premultiplied BGRA.
+fn bands(pixels: &[u8], width: i32, lead: usize) -> Vec<[i32; 2]> {
+    let mut bands: Vec<[i32; 2]> = Vec::new();
+    for (y, row) in (0..).zip(pixels.chunks_exact(width as usize * 4)) {
+        let leads = |p: &&[u8]| {
+            let others = (0..3).filter(|&i| i != lead);
+            others
+                .into_iter()
+                .all(|i| p[lead] > p[i].saturating_add(60))
+        };
+        if row.chunks_exact(4).filter(leads).count() < 6 {
+            continue;
+        }
+        match bands.last_mut() {
+            Some([top, height]) if *top + *height == y => *height += 1,
+            _ => bands.push([y, 1]),
+        }
+    }
+    bands
+}
+
+/// The pixels of a control in a window of its own, and their width.
+fn window_picture(c: &Control, selected: bool) -> (Vec<u8>, i32) {
+    let mut native = Native::bind(
+        c,
+        mpsc::channel().0,
+        Rc::default(),
+        &Default::default(),
+        None,
+        #[cfg(feature = "providers")]
+        &Default::default(),
+    )
+    .unwrap();
+    native.apply(c, 0, &mut Default::default());
+    native.widget.set_size_request(c.rect.w, c.rect.h);
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    if selected {
+        inline::label(&native.widget).unwrap().select_region(0, -1);
+    }
+    let pixels = composition::picture(&window, &native.widget);
+    let width = native.widget.width();
+    window.close();
+    (pixels, width)
+}
+
+/// Chrome draws the line in the same rows.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_every_label_of_a_window_moves_its_underline_by_the_offset() {
+    let shown = |source: &str, selected: bool| {
+        let (controls, ..) = decorated(source);
+        let [c] = &controls[..] else {
+            panic!("one label")
+        };
+        let (pixels, width) = window_picture(c, selected);
+        let found = [1, 2].map(|lead| bands(&pixels, width, lead));
+        #[cfg(feature = "wayland-desktop")]
+        if !selected && c.kind == Kind::Text {
+            let map = pangocairo::FontMap::default();
+            let caption = crate::shaped::Caption::new(
+                &pango::prelude::FontMapExt::create_context(&map),
+                c,
+                0.,
+            );
+            let (w, h) = (c.rect.w, c.rect.h);
+            let mut image = cairo::ImageSurface::create(cairo::Format::ARgb32, w, h).unwrap();
+            {
+                let ctx = cairo::Context::new(&image).unwrap();
+                caption.draw(&ctx, (0, 0), 0xff0000ff).unwrap();
+            }
+            let data = image.data().unwrap().to_vec();
+            let drawn = [1, 2].map(|lead| bands(&data, w, lead));
+            let gaps = |[under, letters]: &[Vec<[i32; 2]>; 2]| {
+                let pairs = under.iter().zip(letters);
+                pairs.map(|(u, l)| u[0] - l[0] - l[1]).collect::<Vec<_>>()
+            };
+            assert_eq!(gaps(&drawn), gaps(&found), "{source}");
+        }
+        found
+    };
+    const LINE: &str = "text-decoration=\"underline #00ff00\" text-underline-offset=\"{}\"";
+    let face = "color=\"#ff0000\" font-size=20 line-height=\"40px\" height=100";
+    for (view, lines) in [
+        (format!("      text \"HHHHH\" {face} {LINE}\n"), 1),
+        (format!("      text \"HHHHH HHHHH\" {face} width=100 {LINE}\n"), 2),
+        (format!("      text \"םםםםם םםםםם\" {face} width=80 direction=\"rtl\" {LINE}\n"), 2),
+        (format!("      text {face}:\n        text \"HHH \"\n        text \"HHHHH\" {LINE}\n"), 1),
+        (format!("      text {face} {LINE}:\n        text \"HHH \" font-weight=700\n        text \"HHH\" font-size=14\n"), 1),
+        (format!("      button appearance=\"none\" height=80:\n        text \"HHHHH\" {face} {LINE}\n"), 1),
+        (format!("      link href=\"/\" height=80:\n        text \"HHHHH\" {face} {LINE}\n"), 1),
+    ] {
+        // Here the line touches no letter.
+        let [_, letters] = shown(&view.replace("{}", "-25px"), false);
+        assert_eq!(letters.len(), lines, "{view}");
+        for (offset, points) in [("0", 0), ("4px", 4), ("10%", 2), ("-25px", -25)] {
+            for selected in [false, true] {
+                if selected && !view.trim().starts_with("text") {
+                    continue;
+                }
+                let [under, _] = shown(&view.replace("{}", offset), selected);
+                let tops: Vec<_> = under.iter().map(|band| band[0]).collect();
+                let wanted = letters.iter().map(|[top, height]| top + height + points);
+                assert_eq!(tops, wanted.collect::<Vec<_>>(), "{offset} {selected} {view}");
+            }
+        }
+    }
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_wide_button_keeps_its_moved_underline_under_the_caption() {
+    let caption = "text \"HHHHH\" color=\"#ff0000\" font-size=20 text-decoration=\"underline #00ff00\" text-underline-offset=\"4px\"";
+    for owner in [
+        "button width=200 height=48",
+        "button appearance=\"none\" width=200 height=48",
+        "link href=\"/\" width=200 height=48",
+    ] {
+        let (controls, ..) = decorated(&format!("      {owner}:\n        {caption}\n"));
+        let [c] = &controls[..] else {
+            panic!("one label")
+        };
+        let (pixels, width) = window_picture(c, false);
+        let ends = |lead: usize| {
+            let leads = |p: &[u8]| (0..3).all(|i| i == lead || p[lead] > p[i].saturating_add(60));
+            let found = pixels.chunks_exact(4).enumerate();
+            let found = found
+                .filter(|(_, p)| leads(p))
+                .map(|(i, _)| i as i32 % width);
+            found.fold([i32::MAX, 0], |[a, b], x| [a.min(x), b.max(x)])
+        };
+        let (under, letters) = (ends(1), ends(2));
+        let near = |i: usize| (under[i] - letters[i]).abs() <= 3;
+        assert!(near(0) && near(1), "{under:?} {letters:?} {owner}");
+    }
 }

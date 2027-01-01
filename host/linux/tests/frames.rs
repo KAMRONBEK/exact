@@ -1407,3 +1407,78 @@ component App
         frames.advance(Duration::from_millis(250)).unwrap();
     }
 }
+
+/// The rows that a colour leads in, as the top and height of each band.
+fn bands(frame: &Frame<'_>, [width, height]: [usize; 2], lead: usize) -> Vec<[usize; 2]> {
+    let mut bands: Vec<[usize; 2]> = Vec::new();
+    for y in 0..height {
+        let found = (0..width).filter(|&x| {
+            let p = pixel(frame, x, y).map(i32::from);
+            (0..3).all(|i| i == lead || p[lead] > p[i] + 60)
+        });
+        if found.count() < 6 {
+            continue;
+        }
+        match bands.last_mut() {
+            Some([top, height]) if *top + *height == y => *height += 1,
+            _ => bands.push([y, 1]),
+        }
+    }
+    bands
+}
+
+/// The tops count from the baseline, and Chrome draws them in the same rows.
+#[test]
+fn seeded_an_underline_keeps_the_distance_from_the_baseline_that_the_app_gives() {
+    let shown = |text: &str, offset: &str, scale: f32| {
+        let source = format!(
+            "component App\n  view\n    column width=200 height=120 background-color=\"#ffffff\" color=\"#ff0000\" font-size=20 line-height=\"40px\"\n      text {text} text-decoration=\"underline #00ff00\" text-underline-offset=\"{offset}\"\n"
+        );
+        let [width, height] = [200, 120].map(|n| n * scale as usize);
+        let mut frames = sized(&source, width as u32, height as u32, scale).unwrap();
+        frames.advance(STEP).unwrap();
+        let (frame, size) = (frames.frame(), [width, height]);
+        (bands(&frame, size, 1), bands(&frame, size, 2))
+    };
+    // No letter of these is below the baseline.
+    for (text, lines) in [
+        ("\"HHHHH\"", 1),
+        ("\"HHHHH HHHHH HHHHH\" width=100", 3),
+        ("\"םםםםם םםםםם\" width=70", 2),
+    ] {
+        for scale in [1., 2.] {
+            let (_, letters) = shown(text, "auto", scale);
+            for (offset, points) in [("0", 0.), ("4px", 4.), ("10%", 2.), ("-25px", -25.)] {
+                let (under, _) = shown(text, offset, scale);
+                assert_eq!(under.len(), lines, "{text} {offset}");
+                for (under, letters) in under.iter().zip(&letters) {
+                    let baseline = letters[0] + letters[1];
+                    let wanted = baseline as f32 + points * scale;
+                    assert_eq!(under[0] as f32, wanted, "{text} {offset} at {scale}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_button_moves_the_underline_of_its_text_in_the_colour_of_the_line() {
+    let shown = |style: &str| {
+        let source = format!(
+            "component App\n  view\n    column width=200 height=120 background-color=\"#ffffff\" padding=10\n      button width=180 height=80\n        text \"HHHHH\" font-size=20 {style}\n"
+        );
+        let mut frames = sized(&source, 200, 120, 1.).unwrap();
+        frames.advance(STEP).unwrap();
+        bands(&frames.frame(), [200, 120], 1)
+    };
+    assert_eq!(shown("text-decoration=\"underline\""), [[0; 2]; 0]);
+    let top = |offset: &str| {
+        let style =
+            format!("text-decoration=\"underline #00ff00\" text-underline-offset=\"{offset}\"");
+        let found = shown(&style);
+        assert_eq!(found.len(), 1, "{offset}: {found:?}");
+        found[0][0]
+    };
+    let baseline = top("0");
+    assert_eq!([top("4px"), top("10%")], [baseline + 4, baseline + 2]);
+}

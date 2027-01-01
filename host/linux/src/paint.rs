@@ -32,6 +32,8 @@ mod inline;
 mod native;
 mod palette;
 pub use inline::{fill_inline, Run};
+#[cfg(any(feature = "line-looks", feature = "desktop"))]
+pub use palette::LineLook;
 pub use palette::{Contrast, Desktop, Palette, Tone};
 mod offsets;
 #[cfg(feature = "pages")]
@@ -1168,11 +1170,12 @@ fn node<'scene, const HARDWARE: bool>(
                 out.visited += joined.as_ref().map_or(0, |p| p.visited);
             }
             composed = joined.is_some() || shapes && !item.children.is_empty();
-            #[cfg(feature = "frames")]
+            #[cfg(feature = "line-looks")]
             if let Some(text) = flat.filter(|_| shapes) {
-                joined = inline::inked(view, id, text, palette, faded(label_ink(), alpha));
+                let colours = (palette, faded(label_ink(), alpha));
+                joined = inline::inked(view, id, text, white_space, colours);
             }
-            if let Some(text) = flat.or_else(|| joined.as_ref().map(|p| p.text.as_str())) {
+            if let Some(text) = joined.as_ref().map(|p| p.text.as_str()).or(flat) {
                 let runs = joined.as_ref().map_or(&[][..], |p| p.runs.as_slice());
                 let label = Label {
                     id,

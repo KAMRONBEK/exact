@@ -38,12 +38,9 @@ pub(crate) struct Caption {
     pub lines: Vec<(pango::LayoutLine, f64, f64)>,
     /// Where the lines begin within the control, in layout pixels.
     pub origin: (i32, i32),
-    /// Everything the glyphs can touch, from the control's corner.
+    /// Everything the glyphs and lines can touch, from the control's corner.
     pub ink: Rect,
-}
-
-pub(crate) fn px(units: i32) -> f64 {
-    f64::from(units) / f64::from(pango::SCALE)
+    strokes: Vec<Stroke>,
 }
 
 impl Caption {
@@ -101,15 +98,46 @@ impl Caption {
             lines,
             origin,
             ink,
+            strokes: Vec::new(),
         }
     }
 
-    /// `ctx` draws in layout pixels with the control's corner at `(x, y)`.
-    pub fn draw(&self, ctx: &cairo::Context, x: i32, y: i32) {
-        let (x, y) = (f64::from(x + self.origin.0), f64::from(y + self.origin.1));
+    /// Add the underlines that Pango does not draw.
+    pub fn underline(&mut self, moved: &[Moved]) {
+        for (line, x, baseline) in &self.lines {
+            let at = (
+                f64::from(self.origin.0) + x,
+                f64::from(self.origin.1) + baseline,
+            );
+            Stroke::collect(line, at, moved, &mut self.strokes);
+        }
+        for stroke in &self.strokes {
+            // Another scale can round an edge to the next pixel.
+            let [left, top, right, bottom] = stroke.edges(|x, y| (x, y)).map(|edge| edge as i32);
+            let rect = Rect::new(left - 1, top - 1, right - left + 2, bottom - top + 2);
+            self.ink = self.ink.span(rect);
+        }
+    }
+
+    /// Draw in the colour `ink`. `ctx` has layout pixels, and the control's corner is at
+    /// `(left, top)`.
+    pub fn draw(
+        &self,
+        ctx: &cairo::Context,
+        (left, top): (i32, i32),
+        ink: u32,
+    ) -> Result<(), cairo::Error> {
+        let [r, g, b, a] = ink.to_be_bytes().map(|n| f64::from(n) / 255.);
+        ctx.set_source_rgba(r, g, b, a);
+        let (x, y) = (
+            f64::from(left + self.origin.0),
+            f64::from(top + self.origin.1),
+        );
         for (line, dx, baseline) in &self.lines {
             ctx.move_to(x + dx, y + baseline);
             pangocairo::functions::show_layout_line(ctx, line);
         }
+        let mut strokes = self.strokes.iter();
+        strokes.try_for_each(|stroke| stroke.draw(ctx, (left.into(), top.into()), ink))
     }
 }

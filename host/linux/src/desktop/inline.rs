@@ -1,6 +1,9 @@
 //! The elements and symbols in the lines of a paragraph, which both presenters draw and follow.
 use super::*;
-use crate::Rect;
+use crate::{
+    shaped::{px, Moved, Stroke},
+    Rect,
+};
 use exact_scene::Paint;
 
 /// An element with a box of its own, or one that hears the pointer.
@@ -19,8 +22,8 @@ pub(super) struct Span {
 pub(super) struct Parts {
     pub spans: Vec<Span>,
     pub spaces: Vec<Piece>,
-    /// By the index of a run. A label draws them, so they need no parts of its own.
-    pub line_inks: Vec<(usize, [Option<u32>; 2])>,
+    /// By the index of a run. A label draws their colours.
+    pub line_looks: Vec<(usize, crate::paint::LineLook)>,
     /// The bytes and the address of each link of a Markdown text. A label has links of its own.
     pub links: Vec<(std::ops::Range<usize>, String)>,
 }
@@ -28,11 +31,26 @@ pub(super) struct Parts {
 impl Parts {
     /// Whether the text needs no more than a label.
     pub fn is_empty(&self) -> bool {
-        self.spans.is_empty() && self.spaces.is_empty()
+        // The uniform renderer draws every line of a paragraph.
+        let moves = cfg!(not(feature = "uniform")) && self.moves_lines();
+        self.spans.is_empty() && self.spaces.is_empty() && !moves
+    }
+
+    fn moves_lines(&self) -> bool {
+        self.line_looks
+            .iter()
+            .any(|(_, look)| look.offset.is_some())
     }
 }
 
-/// Whether a text needs more than a label: for its elements, or to report what is selected.
+/// Whether a label of this control cannot draw all of its underlines.
+pub(super) fn moves_lines(c: &Control) -> bool {
+    c.inner
+        .as_ref()
+        .is_some_and(|inner| inner.parts.moves_lines())
+}
+
+/// Whether a text needs more than a label: for its underlines, for its elements, or to report what is selected.
 pub(super) fn needs_paragraph(c: &Control) -> bool {
     #[cfg(feature = "commands")]
     if c.meta.hears_selection {
@@ -89,10 +107,6 @@ impl Fragment<'_> {
         }
         p
     }
-}
-
-fn px(units: i32) -> f64 {
-    f64::from(units) / f64::from(pango::SCALE)
 }
 
 /// The ascent and descent of the tallest font among these bytes of a line. A spacer has the font
@@ -289,7 +303,8 @@ fn lines(label: &Label) -> Vec<Line> {
 }
 
 glib::wrapper! {
-    /// A label with the boxes of its elements behind its text and its symbols over it.
+    /// A label with the boxes of its elements behind its text, and its symbols and the underlines
+    /// that Pango cannot place over it.
     pub(super) struct Paragraph(ObjectSubclass<ParagraphData>)
         @extends Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
@@ -299,6 +314,7 @@ glib::wrapper! {
 pub(super) struct ParagraphData {
     label: std::cell::OnceCell<Label>,
     parts: RefCell<Parts>,
+    moved: RefCell<Vec<Moved>>,
     dark: Cell<bool>,
     #[cfg(feature = "commands")]
     listener: std::cell::OnceCell<Listener>,
@@ -345,6 +361,7 @@ impl WidgetImpl for ParagraphData {
         self.parent_snapshot(snapshot);
         #[cfg(feature = "commands")]
         self.report(&lines);
+        self.underline(snapshot, label, &lines);
         if parts.spaces.iter().all(|p| p.graphic.is_none()) {
             return;
         }
@@ -362,6 +379,31 @@ impl WidgetImpl for ParagraphData {
             ) {
                 eprintln!("inline symbol drawing failed: {e}");
             }
+        }
+    }
+}
+
+impl ParagraphData {
+    fn underline(&self, snapshot: &gtk4::Snapshot, label: &Label, lines: &[Line]) {
+        let moved = self.moved.borrow();
+        if moved.is_empty() {
+            return;
+        }
+        let surface = label.native().and_then(|native| native.surface());
+        let scale = surface.map_or(1., |surface| surface.scale());
+        let color = label.color();
+        let parts = [color.red(), color.green(), color.blue(), color.alpha()];
+        let text = u32::from_be_bytes(parts.map(|part| (part * 255.).round() as u8));
+        let mut strokes = Vec::new();
+        for (line, x, y) in lines {
+            Stroke::collect(line, (*x, *y), &moved, &mut strokes);
+        }
+        for stroke in strokes {
+            let edges = stroke.edges(|x, y| (x * scale, y * scale));
+            let [left, top, right, bottom] = edges.map(|edge| (edge / scale) as f32);
+            let ink = raster::rgba(stroke.ink(text));
+            let rect = graphene::Rect::new(left, top, right - left, bottom - top);
+            snapshot.append_color(&ink, &rect);
         }
     }
 }
@@ -445,11 +487,17 @@ fn fill(snapshot: &gtk4::Snapshot, r: Rect, p: &Paint) {
 }
 
 impl Paragraph {
-    pub fn new(label: Label, tx: Sender<Action>) -> Self {
-        label.connect_copy_clipboard(copy_label);
+    /// The caption of a button, which takes no selection.
+    pub fn caption(label: Label) -> Self {
         let this: Self = glib::Object::new();
         label.set_parent(&this);
         this.imp().label.get_or_init(|| label);
+        this
+    }
+
+    pub fn new(label: Label, tx: Sender<Action>) -> Self {
+        label.connect_copy_clipboard(copy_label);
+        let this = Self::caption(label);
         let motion = gtk4::EventControllerMotion::new();
         let previous = Rc::new(RefCell::new(Hits::new()));
         let last = Rc::new(Cell::new((0., 0.)));
@@ -496,6 +544,7 @@ impl Paragraph {
         self.set_overflow(self.label().overflow());
         imp.dark.set(c.palette.dark);
         imp.parts.replace(parts(c).cloned().unwrap_or_default());
+        imp.moved.replace(text::moved(c));
         self.queue_draw();
     }
 

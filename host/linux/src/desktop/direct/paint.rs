@@ -441,8 +441,8 @@ impl Model {
             });
             let version = art.version;
             let program = c.port.as_ref().and_then(|port| port.program.as_ref());
-            // Long glyphs and tight lines can reach outside the box.
-            let reach = c.runs.iter().fold(16, |n, r| n.max(r.reach()));
+            // Long glyphs, tight lines and moved underlines can reach outside the box.
+            let reach = c.runs.iter().fold(16, |n, r| n.max(r.reach())) + text::most_moved(c);
             let near = !p.rect.inset([-reach; 4]).intersect(p.within).is_empty();
             if !c.title.is_empty() && c.kind != Kind::Field && near {
                 let caption = art
@@ -658,8 +658,7 @@ impl Model {
             if let Some(s) = self.selection.filter(|s| s.target == c.target) {
                 caption.highlight(ctx, x, y, s.ordered(), highlight(c.palette));
             }
-            color(ctx, ink);
-            caption.draw(ctx, x, y);
+            caption.draw(ctx, (x, y), ink).map_err(failed)?;
             if let Some(parts) = inline::parts(c).filter(|p| !p.spaces.is_empty()) {
                 let (dark, ink) = (c.palette.dark, raster::rgba(ink));
                 for (line, x, y) in caption.placed((x, y)) {

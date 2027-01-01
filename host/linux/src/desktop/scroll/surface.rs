@@ -175,7 +175,7 @@ fn eligible(owner: Target, controls: &[Control]) -> bool {
             || !plain(button)
             || button.rect != crate::Rect::new(0, 0, w, h)
             || button.runs.len() != 1
-            || button.runs[0].decoration & text::COLOURED != 0
+            || button.runs[0].decoration & text::OWN_LINES != 0
             || !native::plain_caption(button)
             || !native::solid(button).is_some_and(|rgba| rgba & 255 == 255)
         {

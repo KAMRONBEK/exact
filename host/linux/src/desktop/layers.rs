@@ -999,7 +999,7 @@ impl Display {
                     }
                     continue;
                 };
-                if let Some(label) = button.child().and_downcast::<Label>() {
+                if let Some(label) = button.child().as_ref().and_then(inline::label) {
                     let layout = label.layout().copy();
                     layout.set_width(-1);
                     width = width.max(layout.pixel_size().0 + 24);

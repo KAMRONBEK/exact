@@ -54,6 +54,7 @@ pub(super) fn style(style: StyleId) -> bool {
             | TextOverflow
             | TextDecorationLine
             | TextDecorationColor
+            | TextUnderlineOffset
             | Direction
             | TextWrapStyle
             | PointerEvents

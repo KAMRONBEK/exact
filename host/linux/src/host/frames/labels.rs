@@ -2,7 +2,7 @@
 use crate::font::{ParagraphFacts, SIZE};
 use crate::frame::{Frame, Grid, Rect};
 use crate::paint::{Label, Native, Quad, Run, View};
-use crate::shaped::{ellipsize, fit, from_meta, language, Caption, Measurer};
+use crate::shaped::{ellipsize, fit, from_meta, language, Caption, Measurer, Moved};
 use exact_core_engine::TerminalNodeMeta;
 use exact_scene::{Text, TextStyle};
 use pangocairo::{cairo, pango, pango::prelude::FontMapExt};
@@ -94,8 +94,8 @@ impl Labels {
             let mut run = run(part.node, end, Some(part.ink));
             run.decoration = part.decoration;
             run.apply(&attrs, start);
-            if let Some(inks) = &part.line_inks {
-                run.colour_lines(&attrs, start, inks);
+            if let Some(look) = &part.line_look {
+                run.colour_lines(&attrs, start, &look.inks);
             }
             // A highlight inside another one covers it.
             if let Some(rgba) = part.backgrounds.last() {
@@ -130,7 +130,13 @@ impl Labels {
         }
         let width = label.width as f32;
         let (align, face) = fit_text(&layout, view, label.id, width);
-        Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.)
+        let mut caption = Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.);
+        let moved = label.runs.iter().filter_map(|run| {
+            let bytes = run.bytes.start as u32..run.bytes.end as u32;
+            Moved::new(run.line_look.as_deref()?, bytes, Some(run.ink))
+        });
+        caption.underline(&moved.collect::<Vec<_>>());
+        caption
     }
 
     fn revalidate(&mut self, view: &View<'_>) {
@@ -238,9 +244,7 @@ impl Labels {
             let (left, top) = self.grid.origin();
             ctx.translate(-f64::from(left + area.x), -f64::from(top + area.y));
             ctx.scale(sx.into(), sy.into());
-            let [r, g, b, a] = label.ink.to_be_bytes().map(|n| f64::from(n) / 255.);
-            ctx.set_source_rgba(r, g, b, a);
-            caption.draw(&ctx, label.rect.x, label.rect.y);
+            caption.draw(&ctx, (label.rect.x, label.rect.y), label.ink)?;
             ctx.status()?;
         }
         surface.flush();

@@ -6,7 +6,7 @@ use exact_plan::{Opcode, Plan, Stdlib, StrId};
 use exact_schema::{NodeType, PropId, StyleId};
 
 /// The styles that this host draws and the bitmap painter does not.
-const DRAWN: [StyleId; 27] = {
+const DRAWN: [StyleId; 28] = {
     use StyleId::*;
     [
         Translate,
@@ -30,6 +30,7 @@ const DRAWN: [StyleId; 27] = {
         TextOverflow,
         TextDecorationLine,
         TextDecorationColor,
+        TextUnderlineOffset,
         TextWrapStyle,
         Appearance,
         // A frame has no pointer, selection or browser menu.

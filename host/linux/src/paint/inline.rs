@@ -9,9 +9,8 @@ pub struct Run {
     pub bytes: std::ops::Range<usize>,
     /// The lines of the run and of the texts around it, as in `text_decoration_line`.
     pub decoration: u8,
-    /// The colours that the underline and the line through the run have of their own.
-    #[cfg(feature = "frames")]
-    pub line_inks: Option<Box<[Option<u32>; 2]>>,
+    #[cfg(feature = "line-looks")]
+    pub line_look: Option<Box<LineLook>>,
     pub ink: u32,
     pub backgrounds: Vec<u32>,
     #[cfg(feature = "text-links")]
@@ -115,21 +114,24 @@ pub(super) fn paragraph<'a>(
     Some(paragraph)
 }
 
-/// The text of `id` as one run, when one of its lines has a colour of its own.
-#[cfg(feature = "frames")]
+/// The text of `id` as one run, when one of its lines has a colour or a place of its own.
+#[cfg(feature = "line-looks")]
 pub(super) fn inked(
     view: &View<'_>,
     id: u32,
     text: &str,
-    palette: Palette,
-    ink: u32,
+    space: WhiteSpace,
+    (palette, ink): (Palette, u32),
 ) -> Option<Paragraph> {
     (view.snapshot).row::<exact_scene::TextLineInk>(id)?;
     let mut paragraph = Paragraph {
         decoration: (view.companion.node(id)).map_or(0, |m| m.text_decoration_line),
         ..Default::default()
     };
-    paragraph.append(view, id, text, WhiteSpace::PreWrap, ink, palette);
+    paragraph.append(view, id, text, space, ink, palette);
+    if !space.preserves() {
+        paragraph.trim();
+    }
     Some(paragraph)
 }
 
@@ -212,9 +214,9 @@ impl Paragraph {
         ink: u32,
         palette: Palette,
     ) {
-        #[cfg(feature = "frames")]
-        let (decoration, inks) = palette.text_lines(view.snapshot, node, self.decoration);
-        #[cfg(not(feature = "frames"))]
+        #[cfg(feature = "line-looks")]
+        let (decoration, look) = palette.text_lines(view.snapshot, node, self.decoration);
+        #[cfg(not(feature = "line-looks"))]
         let decoration = {
             let _ = (view, palette);
             self.decoration
@@ -239,8 +241,8 @@ impl Paragraph {
                 self.runs.push(Run {
                     node,
                     decoration,
-                    #[cfg(feature = "frames")]
-                    line_inks: inks.map(Box::new),
+                    #[cfg(feature = "line-looks")]
+                    line_look: look.map(Box::new),
                     bytes: start..self.text.len(),
                     ink,
                     backgrounds: self.backgrounds.clone(),

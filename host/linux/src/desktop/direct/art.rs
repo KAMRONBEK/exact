@@ -282,6 +282,7 @@ impl Caption {
         let (align, face) = text::fit(&layout, c, span);
         let room = c.rect.h - (edges[0] + edges[2]).round() as i32;
         let mut caption = Self::lay(layout, (align, &face), span, edges, room, row);
+        caption.underline(&text::moved(c));
         if let Some(parts) = inline::parts(c) {
             for f in caption.fragments(parts, (0, 0)) {
                 caption.ink = caption.ink.span(f.rect);

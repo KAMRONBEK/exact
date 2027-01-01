@@ -841,9 +841,7 @@ component App:
             assert!(expected.insert("table.sounds".into()));
         }
         assert!(lookup("style.text_decoration_color").is_some());
-        let offset = apple_canvas || host == AdmissionHost::Portable;
-        assert_eq!(lookup("style.text_underline_offset").is_some(), offset);
-        assert!(offset || expected.remove("style.text_underline_offset"));
+        assert!(lookup("style.text_underline_offset").is_some());
         let start = "style.animation_start_time";
         let starts = apple_canvas || host == AdmissionHost::Gtk;
         assert_eq!(lookup(start).is_some(), starts);
