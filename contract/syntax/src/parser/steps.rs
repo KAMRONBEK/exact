@@ -1195,7 +1195,7 @@ impl Parser<'_> {
                                 ) {
                                     values.push(self.state_literal()?);
                                 }
-                                Expr::List(values, span)
+                                Expr::List(values.into(), span)
                             }
                             StateComparison::Equal if self.at_ident("state") => {
                                 let at = self.next().span;

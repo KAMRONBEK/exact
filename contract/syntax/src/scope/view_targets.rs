@@ -73,7 +73,7 @@ fn address(target: &Target, at: Span) -> Expr {
     if let Expr::Template(parts, _) = &mut address {
         parts.push(TemplatePart::Expr(Expr::Call(
             LOCAL_ID_KEY.into(),
-            vec![id],
+            vec![id].into(),
             at,
         )));
     }

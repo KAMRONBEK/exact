@@ -114,7 +114,11 @@ fn mixed_types_inside_computed_arms_and_match_subjects_are_found() {
     let nested = Expr::Ternary(
         Box::new(Expr::Bool(true, span)),
         Box::new(Expr::Number(0.5, span)),
-        Box::new(Expr::Call("toString".into(), vec![mixed.clone()], span)),
+        Box::new(Expr::Call(
+            "toString".into(),
+            vec![mixed.clone()].into(),
+            span,
+        )),
         span,
     );
     assert_eq!(

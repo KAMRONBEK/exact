@@ -353,7 +353,7 @@ pub(crate) fn row_key(
     span: Span,
 ) -> (Expr, Option<String>) {
     use crate::inline::routes::{ROUTE_ENTRY_VAR, ROUTE_TAB_VAR};
-    let encoded = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()], span);
+    let encoded = Expr::Call(LOCAL_ID_KEY.into(), vec![key.clone()].into(), span);
     if keyed_call
         || matches!(var, ROUTE_ENTRY_VAR | ROUTE_TAB_VAR)
         || matches!(list, Expr::List(items, _) if items.len() <= 1)
@@ -376,7 +376,8 @@ pub(crate) fn row_key(
             list,
             Expr::Number(0., span),
             Expr::Ident(position.clone(), span),
-        ],
+        ]
+        .into(),
         span,
     );
     let prior = crate::inline::subst_values(
@@ -396,8 +397,8 @@ pub(crate) fn row_key(
         )),
         span,
     };
-    let same = Expr::Call("filter".into(), vec![prefix, matches], span);
-    let ordinal = Expr::Call("length".into(), vec![same], span);
+    let same = Expr::Call("filter".into(), vec![prefix, matches].into(), span);
+    let ordinal = Expr::Call("length".into(), vec![same].into(), span);
     (
         Expr::Template(
             vec![

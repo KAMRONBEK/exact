@@ -229,7 +229,7 @@ fn open_page_waits(routes: &RoutesDecl) -> Expr {
 fn top_is(routes: &RoutesDecl, name: &str, span: Span) -> Expr {
     let top = Expr::Call(
         "top".into(),
-        vec![Expr::Ident(routes.slot.clone(), span)],
+        vec![Expr::Ident(routes.slot.clone(), span)].into(),
         span,
     );
     let top = Expr::Member(Box::new(top), "name".into(), span);
@@ -452,7 +452,7 @@ fn split_page_is(file: &File, routes: &RoutesDecl, row: &RouteDecl, span: Span) 
     if sheets.is_empty() {
         return top_is(routes, &row.name, span);
     }
-    let call = |op: &str, args| Expr::Call(op.into(), args, span);
+    let call = |op: &str, args: Vec<Expr>| Expr::Call(op.into(), args.into(), span);
     let stack = || call("stack", vec![Expr::Ident(routes.slot.clone(), span)]);
     let page = || {
         Expr::Member(
@@ -463,13 +463,16 @@ fn split_page_is(file: &File, routes: &RoutesDecl, row: &RouteDecl, span: Span) 
     };
     let is_sheet = Expr::Arrow {
         params: vec!["@page".into()],
-        body: Box::new(call("includes", vec![Expr::List(sheets, span), page()])),
+        body: Box::new(call(
+            "includes",
+            vec![Expr::List(sheets.into(), span), page()],
+        )),
         span,
     };
     let flags = call("map", vec![stack(), is_sheet]);
     let end = call(
         "concat",
-        vec![flags, Expr::List(vec![Expr::Bool(true, span)], span)],
+        vec![flags, Expr::List(vec![Expr::Bool(true, span)].into(), span)].into(),
     );
     let first = call("indexOf", vec![end, Expr::Bool(true, span)]);
     let pages = call("slice", vec![stack(), Expr::Number(0., span), first]);
@@ -683,7 +686,7 @@ fn build_outlet_inner(file: &File, routes: &RoutesDecl, span: Span) -> Vec<Node>
     } else {
         Expr::Call(
             "stack".into(),
-            vec![Expr::Ident(routes.slot.clone(), span)],
+            vec![Expr::Ident(routes.slot.clone(), span)].into(),
             span,
         )
     };
@@ -898,7 +901,7 @@ fn position(delta: Expr, span: Span) -> Expr {
 fn detached(parent: &RouteDecl, stack: &Expr, span: Span) -> Expr {
     let previous = Expr::Call(
         "at".into(),
-        vec![stack.clone(), position(Expr::Number(-1., span), span)],
+        vec![stack.clone(), position(Expr::Number(-1., span), span)].into(),
         span,
     );
     let wrong = Expr::Match {
@@ -985,7 +988,11 @@ fn build_route_arms(
                 tag: 0,
                 var: ROUTE_ENTRY_VAR.into(),
                 index: None,
-                list: Expr::Call("slice".into(), vec![stack.clone(), at(0.), at(1.)], span),
+                list: Expr::Call(
+                    "slice".into(),
+                    vec![stack.clone(), at(0.), at(1.)].into(),
+                    span,
+                ),
                 key: stack_key_expr(file, routes, span),
                 body: entry_arms.into(),
                 span,
@@ -1141,7 +1148,7 @@ fn decode_typed_route_value(
             let fallback: f64 = default_value
                 .and_then(|d| d.parse::<f64>().ok())
                 .unwrap_or(0.0);
-            let parsed = Expr::Call("parseNumber".into(), vec![raw], span);
+            let parsed = Expr::Call("parseNumber".into(), vec![raw].into(), span);
             Expr::Match {
                 subject: Box::new(parsed),
                 var: "@n".into(),
@@ -1169,7 +1176,7 @@ fn decode_typed_route_value(
         }
         (_, "string") => {
             if let Some(def) = default_value.filter(|s| !s.is_empty()) {
-                let is_empty = Expr::Call("isEmpty".into(), vec![raw.clone()], span);
+                let is_empty = Expr::Call("isEmpty".into(), vec![raw.clone()].into(), span);
                 return Expr::Ternary(
                     Box::new(is_empty),
                     Box::new(Expr::Str(def.to_owned(), span)),
@@ -1241,7 +1248,7 @@ pub(super) fn bind_child_paths(
         let path = |args: &[Expr]| {
             let mut prefix = vec![Expr::Str(child.name.clone(), span)];
             prefix.extend_from_slice(args);
-            Expr::Call("path".into(), prefix, span)
+            Expr::Call("path".into(), prefix.into(), span)
         };
         view.insert(key.clone(), path(&values));
         actions.push((key, path(&held)));
@@ -1266,7 +1273,7 @@ fn route_component_args(
             let raw = if param.is_query {
                 Expr::Call(
                     "searchParam".into(),
-                    vec![entry(), Expr::Str(prop.name.clone(), span)],
+                    vec![entry(), Expr::Str(prop.name.clone(), span)].into(),
                     span,
                 )
             } else {
@@ -1426,7 +1433,7 @@ pub fn result_call<'a>(
     }
     let assignment = Stmt::Assign {
         target: target.clone(),
-        expr: Expr::Call(name.clone(), positional.to_vec(), *at),
+        expr: Expr::Call(name.clone(), positional.to_vec().into(), *at),
         span: *span,
     };
     Some((assignment, value, positional.get(1)))

@@ -221,12 +221,13 @@ impl Lowerer<'_> {
                 vec![
                     field("oldState", state("open", "closed")),
                     field("newState", state("closed", "open")),
-                ],
+                ]
+                .into(),
                 toggle.span,
             ));
         }
         let expanded = attr(EXPANDED, open.value.clone(), open.span);
-        let press = Expr::Call(name.to_owned(), args, toggle.span);
+        let press = Expr::Call(name.to_owned(), args.into(), toggle.span);
         let class = self.class_rows(label)?;
         let mut own = class.iter().flat_map(|(_, rows)| rows).chain(label);
         let laid_out = own.any(|a| a.name == "display");

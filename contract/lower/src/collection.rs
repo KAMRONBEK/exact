@@ -539,7 +539,11 @@ fn section_grip(attrs: &[Attr], sections: &mut [Node]) -> Option<(String, Expr, 
     ];
     let by_key = Expr::Template(by_key, span);
     if let Some(a) = attrs.iter_mut().find(|a| a.name == "aria-label") {
-        a.value = Expr::Call(GRIP_NAME.into(), vec![a.value.clone(), by_key], a.span);
+        a.value = Expr::Call(
+            GRIP_NAME.into(),
+            vec![a.value.clone(), by_key].into(),
+            a.span,
+        );
     } else {
         attrs.push(implied("aria-label", by_key));
     }
@@ -837,7 +841,7 @@ impl Lowerer<'_> {
         };
         let at = delete.span;
         let some = |keys: Expr| {
-            let length = Expr::Call("length".into(), vec![keys], at);
+            let length = Expr::Call("length".into(), vec![keys].into(), at);
             Expr::Binary(
                 BinOp::Gt,
                 Box::new(length),

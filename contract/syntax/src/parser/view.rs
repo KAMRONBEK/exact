@@ -392,7 +392,7 @@ impl Parser<'_> {
                 tag: 0,
                 var: Node::USE_BINDER.into(),
                 index: None,
-                list: Expr::List(vec![Expr::Bool(true, span)], span),
+                list: Expr::List(vec![Expr::Bool(true, span)].into(), span),
                 key,
                 body: vec![call].into(),
                 span,

@@ -257,7 +257,7 @@ pub(crate) fn shortcut(
         {
             *value = Expr::Call(
                 "$shortcut".into(),
-                vec![Expr::Str(std::mem::take(text), *span)],
+                vec![Expr::Str(std::mem::take(text), *span)].into(),
                 *span,
             );
         }

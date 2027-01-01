@@ -709,11 +709,11 @@ fn words(mut text: Expr, span: Span) -> Expr {
     for space in ["\t", "\r", "\n", "\x0c"] {
         text = Expr::Call(
             "replaceAll".into(),
-            vec![text, string(space), string(" ")],
+            vec![text, string(space), string(" ")].into(),
             span,
         );
     }
-    let list = Expr::Call("split".into(), vec![text, string(" ")], span);
+    let list = Expr::Call("split".into(), vec![text, string(" ")].into(), span);
     let word = "$word".to_string();
     let nonempty = Expr::Arrow {
         params: vec![word.clone()],
@@ -725,8 +725,8 @@ fn words(mut text: Expr, span: Span) -> Expr {
         )),
         span,
     };
-    let filtered = Expr::Call("filter".into(), vec![list, nonempty], span);
-    Expr::Call("join".into(), vec![filtered, string(" ")], span)
+    let filtered = Expr::Call("filter".into(), vec![list, nonempty].into(), span);
+    Expr::Call("join".into(), vec![filtered, string(" ")].into(), span)
 }
 
 /// `lower-repeated-id` warns once at each declaration of an ambiguous name or description ID.

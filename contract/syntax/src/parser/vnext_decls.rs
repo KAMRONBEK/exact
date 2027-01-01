@@ -142,7 +142,8 @@ impl Parser<'_> {
                         body: Box::new(pred),
                         span: wspan,
                     },
-                ],
+                ]
+                .into(),
                 wspan,
             );
         }
@@ -170,14 +171,14 @@ impl Parser<'_> {
             if desc {
                 sort_args.push(Expr::Str("desc".into(), ospan));
             }
-            expr = Expr::Call("sortBy".into(), sort_args, ospan);
+            expr = Expr::Call("sortBy".into(), sort_args.into(), ospan);
         }
         if self.clause_ahead("limit", &mut continued) {
             let lspan = self.next().span;
             let lim = self.expr()?;
             expr = Expr::Call(
                 "slice".into(),
-                vec![expr, Expr::Number(0.0, lspan), lim],
+                vec![expr, Expr::Number(0.0, lspan), lim].into(),
                 lspan,
             );
         }

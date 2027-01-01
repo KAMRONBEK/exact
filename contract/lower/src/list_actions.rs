@@ -244,7 +244,7 @@ impl Lowerer<'_> {
         // A row variable can shadow the mutation name, so keep its resolved ID.
         let pending = Expr::Call(
             PENDING.into(),
-            vec![Expr::Number(mutation.0.into(), span)],
+            vec![Expr::Number(mutation.0.into(), span)].into(),
             span,
         );
         if let Some(a) = rows.iter_mut().rfind(|a| a.name == "disabled") {

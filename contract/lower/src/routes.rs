@@ -143,7 +143,7 @@ pub(crate) fn top_id_expr(slot: &str, span: Span) -> Expr {
         vec![contract_syntax::TemplatePart::Expr(Expr::Member(
             Box::new(Expr::Call(
                 "top".into(),
-                vec![Expr::Ident(slot.into(), span)],
+                vec![Expr::Ident(slot.into(), span)].into(),
                 span,
             )),
             "id".into(),

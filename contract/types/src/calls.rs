@@ -67,7 +67,7 @@ fn lift_results(value: &mut Expr) {
         _ => {
             let at = value.span();
             let inner = std::mem::replace(value, Expr::None(at));
-            *value = Expr::Call(BUILTIN_SOME.into(), vec![inner], at);
+            *value = Expr::Call(BUILTIN_SOME.into(), vec![inner].into(), at);
         }
     }
 }

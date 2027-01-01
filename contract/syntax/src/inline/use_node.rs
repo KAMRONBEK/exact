@@ -622,7 +622,7 @@ fn prepare_use<'a>(
         };
         let (target, curried) = match value {
             Expr::Ident(target, _) => (target.clone(), Vec::new()),
-            Expr::Call(target, curried, _) => (target.clone(), curried.clone()),
+            Expr::Call(target, curried, _) => (target.clone(), curried.to_vec()),
             other => {
                 ctx.refuse(
                                 "syntax-call-target",
@@ -1071,7 +1071,7 @@ fn prepare_use<'a>(
             if !bindings.is_empty() {
                 held.insert(name.as_str(), bindings);
             }
-            child_subst.insert(a.name.clone(), Expr::Call(name.clone(), args, *span));
+            child_subst.insert(a.name.clone(), Expr::Call(name.clone(), args.into(), *span));
             params.extend(a.params.iter().cloned());
             actions.push(Action {
                 name: name.clone(),

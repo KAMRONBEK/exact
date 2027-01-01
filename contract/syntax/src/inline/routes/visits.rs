@@ -199,14 +199,15 @@ pub(in crate::inline) fn route_visits_expr(
                     )),
                     span,
                 },
-            ],
+            ]
+            .into(),
             span,
         );
-        Expr::Call("flat".into(), vec![map_stacks], span)
+        Expr::Call("flat".into(), vec![map_stacks].into(), span)
     } else {
         Expr::Call(
             "stack".into(),
-            vec![Expr::Ident(routes.slot.clone(), span)],
+            vec![Expr::Ident(routes.slot.clone(), span)].into(),
             span,
         )
     };
@@ -238,7 +239,8 @@ pub(in crate::inline) fn route_visits_expr(
                 body: Box::new(pred),
                 span,
             },
-        ],
+        ]
+        .into(),
         span,
     )
 }
@@ -250,12 +252,15 @@ fn answer_at(name: &str, index: Expr, shape: &TypeExpr, span: Span) -> Expr {
     let one = |subject: Expr| Expr::Match {
         subject: Box::new(subject),
         var: "@val".into(),
-        some: Box::new(Expr::List(vec![Expr::Ident("@val".into(), span)], span)),
-        none: Box::new(Expr::List(Vec::new(), span)),
+        some: Box::new(Expr::List(
+            vec![Expr::Ident("@val".into(), span)].into(),
+            span,
+        )),
+        none: Box::new(Expr::List(Default::default(), span)),
         span,
     };
     if !matches!(shape, TypeExpr::Option(..)) {
-        return one(Expr::Call("at".into(), vec![name, index], span));
+        return one(Expr::Call("at".into(), vec![name, index].into(), span));
     }
     let next = Expr::Binary(
         BinOp::Add,
@@ -263,19 +268,19 @@ fn answer_at(name: &str, index: Expr, shape: &TypeExpr, span: Span) -> Expr {
         Box::new(Expr::Number(1.0, span)),
         span,
     );
-    let member = Expr::Call("slice".into(), vec![name, index, next], span);
+    let member = Expr::Call("slice".into(), vec![name, index, next].into(), span);
     let present = Expr::Arrow {
         params: vec!["@member".into()],
         body: Box::new(one(Expr::Ident("@member".into(), span))),
         span,
     };
-    let mapped = Expr::Call("map".into(), vec![member, present], span);
-    Expr::Call("flat".into(), vec![mapped], span)
+    let mapped = Expr::Call("map".into(), vec![member, present].into(), span);
+    Expr::Call("flat".into(), vec![mapped].into(), span)
 }
 
 /// The first of `answers`, or `fallback`. An optional answer needs no fallback: its zero is `none`.
 fn first_answer(answers: Expr, shape: &TypeExpr, fallback: Expr, span: Span) -> Expr {
-    let first = Expr::Call("first".into(), vec![answers], span);
+    let first = Expr::Call("first".into(), vec![answers].into(), span);
     if matches!(shape, TypeExpr::Option(..)) {
         return first;
     }
@@ -329,15 +334,16 @@ pub(in crate::inline) fn route_resource_lookup_expr(
                 body: Box::new(Expr::Ternary(
                     Box::new(eq_id),
                     Box::new(some_list),
-                    Box::new(Expr::List(Vec::new(), span)),
+                    Box::new(Expr::List(Default::default(), span)),
                     span,
                 )),
                 span,
             },
-        ],
+        ]
+        .into(),
         span,
     );
-    let flat = Expr::Call("flat".into(), vec![mapped], span);
+    let flat = Expr::Call("flat".into(), vec![mapped].into(), span);
     first_answer(flat, shape, fallback, span)
 }
 
@@ -410,7 +416,7 @@ fn build_zero_expr(
                         args.push(Expr::NamedArg(field.name.clone(), Box::new(val), span));
                     }
                     visiting.remove(other);
-                    Expr::Call(shape.name.clone(), args, span)
+                    Expr::Call(shape.name.clone(), args.into(), span)
                 } else if let Some(en) = file.enums.iter().find(|e| e.name == other) {
                     if let Some(first) = en.variants.first() {
                         let vargs = first
@@ -447,9 +453,11 @@ fn build_zero_expr(
             span,
         },
         TypeExpr::Option(_, _) => Expr::Typed(Box::new(Expr::None(span)), ty.clone(), span),
-        TypeExpr::List(_, _) | TypeExpr::BoundedList(_, _, _) => {
-            Expr::Typed(Box::new(Expr::List(Vec::new(), span)), ty.clone(), span)
-        }
+        TypeExpr::List(_, _) | TypeExpr::BoundedList(_, _, _) => Expr::Typed(
+            Box::new(Expr::List(Default::default(), span)),
+            ty.clone(),
+            span,
+        ),
         TypeExpr::Action(_, _) | TypeExpr::Infer(_) => Expr::None(span),
     }
 }

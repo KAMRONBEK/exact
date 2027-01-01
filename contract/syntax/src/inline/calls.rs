@@ -259,7 +259,7 @@ pub fn field_choice(stmt: &Stmt, is_slot: impl Fn(&str) -> bool) -> Option<Stmt>
         target,
         expr: Expr::RecordUpdate {
             base: Box::new(base),
-            fields: vec![Expr::NamedArg(key, Box::new(choice), site)],
+            fields: vec![Expr::NamedArg(key, Box::new(choice), site)].into(),
             span: update,
         },
         span: *span,

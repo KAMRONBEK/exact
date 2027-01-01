@@ -113,7 +113,7 @@ pub(super) fn not_refused(
     let allows = allows.reduce(|a, b| both(BinOp::And, a, b))?;
     let id = |visit| Expr::Member(Box::new(visit), "id".into(), span);
     let slot = Expr::Ident(routes.slot.clone(), span);
-    let top = id(Expr::Call("top".into(), vec![slot], span));
+    let top = id(Expr::Call("top".into(), vec![slot].into(), span));
     let open = both(BinOp::Eq, id(Expr::Ident(visit.into(), span)), top);
     Some(both(BinOp::Or, open, allows))
 }

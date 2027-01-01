@@ -137,7 +137,7 @@ fn updated_value(base: &Expr, field: Option<&String>, value: Expr, span: crate::
         None => value,
         Some(name) => Expr::RecordUpdate {
             base: Box::new(base.clone()),
-            fields: vec![Expr::NamedArg(name.clone(), Box::new(value), span)],
+            fields: vec![Expr::NamedArg(name.clone(), Box::new(value), span)].into(),
             span,
         },
     }
@@ -366,7 +366,7 @@ impl Bindings<'_> {
         for value in buttons {
             value.name = "press".into();
             let given = std::mem::replace(&mut value.value, Expr::None(value.span));
-            value.value = Expr::Call(choose.clone(), vec![given], value.span);
+            value.value = Expr::Call(choose.clone(), vec![given].into(), value.span);
         }
         self.generated_states.push(crate::Binding {
             name: state.clone(),
@@ -446,7 +446,7 @@ impl Bindings<'_> {
         let commit = format!("{draft}@commit");
         let ident = |name: &str| Expr::Ident(name.into(), span);
         let string = |s: &str| Expr::Str(s.into(), span);
-        let call = |name: &str, args| Expr::Call(name.into(), args, span);
+        let call = |name: &str, args: Vec<Expr>| Expr::Call(name.into(), args.into(), span);
         let store = |target: &str, expr| Stmt::Assign {
             target: target.into(),
             expr,
@@ -801,7 +801,7 @@ impl Bindings<'_> {
                             let days = std::mem::replace(&mut value.value, Expr::None(span));
                             value.value = Expr::Call(
                                 "join".into(),
-                                vec![days, Expr::Str(",".into(), span)],
+                                vec![days, Expr::Str(",".into(), span)].into(),
                                 span,
                             );
                         }

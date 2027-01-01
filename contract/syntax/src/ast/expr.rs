@@ -1,7 +1,7 @@
 //! Expressions.
 
 use super::{EnumMatchArm, IdCarrier, OutcomeSubject, OutcomeVariant, TypeExpr};
-use crate::Span;
+use crate::{Args, Span};
 use std::num::NonZeroU32;
 
 /// A binary operator.
@@ -61,7 +61,7 @@ pub enum Expr {
     /// do (LLP 1088 §9.1). `[]`'s element type comes from where it is
     /// written (the other arm of a `match` or `?:`, a declared `T[]`,
     /// a write into the state it initializes).
-    List(Vec<Expr>, Span),
+    List(Args, Span),
     /// `some(expr)`.
     Some(Box<Expr>, Span),
     /// A name.
@@ -73,12 +73,12 @@ pub enum Expr {
         /// Base record expression (inferred as `Ty::Record(shape)`).
         base: Box<Expr>,
         /// Updated fields stored as `Expr::NamedArg(field, value, field_span)` in source order.
-        fields: Vec<Expr>,
+        fields: Args,
         /// Span anchored at `with`.
         span: Span,
     },
     /// `name(args)`.
-    Call(String, Vec<Expr>, Span),
+    Call(String, Args, Span),
     /// An authored named surface argument.
     NamedArg(String, Box<Expr>, Span),
     /// A unary operation.
@@ -118,7 +118,7 @@ pub enum Expr {
         /// Variant name.
         variant: String,
         /// Positional payload arguments (empty for a unit variant).
-        args: Vec<Expr>,
+        args: Args,
         /// Where.
         span: Span,
     },

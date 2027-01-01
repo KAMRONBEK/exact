@@ -433,7 +433,7 @@ fn hide_routes_cond(route_slot: &str, hide_routes: &[String], span: Span) -> Exp
         Expr::Member(
             Box::new(Expr::Call(
                 "top".into(),
-                vec![Expr::Ident(route_slot.to_owned(), span)],
+                vec![Expr::Ident(route_slot.to_owned(), span)].into(),
                 span,
             )),
             "name".into(),

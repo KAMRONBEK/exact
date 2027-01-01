@@ -204,7 +204,8 @@ impl Row {
             vec![
                 Expr::Ident(name.into(), span),
                 Expr::Ident(index.clone(), span),
-            ],
+            ]
+            .into(),
             span,
         );
         Expr::Match {

@@ -675,7 +675,7 @@ fn shared_prop_reads_preserve_substitution_under_branches_and_binders() {
             .iter()
             .map(|n| {
                 let value = if rng.below(4) == 0 {
-                    Expr::Call("fail".into(), Vec::new(), Span::default())
+                    Expr::Call("fail".into(), Default::default(), Span::default())
                 } else {
                     expr(&mut rng, 2)
                 };
@@ -807,7 +807,7 @@ fn a_statement_let_is_renamed_apart_from_a_replacement_for_the_rest_of_its_block
 fn a_renamed_expression_let_preserves_call_heads_and_renames_value_references() {
     let span = Span::default();
     let id = |name: &str| Expr::Ident(name.into(), span);
-    let call = |name: &str, args| Expr::Call(name.into(), args, span);
+    let call = |name: &str, args: Vec<Expr>| Expr::Call(name.into(), args.into(), span);
     let expr = Expr::Let {
         name: "pick".into(),
         value: Box::new(Expr::Number(7.0, span)),

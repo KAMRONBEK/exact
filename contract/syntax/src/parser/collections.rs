@@ -35,7 +35,7 @@ impl Parser<'_> {
             None => member(key),
             Some(second) => {
                 let fields = vec![member(key), member(second)];
-                Expr::Call(crate::COMPOSITE_KEY.into(), fields, tok)
+                Expr::Call(crate::COMPOSITE_KEY.into(), fields.into(), tok)
             }
         })
     }

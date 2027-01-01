@@ -397,7 +397,7 @@ fn ios_radio_computes_the_size_once() {
         span,
         written: true,
     };
-    let size = attr(SIZE, Expr::Call("size".into(), vec![], span));
+    let size = attr(SIZE, Expr::Call("size".into(), Default::default(), span));
     let role = attr("role", Expr::Str("radio".into(), span));
     let minimum = radio_minimum(&size, &[role]).unwrap().unwrap();
     assert_eq!(

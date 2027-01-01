@@ -58,7 +58,7 @@ pub(super) fn state(span: crate::Span) -> Binding {
     Binding {
         name: COVERED_VISITS.into(),
         expr: Expr::Typed(
-            Box::new(Expr::List(Vec::new(), span)),
+            Box::new(Expr::List(Default::default(), span)),
             TypeExpr::List(Box::new(number), span),
             span,
         ),
@@ -74,6 +74,6 @@ pub(super) fn provided(visit: &RouteVisit, span: crate::Span) -> Expr {
         span,
     );
     let covered = vec![Expr::Ident(COVERED_VISITS.into(), span), id];
-    let covered = Expr::Call("includes".into(), covered, span);
+    let covered = Expr::Call("includes".into(), covered.into(), span);
     Expr::Unary(crate::ast::UnOp::Not, Box::new(covered), span)
 }

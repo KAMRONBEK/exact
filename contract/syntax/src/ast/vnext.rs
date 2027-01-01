@@ -75,7 +75,7 @@ impl FieldDefault {
             FieldLiteral::Number(value, _) => Expr::Number(*value, self.span),
             FieldLiteral::String(value) => Expr::Str(value.clone(), self.span),
             FieldLiteral::None => return Expr::None(self.span),
-            FieldLiteral::EmptyList => Expr::List(Vec::new(), self.span),
+            FieldLiteral::EmptyList => Expr::List(Default::default(), self.span),
         };
         if self.optional {
             Expr::Some(Box::new(scalar), self.span)

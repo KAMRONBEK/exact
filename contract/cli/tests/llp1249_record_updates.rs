@@ -371,7 +371,8 @@ component App:
             "x".into(),
             Box::new(contract_syntax::Expr::Number(2.0, span)),
             span,
-        )],
+        )]
+        .into(),
         span,
     };
     let mut scope_a = contract_types::Scope::default();

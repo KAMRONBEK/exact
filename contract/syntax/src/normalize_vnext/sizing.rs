@@ -498,7 +498,7 @@ impl Site<'_> {
         if list.is_empty() {
             attrs.remove(at);
         } else {
-            attrs[at].value = Expr::List(list, span);
+            attrs[at].value = Expr::List(list.into(), span);
         }
         // The list keeps the rows that no call changes.
         let sized = |row: &Attr| {

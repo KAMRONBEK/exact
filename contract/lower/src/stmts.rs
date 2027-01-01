@@ -111,10 +111,12 @@ pub fn merge_updates<'a>(
             }
         }
         let expr = match shape {
-            Some(name) if shapes.map[&name].len() == fields.len() => Expr::Call(name, fields, span),
+            Some(name) if shapes.map[&name].len() == fields.len() => {
+                Expr::Call(name, fields.into(), span)
+            }
             _ => Expr::RecordUpdate {
                 base: Box::new(base.clone()),
-                fields,
+                fields: fields.into(),
                 span,
             },
         };

@@ -916,6 +916,37 @@ component Label(text: string):
 
 A bare name, as `dense` here, provides the value of that name. `name = expr` provides a computed value, and an action can be provided too.
 
+To provide several related values under one name, put them in a record. Each component reads the fields it needs:
+
+```contract
+type Colors = { text: string, accent: string }
+type Theme = { colors: Colors, gap: number }
+
+component App:
+  state dark = false
+  view:
+    Themed(dark=dark)
+
+component Themed(dark: bool):
+  provide:
+    theme = Theme(
+      colors=Colors(text=(dark ? "#ffffff" : "#111111"), accent="#0a84ff"),
+      gap=(dark ? 12 : 8)
+    )
+  view:
+    column:
+      Label(text="First")
+      Label(text="Second")
+
+component Label(text: string):
+  inject:
+    theme: Theme
+  view:
+    text(text, color=theme.colors.text, padding=theme.gap)
+```
+
+The compiler keeps one copy of the record for all the components that read it, so this takes about as much memory as providing each value by itself.
+
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 
 Defaults can read only file-level names, just like prop defaults. The compiler checks the default even if every use has a provider. Without a default, every use needs a provider. Injected actions take no default.

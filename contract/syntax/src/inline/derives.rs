@@ -980,7 +980,7 @@ fn try_map_children(
             let fields: Result<Vec<_>, SyntaxError> = fields.iter().map(&mut *f).collect();
             Expr::RecordUpdate {
                 base,
-                fields: fields?,
+                fields: fields?.into(),
                 span: *span,
             }
         }
@@ -1007,7 +1007,7 @@ fn try_map_children(
             Expr::EnumVariant {
                 enum_name: enum_name.clone(),
                 variant: variant.clone(),
-                args: args?,
+                args: args?.into(),
                 span: *span,
             }
         }
@@ -1098,11 +1098,11 @@ fn try_map_children(
         },
         Expr::Call(n, args, s) => {
             let args: Result<Vec<_>, SyntaxError> = args.iter().map(&mut *f).collect();
-            Expr::Call(n.clone(), args?, *s)
+            Expr::Call(n.clone(), args?.into(), *s)
         }
         Expr::List(items, s) => {
             let items: Result<Vec<_>, SyntaxError> = items.iter().map(&mut *f).collect();
-            Expr::List(items?, *s)
+            Expr::List(items?.into(), *s)
         }
         Expr::Template(parts, s) => {
             let parts: Result<Vec<_>, SyntaxError> = parts

@@ -513,7 +513,7 @@ fn call(
             .unwrap_or(Expr::None(span));
         if optional && !matches!(value, Expr::None(_)) {
             let at = value.span();
-            value = Expr::Call(contract_types::BUILTIN_SOME.into(), vec![value], at);
+            value = Expr::Call(contract_types::BUILTIN_SOME.into(), vec![value].into(), at);
         }
         Expr::NamedArg(f.name.clone(), Box::new(value), span)
     };
@@ -534,11 +534,11 @@ fn call(
         fields.push(Expr::NamedArg(w.platform.clone(), Box::new(value), span));
     }
     if known.text_only.contains(&m.name) {
-        let input = Expr::Call(clipboard_input(m), fields, span);
+        let input = Expr::Call(clipboard_input(m), fields.into(), span);
         let text = Expr::Member(Box::new(input), "text".into(), span);
         fields = vec![Expr::NamedArg("text".into(), Box::new(text), span)];
     }
-    Ok(vec![Expr::Call(options_record(m), fields, span)])
+    Ok(vec![Expr::Call(options_record(m), fields.into(), span)])
 }
 
 /// A literal outside what the declaration admits for `option` (LLP 1133.013
@@ -1446,9 +1446,11 @@ mod tests {
                                 Box::new(Expr::Str(label.into(), span)),
                                 span,
                             ),
-                        ],
+                        ]
+                        .into(),
                         span,
-                    )],
+                    )]
+                    .into(),
                     span,
                 )),
                 span,

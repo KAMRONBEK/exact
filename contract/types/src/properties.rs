@@ -199,7 +199,7 @@ fn strip_old_calls(expr: &Expr, allow_old: bool, c: &Component, sink: &mut Sink)
             for a in args {
                 out.push(strip_old_calls(a, allow_old, c, sink)?);
             }
-            Some(Expr::Call(name.clone(), out, *span))
+            Some(Expr::Call(name.clone(), out.into(), *span))
         }
         Expr::Member(obj, field, span) => Some(Expr::Member(
             Box::new(strip_old_calls(obj, allow_old, c, sink)?),
@@ -231,7 +231,7 @@ fn strip_old_calls(expr: &Expr, allow_old: bool, c: &Component, sink: &mut Sink)
             for x in xs {
                 out.push(strip_old_calls(x, allow_old, c, sink)?);
             }
-            Some(Expr::List(out, *span))
+            Some(Expr::List(out.into(), *span))
         }
         other => {
             // Check no nested `old(...)` hides inside other compound expressions.

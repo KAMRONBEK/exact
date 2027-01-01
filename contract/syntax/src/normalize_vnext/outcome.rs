@@ -267,7 +267,11 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                         }
                         if field == "err" && !has_err_field {
                             let name = ctx.request(&name);
-                            *e = Expr::Call("failure".into(), vec![Expr::Ident(name, nspan)], sp);
+                            *e = Expr::Call(
+                                "failure".into(),
+                                vec![Expr::Ident(name, nspan)].into(),
+                                sp,
+                            );
                             return;
                         }
                     } else if ctx.muts.contains(name.as_str()) {
@@ -276,7 +280,11 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                             return;
                         }
                         if field == "err" {
-                            *e = Expr::Call("failure".into(), vec![Expr::Ident(name, nspan)], sp);
+                            *e = Expr::Call(
+                                "failure".into(),
+                                vec![Expr::Ident(name, nspan)].into(),
+                                sp,
+                            );
                             return;
                         }
                     }
@@ -447,12 +455,16 @@ fn lower_resource_outcome_is(
     sp: Span,
 ) -> Expr {
     match variant {
-        OutcomeVariant::Pending => {
-            Expr::Call("pending".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
-        OutcomeVariant::Failed => {
-            Expr::Call("failed".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
+        OutcomeVariant::Pending => Expr::Call(
+            "pending".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
+        OutcomeVariant::Failed => Expr::Call(
+            "failed".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
         OutcomeVariant::Ok => resource_ok_cond(name, gate, sp),
         OutcomeVariant::Idle => match gate {
             Some(g) => Expr::Unary(UnOp::Not, Box::new(g.clone()), sp),
@@ -473,7 +485,7 @@ fn lower_mutation_outcome_is(name: &str, variant: OutcomeVariant, nspan: Span, s
         UnOp::Not,
         Box::new(Expr::Call(
             "pending".into(),
-            vec![Expr::Ident(name.into(), nspan)],
+            vec![Expr::Ident(name.into(), nspan)].into(),
             sp,
         )),
         sp,
@@ -482,19 +494,23 @@ fn lower_mutation_outcome_is(name: &str, variant: OutcomeVariant, nspan: Span, s
         UnOp::Not,
         Box::new(Expr::Call(
             "failed".into(),
-            vec![Expr::Ident(name.into(), nspan)],
+            vec![Expr::Ident(name.into(), nspan)].into(),
             sp,
         )),
         sp,
     );
     let settled = Expr::Binary(BinOp::And, Box::new(not_pend), Box::new(not_fail), sp);
     match variant {
-        OutcomeVariant::Pending => {
-            Expr::Call("pending".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
-        OutcomeVariant::Failed => {
-            Expr::Call("failed".into(), vec![Expr::Ident(name.into(), nspan)], sp)
-        }
+        OutcomeVariant::Pending => Expr::Call(
+            "pending".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
+        OutcomeVariant::Failed => Expr::Call(
+            "failed".into(),
+            vec![Expr::Ident(name.into(), nspan)].into(),
+            sp,
+        ),
         OutcomeVariant::Ok => Expr::Binary(BinOp::And, Box::new(settled), Box::new(is_some), sp),
         OutcomeVariant::Idle => Expr::Binary(
             BinOp::And,
@@ -510,7 +526,7 @@ fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
         UnOp::Not,
         Box::new(Expr::Call(
             "pending".into(),
-            vec![Expr::Ident(name.to_string(), sp)],
+            vec![Expr::Ident(name.to_string(), sp)].into(),
             sp,
         )),
         sp,
@@ -519,7 +535,7 @@ fn resource_ok_cond(name: &str, gate: Option<&Expr>, sp: Span) -> Expr {
         UnOp::Not,
         Box::new(Expr::Call(
             "failed".into(),
-            vec![Expr::Ident(name.to_string(), sp)],
+            vec![Expr::Ident(name.to_string(), sp)].into(),
             sp,
         )),
         sp,

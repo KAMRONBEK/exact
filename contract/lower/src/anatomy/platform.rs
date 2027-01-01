@@ -595,7 +595,7 @@ impl Cx<'_, '_> {
                 }
                 Stmt::Command { name, args, span } => {
                     // A call of another action, unexpanded (the lint's).
-                    let call = Expr::Call(name.clone(), args.clone(), *span);
+                    let call = Expr::Call(name.clone(), args.clone().into(), *span);
                     self.expr(&call, &held);
                 }
                 Stmt::Send { args, key, .. } => {

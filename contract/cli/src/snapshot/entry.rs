@@ -769,7 +769,7 @@ fn configuration(
     });
     wrapper.states.push(Binding {
         name: slot.into(),
-        expr: Expr::Call(name.clone(), args, at),
+        expr: Expr::Call(name.clone(), args.into(), at),
         span: at,
     });
     wrapper.provides.push(Binding {
@@ -1258,7 +1258,7 @@ fn preview(v: &Value, ty: &TypeExpr, file: &File, depth: usize) -> Result<Expr, 
                 if object.len() != shape.fields.len() {
                     return Err(bad());
                 }
-                Expr::Call(name.clone(), args, span)
+                Expr::Call(name.clone(), args.into(), span)
             }
         },
         TypeExpr::Id(entity, carrier, _) => Expr::ParseId {

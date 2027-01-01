@@ -1,0 +1,172 @@
+//! What a page holds of a record that one component builds and many others read.
+
+use contract_syntax::{Expanded, Expr, Node};
+use std::collections::HashSet;
+use std::fmt::Write as _;
+
+const PARTS: usize = 4;
+const FIELDS: usize = 6;
+const READERS: usize = 4;
+
+/// How a component that is not the root hands `PARTS * FIELDS` values to the components in it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Form {
+    Single,
+    Record,
+    Derive,
+    DerivedParts,
+    Update,
+    Prop,
+}
+
+/// `calls` calls of components that read two of the values each: in the view, in a derive and in
+/// an action.
+fn page(form: Form, calls: usize) -> String {
+    let value = |part, field| format!("(dark ? \"{part}{field}\" : base)");
+    let list =
+        |count, item: &dyn Fn(usize) -> String| (0..count).map(item).collect::<Vec<_>>().join(", ");
+    let part = |p| {
+        let fields = list(FIELDS, &|f| format!("f{f}={}", value(p, f)));
+        format!("P{p}({fields})")
+    };
+    let theme = format!("Theme({})", list(PARTS, &|p| format!("p{p}={}", part(p))));
+    let mut source = String::new();
+    for p in 0..PARTS {
+        let fields = list(FIELDS, &|f| format!("f{f}: string"));
+        writeln!(source, "type P{p} = {{ {fields} }}").unwrap();
+    }
+    let parts = list(PARTS, &|p| format!("p{p}: P{p}"));
+    writeln!(source, "type Theme = {{ {parts} }}").unwrap();
+    source += "component App:
+  state dark = false
+  action flip:
+    dark = !dark
+  view:
+    column:
+      button press=flip:
+        text \"flip\"
+      Shell(dark=dark, base=\"base\")
+component Shell(dark: bool, base: string):
+";
+    source += &match form {
+        Form::Single => (0..PARTS * FIELDS).fold("  provide:\n".to_owned(), |all, at| {
+            let (p, f) = (at / FIELDS, at % FIELDS);
+            format!("{all}    v{p}x{f} = {}\n", value(p, f))
+        }),
+        Form::Record => format!("  provide:\n    theme = {theme}\n"),
+        Form::Derive => format!("  derive theme = {theme}\n  provide:\n    theme\n"),
+        Form::DerivedParts => {
+            let parts: String = (0..PARTS)
+                .map(|p| format!("  derive d{p} = {}\n", part(p)))
+                .collect();
+            let fields = list(PARTS, &|p| format!("p{p}=d{p}"));
+            format!("{parts}  derive theme = Theme({fields})\n  provide:\n    theme\n")
+        }
+        Form::Update => format!(
+            "  derive first = {theme}\n  derive theme = first with {{ p0: first.p0 with {{ f0: base }} }}\n  provide:\n    theme\n"
+        ),
+        Form::Prop => format!("  derive theme = {theme}\n"),
+    };
+    source += "  view:\n    column:\n";
+    let passed = if form == Form::Prop {
+        ", theme=theme"
+    } else {
+        ""
+    };
+    for call in 0..calls {
+        writeln!(
+            source,
+            "      R{}(label=\"{call}\"{passed})",
+            call % READERS
+        )
+        .unwrap();
+    }
+    for reader in 0..READERS {
+        let read = |p: usize, f: usize| match form {
+            Form::Single => format!("v{}x{}", p % PARTS, f % FIELDS),
+            _ => format!("theme.p{}.f{}", p % PARTS, f % FIELDS),
+        };
+        let (a, b) = (read(reader, reader), read(reader + 1, reader + 2));
+        let (prop, inject) = match form {
+            Form::Single => ("", format!("  inject:\n    {a}: string\n    {b}: string\n")),
+            Form::Prop => (", theme: Theme", String::new()),
+            _ => ("", "  inject:\n    theme: Theme\n".to_owned()),
+        };
+        write!(
+            source,
+            "component R{reader}(label: string{prop}):
+{inject}  state kept = \"\"
+  derive both = `${{{a}}}/${{{b}}}`
+  action keep:
+    kept = {a}
+  view:
+    column aria-label={a}:
+      text both
+      text {b}
+      button press=keep:
+        text label
+"
+        )
+        .unwrap();
+    }
+    source
+}
+
+/// The expressions in the view, the instance values and the actions. With `once`, a list that
+/// several expressions share counts once.
+fn held(expanded: &Expanded, once: bool) -> usize {
+    fn count(e: &Expr, seen: &mut Option<HashSet<*const Expr>>) -> usize {
+        let shared = match e {
+            Expr::Call(_, list, _) | Expr::List(list, _) => Some(list),
+            Expr::RecordUpdate { fields, .. } => Some(fields),
+            _ => None,
+        };
+        let again = shared
+            .filter(|list| !list.is_empty())
+            .zip(seen.as_mut())
+            .is_some_and(|(list, seen)| !seen.insert(list.as_ptr()));
+        if again {
+            return 1;
+        }
+        1 + e.operands().map(|e| count(e, seen)).sum::<usize>()
+    }
+    let mut seen = once.then(HashSet::new);
+    let view = Node::walk(&expanded.root.view).flat_map(Node::exprs);
+    let values = expanded.thunks.iter().map(|thunk| &thunk.expr);
+    view.chain(values).map(|e| count(e, &mut seen)).sum()
+}
+
+/// A page that provides or passes a record holds about what it holds with single values, in the
+/// checked view and in the one that lowering reads.
+#[test]
+fn readers_share_a_record() {
+    const CALLS: usize = 48;
+    let views = |form| {
+        let source = page(form, CALLS);
+        let file = contract_syntax::parse(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        let checked = super::check_all_expanded(&file, false, |_| false, None)
+            .unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+        [checked.expanded, contract_syntax::expand(&file).unwrap()]
+    };
+    let single = views(Form::Single).map(|view| held(&view, true));
+    for form in [
+        Form::Record,
+        Form::Derive,
+        Form::DerivedParts,
+        Form::Update,
+        Form::Prop,
+    ] {
+        for (view, single) in views(form).iter().zip(single) {
+            let [shared, written] = [true, false].map(|once| held(view, once));
+            assert!(
+                shared * 5 <= single * 6,
+                "{form:?}: {shared} held, {single} with single values"
+            );
+            // The bound means something only where the readers repeat the record.
+            assert!(
+                written > single * 5,
+                "{form:?}: {written} written, {single}"
+            );
+        }
+    }
+}

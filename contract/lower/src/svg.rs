@@ -614,7 +614,7 @@ impl Lowerer<'_> {
         let call = |result: &Expr| {
             let mut args = args.to_vec();
             args[at] = result.clone();
-            let call = Expr::Call(name.to_owned(), args, result.span());
+            let call = Expr::Call(name.to_owned(), args.into(), result.span());
             let lookup = |name: &str| self.fns.get(name).copied();
             let text = crate::keyframes::computed_string(&call, &lookup)?;
             Some((text, result.span()))

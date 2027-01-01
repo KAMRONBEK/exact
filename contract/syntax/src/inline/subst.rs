@@ -311,7 +311,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                         let mut values = vec![Expr::Ident(lifted.to_owned(), *target_span)];
                         values.extend(rest.iter().map(|arg| subst_expr(arg, s)));
                         values.extend(s.visit(target, None));
-                        return Expr::Call(n.clone(), values, *span);
+                        return Expr::Call(n.clone(), values.into(), *span);
                     }
                 }
             }
@@ -334,10 +334,10 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 || (s.records.contains(n)
                     && crate::scope::record_call(&args, false, || s.map.contains_key(n)))
             {
-                return Expr::Call(n.clone(), args, *span);
+                return Expr::Call(n.clone(), args.into(), *span);
             }
             match s.get(n) {
-                Some(Replacement::Name(f)) => Expr::Call(f.to_owned(), args, *span),
+                Some(Replacement::Name(f)) => Expr::Call(f.to_owned(), args.into(), *span),
                 Some(Replacement::Expr(Expr::Call(f, first, _))) => {
                     let mut all = first.clone();
                     all.extend(args);
@@ -346,7 +346,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 // Types refuses a non-callable action binding at its supplier.
                 // Keep that value instead of leaving an unknown callee here.
                 Some(Replacement::Expr(value)) => value.clone(),
-                _ => Expr::Call(n.clone(), args, *span),
+                _ => Expr::Call(n.clone(), args.into(), *span),
             }
         }
         Expr::Member(o, f, span) => Expr::Member(Box::new(subst_expr(o, s)), f.clone(), *span),

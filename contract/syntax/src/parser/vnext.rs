@@ -443,12 +443,12 @@ impl Parser<'_> {
             let body = match field {
                 "prepend" => Expr::Call(
                     "concat".into(),
-                    vec![Expr::List(vec![item], span), recv],
+                    vec![Expr::List(vec![item].into(), span), recv].into(),
                     span,
                 ),
                 "append" => Expr::Call(
                     "concat".into(),
-                    vec![recv, Expr::List(vec![item], span)],
+                    vec![recv, Expr::List(vec![item].into(), span)].into(),
                     span,
                 ),
                 "toggle" => {
@@ -458,7 +458,7 @@ impl Parser<'_> {
                     let tl_ref = || Expr::Ident(tl.clone(), span);
                     let tv_ref = || Expr::Ident(tv.clone(), span);
                     let ti_ref = Expr::Ident(ti.clone(), span);
-                    let cond = Expr::Call("includes".into(), vec![tl_ref(), tv_ref()], span);
+                    let cond = Expr::Call("includes".into(), vec![tl_ref(), tv_ref()].into(), span);
                     let pred = Expr::Arrow {
                         params: vec![ti],
                         body: Box::new(Expr::Binary(
@@ -469,10 +469,10 @@ impl Parser<'_> {
                         )),
                         span,
                     };
-                    let removed = Expr::Call("filter".into(), vec![tl_ref(), pred], span);
+                    let removed = Expr::Call("filter".into(), vec![tl_ref(), pred].into(), span);
                     let added = Expr::Call(
                         "concat".into(),
-                        vec![Expr::List(vec![tv_ref()], span), tl_ref()],
+                        vec![Expr::List(vec![tv_ref()].into(), span), tl_ref()].into(),
                         span,
                     );
                     let branch =
@@ -494,7 +494,7 @@ impl Parser<'_> {
             let lowered = match cap {
                 Some(cap_expr) => Expr::Call(
                     "slice".into(),
-                    vec![body, Expr::Number(0.0, span), cap_expr],
+                    vec![body, Expr::Number(0.0, span), cap_expr].into(),
                     span,
                 ),
                 None => body,
@@ -512,15 +512,16 @@ impl Parser<'_> {
         let lowered = match field {
             "find" => Expr::Call(
                 "first".into(),
-                vec![Expr::Call("filter".into(), vec![recv, pred], span)],
+                vec![Expr::Call("filter".into(), vec![recv, pred].into(), span)].into(),
                 span,
             ),
             "some" => Expr::Call(
                 "includes".into(),
                 vec![
-                    Expr::Call("map".into(), vec![recv, pred], span),
+                    Expr::Call("map".into(), vec![recv, pred].into(), span),
                     Expr::Bool(true, span),
-                ],
+                ]
+                .into(),
                 span,
             ),
             "every" => Expr::Unary(
@@ -528,9 +529,10 @@ impl Parser<'_> {
                 Box::new(Expr::Call(
                     "includes".into(),
                     vec![
-                        Expr::Call("map".into(), vec![recv, pred], span),
+                        Expr::Call("map".into(), vec![recv, pred].into(), span),
                         Expr::Bool(false, span),
-                    ],
+                    ]
+                    .into(),
                     span,
                 )),
                 span,
@@ -820,7 +822,7 @@ impl Parser<'_> {
             tag: 0,
             cond: Expr::Binary(
                 BinOp::Eq,
-                Box::new(Expr::Call("length".into(), vec![list], span)),
+                Box::new(Expr::Call("length".into(), vec![list].into(), span)),
                 Box::new(Expr::Number(0.0, span)),
                 span,
             ),

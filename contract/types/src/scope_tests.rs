@@ -1124,7 +1124,11 @@ fn a_type_probe_keeps_the_error_site_and_leaves_spelling_to_the_report() {
             Box::new(Expr::Str("Smll".into(), span)),
             span,
         ),
-        Expr::Call("pick".into(), vec![Expr::Str("nigth".into(), span)], span),
+        Expr::Call(
+            "pick".into(),
+            vec![Expr::Str("nigth".into(), span)].into(),
+            span,
+        ),
     ] {
         let missed = crate::infer(&expr, &probe, &shapes).unwrap_err();
         let report = crate::infer(&expr, &scope, &shapes).unwrap_err();

@@ -218,13 +218,17 @@ fn bind_rotor(
     {
         list.push(Attr {
             name: attr.name,
-            value: Expr::Call(record, vec![name.clone(), keys.clone()], span),
+            value: Expr::Call(record, vec![name.clone(), keys.clone()].into(), span),
             written: false,
             span,
         });
         return Ok(());
     }
-    let member = Expr::Call("includes".into(), vec![keys.clone(), key.clone()], span);
+    let member = Expr::Call(
+        "includes".into(),
+        vec![keys.clone(), key.clone()].into(),
+        span,
+    );
     attrs.push(Attr {
         name: attr.name,
         value: Expr::Ternary(
@@ -937,7 +941,7 @@ fn join_list_sections(
         tag: 0,
         cond: Expr::Binary(
             BinOp::Eq,
-            Box::new(Expr::Call("length".into(), vec![iter_list], span)),
+            Box::new(Expr::Call("length".into(), vec![iter_list].into(), span)),
             Box::new(Expr::Number(0.0, span)),
             span,
         ),

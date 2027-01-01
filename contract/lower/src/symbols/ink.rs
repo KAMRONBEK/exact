@@ -58,7 +58,7 @@ pub(crate) fn symbol_ink(
             let at = tint.span;
             let is_symbol = Expr::Call(
                 "startsWith".into(),
-                vec![source.clone(), Expr::Str("symbol:".into(), at)],
+                vec![source.clone(), Expr::Str("symbol:".into(), at)].into(),
                 at,
             );
             out.push(Attr {

@@ -669,7 +669,7 @@ fn map_arms(
     let names: BTreeSet<_> = then.keys().chain(other.keys()).copied().collect();
     let mut take = |name| {
         let list = |of: &mut BTreeMap<_, _>| {
-            let empty = || Expr::List(vec![], span);
+            let empty = || Expr::List(Default::default(), span);
             of.remove(name).unwrap_or_else(empty)
         };
         (name, list(&mut then), list(&mut other))
@@ -741,11 +741,11 @@ fn map_lists(
                     };
                     let rows = Expr::Call(
                         contract_types::BUILTIN_MAP.into(),
-                        vec![list.clone(), row],
+                        vec![list.clone(), row].into(),
                         span,
                     );
                     chunks.entry(name).or_default().push(if nested {
-                        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![rows], span)
+                        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![rows].into(), span)
                     } else {
                         rows
                     });
@@ -758,7 +758,7 @@ fn map_lists(
                     items.push(item);
                 } else {
                     let span = item.span();
-                    chunks.push(Expr::List(vec![item], span));
+                    chunks.push(Expr::List(vec![item].into(), span));
                 }
             }
         }
@@ -768,8 +768,12 @@ fn map_lists(
             return chunks.remove(0);
         }
         let span = chunks[0].span();
-        let lists = Expr::List(chunks, span);
-        Expr::Call(contract_types::BUILTIN_FLAT.into(), vec![lists], span)
+        let lists = Expr::List(chunks.into(), span);
+        Expr::Call(
+            contract_types::BUILTIN_FLAT.into(),
+            vec![lists].into(),
+            span,
+        )
     };
     Ok(chunks.into_iter().map(|(k, v)| (k, join(v))).collect())
 }
@@ -821,7 +825,11 @@ fn map_record(
                 .get(&(record.to_owned(), a.name.clone()))
                 .is_some_and(|d| d.optional);
             let value = if optional {
-                Expr::Call(contract_types::BUILTIN_SOME.into(), vec![a.value], a.span)
+                Expr::Call(
+                    contract_types::BUILTIN_SOME.into(),
+                    vec![a.value].into(),
+                    a.span,
+                )
             } else {
                 a.value
             };

@@ -218,7 +218,7 @@ pub(super) fn source_list(nodes: &mut [Node], chevron: &impl Fn(&Node) -> bool) 
     fn sized(at: Span, small: f64, medium: f64, large: f64) -> Expr {
         let choose = |name: &str, value, other: Expr| {
             Expr::Ternary(
-                Expr::Call(name.into(), vec![], at).into(),
+                Expr::Call(name.into(), Default::default(), at).into(),
                 Expr::Number(value, at).into(),
                 other.into(),
                 at,
