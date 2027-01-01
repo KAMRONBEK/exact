@@ -114,6 +114,8 @@ enum Drawn {
     Stroke(Pen),
     /// A glyph of a bundled font, which has no segments here.
     Glyph(GlyphKey),
+    /// The line around one, in device pixels.
+    Around(GlyphKey, Pen),
 }
 
 /// A stroke's properties (SVG 2 §13.5), in the shape's units.
@@ -167,6 +169,24 @@ impl Outline {
             drawn: Drawn::Glyph(*key),
             ..Self::letter(Arc::new([]), key)
         }
+    }
+
+    /// The line around a letter in place of the letter. Half of its width in CSS pixels is outside.
+    pub(crate) fn around(mut self, width: f32) -> Self {
+        let pen = |width| Pen {
+            width,
+            cap: Cap::Butt,
+            join: Join::Round,
+            miter: 0.,
+            dashes: vec![],
+            offset: 0.,
+        };
+        self.drawn = match self.drawn {
+            Drawn::Glyph(key) => Drawn::Around(key, pen(width * self.matrix[0] as f32)),
+            _ => Drawn::Stroke(pen(width)),
+        };
+        self.bits.push(width.to_bits().into());
+        self
     }
 
     /// What shows of it inside a clip path.
@@ -283,7 +303,7 @@ impl Outline {
             out.extend(parts.iter().map(|part| u64::from(part.to_bits())));
         };
         match &self.drawn {
-            Drawn::Glyph(_) => {}
+            Drawn::Glyph(_) | Drawn::Around(..) => {}
             Drawn::Fill(rule) => push(u64::from(*rule == Rule::EvenOdd), &[]),
             Drawn::Stroke(pen) => {
                 push(2 + pen.cap as u64 * 3 + pen.join as u64, &[pen.width]);
@@ -327,17 +347,25 @@ impl Outline {
         let mut lines = vec![];
         let mut close = |points: &[Point]| {
             let points: Vec<Point> = points.iter().copied().map(map).collect();
-            let next = points.iter().cycle().skip(1);
-            lines.extend(
-                points
-                    .iter()
-                    .zip(next)
-                    .filter_map(|(a, b)| Line::between(*a, *b)),
-            );
+            lines.extend(closed(&points));
         };
         let rule = match &self.drawn {
             Drawn::Glyph(key) => {
                 lines = exact_uniform_text::lines(key).unwrap_or_default();
+                Rule::NonZero
+            }
+            Drawn::Around(key, pen) => {
+                for points in exact_uniform_text::contours(key).unwrap_or_default() {
+                    let contour = Contour {
+                        points: points.into_iter().map(|point| (point, true)).collect(),
+                        drawn: true,
+                        closed: true,
+                        along: None,
+                    };
+                    stroke(&contour, pen, 1., &mut |points| {
+                        lines.extend(closed(points))
+                    });
+                }
                 Rule::NonZero
             }
             Drawn::Fill(rule) => {
@@ -377,6 +405,15 @@ impl Hash for Outline {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.bits.hash(state);
     }
+}
+
+/// The straight parts around what closed points enclose.
+pub(crate) fn closed(points: &[Point]) -> Vec<Line> {
+    let next = points.iter().cycle().skip(1);
+    let lines = points.iter().zip(next);
+    lines
+        .filter_map(|(from, to)| Line::between(*from, *to))
+        .collect()
 }
 
 fn cross(a: Point, b: Point) -> f64 {

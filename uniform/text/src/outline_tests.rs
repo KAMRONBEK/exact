@@ -2,20 +2,13 @@ use super::*;
 
 /// The closed outline through `points`, as the pen would collect it.
 fn outline(contours: &[&[Point]]) -> Vec<Line> {
-    let mut lines = Lines {
-        scale: 1.,
-        right: 0.,
-        start: [0.; 2],
-        at: [0.; 2],
-        out: vec![],
-    };
-    for points in contours {
-        lines.at = points[0];
-        for &point in points[1..].iter().chain([&points[0]]) {
-            lines.line(point);
-        }
-    }
-    lines.out
+    let around = contours.iter().flat_map(|points| {
+        let next = points.iter().cycle().skip(1);
+        points.iter().zip(next)
+    });
+    around
+        .filter_map(|(from, to)| Line::between(*from, *to))
+        .collect()
 }
 
 fn square(left: f64, top: f64, side: f64) -> [Point; 4] {

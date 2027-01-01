@@ -145,6 +145,9 @@ impl Colours<'_> {
             if let Some(cast) = &mut decor.text {
                 cast.colours = pair(Use::Own, 0, cast.colours)?;
             }
+            if let Some(stroke) = &mut decor.stroke {
+                stroke.colours = pair(Use::Own, 0, stroke.colours)?;
+            }
             for ink in &mut decor.lines {
                 let of = |own: [u32; 2]| (self.of)(ink.node, Use::Line, 0, own);
                 [ink.under, ink.through] = [ink.under, ink.through].map(|own| own.and_then(of));

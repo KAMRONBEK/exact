@@ -54,7 +54,7 @@ cargo install --locked --profile linux --path host/linux --features desktop-app-
 
 An app with [`"renderer": "uniform"`](../../../@main/contract/reference/APP-JSON.md#draw-the-app-with-exacts-renderer) uses no presenter. Each build compiles the app's window with the parts that the app needs, so skip the installs of presenters on this page. Install the development files that they name, such as those of GStreamer for a video.
 
-Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
+Such an app can also use styles that `exact check linux` refuses in other apps, on boxes, texts, pictures and buttons: `dashed` and `dotted` borders, `box-shadow`, [`text-shadow`, `-webkit-text-stroke` and `drop-shadow()`](../styles.md#cast-a-shadow-from-text-or-artwork), [`blur()`](../styles.md#blur-a-picture) and, on boxes, [gradients](../styles.md#layer-gradients-behind-a-container). GTK draws text fields and other form controls, which refuse them.
 
 An app with [translations](../contract.md#translated-text), `exactTime()` or a countdown needs these two presenters.
 

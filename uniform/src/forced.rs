@@ -10,7 +10,7 @@ pub(crate) fn forced(scene: &Snapshot, drawing: &mut Drawing) {
     if let Some(decor) = &mut drawing.decor {
         decor.gradients.clear();
         decor.shadows.clear();
-        decor.text = None;
+        (decor.text, decor.stroke) = (None, None);
     }
     let ground = drawing.roles.background != 0;
     let Some(paint) = &mut drawing.paint else {

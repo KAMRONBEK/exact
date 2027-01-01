@@ -14,7 +14,7 @@ use exact_diag::Range;
 use exact_module_schema::local as modules;
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_scene::{Host, Kind, Role};
-use exact_schema::{ControlKind, NodeType, PropId, StyleId};
+use exact_schema::{ControlKind, NodeType, PropId};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use AdmissionSite::{Binding, NodeBinding};
@@ -66,12 +66,6 @@ pub const CONTROL_SIZE_HINT: &str = "Choose mini, small, regular, large or extra
 pub const AUDIO_BUFFER_HINT: &str = "Use `waiting` on an `audio` in a standalone iOS or macOS app or on the web. Remove it from other native elements.";
 
 pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. Inside it, use only `text` elements without `markup`. For a native title, put `text-fit` on the `button` or its first `text`. Use `buttonStyle` or `appearance="auto"`, a literal `white-space="nowrap"` and no subtitle. To cut off a long line at full size, use `white-space="nowrap" overflow="hidden" text-overflow="ellipsis"`."#;
-
-/// The uniform renderer paints a glyph atlas without a separate outline pass.
-pub fn uniform_stroke_refusal(plan: &Plan) -> Option<&'static str> {
-    plan.bindings.unique_iter().any(|b| b.is_style(StyleId::TextStrokeWidth) || b.is_style(StyleId::TextStrokeColor))
-        .then_some("The uniform renderer cannot draw `-webkit-text-stroke`. Remove `renderer` from app.json or remove the stroke.")
-}
 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {

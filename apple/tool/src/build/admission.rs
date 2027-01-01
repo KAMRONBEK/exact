@@ -233,9 +233,6 @@ pub(super) fn admit(
         }
         let mut refusals = crate::admit::canvas_refusals(&compiled.0, has_canvas);
         if manifest.json["renderer"] == "uniform" && resident.is_none() && !reference {
-            if let Some(message) = crate::admit::uniform_stroke_refusal(&compiled.0) {
-                refusals.push(message.into());
-            }
             // The engine of a collection and that of a canvas have an archive of their own.
             if origin.is_none() && !has_canvas {
                 own.promote_tier2();
