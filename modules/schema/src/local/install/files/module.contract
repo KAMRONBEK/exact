@@ -1,0 +1,9 @@
+module:
+  requires storage.files
+  requires fs.read
+  async readFile(path: string, start: number, end: number) -> bytes
+  async atomicWriteFile(path: string, data: bytes) -> boolean
+  async copyFile(path: string, destination: string) -> boolean
+  async fileSize(path: string) -> number
+  async mkdir(path: string) -> boolean
+  async rm(path: string) -> boolean

@@ -36,7 +36,6 @@ fn mac_provider_writes_do_not_allow_removing_session_files() {
 #[test]
 fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
     let (dir, pkg) = dictionary_app();
-    let root = root();
     let provider = dir.path().join("modules/dictionary/ios/Dictionary.swift");
     let swift_source = fs::read_to_string(&provider).unwrap() + &pkg.providers[0].bindings;
     fs::write(
@@ -44,13 +43,19 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         swift_source.replace("import ExactAppModules\n", ""),
     )
     .unwrap();
+    let fixture = root().join("apple/tool/tests/PickedFileTest.swift");
+    let program = build_picker(dir.path(), &[provider, fixture], &[]);
+    assert!(Command::new(program).status().unwrap().success());
+}
+
+fn build_picker(dir: &Path, sources: &[std::path::PathBuf], flags: &[&str]) -> std::path::PathBuf {
+    let root = root();
     let sdk = root.join("modules/apple-runtime");
-    let modules = dir.path().join("ExactModules.o");
-    let program = dir.path().join("picked");
+    let modules = dir.join("ExactModules.o");
+    let program = dir.join("picked");
     let swift = || {
         let mut cmd = Command::new("xcrun");
-        cmd.current_dir(dir.path())
-            .args(["swiftc", "-swift-version", "6"]);
+        cmd.current_dir(dir).args(["swiftc", "-swift-version", "6"]);
         cmd
     };
     assert!(swift()
@@ -69,8 +74,9 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .success());
     assert!(swift()
         .args(["-I", "."])
+        .args(flags)
         .arg(modules)
-        .arg(provider)
+        .args(sources)
         .arg(sdk.join("ExactAppModules.swift"))
         .arg(sdk.join("ExactSDK.swift"))
         .arg(sdk.join("UnsafeInteger.swift"))
@@ -79,13 +85,12 @@ fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
         .arg(sdk.join("ExactPickedFiles.swift"))
         .arg(root.join("apple/image-pipeline/ExactAppFiles.swift"))
         .arg(root.join("apple/scene/PickedFiles.swift"))
-        .arg(root.join("apple/tool/tests/PickedFileTest.swift"))
         .arg("-o")
         .arg(&program)
         .status()
         .unwrap()
         .success());
-    assert!(Command::new(program).status().unwrap().success());
+    program
 }
 
 /// Links the package with `Read.swift`, which reads the pictures beside it.
@@ -276,22 +281,44 @@ fn kv_storage_isolates_sessions_and_keeps_distinct_keys_on_disk() {
         provider_source("kv-storage").replace("import struct ExactModules.CallContext", "");
     let fixture = include_str!("../../../tests/KvStorageTest.swift");
     let (dir, program) = build_provider(fixture, &format!("{store}\n{provider}"));
-    let contents = dir.path().join("Storage.app/Contents");
+    run_storage_app(dir.path(), Path::new(program.get_program()));
+    assert!(dir
+        .path()
+        .join("Library/Application Support/example.storage.kv")
+        .is_dir());
+}
+
+#[test]
+fn files_bound_ranges_and_replace_only_private_regular_files() {
+    let dir = tempfile::tempdir().unwrap();
+    let fixture = include_str!("../../../tests/FilesTest.swift");
+    let source = dir.path().join("Files.swift");
+    fs::write(&source, format!("{fixture}\n{}", provider_source("files"))).unwrap();
+    let program = build_picker(
+        dir.path(),
+        &[source],
+        &[
+            "-enable-actor-data-race-checks",
+            "-enable-upcoming-feature",
+            "NonisolatedNonsendingByDefault",
+        ],
+    );
+    run_storage_app(dir.path(), &program);
+}
+
+fn run_storage_app(dir: &Path, program: &Path) {
+    let contents = dir.join("Storage.app/Contents");
     let executable = contents.join("MacOS/Storage");
     fs::create_dir_all(executable.parent().unwrap()).unwrap();
-    fs::rename(program.get_program(), &executable).unwrap();
+    fs::rename(program, &executable).unwrap();
     fs::write(
         contents.join("Info.plist"),
         "<plist><dict><key>CFBundleIdentifier</key><string>example.storage</string></dict></plist>",
     )
     .unwrap();
     let result = Command::new(executable)
-        .env("CFFIXED_USER_HOME", dir.path())
+        .env("CFFIXED_USER_HOME", dir)
         .output()
         .unwrap();
     assert!(result.status.success(), "{result:?}");
-    assert!(dir
-        .path()
-        .join("Library/Application Support/example.storage.kv")
-        .is_dir());
 }

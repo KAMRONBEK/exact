@@ -61,6 +61,34 @@ impl Drop for App {
 }
 
 #[test]
+fn files_install_requires_private_storage_and_picker_access_on_mac() {
+    let app = App::new();
+    for (path, content) in install::files("files").unwrap() {
+        app.file(&format!("modules/files/{path}"), &content);
+    }
+    let check = |target, grants| {
+        app.file(
+            "app.json",
+            &format!(r#"{{"packages":["local/files"],"grants":[{grants}]}}"#),
+        );
+        release_for(&app.0, target, "clips", &["local/files"])
+    };
+    let both = r#""storage.files","fs.read app:/tmp""#;
+    check(Target::Macos, both).unwrap();
+    for (grant, missing) in [
+        (r#""storage.files""#, "fs.read"),
+        (r#""fs.read app:/tmp""#, "storage.files"),
+    ] {
+        let error = check(Target::Macos, grant).unwrap_err();
+        assert!(error.contains(missing), "{error}");
+    }
+    for target in [Target::Ios, Target::Android, Target::Web] {
+        let error = check(target, both).unwrap_err();
+        assert!(error.contains("files"), "{error}");
+    }
+}
+
+#[test]
 fn kv_storage_install_loads_on_apple_android_and_web_with_storage_files_grant() {
     let app = App::new();
     for (path, content) in install::files("kv-storage").unwrap() {

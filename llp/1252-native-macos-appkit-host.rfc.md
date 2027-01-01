@@ -2580,6 +2580,13 @@ before delivering the next reply. A cancelled turn discards only its own
 writes. A window without
 TypeScript needs no script carrier.
 
+The installed `local/files` provider uses the same app data and cache paths
+as `exact:http`. Read a pick through its session and mutate only the app's
+own files through directory descriptors that refuse links. Limit each byte
+array to 1 MiB and stream copies so a large file stays outside the actor.
+The `collection_files` window test checks a 250 MB upload in 10 MiB parts,
+including progress within a part and a retry of one failed part.
+
 When the manifest names actor sources, give each local collection window
 its own session actor. A row commit preserves the actor and its sockets.
 Retire its requests and subscriptions on navigation reset or window close.
