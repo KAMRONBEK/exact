@@ -39,36 +39,25 @@ impl Provided {
     }
 }
 
-/// Providers bypass view placement. Share repeated reads before substitution,
-/// including a derive that gives an injected record a local name. An expression
-/// past the placement budgets, such as a large static table, stays as written.
+/// Providers bypass view placement. Share repeated reads before substitution, including the reads
+/// that the component's derives make. An expression past the placement budgets, such as a large
+/// static table, stays as written. So does one that names an action: its reader needs the call.
 pub(super) fn place(
     bindings: &[Binding],
     origin: Origin,
     c: &Component,
+    derives: &[(&Binding, Expr)],
     subst: &mut Subst<'_, Expr>,
     shared: &BTreeSet<String>,
     ctx: &Ctx<'_>,
 ) -> Vec<Provided> {
     let inputs = std::cell::OnceCell::new();
     let place = |b: &Binding| {
-        if !matches!(&b.expr, Expr::Call(n, ..) if ctx.records.contains(n))
-            && !matches!(&b.expr, Expr::RecordUpdate { .. })
-        {
+        if !computed(&b.expr) || names_action(&b.expr, c, &ctx.file.shapes) {
             return Provided::new(b, subst, origin);
         }
-        let names = inputs.get_or_init(|| {
-            let mut names = shared.clone();
-            for d in &c.derives {
-                if let Some(e) = subst.map().get(&d.name) {
-                    if computed(e) && shared_reads::shareable(e, ctx) {
-                        names.insert(d.name.clone());
-                    }
-                }
-            }
-            names
-        });
-        let Ok(expr) = derives::share_props(&b.expr, names, &c.name) else {
+        let inputs = inputs.get_or_init(|| Inputs::new(c, derives, subst.map(), shared, ctx));
+        let Some(expr) = inputs.place(&b.expr, c, ctx) else {
             return Provided::new(b, subst, origin);
         };
         Provided {
@@ -79,6 +68,81 @@ pub(super) fn place(
         }
     };
     bindings.iter().map(place).collect()
+}
+
+fn names_action(e: &Expr, c: &Component, shapes: &[crate::ast::ShapeDecl]) -> bool {
+    let inputs = c.props.iter().chain(&c.injects);
+    let takes_action = |ty| crate::inline::is_callback(ty, shapes);
+    let inputs = inputs.filter(|p| p.ty.as_ref().is_some_and(takes_action));
+    let names: BTreeSet<_> = (inputs.map(|p| &p.name))
+        .chain(c.actions.iter().map(|a| &a.name))
+        .collect();
+    !names.is_empty()
+        && e.walk().any(
+            |e| matches!(e, Expr::Ident(name, _) | Expr::Call(name, ..) if names.contains(name)),
+        )
+}
+
+/// What the provided values of one use can share.
+struct Inputs<'s> {
+    /// The computed props and injects.
+    shared: &'s BTreeSet<String>,
+    /// Those and the computed derives.
+    names: BTreeSet<String>,
+    /// The derives that read one of `shared`, each resolved in the component's own scope.
+    readers: BTreeMap<String, Expr>,
+}
+
+impl<'s> Inputs<'s> {
+    fn new(
+        c: &Component,
+        derives: &[(&Binding, Expr)],
+        values: &BTreeMap<String, Expr>,
+        shared: &'s BTreeSet<String>,
+        ctx: &Ctx<'_>,
+    ) -> Self {
+        let mut names = shared.clone();
+        for d in &c.derives {
+            let value = values.get(&d.name);
+            if value.is_some_and(|e| computed(e) && shared_reads::shareable(e, ctx)) {
+                names.insert(d.name.clone());
+            }
+        }
+        let refs = shared.iter().map(String::as_str).collect();
+        let readers = derives
+            .iter()
+            .filter(|(_, e)| expr_mentions_free(e, &refs))
+            .map(|(d, e)| (d.name.clone(), e.clone()))
+            .collect();
+        Self {
+            shared,
+            names,
+            readers,
+        }
+    }
+
+    /// `e` with a `let` for each input that it always reads twice, or `None` past the budgets.
+    fn place(&self, e: &Expr, c: &Component, ctx: &Ctx<'_>) -> Option<Expr> {
+        let share =
+            |e: &Expr, names: &BTreeSet<String>| derives::share_props(e, names, &c.name).ok();
+        let read: BTreeSet<_> = self.readers.keys().map(String::as_str).collect();
+        if expr_mentions_free(e, &read) {
+            // An alias of an input is that input. Another derive gets a `let` of its own, in
+            // which its reads count with those of `e`.
+            let own = |name: &&String| !matches!(self.readers.get(*name), Some(Expr::Ident(..)));
+            let own = self.names.iter().filter(own).cloned().collect();
+            let bound = share(e, &own)?;
+            let mut readers = Subst::values(&self.readers, ctx.records);
+            let whole = share(&subst_expr(&bound, &mut readers), self.shared);
+            let binds =
+                |e: &Expr| matches!(e, Expr::Let { name, .. } if self.shared.contains(name));
+            // The derives written out can exceed the budgets. Then only the reads of `e` itself share.
+            if let Some(whole) = whole.filter(|whole| whole.walk().any(binds)) {
+                return Some(whole);
+            }
+        }
+        share(e, &self.names)
+    }
 }
 
 pub(in crate::inline) fn root_providers(

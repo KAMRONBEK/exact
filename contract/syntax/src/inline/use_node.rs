@@ -458,6 +458,9 @@ fn prepare_use<'a>(
             child_subst.insert(name, value);
         },
     );
+    if ctx.refuse_large_input(c, &child_subst, *span) {
+        return None;
+    }
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
@@ -1192,7 +1195,7 @@ fn prepare_use<'a>(
     let filled = c.slot && !ctx.discarded_slots.contains(name);
     let exposes = if filled {
         let origin = Origin::Slot(index);
-        providers::place(&c.exposes, origin, c, &mut child, &shared, ctx)
+        providers::place(&c.exposes, origin, c, &derives, &mut child, &shared, ctx)
     } else {
         Vec::new()
     };
@@ -1217,7 +1220,15 @@ fn prepare_use<'a>(
             path: ctx.path.clone(),
         })
     });
-    let provides = providers::place(&c.provides, Origin::View, c, &mut child, &shared, ctx);
+    let provides = providers::place(
+        &c.provides,
+        Origin::View,
+        c,
+        &derives,
+        &mut child,
+        &shared,
+        ctx,
+    );
     let reusable = !rename && !shared.is_empty();
     let cached = ctx.placed_views.get(&index).filter(|v| {
         reusable

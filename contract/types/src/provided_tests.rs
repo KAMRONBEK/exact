@@ -304,3 +304,103 @@ fn each_computed_record_read_grows_linearly() {
         }
     }
 }
+
+/// What each component of a chain derives and provides from the record `r` that it receives.
+/// `REST` passes on the fields from `f1`.
+const STAGES: [(&str, &str, &str); 9] = [
+    ("literal", "", "R(f0=\"lit\", REST)"),
+    ("inline", "", "R(f0=r.f0 + \"!\", REST)"),
+    ("derive", "title = r.f0 + \"!\"", "R(f0=title, REST)"),
+    (
+        "two derives",
+        "title = r.f0 + r.f1\n  derive sub = title + r.f2",
+        "r with { f0: title + sub, f1: r.f2 }",
+    ),
+    ("condition", "", "on ? R(f0=r.f0 + \"!\", REST) : r"),
+    (
+        "condition and derive",
+        "title = r.f0 + \"!\"",
+        "on ? R(f0=title, REST) : R(f0=r.f0, REST)",
+    ),
+    (
+        "match",
+        "",
+        "match opt { case some(v) => R(f0=v + r.f0, REST), case none => r }",
+    ),
+    (
+        "derived match",
+        "packed = match opt { case some(v) => R(f0=v + r.f0, REST), case none => R(f0=r.f0 + \"?\", REST) }",
+        "packed",
+    ),
+    ("typed default", "", "on ? R(f0=r.f0 + \"!\", REST) : r"),
+];
+
+fn staged(depth: usize, (form, derive, provided): (&str, &str, &str)) -> String {
+    let fields = |from: usize, field: &dyn Fn(usize) -> String| {
+        (from..10).map(field).collect::<Vec<_>>().join(", ")
+    };
+    let rest = |text: &str| text.replace("REST", &fields(1, &|i| format!("f{i}=r.f{i}")));
+    let default = match form {
+        "typed default" => format!(" = R({})", fields(0, &|i| format!("f{i}=\"d\""))),
+        _ => String::new(),
+    };
+    let mut source = format!(
+        "type R = {{ {} }}\ncomponent App:\n  state s = \"first\"\n  state on = false\n  state opt: string? = none\n  view:\n    column:\n      button \"Turn\" press=turn\n      Stage0(r0=R({}), on=on, opt=opt)\n  action turn:\n    on = !on\n",
+        fields(0, &|i| format!("f{i}: string")),
+        fields(0, &|i| format!("f{i}=s")),
+    );
+    for stage in 0..depth {
+        source += &match stage {
+            0 => "component Stage0(r0: R, on: bool, opt: string?):\n".to_owned(),
+            _ => format!("component Stage{stage}:\n  inject:\n    r{stage}: R{default}\n    on: bool\n    opt: string?\n"),
+        };
+        source += &format!("  derive r = r{stage}\n");
+        let next = stage + 1;
+        if next == depth {
+            source += "  view:\n    column:\n";
+            source.extend((0..10).map(|i| format!("      text(r.f{i})\n")));
+            continue;
+        }
+        if !derive.is_empty() {
+            source += &format!("  derive {}\n", rest(derive));
+        }
+        let value = rest(provided);
+        source += &format!("  provide:\n    r{next} = {value}\n    on\n    opt\n  view:\n    column:\n      Stage{next}()\n");
+    }
+    source
+}
+
+/// Each component adds a fixed amount to the largest value. The values together add up the chain
+/// before each of them.
+#[test]
+fn a_value_grows_by_the_same_amount_at_each_component() {
+    for stage in STAGES {
+        let sizes = [4, 8, 12, 20].map(|depth| {
+            let source = staged(depth, stage);
+            let file =
+                contract_syntax::parse(&source).unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+            let checked = super::check_all_expanded(&file, false, |_| false, None)
+                .unwrap_or_else(|e| panic!("{e:?}\n{source}"));
+            [checked.expanded, contract_syntax::expand(&file).unwrap()].map(|view| {
+                let values = view.thunks.iter().map(|thunk| &thunk.expr);
+                let read = Node::walk(&view.root.view).flat_map(Node::exprs);
+                let largest = read.chain(values).map(|e| e.walk().count()).max().unwrap();
+                assert!(largest <= 75 * depth, "{} {depth}: {largest}", stage.0);
+                let all = held(&view, false);
+                assert!(all <= 260 * depth * depth, "{} {depth}: {all}", stage.0);
+                (largest, all)
+            })
+        });
+        for [(four, _), (eight, _), (twelve, _), (twenty, _)] in
+            [0, 1].map(|view| sizes.map(|size| size[view]))
+        {
+            let step = eight - four;
+            assert_eq!(
+                [twelve, twenty],
+                [eight + step, eight + 3 * step],
+                "{}",
+                stage.0
+            );
+        }
+    }
+}

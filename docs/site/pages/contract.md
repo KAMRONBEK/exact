@@ -972,7 +972,34 @@ component Label:
       text(entry.subtitle)
 ```
 
-If several providers update the record in turn, keep the calculation inside the update as above. The compiler can then share both reads of `row`. Moving `row.title + "!"` into a separate `derive` can double the work at each step.
+If several providers update the record in turn, each can also choose between two records. Put the condition or the `match` around the whole record. The compiler then evaluates `row` once for the fields that read it, and only in the arm that the condition takes. A separate `derive` for a field costs nothing extra:
+
+```contract
+type Row = { title: string, subtitle: string }
+
+component App:
+  state title = "Ready"
+  state urgent = true
+  view:
+    Urgent(row=Row(title=title, subtitle="Today"), urgent=urgent)
+
+component Urgent(row: Row, urgent: bool):
+  derive title = row.title + "!"
+  provide:
+    entry = urgent ? Row(title=title, subtitle=row.subtitle) : row
+  view:
+    Label()
+
+component Label:
+  inject:
+    entry: Row
+  view:
+    column:
+      text(entry.title)
+      text(entry.subtitle)
+```
+
+With a condition in each field, as in `Row(title=(urgent ? row.title : ""), subtitle=(urgent ? row.subtitle : ""))`, every field takes its own copy of `row`. One such provider is fine. In a long chain the copies multiply, and the build stops with [`compile-budget`](../../@main/diag/REFERENCE.md#compile-budget), which lists the values of the chain.
 
 Write `dense: bool = false` under `inject:` to give `Label` 12 points of padding when no ancestor provides `dense`. This also works in a standalone preview. A supplied value always wins, including `false` or, for an optional type, `none`.
 

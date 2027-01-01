@@ -39,6 +39,8 @@ mod counts;
 mod derives;
 pub mod forget;
 mod owned;
+#[cfg(test)]
+mod random_tests;
 mod rename;
 mod repeats;
 #[cfg(test)]
@@ -755,6 +757,7 @@ fn expand_once<'a>(
         sites: 0,
         count_at: usize::MAX,
         progress_at: usize::MAX,
+        sizes: Default::default(),
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
@@ -982,6 +985,8 @@ struct Ctx<'a> {
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
     progress_at: usize,
+    /// The sizes of the values that components received.
+    sizes: counts::Sizes,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,

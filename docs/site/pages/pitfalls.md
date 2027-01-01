@@ -535,12 +535,12 @@ exact build web --max-memory 8GiB
 exact dev web --max-sites 400000 --max-memory 8GiB
 ```
 
-Both limits are off by default. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
+Both limits are off by default. A third always applies: a value that a component receives can hold at most 4,194,304 expressions. To share them across builds, add `"compiler": {"maxSites": 400000, "maxMemory": "8GiB"}` to `app.json`. Each command-line flag overrides its own setting.
 
 - `--max-sites` limits one expansion at a time. Use the `sites` count from `--progress`. A shared component can serve many calls with one body. A repeated `children` fill counts at each placement. The count starts over for the next expansion.
 - `--max-memory` takes a positive whole number of bytes, optionally followed by `B`, `KiB`, `MiB` or `GiB`. It measures the compiler process on the machine running the build. On macOS it reads physical footprint, which can differ from the RSS in `--progress`. On Linux it reads resident memory and on Windows private bytes. Exact samples during expansion, on each selection pass and during lowering. Memory can cross the limit between samples. A reading can be unavailable, and other processes have their own memory use. Keep the external guard.
 
-A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far.
+A `compile-budget` error leaves the previous plan untouched. In `exact dev`, the terminal shows the error and the last good page stays open. Save a smaller edit to try again. With `--json`, the diagnostic's `budget` gives the phase, the latest selection pass (zero before selection), the metric, observed value, limit and unit, and up to five components with the most call sites so far. If a large value caused it, `related` lists the values it was built from in order, each with its place and the number of expressions it holds. A value that grows by a fixed amount is fine. Where each holds at least twice the one before, [put the condition around the whole record](contract.md#provide-and-inject).
 
 Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
 

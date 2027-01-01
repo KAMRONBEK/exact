@@ -492,13 +492,30 @@ It has no machine-applicable fix: its fixes are steps to complete.
 <a id="compile-budget"></a>
 ### `compile-budget`
 
-Compilation exceeded a requested budget. finding, error; emitted by cli.
+Compilation exceeded a budget. finding, error; emitted by cli.
 
 ```text
 The compiler stopped before writing a plan. Check the components with the most
 calls and reduce repeated content. Raise `--max-sites` for a larger expansion
 or `--max-memory` if the machine has room. Memory is sampled, so keep an
 external limit for the process.
+
+With `unit=expressions`, a value that components pass on holds more than
+4,194,304 expressions. This limit is fixed. The places under the message list
+the chain in the order in which its values are built, each with the component
+that receives it and the number of expressions it holds:
+
+  app.contract:13:10: `r1` of `Stage1` holds 23 expressions
+  app.contract:23:10: `r2` of `Stage2` holds 59 expressions
+  app.contract:33:10: `r3` of `Stage3` holds 131 expressions
+
+Here each value holds two copies of the one before it, because two fields read
+it under a condition of their own, as in
+`R(a=(on ? r.a : ""), b=(on ? r.b : ""))`. Put the condition around the whole
+record, `on ? r : R(a="", b="")`, and the compiler evaluates `r` once. A
+value that reads the clock is copied too: provide the reading under a name of
+its own. A refusal for sites or memory lists the chain if its last value holds
+4,096 expressions or more.
 
 Failing input:
   --- app.contract
@@ -516,7 +533,7 @@ Failing input:
   $ exact check
 
 Its record:
-  error[compile-budget] finding: Compilation exceeded a requested budget
+  error[compile-budget] finding: Compilation exceeded a budget
     [compile-budget] Compilation stopped at phase=expand pass=0 with expansion sites observed=2 limit=1 unit=sites. Component sites Line=1. Reduce repeated content or raise --max-sites (compiler.maxSites in app.json).
     at        app.contract:7:5 (bytes 76..80)
     fix       Explain the compiler budget: exact explain compile-budget [a step to complete]

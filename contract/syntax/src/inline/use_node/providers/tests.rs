@@ -55,6 +55,25 @@ fn a_provided_record_shares_computed_inputs_but_not_clock_reads() {
 }
 
 #[test]
+fn a_record_type_named_action_does_not_keep_the_copies() {
+    let source = page(
+        false,
+        "R(a=twice, b=twice, c=later, d=now, e=held.a, f=twice)",
+    )
+    .replace("type R", "type action = { a: number }\ntype R")
+    .replace("twice=n * 2", "twice=n * 2, held=action(a=n)")
+    .replace("twice: number", "twice: number, held: action");
+    let (view, errors) = expand(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let exprs = Node::walk(&view).flat_map(Node::exprs);
+    let products = exprs
+        .flat_map(Expr::walk)
+        .filter(|e| matches!(e, Expr::Binary(BinOp::Mul, ..)))
+        .count();
+    assert_eq!(products, 1);
+}
+
+#[test]
 fn a_provided_record_past_the_placement_budget_is_accepted() {
     let record = format!("Table(rows=[twice, twice{}])", ", 1".repeat(5_000));
     for slot in [false, true] {
@@ -65,4 +84,45 @@ fn a_provided_record_past_the_placement_budget_is_accepted() {
         let (_, errors) = expand(&source);
         assert!(errors.is_empty(), "slot: {slot}: {:?}", errors[0]);
     }
+}
+
+/// Written out, the two derives are past the placement budget together.
+#[test]
+fn a_provided_record_with_large_derives_shares_its_own_reads() {
+    let rows = ", 1".repeat(2_500);
+    let source = page(
+        false,
+        "R(a=twice, b=twice, c=twice, d=twice, e=x.length, f=y.length)",
+    )
+    .replace(
+        "  derive later",
+        &format!("  derive x = [twice{rows}]\n  derive y = [twice{rows}]\n  derive later"),
+    );
+    let (view, errors) = expand(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let exprs = Node::walk(&view).flat_map(Node::exprs);
+    let products = exprs
+        .flat_map(Expr::walk)
+        .filter(|e| matches!(e, Expr::Binary(BinOp::Mul, ..)))
+        .count();
+    // One for the record and one in each derive.
+    assert!(products <= 3, "{products}");
+}
+
+#[test]
+fn a_provided_text_reads_a_computed_input_once() {
+    let mut source = String::from(
+        "component App:\n  state s = \"a\"\n  view:\n    Stage0(t0=s + \"!\")\ncomponent Stage0(t0: string):\n",
+    );
+    for stage in 0..20 {
+        let next = stage + 1;
+        source += &format!(
+            "  derive again = t{stage} + \",\"\n  provide:\n    t{next} = again + t{stage}\n  view:\n    Stage{next}()\ncomponent Stage{next}:\n  inject:\n    t{next}: string\n"
+        );
+    }
+    source += "  view:\n    text t20\n";
+    let (view, errors) = expand(&source);
+    assert!(errors.is_empty(), "{errors:?}");
+    let read = Node::walk(&view).flat_map(Node::exprs).next().unwrap();
+    assert!(read.walk().count() <= 10 * 20, "{}", read.walk().count());
 }

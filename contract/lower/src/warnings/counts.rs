@@ -117,6 +117,15 @@ fn plural_after(text: &str) -> Option<(String, String)> {
     Some((word, one))
 }
 
+/// Whether a template in `e` can be named, so that the types of the names it reads matter. Values
+/// that components pass on nest a `let` a component. To infer each of those again would visit the
+/// innermost once for every component.
+fn counts_a_noun(e: &Expr) -> bool {
+    let counts = |pair: &[TemplatePart]| matches!(pair, [TemplatePart::Expr(_), TemplatePart::Text(text)] if plural_after(text).is_some());
+    e.walk()
+        .any(|e| matches!(e, Expr::Template(parts, _) if parts.windows(2).any(counts)))
+}
+
 /// Whether `word` is an acronym, as in `3 GPS points`: capitals beside words that are not, or
 /// that no vowel makes a word. In `3 CARDS LEFT` the whole text is in capitals.
 fn acronym(word: &str, text: &str) -> bool {
@@ -224,6 +233,16 @@ impl Counts<'_> {
         matches!(infer(e, scope, self.shapes), Ok(Ty::Number))
     }
 
+    /// The type of `value`, which `body` reads by a name, or unknown where no count needs it.
+    fn bound(&self, value: &Expr, body: &Expr, scope: &Scope) -> Ty {
+        if !counts_a_noun(body) {
+            return Ty::Unknown;
+        }
+        #[cfg(test)]
+        tests::INFERRED.set(tests::INFERRED.get() + 1);
+        infer(value, scope, self.shapes).unwrap_or(Ty::Unknown)
+    }
+
     fn template(&mut self, parts: &[TemplatePart], span: Span, scope: &Scope) {
         for (i, pair) in parts.windows(2).enumerate() {
             let [TemplatePart::Expr(x), TemplatePart::Text(text)] = pair else {
@@ -290,8 +309,8 @@ impl Counts<'_> {
                 ..
             } => {
                 self.expr(subject, scope, chosen);
-                let bound = match infer(subject, scope, self.shapes) {
-                    Ok(Ty::Option(t)) => *t,
+                let bound = match self.bound(subject, some, scope) {
+                    Ty::Option(t) => *t,
                     _ => Ty::Unknown,
                 };
                 let mut inner = scope.clone();
@@ -304,7 +323,7 @@ impl Counts<'_> {
             } => {
                 self.expr(value, scope, chosen);
                 let mut inner = scope.clone();
-                let ty = infer(value, scope, self.shapes).unwrap_or(Ty::Unknown);
+                let ty = self.bound(value, body, scope);
                 inner.push(vec![(name.clone(), Ref::Bound(0), ty)]);
                 self.expr(body, &inner, chosen);
             }
@@ -598,4 +617,49 @@ pub(super) fn count_plural(checked: &Checked<'_>, repeats: &Repeats) -> Vec<Lowe
     let mut out = counts.out;
     out.sort_by_key(|e| (e.span.source_id, e.span.line, e.span.col));
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    thread_local! {
+        pub(super) static INFERRED: Cell<usize> = const { Cell::new(0) };
+    }
+
+    /// `label` at the end of a chain of components, each of which passes on a computed record:
+    /// how often it is named, and how many types of bound values that took.
+    fn chain(depth: usize, label: &str) -> (usize, usize) {
+        let mut source = String::from(
+            "type R = { a: number, b: number }\ncomponent App:\n  state n = 1\n  view:\n    Stage0(r0=R(a=n, b=n))\n",
+        );
+        for stage in 0..depth {
+            source += &match stage {
+                0 => "component Stage0(r0: R):\n".to_owned(),
+                _ => format!("component Stage{stage}:\n  inject:\n    r{stage}: R\n"),
+            };
+            let next = stage + 1;
+            source += &if next == depth {
+                format!(
+                    "  derive r = r{stage}\n  derive total = r.a + r.b\n  derive label = {label}\n  view:\n    text label\n"
+                )
+            } else {
+                format!("  provide:\n    r{next} = R(a=r{stage}.a + 1, b=r{stage}.b)\n  view:\n    Stage{next}()\n")
+            };
+        }
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check(&file, crate::tags::style).unwrap();
+        INFERRED.set(0);
+        let named = super::count_plural(&checked, &Default::default()).len();
+        (named, INFERRED.get())
+    }
+
+    #[test]
+    fn only_a_counted_noun_needs_the_types_of_the_values_around_it() {
+        for depth in [4, 12, 20] {
+            assert_eq!(chain(depth, "`${r.a} of ${total}`"), (0, 0));
+            // The record and `total` are bound around the template in the last component.
+            assert_eq!(chain(depth, "`${total + total} cards`"), (1, 2));
+        }
+    }
 }

@@ -877,6 +877,58 @@ component Reader:
     assert_eq!(contract::compile(&bad).unwrap_err().id, "type-argument");
 }
 
+/// The arm that is not taken is not evaluated, and an action keeps the record that it was given.
+#[test]
+fn a_condition_around_a_provided_record_follows_state() {
+    let source = r#"type Pair = { a: number, b: number }
+component App:
+  state first = 4
+  state on = true
+  action turn:
+    on = !on
+  view:
+    column:
+      button "Turn" press=turn
+      Outer(pair=Pair(a=first, b=9), on=on)
+component Outer(pair: Pair, on: bool):
+  derive more = pair.a + 1
+  provide:
+    next = on ? Pair(a=more, b=pair.b + pair.a) : pair with { b: more }
+    on
+  view:
+    Inner()
+component Inner:
+  inject:
+    next: Pair
+    on: bool
+  state kept = 0
+  derive sum = next.a + next.b
+  action keep(pair: Pair, extra: number):
+    kept = pair.a * 100 + pair.b + extra
+  provide:
+    store = keep(Pair(a=next.b, b=sum + next.a))
+    shown = kept
+  view:
+    Reader()
+component Reader:
+  inject:
+    store: action(number)
+    shown: number
+  view:
+    button "Store" press=store(1000) appearance="none" padding=shown
+"#;
+    let mut runtime = boot(contract::compile(source).unwrap()).unwrap();
+    let root = runtime.kernel().node(runtime.roots()[0]).unwrap();
+    let (turn, store) = (root.children()[0], root.children()[1]);
+    // `next` is (5, 13), then (4, 5).
+    for expected in [1300. + 23. + 1000., 500. + 13. + 1000.] {
+        runtime.dispatch(store, Event::Press).unwrap();
+        let padding = &runtime.kernel().node(store).unwrap().style.padding_top;
+        assert_eq!(*padding, Dimension::Points(expected));
+        runtime.dispatch(turn, Event::Press).unwrap();
+    }
+}
+
 #[test]
 fn repacking_a_root_inject_preserves_duplicate_field_errors() {
     let src = r#"type Pair = { a: string, b: string }
