@@ -548,11 +548,11 @@ fn note_of(plan: &Plan, v: &exact_plan::Value) -> Option<(String, String)> {
 }
 
 /// A fresh session built from `state`'s committed values rather than its history: opened,
-/// its list delivered in one reply, its router set in one turn, the open note's reply
-/// delivered, failed reads restored, the draft typed and any failed save repeated. Every kept
-/// occurrence is then a first render. `None` for a state this cannot build: a draft
-/// belonging to a note that is not open or with no field to type it into, or a failed save
-/// this note cannot send again.
+/// its list delivered in one reply, a failed save of another note repeated, its router set
+/// in one turn, the open note's reply delivered, failed reads restored, the draft typed and
+/// a failed save of the open note repeated. Every kept occurrence is then a first render.
+/// `None` for a state this cannot build: a draft belonging to a note that is not open or
+/// with no field to type it into, or a failed save the open note cannot send again.
 fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
     let e = &state.engine;
     let list = resource_named(e, "list").ok_or("no list resource")?.clone();
@@ -584,10 +584,20 @@ fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
         .unwrap_or_default();
     // Read without numbering a node of the live session.
     let shown = |id: &str| e.session.as_ref().is_some_and(|s| s.target(id).is_some());
-    let failed_save = shown("error");
+    // The page reads which note a failed save was for, also where it shows no error.
+    let save = (plan.mutations.iter())
+        .position(|m| plan.str(m.name).ends_with("saved"))
+        .ok_or("no save")?;
+    let failed_save = match e.session.as_ref() {
+        Some(s) if s.mutation_failed(save) => {
+            let id = checks::slot_value(e, |name| name.ends_with("saveId")).and_then(text);
+            Some(id.ok_or("no note of the save")?)
+        }
+        _ => None,
+    };
     // A draft of another note, or of none under an open one, is typed nowhere here: its
     // record differs from a clean one in what the title reads.
-    if (editing && draft_of != open) || (failed_save && open.is_empty()) {
+    if editing && draft_of != open {
         return Ok(None);
     }
     let mut h = Host::new(plan);
@@ -613,6 +623,36 @@ fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
         .position(|w| kind(w) == "list")
         .ok_or("no list request")?;
     answer(&mut h, work.remove(get), "list", body)?;
+    let send = |h: &mut Host, test_id: &str, text| {
+        let event =
+            input(&mut h.engine, test_id, text).ok_or_else(|| format!("{test_id} is not shown"))?;
+        h.engine.post(event);
+        match h.engine.run() {
+            Verdict::Accepted => Ok(()),
+            v => Err(format!("{test_id}: {v:?}")),
+        }
+    };
+    if let Some(id) = failed_save.as_ref().filter(|id| **id != open) {
+        let opened = h.engine.open(&format!("/notes/{id}"));
+        opened.map_err(|e| format!("{e:?}"))?;
+        // A save needs a draft, which the live one replaces below, or the loaded note.
+        if editing {
+            send(&mut h, "title", Some(&draft))?;
+        } else {
+            let read = (h.engine.take_work().into_iter())
+                .find(|w| kind(w) == "note")
+                .ok_or("no request for the saved note")?;
+            answer(&mut h, read, "saved note", note_body(id, ""))?;
+        }
+        send(&mut h, "save", None)?;
+        let sent = (h.engine.take_work().into_iter())
+            .find(|w| kind(w) == "save")
+            .ok_or("no save of another note")?;
+        let verdict = h.engine.deliver(&sent.capability, offline());
+        if verdict != Verdict::Accepted {
+            return Err(format!("the failed save: {verdict:?}"));
+        }
+    }
     if h.engine.set_router(router) != Verdict::Accepted {
         return Err("setting the router".into());
     }
@@ -623,15 +663,6 @@ fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
         .as_ref()
         .and_then(|v| note_of(plan, v))
         .filter(|_| !open.is_empty());
-    let send = |h: &mut Host, test_id: &str, text| {
-        let event =
-            input(&mut h.engine, test_id, text).ok_or_else(|| format!("{test_id} is not shown"))?;
-        h.engine.post(event);
-        match h.engine.run() {
-            Verdict::Accepted => Ok(()),
-            v => Err(format!("{test_id}: {v:?}")),
-        }
-    };
     if let Some((_, body)) = note {
         let path = format!("/notes/{open}");
         let get = (work.iter())
@@ -676,7 +707,7 @@ fn canonical(plan: &Plan, state: &mut Host) -> Result<Option<Host>, String> {
         }
         send(&mut h, "title", Some(&draft))?;
     }
-    if failed_save {
+    if failed_save.is_some_and(|id| id == open) {
         send(&mut h, "save", None)?;
         // A save that sends nothing: the failure was of a note loaded before.
         let Some(save) = (h.engine.take_work().into_iter()).find(|w| kind(w) == "save") else {
@@ -888,6 +919,47 @@ fn a_fresh_notes_session_keeps_failed_reads_and_their_retry_controls() {
         assert!(notes.run(&step), "{step:?}: {:?}", notes.failures[0].detail);
     }
     assert_eq!(notes.stats.rebuilt, notes.stats.states);
+}
+
+/// A save that failed for one note stays failed after another note opens, where no error
+/// shows: the page reads which note the save was for either way. The other note is then
+/// open, no note is, or a draft is typed.
+#[test]
+fn a_failed_save_of_another_note_keeps_its_reads() {
+    use NotesStep::*;
+    let list = list_body(&[(2, "other".into())]);
+    let plan = plan();
+    for (first, last) in [
+        (None, vec![Press("row-2".into())]),
+        (None, vec![Open("/".into())]),
+        (
+            Some(Type("a".into())),
+            vec![Press("row-2".into()), Type("b".into())],
+        ),
+    ] {
+        let mut steps = vec![
+            Open("/notes/1".into()),
+            Reply(0, "note", note_body("1", "Hello"), "note-reply"),
+            Fail(0),
+        ];
+        steps.extend(first);
+        steps.extend([
+            Press("save".into()),
+            Fail(0),
+            Reply(0, "list", list.clone(), "fresh"),
+        ]);
+        steps.extend(last);
+        steps.push(Settle);
+        let mut notes = Notes::new(&plan, &Config::default());
+        for step in &steps {
+            notes.run(step);
+        }
+        let found: Vec<_> = (notes.failures.iter())
+            .map(|f| (f.oracle, &f.detail))
+            .collect();
+        assert!(found.is_empty(), "{steps:?}: {found:#?}");
+        assert_eq!(notes.stats.rebuilt, notes.stats.states);
+    }
 }
 
 #[test]
