@@ -914,7 +914,7 @@ fn published_assets_and_metadata_survive_removing_the_sources() {
         fragment: None,
     };
     let mut census = Census::default();
-    census.prepare_requests = Some(BTreeSet::new());
+    census.prepare_requests = Some(Default::default());
     let mut prepared = crate::prepare_recorded(&build, &mut census).unwrap();
     let server = prepared.server.take().unwrap();
     let static_html = String::from_utf8(prepared.files["routes/1.html"].clone()).unwrap();
@@ -1461,4 +1461,15 @@ fn request_document_styles_the_atom_icon() {
         .html
         .contains(r#"[data-exact-icon="symbol:person"]::before"#));
     assert!(answer.html.contains("[data-exact-atom]{border-radius"));
+}
+
+#[test]
+fn serving_origin_is_required_before_rendering() {
+    let dir = app(&edit(
+        "url \"https://requests.example/api/item/{id}\"",
+        "origin serving\n  url \"/api/item/{id}\"",
+    ));
+    let errors = prepare(dir.path()).err().expect("missing serving origin");
+    let why = format!("{errors:?}");
+    assert!(why.contains("item") && why.contains("prepare_at"), "{why}");
 }

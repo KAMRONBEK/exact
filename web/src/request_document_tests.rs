@@ -14,12 +14,16 @@ const LIMITS: Limits = Limits {
 /// The longest answer that a document holds.
 const LONG: usize = 512 * 1024;
 
-fn server(source: &str) -> Server {
+fn app(source: &str) -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     std::fs::write(dir.path().join("app.contract"), source).unwrap();
     let manifest = include_str!("../tests/request-adoption/app.json");
     std::fs::write(dir.path().join("app.json"), manifest).unwrap();
-    prepare(dir.path()).unwrap_or_else(|errors| panic!("{errors:?}"))
+    dir
+}
+
+fn server(source: &str) -> Server {
+    prepare(app(source).path()).unwrap_or_else(|errors| panic!("{errors:?}"))
 }
 
 fn answer(url: &str) -> String {
@@ -601,4 +605,63 @@ fn the_markup_of_a_request_computes_no_head_script_of_a_kept_dial() {
     assert!(published.contains("#dial.hue"), "{published}");
     census.markup_only = true;
     assert_eq!(crate::dial::head(&plan, &census).unwrap(), "");
+}
+
+#[test]
+fn a_served_api_uses_the_deployment_origin_only_for_relative_reads() {
+    let source = replaced(&[
+        ("source stock(id: string) -> Stock:\n  url \"https://shop.example/api/stock/{id}\"",
+         "api shop:\n  origin serving\n  source stock(id: string) -> Stock:\n    get \"/api/stock/{id}\""),
+        ("= stock(", "= shop.stock("),
+    ]);
+    let dir = app(&source);
+    for origin in ["https://store.example:8443", "http://127.0.0.1:8080"] {
+        let server = prepare_at(dir.path(), origin).unwrap();
+        let stock = format!("{origin}/api/stock/7");
+        let page = render_interactive(&server, "/products/7", LIMITS, |get| {
+            assert_eq!(get.headers, &[("Accept".into(), "application/json".into())]);
+            let body = if get.url == stock {
+                json!({"left": 3}).to_string()
+            } else {
+                assert_eq!(get.url, "https://shop.example/api/product/7");
+                answer(get.url)
+            };
+            Ok(Upstream {
+                status: 200,
+                headers: vec![],
+                body: Cursor::new(body),
+            })
+        })
+        .unwrap();
+        assert_eq!(page.status, 200, "{page:?}");
+        assert!(page.failures.is_empty());
+        assert_eq!(data(&page.html).1["1"][&stock]["status"], 200);
+    }
+}
+
+#[test]
+fn serving_origin_accepts_only_an_origin_and_limits_plain_http_to_loopback() {
+    for invalid in [
+        "http://shop.example",
+        "ftp://localhost",
+        "https://shop.example/",
+        "https://shop.example/a/..",
+        "https://shop.example?q",
+        "https://shop.example#",
+        "https://name@shop.example",
+        "https://shop.example:99999",
+        "//shop.example",
+        "https://shop.example\\other",
+        "https://shop.example\n",
+    ] {
+        assert_eq!(serving_origin(invalid), None, "{invalid}");
+    }
+    assert_eq!(
+        serving_origin("https://SHOP.example:443").as_deref(),
+        Some("https://shop.example")
+    );
+    assert_eq!(
+        serving_origin("http://[::1]:8080").as_deref(),
+        Some("http://[::1]:8080")
+    );
 }

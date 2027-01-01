@@ -920,6 +920,17 @@ For a page with buttons, state or mutations, call `request::render_interactive` 
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
 
+For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
+instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.
+For public app sources use `request::prepare_public_at(app, &["lookup"], "https://shop.example")`.
+Without an origin, preparation names the source that needs one.
+
+Read the public origin from deployment configuration. Use HTTPS with an optional port and no
+path, query, fragment or credentials. Loopback also accepts HTTP. Never use `Host` or
+`X-Forwarded-Host`. A visitor who controls either header could direct the server's GET to
+another destination. Keep the GET anonymous even on the serving origin. In `exact dev web`
+the browser resolves the path against the page's own origin.
+
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
 - For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
