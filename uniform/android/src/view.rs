@@ -4,7 +4,7 @@ use crate::{
     colours,
     controls::{Controls, is_control},
     fields::Fields,
-    first::{Ahead, First, Look, symbols},
+    first::{self, Ahead, First, Look, symbols},
     letters::{Drawn, Font, form},
     looks::Looks,
     pace::Due,
@@ -33,9 +33,8 @@ use std::{
 const PAGE: u32 = 0;
 /// How many boxes can move at once.
 const MOST: usize = 1000;
-/// What the host shows with a view of its own: beneath the canvas, and for an app's canvas in its place.
-const VIEWS: [u32; 4] = [
-    Kind::Canvas as u32,
+/// What the host shows with a view of its own beneath the canvas. It draws an app's canvas in its place.
+const VIEWS: [u32; 3] = [
     Kind::Video as u32,
     Kind::WebView as u32,
     Kind::NativeView as u32,
@@ -398,7 +397,13 @@ impl View {
         }
         course.retain(|node| drawn[&node] == element(&self.scene, node));
         let items = (0..self.scene.node_count()).filter_map(|at| self.scene.item_at(at));
-        let views = items.filter(|item| VIEWS.contains(&item.node.kind));
+        let canvas = cfg!(exact_app_canvas).then_some(Kind::Canvas as u32);
+        let views = items.filter(|item| {
+            canvas
+                .iter()
+                .chain(&VIEWS)
+                .any(|kind| *kind == item.node.kind)
+        });
         self.views = views.map(|item| item.node.node).collect();
         symbols(&self.scene, &mut self.vectors);
         self.changed();
@@ -1238,7 +1243,7 @@ impl View {
             };
             let whole = node == PAGE && others.is_empty();
             let first = self.first.take().filter(|_| whole);
-            match first.map_or_else(|| self.texts.read(&self.scene, part), Ok) {
+            match first.map_or_else(|| first::read(&mut self.texts, &self.scene, part), Ok) {
                 Ok(read) => surface.read = Some(read),
                 Err(why) => self.say(why),
             }

@@ -5,11 +5,13 @@ require_ndk
 if [ "$(uname -s)" = Linux ] && [ -z "${EXACT_SPIRV_VAL:-}" ] && command -v bun >/dev/null 2>&1; then
     eval "$(bun "$root/gpu/scripts/vulkan-environment.mjs")"
 fi
+app_canvas=""
+[ -z "$drawn" ] || app_canvas="--cfg exact_app_canvas "
 uniform_cfgs=$(printf '%s\n' "$rustflags" | grep -o -e '--cfg [^ ]*' | tr '\n' ' ')
 (
     export CARGO_TARGET_DIR="$root/target/android/uniform-target" \
         EXACT_VULKAN_MANIFEST_SHA256="$(cat "$root/uniform/checks/tests/vulkan.sha256")" \
-        RUSTFLAGS="--cfg exact_lent_fonts $uniform_cfgs-C link-arg=-Wl,-z,max-page-size=$page_size -C link-arg=-Wl,-z,defs"
+        RUSTFLAGS="--cfg exact_lent_fonts $app_canvas$uniform_cfgs-C link-arg=-Wl,-z,max-page-size=$page_size -C link-arg=-Wl,-z,defs"
     run_locked_cdylib_build "$root/target/android/uniform-target.lock" \
         "$stage/unstripped/libexact_uniform.so" "" "" \
         cargo rustc --locked --offline --manifest-path "$root/uniform/android/Cargo.toml" --release \
