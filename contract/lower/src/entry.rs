@@ -357,7 +357,8 @@ fn lower_for_port_tier(
 ) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
     let compile_components = tier.compiles_defs();
     let checked = program.checked();
-    check_no_typed_holes(checked.file)?;
+    let file = checked.file;
+    check_no_typed_holes(file)?;
     if capture.is_mapped() && checked.expanded.instances.is_empty() {
         return Err(vec![LowerError {
             id: "lower-source-sites",
@@ -421,6 +422,9 @@ fn lower_for_port_tier(
                 reuse,
             )
         });
+        if file.excess().is_some() {
+            return Err(Vec::new());
+        }
         let Ok(lowered) = lowered else {
             return Ok(full.output.finish());
         };
@@ -594,6 +598,7 @@ fn lower_expanded<'a>(
     } = &mut *program;
     let (needs_chrome, needs_a11y) = (*chrome, *a11y);
     let checked = held.checked();
+    let file = checked.file;
     let full_ex = &checked.expanded;
     let env_census = crate::components_census::env_enabled();
     let mut census = (env_census || options.capture_framing_census)
@@ -646,6 +651,9 @@ fn lower_expanded<'a>(
         }
         None
     };
+    if checked.file.excess().is_some() {
+        return Err(Vec::new());
+    }
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
@@ -681,6 +689,9 @@ fn lower_expanded<'a>(
     // This page has every component expanded, so its admission is that of any other page.
     if expands.len() > apart.len() || labelled || used_fallback && !apart.is_empty() {
         selective = admit(checked, full_ex, census.as_mut(), &mut expands);
+    }
+    if checked.file.excess().is_some() {
+        return Err(Vec::new());
     }
     if let Some(prep) = &mut selective {
         if !var_tokens.carried_rows().is_empty() {
@@ -760,6 +771,16 @@ fn lower_expanded<'a>(
             selective.as_ref().map_or(0, |p| p.defs.len()),
         )]
     });
+    let over = || {
+        checked
+            .file
+            .budget()
+            .is_some_and(|b| b.sample("lower", full_ex.root.span))
+    };
+    crate::components_costs::budget_counts(checked.file, full_ex, selective.as_ref());
+    if over() {
+        return Err(Vec::new());
+    }
     let mut text_styles = warnings::TextStyles::new();
     let result = lower_with_sites(
         checked.file,
@@ -788,6 +809,9 @@ fn lower_expanded<'a>(
             ]
         }),
         Err(_) => drop(phase),
+    }
+    if over() {
+        return Err(Vec::new());
     }
     let expand = |o: &LowerOptions| !cx.apart.is_empty() || cx.in_box.len() > o.in_box.len();
     if let Some(mut options) = again.filter(expand) {
@@ -898,6 +922,10 @@ fn lower_expanded<'a>(
             }),
         }))
     });
+    // A crossing while the arms were left out gives no second program.
+    if file.excess().is_some() {
+        return Err(Vec::new());
+    }
     Ok(Lowered {
         output: Output {
             plan,

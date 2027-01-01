@@ -235,14 +235,20 @@ pub(super) fn compile_loaded_lowered_with_holes(
         }
     };
     let result = first.or_else(|errors| {
-        if refuse_whole {
+        if refuse_whole || errors.iter().any(|e| e.id == crate::budget::ID) {
             return Err(errors);
         }
         own.clear();
         let mut sources = sources;
         sources.select_map_layers(&file);
         let whole = compile(cx, file, sources, &mut own).inspect(|_| took_whole = true);
-        whole.map_err(|_| errors)
+        whole.map_err(|all| {
+            if all.iter().any(|e| e.id == crate::budget::ID) {
+                all
+            } else {
+                errors
+            }
+        })
     });
     cx.took_whole = took_whole;
     // Leaving out an arm adds no list steps. The compile of the whole program names their limits,

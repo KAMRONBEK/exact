@@ -1196,7 +1196,7 @@ Its result, when it passes:
 ```text
 exact dev: Reload on save.
 
-Usage: exact dev [host] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
+Usage: exact dev [host] [--max-sites <string>] [--max-memory <string>] [--costs <string>] [--variant <string>] [--port <integer>] [--data-dir <string>] [--preview <string>] [--sim <string>] [--device <string>] [--sign-identity <string>] [--provisioning-profile <string>]... [--bundle-id <string>] [--pick] [--phone] [--no-interactive] [--once] [--agent-input] [--lan] [--release]
 
 w web, i Simulator, I pick, m Mac, r rebuild, l logs, a input, q quit.
 Linux/Windows relaunch.
@@ -1205,6 +1205,8 @@ Sharing iOS and Mac? Name one.
 Hosts: web, ios, macos, android, linux, windows; optional (with none, serves web).
 Target: none.
 Arguments:
+  --max-sites <string>  optional. Sites per expansion.
+  --max-memory <string>  optional. Compiler memory, e.g. 8GiB.
   --costs <string>  optional. Component costs (JSONL).
   --variant <string>  optional. One of `variants`.
   --port <integer>  optional. Web port (0 auto).
@@ -1226,7 +1228,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns, device.
 Progress: events. Cancellation: instant.
-Refusals: dev.no-app, dev.refused, build.module-error, and the parser's.
+Refusals: compile-budget, dev.no-app, dev.refused, build.module-error, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -1473,7 +1475,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: none.
 Progress: none. Cancellation: instant.
-Refusals: check.finding, check.warning, and the parser's.
+Refusals: compile-budget, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 
@@ -5423,7 +5425,7 @@ Its result, when it passes:
 ```text
 exact build: Build an app.
 
-Usage: exact build [host] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
+Usage: exact build [host] [--max-sites <string>] [--max-memory <string>] [--variant <string>] [--abis <string>] [--store-input <string>] [--expect <string>] [--profile <string>] [--sdk <string>] [--out <string>] [--host-pack <string>] [--bundle-id <string>] [--version <string>] [--build-number <string>] [--notary-key <string>] [--notary-key-id <string>] [--notary-issuer <string>] [--notary-profile <string>] [--sign-identity <string>] [--installer-identity <string>] [--extension-product <string>]... [--provisioning-profile <string>]... [--device <string>] [--release] [--plan] [--unsigned] [--link-resources] [--allow-unpinned-host-pack] [--export-host-pack] [--dmg]
 
 Stores need --release, --store-input, --expect and a fresh --out.
 Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
@@ -5432,6 +5434,8 @@ Share IPA/APK with --profile app-drop.
 Hosts: web, ios, android, macos, windows, linux, tvos; optional (with none, builds for the web).
 Target: none.
 Arguments:
+  --max-sites <string>  optional. Sites per expansion.
+  --max-memory <string>  optional. Compiler memory, e.g. 8GiB.
   --variant <string>  optional. Variant name.
   --abis <string>  optional. Android ABIs, comma-separated.
   --store-input <string>  optional. Play module or iOS archive.
@@ -5463,7 +5467,7 @@ Flags:
 Global flags: --json, --strict, --help.
 Side effects: writes-files, network, spawns.
 Progress: events. Cancellation: per-file.
-Refusals: build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
+Refusals: compile-budget, build.release-requires-catalogue-link, build.android-refused, build.module-error, build.entitlements-conflict, build.producer-unavailable, build.signing-unavailable, build.host-unavailable, build.stamp-refused, check.finding, check.warning, and the parser's.
 `exact explain <id>` explains a refusal.
 ```
 

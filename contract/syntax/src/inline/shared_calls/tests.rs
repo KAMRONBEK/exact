@@ -187,3 +187,21 @@ fn a_small_page_shares_no_call() {
     assert!(!shared.repeats);
     assert_eq!(copies.root.view, shared.root.view);
 }
+
+/// No node after the last call would notice that it crosses the limit.
+#[test]
+fn the_sites_of_a_repeated_call_count_against_a_budget() {
+    let mut page = String::from("component App\n  view\n    column\n");
+    page += &"      text \"\"\n".repeat(super::super::ahead::LOOK_AHEAD);
+    page += "      Pair()\n      Pair()\ncomponent Pair\n  view\n    column\n      text \"ok\"\n";
+    let sites = 1 + super::super::ahead::LOOK_AHEAD + 4;
+    for limit in [sites, sites - 1] {
+        let mut file = crate::parse(&page).unwrap();
+        crate::budget::Budget::attach(&mut file, Some(limit), None, |_| None);
+        let (expanded, _) = expand_checked_selective(&file, false, &BTreeSet::new(), true);
+        assert!(expanded.repeats);
+        let observed = file.excess().map(|e| (e.observed, e.components.clone()));
+        let refused = (limit < sites).then(|| (sites as u64, vec![("Pair".into(), 2)]));
+        assert_eq!(observed, refused);
+    }
+}

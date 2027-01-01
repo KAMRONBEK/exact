@@ -10,6 +10,7 @@
 //! compiler is, for one frame, a host.
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
+pub mod budget;
 mod cache;
 pub use cache::CacheStats;
 mod cx;
@@ -344,6 +345,9 @@ impl CompileError {
                 "note": related.note,
             })).collect::<Vec<_>>(),
         });
+        if let Some(budget) = self.budget() {
+            obj["budget"] = serde_json::json!(budget);
+        }
         let from_message;
         let info = match hole {
             None if self.id == "type-hole" => {

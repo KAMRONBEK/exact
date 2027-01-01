@@ -105,6 +105,7 @@ pub(super) fn compile_loaded_once(
         .manifest
         .as_ref()
         .expect("compiler holds its manifest");
+    crate::budget::attach(&mut file, &manifest.json);
     if manifest.json["quiet_push_when_shown"] == true {
         let problem = if file.routes.is_none() {
             Some("Declare routes or remove quiet_push_when_shown from app.json.")

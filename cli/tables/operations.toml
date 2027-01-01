@@ -129,7 +129,9 @@ verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
 # +775 covers `keys renew`: its page, its three changes of keys and policy, and its line in
 # the list (LLP 1172.014 E5).
-help_bytes = 53649
+# +372 covers the compiler limits on build and dev and the compile-budget refusal
+# on those commands and check. Their help grows by 378 bytes with 6 available (LLP 1243.002 D4).
+help_bytes = 54021
 
 [[flag]]
 name = "json"
@@ -2358,6 +2360,8 @@ flags = [
   { name = "release", help = "Web release build." },
 ]
 args = [
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "costs", type = "string", required = false, omit_if_absent = true, help = "Component costs (JSONL)." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
   { name = "port", type = "integer", required = false, min = 0, max = 65535, help = "Web port (0 auto)." },
@@ -2372,7 +2376,7 @@ args = [
 side_effects = ["writes-files", "network", "spawns", "device"]
 progress = "events"
 cancellation = "instant"
-refusals = ["dev.no-app", "dev.refused", "build.module-error"]
+refusals = ["compile-budget", "dev.no-app", "dev.refused", "build.module-error"]
 output = '''
 {
   "type": "object",
@@ -2476,7 +2480,7 @@ args = [
 side_effects = []
 progress = "none"
 cancellation = "instant"
-refusals = ["check.finding", "check.warning"]
+refusals = ["compile-budget", "check.finding", "check.warning"]
 output = '''
 {
   "type": "object",
@@ -2627,6 +2631,8 @@ flags = [
   { name = "dmg", help = "Mac release image." },
 ]
 args = [
+  { name = "max-sites", type = "string", required = false, omit_if_absent = true, help = "Sites per expansion." },
+  { name = "max-memory", type = "string", required = false, omit_if_absent = true, help = "Compiler memory, e.g. 8GiB." },
   { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
   { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
@@ -2652,6 +2658,7 @@ side_effects = ["writes-files", "network", "spawns"]
 progress = "events"
 cancellation = "per-file"
 refusals = [
+  "compile-budget",
   "build.release-requires-catalogue-link",
   "build.android-refused",
   "build.module-error",

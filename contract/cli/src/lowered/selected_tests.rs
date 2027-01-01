@@ -16,7 +16,24 @@ fn compile(
     serial: bool,
     warn: bool,
 ) -> (Outcome, usize) {
-    let path = Path::new("app.contract");
+    compile_at(
+        Path::new("app.contract"),
+        session,
+        source,
+        target,
+        serial,
+        warn,
+    )
+}
+
+fn compile_at(
+    path: &Path,
+    session: &mut CompileSession,
+    source: &str,
+    target: &str,
+    serial: bool,
+    warn: bool,
+) -> (Outcome, usize) {
     session.set_contract_overlay(path, source);
     session.with_cx(|cx| {
         cx.page_target = Some(target.to_owned());
@@ -129,6 +146,27 @@ fn overlapped_compiles_give_the_result_of_serial_ones() {
         let (both, count) = compile(&mut CompileSession::new(), source, target, false, true);
         assert_eq!(count, overlapped, "{name}");
         assert_eq!(both, serial, "{name}");
+    }
+}
+
+/// Two compiles at once would add their memory, and the one that fits would outlast a refusal.
+#[test]
+fn a_budget_compiles_one_program_at_a_time() {
+    let app = tempfile::tempdir().unwrap();
+    let path = app.path().join("app.contract");
+    for (compiler, overlapped) in [
+        ("{}", 1),
+        (r#"{"maxMemory":"64GiB"}"#, 0),
+        (r#"{"maxSites":1000}"#, 0),
+    ] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"dev.example.limit","name":"Limit"}},"compiler":{compiler}}}"#
+        );
+        std::fs::write(app.path().join("app.json"), manifest).unwrap();
+        let mut session = CompileSession::new();
+        let ((plan, _), count) = compile_at(&path, &mut session, &retried(), "ios", false, true);
+        assert!(plan.is_ok(), "{compiler}: {plan:?}");
+        assert_eq!(count, overlapped, "{compiler}");
     }
 }
 

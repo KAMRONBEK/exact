@@ -450,6 +450,9 @@ pub fn expand_selective_sites_with_guards(
         sites,
         Root::Selection(&checked.root.view),
     );
+    if called.excess().is_some() {
+        return (expanded, called.components, root_errors);
+    }
     if !dead_empty_guards.is_empty() {
         for c in called.components.iter_mut().skip(1) {
             if compiled.contains(&c.name) {
@@ -751,6 +754,7 @@ fn expand_once<'a>(
         parted_slots: std::cell::OnceCell::new(),
         sites: 0,
         count_at: usize::MAX,
+        progress_at: usize::MAX,
         copies: owned::Copies::default(),
         drawing: Vec::new(),
         times: Vec::new(),
@@ -977,6 +981,7 @@ struct Ctx<'a> {
     sites: usize,
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
+    progress_at: usize,
     copies: owned::Copies,
     /// The draws around the current site that a later one can repeat, outermost first.
     drawing: Vec<repeats::Drawing>,
@@ -1155,8 +1160,9 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         }
         ctx.site_depth += usize::from(is_site);
         ctx.sites += usize::from(is_site);
-        if ctx.sites >= ctx.count_at {
-            ctx.count();
+        if ctx.sites >= ctx.count_at && ctx.count(n.span()) {
+            ctx.site_depth -= usize::from(is_site);
+            break;
         }
         match n {
             Node::Use {

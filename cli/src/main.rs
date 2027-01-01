@@ -36,10 +36,17 @@ fn choose_build_options() {
         .skip(1)
         .filter_map(|word| word.into_string().ok())
         .collect();
+    if args.first().is_some_and(|word| word == "--android-tool") {
+        // The APK builder invokes the compiler in a child of this build.
+        return;
+    }
+    contract::budget::clear_inherited();
     if contract::variant().is_none()
-        && !args
-            .iter()
-            .any(|word| word.starts_with("--variant") || word.starts_with("--costs"))
+        && !args.iter().any(|word| {
+            word.starts_with("--variant")
+                || word.starts_with("--costs")
+                || word.starts_with("--max-")
+        })
     {
         return;
     }
@@ -48,6 +55,13 @@ fn choose_build_options() {
         .and_then(|cwd| exact_cli::parse::parse(&exact_cli::grammar(), &args, &cwd).ok());
     // The word can also be the value of another argument of a verb without this one.
     let Some((_, request)) = parsed else { return };
+    let mut limits = contract::budget::Limits::default();
+    for name in ["max-sites", "max-memory"] {
+        if let Some(Some(exact_op::Arg::String(value))) = request.args.get(name) {
+            limits.set(name, value).expect("validated command argument");
+        }
+    }
+    limits.request();
     if request.verb == "dev" {
         if let Some(path) = request.string("costs") {
             contract::request_costs(path);

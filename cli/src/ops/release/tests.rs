@@ -32,6 +32,17 @@ fn android_host_pack_requires_plain_contract_during_admission() {
 }
 
 #[test]
+fn every_build_host_takes_the_compiler_limits() {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
+        let args = ["build", host, "--max-sites", "1", "--max-memory", "8GiB"];
+        let args = args.map(String::from);
+        let (_, request) = crate::parse::parse(&crate::grammar(), &args, Path::new("app")).unwrap();
+        let refusal = refused_options(&request, host, false);
+        assert!(refusal.is_none(), "{host}: {:?}", refusal.unwrap().findings);
+    }
+}
+
+#[test]
 fn only_an_apk_to_give_away_is_signed_with_the_key_of_the_app() {
     let signs = |args: &[&str], store: &str| {
         let args = [&["build", "android"], args].concat();

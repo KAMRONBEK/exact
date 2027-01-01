@@ -1084,7 +1084,7 @@ fn lower_body<'a>(
     let view = l.scene_view(view);
     l.list_menus(&view, &scope)?;
     l.nodes(&view, None, None, &scope, 0, None);
-    if !l.errors.is_empty() {
+    if !l.errors.is_empty() || file.excess().is_some() {
         // Row slots name regions a refused element may not have lowered.
         return Err(Vec::new());
     }

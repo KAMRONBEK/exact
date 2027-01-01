@@ -210,7 +210,9 @@ const SECTIONS: &[Section] = &[
     ),
     section(
         "Previews, assertions and tools",
-        &["preview-", "assert-", "tool-", "fmt-", "lean-", "migrate-"],
+        &[
+            "preview-", "assert-", "compile-", "tool-", "fmt-", "lean-", "migrate-",
+        ],
     ),
 ];
 

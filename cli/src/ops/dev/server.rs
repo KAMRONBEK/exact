@@ -382,7 +382,7 @@ impl DevServer {
                 self.session
                     .publish_translation(active.retained.last()?, &out, path)
             });
-        let (translation, source_paths, passed, app_code_error, mut warnings, mut summary) =
+        let (translation, source_paths, passed, keep_page, mut warnings, mut summary) =
             if let Some((tag, paths)) = edit {
                 let summary = format!("Updated exact-texts/{tag}.json");
                 // A page that has shown the new words can still take a view that is saved later.
@@ -409,9 +409,10 @@ impl DevServer {
                     let _ = fs::remove_file(out.join("exact-offline.js"));
                 }
                 let passed = envelope.verdict == Verdict::Pass;
-                let app_code_error = !passed
-                    && !envelope.findings.is_empty()
-                    && envelope.findings.iter().all(|f| f.id == "web.app-code");
+                let keep_page = !passed
+                    && (envelope.findings.iter().any(|f| f.budget.is_some())
+                        || !envelope.findings.is_empty()
+                            && envelope.findings.iter().all(|f| f.id == "web.app-code"));
                 if !passed {
                     super::explain_shapes(&self.app, "web", &mut envelope.findings);
                 }
@@ -428,7 +429,7 @@ impl DevServer {
                     None,
                     source_paths,
                     passed,
-                    app_code_error,
+                    keep_page,
                     warnings,
                     envelope.text,
                 )
@@ -474,10 +475,9 @@ impl DevServer {
             next.error_html = Some(render_error_page(&summary));
             !force && next.error_html == active.error_html
         };
-        // Keep the current site on an app.rs error (LLP 1279 D2) or when
-        // we cannot replace the placeholder origin in the new pages.
-        let mut keep_site =
-            app_code_error && !active.retained.is_empty() && active.error_html.is_none();
+        // Keep the current site on a compiler budget or app code refusal (LLP 1199 D4)
+        // or when we cannot replace the placeholder origin in the new pages.
+        let mut keep_site = keep_page && !active.retained.is_empty() && active.error_html.is_none();
         let publish_web = !same;
         if !publish_web {
             next.previews.clone_from(&active.previews);

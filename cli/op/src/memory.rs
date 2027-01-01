@@ -25,17 +25,9 @@ mod system {
 
     pub fn usage() -> Option<(usize, u64)> {
         let mut stats = Statistics::default();
-        let mut info = std::mem::MaybeUninit::<libc::rusage_info_v2>::zeroed();
-        // SAFETY: request the sum for all zones. Each buffer matches the ABI
-        // of its query and the kernel result is read only on success.
-        unsafe {
-            malloc_zone_statistics(std::ptr::null_mut(), &mut stats);
-            let pid = std::process::id() as i32;
-            if libc::proc_pid_rusage(pid, libc::RUSAGE_INFO_V2, info.as_mut_ptr().cast()) != 0 {
-                return None;
-            }
-            Some((stats.size_in_use, info.assume_init().ri_phys_footprint))
-        }
+        // SAFETY: null requests the sum for all zones. The buffer matches the query.
+        unsafe { malloc_zone_statistics(std::ptr::null_mut(), &mut stats) };
+        Some((stats.size_in_use, exact_diag::memory::bytes()?))
     }
 }
 

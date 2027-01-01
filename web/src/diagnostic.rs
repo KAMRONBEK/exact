@@ -213,6 +213,9 @@ pub(crate) fn compiler_refusal(
         return diagnostic;
     }
     let mut diagnostic = match error.id.as_str() {
+        "compile-budget" => error
+            .budget_diagnostic()
+            .unwrap_or_else(|| refusal(INPUT, &error.message, &error.message)),
         "target-secret-header" => refusal(
             STATIC,
             error.message,

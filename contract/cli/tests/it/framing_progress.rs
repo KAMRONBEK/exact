@@ -151,6 +151,31 @@ fn progress_names_each_phase_and_changes_no_other_output() {
 }
 
 #[test]
+fn a_budget_stops_a_repeated_fill_without_replacing_the_copy_limit() {
+    let app = Folder::app(&[("app.contract", &page(8))]);
+    let run = |n| {
+        let args = [
+            "check",
+            "app.contract",
+            "--progress",
+            "--json",
+            "--max-sites",
+            n,
+        ];
+        let output = contract(app.parent().unwrap(), &args).output().unwrap();
+        assert!(!output.status.success());
+        let report: Value = serde_json::from_slice(&output.stdout).unwrap();
+        report["diagnostics"][0].clone()
+    };
+    let refused = run("1200");
+    assert_eq!(refused["id"], "compile-budget");
+    let budget = &refused["budget"];
+    assert!(budget["observed"].as_u64().unwrap() > 1200);
+    assert_eq!(budget["components"][0]["name"], "Wrap");
+    assert_eq!(run("1000000")["id"], "syntax-inline-copies");
+}
+
+#[test]
 fn progress_names_what_multiplies_in_a_page_that_is_refused() {
     let source = page(8);
     let refused = check(&source, Some("progress"));
@@ -566,7 +591,8 @@ component App:
     text \"App\"
 component Card(value: string):
   view:
-    text value
+    column:
+      text value
 ",
         ),
         (
@@ -589,6 +615,15 @@ component Card(value: string):
         encoded["plan_bytes"],
         std::fs::metadata(plan).unwrap().len()
     );
+
+    let refused = contract(app.parent().unwrap(), &args)
+        .args(["--json", "-o", "other.plan", "--max-sites", "1"])
+        .output()
+        .unwrap();
+    let errors: Value = serde_json::from_slice(&refused.stdout).unwrap();
+    assert_eq!(errors[0]["id"], "compile-budget");
+    assert_eq!(errors[0]["budget"]["observed"], 2);
+    assert!(!app.parent().unwrap().join("other.plan").exists());
 
     let twice = contract(app.parent().unwrap(), &args)
         .args(["-o", "card.plan", "--progress", "--progress"])

@@ -134,6 +134,7 @@ use standalone::check_standalone;
 
 fn diag_id_for(error: &contract::CompileError) -> Id {
     match (error.is_warning(), error.id.as_str()) {
+        (false, "compile-budget") => ids::COMPILE_BUDGET,
         (true, "lower-field-invisible") => ids::LOWER_FIELD_INVISIBLE,
         (true, "lower-termination-bound") => ids::LOWER_TERMINATION_BOUND,
         (true, _) => ids::CHECK_WARNING,
@@ -486,6 +487,9 @@ fn undescribed(d: &Diagnostic) -> bool {
 }
 
 fn compiler_diagnostic(id: Id, err: &contract::CompileError) -> Diagnostic {
+    if let Some(d) = err.budget_diagnostic() {
+        return d;
+    }
     if id == ids::CHECK_FINDING || id == ids::CHECK_WARNING {
         Diagnostic::new(id, format!("[{}] {}", err.id, err.message)).actual(format!("[{}]", err.id))
     } else {

@@ -323,6 +323,10 @@ fn declared(grammar: &Grammar, op: Option<&OpSpec>, word: &str) -> bool {
 fn read_arg(spec: &ArgSpec, value: &str, cwd: &Path) -> Result<Arg, String> {
     match (spec.kind, spec.range) {
         (ArgKind::String, _) if spec.many => Ok(Arg::Strings(vec![value.to_string()])),
+        (ArgKind::String, _) if matches!(spec.name, "max-memory" | "max-sites") => {
+            contract::budget::Limits::default().set(spec.name, value)?;
+            Ok(Arg::String(value.to_owned()))
+        }
         // Every command compares the same spelling of a distribution profile.
         (ArgKind::String, _) if spec.name == "profile" => {
             Ok(Arg::String(value.to_ascii_lowercase()))

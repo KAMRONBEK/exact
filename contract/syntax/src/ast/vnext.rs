@@ -347,6 +347,8 @@ pub struct VNextSyntax {
     /// Expand each call for the checks ([`crate::inline::Shared`]). Set for a page with a finding
     /// that could be needed at several calls.
     pub expand_all_calls: bool,
+    /// Limits shared only by copies of this loaded program.
+    pub budget: Option<crate::budget::Budget>,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).

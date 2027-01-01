@@ -289,7 +289,7 @@ pub fn or_shared<T, E: Refusal>(
 ) -> Result<T, E> {
     let result = compile(file);
     let shared_alike = |e: &E| e.names(COPIES) || !inlines_shared_calls(file);
-    if result.as_ref().err().is_none_or(shared_alike) {
+    if file.excess().is_some() || result.as_ref().err().is_none_or(shared_alike) {
         return result;
     }
     let mut shared = file.clone();
@@ -487,7 +487,9 @@ impl Ctx<'_> {
     }
 
     pub(super) fn too_many_sites(&self) -> bool {
-        self.copies.over || !self.unshared.is_empty() && self.sites > MAX_SITES
+        self.count_at == 0
+            || self.copies.over
+            || !self.unshared.is_empty() && self.sites > MAX_SITES
     }
 
     pub(super) fn parts_fill(&self, name: &str) -> bool {

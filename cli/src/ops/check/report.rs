@@ -270,7 +270,7 @@ pub(super) fn check_report(
             }
         }
 
-        if item.fixes.is_empty() && !is_generic {
+        if item.fixes.is_empty() && diag.fixes.is_empty() && !is_generic {
             diag = diag.fix(Fix::command(
                 format!("Explain `{}`", id.name),
                 Applicability::None,

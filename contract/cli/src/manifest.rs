@@ -608,6 +608,33 @@ impl Manifest {
         if declared && issues.diagnostics.is_empty() {
             schema::check(&json, &mut issues);
             variants::check(&json, &mut issues);
+            let known = |d: &crate::PreflightDiagnostic| d.pointer == "/compiler/maxSites";
+            let refused = issues.diagnostics.iter().any(known);
+            if let Some(sites) = json["compiler"]["maxSites"]
+                .as_number()
+                .filter(|_| !refused)
+            {
+                if sites
+                    .as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .is_none()
+                {
+                    issues.add(
+                        "manifest-value",
+                        "/compiler/maxSites",
+                        "Use a positive whole number of sites without a decimal point.",
+                    );
+                }
+            }
+            if let Some(size) = json["compiler"]["maxMemory"].as_str() {
+                if let Err(expected) = crate::budget::size(size) {
+                    issues.add(
+                        "manifest-value",
+                        "/compiler/maxMemory",
+                        format!("Use {expected}."),
+                    );
+                }
+            }
         }
         if issues.diagnostics.is_empty() {
             if let Err(message) = apply_variant(&mut json) {

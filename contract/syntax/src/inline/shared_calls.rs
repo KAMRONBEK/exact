@@ -404,6 +404,9 @@ impl<'a> Ctx<'a> {
             .extend(drawn.times.iter().map(|&(_, times)| times));
         let parents = drawn.use_parents.iter().map(|parent| parent + moved);
         self.use_parents.extend(parents);
+        if self.sites >= self.count_at {
+            self.count(span);
+        }
         true
     }
 

@@ -4,6 +4,9 @@ use contract_syntax::{Expr, File, Node};
 
 pub(super) fn check(file: &File, families: &[String]) -> Result<(), Vec<CompileError>> {
     let (expanded, _) = contract_syntax::inline::expand_checked_for_verification(file);
+    if let Some(excess) = file.excess() {
+        return Err(vec![crate::budget::refusal(excess)]);
+    }
     #[cfg(any(test, debug_assertions))]
     assert_no_callers(&expanded);
     let mut errors = Vec::new();

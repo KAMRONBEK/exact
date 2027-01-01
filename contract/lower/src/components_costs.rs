@@ -85,6 +85,14 @@ struct Calls {
 }
 
 impl Calls {
+    fn add(&mut self, shared: bool) {
+        if shared {
+            self.shared += 1;
+        } else {
+            self.instances += 1;
+        }
+    }
+
     fn describe(self, row: &mut Value, reason: Option<&str>, blocker: Option<&Value>) {
         let copied = self.instances.saturating_sub(self.shared);
         row["shared"] = json!(self.shared);
@@ -106,19 +114,60 @@ impl Calls {
 
 type Sites<'a> = BTreeMap<&'a str, BTreeMap<Span, Calls>>;
 
-fn count<'a>(sites: &mut Sites<'a>, instances: &[Instance], body: &'a Component) {
-    for instance in instances.iter().skip(1) {
-        if let Some(calls) = sites.get_mut(instance.component.as_str()) {
-            calls.entry(instance.call).or_default().instances += 1;
+fn count_calls(
+    full: &Expanded,
+    prepared: Option<&Prepared>,
+    mut visit: impl FnMut(&str, Span, bool),
+) {
+    let mut count = |instances: &[Instance], body: &Component| {
+        for instance in instances.iter().skip(1) {
+            visit(&instance.component, instance.call, false);
         }
-    }
-    for node in Node::walk(&body.view) {
-        if let Node::Use { name, span, .. } = node {
-            if let Some(calls) = sites.get_mut(name.as_str()) {
-                calls.entry(*span).or_default().shared += 1;
+        for node in Node::walk(&body.view) {
+            if let Node::Use { name, span, .. } = node {
+                visit(name, *span, true);
             }
         }
+    };
+    let ex = prepared.map_or(full, |p| &p.expanded);
+    count(&ex.instances, &ex.root);
+    if let Some(p) = prepared {
+        let bodies: BTreeMap<_, _> = p.called.iter().map(|c| (&c.name, c)).collect();
+        for (name, _) in p.defs.keys() {
+            let instances = ex
+                .body_instances
+                .get(name)
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            count(instances, bodies[name]);
+        }
     }
+}
+
+/// Use the same calls as the cost report without retaining argument or blocker records.
+pub(crate) fn budget_counts(file: &File, full: &Expanded, prepared: Option<&Prepared>) {
+    let Some(budget) = file.budget().filter(|b| b.tracks_memory()) else {
+        return;
+    };
+    let mut totals: BTreeMap<_, _> = file
+        .components
+        .iter()
+        .skip(1)
+        .map(|c| (c.name.as_str(), Calls::default()))
+        .collect();
+    count_calls(full, prepared, |name, _, shared| {
+        if let Some(calls) = totals.get_mut(name) {
+            calls.add(shared);
+        }
+    });
+    let totals = file.components.iter().skip(1).map(|c| {
+        let calls = &totals[c.name.as_str()];
+        (
+            c.declared_name().to_owned(),
+            calls.instances.max(calls.shared),
+        )
+    });
+    budget.components(contract_syntax::budget::Budget::top(totals));
 }
 
 impl FramingCensus {
@@ -156,19 +205,11 @@ impl FramingCensus {
                 }
             }
         }
-        let ex = prepared.map_or(full, |p| &p.expanded);
-        count(&mut sites, &ex.instances, &ex.root);
-        if let Some(p) = prepared {
-            let bodies: BTreeMap<_, _> = p.called.iter().map(|c| (&c.name, c)).collect();
-            for (name, _) in p.defs.keys() {
-                let instances = ex
-                    .body_instances
-                    .get(name)
-                    .map(Vec::as_slice)
-                    .unwrap_or_default();
-                count(&mut sites, instances, bodies[name]);
+        count_calls(full, prepared, |name, span, shared| {
+            if let Some(calls) = sites.get_mut(name) {
+                calls.entry(span).or_default().add(shared);
             }
-        }
+        });
 
         let reasons: BTreeMap<_, _> = self
             .components

@@ -1224,6 +1224,9 @@ fn check_with_sites(
     } else {
         contract_syntax::inline::expand_checked_for_verification(&called)
     };
+    if file.excess().is_some() {
+        return (Err(Vec::new()), sink.holes);
+    }
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }

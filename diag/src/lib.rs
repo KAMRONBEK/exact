@@ -12,6 +12,7 @@
 
 mod apply;
 pub mod catalog;
+pub mod memory;
 mod render;
 mod revision;
 
@@ -207,10 +208,29 @@ impl Fix {
     }
 }
 
+/// Work observed at the first compiler budget crossing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CompilationBudget {
+    pub phase: String,
+    pub pass: usize,
+    pub metric: String,
+    pub unit: String,
+    pub observed: u64,
+    pub limit: u64,
+    pub components: Vec<ComponentSites>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ComponentSites {
+    pub name: String,
+    pub sites: usize,
+}
+
 /// One problem, with the problems it caused grouped under it.
 ///
-/// Every field is always present in the JSON form (absent ones as `null` or
-/// `[]`), so a reader sees one shape.
+/// Common fields are always present. A compiler budget refusal also carries its measurements.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Diagnostic {
@@ -230,6 +250,8 @@ pub struct Diagnostic {
     pub fixes: Vec<Fix>,
     pub doc: String,
     pub consequences: Vec<Diagnostic>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub budget: Option<Box<CompilationBudget>>,
 }
 
 impl Diagnostic {
@@ -248,6 +270,7 @@ impl Diagnostic {
             fixes: Vec::new(),
             doc: id.doc(),
             consequences: Vec::new(),
+            budget: None,
         }
     }
 

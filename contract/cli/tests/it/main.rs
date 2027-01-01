@@ -47,6 +47,7 @@ mod collection_bounds;
 mod color_alpha;
 mod color_scheme;
 mod color_spaces;
+mod compile_budget;
 mod component_costs;
 mod compose;
 mod computed_delay;

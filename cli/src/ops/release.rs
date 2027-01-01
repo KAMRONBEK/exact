@@ -927,10 +927,10 @@ fn refused_windows_options(request: &Request, profile: DistributionProfile) -> O
     if profile != DistributionProfile::Direct {
         return Some(usage("Use the direct profile for a Windows build plan."));
     }
-    for (name, value) in &request.args {
-        if value.is_some() && !matches!(*name, "profile" | "out" | "variant") {
-            return Some(usage(format!("Windows builds do not accept --{name}.")));
-        }
+    let accepted = ["profile", "out", "variant", "max-sites", "max-memory"];
+    let other = (request.args.iter()).find(|(name, v)| v.is_some() && !accepted.contains(name));
+    if let Some((name, _)) = other {
+        return Some(usage(format!("Windows builds do not accept --{name}.")));
     }
     (request.flag("unsigned") || request.flag("allow-unpinned-host-pack"))
         .then(|| usage("Omit --unsigned and --allow-unpinned-host-pack for Windows."))
