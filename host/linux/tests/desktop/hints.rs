@@ -351,8 +351,7 @@ fn with_window<const MOTION: bool, F: std::future::Future<Output = ()> + 'static
             find(desk.window.upcast_ref(), &caption).is_some()
         })
         .await;
-        desk.input(&["windowfocus", "%1"]).await;
-        desk.until("active", || desk.window.is_active()).await;
+        focus::give(&desk.window).await.unwrap();
         steps(desk.clone()).await;
         ended.set(true);
     });

@@ -12,6 +12,8 @@ import pyatspi as spi
 from gi.repository import GLib
 from Xlib import X, display, protocol
 
+from focus import give_focus
+
 
 def until(app, description, read, timeout=10):
     end = time.monotonic() + timeout
@@ -61,6 +63,12 @@ def interaction(app):
     return get, click, send
 
 
+def shown(app):
+    return subprocess.check_output(
+        ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid), "--name", "."],
+        text=True, timeout=5).strip()
+
+
 def drive(app, notes, reopened=False):
     connection = display.Display()
     root = connection.screen().root
@@ -70,7 +78,7 @@ def drive(app, notes, reopened=False):
         ["xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid),
          "--name", "^Notes" if notes else "^Exact$"], timeout=5, text=True
     ).strip()
-    send("windowfocus", "--sync", window)
+    give_focus(window)
 
     if reopened:
         assert get("Ideas, sorted").getRole() == spi.ROLE_PUSH_BUTTON
@@ -207,7 +215,7 @@ def drive_controls(app, case):
         return result.stdout.strip()
 
     identifier = until(app, "visible window", window)
-    send("windowfocus", "--sync", identifier)
+    give_focus(identifier)
     def bounds(name):
         return tuple(get(name).queryComponent().getExtents(spi.WINDOW_COORDS))
 
@@ -920,10 +928,8 @@ def connected(cli, mode, tabs, translucent=False):
                     get, click, send = interaction(app)
                     field = get("Products" if tabs else "Search")
                     assert first.wait(5)
-                    window = subprocess.check_output(
-                        ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid), "--name", "."],
-                        text=True, timeout=5).strip()
-                    send("windowfocus", "--sync", window)
+                    window = shown(app)
+                    give_focus(window)
                     if tabs:
                         navigate_tabs(app, waiting, get, click, send, translucent)
                     else:
@@ -1085,11 +1091,8 @@ def exercise_studio(command, recover, attempts, finished):
         try:
             get, click, send = interaction(app)
             get("No brush preview")
-            window = subprocess.check_output(
-                ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid), "--name", "."],
-                text=True, timeout=5,
-            ).strip()
-            send("windowfocus", "--sync", window)
+            window = shown(app)
+            give_focus(window)
 
             def point(name):
                 return get(name).queryComponent().getExtents(spi.WINDOW_COORDS)
@@ -1245,11 +1248,8 @@ def writes(executable, studio):
                         send("type", text)
 
                     get("Inventory trial")
-                    window = subprocess.check_output(
-                        ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid), "--name", "."],
-                        text=True, timeout=5,
-                    ).strip()
-                    send("windowfocus", "--sync", window)
+                    window = shown(app)
+                    give_focus(window)
                     send("windowsize", "--sync", window, 540, 730)
                     assert get(old).queryAction().doAction(0)
                     assert detail.wait(5)
@@ -1363,7 +1363,7 @@ def notebook(executable, upgrade):
                 window = subprocess.check_output(
                     ["xdotool", "search", "--onlyvisible", "--pid", str(app.pid),
                      "--name", "^Notebook$"], text=True, timeout=5).strip()
-                send("windowfocus", "--sync", window)
+                give_focus(window)
 
                 def edit(label, title):
                     field = get(label)

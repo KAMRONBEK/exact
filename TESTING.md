@@ -49,6 +49,7 @@ For [remote Windows tests](llp/1197.001-reusing-ssh-for-windows-tests.research.m
 - **Programmatic input over gestures.** Typing text and programmatic presses are fast and exact. Use a gesture (a real touch, a drag, a swipe) when the gesture is what the test is about.
 - **Observe the UI instead of waiting for it.** XCUITest's `waitForExistence(timeout:)` and its non-existence counterpart poll with a delay of about a second. Query the app's state (its view tree, an accessibility read) for the condition instead.
 - **A settled UI is a condition.** After a transition or an animation, wait for the condition the product itself uses, not a hardcoded sleep.
+- **A window test on Linux takes the keyboard through the helper.** Use `focus::give(&window).await` or `hand.take_focus().await` in `host/linux`, and `give_focus(window)` of `host/linux/trials/gtk/focus.py` in a trial. X refuses a window that it does not show yet, and a closing window can move the focus after `xdotool windowfocus` succeeded. The helper asks until both the server and GTK name the window, and its error says what had the focus.
 - **Test motion by what a viewer sees.** Sample the laid-out boxes under the page's or app's clock, not keyframes or animation names, which a correct rewrite changes.
 - **Safe-area tests fill the screen.** Size a UIKit test window to its screen's bounds. A fixed phone size may stop above another simulator's home indicator and correctly receive no bottom inset.
 

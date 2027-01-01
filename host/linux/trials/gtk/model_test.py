@@ -11,6 +11,7 @@ from pathlib import Path
 
 from Xlib import X, display
 from desktop_test import close, find, interaction, spi, until
+from focus import give_focus
 
 
 def triangle(clip=None):
@@ -124,7 +125,7 @@ def drive(app, connection, site, asked):
             capture_output=True, text=True, timeout=5).stdout.strip()
 
     identifier = until(app, "visible window", window)
-    send("windowfocus", "--sync", identifier)
+    give_focus(identifier)
     send("windowsize", identifier, 640, 720)
 
     def lit():

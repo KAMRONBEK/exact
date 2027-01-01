@@ -5,6 +5,7 @@ import sys
 import tempfile
 
 from desktop_test import spi, until
+from focus import give_focus
 from submissions_test import window
 
 
@@ -28,7 +29,7 @@ def check(executable, capture=lambda name: None):
                 "xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid),
                 "--name", "^Exact3 Showcase$"
             ], timeout=5, text=True).strip()
-            send("windowfocus", "--sync", wid)
+            give_focus(wid)
 
         def key(name):
             if wayland:

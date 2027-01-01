@@ -1,5 +1,6 @@
 """Exercise the compiled Contract HUD and the GPU behind it on X11."""
 import pyatspi as spi
+from focus import give_focus
 
 
 def steer(app, identifier, send, until):
@@ -27,8 +28,8 @@ def steer(app, identifier, send, until):
         xtest.fake_input(d, X.ButtonPress, 1)
         d.sync()
         until(app, "steering right", lambda: drag(465) or visible(354, 260, 137, 154))
-        send("windowfocus", "--sync", away.id)
-        send("windowfocus", "--sync", identifier)
+        give_focus(away.id)
+        give_focus(identifier)
         # A change of focus retires the contact even before the mouse is up.
         until(app, "automatic patrol", lambda: drag(40) or visible(180, 448, 180, 84))
     finally:

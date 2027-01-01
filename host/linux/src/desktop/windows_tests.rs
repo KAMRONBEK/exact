@@ -486,7 +486,7 @@ fn a_window_alone_follows_its_focus() {
         other.present();
         let other = shows("Other").await;
         for (window, text) in [(&other, "Inactive"), (&app, "Active")] {
-            window.run(&["windowfocus", "--sync", "%1"]).await;
+            window.take_focus().await;
             shows(text).await;
         }
         app.0.close();

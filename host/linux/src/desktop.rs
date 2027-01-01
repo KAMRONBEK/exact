@@ -77,6 +77,8 @@ mod places;
 mod recovery;
 #[cfg(feature = "reads")]
 pub(crate) use heif::decoded_size as heif_size;
+#[cfg(test)]
+mod focus;
 mod height;
 mod hint;
 mod inline;

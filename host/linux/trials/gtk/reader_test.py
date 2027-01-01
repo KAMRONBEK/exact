@@ -7,6 +7,7 @@ import urllib.request
 
 from gi.repository import GLib
 from desktop_test import close, display, find, spi, until
+from focus import give_focus
 from submissions_test import service
 
 
@@ -134,7 +135,8 @@ def drive(app):
     expect("Toggle 1")
     expect("Unsupported 1")
     window = send("search", "--all", "--pid", app.pid, "--name", "^Exact Reader$")
-    send("windowfocus", window, "windowsize", window, 800, 1010)
+    give_focus(window)
+    send("windowsize", window, 800, 1010)
     layout(90, 312)
     names = ("Local message", "Ordinary", "New window", "Download", "Data", "Submit")
     stops = sorted(column, key=lambda node: bounds(node)[1])

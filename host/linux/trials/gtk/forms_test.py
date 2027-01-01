@@ -3,6 +3,7 @@ import subprocess
 
 from gi.repository import GLib
 from desktop_test import close, display, find, interaction, spi, until
+from focus import give_focus
 
 
 def exercise(executable, inputs):
@@ -15,7 +16,7 @@ def exercise(executable, inputs):
                 ["xdotool", "search", "--all", "--pid", str(app.pid), "--name", f"^{title}$"],
                 text=True, timeout=5,
             ).strip()
-            send("windowfocus", window)
+            give_focus(window)
             def key(name):
                 send("key", name)
 

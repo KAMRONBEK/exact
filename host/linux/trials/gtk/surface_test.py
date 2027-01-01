@@ -20,6 +20,7 @@ import pyatspi as spi
 from Xlib import X, display
 
 from desktop_test import interaction, request_close, until
+from focus import give_focus
 
 ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = """
@@ -317,7 +318,7 @@ class Shown:
         found = subprocess.run(search, text=True, stdout=subprocess.PIPE, timeout=30, check=True)
         self.window = found.stdout.split()[0]
         self.send("windowsize", "--sync", self.window, *size)
-        self.send("windowfocus", "--sync", self.window)
+        give_focus(self.window)
 
     def __enter__(self):
         return self

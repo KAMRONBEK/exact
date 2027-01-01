@@ -182,14 +182,14 @@ impl Desk {
             other.set_widget_name(OTHER);
             other.set_title(Some(OTHER));
             other.present();
-            let _ = tx.send(glib::SendWeakRef::from(other.downgrade()));
+            glib::spawn_future_local(async move {
+                let given = focus::give(&other).await;
+                let _ = tx.send((glib::SendWeakRef::from(other.downgrade()), given));
+            });
         });
-        let other = rx.recv_timeout(LIMIT).unwrap();
-        until("focus", || {
-            let focus = ["search", "--onlyvisible", "--name", OTHER, "windowfocus"];
-            let asked = std::process::Command::new("xdotool").args(focus).status();
-            asked.unwrap().success() && on_window(|w| w.is_active()) == Some(false)
-        });
+        let (other, given) = rx.recv_timeout(focus::LIMIT + LIMIT).unwrap();
+        given.unwrap();
+        until("focus", || on_window(|w| w.is_active()) == Some(false));
         on_window(move |w| w.set_visible(!hidden));
         self.click(token);
         copies();
