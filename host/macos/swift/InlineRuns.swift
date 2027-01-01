@@ -51,7 +51,7 @@ struct MacInlineRuns: Hashable {
       let pressed = node.flags & SceneFlag.pressable != 0 || snapshot.role(child) == .link
       let link = pressed ? child : parentLink
       // The paragraph paints its own background as a box.
-      let pill = standalone ? .none : macRunPill(snapshot, child, in: parentPill)
+      let pill = standalone ? .none : macRunPill(host, snapshot, child, in: parentPill)
       let nested = standalone ? [] : snapshot.children(child)
       if !nested.isEmpty {
         for key in nested.reversed() { stack.append((key, link, pill)) }

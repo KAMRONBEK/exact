@@ -19,7 +19,9 @@ private let macLineBreak: Character = "\u{2029}"
   }
 
   /// A line without a colour of its own takes the one that AppKit picks for the bezel.
-  func show(_ face: MacButtonFace, _ snapshot: Snapshot, _ fonts: inout MacUpdateFonts) {
+  func show(
+    _ face: MacButtonFace, _ host: SessionView, _ snapshot: Snapshot, _ fonts: inout MacUpdateFonts
+  ) {
     let cell = face.cell
     let paragraph = NSMutableParagraphStyle()
     paragraph.alignment = cell.alignment
@@ -34,7 +36,8 @@ private let macLineBreak: Character = "\u{2029}"
         font = fonts.resolve(size: CGFloat(size), weight: style?.weight ?? 0, slant: 0, numeric: 0)
       }
       var attributes: [NSAttributedString.Key: Any] = [.font: font, .paragraphStyle: paragraph]
-      if let ink: ExactSceneTextColour = snapshot.row(id, .textcolour) {
+      let row: ExactSceneTextColour? = snapshot.row(id, .textcolour)
+      if let ink = platformCaption(host, snapshot, row) {
         attributes[.foregroundColor] = macButtonInk(face, ink)
       }
       markLanguage(&attributes, snapshot, id)

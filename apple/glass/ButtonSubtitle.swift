@@ -36,7 +36,7 @@ private struct ButtonSubtitle: Hashable {
     let styled = plain
   #endif
   let font = scene.font(node) != nil ? view.platformFont(node) : styled == plain ? nil : styled
-  let rows = lines.map { scene.buttonTitleInk($0.first, button: id) }
+  let rows = lines.map { platformCaption(view, scene, scene.buttonTitleInk($0.first, button: id)) }
   let inks = rows.map { row in row.map { [$0.light, $0.dark] } ?? [] }
   let colours = rows.map { row in row.map { view.packedControlColour($0.light, $0.dark) } }
   let sharesInk = inks[0] == inks[1]

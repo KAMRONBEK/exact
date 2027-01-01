@@ -7,8 +7,8 @@ struct MacInlinePill: Hashable {
   /// The bottom, right, top and left edges, because Core Text counts upwards.
   fileprivate let widths: [Float], lightEdges: [UInt32], darkEdges: [UInt32]
 
-  @MainActor init?(_ snapshot: Snapshot, _ id: UInt32) {
-    guard let p: ExactScenePaint = snapshot.row(id, .paint) else { return nil }
+  @MainActor init?(_ host: SessionView, _ snapshot: Snapshot, _ id: UInt32) {
+    guard let p = platformFill(host, snapshot, id, snapshot.row(id, .paint)) else { return nil }
     widths = [p.bottom, p.right, p.top, p.left].map { max(0, $0) }
     lightEdges = [p.bottom_light, p.right_light, p.top_light, p.left_light]
     darkEdges = [p.bottom_dark, p.right_dark, p.top_dark, p.left_dark]
@@ -22,8 +22,10 @@ struct MacInlinePill: Hashable {
 // Without pills this type is empty, so a run stores, compares and hashes nothing for it.
 typealias MacRunPill = MacInlinePill?
 
-@MainActor func macRunPill(_ snapshot: Snapshot, _ id: UInt32, in outer: MacRunPill) -> MacRunPill {
-  MacInlinePill(snapshot, id) ?? outer
+@MainActor func macRunPill(
+  _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, in outer: MacRunPill
+) -> MacRunPill {
+  MacInlinePill(host, snapshot, id) ?? outer
 }
 
 func macPillRun(_ pill: MacRunPill, _ font: NSFont) -> Any? { pill.map { MacPillRun($0, font) } }

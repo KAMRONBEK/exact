@@ -27,9 +27,13 @@ final class InlinePill: NSObject {
     _ host: SessionView, _ snapshot: Snapshot, _ id: UInt32, in outer: NSObject?
   ) -> NSObject? {
     guard let p: ExactScenePaint = snapshot.row(id, .paint) else { return outer }
-    let color = host.packedColour(p.background_light, p.background_dark)
+    let pair = platformPair(host, snapshot, id, false)
+    let color =
+      pair.map { host.dynamicColor($0.0, $0.1) }
+      ?? host.packedColour(p.background_light, p.background_dark)
+    let visible = pair.map { ($0.0 | $0.1) & 255 != 0 } ?? (color.cgColor.alpha > 0)
     let widths = [p.top, p.right, p.bottom, p.left].map { CGFloat(max(0, $0)) }
-    guard color.cgColor.alpha > 0 || widths.contains(where: { $0 > 0 }) else { return outer }
+    guard visible || widths.contains(where: { $0 > 0 }) else { return outer }
     let edges = [
       (p.top_light, p.top_dark), (p.right_light, p.right_dark), (p.bottom_light, p.bottom_dark),
       (p.left_light, p.left_dark),
@@ -39,6 +43,8 @@ final class InlinePill: NSObject {
       edges: edges)
   }
 #endif
+
+@inline(__always) private func pillFill<T>(_ color: UIColor, _: T) -> CGColor { color.cgColor }
 
 private typealias InlineFragment = (pill: InlinePill, rect: CGRect, rtl: Bool)
 
@@ -115,6 +121,6 @@ private typealias InlineFragment = (pill: InlinePill, rect: CGRect, rtl: Bool)
     PillShape(
       rect: rect, left: left ? radius : 0, right: right ? radius : 0, widths: widths,
       colors: part.pill.edges.map(\.cgColor)
-    ).draw(part.pill.color.cgColor, in: context)
+    ).draw(pillFill(part.pill.color, label), in: context)
   }
 }

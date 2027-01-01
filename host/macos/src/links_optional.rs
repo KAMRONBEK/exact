@@ -1150,7 +1150,7 @@ fn emit_material_and_scope_links(selected: &SelectedPlan, swift: &mut String) {
         else r#"struct MacButtonStack {
   var title: String { "" }
   @inline(__always) init?(_: SessionView, _: Snapshot, _: UInt32, _: MacButtonFaceSpec?) { return nil }
-  @inline(__always) func show(_: MacButtonFace, _: Snapshot, _: inout MacUpdateFonts) {}
+  @inline(__always) func show(_: MacButtonFace, _: SessionView, _: Snapshot, _: inout MacUpdateFonts) {}
 }
 typealias MacTitleCell = MacCaptionCell
 @inline(__always) func fitMacStack(_: NSButtonCell) -> Bool { false }

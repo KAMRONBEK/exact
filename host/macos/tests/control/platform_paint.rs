@@ -27,6 +27,24 @@ fn check_paint(shaped: bool) {
     swap = !swap
   view:
     column color=(swap ? "line" : "dot"):
+      text testId="words" color="#000000" font-size=30:
+        text "Grid" background-color=(swap ? "line" : "dot")
+        text " and "
+        text "dots" background-color="line"
+      text testId="wrapped" font-size=30 color="#000000":
+        text background-color="dot":
+          text "Grid"
+          text " dots" background-color="line"
+      text testId="short" font-size=30 color="#000000":
+        text "I" font-size=60 background-color="dot"
+      text testId="literal" font-size=30 color="#000000":
+        text "Grid" background-color="#ff00ff"
+        text " dots"
+      button "Literal" color="#123456" testId="literalTitle" press=flip
+      button "Accent" color="-exact-platform-color(macos controlAccentColor, #ff00ff)" testId="accentTitle" font-size=20 press=flip
+      button buttonStyle="plain" flex-direction="column" testId="stack" press=flip:
+        text "Title" font-size=20 color="dot"
+        text "Subtitle" font-size=18 color="line"
       text "Inherited" testId="ink"
       text testId="runs" font-size=30:
         text "Nested "
@@ -36,14 +54,39 @@ fn check_paint(shaped: bool) {
       box height=42 testId="fixed" background-color="#ff00ff"
       button "Switch" testId="flip" press=flip
 "##;
-    let source = if shaped {
+    let mut source = if shaped {
         source.replace(
             "font-size=30",
             r#"font-size=30 text-wrap-style="balance" width=240"#,
         )
     } else {
-        source.to_owned()
+        source.replace(r#"testId="words""#, r#"testId="words" user-select="text""#)
     };
+    let styles = [
+        "plain",
+        "gray",
+        "tinted",
+        "filled",
+        "borderless",
+        "bordered",
+        "bordered-tinted",
+        "bordered-prominent",
+        "glass",
+        "prominent-glass",
+        "clear-glass",
+        "prominent-clear-glass",
+    ];
+    for (index, style) in styles.iter().enumerate() {
+        if index % 3 == 0 {
+            source.push_str("      row:\n");
+        }
+        source.push_str(&format!(
+            r#"        button testId="style{index}" buttonStyle="{style}" press=flip color=(swap ? "line" : "dot"):
+          image "symbol:star-fill"
+          text "Grid" font-size=20
+"#
+        ));
+    }
     fs::write(app.join("app.contract"), source).unwrap();
     let output = if shaped {
         "target/macos-platform-paint"

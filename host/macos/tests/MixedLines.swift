@@ -14,7 +14,9 @@ struct MacHighlights: Hashable {
 }
 struct MacRunPill: Hashable { static var none: Self { Self() } }
 enum MacPillRun { static let key = NSAttributedString.Key("pill") }
-func macRunPill(_: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill { outer }
+func macRunPill(_: SessionView, _: Snapshot, _: UInt32, in outer: MacRunPill) -> MacRunPill {
+  outer
+}
 func macPillRun(_: MacRunPill, _: NSFont) -> Any? { nil }
 func readRoom(_: Snapshot, _: UInt32) -> RunRoom { RunRoom() }
 func textLanguage(_: Snapshot, _: UInt32) -> TextLanguage { TextLanguage() }

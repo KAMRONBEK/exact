@@ -51,3 +51,16 @@ extension SessionView {
     if !retired { refreshAllAppearances() }
   }
 }
+
+// A button keeps its title in the cell. Invalidating just the box leaves that title in place.
+@MainActor func needsCaptionRefresh(_ box: SceneBoxView, _ snapshot: Snapshot) -> Bool {
+  guard let face = (box as? SceneControlView)?.face else { return false }
+  if let title = face.titleInk, !platformPaintName(snapshot, title.node, true).isEmpty {
+    return true
+  }
+  // In a column the subtitle can be the only line with a named colour.
+  guard face.faceSpec.imagePlacement == 3 || face.faceSpec.imagePlacement == 4 else { return false }
+  return snapshot.subtree(snapshot.children(box.nodeId)).contains {
+    !platformPaintName(snapshot, $0, true).isEmpty
+  }
+}

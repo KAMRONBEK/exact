@@ -94,7 +94,7 @@ extension SessionView {
       snapshot.font(titleNode) != nil ? measuredTitleFont(platformFont(titleNode), traits) : nil
     // Two lines of different colours paint themselves over the colour of the button.
     let inkNode = subtitle?.sharesInk == false ? nil : caption.first
-    let ink = snapshot.buttonTitleInk(inkNode, button: id)
+    let ink = platformCaption(self, snapshot, snapshot.buttonTitleInk(inkNode, button: id))
     let inkKey = ink.map { (UInt64($0.light) << 32) | UInt64($0.dark) }
     #if VISUAL_STYLE
       let disabledStyled =
@@ -276,3 +276,5 @@ extension SessionView {
 /// An app with `-exact-max-text-size` links the concrete overload.
 @MainActor @inline(__always)
 func limitedTraits<T: UIView>(_ host: T, _: UInt32) -> UITraitCollection { host.traitCollection }
+
+@inline(__always) func platformCaption<T>(_: SessionView, _: Snapshot, _ ink: T?) -> T? { ink }
