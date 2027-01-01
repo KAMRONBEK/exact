@@ -540,7 +540,7 @@ console.log(String(total));
 
 #[test]
 fn multi_language_compiled_apps_combine_with_delivery_actor_modules_canvas_and_build_render() {
-    use exact_library_build::{test_compiler, Language};
+    use exact_library_build::{test_web_compiler, Language};
 
     let cases: &[(Language, &str, &str)] = &[
         (
@@ -662,7 +662,7 @@ component App:
     let delivery = signed_web_delivery_json();
 
     for &(lang, code, expected_hero) in cases {
-        if !test_compiler(lang) {
+        if !test_web_compiler(lang) {
             continue;
         }
         // 1. delivery.json + modules: ["app-sources"] + canvas + mixed render=build / render=client.
@@ -1029,9 +1029,11 @@ mod['exact:close']();
 
 #[test]
 fn client_routes_leave_compiled_answers_in_wasm() {
+    use exact_library_build::{test_web_compiler, Language};
     let mut frozen = Vec::new();
-    for (file, code) in [
+    for (language, file, code) in [
         (
+            Language::Kotlin,
             "app.kt",
             SIMPLE_APP_KT.replace(
                 "hello from kotlin",
@@ -1039,6 +1041,7 @@ fn client_routes_leave_compiled_answers_in_wasm() {
             ),
         ),
         (
+            Language::Swift,
             "app.swift",
             r#"import Foundation
 import ExactApp
@@ -1049,8 +1052,11 @@ let exactApp = exactExport(Greeting.self, "greeting")
 "#
             .to_owned(),
         ),
-        ("app.rs", SIMPLE_APP_RS.to_owned()),
+        (Language::Rust, "app.rs", SIMPLE_APP_RS.to_owned()),
     ] {
+        if !test_web_compiler(language) {
+            continue;
+        }
         let temp = tempfile::tempdir().unwrap();
         let app = temp.path().join("app");
         let out = temp.path().join("site");

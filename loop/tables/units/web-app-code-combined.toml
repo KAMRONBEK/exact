@@ -1,0 +1,10 @@
+prepare = "bun install --frozen-lockfile"
+tool_build = "cargo build --locked -p exact-cli --bin exact"
+check = "EXACT_REQUIRE_ALL_LANGS=1 bun test web/tests/app-code-combined.test.mjs"
+gate = false
+daily = true
+package = "exact-static-web"
+paths = ["app-library", "cli/src/ops/dev", "cli/src/ops/dev.rs", "web/src", "web/tests/app-code-combined.test.mjs", "web/tests/delivery-harness.mjs", "web/tests/support", "tools/browser"]
+builds = "Build the exact CLI before the browser opens the Swift and Kotlin apps that it publishes."
+exclusive = ["browser", "build-directory", "bun-install"]
+reason = "Swift and Kotlin releases run a module, a shader, a signed update and a session actor in Chrome (LLP 1279)."
