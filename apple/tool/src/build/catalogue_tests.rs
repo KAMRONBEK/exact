@@ -728,6 +728,7 @@ fn catalogue_configuration_is_keyed_by_position_and_contents() {
 fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
     for name in [
         "EXACT_CORE_LINKS",
+        "EXACT_DESKTOP_REPORTS",
         "EXACT_ORIGIN_CODE",
         "LIBM_BUILD_VERBOSE",
         // The key of an archive holds what Cargo derives these from.

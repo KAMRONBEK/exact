@@ -52,6 +52,7 @@ fn declared_build_environment(name: &str) -> bool {
     matches!(
         name,
         "EXACT_CORE_LINKS"
+            | "EXACT_DESKTOP_REPORTS"
             | "EXACT_ORIGIN_CODE"
             | "ICU4X_DATA_DIR"
             | "LIBC_BUILD_VERBOSE"
