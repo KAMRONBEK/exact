@@ -10,10 +10,26 @@ ledger = "ledger::laws::generated_pictures_answer_once_in_every_order"
 quiet = "scheduling::generated::a_quiet_turn_draws_exactly_when_a_skip_owes_a_picture"
 review = "scheduling::review::"
 confirmation = "scheduling::confirmation::"
+startup = "scheduling::continuous_startup_reuses_an_update_only_after_a_committed_upload"
+picture = "scheduling::continuous_startup_presents_on_the_second_update"
+forecast = "scheduling::startup_forecast_uses_only_the_remaining_interval"
 cap = "windows::tests::the_holder_passes_at_most_one_second_to_its_wait"
 
 # Replace one production decision per run. A compile error cannot refuse a seed.
 seeds = [
+    ("lib.rs", "park && !self.drawn", "!self.drawn",
+     "scheduling::both_command_only_uploads_are_submitted_and_polled"),
+    ("lib.rs", "park && !self.drawn", "park",
+     "scheduling::continuous_uploads_after_a_picture_take_separate_updates"),
+    ("lib.rs", "MAX_STARTUP_SUBMISSIONS: usize = 32", "MAX_STARTUP_SUBMISSIONS: usize = 33", startup),
+    ("lib.rs", "kind == TargetKind::Forecast && target < began.0", "false", forecast),
+    ("lib.rs", "target.min(end)", "target", forecast),
+    ("lib.rs", "self.host.monotonic().0 >= deadline", "self.host.monotonic().0 > deadline", startup),
+    ("lib.rs", "&& self.occupancy.entries == 0", "",
+     "scheduling::startup_yields_to_input_resize_and_an_early_display_target"),
+    ("lib.rs", "&& upload_only(&self.frame)", "", picture),
+    ("lib.rs", "binding.take_if(|_| upload.is_none())", "binding.take()", picture),
+    ("lib.rs", "if !committed || lost || self.ledger.full()", "if lost || self.ledger.full()", startup),
     ("ledger.rs", "self.counts.skipped += 1;\n                p.successor.clone()",
      "self.counts.skipped += 1; Some(Presentation::Presented { at: 0 })", ledger),
     ("ledger.rs", "self.counts.not_reported += 1;", "self.counts.presented += 1;", ledger),

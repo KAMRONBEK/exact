@@ -30,7 +30,7 @@ use exact_game_host::{
 };
 use exact_gpu_device::{
     Command, Device, PresentTarget, Presentation, Reply, ReplyBody, SubmissionId, Submissions,
-    SurfaceId,
+    SurfaceId, TextureUsage,
 };
 use ledger::{prefer, Ledger};
 use std::{
@@ -290,7 +290,9 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         let now = self.host.monotonic().0;
         let due = |at: u64| at <= now;
         if feedback || self.ledger.expiry().is_some_and(due) || self.poll_by().is_some_and(due) {
-            self.poll()?;
+            if self.drain_replies() {
+                self.lose()?;
+            }
             if !self.lost && self.ledger.expiry().is_some_and(due) {
                 return Err(Refusal(
                     "executor missed its presentation expiry; supply a terminal reply".into(),
@@ -408,14 +410,41 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                 period,
             },
         };
-        self.draw(update, binding)
+        // Some clocks target the start of the interval. Never borrow time
+        // from a second interval, even when the forecast is further out.
+        let end = began.0.saturating_add(period);
+        let deadline = if target == began.0 || (kind == TargetKind::Forecast && target < began.0) {
+            target.saturating_add(period)
+        } else {
+            target.min(end)
+        };
+        let mut binding = Some(binding);
+        const MAX_STARTUP_SUBMISSIONS: usize = 32;
+        let mut remaining = if park && !self.drawn {
+            MAX_STARTUP_SUBMISSIONS
+        } else {
+            1
+        };
+        loop {
+            remaining -= 1;
+            let answer = self.draw(update, &mut binding, remaining > 0)?;
+            if binding.is_none()
+                || self.host.monotonic().0 >= deadline
+                || wake.interrupted()
+                || self.notices.pending() != 0
+                || crate::lock(&self.notices.windows).pending()
+            {
+                return Ok(Turn::Frame(answer));
+            }
+        }
     }
 
     fn draw(
         &mut self,
         update: FrameTiming,
-        binding: <H::Executor as FrameExecutor<D>>::Binding,
-    ) -> Result<Turn, Failed> {
+        binding: &mut Option<<H::Executor as FrameExecutor<D>>::Binding>,
+        may_repeat: bool,
+    ) -> Result<FrameAnswer, Failed> {
         let d = self.device.as_mut().unwrap();
         let fits = self.host.fits(d, self.pixels);
         // The world takes the storage of the frame before.
@@ -458,7 +487,17 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         if let Some(id) = id {
             self.ledger.submitted(id, self.surface);
         }
-        drop(binding);
+        let upload = id.filter(|_| {
+            may_repeat
+                && fits
+                && answer.picture.is_none()
+                && answer.next == Next::Frame
+                && self.occupancy.entries == 0
+                && upload_only(&self.frame)
+        });
+        if let Some(binding) = binding.take_if(|_| upload.is_none()) {
+            drop(binding);
+        }
         self.notices.shared.consumed(
             self.occupancy.entries - answer.occupancy.entries,
             self.occupancy.post_bytes - answer.occupancy.post_bytes,
@@ -470,7 +509,23 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
             let id = id.unwrap();
             self.ledger.picture(id, update, present, self.surface);
         }
-        self.poll()?;
+        let batch = d.poll();
+        let committed = upload.is_some_and(|id| {
+            batch.iter().any(|r| {
+                r.generation == self.generation
+                    && r.submission == id
+                    && r.body == ReplyBody::Committed
+            })
+        });
+        let lost = self.apply_replies(batch);
+        // Keep the binding only while another submit is possible. Recheck
+        // the deadline and notices after the host and world callbacks.
+        if !committed || lost || self.ledger.full() {
+            *binding = None;
+        }
+        if lost {
+            self.lose()?;
+        }
         if !self.lost && self.hz != Some(answer.max_hz) {
             self.host
                 .executor()
@@ -500,7 +555,7 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
         if self.next != Next::Frame || self.ledger.full() {
             self.updates(false)?;
         }
-        Ok(Turn::Frame(answer))
+        Ok(answer)
     }
 
     /// A skip names the surface its picture was drawn for, which a later window may replace.
@@ -527,12 +582,6 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
                 self.next = Next::Frame;
             }
         }
-    }
-    fn poll(&mut self) -> Result<(), Refusal> {
-        if self.drain_replies() {
-            self.lose()?;
-        }
-        Ok(())
     }
     fn drain_replies(&mut self) -> bool {
         if self.lost || self.device.is_none() {
@@ -796,3 +845,20 @@ impl<E, D: Device, H: FrameHost<D>> Mount<E, D, H> {
 }
 
 mod lifecycle;
+
+// A render target or pass ends the burst even if the frame also wrote data.
+fn upload_only(frame: &Frame) -> bool {
+    let mut wrote = false;
+    for command in &frame.commands {
+        match command {
+            Command::CreateBuffer(..) => {}
+            Command::CreateTexture(_, desc) | Command::CreateMipTexture(_, desc, _)
+                if !desc.usage.contains(TextureUsage::RENDER_ATTACHMENT) => {}
+            Command::WriteBuffer { .. }
+            | Command::WriteTexture(..)
+            | Command::WriteTextureMip(..) => wrote = true,
+            _ => return false,
+        }
+    }
+    wrote
+}

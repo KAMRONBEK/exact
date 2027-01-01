@@ -36,6 +36,8 @@ pub struct Trace {
     pub now: u64,
     pub wall: u64,
     pub update: Option<FrameClock>,
+    pub forecast: bool,
+    pub releases_at_rate: Vec<usize>,
     pub waits: usize,
     pub wake: Option<NoticeWake>,
     pub rate: Vec<u32>,
@@ -58,6 +60,7 @@ pub struct Trace {
     pub tape: Vec<interim::Tick>,
     pub play: interim::Play,
     pub commands_only: bool,
+    pub repeat_writes: usize,
     pub on_frame: Option<Box<dyn FnOnce()>>,
     pub on_update: Option<DuringUpdate>,
 }
@@ -177,6 +180,11 @@ impl FrameExecutor<Observed> for Script {
         Ok(match t.update.take() {
             Some(clock) => {
                 t.now = clock.began.0;
+                let kind = if t.forecast {
+                    TargetKind::Forecast
+                } else {
+                    TargetKind::Display
+                };
                 let binding = Binding(self.trace.clone());
                 if let Some(f) = t.after_binding.take() {
                     drop(t);
@@ -185,7 +193,7 @@ impl FrameExecutor<Observed> for Script {
                 Wait::Update {
                     target: clock.target.0,
                     period: clock.period,
-                    kind: TargetKind::Display,
+                    kind,
                     binding,
                 }
             }
@@ -217,6 +225,8 @@ impl FrameExecutor<Observed> for Script {
     fn rate(&mut self, _: &mut Observed, surface: SurfaceId, hz: NonZeroU32) -> Result<(), String> {
         let mut t = self.trace.borrow_mut();
         assert_eq!(surface, t.attach_as.unwrap_or(SURFACE));
+        let released = t.bindings_released;
+        t.releases_at_rate.push(released);
         t.rate.push(hz.get());
         Ok(())
     }
@@ -378,6 +388,14 @@ impl World<E> for Watch {
         }
         let mut answer = self.world().frame(c, out)?;
         let mut t = self.trace.borrow_mut();
+        if t.repeat_writes > 0 && !t.frames.is_empty() {
+            t.repeat_writes -= 1;
+            *out = t.frames[0].2.clone();
+            out.commands
+                .retain(|c| matches!(c, Command::WriteTexture(..)));
+            answer.picture = None;
+            answer.next = Next::Frame;
+        }
         if t.invent_admission {
             answer.inputs.admitted += 1;
         }
