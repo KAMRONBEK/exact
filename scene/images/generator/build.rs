@@ -626,6 +626,7 @@ fn main() {
         "text_root",
         "android_canvas",
         "core_product",
+        "choice_keys",
         "popovers",
         "vectors",
         "vector_images",
@@ -739,7 +740,7 @@ fn main() {
     if !optional::named("inset_clip") {
         omit(&mut table, &["tables"], "inset_clip");
     }
-    if !optional::named("mac_combobox") {
+    if !optional::named("mac_combobox") && !optional::named("choice_keys") {
         omit(&mut table, &["tables"], "mac_combobox");
     }
     if !optional::named("focus_look") {

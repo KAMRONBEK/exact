@@ -1204,7 +1204,25 @@ impl<const SELECT: u32> Sites<SELECT> {
             exact_scene::Role::None as u32,
         );
         let role = authored.unwrap_or(default_role as u32);
-        #[cfg(exact_mac_combobox)]
+        #[cfg(exact_choice_keys)]
+        if matches!(
+            exact_scene::Role::of(role),
+            Some(exact_scene::Role::Listbox | exact_scene::Role::Tree)
+        ) {
+            // LAYOUTRTL on a scroller describes overflow. Key direction belongs to the group.
+            state.1 = u32::from(
+                row.layout
+                    .is_some_and(|l| l.direction() == exact_core_plan::Direction::Rtl),
+            );
+            if role == exact_scene::Role::Listbox as u32
+                && carried_ref
+                    .and_then(|s| carried::column_text(s, PropId::AccessibilityOrientation))
+                    .is_some_and(|s| s.with_str(|word| word == "horizontal"))
+            {
+                state.0 |= exact_scene::state::HORIZONTALGROUP;
+            }
+        }
+        #[cfg(any(exact_mac_combobox, exact_choice_keys))]
         carried::publish_combo_reference(sides, node, kind, role, &row.properties)
             .map_err(fault)?;
         #[cfg(exact_mac_meter)]

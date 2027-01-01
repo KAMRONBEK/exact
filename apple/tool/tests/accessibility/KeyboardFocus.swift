@@ -7,16 +7,24 @@ private final class RightArrow: UIKey {
   override var modifierFlags: UIKeyModifierFlags { [] }
 }
 
+private final class Letter: UIKey {
+  var text = ""
+  override var characters: String { text }
+  override var charactersIgnoringModifiers: String { text }
+  override var modifierFlags: UIKeyModifierFlags { [] }
+}
+
 private final class GridPress: UIPress {
+  var letter: Letter?
   var origin: UIResponder?
   override var phase: UIPress.Phase { .began }
-  override var key: UIKey? { RightArrow() }
+  override var key: UIKey? { letter ?? RightArrow() }
   override var responder: UIResponder? { origin }
 }
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 27 {
+    if step == 33 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -88,6 +96,14 @@ extension AccessibilityChecks {
       send(input, flags)
       expect(target)
     }
+    func typeLetter(_ letter: String, _ target: String) {
+      let input = GridPress()
+      input.letter = Letter()
+      input.letter?.text = letter
+      input.origin = system.focusedItem as? UIResponder
+      input.origin?.pressesBegan([input], with: nil)
+      expect(target)
+    }
     func expectLeft(_ left: String, of right: String) {
       guard let a = control(left), let b = control(right),
         a.convert(a.bounds, to: window).midX < b.convert(b.bounds, to: window).midX
@@ -97,7 +113,7 @@ extension AccessibilityChecks {
       if control(chosen)?.focusGroupPriority != .prioritized
         || control(other)?.focusGroupPriority != .ignored
       {
-        failures.append("Expected only day \(chosen) to have Tab priority")
+        failures.append("Expected only \(chosen) to have Tab priority")
       }
     }
     func individualStop(_ title: String, beside other: String? = nil) -> Bool {
@@ -437,6 +453,10 @@ extension AccessibilityChecks {
         }
         owner.overrideUserInterfaceStyle = .unspecified
       }
+      if !focus("Letter") { failures.append("Missing sheet option") }
+      typeLetter("l", "Legal")
+      paint("Legal", [0, 255, 0])
+      if !focus("Remove") { failures.append("Could not return to Remove") }
       press("Remove")
     case 18:
       expect("Done")
@@ -476,6 +496,7 @@ extension AccessibilityChecks {
         failures.append("Could not focus Apply")
         return finish()
       }
+      typeLetter("m", "Apply")
       send(" ")
       paint("Apply", [0, 255, 0])
       control("Apply")?.removeTarget(nil, action: nil, for: .allEvents)
@@ -497,8 +518,6 @@ extension AccessibilityChecks {
       case 25: return press("Mute", key: "\r")
       default: break
       }
-      fallthrough
-    default:
       guard let plain = control("Plain"), let finishButton = control("Finish") else {
         return poll()
       }
@@ -513,6 +532,92 @@ extension AccessibilityChecks {
       expect("Finish")
       paint("Finish", [0, 255, 0])
       line(finishButton, -2, [255, 0, 255])
+      guard focus("Tea"), let group = control("Tea")?.focusGroupIdentifier,
+        control("Coffee")?.focusGroupIdentifier == group,
+        control("Folder")?.focusGroupIdentifier != group
+      else {
+        failures.append("No listbox focus group")
+        return finish()
+      }
+      priority("Coffee", "Tea")
+      priority("Peer", "Nested")
+      if #available(iOS 26, *) {
+        for input in [" ", "\r"] {
+          if host.gridCommands?.first(where: { $0.input == input })?.repeatBehavior
+            != .nonRepeatable
+          {
+            failures.append("Choice command can repeat for \(input.debugDescription)")
+          }
+        }
+      }
+      move(UIKeyCommand.inputDownArrow, "Coffee")
+      move(UIKeyCommand.inputEnd, "Cola")
+      move(UIKeyCommand.inputHome, "Tea")
+      for (letter, target) in [("c", "Coffee"), ("o", "Coffee"), ("l", "Cola")] {
+        typeLetter(letter, target)
+      }
+      priority("Coffee", "Tea")
+      waitingFor = scene.header.revision
+      step += 1
+      move(" ", "Cola")
+      poll()
+    case 27:
+      priority("Cola", "Coffee")
+      move(UIKeyCommand.inputHome, "Tea")
+      waitingFor = scene.header.revision
+      step += 1
+      move("\r", "Tea")
+      poll()
+    case 28:
+      priority("Tea", "Cola")
+      guard focus("Folder") else {
+        failures.append("No tree focus")
+        return finish()
+      }
+      waitingFor = scene.header.revision
+      step += 1
+      move(UIKeyCommand.inputLeftArrow, "Folder")
+      poll()
+    case 29:
+      move(UIKeyCommand.inputLeftArrow, "Notes")
+      move(UIKeyCommand.inputRightArrow, "Folder")
+      waitingFor = scene.header.revision
+      step += 1
+      move(UIKeyCommand.inputRightArrow, "Folder")
+      poll()
+    case 30:
+      if !host.views.values.contains(where: {
+        $0 is UITextField && $0.accessibilityLabel == "Fruit, suggestions, 1 result"
+      }) {
+        failures.append("Missing combobox result count")
+      }
+      for name in ["Apple", "Child", "Other"] {
+        if !focus(name) || !individualStop(name) || host.gridCommands != nil {
+          failures.append("Grouped \(name)")
+        }
+      }
+      if !focus("Stale") || !individualStop("Stale") {
+        failures.append("Could not focus the controlled item")
+        return finish()
+      }
+      press("Stale")
+    case 31:
+      expect("Ready")
+      if !focus("East") { failures.append("Could not focus East") }
+      move(UIKeyCommand.inputLeftArrow, "Middle")
+      move(UIKeyCommand.inputRightArrow, "East")
+      press("East")
+    default:
+      expect("West")
+      if control("Child")?.focusGroupIdentifier?.hasPrefix("exact.") != true
+        || !individualStop("Tea")
+      {
+        failures.append("Groups did not follow aria-controls")
+      }
+      if !focus("Folder") { failures.append("Could not return to Folder") }
+      if control("Notes") != nil { failures.append("The branch stayed open") }
+      move(UIKeyCommand.inputDownArrow, "Readme")
+      paint("Readme", [0, 255, 0])
       if observer() == nil { failures.append("No active look at disposal") }
       guard focus("More") else {
         failures.append("Could not focus More")

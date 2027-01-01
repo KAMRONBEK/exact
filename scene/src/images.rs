@@ -24,6 +24,8 @@ mod later;
 mod placement;
 #[cfg(not(exact_core_no_std))]
 pub use placement::Placement;
+#[cfg(exact_choice_keys)]
+pub mod choices;
 #[cfg(exact_native)]
 mod positions;
 mod producer;

@@ -153,6 +153,11 @@ fn accessibility_rows(plan: &Plan, flag: Option<&str>) -> bool {
             .any(|b| may_name_role(plan, &b, &names))
 }
 
+/// A mounted listbox or tree can share one Tab stop among its controls.
+pub fn choice_keys(plan: &Plan) -> bool {
+    may_have_role(plan, &["listbox", "tree"]) && super::keyboard_controls(plan, false)
+}
+
 /// UIKit takes a bottom toolbar only at the end of a navigation page.
 /// With appearance="none" even that row stays in the page.
 pub(crate) fn page_toolbars(plan: &Plan) -> bool {
@@ -185,9 +190,9 @@ pub(crate) fn combobox(plan: &Plan) -> bool {
     })
 }
 
-/// Whether an element can be a toolbar or a grid that the arrow keys move in.
+/// Whether the Mac needs to read groups when it builds its key-view loop.
 pub fn key_groups(plan: &Plan) -> bool {
-    may_have_role(plan, &["toolbar", "grid"])
+    may_have_role(plan, &["toolbar", "grid"]) || choice_keys(plan)
 }
 
 pub(crate) fn may_have_role(plan: &Plan, roles: &[&str]) -> bool {

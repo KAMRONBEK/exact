@@ -320,3 +320,29 @@ fn markdown_label_publishes_the_lines_and_faces_measured_for_uikit() {
         assert!(!wire.is_null() && count > 0);
     }
 }
+
+#[cfg(all(exact_choice_keys, not(exact_core_product)))]
+#[test]
+fn non_core_choice_key_export() {
+    use core::ffi::c_void;
+    use exact_apple_session::{exact_snapshot_create, exact_snapshot_free};
+    extern "C" {
+        fn exact_apple_choice_key(
+            raw: *const c_void,
+            root: u32,
+            ids: *const u32,
+            count: usize,
+            focused: u32,
+            bytes: *const u8,
+            len: usize,
+            typing: bool,
+        ) -> i64;
+    }
+    let ids = [1, 2];
+    unsafe {
+        let raw = exact_snapshot_create();
+        let end = exact_apple_choice_key(raw, 0, ids.as_ptr(), 2, 1, b"End".as_ptr(), 3, false);
+        exact_snapshot_free(raw);
+        assert_eq!(end, 2);
+    }
+}

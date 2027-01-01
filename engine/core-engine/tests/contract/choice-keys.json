@@ -1,0 +1,34 @@
+{
+  "listbox": [
+    ["ArrowUp", "Bold", false],
+    ["ArrowDown", "Code", false],
+    ["End", "Color", false],
+    ["ArrowDown", "Color", false],
+    ["Home", "Bold", false],
+    ["c", "Code", false],
+    ["o", "Code", false],
+    ["l", "Color", false],
+    ["Space", "Color", true],
+    ["ArrowUp", "Code", false]
+  ],
+  "horizontalRTL": [
+    ["ArrowRight", "Color", false],
+    ["ArrowLeft", "Underline", false]
+  ],
+  "tree": [
+    ["ArrowRight", "Folder", true],
+    ["ArrowRight", "Notes", false],
+    ["ArrowLeft", "Folder", false]
+  ],
+  "treeAdjacent": [
+    ["ArrowDown", "Notes", false],
+    ["ArrowLeft", "Folder", false]
+  ],
+  "treeRTL": [
+    ["ArrowRight", "Folder", true],
+    ["ArrowLeft", "Folder", true],
+    ["ArrowLeft", "Notes", false],
+    ["r", "Readme", false],
+    ["Home", "Folder", false]
+  ]
+}

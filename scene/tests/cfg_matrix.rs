@@ -114,6 +114,29 @@ fn literal_paint(feature: &str) {
 }
 
 #[test]
+fn fixed_scenes_without_choice_keys_skip_the_reader() {
+    for flags in ["--cfg exact_core_product", ""] {
+        let dir = check_target_dir("choice-selection");
+        let out = Command::new(env!("CARGO"))
+            .current_dir(repo_root())
+            .args(["build", "--offline", "--lib", "-p", "exact-scene", "-p", "exact-scene-images"])
+            .arg("--target-dir")
+            .arg(&dir)
+            .env("RUSTFLAGS", flags)
+            .output()
+            .unwrap();
+        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+        for file in ["libexact_scene.d", "libexact_scene_images.d"] {
+            let inputs = fs::read_to_string(dir.join("debug").join(file)).unwrap();
+            assert!(
+                !inputs.replace('\\', "/").contains("src/choices.rs"),
+                "{file} with flags {flags:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn hosted_ios_scene_catalogues_compile_without_native_tables() {
     let out = Command::new("cargo")
         .current_dir(repo_root())

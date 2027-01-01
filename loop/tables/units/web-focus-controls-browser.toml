@@ -14,6 +14,7 @@ paths = [
     "apps/hello",
     "apps/web-fixture/dialog-command",
     "cli",
+    "engine/core-engine/tests/contract/choice-keys.json",
     "web/src",
     "web/tests/focus-controls-browser.test.mjs",
     "web/tests/focus-controls.mjs",

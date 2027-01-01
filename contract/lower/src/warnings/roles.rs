@@ -134,7 +134,7 @@ fn unkeyed(attrs: &[Attr], children: &[Node], span: Span, controlled: &Controlle
 
 /// Whether an element under `nodes` has, or may have, the role `member`. A table row counts as a
 /// row, and so does a fallback list that starts with it. The other roles match as written.
-fn may_hold(nodes: &[Node], member: &str) -> bool {
+fn may_hold(nodes: &[Node], member: &str, control: bool) -> bool {
     nodes.iter().any(|node| match node {
         Node::Element {
             tag,
@@ -142,15 +142,18 @@ fn may_hold(nodes: &[Node], member: &str) -> bool {
             children,
             ..
         } => {
-            tag == "tr" && member == "row"
+            let matches = tag == "tr" && member == "row"
                 || computed(attrs, "role")
                 || literal(attrs, "role").is_some_and(|role| {
                     role == member || member == "row" && crate::roles::applied(role) == Some("row")
-                })
-                || may_hold(children, member)
+                });
+            matches && (!control || tag == "button" || has(attrs, "press"))
+                || may_hold(children, member, control)
         }
         Node::Use { .. } | Node::Children { .. } => true,
-        other => other.child_lists().any(|nodes| may_hold(nodes, member)),
+        other => other
+            .child_lists()
+            .any(|nodes| may_hold(nodes, member, control)),
     })
 }
 
@@ -195,12 +198,16 @@ pub(super) fn keys(
     } else {
         "option"
     };
-    if on_web && may_hold(children, member) {
+    let on_apple = choice
+        && matches!(host, Some("macos" | "ios"))
+        && !virtualized
+        && !has(attrs, "aria-activedescendant");
+    if (on_web || on_apple) && may_hold(children, member, on_apple) {
         return None;
     }
     let supplied = has_keys(written);
     if !COMPOSITES.contains(&role)
-        || supplied && (role != "grid" || may_hold(children, "row"))
+        || supplied && (role != "grid" || may_hold(children, "row", false))
         || role == "toolbar" && has(attrs, "toolbarPlacement")
         || !unkeyed(attrs, children, span, controlled)
     {
@@ -208,6 +215,11 @@ pub(super) fn keys(
     }
     let message = if supplied {
         r#"this `role="grid"` holds no `role="row"`, so the arrows do nothing. Put each line of cells in a `row role="row"`, and give a cell the role `gridcell`, `columnheader` or `rowheader`"#.into()
+    } else if on_apple {
+        format!(
+            "This `role=\"{written}\"` has no focusable `{member}` on {}. Give each item `role=\"{member}\"` and a `press` action, or use a button with that role.",
+            host.unwrap()
+        )
     } else if on_web {
         format!(
             "this `role=\"{written}\"` holds no `role=\"{member}\"`, so the arrows do nothing. Give each item the role `{member}`"

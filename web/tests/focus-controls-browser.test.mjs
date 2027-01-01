@@ -14,7 +14,7 @@ import {
   registerDialogRegressions,
 } from './support/dialog-regressions.mjs';
 import {
-  modes, kinds, fieldKinds, activations, app, column, readLog, focusSource, withEvents, blurSource,
+  choices, formats, choiceKeys, modes, kinds, fieldKinds, activations, app, column, readLog, focusSource, withEvents, blurSource,
   editorSource, publisher, temp, publish, page, pointerAt, pointer, press, key, selectText, read, project,
   agreesWithCold, focusFailures, move, replaceOnce, patch, drop, blurFailures, activateToolbar,
   toolbarFailures, rewrite, rewriteFailures, compose, compositionFailures, commandWork, commandFailures,
@@ -1228,31 +1228,6 @@ for (const mode of modes) {
   });
 }
 
-const choices = `component App:
-  state selected = "Bold"
-  state opened = false
-  resource items = formats(selected) as shape string[]
-  action pick(name: string):
-    selected = name
-  action toggle:
-    opened = !opened
-  view:
-    column:
-      input aria-label="Before"
-      column role="listbox" aria-label="Formatting":
-        for name in items key=name:
-          text name role="option" aria-selected=(selected == name) aria-disabled=(name == "Italic") press=pick(name)
-      column role="tree" aria-label="Files":
-        text "Folder" role="treeitem" aria-expanded=opened press=toggle
-        if opened:
-          column role="group":
-            text "Notes" role="treeitem"
-        text "Readme" role="treeitem"
-      text selected testId="selection"
-`;
-const formats = `export function formats(selected: string) {
-  return selected === "Code" ? ["Bold", "Italic", "Color", "Underline"] : ["Bold", "Italic", "Code", "Color"];
-}`;
 const {published, publish: publishPage} = publishedPages();
 for (const engine of ['chromium', 'firefox', 'webkit']) {
   published(`${engine} listbox and tree keys`, 'choices-' + engine, choices, '/', async page => {
@@ -1264,15 +1239,17 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     await page.locator('[role=option]').first().waitFor();
     await page.locator('input').focus();
     await move('Tab', 'Bold');
-    await move('ArrowDown', 'Code');
-    await move('End', 'Color');
-    await move('Home', 'Bold');
-    await move('c', 'Code');
-    await move('o', 'Code');
-    await move('l', 'Color');
-    await move('Space', 'Color');
+    const walk = async steps => {
+      for (const [key, target, press] of steps) {
+        const before = await state();
+        await move(key, target);
+        expect((await state()) !== before, key).toBe(press);
+      }
+    };
+    const state = () => page.evaluate(() => document.querySelector('[data-testid=selection]').textContent +
+      document.querySelectorAll('[role=treeitem]').length);
+    await walk(choiceKeys.listbox);
     expect(await page.locator('[data-testid=selection]').textContent()).toBe('Color');
-    await move('ArrowUp', 'Code');
     await move('Enter', 'Color');
     expect(await page.locator('[data-testid=selection]').textContent()).toBe('Code');
     await move('ArrowDown', 'Underline');
@@ -1280,19 +1257,16 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
       n.setAttribute('aria-orientation', 'horizontal');
       n.dir = 'rtl';
     });
-    await move('ArrowRight', 'Color');
-    await move('ArrowLeft', 'Underline');
+    await walk(choiceKeys.horizontalRTL);
     await move('Tab', 'Folder');
-    await move('ArrowRight', 'Folder');
-    await move('ArrowRight', 'Notes');
-    await move('ArrowLeft', 'Folder');
+    await walk(choiceKeys.tree);
     await page.locator('[role=tree]').evaluate(n => n.dir = 'rtl');
-    await move('ArrowRight', 'Folder');
-    expect(await page.locator('[role=treeitem]').count()).toBe(2);
-    await move('ArrowLeft', 'Folder');
-    await move('ArrowLeft', 'Notes');
-    await move('r', 'Readme');
-    await move('Home', 'Folder');
+    await walk(choiceKeys.treeRTL);
+    await page.locator('[role=tree]').evaluate(n => {
+      n.dir = 'ltr';
+      n.querySelector('[role=treeitem]').removeAttribute('aria-expanded');
+    });
+    await walk(choiceKeys.treeAdjacent);
   }, [], {'app.ts': formats}, engine);
 }
 

@@ -1096,7 +1096,7 @@
     {
       "name": "horizontalGroup",
       "uikit": "",
-      "source": "A horizontal menu group can present its radio actions in a symbol palette."
+      "source": "A horizontal listbox uses Left and Right. A horizontal menu group can present its radio actions in a symbol palette."
     },
     {
       "name": "compactGroup",
@@ -1117,7 +1117,7 @@
       "prop": "accessibilityControls",
       "uikit": "",
       "carried": false,
-      "source": "aria-controls: UIKit has no slot for it, so it is not presented. Not carried yet: a string in the Authored row cost hello a 16 KiB page (416 bytes of __TEXT growth against 320 free, measured), so it waits for a relation table an app's registry selects by use"
+      "source": "UIKit has no accessibility slot for aria-controls. ComboReference carries the relation for keyboard navigation and AppKit comboboxes."
     }
   ],
   "presentations": [
@@ -1820,6 +1820,9 @@
       "name": "Authored",
       "rows": "roles",
       "presented": true,
+      "rules": {
+        "value": "On a listbox or tree, 1 selects right-to-left key navigation and 0 selects left-to-right. On a valued control, this holds the numeric value."
+      },
       "key": [
         "node"
       ],
@@ -5838,7 +5841,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["names", "str", "The id of a listbox or option. On a combobox field, the controlled ids and active option id separated by a NUL."]
+        ["names", "str", "The id of a listbox, tree or option, the controlled ids and an optional active descendant id, separated by NUL. A combobox always includes the last field."]
       ]
     },
     {

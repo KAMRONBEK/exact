@@ -16,6 +16,7 @@ const SCENE: &[&str] = &[
     "box_transforms",
     "canvas_field_events",
     "canvas_images",
+    "choice_keys",
     "core_product",
     "field_decorations",
     "field_length",

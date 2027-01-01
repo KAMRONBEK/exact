@@ -247,10 +247,11 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
         }
     }
     let mut directories = std::collections::BTreeSet::new();
-    // Pair each of the last three bits with the first 12 to bound the loop.
+    // Pair each of the last four bits with the first 12 to bound the loop.
     for mask in (1..528384)
         .chain(1_048_576..1_052_672)
         .chain(2_097_152..2_101_248)
+        .chain(4_194_304..4_198_400)
     {
         let selected = SessionArchive {
             functions: mask & 4096 != 0,
@@ -318,6 +319,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             access_focus: false,
             focus_pairs: false,
             access_disabled: false,
+            choice_keys: mask & 4_194_304 != 0,
             press_detail: mask & 2048 != 0,
             pinch: false,
             layout_pan: mask & 4096 != 0,
@@ -467,6 +469,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             flags.contains("exact_context_events"),
             selected.context_events
         );
+        assert_eq!(flags.contains("exact_choice_keys"), selected.choice_keys);
         assert_eq!(flags.contains("exact_press_detail"), selected.press_detail);
         assert_eq!(
             flags.contains("exact_layout_pan"),

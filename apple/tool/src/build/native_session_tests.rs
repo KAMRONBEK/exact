@@ -1420,12 +1420,13 @@ fn embedded_host_refuses_inline_search_cancel() {
 }
 
 #[test]
-fn keyboard_focus_links_only_for_controls_and_grid_keys_only_for_grids() {
+fn keyboard_focus_links_only_for_controls_and_group_keys_only_for_groups() {
     for (view, controls, custom, grid) in [
         ("text \"Hello\"", false, false, false),
         (r#"button "Mode" role=(text != "" ? "radio" : "button") press=go"#, true, false, false),
         ("column role=(open ? \"group\" : \"grid\"):\n      button \"Day\" press=go", true, false, true),
         ("button \"Bold\" press=go", true, false, false),
+        ("column role=\"listbox\":\n      text \"Bold\" role=\"option\" press=go", true, true, true),
         ("row role=\"button\" press=go:\n      text \"Bold\"", true, true, false),
         ("text \"Bold\" role=\"button\" press=go", true, true, false),
         ("column role=\"grid\":\n      row role=\"row\":\n        button \"Day\" role=\"gridcell\" press=go", true, true, true),

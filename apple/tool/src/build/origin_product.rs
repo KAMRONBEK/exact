@@ -312,6 +312,7 @@ pub(super) fn account_archive<'a>(
         access_disabled: hooks.access_disabled,
         link_moves: hooks.link_moves,
         drag_results: hooks.drag_results,
+        choice_keys: hooks.choice_keys,
         press_detail: hooks.press_detail,
         hover_pointer: hooks.hover_pointer,
         pointer_events: hooks.pointer_events,
@@ -408,6 +409,7 @@ pub(super) fn command(
         (hooks.owner.search_tokens, "-tokens", "exact_search_tokens"),
         (hooks.live_options, "-live-options", "exact_live_options"),
         (hooks.press_detail, "-press-detail", "exact_press_detail"),
+        (hooks.choice_keys, "-choices", "exact_choice_keys"),
         (
             hooks.apple_backdrop,
             "-apple-backdrop",

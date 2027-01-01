@@ -526,6 +526,7 @@ pub(super) fn ios_dynamic_recipe(
         (true, "exact_select_wheel"),
         (true, "exact_slider_limits"),
         (true, "exact_control_focus"),
+        (true, "exact_choice_keys"),
         (true, "exact_keyboard_context"),
         (true, "exact_suggestions"),
         (true, "exact_composition"),
@@ -673,7 +674,6 @@ pub struct UIKitFeatures {
     pub(super) multiple_dates: bool,
     pub(super) access_focus: bool,
     pub(super) pointer_titles: bool,
-    pub(super) access_disabled: bool,
     pub(super) sheet_return: bool,
     pub(super) sheet_stops: bool,
     pub(super) modal_blur: bool,
@@ -740,7 +740,9 @@ pub struct CoreArchivePlan {
     pub mac_combobox: bool,
     pub mac_access_sets: bool,
     pub mac_type_select: bool,
-    /// A toolbar or a grid is one Tab stop and takes the arrow keys.
+    pub access_disabled: bool,
+    pub choice_keys: bool,
+    /// The app uses the Mac key-view loop for group navigation.
     pub mac_key_groups: bool,
     pub mac_alert_quit: bool,
     pub mac_first_click: bool,
@@ -1154,7 +1156,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (plan.accessibility_actions, "exact_accessibility_actions"),
         (plan.uikit.access_focus, "exact_access_focus"),
         (plan.focus_pairs, "exact_focus_pairs"),
-        (plan.uikit.access_disabled, "exact_access_disabled"),
+        (plan.access_disabled, "exact_access_disabled"),
         (
             plan.uikit.scroll_drag_end || plan.scroll_drags,
             "exact_scroll_drags",
@@ -1212,6 +1214,7 @@ pub(super) fn plan_cfgs(plan: &CoreArchivePlan) -> impl Iterator<Item = &'static
         (mac && plan.mac_alert_quit, "exact_mac_alert_quit"),
         (mac && plan.mac_first_click, "exact_mac_first_click"),
         (!mac && plan.uikit.control_focus, "exact_control_focus"),
+        (plan.choice_keys, "exact_choice_keys"),
         (mac && plan.mac_key_groups, "exact_mac_key_groups"),
         (mac && plan.mac_swipes, "exact_mac_swipes"),
         (mac && plan.font_smoothing, "exact_font_smoothing"),

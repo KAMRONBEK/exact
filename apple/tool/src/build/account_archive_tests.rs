@@ -260,3 +260,55 @@ fn account_actor_archives_distinguish_source_lists() {
         assert!(args.contains(&"env.EXACT_DATA_ACTOR.force=true".into()));
     }
 }
+
+#[test]
+fn choice_readers_have_matching_session_and_collection_archives() {
+    use crate::build::{
+        prebuilt::{Recipe, ResidentKind},
+        session_archive::SessionArchive,
+    };
+    let (_, _, origin) = account_build();
+    let out = tempfile::tempdir().unwrap();
+    let target = catalogue::target(true);
+    for (view, needs_keys) in [
+        ("button \"Tea\"", false),
+        ("column role=\"listbox\":\n      text \"Tea\"", false),
+        (
+            "column role=\"listbox\":\n      text \"Tea\" role=\"option\"",
+            false,
+        ),
+        (
+            "column role=\"listbox\":\n      button \"Tea\" role=\"option\"",
+            true,
+        ),
+    ] {
+        let plan = contract::compile(&format!("component App:\n  view:\n    {view}\n")).unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, false);
+        let archive = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        assert_eq!(hooks.choice_keys, needs_keys, "Swift reader for {view}");
+        assert_eq!(archive.choice_keys, needs_keys, "session reader for {view}");
+        let (_, _, session) = archive.recipe("out", target, "rust-native", "session");
+        let (_, local) = origin_product::command(
+            out.path(),
+            (target, false),
+            ("rust-native", "shown"),
+            (false, origin.archive, &hooks),
+        )
+        .unwrap();
+        let account =
+            origin_product::account_archive("rust-native", origin.archive, &origin, &hooks);
+        let (_, remote) =
+            delivery::archive_command(target, "account-origin", Some(account), false).unwrap();
+        for (kind, args) in [("session", session), ("local", local), ("account", remote)] {
+            assert_eq!(
+                args.iter().any(|arg| arg.contains("exact_choice_keys")),
+                needs_keys,
+                "{kind} archive for {view}"
+            );
+        }
+    }
+    assert!(Recipe::new(ResidentKind::Core)
+        .rust_flags(true, None)
+        .contains("exact_choice_keys"));
+}

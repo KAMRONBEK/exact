@@ -520,3 +520,32 @@ export {
   toolbarFailures, rewrite, rewriteFailures, compose, compositionFailures, commandWork, commandFailures,
   rowLoop, rowWork, editorWork, editorExcess, literalRowSource, nestedRowSource, activeTestId,
 };
+
+import choiceKeys from '../../engine/core-engine/tests/contract/choice-keys.json';
+
+export const choices = `component App:
+  state selected = "Bold"
+  state opened = false
+  resource items = formats(selected) as shape string[]
+  action pick(name: string):
+    selected = name
+  action toggle:
+    opened = !opened
+  view:
+    column:
+      input aria-label="Before"
+      column role="listbox" aria-label="Formatting":
+        for name in items key=name:
+          text name role="option" aria-selected=(selected == name) aria-disabled=(name == "Italic") press=pick(name)
+      column role="tree" aria-label="Files":
+        text "Folder" role="treeitem" aria-expanded=opened press=toggle
+        if opened:
+          column role="group":
+            text "Notes" role="treeitem"
+        text "Readme" role="treeitem"
+      text selected testId="selection"
+`;
+export const formats = `export function formats(selected: string) {
+  return selected === "Code" ? ["Bold", "Italic", "Color", "Underline"] : ["Bold", "Italic", "Code", "Color"];
+}`;
+export {choiceKeys};

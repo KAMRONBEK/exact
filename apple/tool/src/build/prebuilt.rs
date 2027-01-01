@@ -251,6 +251,7 @@ impl Recipe {
             (shared || development || app.pinch, "exact_pinch"),
             (shared || development || app.layout_pan, "exact_layout_pan"),
             (shared || app.press_detail, "exact_press_detail"),
+            (shared || app.choice_keys, "exact_choice_keys"),
             (shared || app.apple_backdrop, "exact_apple_backdrop"),
             (shared || app.backdrop_colour, "exact_backdrop_colour"),
             (shared || app.platform_paint, "exact_platform_paint"),

@@ -77,6 +77,9 @@ pub(super) fn named(feature: &str) -> bool {
 
 /// A build that names its features keeps the sparse tables of these without the colour roles.
 pub(super) fn keeps(row: &Value) -> bool {
+    if row["name"] == "ComboReference" {
+        return named("mac_combobox") || named("choice_keys");
+    }
     if row["name"] == "SliderLimits" {
         return named("slider_limits");
     }
@@ -90,7 +93,6 @@ pub(super) fn keeps(row: &Value) -> bool {
         return named("suggestions");
     }
     [
-        "mac_combobox",
         "text_language",
         "scroll_clip",
         "hover_look",

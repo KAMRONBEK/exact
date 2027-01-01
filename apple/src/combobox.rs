@@ -13,6 +13,12 @@ pub unsafe extern "C" fn exact_snapshot_combo_reference(
     let names = scene
         .row::<exact_scene::ComboReference>(node)
         .map_or("", |(_, text)| text.as_str());
+    let (id, field) = names.split_once('\0').unwrap_or_default();
+    let names = if scene.role(node) == Some(exact_scene::Role::Combobox) {
+        field
+    } else {
+        id
+    };
     *count = names.len();
     names.as_ptr()
 }

@@ -1,7 +1,7 @@
-check = "env RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_host_appkit --cfg exact_list_selection --cfg exact_localized --cfg exact_slider_text' cargo test --no-fail-fast -p exact-core-engine -p exact-core-plan -p exact-core-layout --features exact-core-engine/development --lib --test all --test scroll_allocation --test wake_allocations -- --skip oracle::"
+check = "env RUSTFLAGS='--cfg exact_native --cfg exact_dialogs --cfg exact_host_appkit --cfg exact_list_selection --cfg exact_localized --cfg exact_slider_text --cfg exact_choice_keys' cargo test --no-fail-fast -p exact-core-engine -p exact-core-plan -p exact-core-layout --features exact-core-engine/development --lib --test all --test scroll_allocation --test wake_allocations -- --skip oracle::"
 hourly_seconds = 97.0
 gate = false
 platform = "macos"
 package = "exact-core-engine"
 paths = ["apps/apple-list/outline"]
-reason = "Run the tests of the engine, the plan and the layout as a Mac app links them, with AppKit's rules, native dialogs, list selection and live edits, and the census of what AppKit admits. The oracle comparisons stay with the generated and field-event rows."
+reason = "Run the tests of the engine, the plan and the layout as a Mac app links them, with AppKit's rules, native dialogs, list selection, listbox and tree keys and live edits, and the census of what AppKit admits. The oracle comparisons stay with the generated and field-event rows."

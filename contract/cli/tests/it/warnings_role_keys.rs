@@ -210,25 +210,29 @@ fn a_group_is_named_by_what_an_aria_controls_can_evaluate_to() {
 }
 
 #[test]
-fn list_and_tree_keys_are_supplied_only_on_the_web() {
+fn list_and_tree_keys_need_an_action_on_apple_hosts() {
     for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
-        let src = source(&format!(
-            "column role=\"{group}\"\n  text \"Bold\" role=\"{item}\""
-        ));
-        for host in ["web", "ios", "macos", "android", "windows", "linux"] {
-            let report = contract::CompileSession::new().check_path_source_for_target(
-                std::path::Path::new("app.contract"),
-                &src,
-                Some(host),
-            );
-            assert!(report.ok, "{:?}", report.diagnostics);
-            let warning = report
-                .diagnostics
-                .iter()
-                .find(|d| d.error.id == "lower-role-keys");
-            assert_eq!(warning.is_some(), host != "web", "{host} {group}");
-            if let Some(d) = warning {
-                assert!(d.error.message.contains(host), "{}", d.error.message);
+        for action in ["", r#" press=keys("Bold")"#] {
+            let src = source(&format!(
+                "column role=\"{group}\"\n  text \"Bold\" role=\"{item}\"{action}"
+            ));
+            for host in ["web", "ios", "macos", "android", "windows", "linux"] {
+                let report = contract::CompileSession::new().check_path_source_for_target(
+                    std::path::Path::new("app.contract"),
+                    &src,
+                    Some(host),
+                );
+                assert!(report.ok, "{:?}", report.diagnostics);
+                let warning = report
+                    .diagnostics
+                    .iter()
+                    .find(|d| d.error.id == "lower-role-keys");
+                let supplied =
+                    host == "web" || matches!(host, "ios" | "macos") && !action.is_empty();
+                assert_eq!(warning.is_none(), supplied, "{host} {group} {action}");
+                if let Some(d) = warning {
+                    assert!(d.error.message.contains(host), "{}", d.error.message);
+                }
             }
         }
     }

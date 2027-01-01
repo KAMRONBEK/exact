@@ -46,7 +46,7 @@ extension SessionView: ControlEnvironment {
   // A toolbar chooses its entry while the page may still be waiting for a key window.
   func focusCandidate(_ stop: FocusStop, _ scene: Snapshot) -> UIControl? {
     let id = stop.id
-    guard scene.controlStop(id) == stop, !scene.inert(id),
+    guard scene.controlStop(id) == stop, !scene.inert(id), !unavailableChoice(scene, id),
       scene.acceptsTarget(id, generation: stop.generation), let view = views[id] as? UIControl,
       view.isEnabled, view.canBecomeFocused,
       !scene.focusPath(id).contains(where: scene.displayNone),
@@ -87,7 +87,11 @@ extension SessionView: ControlEnvironment {
   return host.focusControl(stop)
 }
 
-private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { nil }
+private func unavailableChoice<T>(_: T, _: UInt32) -> Bool { false }
+private func choiceReferencesChanged<T>(_: T) -> Bool { false }
+private func focusGrid(_: some UIView, _: Snapshot, _: UInt32, releasing: Bool) -> FocusGroup? {
+  nil
+}
 
 @MainActor func holdControlFocus(_ host: SessionView, _ revision: Revision) -> ControlRecovery {
   ControlRecovery(host, revision)
@@ -99,7 +103,10 @@ private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { 
 
   init(_ host: SessionView, _ revision: Revision) {
     guard let scene = host.snapshot, let stop = host.focusedControl(scene) else { return }
-    if revision.header.whole == 0 && revision.removals.isEmpty {
+    // A separate controller can release a group without changing the focused item's path.
+    let releasing =
+      choiceReferencesChanged(revision) && [.option, .treeitem].contains(scene.role(stop.id))
+    if !releasing && revision.header.whole == 0 && revision.removals.isEmpty {
       let path = Set(scene.focusPath(stop.id))
       guard
         revision.nodes.contains(where: { path.contains($0.node) })
@@ -107,7 +114,7 @@ private func focusGrid(_: some UIView, _: Snapshot, _: UInt32) -> FocusGroup? { 
       else { return }
     }
     let group: FocusGroup
-    if let grid = focusGrid(host, scene, stop.id) {
+    if let grid = focusGrid(host, scene, stop.id, releasing: releasing) {
       group = grid
     } else {
       guard let parent = UInt32(exactly: scene.parent(stop.id)) else { return }

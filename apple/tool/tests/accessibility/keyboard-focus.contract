@@ -164,6 +164,9 @@ component Home(visitId: string):
             outline="thin solid #ff00ff"
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
         row padding=40 gap=16 color="#00ffff":
+          column role="listbox" aria-label="Paper":
+            button "Letter" role="option" press=leave
+            button "Legal" role="option" appearance="none" class=Tool press=leave
           button "Cancel" press=leave
           if !hide:
             button "Remove" appearance="none" width=96 height=44 press=hideButton:
@@ -176,6 +179,18 @@ component Home(visitId: string):
               outline="4px solid"
 
 component Deck(visitId: string):
+  state expanded = false
+  state chosen = "Coffee"
+  state claimed = true
+  action release:
+    claimed = false
+  state unavailable = false
+  action lock:
+    unavailable = true
+  action choose(name: string):
+    chosen = name
+  action expand:
+    expanded = !expanded
   state hidden = false
   state next = false
   state mark = false
@@ -216,6 +231,43 @@ component Deck(visitId: string):
         row role="toolbar" aria-label="Interaction":
           button "Enabled" press=add
       text `Mark ${mark} Mute ${mute}`
+      column role="listbox" id="drinks" aria-label="Drinks":
+        for name in ["Tea", "Water", "Coffee", "Cola"] key=name:
+          text name role="option" aria-disabled=(name == "Water") aria-selected=(name == chosen) press=choose(name)
+      column role="tree" aria-label="Files" direction="rtl":
+        button "Folder" role="treeitem" aria-expanded=expanded press=expand
+        if expanded:
+          column role="group":
+            button "Notes" role="treeitem" press=choose("Notes")
+        button "Readme" role="treeitem" appearance="none" width=128 height=44 press=choose("Readme"):
+          :focus-visible:
+            background-color="#00ff00"
+      row role="listbox" aria-orientation="horizontal" direction="rtl":
+        button "East" role="option" aria-disabled=unavailable press=lock
+        column aria-disabled=unavailable:
+          button "Middle" role="option" press=lock
+        button "West" role="option" press=lock
+      row:
+        button "Show" aria-controls=(unavailable ? "drinks" : "items") press=add
+        column id="items" role="tree":
+          button "Child" role="treeitem" press=add
+        column role="listbox" aria-activedescendant="other":
+          button "Other" id="other" role="option" press=add
+      row:
+        input role="combobox" placeholder="Find fruit" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
+        column role="listbox" id="results" aria-label="Results":
+          button "Apple" role="option" id="apple" press=add
+      row:
+        button "Claim" aria-controls=(claimed ? "claimed" : "results") press=release
+        row role="tree" id="claimed":
+          column role="group" aria-disabled=true:
+            button "Stale" role="treeitem" press=release
+          button "Ready" role="treeitem" press=add
+        row role="tree":
+          column role="treeitem" aria-selected=true:
+            column role="group":
+              button "Nested" role="treeitem" press=add
+          button "Peer" role="treeitem" aria-selected=true press=add
       list height=80:
         for title in ["One", "Two"] key=title:
           text title

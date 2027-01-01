@@ -1,8 +1,12 @@
 import UIKit
 
+extension SceneRole {
+  var choiceGroup: Bool { self == .listbox || self == .tree }
+}
+
 private func boundary(_ role: SceneRole) -> Bool {
   switch role {
-  case .grid, .toolbar, .tablist, .radiogroup, .menu, .dialog: return true
+  case .grid, .tree, .listbox, .toolbar, .tablist, .radiogroup, .menu, .dialog: return true
   default: return false
   }
 }
@@ -10,7 +14,8 @@ private func boundary(_ role: SceneRole) -> Bool {
 extension Snapshot {
   fileprivate func keyGroupOwner(_ id: UInt32) -> UInt32? {
     guard let root = focusPath(id).first(where: { boundary(role($0)) }) else { return nil }
-    return role(root) == .grid || role(root).pageToolbar ? root : nil
+    let kind = role(root)
+    return kind == .grid || kind.pageToolbar || kind.choiceGroup ? root : nil
   }
 }
 
@@ -24,7 +29,9 @@ private struct Member {
 private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], supplied: Bool) {
   let toolbar = scene.role(root).pageToolbar
   var controls: [Member] = []
-  var supplied = false
+  let owner = scene.role(root)
+  let choice = owner.choiceGroup
+  var supplied = choice && choiceControlled(scene, root)
   func visit(_ id: UInt32, row: UInt32?, cell: UInt32?, selected: Bool) {
     guard let node = scene.node(id) else { return }
     let role = scene.role(id)
@@ -35,13 +42,18 @@ private func members(_ scene: Snapshot, _ root: UInt32) -> (controls: [Member], 
       supplied = true
     }
     var (row, cell) = (row, cell)
-    switch role {
-    case .row: (row, cell) = (id, nil)
-    case .gridcell: if row != nil && cell == nil { cell = id }
-    default: break
+    if choice {
+      let matches = role == (owner == .tree ? .treeitem : .option)
+      (row, cell) = matches ? (root, id) : (nil, nil)
+    } else {
+      switch role {
+      case .row: (row, cell) = (id, nil)
+      case .gridcell: if row != nil && cell == nil { cell = id }
+      default: break
+      }
     }
     let authored: ExactSceneAuthored? = scene.row(id, .authored)
-    let chosen = selected || (authored?.state ?? 0) & SceneState.selected != 0
+    let chosen = (!choice && selected) || (authored?.state ?? 0) & SceneState.selected != 0
     if toolbar, let stop = scene.controlStop(id) {
       controls.append(Member(stop: stop, row: root, cell: id, selected: false))
     } else if let row, let cell, let stop = scene.controlStop(id) {
@@ -62,9 +74,17 @@ struct GroupChanges {
 @MainActor func groupChanges(_ host: SessionView, _ revision: Revision) -> GroupChanges? {
   guard let scene = host.snapshot else { return nil }
   var roots = Set<UInt32>()
+  // A controller can change its target without publishing either group again.
+  if revision.header.whole == 0 && choiceReferencesChanged(revision) {
+    for id in scene.all where scene.role(id).choiceGroup {
+      roots.insert(id)
+    }
+  }
   func retire(_ id: UInt32, _ next: SceneRole?) {
     let old = scene.role(id)
-    guard old != next, old == .grid || old.pageToolbar || old == .row || old == .gridcell,
+    guard old != next,
+      old.pageToolbar || old.choiceGroup
+        || [.grid, .row, .gridcell, .option, .treeitem].contains(old),
       let root = scene.keyGroupOwner(id)
     else { return }
     roots.insert(root)
@@ -75,7 +95,7 @@ struct GroupChanges {
   }
   let entries = changedToolbarEntries(scene, revision)
   guard !roots.isEmpty || !entries.isEmpty else { return nil }
-  let retired = Set(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
+  let retired = roots.union(roots.flatMap { members(scene, $0).controls.map { $0.stop.id } })
   return GroupChanges(retired: retired, entries: entries)
 }
 
@@ -98,9 +118,12 @@ struct GroupChanges {
   }
   var roots = ancestors.union(changed)
   roots.formUnion(gates)
-  if let previous { roots.formUnion(previous.entries) }
+  if let previous {
+    roots.formUnion(previous.entries)
+    roots.formUnion(previous.retired)
+  }
   for root in roots
-  where scene.role(root) == .grid || scene.role(root).pageToolbar {
+  where scene.role(root) == .grid || scene.role(root).pageToolbar || scene.role(root).choiceGroup {
     let (controls, supplied) = members(scene, root)
     let identifier = supplied ? nil : "exact.\(ObjectIdentifier(host)).\(root)"
     var entering = !supplied && scene.role(root).pageToolbar
@@ -113,18 +136,25 @@ struct GroupChanges {
           rawValue: UIFocusGroupPriority.previouslyFocused.rawValue - 1)
         entering = false
       } else {
-        view.focusGroupPriority = member.selected && !supplied ? .prioritized : .ignored
+        view.focusGroupPriority =
+          member.selected && !supplied
+            && (!scene.role(root).choiceGroup || !choiceHidden(scene, member.stop.id, root))
+          ? .prioritized : .ignored
       }
     }
   }
 }
 
 /// Use the window coordinates of cells, including layout rows with no view of their own.
-@MainActor func focusGrid(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) -> FocusGroup? {
+@MainActor func focusGrid(
+  _ host: SessionView, _ scene: Snapshot, _ id: UInt32, releasing: Bool = false
+) -> FocusGroup? {
   guard let root = scene.keyGroupOwner(id) else { return nil }
   let (controls, supplied) = members(scene, root)
-  guard !supplied, controls.contains(where: { $0.stop.id == id }) else { return nil }
-  if scene.role(root).pageToolbar {
+  guard !supplied || releasing && scene.role(root).choiceGroup && choiceControlled(scene, root),
+    controls.contains(where: { $0.stop.id == id })
+  else { return nil }
+  if scene.role(root) != .grid {
     let row = controls.compactMap { member -> FocusGroupCell? in
       guard host.focusView(member.stop, scene) != nil else { return nil }
       return FocusGroupCell(stops: [member.stop])
@@ -182,11 +212,14 @@ extension SessionView {
       let key = UIKeyCommand(input: input, modifierFlags: modifiers, action: #selector(moveGrid))
       key.wantsPriorityOverSystemBehavior = true
       key.allowsAutomaticMirroring = false
+      if #available(iOS 26, *), scene.role(group.id).choiceGroup, input == " " || input == "\r" {
+        key.repeatBehavior = .nonRepeatable
+      }
       return key
     }
     var inputs = arrows + ends
-    if scene.role(group.id).pageToolbar, let control = focusView(stop, scene),
-      control.canActivateToolbarItem
+    if scene.role(group.id).choiceGroup
+      || scene.role(group.id).pageToolbar && focusView(stop, scene)?.canActivateToolbarItem == true
     {
       inputs += [" ", "\r"]
     }
@@ -196,8 +229,13 @@ extension SessionView {
 
   @objc func moveGrid(_ key: UIKeyCommand) {
     guard let scene = snapshot, let stop = focusedControl(scene),
-      let group = focusGrid(self, scene, stop.id), let at = group.around(stop)
+      let group = focusGrid(self, scene, stop.id)
     else { return }
+    if scene.role(group.id).choiceGroup {
+      if choiceCommand(self, scene, group, stop, key) { showKeyboardLook(self) }
+      return
+    }
+    guard let at = group.around(stop) else { return }
     // The group's layout flag can describe scrolling. Compare the ends of this row in the window.
     func runsLeft() -> Bool {
       guard let first = views[(at.before.last ?? stop).id],
@@ -230,3 +268,18 @@ extension SessionView {
 }
 
 @MainActor private func showKeyboardLook<T>(_: T) {}
+
+private func choiceHidden<T>(_: T, _: UInt32, _: UInt32) -> Bool { false }
+private func choiceCommand<T>(_: T, _: Snapshot, _: FocusGroup, _: FocusStop, _: UIKeyCommand)
+  -> Bool
+{ false }
+
+private func choiceControlled<T>(_: T, _: UInt32) -> Bool { false }
+private func choiceReferencesChanged<T>(_: T) -> Bool { false }
+
+func unavailableChoice(_ scene: Snapshot, _ id: UInt32) -> Bool {
+  guard [.option, .treeitem].contains(scene.role(id)), let root = scene.keyGroupOwner(id),
+    scene.role(root).choiceGroup
+  else { return false }
+  return choiceHidden(scene, id, root) && !choiceControlled(scene, root)
+}

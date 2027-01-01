@@ -15,6 +15,21 @@ fn unreadable_caltrain_fixture_is_internal() {
 }
 
 #[test]
+fn canvas_choice_keys_need_a_control_or_a_reloadable_host() {
+    for (item, keys) in [("text", false), ("button", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    column role=\"listbox\":\n      {item} \"Tea\" role=\"option\"\n"
+        )).unwrap();
+        for resident in [false, true] {
+            assert_eq!(
+                Configuration::for_plan(&plan, resident).choice_keys,
+                keys || resident
+            );
+        }
+    }
+}
+
+#[test]
 fn canvas_button_hints_follow_the_plan_or_reload_capability() {
     let app = tempfile::tempdir().unwrap();
     let entry = app.path().join("app.contract");

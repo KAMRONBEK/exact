@@ -268,3 +268,16 @@ pub(super) fn exercise_mail(ibex: bool) {
         assert_eq!(actions[action]["work"]["created"], 0, "{action}");
     }
 }
+
+#[test]
+#[ignore = "sends keys to a listbox and a tree in a background AppKit window"]
+fn choice_keys_on_appkit() {
+    for worker in [false, true] {
+        exercise_list_fixture(
+            worker,
+            "ChoiceKeys",
+            include_str!("choices.contract"),
+            include_str!("ChoiceKeysWindow.swift"),
+        );
+    }
+}

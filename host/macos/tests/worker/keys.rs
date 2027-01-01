@@ -242,3 +242,55 @@ fn idle_editor_preparation_requires_keyboard_focus_and_a_shared_editor() {
         }
     }
 }
+
+#[test]
+fn only_possible_key_groups_link_navigation() {
+    let config = MacosAppConfig::defaults_for("Groups");
+    let passive = contract::compile(
+        "component App:\n  view:\n    column role=\"listbox\":\n      text \"Tea\" role=\"option\"\n",
+    ).unwrap();
+    let flags = select_for_plan(&passive, &config, true).archive_plan;
+    assert!(!flags.choice_keys && !flags.mac_key_groups);
+    for (attr, linked) in [
+        ("", false),
+        (r#"role="group""#, false),
+        (r#"role=(first ? "group" : "list")"#, false),
+        (r#"role="listbox""#, true),
+        (r#"role="listbox" aria-disabled=true"#, true),
+        (r#"role="tree""#, true),
+        (r#"role="toolbar""#, true),
+        (r#"role="grid""#, true),
+        (r#"role=(first ? "group" : "grid")"#, true),
+        (r#"role=(first ? "toolbar" : "group")"#, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state first = true\n  view:\n    column {attr}:\n      button \"Go\"\n"
+        ))
+        .unwrap();
+        let selected = select_for_plan(&plan, &config, true);
+        let (header, swift) = emit_links(&selected);
+        let choices = attr.contains("listbox") || attr.contains("tree");
+        assert_eq!(header.contains("exact_apple_choice_key"), choices, "{attr}");
+        assert_eq!(
+            selected
+                .archive_plan
+                .product_rustflags()
+                .contains(&"exact_access_disabled"),
+            attr.contains("aria-disabled"),
+            "{attr}"
+        );
+        assert_eq!(header.contains("ExactFocusCell"), linked, "{attr}");
+        assert_eq!(
+            header.contains("exact_apple_recovery_order"),
+            linked,
+            "{attr}"
+        );
+        assert_eq!(selected.archive_plan.mac_key_groups, linked, "{attr}");
+        assert_eq!(
+            swift.contains(include_str!("../../swift/GroupKeys.swift").trim()),
+            linked,
+            "{attr}"
+        );
+        assert_eq!(swift.contains("struct Held {}"), !linked, "{attr}");
+    }
+}
