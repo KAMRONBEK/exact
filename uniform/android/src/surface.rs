@@ -668,6 +668,7 @@ impl Gpu {
     /// Lets go of the tiles of a surface that nothing shows any longer.
     pub fn clear(&mut self, surface: &mut Surface) {
         self.rest(surface);
+        surface.done(self.done());
         self.free(&surface.tiles.clear());
         (surface.changed, surface.lowered) = (true, None);
     }

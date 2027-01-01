@@ -149,7 +149,7 @@ impl Renderer {
     }
 
     /// How many pixels its pictures have.
-    fn held(&self) -> i64 {
+    pub(crate) fn held(&self) -> i64 {
         self.pictures.keys().map(RasterKey::pixels).sum()
     }
 

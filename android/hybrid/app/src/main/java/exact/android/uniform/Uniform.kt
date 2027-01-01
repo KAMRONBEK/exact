@@ -25,7 +25,6 @@ import exact.android.images.ImageStore
 import java.io.File
 import java.nio.ByteBuffer
 import kotlin.concurrent.thread
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 internal const val UNIFORM = true
@@ -252,8 +251,8 @@ internal class UniformPage {
     private val controls = ControlPictures()
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
-    /** Whether the canvas has the pixels of the screen, for what is painted now. */
-    private var onPixels = false
+    /** Whether what is painted now can show aslant. */
+    private var turned = false
     /** The canvas of the page or dialog that is drawn now. Any other is recorded, and shown elsewhere. */
     private var direct: Canvas? = null
     private val main = Handler(Looper.getMainLooper())
@@ -680,8 +679,8 @@ internal class UniformPage {
                 shown.ports.groupBy { port -> all.lastOrNull { holds(host, shown.items[it], port.mover) } }
             else -> emptyMap()
         }
-        val before = onPixels
-        onPixels = onPixels(canvas)
+        val before = turned
+        turned = isTurned(host, canvas)
         // The host stretches a scroller that is pulled past its end, until it has gone back.
         val pulled = if (host.edges.active) shown.ports.find { it.node == host.activeScrollId } else null
         val held = if (pulled == null) emptyList() else all.filter { holds(host, shown.items[it], pulled.mover) }
@@ -699,15 +698,15 @@ internal class UniformPage {
                 canvas.restoreToCount(save)
             }
             stretch(host, canvas, shown, pulled) {
-                onPixels = onPixels(it)
+                turned = isTurned(host, it)
                 items(host, it, shown, span, ends, pulled.node)
             }
-            onPixels = onPixels(canvas)
+            turned = isTurned(host, canvas)
             items(host, canvas, shown, span.last + 1..all.last, ends)
         }
         // A scroller can have nothing but fields.
         ends[null]?.forEach { over(host, canvas, shown, it) }
-        onPixels = before
+        turned = before
     }
 
     /** Whether [item] is in the layers that move with a scroller, or in those of what does not scroll, for 0. */
@@ -785,9 +784,11 @@ internal class UniformPage {
         if (cuts) shown.cut(canvas, round) else shown.skipCut()
         canvas.translate(x, y)
         val count = shown.int()
-        // Off the pixels, the edges of two tiles share a pixel, and only their sum covers it.
-        val adds = count > 1 && !onPixels
+        // Aslant, the edges of two tiles share pixels, and only their sum covers those. It takes a picture of the screen.
+        val adds = count > 1 && turned
         if (adds) canvas.saveLayer(null, null)
+        // Without this the edge of two tiles goes to one of them, wherever it is in a pixel.
+        paint.isAntiAlias = count == 1 || turned
         paint.blendMode = if (adds) BlendMode.PLUS else null
         repeat(count) {
             val left = shown.int()
@@ -813,17 +814,19 @@ internal class UniformPage {
             }
         }
         paint.blendMode = null
+        paint.isAntiAlias = true
         canvas.restoreToCount(save)
     }
 
-    /** Whether a canvas is drawn as it is and only moved, by whole pixels. */
-    private fun onPixels(canvas: Canvas): Boolean {
-        if (canvas !== direct) return false
+    /**
+     * Whether a canvas is turned, or is one that is recorded and can be shown so. That of a page that slides away is not
+     * shown so, unless its author gave it keyframes.
+     */
+    private fun isTurned(host: ExactCanvasView, canvas: Canvas): Boolean {
+        if (canvas !== direct && (PAGE_KEYFRAMES || !host.recordsPage)) return true
         @Suppress("DEPRECATION") canvas.getMatrix(matrix)
         matrix.getValues(numbers)
-        val (x, y) = numbers[Matrix.MTRANS_X] to numbers[Matrix.MTRANS_Y]
-        matrix.postTranslate(-x, -y)
-        return matrix.isIdentity && abs(pastPixel(x)) < 0.01f && abs(pastPixel(y)) < 0.01f
+        return numbers[Matrix.MSKEW_X] != 0f || numbers[Matrix.MSKEW_Y] != 0f
     }
 
     /** Has the host draw the box that moves which `within` names at `at`. */

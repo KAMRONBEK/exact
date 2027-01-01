@@ -953,6 +953,30 @@ fn a_page_that_is_cleared_lets_go_of_its_pictures() {
 }
 
 #[test]
+fn a_page_out_of_sight_keeps_as_many_pictures_as_there_is_room_for() {
+    let mut window = Window::new(&album(40));
+    window.plan(0);
+    for key in &window.wanted {
+        window.tiles.give(*key, key.resample(&halves(4, 2)));
+    }
+    window.plan(0);
+    let pictures = window.pictures;
+    let mut keep = |spare| {
+        let mut frame = Frame {
+            commands: vec![],
+            bytes: vec![],
+        };
+        let left = window.tiles.keep(spare, &mut frame);
+        (left, pictures::made(&frame)[1])
+    };
+    let (room, _) = keep(i64::MAX);
+    assert_eq!(keep(room), (room, 0));
+    let (left, ended) = keep(room - 1);
+    assert!(0 < left && left < room && 0 < ended);
+    assert_eq!(keep(0), (0, pictures - ended));
+}
+
+#[test]
 fn a_picture_that_ends_frees_its_textures_of_every_size() {
     let mut window = Window::new(&album(40));
     window.plan(0);

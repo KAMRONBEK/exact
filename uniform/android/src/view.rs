@@ -17,7 +17,8 @@ use exact_painted::{APART, Part, Read, movers};
 use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
+    QuickSet, RasterKey, SPARE, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers,
+    again,
 };
 use exact_vector::shapes;
 use std::{
@@ -160,8 +161,10 @@ pub struct View {
     gpu: Gpu,
     /// The page, by [`PAGE`], and each dialog, sheet or box that moves, by its node.
     surfaces: QuickMap<u32, Surface>,
-    /// The surfaces of what ended, the latest last, each with the node it was for.
+    /// The surfaces of what ended, the latest last, each with the node it was for. Their pictures have at most `spare`
+    /// pixels together.
     ended: Vec<(u32, Surface)>,
+    spare: i64,
     /// The page and each dialog or sheet, with the boxes that the host moves in it.
     roots: QuickMap<u32, Vec<Moved>>,
     /// The translucent boxes around those that move, for as long as they do. What fades together is one
@@ -219,6 +222,7 @@ impl View {
             gpu,
             surfaces: QuickMap::default(),
             ended: vec![],
+            spare: 0,
             roots: QuickMap::default(),
             faded: QuickSet::default(),
             views: QuickSet::default(),
@@ -503,6 +507,7 @@ impl View {
             self.stands.clear();
         }
         self.workers.age();
+        self.leave();
         let surfaces = self.surfaces.values_mut();
         let ended = self.ended.iter_mut().map(|(_, surface)| surface);
         surfaces.chain(ended).for_each(|it| self.gpu.rest(it));
@@ -604,6 +609,7 @@ impl View {
             self.changed();
         }
         if top == PAGE {
+            self.spare = SPARE * i64::from(size.width) * i64::from(size.height);
             (self.tiled, self.wholes) = (self.tiled + 1, 0);
             if self.tiled == SETTLED {
                 self.gpu.end_ring();
@@ -659,6 +665,7 @@ impl View {
             return Some(true);
         }
         self.moves = false;
+        self.spare = SPARE * i64::from(size.width) * i64::from(size.height);
         if self.roots.insert(PAGE, moves).is_none() {
             self.begin(PAGE);
             self.changed();
@@ -977,11 +984,15 @@ impl View {
 
     fn begin(&mut self, node: u32) {
         let same = self.ended.iter().position(|(was, _)| *was == node);
-        let at = same.or((self.ended.len() > ENDED).then_some(0));
-        let surface = match at {
+        let gone = |(was, _): &(u32, Surface)| self.scene.item(*was).is_none();
+        let at = same
+            .or_else(|| self.ended.iter().position(gone))
+            .or((self.ended.len() > ENDED).then_some(0));
+        let mut surface = match at {
             Some(at) => self.ended.remove(at).1,
             None => self.gpu.surface(),
         };
+        surface.changed = true;
         self.surfaces.insert(node, surface);
     }
 
@@ -994,6 +1005,25 @@ impl View {
         self.ended.push((node, surface));
         if let Some(at) = self.ended.len().checked_sub(ENDED + 1) {
             self.gpu.clear(&mut self.ended[at].1);
+        }
+        self.leave();
+    }
+
+    /// Lets go of all that is kept for what left the scene, as it does not come back, and of the pictures of the rest of
+    /// what ended that are too many. The latest keeps its own first.
+    fn leave(&mut self) {
+        let mut frame = ends(std::iter::empty());
+        let mut spare = self.spare;
+        for (node, surface) in self.ended.iter_mut().rev() {
+            if self.scene.item(*node).is_some() {
+                spare -= surface.tiles.keep(spare, &mut frame);
+            } else {
+                self.gpu.clear(surface);
+                surface.tiles.keep(0, &mut frame);
+            }
+        }
+        if !frame.commands.is_empty() {
+            self.gpu.give(frame, vec![]);
         }
     }
 

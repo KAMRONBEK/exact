@@ -25,7 +25,7 @@ const LENT: i64 = 12;
 /// Where the system cannot, one screen's worth is kept of a page that is gone. Of what is scrolled
 /// away only its pictures are kept, as many screens' worth. They take less memory than its tiles, and
 /// the GPU draws a tile fast once they are made.
-pub(crate) const SPARE: i64 = 4;
+pub const SPARE: i64 = 4;
 /// The shortest side of a tile in device pixels, unless its layer shows less.
 const SHORTEST: i32 = 128;
 /// How far ahead of a scroll, in parts of the view, pictures are wanted once it has begun.
@@ -516,6 +516,13 @@ impl Tiles {
             self.renderer.forget(&mut frame, &QuickSet::default(), 0);
         }
         frame
+    }
+
+    /// Lets go of the pictures of a page that is out of sight, by a frame, but for as many as have `spare` pixels.
+    /// Gives how many pixels are left.
+    pub fn keep(&mut self, spare: i64, frame: &mut Frame) -> i64 {
+        self.renderer.forget(frame, &QuickSet::default(), spare);
+        self.renderer.held()
     }
 
     /// Takes back a plan's frame that was submitted, as [`Renderer::reuse`] does.

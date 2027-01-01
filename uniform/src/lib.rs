@@ -72,7 +72,7 @@ pub use said::Said;
 pub use shade::Shade;
 pub use shadow::{Blurred, Shadow};
 pub use texts::Texts;
-pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, Shows, Tile, Tiles};
+pub use tiles::{Layer, LayerKey, Memory, Place, Plan, Port, SPARE, Shows, Tile, Tiles};
 pub use vector::Vectors;
 pub use wash::Wash;
 pub use whole::{Spans, Whole};
