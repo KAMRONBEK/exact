@@ -56,7 +56,7 @@ component App:
             assert!(
                 out.findings
                     .iter()
-                    .any(|e| e.message.contains("scheduleLocal")
+                    .any(|e| e.message.contains("@exact/notifications")
                         && e.message.contains(&format!("host.linux.{key}"))),
                 "{cmd} {key} {:?}",
                 out.findings
@@ -131,7 +131,7 @@ component App:
             assert!(
                 out.findings
                     .iter()
-                    .any(|e| e.message.contains("scheduleLocal") && e.message.contains(name)),
+                    .any(|e| e.message.contains("@exact/notifications") && e.message.contains(name)),
                 "{cmd} {name} {:?}",
                 out.findings
             );
@@ -158,9 +158,25 @@ component App:
     }
     manifest["rust"] = json!({"module":{"package":"sample-logic"}});
     let rust = with_grant(manifest);
+    // Without a collection, the Rust package answers queries beside the reminders.
+    let collection = br#"use scheduleLocal as post from "@exact/notifications"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  action remind:
+    post(id="one", title="Review")
+  view:
+    column:
+      button "Remind" press=remind
+      list virtualized=true height=200 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#;
     conflict(
         "rust.module.package",
-        &[("app.contract", source), ("app.json", rust.as_bytes())],
+        &[("app.contract", collection), ("app.json", rust.as_bytes())],
     );
     let departure = include_str!("../../../host/linux/trials/gtk/departure/app.contract").replace(
         "  action follow:",

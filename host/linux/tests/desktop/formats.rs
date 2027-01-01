@@ -403,7 +403,7 @@ fn listener(kind: &str, source: &str) -> Host {
     column:
       {kind} id="{ID}" aria-label="Draft" value=body input=edit select=hear testId="{ID}" height=80
       text body testId="body"
-      text heard testId="heard"
+      text `Heard:${{heard}}` testId="heard"
 "#
     );
     let plan = contract::compile(&source).unwrap();
@@ -530,8 +530,8 @@ fn seeded_select_runs_the_action_of_the_shown_field() {
         frame.controls.iter().find(named).unwrap().title.clone()
     };
     for (kind, heard) in [
-        (MARKDOWN.to_owned(), "[bold|true|l|u|]"),
-        (format!("{MARKDOWN} readonly=true"), ""),
+        (MARKDOWN.to_owned(), "Heard:[bold|true|l|u|]"),
+        (format!("{MARKDOWN} readonly=true"), "Heard:"),
     ] {
         let host = listener(&kind, "**a**");
         let field = target(&host, ID);
