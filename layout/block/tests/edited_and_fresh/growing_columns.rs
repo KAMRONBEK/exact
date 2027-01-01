@@ -603,3 +603,23 @@ fn a_growing_text_that_is_a_column_keeps_its_item_as_tall_as_its_lines() {
         }
     }
 }
+
+/// A box that reaches beyond its place adds only its place to the content of a growing item.
+#[test]
+fn a_growing_item_is_no_higher_for_a_box_in_it_that_reaches_up() {
+    let mut reaches = column();
+    reaches.flex_outset = Some(Box::new(FlexOutset {
+        by: [units(20), units(0), units(0), units(0)],
+        fixed: units(0),
+        unheld: units(0),
+    }));
+    (reaches.padding[2], reaches.flex_shrink) = (px(20.), 0.);
+    let inner = node(sized(px(30.), px(10.)), vec![]);
+    let grows = growing(Display::Flex, LengthValue::Percent(0.), LengthValue::Auto);
+    let grows = node(grows, vec![node(reaches, vec![inner])]);
+    for (height, item) in [(0., 10), (15., 15)] {
+        let page = node(screen(height), vec![grows.clone()]);
+        let found = turns(&in_width(320), &page, &[], Lay::Fresh).0;
+        assert_eq!(found[0][1].2.height, units(item));
+    }
+}
