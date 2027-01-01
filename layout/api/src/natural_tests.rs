@@ -155,3 +155,75 @@ fn a_change_in_a_child_ends_what_is_kept_of_its_parent() {
     );
     assert!(!keep_that_none_changes(&tree, &arena, &asked, child));
 }
+
+/// A column around a row whose item holds a percentage height, which leaves the row as it is at the
+/// height of its content: the column, the row, and the item and a box in it.
+fn row_with_a_percentage() -> (SimpleTree, [NodeKey; 4]) {
+    use LengthValue::{Auto, Percent, Px};
+    let sized = |size, ratio: Option<AspectRatio>| BoxStyle {
+        display: Display::Block,
+        size,
+        aspect_ratio: ratio,
+        ..Default::default()
+    };
+    let mut tree = SimpleTree::default();
+    let outer = tree.insert(None, column());
+    let row = BoxStyle {
+        display: Display::Flex,
+        ..Default::default()
+    };
+    let row = tree.insert(Some(outer), row);
+    let item = tree.insert(Some(row), column());
+    tree.insert(Some(item), sized([Px(20.), Percent(0.5)], None));
+    let inner = tree.insert(Some(item), column());
+    let ratio = Some(AspectRatio::new(2., 1.));
+    tree.insert(Some(inner), sized([Px(20.), Auto], ratio));
+    (tree, [outer, row, item, inner])
+}
+
+fn reads_height(tree: &SimpleTree, arena: &FragmentArena, node: NodeKey) -> bool {
+    reads_percent_inside(tree, arena, (node, &tree.node_info(node)), 1, true)
+}
+
+/// The search for what can change in a row keeps its answer for the row alone. To keep one for
+/// each box in it costs a first layout more than the search.
+#[test]
+fn a_search_keeps_no_answer_for_the_boxes_in_a_row() {
+    let (tree, [outer, row, item, inner]) = row_with_a_percentage();
+    let arena = FragmentArena::default();
+    assert!(!reads_height(&tree, &arena, outer));
+    let gen = tree.natural_gen().unwrap();
+    for slot in [WRAPPING_COLUMN_SLOT, MAY_CHANGE_SLOT] {
+        let kept = [row, item, inner].map(|node| arena.natural_flag(node, gen, slot));
+        assert_eq!(kept, [Some(false), None, None]);
+    }
+}
+
+/// A wrapping column gives the row another width, unless it is out of the flow or in a box that is
+/// not displayed. Its own searches, asked in between, change no answer.
+#[test]
+fn only_a_displayed_wrapping_column_in_the_flow_counts_as_a_reader() {
+    for (display, position, counts) in [
+        (Display::Flex, Position::Static, true),
+        (Display::Flex, Position::Absolute, false),
+        (Display::None, Position::Static, false),
+    ] {
+        let (mut tree, [outer, row, .., inner]) = row_with_a_percentage();
+        let holder = BoxStyle {
+            display,
+            ..column()
+        };
+        let holder = tree.insert(Some(inner), holder);
+        let wrapping = BoxStyle {
+            flex_wrap: FlexWrap::Wrap,
+            position,
+            ..column()
+        };
+        tree.insert(Some(holder), wrapping);
+        let arena = FragmentArena::default();
+        assert_eq!(reads_height(&tree, &arena, outer), counts);
+        assert_eq!(holds_wrapping_column(&tree, &arena, row), counts);
+        assert!(!may_change_at_content_height(&tree, &arena, row));
+        assert_eq!(reads_height(&tree, &arena, outer), counts);
+    }
+}
