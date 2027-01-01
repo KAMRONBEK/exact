@@ -875,8 +875,7 @@ pub(crate) fn call(
     })
 }
 
-/// Whether the stack can hold two visits. A direct load can include a parent visit even when no
-/// action moves the stack.
+/// Whether the stack can hold two visits. A direct load can bring a parent visit without a move.
 pub(crate) fn layered(plan: &Plan) -> bool {
     let parent = stack_parent(plan);
     reached(plan).moves || plan.routes.iter().any(|r| parent(r).is_some())
@@ -916,8 +915,7 @@ fn joined_unkeyed(plan: &Plan) -> bool {
                 .all(|kind| plan.resources.iter().any(|r| plan.type_(r.ty).kind == kind))
 }
 
-// Indexed Router fields also work on a single stack. Reading them alone
-// does not change which pages keep history or require a session.
+// Reading indexed Router fields alone changes neither which pages keep history nor the session.
 pub(crate) fn expanded(plan: &Plan) -> bool {
     has_peers(plan)
         || retained(plan)
