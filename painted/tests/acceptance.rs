@@ -17,12 +17,12 @@ fn reads_the_paint_order_fixtures() {
 // removing TextStyle rows and the part of each Entry beyond its first 32 bytes.
 fn notes_bytes(r: &exact_scene::Revision, detail: bool) -> Result<(), String> {
     let (ceiling, before) = match (cfg!(exact_native), cfg!(exact_typography), detail) {
-        (false, _, false) => (479, 431),
+        (false, _, false) => (499, 451),
         (false, _, true) => (769, 721),
-        (true, false, false) => (543, 527),
-        (true, false, true) => (566, 550),
-        (true, true, false) => (695, 527),
-        (true, true, true) => (718, 550),
+        (true, false, false) => (643, 587),
+        (true, false, true) => (570, 546),
+        (true, true, false) => (763, 587),
+        (true, true, true) => (722, 546),
     };
     let added = r.typography.len() * std::mem::size_of::<exact_scene::TextStyle>()
         + r.entries.len() * (std::mem::size_of::<exact_scene::Entry>() - 32);
@@ -167,7 +167,7 @@ fn notes_tables_measurement() {
             r.header.generation,
         ));
         notes_bytes(&r, detail).unwrap();
-        assert!(r.clips.is_empty());
+        assert_eq!(r.clips.len(), usize::from(!detail), "only the list scrolls");
         println!("{} total={} header={} nodes={} text={} fonts={} labels={} entries={} paint={} order={} colours={} clips={} utf8={} children={}",
             if detail { "detail" } else { "list" }, r.size(), std::mem::size_of::<exact_scene::Header>(),
             r.nodes.len()*40, r.texts.len()*12, r.fonts.len()*8, r.labels.len()*12,

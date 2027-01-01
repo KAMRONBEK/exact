@@ -785,11 +785,15 @@ component App:
         plan.theme[0].value = exact_plan::StrId(plan.strings.len() as u32);
         plan.strings.push(css);
     };
-    let check = |plan: &Plan, pair: [u32; 2]| {
+    let check = |plan: &Plan, uikit: String, appkit: String| {
         let css = plan.str(plan.theme[0].value);
-        for emit in [emit_uikit, emit_appkit] {
-            let links = emit(plan, false, false, true, false).unwrap();
-            assert!(links.contains(&format!("PaintOp::background({pair:?})")));
+        let hosts = [
+            (emit_uikit(plan, false, false, true, false), uikit),
+            (emit_appkit(plan, false, false, true, false), appkit),
+        ];
+        for (links, paint) in hosts {
+            let links = links.unwrap();
+            assert!(links.contains(&format!("PaintOp::{paint}")), "{links}");
             assert!(links.contains(&format!(
                 r#"theme_linked_colour(p, name, &[("divider", {css:?})])"#
             )));
@@ -801,14 +805,18 @@ component App:
         assert!(report.missing.is_empty(), "{:?}", report.missing);
         assert!(!crate::plan_uses_colour_roles(plan));
     };
-    check(&plan, [0xffffff80, 0x000000ff]);
+    let pair = |pair: [u32; 2]| format!("background({pair:?})");
+    check(&plan, pair([0xffffff80, 0xff]), pair([0xffffff80, 0xff]));
     update(&mut plan, "rgba(1, 2, 3, .5)");
-    check(&plan, [0x01020380; 2]);
+    check(&plan, pair([0x01020380; 2]), pair([0x01020380; 2]));
     update(
         &mut plan,
         "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
     );
-    check(&plan, [0x30b0c7ff, 0x40c8e0ff]);
+    // Only iOS reads this name. The other hosts take the written pair.
+    let teal = pair([0x30b0c7ff, 0x40c8e0ff]);
+    let named = teal.replace("background(", "platform_background(0, ");
+    check(&plan, named, teal);
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();
