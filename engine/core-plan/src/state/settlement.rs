@@ -72,7 +72,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn settle(
         &mut self,
         context: &Context<Value>,
-        writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        writes: impl FnOnce(&Plan, &State, &mut Turn<'_>) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.settle_with_reply(
@@ -90,7 +90,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     pub(super) fn settle_with_reply(
         &mut self,
         context: &Context<Value>,
-        writes: impl FnOnce(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        writes: impl FnOnce(&Plan, &State, &mut Turn<'_>) -> Result<ActionIntents, ActionError>,
         before_settlement: impl FnOnce(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
@@ -104,9 +104,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let mut before_settlement = Some(before_settlement);
         self.settle_turn(
             context,
-            &mut |plan, state| {
+            &mut |plan, state, turn| {
                 let writes = writes.take().ok_or(ActionError::MissingRouter)?;
-                writes(plan, state)
+                writes(plan, state, turn)
             },
             &mut |turn, state| {
                 let before = before_settlement.take().ok_or(CoreFault::InvalidPlan)?;
@@ -124,7 +124,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     fn settle_turn(
         &mut self,
         context: &Context<Value>,
-        writes: &mut dyn FnMut(&Plan, &State) -> Result<ActionIntents, ActionError>,
+        writes: &mut dyn FnMut(&Plan, &State, &mut Turn<'_>) -> Result<ActionIntents, ActionError>,
         before_settlement: &mut dyn FnMut(&mut Turn<'_>, &State) -> Result<(), CoreFault>,
         reply: Option<(exact_core_data::Capability, exact_core_data::Answer)>,
         landed: bool,
@@ -258,7 +258,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 result,
                 did_reset: action_did_reset,
                 fenced,
-            } = writes(&self.plan, state).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
+            } = writes(&self.plan, state, turn).map_err(|e| refuse(e, CoreFault::InvalidPlan))?;
             #[cfg(all(not(exact_core_no_std), any(not(exact_core_product), exact_forget)))]
             {
                 forgotten = removed;

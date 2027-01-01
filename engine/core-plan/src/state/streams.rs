@@ -145,7 +145,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         }
         self.settle_with_reply(
             &Context::default(),
-            |plan, state| {
+            |plan, state, _| {
                 // Resolve the event's dependent derives before the callback reads
                 // them. Settlement publishes dependencies only if the turn commits.
                 let Some(action) = callback else {

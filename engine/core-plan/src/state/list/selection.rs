@@ -364,7 +364,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     // Publish the selection and action together, even if the action removes a row.
                     return Some(self.settle(
                         &context,
-                        |plan, state| {
+                        |plan, state, _| {
                             let snapshot = BTreeMap::new();
                             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
                             scope.context = context.clone();

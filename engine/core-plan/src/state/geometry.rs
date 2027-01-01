@@ -1264,7 +1264,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 }
             };
             swap(self.state.as_mut().unwrap(), &mut updates);
-            let build = |_: &Plan, _: &State| {
+            let build = |_: &Plan, _: &State, _: &mut Turn<'_>| {
                 Ok(ActionIntents {
                     demands,
                     ..Default::default()

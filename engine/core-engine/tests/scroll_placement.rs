@@ -434,6 +434,115 @@ fn a_short_drag_without_live_reports_breaks_the_pin() {
     );
 }
 
+/// A page with a list is resized before its host has shown it. The list mounts the rows that it does
+/// in a page opened at that size, at its start and at the place that the host asks for. A list that
+/// was put there before the resize keeps the place as one that was shown there.
+#[test]
+fn a_resize_before_the_first_frame_keeps_the_place_of_a_list() {
+    struct Wraps;
+    impl StyledPlatform for Wraps {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> Metrics {
+            let chars: usize = r.runs.iter().map(|run| run.text.chars().count()).sum();
+            let wide = chars as f32 * 8.;
+            let width = match r.width {
+                exact_schema::AxisOffer::Definite(width) => width.max(8.),
+                exact_schema::AxisOffer::MinContent => 8.,
+                exact_schema::AxisOffer::MaxContent => wide,
+            };
+            Metrics::new(wide.min(width), 16. * (wide / width).ceil().max(1.), 12.)
+        }
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum Between {
+        Nothing,
+        Placed(f64),
+        Shown(f64),
+    }
+    type Rows = Vec<(u32, f32, f32, f32)>;
+    fn rows(lab: &mut Lab) -> Rows {
+        let mut rows = Vec::new();
+        for i in 0..200 {
+            let id = format!("item-{i}");
+            if lab.mounted(&id) {
+                let id = lab.find(&id);
+                let row = lab.snapshot.parent(id).unwrap();
+                let [row, item] = [row, id].map(|id| lab.snapshot.item(id).unwrap().node);
+                rows.push((i, row.y, item.width, item.height));
+            }
+        }
+        rows
+    }
+    let page = source("", 200)
+        .replace("height=200", "height=\"50%\"")
+        .replace(" height=(i == 180 && count > 200 ? 60 : 40)", "")
+        .replace(
+            "Row ${i}",
+            "Row ${i}, two lines long in a narrow list and one in a wide",
+        );
+    let plan = contract::compile(&page).unwrap();
+    // The rows after the last resize and the `after` calls that prepare the list for it.
+    let at = |sizes: &[(f32, f32)], between: Between, after: &[Option<f64>]| {
+        let viewport = |(width, height)| Viewport {
+            width,
+            height,
+            font: 16.,
+        };
+        let host = HostInputs {
+            viewport: viewport(sizes[0]),
+            platform: Box::new(Wraps),
+            column: exact_kernel_style::style::metrics::Column::Ios,
+        };
+        let mut engine = CoreEngine::new(&plan, 1, host).unwrap();
+        engine.set_list_placement(true, 0.);
+        engine.open("/").unwrap();
+        let mut lab = Lab {
+            engine,
+            snapshot: Snapshot::default(),
+            list: 0,
+        };
+        let prepare = |lab: &mut Lab, places: &[Option<f64>]| {
+            for &place in places {
+                lab.engine.prepare_list_viewports_at(|_| place).unwrap();
+            }
+        };
+        for &size in &sizes[1..] {
+            if let Between::Placed(place) | Between::Shown(place) = between {
+                prepare(&mut lab, &[Some(place); 2]);
+            }
+            if matches!(between, Between::Shown(_)) {
+                lab.take();
+            }
+            assert_eq!(lab.engine.resize(viewport(size)), Verdict::Accepted);
+            if between == Between::Nothing {
+                let work = lab.engine.work().unwrap().1;
+                assert_eq!(work.solver_questions, 0, "the page has not settled");
+            }
+        }
+        prepare(&mut lab, after);
+        lab.take();
+        rows(&mut lab)
+    };
+    let (narrow, wide) = ((320., 400.), (700., 900.));
+    for (from, to) in [(narrow, wide), (wide, narrow)] {
+        for place in [3000., 1e6] {
+            // The first call measures the rows at the start, the next one moves the list.
+            for (calls, moved) in [(1, false), (2, true)] {
+                let after = vec![Some(place); calls];
+                let new = at(&[to], Between::Nothing, &after);
+                assert_eq!(new[0].0 > 50, moved, "{place} to {to:?}: {:?}", new[0]);
+                for sizes in [vec![from, to], vec![to, from, to]] {
+                    let early = at(&sizes, Between::Nothing, &after);
+                    assert_eq!(early, new, "{place} {sizes:?}");
+                }
+            }
+            let shown = at(&[from, to], Between::Shown(place), &[None]);
+            assert!(shown[0].0 > 50, "{place} to {to:?}: {:?}", shown[0]);
+            let placed = at(&[from, to], Between::Placed(place), &[None]);
+            assert_eq!(placed, shown, "{place} to {to:?}");
+        }
+    }
+}
+
 /// A reveal supersedes the end that a pinned list would settle on.
 #[test]
 fn a_reveal_from_the_end_of_a_pinned_list_keeps_its_destination() {

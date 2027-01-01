@@ -270,7 +270,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         _user_move: bool,
     ) -> Result<Vec<SlotsId>, ActionError> {
         let input = Call::new(&self.plan, id, params)?;
-        let writes = |plan: &Plan, state: &State| {
+        let writes = |plan: &Plan, state: &State, _: &mut Turn<'_>| {
             let snapshot = BTreeMap::new();
             let mut scope = Image::<DATA, SELECT>::new(state, &snapshot);
             scope.context = context.clone();
@@ -458,7 +458,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             let owner = next.as_ref().map_or(&context, |n| &n.2);
             s.settle(
                 owner,
-                |plan, state| {
+                |plan, state, _| {
                     let changes = BTreeMap::new();
                     let mut scope = Image::<DATA, SELECT>::new(state, &changes);
                     scope.context = context.clone();

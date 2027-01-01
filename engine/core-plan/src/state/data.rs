@@ -1019,7 +1019,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     ) -> Result<Vec<SlotsId>, ActionError> {
         self.settle_with_reply(
             &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
+            |_, _, _| Ok(ActionIntents::default()),
             |_, _| Ok(()),
             None,
             false,
@@ -1101,7 +1101,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let writes = self.sampled(now, ActionError::MissingRouter, |s| {
             s.settle_with_reply(
                 &Context::default(),
-                |_, _| Ok(ActionIntents::default()),
+                |_, _, _| Ok(ActionIntents::default()),
                 |_, _| Ok(()),
                 None,
                 false,
@@ -1129,7 +1129,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let (before, landed) = self.show(cap, &mut value);
         let result = self.settle_with_reply(
             &Context::default(),
-            |_, _| Ok(ActionIntents::default()),
+            |_, _, _| Ok(ActionIntents::default()),
             before_settlement,
             Some((cap, value)),
             landed,
@@ -1152,7 +1152,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 // A second refusal leaves the spent ticket's failure pending for a later turn.
                 let Ok(writes) = self.settle(
                     &Context::default(),
-                    |_, _| Ok(ActionIntents::default()),
+                    |_, _, _| Ok(ActionIntents::default()),
                     |_, _| Ok(()),
                 ) else {
                     return Err(error);

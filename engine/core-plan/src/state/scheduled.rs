@@ -70,7 +70,7 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
         }
         crate::Due::Queue(index) => session.settle(
             &Context::default(),
-            |_, _| {
+            |_, _, _| {
                 Ok(ActionIntents {
                     head: Some(index),
                     ..Default::default()
