@@ -126,12 +126,6 @@ extension SessionView {
   if let delegate { ClickInbox.of(delegate).ready(view) }
 }
 
-#if os(macOS)
-  @MainActor func receiveMacClicks(_ app: ExactMacAppDelegate) {
-    UNUserNotificationCenter.current().delegate = app
-  }
-#endif
-
 func reminderClick(_ response: UNNotificationResponse) -> (
   @MainActor @Sendable (NSObject, Bool) -> Void
 )? {

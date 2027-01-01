@@ -10666,7 +10666,9 @@ Remove actions from scheduleLocal on …. iOS, macOS, Linux and Windows support 
 Remove alternate_icons for … or build for iOS or Android.
 Remove controls for …. Recording controls require a standalone iOS development build.
 Remove delivery.json or dataActor. Updates cannot change the shared sources or WebSocket transport linked into the app.
+Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.
 Remove notificationclick on …. iOS, macOS, Android, Linux, Windows and the web deliver reminder clicks.
+Remove notificationshow from the macOS collection app or use a standalone app without collections.
 Remove tapUrl from scheduleLocal on …. Use iOS, macOS, Android, Linux, Windows or the web to open reminder paths.
 Remove … for `…` or choose a supported target. ….
 Remove … from … for `…` or choose a supported target. Contract cannot call it on ….

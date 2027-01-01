@@ -28,6 +28,7 @@ package = "exact-macos"
 paths = [
     "modules/packages/login-item/tests/notes",
     "modules/packages/notifications/swift/MacReminderTap.swift",
+    "modules/packages/notifications/tests/rooms",
     "modules/packages/vision/tests/corners.png",
     "modules/packages/vision/tests/sideways.jpg",
     "modules/packages/vision/tests/visitor/app.ts",

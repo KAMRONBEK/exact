@@ -595,6 +595,11 @@ mod windows {
     entry!(exact_origin_view_epoch(s) -> u64 { s.started.epoch() });
 
     #[cfg(exact_host_appkit)]
+    entry!(exact_origin_view_protocol_window(s, bytes: *const u8, len: usize, candidates: *const exact_apple_session::window::ExactWindowCandidate, count: usize, recipient: *mut u64) -> bool {
+        exact_apple_session::window::protocol_window(s.started.app(), bytes, len, candidates, count, recipient)
+    });
+
+    #[cfg(exact_host_appkit)]
     entry!(exact_origin_view_unnamed(s) -> () {
         s.started.engine.0.engine_mut().set_window_name(String::new());
     });

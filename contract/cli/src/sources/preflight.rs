@@ -1250,6 +1250,10 @@ impl Loader<'_, '_> {
                     continue;
                 }
                 let message = match (host, reader.name, name) {
+                    ("macos", local::NOTIFICATIONS, local::NOTIFICATION_CLICK) =>
+                        "Remove notificationclick from the macOS collection app. Pass tapUrl to scheduleLocal to open a route in a local collection.".to_owned(),
+                    ("macos", local::NOTIFICATIONS, local::NOTIFICATION_SHOW) =>
+                        "Remove notificationshow from the macOS collection app or use a standalone app without collections.".to_owned(),
                     ("ios", local::NOTIFICATIONS, local::PUSH_MESSAGE) =>
                         "An iOS collection cannot track HTTP requests from pushmessage before a window opens. Remove pushmessage or use a standalone iOS app with one window.".to_owned(),
                     _ if linked => {

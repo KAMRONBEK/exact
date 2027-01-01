@@ -2,7 +2,7 @@ import AppKit
 import CoreText
 import Foundation
 
-@MainActor private func receiveMacClicks(_: some NSObject) {}
+@MainActor private func receiveMacClicks(_: some NSObject) -> Bool { false }
 
 // NSData keeps a stable address for the lifetime of the bundle. A Data
 // buffer borrowed through withUnsafeBytes alone ends with the closure.
@@ -216,13 +216,14 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
     }
   }
 
-  /// Wait for AppKit to deliver any opening document, link or Spotlight selection.
+  /// Give an opening document, link, reminder or Spotlight selection the first window.
   func applicationWillFinishLaunching(_ notification: Notification) {
-    receiveMacClicks(self)
+    let waitsForReminder = receiveMacClicks(self)
     if reopenMacUpdate(self) { return }
     let info = Bundle.main.infoDictionary ?? [:]
     let waits = ["CFBundleURLTypes", "CFBundleDocumentTypes", "UTExportedTypeDeclarations"]
-    if !waitsForMacRestoration(self), !waitsForLoginItem(self), !waitsForSpotlight(self),
+    if !waitsForReminder, !waitsForMacRestoration(self), !waitsForLoginItem(self),
+      !waitsForSpotlight(self),
       waits.allSatisfy({ info[$0] == nil })
     {
       startIfNeeded()

@@ -284,6 +284,47 @@ window_builder!(
     |app, measure| (app.clone(), Box::new(crate::PlatformStyledMeasure(measure)))
 );
 
+#[cfg(exact_host_appkit)]
+#[repr(C)]
+pub struct ExactWindowCandidate {
+    id: u64,
+    opening: *const core::ffi::c_char,
+}
+
+/// # Safety
+/// Supply a live app, readable URL bytes and front-to-back candidates. Each
+/// non-null opening URL is a C string valid for this call. On success write
+/// the chosen session or zero for a new window to `recipient`.
+#[cfg(exact_host_appkit)]
+pub unsafe fn protocol_window(
+    app: &exact_core_engine::ExactApp,
+    bytes: *const u8,
+    len: usize,
+    candidates: *const ExactWindowCandidate,
+    count: usize,
+    recipient: *mut u64,
+) -> bool {
+    let (Ok(url), Some(out)) = (read(bytes, len), recipient.as_mut()) else {
+        return false;
+    };
+    let rows = if count == 0 {
+        &[]
+    } else {
+        core::slice::from_raw_parts(candidates, count)
+    };
+    let windows = rows.iter().map(|row| {
+        let start = (!row.opening.is_null())
+            .then(|| core::ffi::CStr::from_ptr(row.opening).to_str().ok())
+            .flatten();
+        (row.id, start)
+    });
+    let Ok(id) = app.inbound_window(url, windows) else {
+        return false;
+    };
+    *out = id.unwrap_or(0);
+    true
+}
+
 #[cfg(exact_core_product)]
 mod launch;
 #[cfg(exact_core_product)]

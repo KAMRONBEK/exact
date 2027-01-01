@@ -1,5 +1,9 @@
 use super::{build_window_fixture, run_window, workspace_root, WindowMode};
-use std::{fs, path::Path, process::Command};
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+};
 
 const APPEARANCES: [&[&str]; 3] = [
     &["--exact-background"],
@@ -179,37 +183,38 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
     let harness = root.join("LaunchOrder.swift");
     write_harness(&harness, include_str!("LaunchOrder.swift"));
     let executable = macos.join("LaunchChecks");
-    let mut compiler = Command::new("xcrun");
-    compiler
-        .args([
-            "--sdk",
-            "macosx",
-            "swiftc",
-            "-parse-as-library",
-            "-swift-version",
-            "5",
-        ])
-        .arg(&app_copy)
-        .arg(host.join("ActualSize.swift"))
-        .arg(host.join("Viewport.swift"))
-        .arg(host.join("WindowInsets.swift"))
-        .arg(host.join("SystemScheme.swift"))
-        .arg(host.join("Text.swift"))
-        .arg(host.join("NoAccessSets.swift"))
-        .arg(host.join("../../../apple/swift/FittingWidth.swift"))
-        .arg(host.join("../../../apple/fonts/FaceOptionsStub.swift"))
-        .arg(&harness)
-        .arg("-o")
-        .arg(&executable);
-    let compile = |command: &mut Command| {
-        let compiled = command.output().unwrap();
+    let compile = |sources: &[PathBuf]| {
+        let compiled = Command::new("xcrun")
+            .args([
+                "--sdk",
+                "macosx",
+                "swiftc",
+                "-parse-as-library",
+                "-swift-version",
+                "5",
+            ])
+            .arg(&app_copy)
+            .arg(host.join("ActualSize.swift"))
+            .arg(host.join("Viewport.swift"))
+            .arg(host.join("WindowInsets.swift"))
+            .arg(host.join("SystemScheme.swift"))
+            .arg(host.join("Text.swift"))
+            .arg(host.join("NoAccessSets.swift"))
+            .arg(host.join("../../../apple/swift/FittingWidth.swift"))
+            .arg(host.join("../../../apple/fonts/FaceOptionsStub.swift"))
+            .arg(&harness)
+            .arg("-o")
+            .arg(&executable)
+            .args(sources)
+            .output()
+            .unwrap();
         assert!(
             compiled.status.success(),
             "compile LaunchChecks harness:\n{}",
             String::from_utf8_lossy(&compiled.stderr)
         );
     };
-    compile(&mut compiler);
+    compile(&[]);
     let run = |declares: &str, args: &[&str]| {
         let types = if declares.is_empty() {
             String::new()
@@ -257,12 +262,18 @@ fn appkit_draws_before_showing_and_starts_early_without_links_or_documents() {
     ] {
         run(declares, args);
     }
+    let tap = root.join("MacReminderTap.swift");
+    let source =
+        include_str!("../../../../modules/packages/notifications/swift/MacReminderTap.swift");
+    fs::write(&tap, source.replace("import ExactNotifications", "")).unwrap();
+    compile(&[tap]);
+    run("", &["--reminder"]);
+    run("", &["--waits"]);
     let folder = workspace_root().join("apple/spotlight");
-    compile(
-        compiler
-            .arg(folder.join("Spotlight.swift"))
-            .arg(folder.join("MacSpotlight.swift")),
-    );
+    compile(&[
+        folder.join("Spotlight.swift"),
+        folder.join("MacSpotlight.swift"),
+    ]);
     run("", &["--spotlight"]);
 }
 

@@ -133,8 +133,12 @@ impl Certified {
         !self.engine.owner().engine.read_landed(id)
     }
 
+    pub(super) fn app(&self) -> &ExactApp {
+        &self.engine.1.app
+    }
+
     pub(super) fn epoch(&self) -> u64 {
-        self.engine.1.app.auth_epoch()
+        self.app().auth_epoch()
     }
 
     /// # Safety

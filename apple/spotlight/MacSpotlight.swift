@@ -12,7 +12,7 @@ extension ExactMacAppDelegate {
       startIfNeeded(at: route)
     } else {
       openMacProtocol(self, route)
-      if !macosHasMultiWindow { showPrimaryWindow() }
+      if !macosUsesOrigin, !macosHasMultiWindow { showPrimaryWindow() }
     }
     return true
   }

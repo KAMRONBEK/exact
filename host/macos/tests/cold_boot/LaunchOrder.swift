@@ -79,7 +79,11 @@ struct Revision {
   struct Removal { var table = 0 }
 }
 enum SceneTable: Int { case viewportfit }
-struct MacKeptWindow { var active: Bool { false } }
+struct MacKeptWindow {
+  let center = UNUserNotificationCenter()
+  var active: Bool { false }
+  var window: ExactWindow? { nil }
+}
 
 struct ExactSceneMetrics: Equatable {
   var width: Float = 0, height: Float = 0, baseline: Float = 0
@@ -276,6 +280,9 @@ final class SessionView: NSView {
     planData: Data, startURL: String, frame: NSRect, appHandle: UnsafeMutableRawPointer?,
     sessionId: UInt64, isPrimary: Bool, rooted: Bool
   ) {
+    if CommandLine.arguments.contains("--reminder") {
+      precondition(startURL == "/rooms/general", "unexpected first route \(startURL)")
+    }
     if CommandLine.arguments.contains("--spotlight") { precondition(startURL == "/article/7") }
     // A rooted window starts with one tab.
     precondition(isPrimary && !rooted, "the first window has only the tab it opened at")
@@ -319,7 +326,8 @@ extension ExactMacAppDelegate {
     precondition(menuGlyphs.wait(timeout: .now() + 30) == .success, "missing menu glyph")
     let spotlight = args.contains("--spotlight")
     let login = args.contains("--login-item")
-    let waits = args.contains("--waits") || spotlight || login
+    let reminder = args.contains("--reminder")
+    let waits = args.contains("--waits") || spotlight || login || reminder
     let saved = "a:7/notes?x=%20#café"
     func send(_ id: Any, type: String = CSSearchableItemActionType) -> Bool {
       let activity = NSUserActivity(activityType: type)
@@ -332,6 +340,15 @@ extension ExactMacAppDelegate {
       Notification(name: NSApplication.willFinishLaunchingNotification))
     if waits {
       precondition(!started, "the session started before its opening event arrived")
+      if reminder {
+        let center = UNUserNotificationCenter.current()
+        precondition(center.delegate === self)
+        let deadline = Date().addingTimeInterval(5)
+        let response = UNNotificationResponse()
+        center.delegate!.userNotificationCenter(center, didReceive: response) {}
+        while !started && Date() < deadline { RunLoop.main.run(mode: .default, before: deadline) }
+        precondition(started)
+      }
       if spotlight {
         precondition(!send(saved, type: "other") && !send(17))
         precondition(send(saved) && started)
@@ -358,4 +375,20 @@ extension ExactMacAppDelegate {
     }
     exit(0)
   }
+}
+
+// The system creates notification responses. Stand in for the center and its one response.
+final class UNNotificationResponse: NSObject {
+  let exactReminderPath: String? = "/rooms/general"
+}
+protocol UNUserNotificationCenterDelegate: AnyObject {
+  func userNotificationCenter(
+    _ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+    withCompletionHandler completion: @escaping @Sendable () -> Void)
+}
+final class UNUserNotificationCenter {
+  @MainActor static func current() -> UNUserNotificationCenter {
+    (NSApp.delegate as! ExactMacAppDelegate).keptWindow.center
+  }
+  weak var delegate: UNUserNotificationCenterDelegate?
 }

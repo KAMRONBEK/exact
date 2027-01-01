@@ -3,8 +3,7 @@
     return host.presentRefusal("Start the collection under the app delegate.")
   }
   // The opening writer can outlive the last window while AppKit returns another one.
-  let key = unsafeBitCast(MacOriginWindows.self, to: UnsafeRawPointer.self)
-  if let shared = objc_getAssociatedObject(app, key) as? MacOriginWindows, shared.join(host) {
+  if let shared = MacOriginWindows.current(app), shared.join(host) {
     return
   }
   // Closing the last window queues its teardown after the current take returns.
@@ -13,7 +12,7 @@
     return
   }
   let startup = MacOriginWindows()
-  objc_setAssociatedObject(app, key, startup, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  objc_setAssociatedObject(app, MacOriginWindows.key, startup, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   host.originStartupStorage = startup
   startup.begin(in: host)
 }
@@ -32,6 +31,12 @@
 
 /// A returning window can arrive before the writer answers the first window.
 @MainActor private final class MacOriginWindows: MacOriginStartup {
+  static let key = unsafeBitCast(MacOriginWindows.self, to: UnsafeRawPointer.self)
+  static func current(_ app: ExactMacAppDelegate) -> MacOriginWindows? {
+    objc_getAssociatedObject(app, key) as? MacOriginWindows
+  }
+
+  private var routes = MacOriginRoutes()
   private let views = NSHashTable<SessionView>.weakObjects()
   private var opening = true
 
@@ -64,6 +69,7 @@
 
   override func mount(_ raw: UnsafeMutableRawPointer, first: UInt64) {
     opening = false
+    defer { finishRoutes() }
     let open = live
     for view in open where view.sessionId != first && !view.retired {
       attach(view, to: raw)
@@ -76,6 +82,7 @@
 
   override func refuse(_ message: String) {
     opening = false
+    routes = MacOriginRoutes()
     for view in live { showRefusal(message, in: view) }
   }
 

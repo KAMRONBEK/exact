@@ -56,7 +56,7 @@ a host that cannot link these providers.
 - Standalone iOS apps without collections or Canvas drawers in `data/`
   can call `scheduleLocal`, `cancelLocal`, `pushSubscription`, `subscribePush` and `unsubscribePush`
   from [`@exact/notifications`](#exactnotifications).
-- The same iOS apps, standalone macOS apps without collections, installed
+- The same iOS apps, Mac apps with or without a local collection, installed
   web apps in supported browsers and, from a Contract action, Windows apps
   and Linux apps that can post local reminders can
   [show a number on the app's icon](#show-a-number-on-the-apps-icon).
@@ -84,9 +84,10 @@ a host that cannot link these providers.
   [`@exact/dictionary`](#exactdictionary).
 - Standalone iOS and Android apps without collections can change their icon
   with [`@exact/app-icon`](#exactapp-icon).
-- Standalone macOS and Android apps without collections can call
-  `scheduleLocal` and `cancelLocal`. Those Android apps can also call
-  `subscribePush` and `unsubscribePush`, and read `pushSubscription` and `pushEvents`.
+- Mac apps with or without a local collection and standalone Android apps
+  without collections can call `scheduleLocal` and `cancelLocal`. Those Android
+  apps can also call `subscribePush` and `unsubscribePush`, and read
+  `pushSubscription` and `pushEvents`.
 - Linux apps with no collection or a device-local collection can call
   `scheduleLocal` and `cancelLocal` from Contract or `app.ts`. Call `setAppBadge`
   and `clearAppBadge` from Contract. The [Linux reminder limits](#exactnotifications)
@@ -3587,8 +3588,11 @@ an action. Other hosts refuse `playbackLevel`.
 
 ### `@exact/notifications`
 
-The web supports local reminders and Web Push. Standalone macOS and Android
-apps without collections support `scheduleLocal` and `cancelLocal`, and Android
+The web supports local reminders and Web Push. On macOS, use `scheduleLocal`
+and `cancelLocal` with or without a local collection. For a collection row,
+pass `tapUrl=path("room", room.id)` to open its route. Leave out the root
+events `notificationclick` and `notificationshow` in an app with a collection.
+Standalone Android apps without collections support both calls and
 [push through Firebase](#push-on-android). Linux also supports device-local
 collections and an optional `app.ts` worker. A Linux app without either can use
 [live Rust queries](../docs/site/pages/rust-data.md#live-queries) through

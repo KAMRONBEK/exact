@@ -241,13 +241,59 @@ struct MacPickerFocus {
     let opens =
         !selected.worker_engine && !selected.viewport && !selected.archive_plan.native_measure;
     writeln!(swift, "let macWindowOpensAtCreation = {opens}").unwrap();
-    if windows && (selected.protocol_handlers || selected.embedded_routes) {
-        header.push_str(
-            "typedef struct { uint64_t id; const char *opening; } ExactWindowCandidate;\n\
-             bool exact_app_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);\n",
-        );
+    let local = selected.shared_app && local_origin;
+    let routes = selected.protocol_handlers && (windows || local_origin);
+    if (routes && selected.shared_app) || (windows && selected.embedded_routes) {
+        let prefix = if local {
+            "exact_origin_view"
+        } else {
+            "exact_app"
+        };
+        writeln!(header,
+            "typedef struct {{ uint64_t id; const char *opening; }} ExactWindowCandidate;\n\
+             bool {prefix}_protocol_window(void *, const uint8_t *, size_t, const ExactWindowCandidate *, size_t, uint64_t *);",
+        ).unwrap();
     }
-    if windows && selected.protocol_handlers {
+    if routes {
+        if selected.shared_app {
+            swift.push_str(include_str!("../swift/ProtocolWindows.swift"));
+        }
+        swift_sources!(swift; windows => [r#"let macProtocolEpoch = exact_app_auth_epoch
+let macProtocolWindow = exact_app_protocol_window
+@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 { macProtocolEpoch(view.appHandle) }
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  if let handle = app.appHandle { routeMacWindow(app, route, handle) }
+}
+"#] else if local { r#"let macProtocolEpoch = exact_origin_view_epoch
+let macProtocolWindow = exact_origin_view_protocol_window
+@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 {
+  view.session.map { macProtocolEpoch($0) } ?? 0
+}
+private typealias MacOriginRoutes = [String]
+private extension MacOriginWindows {
+  func open(_ app: ExactMacAppDelegate, _ route: String) {
+    if opening {
+      routes.append(route)
+    } else if let session = live.first(where: { $0.session != nil })?.session {
+      routeMacWindow(app, route, session)
+    }
+  }
+
+  func finishRoutes() {
+    guard !routes.isEmpty, let app = NSApp.delegate as? ExactMacAppDelegate else { return }
+    let waiting = routes
+    routes = []
+    for route in waiting { open(app, route) }
+  }
+}
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  MacOriginWindows.current(app)?.open(app, route)
+}
+"# } else { r#"@MainActor func protocolEpoch(_ view: SessionView) -> UInt64 { 0 }
+@MainActor func openMacProtocol(_ app: ExactMacAppDelegate, _ route: String) {
+  if let view = app.sessionView { view.protocolOpens.receive(route, view, 0) }
+}
+"# });
         swift.push_str(include_str!("../swift/ProtocolOpens.swift"));
         swift_sources!(header; selected.worker_engine => [
             "int32_t exact_worker_protocol_open(void *, const uint8_t *, size_t, uint64_t *);\n",
@@ -307,7 +353,6 @@ struct MacPickerFocus {
             "withDecodedPlanBytes(planData) { exact_app_create($0.baseAddress, $0.count) }", "nil";
         "destroyMacExactApp(_ app: UnsafeMutableRawPointer)" => "exact_app_destroy(app)";
     }
-    let local = selected.shared_app && local_origin;
     if !local {
         hooks! { swift, windows;
             "findAppWindowByTarget(_ app: UnsafeMutableRawPointer?, _ targetId: String) -> UInt64" => [r#"{
@@ -396,6 +441,11 @@ struct MacPickerFocus {
                  uint32_t exact_origin_view_take_window_intent(void *, const uint8_t **, size_t *, const uint8_t **, size_t *, bool *, uint64_t *);\n",
             );
             swift.push_str("let exact_session_url = exact_origin_view_url\n");
+            swift_sources!(swift; !routes => [r#"private struct MacOriginRoutes {}
+private extension MacOriginWindows {
+  @inline(__always) func finishRoutes() {}
+}
+"#]);
             swift.push_str(include_str!("../swift/OriginWindows.swift"));
         }
         "exact_origin_view_take_window_intent"

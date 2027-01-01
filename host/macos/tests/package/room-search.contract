@@ -1,0 +1,40 @@
+use indexRoom, removeRoom from "local/library"
+
+type Room = { id: string, title: string }
+
+collection rooms: Room key id origin:
+  order (id)
+
+routes nav:
+  home "/" Home:
+    room "/rooms/:id" window=reuse Detail
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Home:
+  action add:
+    write rooms.put(Room(id="general", title="General"))
+    write rooms.put(Room(id="random", title="Random"))
+  action remove(id: string):
+    write rooms.remove(id)
+    removeRoom(id=id)
+  action publish(r: Room):
+    indexRoom(id=r.id, title=r.title)
+  view:
+    column:
+      button "Add General" press=add testId="add"
+      list virtualized=true height=240 estimated-item-height=48:
+        for r in rooms:
+          row height=48:
+            text r.title
+            button "Publish" press=publish(r) testId=`publish-${r.id}`
+            button "Remove" press=remove(r.id) testId=`remove-${r.id}`
+
+component Detail(id: string):
+  view:
+    column:
+      text `Room ${id}` testId=`opened-${id}`
+      a "Rooms" href="/"

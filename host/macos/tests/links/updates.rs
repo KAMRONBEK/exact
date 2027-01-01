@@ -29,6 +29,11 @@ fn seeded_worker_and_window_lifetimes_are_bounded() {
     assert!(window.contains("let view = earlyView ?? makeView()"));
     assert!(app.contains("sessionView = nil"));
     assert!(chrome.contains("sv.retireWindow()"));
+    let (_, refuse) = include_str!("../../swift/OriginWindows.swift")
+        .split_once("override func refuse(")
+        .unwrap();
+    let (refuse, _) = refuse.split_once("for view in live").unwrap();
+    assert!(refuse.contains("routes = MacOriginRoutes()"));
     assert!(session.contains("guard !retired, let session"));
     assert!(menus.contains("activeHost?.removeProjectedMenusFromMainMenu()"));
     assert!(menus.contains("case NSWindow.didResignKeyNotification:"));

@@ -1044,7 +1044,10 @@ pub fn standalone_ios_refusals(
 pub fn runs_beside_collection(package: &str, target: &str) -> bool {
     match target {
         "ios" => package == calls::PACKAGE_ID,
-        "macos" => matches!(package, login_item::PACKAGE_ID | vision::PACKAGE_ID),
+        "macos" => matches!(
+            package,
+            login_item::PACKAGE_ID | vision::PACKAGE_ID | NOTIFICATIONS
+        ),
         _ => false,
     }
 }

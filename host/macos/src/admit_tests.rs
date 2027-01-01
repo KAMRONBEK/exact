@@ -463,14 +463,15 @@ fn only_native_menus_require_checkable_actions_to_dismiss() {
 }
 
 #[test]
-fn spotlight_needs_a_standalone_mac_app() {
+fn spotlight_opens_a_local_mac_collection_but_keeps_account_data_private() {
     let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../apple/tool/tests/fixtures/spotlight");
     let plan = contract::compile_path(&app.join("app.contract")).unwrap();
-    let errors = check_macos_plan(&plan, &app, None, true, false).unwrap_err();
-    assert!(errors.iter().any(|e| e
-        .message
-        .contains("app.spotlight needs a standalone Mac app")));
+    check_macos_plan(&plan, &app, None, true, false).unwrap();
+    let errors = check_macos_product(&plan, &app, None, true, true, false, false).unwrap_err();
+    assert!(errors
+        .iter()
+        .any(|e| e.message.contains("app.spotlight") && e.message.contains("account")));
 }
 
 #[test]

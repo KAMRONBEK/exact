@@ -8600,8 +8600,9 @@ If the app also ships on another platform, [use the module on iOS
 only](#leave-a-module-out-of-one-host) or remove the requirement. On Android
 and the web, call `subscribePush()` for one registration result.
 
-Local reminders need no push grant. In a standalone iOS, macOS or Android app
-without collections, use `scheduleLocal` with `notifications.deliver` to show a
+Local reminders need no push grant. On macOS with or without a local
+collection, or in a standalone iOS or Android app without collections,
+use `scheduleLocal` with `notifications.deliver` to show a
 reminder now or at a [set time](PACKAGES.md#remind-at-a-set-time). On iOS,
 leave out Canvas drawers in `data/`. For `surfaces` or `worlds` on iOS or
 macOS, build from an Exact checkout.
@@ -9640,9 +9641,9 @@ Keep authentication callbacks on distinct schemes. A link cannot resume
 an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
-For **Spotlight results** in a standalone iOS or macOS app without
-collections (and on iOS, without `worlds` or Canvas drawers in `data/`),
-let one Swift provider map the selected item to a route.
+For **Spotlight results**, let one Swift provider map the selected item
+to a route. On macOS, the app can have a local collection. On iOS, build
+a standalone app without collections, `worlds` or Canvas drawers in `data/`.
 Add `requires app.spotlight` to its `module.contract` and include
 `"app.spotlight"` in the app's `grants`. Only one module in the app can
 require this grant.
