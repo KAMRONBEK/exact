@@ -17,6 +17,8 @@ notebook-write-stamps = ["projected-order"]
 # The build selects this for an origin whose plan schedules a timer: the wake entries and
 # the live clock they share.
 timer = []
+# The build selects this for a Mac app whose plan sends HTTP requests.
+requests = ["dep:exact-loader"]
 
 [dependencies]
 exact-origin-home = { path = "../../engine/origin-home", optional = true }
@@ -25,6 +27,7 @@ exact-apple-session = { path = ".." }
 exact-apple-shown = { path = "../shown" }
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-api = { path = "../../engine/api" }
+exact-loader = { path = "../../loader", optional = true }
 exact-image-api = { path = "../../engine/api/images" }
 exact-engine-origin = { path = "../../engine/origin" }
 exact-origin-start = { path = "../../engine/origin-start" }

@@ -11,6 +11,8 @@ mod app_code_suite;
 mod app_code_suite_step5c;
 #[path = "app_code_swift_kotlin.rs"]
 mod app_code_swift_kotlin;
+#[path = "apple_cells.rs"]
+mod apple_cells;
 #[path = "build_ios.rs"]
 mod build_ios;
 #[path = "convex_shapes.rs"]

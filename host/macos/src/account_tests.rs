@@ -1460,7 +1460,7 @@ fn a_local_macos_collection_shares_its_writer_only_for_unnamed_windows() {
 }
 
 #[test]
-fn a_source_served_macos_collection_still_requires_one_window() {
+fn a_source_served_macos_collection_names_what_to_use_instead() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("app.contract");
     fs::write(
@@ -1475,12 +1475,9 @@ source products() -> Product[]:
   url "https://products.example/items"
 collection items: Product key id from products():
   order (id)
-routes nav:
-  library "/"
 component Products:
   view:
     column:
-      link "New" href="/" target="_blank"
       list virtualized=true height=240 estimated-item-height=48:
         for item in items:
           row height=48:
@@ -1491,7 +1488,7 @@ component Products:
     let compiled = contract::compile_path_collection_mapped(&path).unwrap();
     let error = crate::admit::admit_collection(&compiled).unwrap_err();
     assert!(
-        error.contains("items") && error.contains("one window"),
+        error.contains("items") && error.contains("`resource`") && error.contains("`origin:`"),
         "{error}"
     );
 }

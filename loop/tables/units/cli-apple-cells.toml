@@ -1,0 +1,20 @@
+prepare = "cargo build -p exact-cli -p exact-apple-tool --bins"
+check = "cargo test -p exact-cli --test all -- --ignored --exact apple_cells::each_apple_cell_that_the_check_takes_links --nocapture"
+
+tool_build = "cargo build -p exact-cli -p exact-apple-tool --bins"
+
+builds = "Compiles unoptimized Apple archives in target/apple-cells and links each cell for the Simulator and the Mac."
+
+exclusive = ["build-directory"]
+
+hourly_seconds = 3000.0
+gate = false
+platform = "macos"
+
+package = "exact-cli"
+
+paths = ["apple/account-origin", "apple/origin", "apple/scene", "apple/src", "apple/swift", "apple/tool/src", "apple/transport", "engine/origin", "host/macos/src", "host/macos/swift", "toolchain/device/release.toml", "cli/tests/apple_cells.rs"]
+
+requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
+
+reason = "Every combination of sign-in, collection, kept mutation and pictures that exact check takes for iOS or macOS links. Dropping the archive's HTTP entries fails the link."

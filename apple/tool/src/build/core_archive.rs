@@ -849,6 +849,8 @@ pub struct CoreArchivePlan {
     pub native_measure: bool,
     /// The local or account collection shares one writer across windows (LLP 1172.009.001).
     pub account_windows: bool,
+    /// A local collection whose app sends HTTP requests: its archive carries them.
+    pub origin_requests: bool,
     pub clipboard_writer: bool,
     /// The `clipboard-html` feature links both sanitizers without the host command writer.
     pub clipboard_html: bool,

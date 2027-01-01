@@ -90,6 +90,70 @@ Exact saves the request without encryption: in IndexedDB on the web, and in the 
 
 `keep` is accepted on web, iOS, macOS, Android, Linux and Windows. On Linux, an app whose collection has `partition account keep-sealed` cannot use kept mutations. All other targets, including tvOS, watchOS and terminal, refuse `keep`. The prebuilt host of `exact dev ios` cannot run it. From a source checkout, `exact dev ios` builds a host for the app; otherwise run `exact build ios`. For a simulator, run `exact build ios --sdk simulator --profile direct`, then install and launch the resulting app with `xcrun simctl`.
 
+## Keep a purchase for the signed-in person
+
+An iOS or macOS app with [records for each account](sign-in.md#keep-records-per-account) can keep a mutation too. Name the account with `for account.subject`:
+
+```contract
+type Note = { id: string, title: string }
+type Account = { state: string, subject: string, error: string }
+type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+
+source order() -> string:
+  url "https://shop.example/orders/{operation}"
+  method "POST"
+  header "Authorization" "Bearer {secret:auth.access_token}"
+
+collection notes: Note key id origin:
+  order (title)
+  partition account keep-sealed
+
+component Shop:
+  resource account = exactAccount() as shape Account
+  mutation entered as shape AuthOutcome
+  mutation left as shape AuthOutcome
+  mutation bought as shape string
+    keep 5m for account.subject
+  action signIn:
+    send entered = exactSignIn()
+  action signOut:
+    send left = exactSignOut()
+  action buy:
+    send bought = order()
+  view:
+    column gap=8:
+      if account.state == "signed-in":
+        button "Buy" press=buy disabled=pending(bought)
+        text bought ?? "Nothing ordered"
+        button "Sign out" press=signOut
+      else:
+        button "Sign in" press=signIn
+      list virtualized=true height=384 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+```
+
+Use this `app.json`, with the addresses of [your sign-in service](sign-in.md#configure-sign-in):
+
+```json app.json
+{
+  "app": { "id": "org.example.shop", "name": "Shop" },
+  "auth": {
+    "kind": "oauth2-pkce",
+    "issuer": "https://login.example",
+    "authorizationEndpoint": "https://login.example/authorize",
+    "tokenEndpoint": "https://login.example/token",
+    "clientId": "shop",
+    "scopes": ["openid"],
+    "callback": "org.example.shop:/oauth",
+    "secret": "auth.access_token"
+  }
+}
+```
+
+Run `exact check ios` or `exact check macos`. The compiler refuses `on failed` in an app with a collection, so leave it out.
+
 ## What the server does
 
 1. **Look up the id first**, before any check that can refuse, except the one of the credentials. An id belongs to one account: answer 409 to any other.

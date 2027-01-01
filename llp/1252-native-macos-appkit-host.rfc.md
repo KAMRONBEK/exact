@@ -481,6 +481,11 @@ reuses Settings and waits for the new release to become healthy.
 
 Use the `macos` package target for both checking and building ordinary apps and local collections. For ordinary apps, `exact check macos` uses the AppKit admission rules for the plan, including scroll padding and scroll margins. The package declaration decides whether a keyboard overlay operation is available. A native text field needs no overlay package.
 
+A local collection that sends HTTP requests, as for a picture or a
+kept mutation, selects the `requests` feature of `exact-apple-origin`. It adds
+the carrier entries that an ordinary session exports. A collection without
+requests links none of them.
+
 A local collection drains committed clipboard writes from the engine of
 its window. Text and picture commands share their order. A picture
 identifies the mounted node and generation so the AppKit writer can

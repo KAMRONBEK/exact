@@ -47,6 +47,43 @@ fn kept_folders_select_an_own_archive_and_clock() {
 }
 
 #[test]
+fn a_collection_app_with_a_kept_mutation_stays_off_the_core() {
+    let plan = contract::compile(
+        "component App:\n  mutation bought as shape string keep 5m\n  view:\n    text \"Ready\"\n",
+    )
+    .unwrap();
+    for origin in [false, true] {
+        let mut selected = Selected::of(&BuildAction::Link);
+        selected
+            .configure_plan_providers(&plan, &serde_json::Value::Null, (false, false, origin))
+            .unwrap();
+        assert!(selected.config.kept_mutations);
+        assert_eq!(selected.own.is_none(), origin);
+    }
+}
+
+/// A start refuses a collection whose archive wakes and whose product links do not.
+#[test]
+fn a_collection_with_a_kept_mutation_links_the_wake_that_its_archive_has() {
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("app.contract");
+    for (kept, wakes) in [("", false), (" keep 5m", true)] {
+        let text = format!(
+            "type Note = {{ id: string }}\ncollection notes: Note key id origin:\n  order (id)\n\
+             component App:\n  mutation bought as shape string{kept}\n  view:\n    \
+             list virtualized=true height=200 estimated-item-height=48:\n      \
+             for note in notes:\n        row height=48:\n          text note.id\n"
+        );
+        std::fs::write(&source, text).unwrap();
+        let app = contract::compile_path_collection_mapped(&source).unwrap();
+        let links = exact_engine_origin::ClockEntries::for_plan(&app.plan);
+        assert_eq!(links.wake, wakes);
+        assert_eq!(links.elapsed, wakes);
+        assert_eq!(crate::selection::clock(app.plan.plan()), wakes);
+    }
+}
+
+#[test]
 fn open_find_admission_matches_the_archive() {
     let dir = tempfile::tempdir().unwrap();
     for frame in [

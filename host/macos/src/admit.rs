@@ -111,11 +111,8 @@ pub(crate) fn collection_product(
         "Remove beforeunload and cancelClose() from the macOS collection. They require a standalone app.");
     let Some(account) = account_origin::select(dir, collection)? else {
         let name = &collection.declaration().name;
-        let windows = exact_core_plan::native_tables::plan_uses_window_links(plan)
-            || exact_core_link::plan_uses_open_window(plan)
-            || !plan.route_windows.is_empty();
-        reject_if!(windows && collection.declaration().authority == exact_plan::collection::SERVED =>
-            "A source serves the macOS collection `{name}` in one window. Remove window targets and openWindow or use a local origin collection.");
+        reject_if!(collection.declaration().authority == exact_plan::collection::SERVED =>
+            "macOS builds do not carry the collection `{name}`, whose rows a source serves. Read the source with a `resource` and list its rows, or declare the collection with `origin:` to keep them on the Mac.");
         reject_if!(exact_core_plan::native_tables::plan_uses_named_windows(plan) =>
             r#"The local macOS collection `{name}` supports unnamed windows. Use target="_blank" or openWindow without a name."#);
         return exact_origin_start::check_installation_directory(collection, &compiled.directory)

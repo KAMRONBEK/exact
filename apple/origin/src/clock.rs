@@ -59,24 +59,56 @@ pub(super) fn refresh_wall(
     Ok(())
 }
 
-pub(super) fn open_location(engine: &mut Collecting, url: &str) -> Result<String, String> {
-    engine
-        .open(url)
-        .map_err(|error| format!("unknown location {url}: {error:?}; open exact3:///"))
+/// Where a launch opens, with the saved answers of its `keep` resources.
+#[derive(Clone, Copy)]
+pub(super) struct Location<'a> {
+    url: &'a str,
+    #[cfg_attr(not(feature = "requests"), allow(dead_code))]
+    kept: &'a [u8],
+}
+
+impl<'a> From<(&'a str, &'a [u8])> for Location<'a> {
+    fn from((url, kept): (&'a str, &'a [u8])) -> Self {
+        Self { url, kept }
+    }
+}
+
+#[cfg(test)]
+impl<'a> From<&'a str> for Location<'a> {
+    fn from(url: &'a str) -> Self {
+        Self { url, kept: &[] }
+    }
+}
+
+pub(super) fn open_location<'a>(
+    engine: &mut Collecting,
+    at: impl Into<Location<'a>>,
+) -> Result<String, String> {
+    let at = at.into();
+    let url = at.url;
+    #[cfg(feature = "requests")]
+    let opened = match at.kept {
+        [] => engine.open(url),
+        kept => engine.open_kept(url, kept),
+    };
+    #[cfg(not(feature = "requests"))]
+    let opened = engine.open(url);
+    opened.map_err(|error| format!("unknown location {url}: {error:?}; open exact3:///"))
 }
 
 #[inline(never)]
-pub(super) fn open_wall(
+pub(super) fn open_wall<'a>(
     engine: &mut Collecting,
-    url: &str,
+    at: impl Into<Location<'a>>,
     sample: impl FnOnce() -> (SystemTime, f64),
 ) -> Result<String, String> {
+    let at = at.into();
     if engine.is_open() {
-        return open_location(engine, url);
+        return open_location(engine, at);
     }
     extending_launch(
         |launch| seed_wall(launch, sample),
-        || open_location(engine, url),
+        || open_location(engine, at),
     )?
 }
 
@@ -162,15 +194,16 @@ fn boot_clock(offset: f64, elapsed: f64) -> Result<f64, String> {
 /// so what the boot arms (`after(ms)`) is due `ms` from then however long the open ran
 /// before it. A clock the host already supplied reads `offset` where `elapsed` reads zero.
 #[inline(never)]
-pub(super) fn open_live<W: FnMut() -> SystemTime>(
+pub(super) fn open_live<'a, W: FnMut() -> SystemTime>(
     engine: &mut Collecting,
-    url: &str,
+    at: impl Into<Location<'a>>,
     mut elapsed: impl FnMut() -> f64 + 'static,
     wall: impl FnOnce() -> Option<W>,
     #[cfg(test)] seed: Option<Seed>,
 ) -> Opened {
+    let at = at.into();
     if engine.is_open() {
-        return open_location(engine, url).map(|opened| (opened, None));
+        return open_location(engine, at).map(|opened| (opened, None));
     }
     let mut offset = 0.;
     #[cfg(test)]
@@ -198,7 +231,7 @@ pub(super) fn open_live<W: FnMut() -> SystemTime>(
             }
             Ok(())
         },
-        || open_location(engine, url),
+        || open_location(engine, at),
     )??;
     #[cfg(test)]
     let live = match seed {

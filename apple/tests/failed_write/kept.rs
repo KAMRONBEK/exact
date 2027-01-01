@@ -29,6 +29,36 @@ component App:
       text bought ?? problem
 "#;
 
+/// A collection's archive has HTTP entries and a kept folder of its own.
+const COLLECTION: &str = r#"type Note = { id: string, title: string }
+source buy() -> string:
+  url "https://shop.example/orders/{operation}"
+  method "POST"
+source thumb() -> Image:
+  url "https://shop.example/thumb"
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource photo = thumb()
+  mutation bought as shape string
+    keep 5m
+  action buy:
+    send bought = buy()
+  action add:
+    write added = notes.add(Note(title="One"))
+  view:
+    column:
+      button "Buy" testId="buy" press=buy
+      button "Add" testId="add" press=add
+      text bought ?? "ready"
+      text `picture ${photo.width}`
+      image photo.src alt="Thumb" width=40 height=40
+      list virtualized=true height=200 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+"#;
+
 #[test]
 fn kept_folders_leave_hello_and_other_clocks_alone() {
     let config = exact_macos::MacosAppConfig::defaults_for("Kept");
@@ -202,10 +232,10 @@ impl Server {
     }
 }
 
-fn app(dir: &Path, name: &str) -> PathBuf {
+fn app(dir: &Path, name: &str, contract: &str) -> PathBuf {
     let path = dir.join(name);
     fs::create_dir(&path).unwrap();
-    fs::write(path.join("app.contract"), APP).unwrap();
+    fs::write(path.join("app.contract"), contract).unwrap();
     fs::write(
         path.join("app.json"),
         json!({
@@ -292,7 +322,10 @@ impl Mac {
         });
     }
     fn press(&self) {
-        let reply = self.call(json!({"op":"press","testId":"buy"}));
+        self.press_on("buy");
+    }
+    fn press_on(&self, id: &str) {
+        let reply = self.call(json!({"op":"press","testId":id}));
         assert_eq!(reply["ok"], true, "{reply}");
     }
 }
@@ -302,7 +335,7 @@ impl Mac {
 fn macos_kept_writes() {
     let stage = tempfile::tempdir().unwrap();
     let dir = stage.path();
-    let app = app(dir, &format!("kept-mac-{}", std::process::id()));
+    let app = app(dir, &format!("kept-mac-{}", std::process::id()), APP);
     let product = exact_macos::build_app(
         &app,
         &exact_macos::MacosBuildOptions {
@@ -448,9 +481,45 @@ fn macos_kept_writes() {
     println!("caught backup fault: folder participates in backup");
 }
 
+#[test]
+#[ignore = "builds and kills an AppKit collection app against the failed_write server"]
+fn a_mac_collection_reads_a_picture_and_keeps_a_write() {
+    let stage = tempfile::tempdir().unwrap();
+    let dir = stage.path();
+    let name = format!("kept-collection-{}", std::process::id());
+    let app = app(dir, &name, COLLECTION);
+    let product = exact_macos::build_app(
+        &app,
+        &exact_macos::MacosBuildOptions {
+            out_dir: Some(dir.join("out")),
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let server = Server::start(dir);
+    let home = dir.join("home");
+    fs::create_dir(&home).unwrap();
+    let launch =
+        |name: &str| Mac::launch(&product.executable, &home, &server.origin, dir.join(name));
+    let mut first = launch("first.sock");
+    first.sees("ready");
+    first.sees("picture 7");
+    first.press_on("add");
+    first.sees("One");
+    first.press();
+    until("server applied order", || server.receipt());
+    first.process.kill();
+    let mut second = launch("second.sock");
+    second.sees("order-1");
+    second.sees("One");
+    second.sees("picture 7");
+    server.assert_one();
+    second.process.kill();
+}
+
 fn ios_app(dir: &Path, simulator: bool) -> exact_apple_tool::build::Product {
     use exact_apple_tool::build;
-    let app = app(dir, &format!("kept-ios-{}", std::process::id()));
+    let app = app(dir, &format!("kept-ios-{}", std::process::id()), APP);
     build::build_app_with_launch_audit(
         build::Options {
             simulator,

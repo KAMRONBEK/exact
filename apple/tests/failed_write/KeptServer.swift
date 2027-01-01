@@ -2,6 +2,20 @@ import Darwin
 import Foundation
 
 @main struct KeptServer {
+  /// A PNG of 7 by 7 pixels.
+  static let picture = Data(
+    base64Encoded:
+      "iVBORw0KGgoAAAANSUhEUgAAAAcAAAAHCAYAAADEUlfTAAAAEklEQVR4nGP4z8DwHxdmGFKSALcqYZ9ELKfJAAAAAElFTkSuQmCC"
+  )!
+  static func answer(_ peer: Int32, _ body: Data) {
+    let head = Data(
+      "HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
+    let bytes = head + body
+    bytes.withUnsafeBytes { b in
+      precondition(Darwin.write(peer, b.baseAddress, b.count) == b.count)
+    }
+  }
+
   static func main() throws {
     if ["inspect", "backup"].contains(CommandLine.arguments[1]) {
       var folder = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
@@ -25,6 +39,10 @@ import Foundation
     var ids = [String]()
     var orders = Set<String>()
     let server = LocalServer { peer, request in
+      if request.path == "/thumb" {
+        answer(peer, picture)
+        return false
+      }
       let id = request.path.components(separatedBy: "/").last!
       lock.lock()
       ids.append(id)
@@ -34,13 +52,7 @@ import Foundation
       lock.unlock()
       precondition(request.method == "POST")
       if first { return false }
-      let body = Data(#""order-1""#.utf8)
-      let head = Data(
-        "HTTP/1.1 200 OK\r\nContent-Length: \(body.count)\r\nConnection: close\r\n\r\n".utf8)
-      let bytes = head + body
-      bytes.withUnsafeBytes { b in
-        precondition(Darwin.write(peer, b.baseAddress, b.count) == b.count)
-      }
+      answer(peer, Data(#""order-1""#.utf8))
       return false
     }
     print(server.origin)

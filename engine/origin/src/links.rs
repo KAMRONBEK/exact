@@ -29,8 +29,9 @@ pub fn reads_elapsed_clock(opened: &impl exact_plan::units::Units) -> bool {
 }
 
 /// The clock entries an origin product links, decided from its admitted plan: the opener's
-/// wall and elapsed reads, and the wake a scheduled timer needs. A timer reads the elapsed
-/// clock to arm, so a plan with one opens on the live clock whether or not it authors a read.
+/// wall and elapsed reads, and the wake that a scheduled timer or the next attempt of a kept
+/// mutation needs. Both read the elapsed clock to arm, so a plan with one opens on the live
+/// clock whether or not it authors a read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ClockEntries {
     pub wall: bool,
@@ -41,7 +42,8 @@ pub struct ClockEntries {
 impl ClockEntries {
     /// The entries `opened` needs.
     pub fn for_plan(opened: &CollectionPlan) -> Self {
-        let wake = !exact_core_engine::never_wakes(opened.plan());
+        let plan = opened.plan();
+        let wake = plan.has_kept_mutations() || !exact_core_engine::never_wakes(plan);
         Self {
             wall: reads_wall_clock(opened),
             elapsed: wake || reads_elapsed_clock(opened),

@@ -1892,6 +1892,7 @@ dependencies = [
  "exact-engine-origin",
  "exact-image-api",
  "exact-js-ibex-compile",
+ "exact-loader",
  "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",

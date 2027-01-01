@@ -160,6 +160,7 @@ impl PresentedApp {
                 selected.transport = false;
                 "account-origin".into()
             } else {
+                selected.archive_plan.origin_requests = selected.transport;
                 "origin".into()
             };
             // `exact-apple-origin` supports the full capability-selected scene catalogue

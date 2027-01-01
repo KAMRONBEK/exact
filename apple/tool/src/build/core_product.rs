@@ -568,8 +568,12 @@ impl Selected {
         {
             reject_if!(!standalone => message.into());
         }
-        self.select_app_providers(plan, manifest, standalone)
-            .map_err(Into::into)
+        self.select_app_providers(plan, manifest, standalone)?;
+        if origin {
+            // The collection's archive carries what the app selects, as `leave_core` says.
+            self.own = None;
+        }
+        Ok(())
     }
 
     pub(super) fn separate_image_events(&self, origin: bool) -> bool {
