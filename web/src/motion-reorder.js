@@ -4,7 +4,8 @@
 function bindReorder(w, root/*embedded{*/, own/*}else{*//*}embedded*/) {
   // The page adds a list's site and its visit or row to a fixed `id`, as in `order@7:%5B...%5D`.
   const named = list => list.id/*embedded{*/.replace(own,'')/*}else{*//*}embedded*/.replace(/@\d+:%5B\S*%5D$/,'');
-  const abort = new AbortController();
+  /*embedded{*/const document = root.ownerDocument, window = document?.defaultView ?? globalThis;
+  /*}else{*//*}embedded*/const abort = new AbortController();
   const on = (target, name, fn) => target.addEventListener(name, fn, {capture:true, signal:abort.signal});
   const ids = new Map(), values = [null], preview = new Map();
   const steps = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];

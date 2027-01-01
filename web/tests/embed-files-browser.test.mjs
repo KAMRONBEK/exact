@@ -92,7 +92,7 @@ component App:
 ${more}`,
   'assets/Brand.ttf': readFileSync(join(import.meta.dir, '../..', font)),
 });
-const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 text-fit="shrink 25%" testId="fitted"
+const FITTED = `      text "iiii" font-size=20 font-family="Brand, sans-serif" width=40 max-width="100%" text-fit="shrink 25%" testId="fitted"
 `;
 const PULLED = `      column timeline-scope="--pull":
         box gesture="swipe(right)" width=80 height=20 -exact-drag-timeline="--pull x"
@@ -162,7 +162,8 @@ component App:
     column:
       text (top(nav).name == "detail" ? "Detail page" : "Home page")
 `;
-// The offsets of the window, the end of a spring that a script plays, and the window's own facts.
+// The window's scroll offsets, keyboard height and reduced motion setting.
+// The orientation request removes a resize listener as soon as the app mounts.
 const windowed = `routes nav:
   home "/"
 
@@ -181,7 +182,7 @@ component App:
   action said:
     log = "ended"
   view:
-    column height="100%":
+    column height="100%" orientationlock="portrait":
       header height=120:
         button "Further" press=further
         text \`\${log} \${device.keyboardHeight}\` testId="said"
@@ -292,6 +293,41 @@ beforeAll(async () => {
         input aria-label="Draft" autofocus=true
 `);
   for (const history of ['hash', 'document']) names[`/${history}/`] = app(history, history, addressed, '--history', history);
+  names['/drawing/'] = publish('drawing', {
+    'app.json': JSON.stringify({app: {name: 'Drawing', id: 'org.example.drawing'}, modules: ['drawing-label'],
+      web_drawers: {paint: {wasm: 'paint.wasm', memory_pages: 1}}}),
+    'app.contract': `component App:
+  view:
+    column:
+      drawing-label height=20
+      canvas surface=paint() width=40 height=20
+`,
+    'modules/web/index.js': `export function implementation(context) { return context; }
+export const roster = {'drawing-label': {view: class {
+  constructor({element, implementation}) {
+    element.textContent = implementation.foreground() ? 'Visible' : 'Hidden';
+  }
+}}};`,
+    // An empty rectangle drawing.
+    'paint.wasm': Buffer.from('AGFzbQEAAAABDAJgAAF/YAN/f38BfwMDAgABBQQBAQEBBgcBfwBBgAgLBzEEBm1lbW9yeQIAC19faGVhcF9iYXNlAwALZHJhd19sYXlvdXQAAAhkcmF3X3J1bgABCg8CCABB5tLg5gYLBABBAAsAKxNleGFjdC5kcmF3ZXIubGF5b3V0eyJ2ZXJzaW9uIjozLCJhcmdzIjpbXX0=', 'base64'),
+  });
+  names['/swipe/'] = app('swipe', 'swipe', `component App:
+  state count = 0
+  action swiped:
+    count = count + 1
+  view:
+    box direction="rtl" height=60 gesture="swipe(left)" swipeleft=swiped testId="swipe":
+      text count.toString()
+`);
+  names['/tap/'] = app('tap', 'tap', `component App:
+  state across = 0
+  action zoom(e: TapEvent):
+    across = e.offsetX
+  view:
+    column:
+      box width=200 height=80 gesture="tap(taps=2)" dblclick=zoom testId="tap"
+      text across.toString() testId="across"
+`);
   names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
   const manifest = (name, more) => JSON.stringify({app: {name, id: `org.example.${name}`}, ...more});
@@ -335,6 +371,7 @@ function serve(folders, asked) {
   return Bun.serve({hostname: '127.0.0.1', port: 0, idleTimeout: 60, fetch(request) {
     const path = decodeURIComponent(new URL(request.url).pathname);
     if (path === '/shop/item') return new Response('<!doctype html><main></main><main></main>', {headers: {'content-type': 'text/html'}});
+    if (path === '/favicon.ico') return new Response(null, {status: 404});
     // The stand-in stays, because this picture never comes.
     if (path === '/photos/slow.svg') return new Promise(() => {});
     asked.push(path);
@@ -357,11 +394,12 @@ async function pixel(page, item) {
   }, shot);
 }
 
-async function open(server, options) {
+async function open(server, {photos, ...options} = {}) {
   const page = await browser.newPage(options), errors = [];
   page.setDefaultTimeout(10_000);
   page.on('pageerror', error => errors.push(error.message));
-  await page.route('https://photos.example/**', route => route.fulfill({contentType: 'image/svg+xml', body: square('lime')}));
+  // In WebKit interception delays the drawing worker's request until after its blob address has been revoked.
+  if (photos) await page.route('https://photos.example/**', route => route.fulfill({contentType: 'image/svg+xml', body: square('lime')}));
   await page.goto(server.url.href + 'shop/item');
   /** Waits until the middle of `item` has the colour. */
   const shows = async (item, wanted) => {
@@ -387,7 +425,7 @@ const draws = async (item, wanted) => {
 test.each(['its own origin', 'another origin'])('two apps from folders of %s show their own files', async place => {
   const asked = [], stray = [];
   const store = serve(sites, asked), host = place === 'another origin' ? serve({}, stray) : store;
-  const {page, errors, shows} = await open(host);
+  const {page, errors, shows} = await open(host, {photos: true});
   try {
     await page.evaluate(async addresses => {
       const hosts = document.querySelectorAll('main');
@@ -529,17 +567,33 @@ test('an app in a frame draws with its font there', async () => {
   const store = serve(brands, []), {page, errors} = await open(store);
   try {
     const sheets = () => page.evaluate(() => [document, frame.contentDocument].map(doc => doc.head.querySelectorAll('style:not([data-exact-scope])').length));
-    await page.evaluate(() => { window.frame = document.body.appendChild(document.createElement('iframe')); });
+    await page.evaluate(() => {
+      window.frame = document.body.appendChild(document.createElement('iframe'));
+      // A page observer can deliver changes from a frame too.
+      const view = frame.contentWindow;
+      window.observers = new Set();
+      for (const name of ['ResizeObserver', 'MutationObserver']) {
+        view[name] = class extends view[name] {
+          observe(...args) { observers.add(name); super.observe(...args); }
+        };
+      }
+    });
     for (const shadow of [true, false]) {
       await page.evaluate(async ([address, shadow]) => {
         const {mount} = await import(address);
         window.start = doc => mount(doc.body.appendChild(doc.createElement('section')), {shadow});
+        observers.clear();
         window.apps = [null, start(frame.contentDocument)];
       }, [new URL(encodeURI(SECOND) + 'index.js', store.url).href, shadow]);
       const inside = page.frameLocator('iframe').getByTestId('fixed');
       await draws(inside, 48);
       // The system font fits at the full size, so this text shrinks after its own font has loaded.
-      await draws(page.frameLocator('iframe').getByTestId('fitted'), 40);
+      const fitted = page.frameLocator('iframe').getByTestId('fitted');
+      await draws(fitted, 40);
+      // Only the host changes size. No style or text in the app changes.
+      await page.evaluate(() => { frame.contentDocument.querySelector('section').style.width = '32px'; });
+      await draws(fitted, 32);
+      expect(await page.evaluate(() => [...observers].sort())).toEqual(['MutationObserver', 'ResizeObserver']);
       await page.evaluate(() => { apps[0] = start(document); });
       await draws(page.locator('section').getByTestId('fixed'), 48);
       expect(await sheets()).toEqual([1, 1]);
@@ -586,7 +640,7 @@ test('fonts need no head, and a mount that throws leaves none', async () => {
 
 test('an app from a script without an address keeps the root of the page', async () => {
   const asked = [], server = serve({'/': sites[FIRST]}, asked);
-  const {page, errors, shows} = await open(server);
+  const {page, errors, shows} = await open(server, {photos: true});
   try {
     await page.evaluate(async () => {
       const script = await (await fetch('/index.js')).blob();
@@ -704,6 +758,64 @@ test.each(['hash', 'document'])('an app in a frame follows the %s of its page', 
   expect(page.url()).toEndWith(history === 'hash' ? '/shop/item#/detail' : '/detail');
   await page.evaluate(() => window.history.back());
   await frame.getByText('Home page').waitFor();
+}), 60_000);
+
+test('a drawing and its custom label use the frame’s scale and element registry', () => beside(async page => {
+  await page.evaluate(async () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    // Give the two documents different answers even on a screen of the same scale.
+    Object.defineProperty(frame.contentWindow, 'devicePixelRatio', {value: 2});
+    Object.defineProperty(frame.contentDocument, 'visibilityState', {value: 'hidden'});
+    (await import('/drawing/index.js')).mount(frame.contentDocument.body);
+  });
+  const app = page.frameLocator('iframe'), canvas = app.locator('canvas');
+  const label = app.locator('drawing-label');
+  await app.getByText(/Visible|Hidden/).waitFor();
+  await until(() => canvas.evaluate(node => node.hasAttribute('width')), 'first drawing');
+  expect(await canvas.evaluate(node => node.width)).toBe(80);
+  expect(await page.evaluate(() => [frames[0], window].map(win => !!win.customElements.get('drawing-label')))).toEqual([true, false]);
+  expect(await label.textContent()).toBe('Hidden');
+}), 60_000);
+
+test('a right-to-left swipe yields at the leading edge of its frame', () => beside(async page => {
+  await page.evaluate(async () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    frame.style.cssText = 'width:320px;border:0';
+    const {body} = frame.contentDocument;
+    body.style.margin = 0;
+    (await import('/swipe/index.js')).mount(body);
+  });
+  const card = page.frameLocator('iframe').getByTestId('swipe');
+  await card.evaluate(async node => { while (!node.$gestureDetach) await new Promise(requestAnimationFrame); });
+  for (const [inset, count] of [[20, '0'], [21, '1']]) {
+    const {x, y, width} = await card.boundingBox();
+    const start = x + width - inset;
+    await page.mouse.move(start, y + 30);
+    await page.mouse.down();
+    for (const dx of [10, 80, 180]) await page.mouse.move(start - dx, y + 30);
+    await page.mouse.up();
+    expect(await card.textContent()).toBe(count);
+  }
+}), 60_000);
+
+test('a tap on a scaled box reads the styles and matrices of its frame', () => beside(async page => {
+  await page.evaluate(async () => {
+    const frame = document.body.appendChild(document.createElement('iframe'));
+    (await import('/tap/index.js')).mount(frame.contentDocument.body);
+  });
+  const app = page.frameLocator('iframe'), card = app.getByTestId('tap');
+  await card.evaluate(async node => {
+    node.style.cssText += ';transform-origin:0 0;transform:scale(.5)';
+    while (!node.$gestureDetach) await new Promise(requestAnimationFrame);
+  });
+  // Both windows give the same numbers, so those of the importing page refuse to.
+  await page.evaluate(() => {
+    for (const name of ['getComputedStyle', 'DOMMatrix', 'DOMPoint']) window[name] = function () { throw new Error(`${name} of the importing page`); };
+  });
+  const {x, y} = await card.boundingBox();
+  await page.mouse.dblclick(x + 50, y + 20);
+  await until(async () => await app.getByTestId('across').textContent() !== '0', 'the tap');
+  expect(Number(await app.getByTestId('across').textContent())).toBeCloseTo(100, 1);
 }), 60_000);
 
 test('an app in a frame uses the window of the frame', () => beside(async page => {

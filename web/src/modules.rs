@@ -673,6 +673,7 @@ impl Modules {
             .values()
             .all(|api| api["streams"][media::PLAYBACK_LEVEL].is_null());
         let mut runtime = select_template(include_str!("modules.js"), "streams", has_streams);
+        runtime = select_template(&runtime, "embedded", plan.facts.route_options.embedded);
         let script_streams =
             map.imports_module_stream() && !crate::app_data::source_names(plan).is_empty();
         runtime = select_template(&runtime, "script-streams", script_streams);

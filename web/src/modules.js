@@ -129,7 +129,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   const onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
 
   function defineTag(tag) {
-    if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
+    /*embedded{*/const {customElements, HTMLElement} = mountRoot?.ownerDocument?.defaultView ?? globalThis;
+    /*}else{*//*}embedded*/if (typeof customElements === "object" && typeof HTMLElement === "function" && tag.includes("-") && !customElements.get(tag)) {
       try { customElements.define(tag, class extends HTMLElement {}); } catch {}
     }
   }
@@ -174,7 +175,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   }
 
   /*}else{*//*}files*/function contextFor(extension, api) {
-    return {
+    /*embedded{*/const document = mountRoot?.ownerDocument ?? globalThis.document;
+    /*}else{*//*}embedded*/return {
       /*crop{*/...(extension === "vision" && {
         photo: id => instances.get("photos")?.impl.photo(id),
         crops,

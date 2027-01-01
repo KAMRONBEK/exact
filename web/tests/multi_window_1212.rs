@@ -659,7 +659,8 @@ component NotFound
         },
     );
     assert!(mem_js.contains("export function mount(host,opts={})"));
-    assert!(mem_js.contains("customElements.define(\"x-notes-embed\""));
+    // Registration runs on import, where a custom element registry can exist without a window.
+    assert!(mem_js.contains("customElements.define(\"x-notes-embed\",class extends HTMLElement"));
     assert!(mem_js.contains("@container exact-split (min-width:600px)"));
     assert!(mem_js.contains("routeSplitOpen"));
     assert!(mem_js.contains("@scope ([data-exact-app="));

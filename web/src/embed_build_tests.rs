@@ -30,11 +30,51 @@ fn the_facts_of_a_window_are_those_of_the_host() {
         ),
         (
             "dispatchEvent(new Event('exact-page'))",
-            "window.dispatchEvent(new Event('exact-page'))",
+            "window.dispatchEvent(new window.Event('exact-page'))",
+        ),
+        (
+            "new Comment;new CompositionEvent(t);new PointerEvent(t)",
+            "new window.Comment;new window.CompositionEvent(t);new window.PointerEvent(t)",
+        ),
+        (
+            "new ErrorEvent(t);new MessageEvent(t)",
+            "new window.ErrorEvent(t);new window.MessageEvent(t)",
         ),
         (
             "f(a.constructor===Animation)",
             "f(a.constructor===window.Animation)",
+        ),
+        (
+            "getComputedStyle(node);globalThis.getComputedStyle?.(node)",
+            "window.getComputedStyle(node);window.getComputedStyle?.(node)",
+        ),
+        (
+            "cancelAnimationFrame(requestAnimationFrame(run))",
+            "window.cancelAnimationFrame(window.requestAnimationFrame(run))",
+        ),
+        (
+            "f(requestAnimationFrame)",
+            "f(window.requestAnimationFrame.bind(window))",
+        ),
+        (
+            "node instanceof Element&&root instanceof ShadowRoot",
+            "node instanceof window.Element&&root instanceof window.ShadowRoot",
+        ),
+        (
+            "new MutationObserver(a);new ResizeObserver(b);new IntersectionObserver(c)",
+            "new window.MutationObserver(a);new window.ResizeObserver(b);new window.IntersectionObserver(c)",
+        ),
+        (
+            "addEventListener('pagehide',f);globalThis.addEventListener('hashchange',g)",
+            "window.addEventListener('pagehide',f);globalThis.addEventListener('hashchange',g)",
+        ),
+        (
+            "removeEventListener('resize',settle)",
+            "window.removeEventListener('resize',settle)",
+        ),
+        (
+            "matchMedia(q);globalThis.matchMedia(q)",
+            "window.matchMedia(q);globalThis.matchMedia(q)",
         ),
         ("f({innerWidth})", "f({innerWidth:window.innerWidth})"),
         (

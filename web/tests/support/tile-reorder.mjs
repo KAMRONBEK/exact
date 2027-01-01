@@ -122,6 +122,14 @@ export function registerTileReorder(build, visit, cli) {
         const host = '<div id="host"></div><script type="module">import {mount} from "/index.js"; mount(document.getElementById("host"))</script>';
         await visit(host, async (page,url) => {
           await page.goto(url.href);
+          // A page can prepare another copy in a document that has no window.
+          const copy = await page.evaluateHandle(async () => {
+            const {body} = document.implementation.createHTMLDocument();
+            const app = (await import('/index.js')).mount(body);
+            return {app, root:body.shadowRoot};
+          });
+          await page.waitForFunction(({root}) => root.querySelector('[data-reorderfor][tabindex="0"]'), copy, {timeout:5000});
+          await copy.evaluate(({app}) => app.destroy());
           await page.locator('#tiles').evaluate(el=>Object.assign(el.style,{height:'128px',overflow:'auto'}));
           await page.getByTestId('b').locator('[tabindex="0"]').hover();
           await page.mouse.down();

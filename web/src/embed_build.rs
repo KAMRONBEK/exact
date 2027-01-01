@@ -27,11 +27,47 @@ const BESIDE: &str = "/{beside}/";
 /// What a script finds by its bare name in its own window. A host in a frame has another window.
 const WINDOW: &[&str] = &[
     "Animation",
+    "CSS",
+    "CSSAnimation",
+    "CSSStyleSheet",
+    "CSSTransition",
+    "Comment",
+    "CompositionEvent",
+    "CustomEvent",
+    "DOMMatrix",
+    "DOMPoint",
+    "Element",
+    "ErrorEvent",
+    "Event",
+    "HTMLAnchorElement",
+    "HTMLDialogElement",
+    "HTMLElement",
+    "HTMLFormElement",
+    "Highlight",
+    "Image",
+    "ImageData",
+    "InputEvent",
+    "IntersectionObserver",
+    "KeyframeEffect",
+    "MessageEvent",
+    "MouseEvent",
+    "MutationObserver",
+    "Node",
+    "PointerEvent",
+    "ResizeObserver",
+    "SVGElement",
+    "ShadowRoot",
+    "addEventListener",
+    "cancelAnimationFrame",
     "devicePixelRatio",
     "dispatchEvent",
+    "getComputedStyle",
     "getSelection",
     "innerHeight",
     "innerWidth",
+    "matchMedia",
+    "removeEventListener",
+    "requestAnimationFrame",
     "scrollTo",
     "scrollX",
     "scrollY",
@@ -329,7 +365,7 @@ fn rewrite_code(raw_js: &str, rules: &[(&str, &str)]) -> Result<String, String> 
 }
 
 /// Read what belongs to one window from that of the host. A name that the code declares is its own.
-fn of_host_window(js: &str) -> Result<String, String> {
+pub(crate) fn of_host_window(js: &str) -> Result<String, String> {
     use oxc_ast::AstKind;
     use oxc_span::GetSpan;
 
@@ -345,18 +381,34 @@ fn of_host_window(js: &str) -> Result<String, String> {
         let name = name.as_str();
         for id in uses {
             let node = scopes.get_reference(*id).node_id();
-            let (read, text) = match nodes.parent_kind(node) {
+            let parent = nodes.parent_kind(node);
+            let span = nodes.kind(node).span();
+            let mut text = match parent {
                 AstKind::StaticMemberExpression(member) if name == "globalThis" => {
-                    (member.property.name.as_str(), "window".into())
+                    // The hash listener and the reduced motion query explicitly select the page.
+                    let property = member.property.name.as_str();
+                    if matches!(
+                        property,
+                        "addEventListener" | "removeEventListener" | "matchMedia"
+                    ) || !WINDOW.contains(&property)
+                    {
+                        continue;
+                    }
+                    "window".to_owned()
                 }
-                AstKind::ObjectProperty(property) if property.shorthand => {
-                    (name, format!("{name}:window.{name}"))
-                }
-                _ => (name, format!("window.{name}")),
+                _ if WINDOW.contains(&name) => format!("window.{name}"),
+                _ => continue,
             };
-            if WINDOW.contains(&read) {
-                edits.push((nodes.kind(node).span(), text));
+            // A view can pass the scheduler to another function.
+            if name == "requestAnimationFrame"
+                && !matches!(parent, AstKind::CallExpression(call) if call.callee.span() == span)
+            {
+                text.push_str(".bind(window)");
             }
+            if matches!(parent, AstKind::ObjectProperty(property) if property.shorthand) {
+                text = format!("{name}:{text}");
+            }
+            edits.push((span, text));
         }
     }
     edits.sort_by_key(|(span, _)| span.start);
@@ -516,7 +568,7 @@ pub(crate) fn bundle_module(
         "if(typeof routeSplitCleanup==='function')routeSplitCleanup();"
     };
 
-    let mut adapter = match embed.history {
+    let mut setup = match embed.history {
         HistoryMode::Document => {
             "const routeEmbedAc=new AbortController(),routeEmbedRoot=()=>r.getRootNode();\
 r.exactDestroy=()=>{routeEmbedAc.abort();};"
@@ -527,9 +579,7 @@ r.exactDestroy=()=>{routeEmbedAc.abort();};"
 
     let faces = plan.facts.embedded_faces.as_ref().map(|faces| {
         // A mount that throws returns nothing to destroy, so it ends itself.
-        adapter.push_str(
-            "try{__faces(document,routeEmbedAc.signal);",
-        );
+        setup.push_str("try{__faces(document,routeEmbedAc.signal);");
         let rules = crate::resource::quote(&faces.rules);
         // A page can mount the app in the document of a frame too, which has fonts of its own.
         format!(
@@ -554,6 +604,8 @@ function __faces(doc,signal){{\n\
     );
     let faces = faces.unwrap_or_default();
 
+    // A script can add or remove a listener as soon as it runs.
+    let mut adapter = String::new();
     if page.command_key {
         adapter.push_str(&crate::shortcuts::init("r"));
     }
@@ -653,41 +705,21 @@ function __faces(doc,signal){{\n\
         let words = crate::resource::quote(&page.root_mode);
         format!("r.dataset.exactMode={words};")
     });
-    // A frame has classes of its own, and its elements belong to those.
-    let mut classes = String::new();
-    for name in [
-        "CSSAnimation",
-        "CSSStyleSheet",
-        "CSSTransition",
-        "Element",
-        "Event",
-        "HTMLAnchorElement",
-        "HTMLDialogElement",
-        "HTMLFormElement",
-        "Highlight",
-        "Node",
-        "SVGElement",
-    ] {
-        let uses = [format!("instanceof {name}"), format!("new {name}(")];
-        if [&sanitized_body, &adapter]
-            .iter()
-            .any(|code| uses.iter().any(|form| code.contains(form)))
-        {
-            classes.push_str(&format!(",{name}=window.{name}"));
-        }
-    }
-    if sanitized_body.contains("CSS.highlights") {
-        classes.push_str(",CSS=window.CSS");
-    }
     // The address is that of the page that imports the module, and so are its events.
+    let uses = |text: &str| adapter.contains(text) || sanitized_body.contains(text);
+    let page_events =
+        embed.history != HistoryMode::Memory && (uses("'popstate'") || uses("'hashchange'"));
     let target = crate::control_emission::choose(
-        embed.history != HistoryMode::Memory
-            && ["'popstate'", "'hashchange'"]
-                .iter()
-                .any(|event| sanitized_body.contains(event)),
+        page_events,
         "/^(pop|hash)/.test(t)?globalThis:window",
         "window",
     );
+    let remove =
+        crate::control_emission::optional(page_events && uses("removeEventListener("), || {
+            format!(
+                "const removeEventListener=(t,...args)=>({target}).removeEventListener(t,...args);"
+            )
+        });
     // The names of anchors are those of the whole tree, so the mount is a scope as a row is one.
     let positions = crate::css_sheet::named_positions(plan);
     let anchors = [
@@ -744,7 +776,7 @@ const __drawing=el=>{
     // The host can stand in a frame, so `document` and `window` are its own in the whole mount.
     // Another module on the page counts its mounts too, so each starts at a place of its own. The
     // ids keep the form that `idref` reserves, `ex` and digits.
-    let mut out = format!(
+    let module = format!(
         "// Exact3 embedded Web module (LLP 1212.002 D4)\n\
 let __exactInstSeq=Math.trunc(Math.random()*1e15);\n\
 const __SHADOW_CSS={shadow_css_json};\n\
@@ -756,7 +788,7 @@ const __IDREF_ATTRS=new Set(['aria-actions','aria-details','aria-controls','aria
 export function mount(host,opts={{}}){{\n\
   const {{initialUrl='/',shadow=true,storageKey,signal}}=opts;\n\
   if(signal?.aborted)return {{url:{unopened},navigate(){{}},destroy(){{}}}};\n\
-  const document=host.ownerDocument,window=document.defaultView??globalThis{classes};\n\
+  const document=host.ownerDocument,window=document.defaultView??globalThis,{{ResizeObserver,MutationObserver}}=window;\n\
   const routeEmbedInitUrl=String(initialUrl||'/');\n\
   const routeEmbedStorageKey=typeof storageKey==='string'?storageKey:'';\n\
   const instId='ex'+(++__exactInstSeq);\n\
@@ -809,7 +841,7 @@ export function mount(host,opts={{}}){{\n\
   const __byId=id=>{{const pid=instPrefix(id);return (typeof doc.getElementById==='function'?doc.getElementById(pid):null)||r.querySelector('[id=\"'+String(pid).replace(/\\\\/g,'\\\\\\\\').replace(/\"/g,'\\\\\"')+'\"]');}};\n\
   const __noop=()=>{{}};\n\
   {page_port}\
-  {adapter}\n\
+  {setup}\n\
   const __obs=[],__chans=[],__timers=new Set(),__ends=[];\n\
   const __retire=()=>{{for(const end of __ends.splice(0))try{{end({{type:'pagehide',persisted:false}});}}catch(e){{console.error(e);}}r.dispatchEvent(new Event('exact-retire'));}};\n\
   signal?.addEventListener('abort',()=>{{__retire();routeEmbedAc.abort(signal.reason);}},{{once:true,signal:routeEmbedAc.signal}});\n\
@@ -819,11 +851,12 @@ export function mount(host,opts={{}}){{\n\
   const __sig=s=>{{if(!s)return routeEmbedAc.signal;if(typeof AbortSignal!=='undefined'&&typeof AbortSignal.any==='function')return AbortSignal.any([routeEmbedAc.signal,s]);const ac=new AbortController(),end=e=>ac.abort(e?.target?.reason);if(routeEmbedAc.signal.aborted||s.aborted)ac.abort(routeEmbedAc.signal.aborted?routeEmbedAc.signal.reason:s.reason);else{{routeEmbedAc.signal.addEventListener('abort',end,{{once:true,signal:ac.signal}});s.addEventListener('abort',end,{{once:true,signal:ac.signal}});}}return ac.signal;}};\n\
   const __on=(t,ev,fn,opt)=>t?.addEventListener?.(ev,fn,typeof opt==='object'&&opt?{{...opt,signal:__sig(opt.signal)}}:{{capture:!!opt,signal:routeEmbedAc.signal}});\n\
   // What the app ends when its page closes, it ends when its mount does.\n\
-  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on({target},t,fn,opt);}};\n\
+  const addEventListener=(t,fn,opt)=>{{if(t==='pagehide')__ends.push(fn);__on({target},t,fn,opt);}};{remove}\n\
   const setTimeout=(fn,ms,...a)=>{{const id=globalThis.setTimeout(()=>{{__timers.delete(id);fn(...a);}},ms);__timers.add(id);return id;}};\n\
   const setInterval=(fn,ms,...a)=>{{const id=globalThis.setInterval(fn,ms,...a);__timers.add(id);return id;}};\n\
   const clearTimeout=id=>{{__timers.delete(id);globalThis.clearTimeout(id);}};\n\
   const clearInterval=id=>{{__timers.delete(id);globalThis.clearInterval(id);}};\n\
+  {adapter}\
   if(!shadow){{\n\
     const __idMo=new __MO({changes});\n\
     __idMo.observe(r,{{childList:true,subtree:true,attributes:true,attributeFilter:['id',...__IDREF_ATTRS{watched}]}});\n\
@@ -849,6 +882,8 @@ export function mount(host,opts={{}}){{\n\
 {fail}}}\n"
     );
 
+    // The element belongs to the importing page. Only a mount has a host window.
+    let mut out = of_host_window(&module)?;
     if let Some(tag) = &embed.custom_element {
         let tag_json = serde_json::to_string(tag).unwrap();
         out.push_str(&format!(
@@ -863,7 +898,7 @@ export function mount(host,opts={{}}){{\n\
         ));
     }
 
-    beside_module(of_host_window(&out)?)
+    beside_module(out)
 }
 
 #[cfg(test)]

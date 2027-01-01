@@ -11,7 +11,8 @@ const GP_SAMPLES = GP_PHASES.slice(1);
 // Translations and scroll move the displayed centre. Undo the linear part of
 // each transform around that point, including transforms on ancestors.
 function tapPosition(el, e) {
-  const box = el.getBoundingClientRect();
+  /*embedded{*/const window = el.ownerDocument?.defaultView ?? globalThis;
+  /*}else{*//*}embedded*/const box = el.getBoundingClientRect();
   const linear = new DOMMatrix();
   const style = getComputedStyle(el);
   for (let n = el; n; n = n.parentElement) {
@@ -114,7 +115,8 @@ async function fetchMotionWasm(wasmUrl) {
 
 /** Instantiate the `exact-web-motion` WASM runtime (`motion.wasm`) over a session's view registry. */
 export async function engine({
-  clock = { agent: false, now: 0 },
+  /*embedded{*/window = globalThis,
+  /*}else{*//*}embedded*/clock = { agent: false, now: 0 },
   wall = () => (typeof performance === 'object' ? performance.now() : Date.now()),
   views = new Map(),
   viewId = () => null,
@@ -880,7 +882,8 @@ export async function engine({
 /*photo{*/
 // The photo's border box and the clip's padding box are both measured before transforms.
 function observePhotoGeometry(handle, target, clip, changed) {
-  let last, port, image;
+  /*embedded{*/const window = handle.ownerDocument?.defaultView ?? globalThis;
+  /*}else{*//*}embedded*/let last, port, image;
   function send() {
     if (!port || !image || !handle.isConnected || !handle.$tgeometry) return;
     const size = [...port, ...image];
@@ -918,7 +921,8 @@ function observePhotoGeometry(handle, target, clip, changed) {
 }
 
 function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) {
-  const gestures = motion.gestureProgram;
+  /*embedded{*/const window = handle.ownerDocument?.defaultView ?? globalThis;
+  /*}else{*//*}embedded*/const gestures = motion.gestureProgram;
   const pointers = new Set(), saved = new Map(), painted = new Map();
   let detach, center;
   function restore() {
@@ -992,9 +996,10 @@ function bindPhotoHandle(motion, node, handle, target, clip, owners, isCurrent) 
 
 /** Keep gesture programs attached to their mounted DOM elements. */
 export async function mountMotion(root, options = {}) {
-  const selector = '[data-exact-gesture]' /*order{*/ + ',[data-reorderfor]' /*}else{*//*}order*/ /*photo{*/ + ',[data-transformdragfor]' /*}else{*//*}photo*/ /*drag{*/ + ',[data-exact-scope]' /*}else{*//*}drag*/;
+  /*embedded{*/const document = root.ownerDocument, window = document?.defaultView ?? globalThis;
+  /*}else{*//*}embedded*/const selector = '[data-exact-gesture]' /*order{*/ + ',[data-reorderfor]' /*}else{*//*}order*/ /*photo{*/ + ',[data-transformdragfor]' /*}else{*//*}photo*/ /*drag{*/ + ',[data-exact-scope]' /*}else{*//*}drag*/;
   const views = new Map(), records = new Map();
-  const mo = await engine({views, viewId: el => records.get(el)?.id, ...options});
+  const mo = await engine({/*embedded{*/window, /*}else{*//*}embedded*/views, viewId: el => records.get(el)?.id, ...options});
   /*photo{*/const owners = new WeakMap();/*}else{*//*}photo*/
   /*order{*/const order = root?.nodeType ? mo.order(root/*embedded{*/, options.own/*}else{*//*}embedded*/) : null;/*}else{*//*}order*/
   let nextId = 1, closed = false;

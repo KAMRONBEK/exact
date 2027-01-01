@@ -555,6 +555,8 @@ impl Motion {
                 !plan.disabled_fieldsets().is_empty(),
             );
             for (choice, selected) in [
+                // Inside choices of `tap`, `photo` and `order`.
+                ("embedded", census.embed.is_some()),
                 // Inside choices of `drag` and `rules`.
                 ("kneeRange", motion.knee_range),
                 // Inside a choice of `surface`.
@@ -582,8 +584,6 @@ impl Motion {
                 // Inside a choice of `tiles`.
                 ("exits", motion.leaves_copies()),
                 ("tiles", tiles),
-                // Inside a choice of `order`.
-                ("embedded", census.embed.is_some()),
                 ("order", motion.reorder),
                 ("release", motion.photo_release),
                 ("percent", motion.percent_knee),
@@ -597,6 +597,9 @@ impl Motion {
             if sections {
                 let limit = exact_motion::gesture::REORDER_DROP_MAX_PAYLOAD_BYTES;
                 module = module.replace("REORDER_DROP_MAX_PAYLOAD_BYTES", &limit.to_string());
+            }
+            if census.embed.is_some() {
+                module = crate::embed_build::of_host_window(&module)?;
             }
             let module = module.into_bytes();
             motion.engine = engine;

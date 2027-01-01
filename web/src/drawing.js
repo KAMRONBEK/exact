@@ -1,5 +1,6 @@
 export default function installDrawing(r,load,pending) {
-    const drawNodes = new WeakMap(), drawBoxes = new Map(), drawModules = [];
+    /*embedded{*/const window = r.ownerDocument?.defaultView ?? globalThis;
+    /*}else{*//*}embedded*/const drawNodes = new WeakMap(), drawBoxes = new Map(), drawModules = [];
     let drawGeneration = 0, drawResolution, drawStopped = false;
     const drawSame = (a,b) => Object.is(a,b) || Array.isArray(a) && Array.isArray(b)
         && a.length === b.length && a.every((v,i) => drawSame(v,b[i]));
