@@ -124,7 +124,7 @@ Use the optional `host.web.head` array for extra tags. Omitting it has the same 
 | `color_scheme_dark` | object | Replacements in a dark scheme: `background_color`, `theme_color` and `icons`. |
 | `userInterfaceStyle` | `automatic`, `light` or `dark` | The appearance from launch. `automatic` (default) follows the device; `light` or `dark` fixes it on iOS, tvOS, macOS and the web. Android, Linux and Windows follow the device. |
 | `renderer` | `platform` or `uniform` | Who draws the app: `platform` (default) is each platform's own drawing, and `uniform` is [Exact's own drawing](#draw-the-app-with-exacts-renderer) on iOS, macOS, Android, Linux and Windows. The web refuses it in every app. |
-| `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and if that is a game category, a stamped iOS build turns [Game Mode](#ios-bundle-settings) on unless `host.ios.gameMode` is `false`. |
+| `categories` | list of categories, such as `productivity` or `puzzle-games` | What the app is, for a store or catalog. The first one Apple has sets the Apple bundle's category, and if that is a game category, an iOS build turns [Game Mode](#ios-bundle-settings) on unless `host.ios.gameMode` is `false`. |
 | `privacy_policy` | https URL | The URL of the privacy policy for the app's store listings. |
 | `variants` | object of `{ idSuffix, name, icons, host, env }` by name | Builds of the app under another identity, such as [a development build beside the released app](#install-a-development-build-beside-the-app). |
 
@@ -1660,8 +1660,10 @@ These `host.ios` keys set `Info.plist` entries or copy files into the app bundle
 
 - **`statusBarHidden`** (boolean, default `false`): `true` hides the status bar for the whole app, in stamped and standalone builds.
 - **`alternativeNames`** (up to three `{ name, pronunciationHint }` objects): other names that Siri recognizes for the app, in stamped and standalone builds. `pronunciationHint` is optional. Each value is one line of text that is not blank.
-- **`gameMode`** (boolean): in a stamped build, `true` turns on Game Mode and refresh rates above 60 Hz on iPhone. The default is `true` if the first of the app's `categories` that Apple has is a game category, and `false` otherwise. A standalone build does not read this key and never sets Game Mode. It allows the higher refresh rates by itself in an app with `worlds`, `surfaces`, a shader canvas or a timer that runs on each frame.
-- **`resources`** (a list of `{ from, to }` objects, or one object of `"<to>": "<from>"` pairs): a stamped build copies each file or directory from `from`, relative to the app directory, to `Resources/<to>` in the bundle. It refuses symbolic links and paths that leave either directory. Unlike in [`host.macos.resources`](#macos-bundle-files), `to` does not start with `Resources/`. A standalone build does not copy these files.
+- **`gameMode`** (boolean) enables Game Mode and allows refresh rates above 60 Hz on iPhone in both builds. It defaults to `true` when the first category Apple recognizes is a game category. Set it to `false` to opt out. A standalone app with `worlds`, `surfaces`, a shader canvas or a timer that runs on each frame still allows higher refresh rates.
+- **`resources`** takes a list of `{ from, to }` objects or one object of `"<to>": "<from>"` pairs. Both builds copy each file or directory from the app directory to `to` relative to the iOS bundle root. Use a name of your own, without a `Resources/` prefix. Exact refuses scripts that start with `#!`, native binaries, symbolic links and paths that leave either directory.
+
+For the example above, save `[]` in `data/colors.json` and run `exact check ios`. A Swift provider can find the file with `Bundle.main.url(forResource: "colors", withExtension: "json", subdirectory: "Gallery")`.
 
 ### macOS bundle files
 

@@ -342,3 +342,51 @@ final class MeterModule: ExactModule {
     assert_eq!(run("launched", &received), "tea 1");
     std::fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+#[ignore = "links a standalone Simulator app and stamps the same app on a development host"]
+fn ios_game_bundle_matches_the_stamped_app() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir_all(app.join("data")).unwrap();
+    fs::write(app.join("data/colors.json"), b"[]").unwrap();
+    fs::create_dir(app.join("levels")).unwrap();
+    fs::write(app.join("levels/first"), b"1").unwrap();
+    let source = app.join("app.contract");
+    fs::write(&source, "component App\n  view\n    text \"Gallery\"\n").unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{
+        "app":{"id":"org.example.gallery","name":"Palette"},
+        "host":{"ios":{"gameMode":true,"resources":[
+            {"from":"data/colors.json","to":"Gallery/colors.json"},
+            {"from":"levels","to":"Gallery/levels"}
+        ]}}
+    }"#,
+    )
+    .unwrap();
+    let pack = dev_host::checkout_pack(&app, || Ok(())).unwrap();
+    let stamped = stamp(&app, &pack, &dir.path().join("out"), &Default::default());
+    let linked = exact_apple_tool::build::build_simulator_app("gallery-game", &source).unwrap();
+    let settings = |bundle: &Path| {
+        let xml = fs::read_to_string(bundle.join("Info.plist")).unwrap();
+        let keys = ["LSSupportsGameMode", "CADisableMinimumFrameDurationOnPhone"]
+            .map(|key| xml.contains(&format!("<key>{key}</key><true/>")));
+        let files = exact_apple_stamp::fs_confined::dir_bytes(&bundle.join("Gallery"))
+            .map(|(_, files)| files)
+            .unwrap_or_default();
+        (keys, files)
+    };
+    let expected = settings(&stamped.product.bundle);
+    assert_eq!(expected.0, [true, true]);
+    assert_eq!(
+        expected.1,
+        [("colors.json".into(), 2), ("levels/first".into(), 1)]
+    );
+    assert_eq!(settings(&linked.bundle), expected);
+    assert_eq!(
+        fs::read(linked.bundle.join("Gallery/colors.json")).unwrap(),
+        b"[]"
+    );
+}

@@ -125,7 +125,7 @@ pub fn sanitize_bundle_stem(name: &str) -> String {
     }
 }
 
-const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
+pub(crate) const RESERVED_BUNDLE_ENTRIES: &[&str] = &[
     "Info.plist",
     "PrivacyInfo.xcprivacy",
     "PkgInfo",
@@ -394,6 +394,13 @@ impl PlistOptions {
     /// Apply the manifest settings common to linked apps and stamped hosts.
     pub fn with_manifest(mut self, manifest: &contract::Manifest) -> Result<Self, StampError> {
         let ios = &manifest.json["host"]["ios"];
+        self.category = application_category(manifest);
+        self.game_mode = ios["gameMode"].as_bool().unwrap_or_else(|| {
+            self.category
+                .as_deref()
+                .is_some_and(|c| c.contains("games"))
+        });
+        self.high_refresh |= self.game_mode;
         self.device_family = match entries(&ios["deviceFamily"]) {
             [] => self.device_family,
             family => family
@@ -1325,7 +1332,6 @@ pub(crate) fn options_from_manifest(
     validate_bundle_id(bundle_id)?;
     let (short_version, build_version) = overrides.versions(manifest)?;
 
-    let ios = &manifest.json["host"]["ios"];
     let (display_key, display_raw) = manifest_display_entry(manifest);
     validate_plist_xml_string(display_key, display_raw).map_err(invalid_manifest)?;
     validate_plist_xml_string(manifest_name_key(manifest), &manifest.name)
@@ -1333,19 +1339,12 @@ pub(crate) fn options_from_manifest(
     validate_plist_xml_string("CFBundleExecutable", executable_name).map_err(invalid_manifest)?;
     let host_minimum = sdk.as_ref().map(|s| s.minimum_os_version.as_str());
 
-    let category = application_category(manifest);
-    let game_mode = ios["gameMode"]
-        .as_bool()
-        .unwrap_or_else(|| category.as_deref().is_some_and(|c| c.contains("games")));
     PlistOptions {
         display_name: Some(display_raw.to_owned()),
         executable_name: executable_name.into(),
         short_version,
         build_version,
         minimum_os: minimum_os(manifest, host_minimum)?,
-        category,
-        high_refresh: game_mode,
-        game_mode,
         sdk,
         ..PlistOptions::minimal(bundle_id, &manifest.name)
     }

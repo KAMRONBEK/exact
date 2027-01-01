@@ -473,7 +473,8 @@ fn assemble_inner(
             .map_err(|e| StampError::new("stamp.assets-failed", e))?;
         bake_svg_images(&bundle_path, &compiled.plan, &compiled.map)?;
     }
-    copy_ios_resources(req.app_dir, &compiled.manifest, &bundle_path)?;
+    ios_resources(req.app_dir, &compiled.manifest, Some(&bundle_path))
+        .map_err(|(_, error)| error)?;
 
     let cohort = CohortStamp {
         flavor: "development".into(),
@@ -769,31 +770,147 @@ fn copy_dev_png_icons(
     Ok(names)
 }
 
-fn copy_ios_resources(
+/// Check the same paths at admission and when assembling a flat iOS bundle.
+/// Return the JSON pointer of the declaration that failed.
+pub fn ios_resources(
     app_dir: &Path,
     manifest: &contract::Manifest,
-    bundle: &Path,
-) -> Result<(), StampError> {
-    let ios = manifest.host("ios");
-    let mut pairs: Vec<(&str, &str)> = match ios.get("resources") {
-        Some(serde_json::Value::Array(arr)) => arr
-            .iter()
-            .filter_map(|i| Some((i.get("from")?.as_str()?, i.get("to")?.as_str()?)))
-            .collect(),
-        Some(serde_json::Value::Object(map)) => map
-            .iter()
-            .filter_map(|(to, from)| Some((from.as_str()?, to.as_str())))
-            .collect(),
-        _ => Vec::new(),
-    };
-    pairs.sort();
-    for (from, to) in pairs {
-        let src = join_confined(app_dir, from)?;
-        let dst = join_confined(&bundle.join("Resources"), to)?;
-        if src.is_dir() {
-            copy_dir_confined(&src, Some(&dst), None)?;
+    bundle: Option<&Path>,
+) -> Result<(), (String, StampError)> {
+    use crate::plist::{apfs_fold, product_name, RESERVED_BUNDLE_ENTRIES};
+    use exact_toolchain_api::macho::{confined, ios_template_entry, reserved_ios_entry};
+
+    let resources = &manifest.json["host"]["ios"]["resources"];
+    if resources.is_null() {
+        return Ok(());
+    }
+    let mut occupied = std::collections::BTreeSet::new();
+    if let Some(root) = bundle {
+        let entries = crate::fs_confined::sorted_entries(root)
+            .map_err(|error| ("/host/ios/resources".into(), error))?;
+        for entry in entries {
+            occupied.insert(apfs_fold(&entry.file_name().to_string_lossy()));
+        }
+    }
+    let mut destinations = BTreeMap::new();
+    let check_data = |src: &Path, bytes: &[u8]| {
+        if exact_toolchain_api::macho::ios_resource(bytes, false) {
+            Ok(())
         } else {
-            write_file_mode(&dst, &read_no_follow(&src)?, false)?;
+            Err(StampError::new(
+                "stamp.invalid-path",
+                format!(
+                    "Use a data file instead of a script or native binary at `{}`.",
+                    src.display()
+                ),
+            ))
+        }
+    };
+    let mut stage = |from: &str, to: &str| -> Result<(), StampError> {
+        let invalid = |why: &str| {
+            StampError::new("stamp.invalid-path",
+            format!("{why} Choose a distinct bundle path for `{to}` and a file or directory inside the app for `{from}`."))
+        };
+        let relative = confined(Path::new(to))
+            .ok_or_else(|| invalid("The destination must stay inside the bundle."))?;
+        let name = relative
+            .iter()
+            .next()
+            .ok_or_else(|| invalid("The destination is empty."))?;
+        let first = apfs_fold(&name.to_string_lossy());
+        if RESERVED_BUNDLE_ENTRIES
+            .iter()
+            .any(|entry| apfs_fold(entry) == first)
+            || first == apfs_fold(&product_name(&manifest.name))
+            || first == apfs_fold(&sanitize_bundle_stem(&manifest.name))
+            || matches!(
+                first.as_str(),
+                "hello" | "resources" | "exact-cohort.json" | "exactimages" | "metadata.appintents"
+            )
+            || relative.iter().any(reserved_ios_entry)
+            || occupied.contains(&first)
+        {
+            return Err(invalid(
+                "The destination is reserved or already in the bundle.",
+            ));
+        }
+        let mut pending = vec![(join_confined(app_dir, from)?, relative)];
+        while let Some((src, path)) = pending.pop() {
+            let meta = fs::symlink_metadata(&src).map_err(|e| {
+                StampError::new(
+                    "stamp.io",
+                    format!(
+                        "Cannot read `{}` ({e}). Check the resource source path.",
+                        src.display()
+                    ),
+                )
+            })?;
+            if !meta.is_dir() && !meta.is_file() {
+                return Err(invalid(
+                    "Use regular files and directories without symbolic links.",
+                ));
+            }
+            if !ios_template_entry(&path, meta.is_dir(), true) {
+                return Err(invalid("The destination is reserved."));
+            }
+            if meta.is_dir() {
+                for entry in crate::fs_confined::sorted_entries(&src)? {
+                    pending.push((entry.path(), path.join(entry.file_name())));
+                }
+            } else if bundle.is_none() {
+                check_data(&src, &crate::fs_confined::read_up_to(&src, 8)?)?;
+            }
+            for part in path.ancestors().take_while(|p| !p.as_os_str().is_empty()) {
+                let file = part == path && meta.is_file();
+                let key = apfs_fold(&part.to_string_lossy());
+                let previous =
+                    destinations.insert(key, (part.to_owned(), file.then(|| src.clone())));
+                if let Some((other, source)) = previous {
+                    if file || source.is_some() || other != part {
+                        return Err(invalid("Two resources use conflicting paths."));
+                    }
+                }
+            }
+        }
+        Ok(())
+    };
+    let mut apply = |field: String, from: &str, to: &str| {
+        stage(from, to).map_err(|mut error| {
+            error.message = format!("host.ios.resources: {}", error.message);
+            (format!("/host/ios/resources/{field}"), error)
+        })
+    };
+    if let Some(items) = resources.as_array() {
+        for (index, item) in items.iter().enumerate() {
+            apply(
+                index.to_string(),
+                item["from"].as_str().unwrap_or_default(),
+                item["to"].as_str().unwrap_or_default(),
+            )?;
+        }
+    } else if let Some(map) = resources.as_object() {
+        for (to, from) in map {
+            apply(
+                to.replace('~', "~0").replace('/', "~1"),
+                from.as_str().unwrap_or_default(),
+                to,
+            )?;
+        }
+    }
+    // Finish walking the sources before creating files, even when the output lies inside the app.
+    if let Some(root) = bundle {
+        for (path, source) in destinations.into_values() {
+            let copy = || {
+                let dst = join_confined(root, &path)?;
+                if let Some(src) = source {
+                    let bytes = read_no_follow(&src)?;
+                    check_data(&src, &bytes)?;
+                    write_file_mode(&dst, &bytes, false)
+                } else {
+                    fs::create_dir_all(dst).map_err(|e| StampError::new("stamp.io", e.to_string()))
+                }
+            };
+            copy().map_err(|error| ("/host/ios/resources".into(), error))?;
         }
     }
     Ok(())

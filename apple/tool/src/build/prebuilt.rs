@@ -967,6 +967,8 @@ pub(super) fn stamp_with<'a>(
         exact_apple_stamp::stamp::bake_svg_images(&bundle, &plan, &map)
             .map_err(|e| Failure::check(e.to_string()))?;
     }
+    exact_apple_stamp::stamp::ios_resources(app, &manifest, Some(&bundle))
+        .map_err(|(_, error)| Failure::check(error.message))?;
     steps.push(step(
         "bundle assembly",
         BuildStatus::Rebuilt,

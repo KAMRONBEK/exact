@@ -468,3 +468,65 @@ fn restoring_a_link_keeps_only_the_current_extension() -> Result<()> {
     assert_eq!(fs::read_to_string(next.stage.join("App"))?, "linked");
     Ok(())
 }
+
+#[test]
+fn rebuilding_replaces_the_previous_ios_resources() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Palette.app");
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({"host":{"ios":{"resources":{"Gallery":"levels"}}}});
+    fs::create_dir(dir.path().join("levels")).unwrap();
+    let file = dir.path().join("levels/first");
+    for value in ["one", "two"] {
+        fs::write(&file, value).unwrap();
+        publication::prepare_bundle(&bundle).unwrap();
+        exact_apple_stamp::stamp::ios_resources(dir.path(), &manifest, Some(&bundle)).unwrap();
+        assert_eq!(
+            fs::read_to_string(bundle.join("Gallery/first")).unwrap(),
+            value
+        );
+    }
+    publication::prepare_bundle(&bundle).unwrap();
+    assert!(!bundle.join("Gallery").exists());
+}
+
+#[test]
+fn directory_resource_edits_invalidate_the_link() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::create_dir(dir.path().join("levels")).unwrap();
+    for resources in [
+        serde_json::json!({"Gallery":"levels"}),
+        serde_json::json!([{"from":"levels","to":"Gallery"}]),
+    ] {
+        let manifest = serde_json::json!({"host":{"ios":{"resources":resources}}});
+        let inputs = |text| {
+            fs::write(dir.path().join("levels/first"), text).unwrap();
+            let mut files = Digests::new();
+            named_files(dir.path(), &manifest, &mut files).unwrap();
+            files
+        };
+        assert_ne!(inputs("one"), inputs("two"));
+    }
+}
+
+#[test]
+fn staged_resources_must_be_data_and_leave_bundle_entries_intact() {
+    let dir = tempfile::tempdir().unwrap();
+    let bundle = dir.path().join("Palette.app");
+    publication::prepare_bundle(&bundle).unwrap();
+    fs::write(bundle.join("Straße"), "existing").unwrap();
+    let mut manifest = contract::Manifest::default();
+    manifest.name = "My Palette".into();
+    for (name, contents) in [
+        ("STRASSE/file", "data"),
+        ("MyPalette", "data"),
+        ("Gallery/script", "#!/bin/sh"),
+    ] {
+        fs::write(dir.path().join("input"), contents).unwrap();
+        manifest.json = serde_json::json!({"host":{"ios":{"resources":{(name):"input"}}}});
+        assert!(
+            exact_apple_stamp::stamp::ios_resources(dir.path(), &manifest, Some(&bundle)).is_err(),
+            "{name}"
+        );
+    }
+}

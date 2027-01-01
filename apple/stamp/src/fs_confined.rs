@@ -74,6 +74,10 @@ fn metadata(path: &Path) -> Result<fs::Metadata, StampError> {
 
 /// Reads a regular file without following symlinks (`O_NOFOLLOW` on Unix).
 pub fn read_no_follow(path: &Path) -> Result<Vec<u8>, StampError> {
+    read_up_to(path, u64::MAX)
+}
+
+pub(crate) fn read_up_to(path: &Path, limit: u64) -> Result<Vec<u8>, StampError> {
     let meta = metadata(path)?;
     if !meta.is_file() {
         return Err(StampError::new(
@@ -88,9 +92,10 @@ pub fn read_no_follow(path: &Path) -> Result<Vec<u8>, StampError> {
         use std::os::unix::fs::OpenOptionsExt;
         opts.custom_flags(libc::O_NOFOLLOW);
     }
-    let mut file = opts.open(path).map_err(|e| io_err("open", path, e))?;
-    let mut bytes = Vec::with_capacity(meta.len() as usize);
-    file.read_to_end(&mut bytes)
+    let file = opts.open(path).map_err(|e| io_err("open", path, e))?;
+    let mut bytes = Vec::with_capacity(meta.len().min(limit) as usize);
+    file.take(limit)
+        .read_to_end(&mut bytes)
         .map_err(|e| io_err("read", path, e))?;
     Ok(bytes)
 }

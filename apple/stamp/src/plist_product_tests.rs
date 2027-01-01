@@ -419,3 +419,24 @@ fn shortcuts_keep_explicit_items_and_add_each_destination_once() {
     );
     assert!(render_info_plist(&opts).contains("Review &amp; study"));
 }
+
+#[test]
+fn game_mode_defaults_to_the_first_apple_category_and_preserves_frame_timers() {
+    use serde_json::json;
+    for (categories, ios, timer, game) in [
+        (json!(["books", "puzzle-games"]), json!({}), false, true),
+        (json!(["productivity", "games"]), json!({}), false, false),
+        (json!(["games"]), json!({"gameMode":false}), true, false),
+        (json!([]), json!({"gameMode":true}), false, true),
+    ] {
+        let mut opts = PlistOptions::minimal("org.example.gallery", "Gallery");
+        opts.high_refresh = timer;
+        let opts = opts
+            .with_manifest(&contract::Manifest {
+                json: json!({"categories":categories, "host":{"ios":ios}}),
+                ..Default::default()
+            })
+            .unwrap();
+        assert_eq!((opts.game_mode, opts.high_refresh), (game, game || timer));
+    }
+}

@@ -2223,7 +2223,7 @@
               "x-ios-impact": "stamp-plist"
             },
             "resources": {
-              "description": "Static files copied into bundle:/Resources/ at stamp or bake time.",
+              "description": "Static files and directories copied to paths relative to the iOS bundle root in stamped and standalone builds.",
               "oneOf": [
                 {
                   "type": "array",

@@ -41,7 +41,8 @@ pub(crate) fn manifest_range(app_dir: &Path, pointer: &str) -> Option<Range> {
             items.get(key.parse::<usize>().ok()?)?.get()
         } else {
             let members: BTreeMap<String, &RawValue> = serde_json::from_str(value).ok()?;
-            members.get(key)?.get()
+            let key = key.replace("~1", "/").replace("~0", "~");
+            members.get(&key)?.get()
         };
     }
     let span = text.substr_range(value)?;

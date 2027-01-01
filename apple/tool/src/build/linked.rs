@@ -492,6 +492,29 @@ fn widget_inputs(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests
 
 /// The files that `app.json` names, such as an icon. One can be in a folder that `app_files` skips.
 fn named_files(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> Result<()> {
+    let resources = &value["host"]["ios"]["resources"];
+    let mut directory = |source: &serde_json::Value| -> Result<()> {
+        if let Some(name) = source.as_str() {
+            let path = join_confined(app, name).map_err(|e| e.to_string())?;
+            if path.is_dir() {
+                tree(app, Path::new(name), &|_, _| true, inputs)?;
+            }
+        }
+        Ok(())
+    };
+    if let Some(items) = resources.as_array() {
+        for item in items {
+            directory(&item["from"])?;
+        }
+    } else if let Some(map) = resources.as_object() {
+        for source in map.values() {
+            directory(source)?;
+        }
+    }
+    named_values(app, value, inputs)
+}
+
+fn named_values(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> Result<()> {
     match value {
         serde_json::Value::String(name) => {
             if app.join(name).is_file() {
@@ -502,12 +525,12 @@ fn named_files(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> R
         serde_json::Value::Array(values) => {
             values
                 .iter()
-                .try_for_each(|value| named_files(app, value, inputs))?;
+                .try_for_each(|value| named_values(app, value, inputs))?;
         }
         serde_json::Value::Object(values) => {
             values
                 .values()
-                .try_for_each(|value| named_files(app, value, inputs))?;
+                .try_for_each(|value| named_values(app, value, inputs))?;
         }
         _ => {}
     }

@@ -437,6 +437,10 @@ pub(super) fn link_and_finalize(
         share_target::package(ctx, &opts, &entitlements)?;
     }
     watch::package(ctx, &opts, &entitlements)?;
+    if !ctx.shared_host {
+        exact_apple_stamp::stamp::ios_resources(ctx.app_dir, ctx.manifest, Some(ctx.bundle))
+            .map_err(|(_, error)| Failure::check(error.message))?;
+    }
     let product = publication::finalize_bundle(
         ctx.out,
         ctx.bundle.to_path_buf(),

@@ -71,6 +71,13 @@ pub fn check_ios_bundles(
     })?;
     let manifest = manifest.for_ios();
     let mut refusals = Vec::new();
+    if let Err((pointer, error)) = exact_apple_stamp::stamp::ios_resources(app_dir, &manifest, None)
+    {
+        refusals.push(IosAdmissionRefusal {
+            range: build::manifest_range(app_dir, &pointer),
+            ..app_error(Some("host.ios.resources".into()), error.message, None)
+        });
+    }
     if let Err(message) = build::images::PictureCache::read(&manifest.json, "ios")
         .and_then(|cache| cache.map_or(Ok(()), |c| c.check_ios(plan, is_origin, account)))
     {
