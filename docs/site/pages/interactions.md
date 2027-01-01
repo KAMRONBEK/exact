@@ -3627,7 +3627,24 @@ component App:
 
 In `heard`, call `stopPropagation()` to skip the remaining capture listeners and the child’s `pointerdown`. Calling `preventDefault()` cancels the browser’s default action and lets the down continue. Native hosts have no browser default to cancel. Neither call cancels a later `press`. Capture here sets the order of handlers. It doesn't hold the pointer for a drag.
 
-On Linux and Windows, a container with `pointerdowncapture` also hears a press that a text field or a slider inside keeps. Its own `pointerdown` doesn't. On Linux, a checkbox, a switch, a `select` and a date, time, file or color field keep their press too. On Windows, a text field that already has the focus takes the press alone. On native hosts, a listener outside an open dialog or popover hears no press in it.
+On Linux and Windows, as on the web, a container with `pointerdown` and `pointerup` also hears a press on a control inside it: a checkbox, a switch, a `select`, a slider, a text field, a file or color field, or on Linux a date or time field. Windows has no date or time field yet. The control works as before, and a drag in it still moves the thumb or selects text. Click each control in this example, and the last line names it twice:
+
+```contract
+component App:
+  state log = ""
+  action down(e: PointerEvent):
+    log = `down on ${e.target}`
+  action up(e: PointerEvent):
+    log = `${log}, up on ${e.target}`
+  view:
+    column gap=12 pointerdown=down pointerup=up:
+      input id="sound" type="checkbox" switch aria-label="Sound"
+      input id="level" type="range" value=50 aria-label="Level"
+      input id="name" value="" aria-label="Name"
+      text log
+```
+
+A control or an element between them with a pointer handler of its own hears the press and its end instead. With `pointerdowncapture` on the container, a disabled button inside hears its `pointerdown` and `pointerup`, as in Chromium. On native hosts, a listener outside an open dialog or popover hears no press in it.
 
 An element with `pointerdown` and `pointerup` hears a press of the primary button and, once, the end of that press. On the web it hears the end wherever the pointer is by then, also when the browser cancels the press. These two handlers don't take the pointer: text inside can be selected, the controls inside keep their `press`, and the elements inside and around it hear the pointer too. To keep a press from the elements around this one, call `stopPropagation()` in the `pointerdown` action. On macOS, a button and the boxes around it can all hear the press. Unless a drag takes the pointer, an element under the release also hears `pointerup`. A listener on both paths hears it once. On iOS, Android, Linux and Windows, the innermost `pointerdown` listener hears the down after capture, even if a child handles only movement or release. Without capture on these hosts, only the innermost element with a pointer handler hears the down.
 
@@ -3637,7 +3654,7 @@ Use `pointerup` to clear the hold and `press` to activate the button. A tap send
 
 To tell an interruption from a release, add `pointercancel`. The element then hears one of the two at the end of each press: `pointerup` for a release and `pointercancel` for an interruption. Without a `pointercancel` handler it hears `pointerup` for both.
 
-On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a slider, a scroll bar or a text field stays with that control, so the elements around it do not hear it. A slider sends the events of its own press.
+On macOS and Windows, the same pattern works with the mouse. If the window loses focus during a hold, the button gets the end of the press once and no `press`. On Windows, the element that hears the press also hears the release, wherever it happens. If it has `pointermove`, it receives every move until then, also outside its bounds, and moving more than four layout pixels ends the hold without a `press`. A press on a scroll bar stays with the bar, so the elements around it do not hear it. A slider with pointer handlers sends the events of its own press.
 
 On iOS, a button, box, range or text follows the first contact until it lifts or UIKit cancels it. Each new contact gets a new `pointerId`. A finger reports `"touch"`, Apple Pencil reports `"pen"` and a trackpad reports `"mouse"`. Moves report the last point of the frame. A scroll or a sheet that takes the touch cancels the hold without a `press`. Set `touch-action="none"` on the element to keep the page still while drawing.
 
@@ -3724,7 +3741,7 @@ As on the web, a `pan` or a `gesture` shares the finger with the elements in it:
 
 An element that an `if` removes during a hold hears nothing more, so end the hold in the action that removes it. A text field, an `iframe`, a native view and a `text` inside another `text` send no pointer events on iOS or Android, and `exact check` refuses the handlers on them. TalkBack and a keyboard send only `press`.
 
-On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. A second finger neither ends the hold nor sends events. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A text field, a `select`, a checkbox, a switch, a slider, a scroll bar or a date, time, color or file input inside the element keeps its own press. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative. With `pointer-events="none"` it hears only the children that set `pointer-events="auto"`.
+On Linux, an element with one of the four events hears the main button of a mouse, the first finger or a pen, and keeps it until the end, also outside its bounds. `e.pointerId` is always 1. With `pointermove`, it also hears a mouse that moves over it with no button down, and a drag of more than four CSS pixels ends without a `press`. When a page or a list scrolls with the finger, or a `gesture` takes the drag, the hold ends with `pointercancel`. A second finger neither ends the hold nor sends events. To keep the finger from a scroller, set `touch-action="none"` on the element. Linux refuses other values there. A dialog that opens also ends the hold with `pointercancel`, and so does the app when it disables the element. A scroll bar inside the element keeps its own press, unless a container around it has `pointerdowncapture`: then the press and its end are heard as in Chromium. As in a browser, a finger on a `scroll` or a list inside the element scrolls it, whatever the `touch-action` of the element, and ends the hold with `pointercancel`. To hold a `scroll` still, set `touch-action="none"` and a pointer handler on the `scroll` itself. A `dialog` also hears a press on its backdrop. As on the web, `offsetX` and `offsetY` are then measured from the dialog and can be negative. With `pointer-events="none"` it hears only the children that set `pointer-events="auto"`.
 
 On Linux, `exact check` refuses the four events on a text field, an `iframe`, a native view, a `text` inside another `text`, and an element inside a button or a link. An app with a Rust drawing, live activities, signed updates without `dataActor` or compiled app code, server regions or a game can't use them on Linux yet. An app with native modules, local reminders or [`copyText()`](../../@main/modules/BUILTINS.md#copy-text) can use them, and so can an app with a collection.
 

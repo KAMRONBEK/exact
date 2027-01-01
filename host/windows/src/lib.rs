@@ -830,6 +830,9 @@ pub enum Input {
     /// Primary press with the modifiers from the window message.
     #[cfg(feature = "pointers")]
     MouseDown(i32, i32, Held),
+    /// A primary press in the field that has the focus, whose editor acts on it.
+    #[cfg(feature = "pointers")]
+    FieldDown(i32, i32, Held),
     /// A move with the modifiers and the primary button.
     #[cfg(feature = "pointers")]
     MouseMove(i32, i32, Held, Button),

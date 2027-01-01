@@ -421,6 +421,11 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             host.pointer_down_with(hit, at, held)?;
         }
         #[cfg(feature = "pointers")]
+        Input::FieldDown(px, py, held) => {
+            let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
+            host.field_down_with(hit, at, held)?;
+        }
+        #[cfg(feature = "pointers")]
         Input::MouseMove(px, py, held, button) => {
             let (hit, at) = pointer_positions(host, view.as_deref(), px, py);
             host.pointer_move_with(hit, at, held, button)?;

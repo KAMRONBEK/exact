@@ -143,8 +143,12 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
             exact_engine_api::ContactEdge::Move | exact_engine_api::ContactEdge::Over => {
                 EventKind::Pointermove
             }
-            exact_engine_api::ContactEdge::Up => EventKind::Pointerup,
-            exact_engine_api::ContactEdge::Cancel => EventKind::Pointercancel,
+            exact_engine_api::ContactEdge::Up | exact_engine_api::ContactEdge::EarlyUp => {
+                EventKind::Pointerup
+            }
+            exact_engine_api::ContactEdge::Cancel | exact_engine_api::ContactEdge::EarlyCancel => {
+                EventKind::Pointercancel
+            }
         },
         #[cfg(feature = "contact-input")]
         Select(_) => EventKind::Selectionchange,

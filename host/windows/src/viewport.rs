@@ -59,7 +59,9 @@ impl Viewport {
             #[cfg(feature = "pointers")]
             Input::MouseUp(x, y, held) if message.version == 0 || stale => Input::Lift(x, y, held),
             #[cfg(feature = "pointers")]
-            Input::MouseDown(..) if message.version == 0 || stale => Input::Cancel,
+            Input::MouseDown(..) | Input::FieldDown(..) if message.version == 0 || stale => {
+                Input::Cancel
+            }
             // An element can hold the pointer, and neither message ends that.
             #[cfg(feature = "pointers")]
             Input::Wheel(..) | Input::Context(..) if message.version == 0 || stale => Input::Tick,

@@ -1441,6 +1441,6 @@ mod back_guard;
 mod selection;
 
 #[cfg(feature = "contact-input")]
-mod contact;
+pub(crate) mod contact;
 
 mod native_dialog;

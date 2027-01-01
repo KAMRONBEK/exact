@@ -860,7 +860,9 @@ impl Control {
             None => Motion::WordAt(point),
         };
         self.navigate(motion, extend, 1)?;
-        if msg != WM_LBUTTONUP && GetCapture() == self.hwnd {
+        // No drag changes a password that the press selected whole.
+        let drags = !matches!(motion, Motion::SelectAll);
+        if drags && msg != WM_LBUTTONUP && GetCapture() == self.hwnd {
             let Some(target) = store.edit_target() else {
                 return ReleaseCapture();
             };
@@ -870,6 +872,14 @@ impl Control {
             self.gesture.set(Some(Drag { at, word, target }));
         }
         self.paint()
+    }
+
+    /// Whether a drag of the held mouse selects text.
+    fn selects(&self) -> bool {
+        let drag = self.gesture.take();
+        let selects = drag.is_some();
+        self.gesture.set(drag);
+        selects
     }
 
     unsafe fn stop_scroll(&self) -> Result<()> {
@@ -1323,7 +1333,7 @@ impl Control {
             return Ok(result);
         }
         let drag = match msg {
-            WM_MOUSEMOVE | WM_LBUTTONUP if GetCapture() == self.hwnd => Some(l),
+            WM_MOUSEMOVE | WM_LBUTTONUP if GetCapture() == self.hwnd && self.selects() => Some(l),
             WM_TIMER if w.0 == self.drag_timer.get() => self.drag_point.get(),
             _ => None,
         };
@@ -1424,9 +1434,7 @@ impl Control {
                 if GetFocus() == self.hwnd {
                     self.paint()?;
                     self.gesture.take();
-                    if msg == WM_LBUTTONDOWN || self.private.is_none() {
-                        SetCapture(self.hwnd);
-                    }
+                    SetCapture(self.hwnd);
                     const MK_SHIFT: usize = 0x0004;
                     self.point(l, msg, w.0 & MK_SHIFT != 0)?;
                 }
