@@ -1,4 +1,6 @@
 use crate::{Build, DevSession};
+use base64::{engine::general_purpose::STANDARD, Engine as _};
+use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, fs, path::Path};
 
 type Files = BTreeMap<String, Vec<u8>>;
@@ -151,6 +153,24 @@ fn a_save_of_app_ts_publishes_the_same_files_as_a_whole_build() {
         app.write("app.ts", &greet("Hello"));
         assert!(app.build() == (first, true));
     }
+}
+
+#[test]
+fn a_new_integrity_has_the_alphabet_of_an_integrity() {
+    let digest = |text: &str| STANDARD.encode(Sha256::digest(text));
+    let script = |word, both: bool| {
+        let mut scripts = (0..).map(|n| format!("{word}-{n}"));
+        let special = |text: &String| ['+', '/'].map(|c| digest(text).contains(c)) == [both; 2];
+        scripts.find(special).unwrap()
+    };
+    let (old, new) = (script("old", false), script("new", true));
+    let page = |text: &str| format!("<script integrity=\"sha256-{}\">", digest(text)).into_bytes();
+    let files = Files::from([
+        ("index.html".into(), page(&old)),
+        ("script.js".into(), old.clone().into()),
+    ]);
+    let (files, _) = super::readdressed(files, &super::Names::from([(old, new.clone())]));
+    assert_eq!(files["index.html"], page(&new));
 }
 
 #[test]

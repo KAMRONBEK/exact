@@ -16,8 +16,8 @@ CanvasCaptureStubKt.class
 CanvasEffectsKt.class
 CaretStubKt.class
 ChildOrderStubKt.class
-ChosenHoursStubKt.class
 ChoiceKeysStubKt.class
+ChosenHoursStubKt.class
 CollectionStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
