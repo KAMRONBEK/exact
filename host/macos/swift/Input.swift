@@ -515,11 +515,24 @@ func macMouseModifiers(_ event: NSEvent) -> Int {
     | (f.contains(.option) ? 4 : 0) | (f.contains(.command) ? 8 : 0)
 }
 
+extension NSEvent {
+  /// Whether `subtype` and `pressure` can be read. AppKit raises an exception for both on the
+  /// events of a tracking area, such as `cursorUpdate`, and on those of the keyboard.
+  var hasMouseFields: Bool {
+    switch type {
+    case .mouseMoved, .leftMouseDown, .leftMouseDragged, .leftMouseUp, .rightMouseDown,
+      .rightMouseDragged, .rightMouseUp, .otherMouseDown, .otherMouseDragged, .otherMouseUp:
+      return true
+    default: return false
+    }
+  }
+}
+
 // numericPad identifies the key that sent the event. Apple keyboards have no Num Lock state.
 func macPointerModifiers(_ event: NSEvent, device: Bool = true) -> Int {
   var flags = macMouseModifiers(event)
   if macPointerCaps && event.modifierFlags.contains(.capsLock) { flags |= 64 }
-  if device && event.subtype == .tabletPoint { flags |= 32 }
+  if device && event.hasMouseFields && event.subtype == .tabletPoint { flags |= 32 }
   return flags
 }
 

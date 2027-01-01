@@ -84,8 +84,9 @@ extension SurfaceView {
     let number = button == 1 ? 2 : button == 2 ? 1 : UInt8(clamping: button)
     let kind: UInt8
     switch phase {
+    // AppKit raises an exception for the subtype of an event of a tracking area.
+    case 4 where event.type == .mouseEntered, 5: kind = input.hoverKind
     case 0, 4: kind = event.subtype == .tabletPoint ? 3 : 1
-    case 5: kind = input.hoverKind
     default: kind = input.pressedKind
     }
     let accepted = exact_world_point(

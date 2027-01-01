@@ -33,7 +33,8 @@ import AppKit
   let y = reset ? 0 : local.y - CGFloat(border?.top ?? 0)
   let flags = event.map { macPointerModifiers($0) } ?? 0
   let buttons = reset ? 0 : hoverButtons(event)
-  let force = buttons == 0 ? 0 : event?.pressure ?? 0
+  var force: Float = 0
+  if buttons != 0, let event, event.hasMouseFields { force = event.pressure }
   let pressure = buttons == 0 ? 0 : (force > 0 ? min(force, 1) : 0.5)
   var sample = "\(x),\(y),\(client.x),\(client.y),"
   sample += "\(pressure),\(buttons),\(flags)"

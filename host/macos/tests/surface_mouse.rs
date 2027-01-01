@@ -9,6 +9,11 @@ fn a_surface_hears_the_mouse_the_wheel_and_a_pinch() {
         ("SurfaceView", "", ""),
         ("LostPen", "event.subtype == .tabletPoint ? 3 : 1", "1"),
         (
+            "PenLostAtEntry",
+            "5: kind = input.hoverKind",
+            "5: kind = phase == 4 ? 1 : input.hoverKind",
+        ),
+        (
             "ClaimRefusal",
             "event.charactersIgnoringModifiers ?? \"\")",
             "event.charactersIgnoringModifiers ?? \"\") || true",
