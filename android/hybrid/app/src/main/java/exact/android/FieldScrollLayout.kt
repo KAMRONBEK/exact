@@ -19,7 +19,7 @@ import kotlin.math.sign
 import kotlin.math.sin
 
 /** Whether a frame can scale, fade or move a node between two scenes. */
-internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || PRESS_FEEDBACK || HOVER_LOOK || SCROLL_ZOOM
+internal const val NODE_TRANSFORMS = GESTURE_TRANSFORMS || EXIT_MOTION || PRESS_FEEDBACK || HOVER_LOOK || SCROLL_ZOOM
 
 /** Whether a frame can move an editor between two scenes. */
 internal const val FIELD_MOTION = NODE_TRANSFORMS || LAYOUT_MOTION
@@ -32,7 +32,7 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
     var y = 0f
     var scale = 1f
     var scaleY = 1f
-    /** The angle in degrees around ([x], [y]). It stays 0 without [turns], as a field takes no angle. */
+    /** The angle in degrees around ([x], [y]). An editor turns only with a returning box. */
     var turn = 0f
     var alpha = 1f
     var portScale = 1f
@@ -71,7 +71,8 @@ internal class FieldPlacement(val turns: Boolean = false, private val open: Bool
                 x = x * byX + node.shownWidth * 0.5f * (1f - byX) + sample.tx
                 y = y * byY + sample.heightOr(node.shownHeight) * 0.5f * (1f - byY) + sample.ty
                 grow(byX, byY)
-                if (turns && sample.rotateDeg != 0f) {
+                // Inside a scroller the canvas already applies the turns of the viewport and its ancestors.
+                if (sample.rotateDeg != 0f && (turns || EXIT_MOTION && port == 0 && scene.exits.visual(node.id) != null)) {
                     turnBy(sample.rotateDeg, node.shownWidth * 0.5f + sample.tx, sample.heightOr(node.shownHeight) * 0.5f + sample.ty)
                 }
                 if (scale == 0f || scaleY == 0f) return false

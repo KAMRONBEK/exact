@@ -285,7 +285,7 @@ final class MotionResultsTest {
             trial.scene.getExits$main().setView(trial.canvas);
             byte[] looks = "5 7 1 1 0 0.4;9 9 1 1 0 0".getBytes();
             var buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
-            buf.putLong(2).putInt(0).put((byte) 3).putInt(1).putInt(CARD).putInt(looks.length).put(looks);
+            buf.putLong(2).putInt(0).put((byte) 3).putInt(1).putInt(CARD).putInt(CARD).putInt(looks.length).put(looks);
             buf.put(encodeTickets(7, CARD));
             buf.putInt(1).putInt(1).putInt(1).putInt(CARD);
             buf.putInt(0).putInt(1).putInt(1).put((byte) MASK_CHILDREN).putInt(0);

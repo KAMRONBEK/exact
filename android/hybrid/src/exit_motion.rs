@@ -7,10 +7,9 @@ use std::collections::BTreeSet;
 
 /// An element that leaves the scene and plays an exit.
 pub(crate) struct Leaving {
-    /// The element that the canvas plays: the item that a list has around a row, or the element.
+    /// The outer box leaving its parent. A list wraps each row in an item.
     pub shown: u32,
-    /// The element that has the exit.
-    #[cfg(exact_motion_results)]
+    /// The element that owns the picture and its animated properties.
     pub own: u32,
     keyframes: String,
 }
@@ -45,7 +44,6 @@ pub(crate) fn leaving(before: &Snapshot, change: &Revision) -> Vec<Leaving> {
             .is_some_and(|around| gone.contains(&around));
         (!inside && !page(shown)).then(|| Leaving {
             shown,
-            #[cfg(exact_motion_results)]
             own: id,
             keyframes: wire.clone(),
         })
@@ -64,6 +62,7 @@ impl Session {
         push_u32(buf, leaving.len() as u32);
         for exit in leaving {
             push_u32(buf, exit.shown);
+            push_u32(buf, exit.own);
             push_str(buf, &exit.keyframes);
         }
     }

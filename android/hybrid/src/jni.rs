@@ -224,6 +224,8 @@ const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
 #[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
+#[cfg(any(exact_exit_motion, not(exact_no_gestures)))]
+const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;

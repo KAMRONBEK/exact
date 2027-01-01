@@ -6,6 +6,7 @@ import android.content.res.AssetManager;
 import android.graphics.Canvas;
 import android.graphics.RenderNode;
 import android.os.SystemClock;
+import android.view.MotionEvent;
 import exact.android.images.ImageStore;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
@@ -60,9 +61,17 @@ final class ExitMotionTest {
 
     /** Take `gone` out of `parent`. The first one plays an exit of two steps. */
     private void remove(int parent, int[] children, int... gone) {
-        var buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
-        byte[] looks = "5 7 0.5 0.6 30 0.4;9 9 0 0 0 0".getBytes();
-        buf.putLong(2).putInt(0).put((byte) 3).putInt(1).putInt(gone[0]).putInt(looks.length).put(looks);
+        leave("5 7 0.5 0.6 30 0.4;9 9 0 0 0 0", parent, children, gone);
+    }
+
+    private void leave(String program, int parent, int[] children, int... gone) {
+        leaveRow(program, parent, children, gone[0], gone);
+    }
+
+    private void leaveRow(String program, int parent, int[] children, int owner, int... gone) {
+        var buf = ByteBuffer.allocate(512).order(ByteOrder.LITTLE_ENDIAN);
+        byte[] looks = program.getBytes();
+        buf.putLong(scene.getRevision() + 1).putInt(0).put((byte) 3).putInt(1).putInt(gone[0]).putInt(owner).putInt(looks.length).put(looks);
         buf.putInt(1).putInt(1).putInt(gone.length);
         for (int id : gone) buf.putInt(id);
         buf.putInt(0).putInt(1).putInt(parent).put((byte) MASK_CHILDREN).putInt(children.length);
@@ -535,8 +544,8 @@ final class ExitMotionTest {
     /** A frame that ends in its list of exits, and says that there are so many of them. */
     private void breaks(int count, int length, int live, String why) {
         var buf = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN);
-        buf.putLong(2).putInt(0).put((byte) 3).putInt(count).putInt(3).putInt(1).put((byte) '5');
-        buf.putInt(4).putInt(length);
+        buf.putLong(2).putInt(0).put((byte) 3).putInt(count).putInt(3).putInt(3).putInt(1).put((byte) '5');
+        buf.putInt(4).putInt(4).putInt(length);
         try {
             scene.applyDelta(java.util.Arrays.copyOf(buf.array(), buf.position()));
         } catch (IllegalStateException refused) {
@@ -555,9 +564,202 @@ final class ExitMotionTest {
     }
 
     private void returns(int id) {
-        node(id, 2, 10, 10, 50, 20);
-        scene.applyDelta(java.util.Arrays.copyOf(ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
-            .putLong(3).putInt(0).put((byte) 0).putInt(1).putInt(1).array(), 13 + 8 + 7 * 4));
+        mount(id, 2, "row", false);
+    }
+
+    private void mount(int id, int parent, String key, boolean drag) {
+        var box = node(id, parent, 10, 10, 50, 20);
+        box.setMountedAt$main(scene.getRevision() + 1);
+        box.setBgColor(RED);
+        scene.getNodes().get(parent).setChildren(parent == 2 ? new int[]{id, 4} : new int[]{id});
+        var buf = ByteBuffer.allocate(256).order(ByteOrder.LITTLE_ENDIAN);
+        buf.putLong(box.getMountedAt$main()).putInt(0).put((byte) 0).putInt(1).putInt(1);
+        buf.putInt(0).putInt(0).putInt(0);
+        if (key != null) {
+            byte[] row = key.getBytes();
+            buf.putInt(0x4e544f4d).putInt(1).putInt(id).putInt(0).putInt(0).putInt(0);
+            buf.putFloat(0).putFloat(0).putFloat(1).putFloat(1);
+            buf.putInt(drag ? 128 | 16 | 32 | 256 : 2048).put(new byte[24]);
+            if (drag) buf.putFloat(0).putFloat(0).putFloat(0);
+            buf.putInt(row.length).put(row);
+        }
+        for (int i = 0; i < 4; i++) buf.putInt(0);
+        scene.applyDelta(java.util.Arrays.copyOf(buf.array(), buf.position()));
+    }
+
+    private static void returnsFromTheDepartingPose() {
+        for (boolean drag : new boolean[]{false, true}) {
+            var trial = new ExitMotionTest();
+            trial.scene.getNodes().get(3).setOpacity(1);
+            trial.leave("fade", 2, new int[]{4}, 3);
+            trial.mount(3, 2, null, false);
+            same(1, pictures(trial.at(800)).size(), "another element reused the number");
+            same(null, trial.canvas.gestureTransform$main(3), "the other element stays still");
+            trial.node(8, 2, 0, 0, 80, 40);
+            trial.mount(9, 8, "row", false);
+            same(1, pictures(trial.at(800)).size(), "the same key under another parent");
+            trial.mount(6, 2, "other", false);
+            same(1, pictures(trial.at(800)).size(), "a different key");
+            trial.mount(7, 2, "row", drag);
+            var frame = trial.at(800);
+            same(0, pictures(frame).size(), "the returning key replaces the picture");
+            same(true, find(frame, RED) >= 0, "the new box is drawn");
+            var pose = trial.canvas.gestureTransform$main(7);
+            same(List.of(40f, 0.8f, 0.8f, 12f, 0.6f),
+                List.of(pose.getTx(), pose.getScale(), pose.getScaleY(), pose.getRotateDeg(), pose.getOpacityOverride()),
+                "the first frame continues from the picture");
+            trial.at(1200);
+            same(0.8f, trial.canvas.gestureTransform$main(7).getOpacityOverride(), "halfway back");
+            trial.at(1600);
+            same(null, trial.canvas.gestureTransform$main(7), "at rest");
+            same(0, ExitNative.live, "both players retired");
+        }
+    }
+
+    private static void aListReturnsTheRowInsideItsItem() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        var item = trial.node(8, 2, 10, 10, 50, 20);
+        item.setRole(ROLE_LISTITEM);
+        item.setMountedAt$main(trial.scene.getRevision() + 1);
+        trial.scene.getNodes().get(2).setChildren(new int[]{8, 4});
+        trial.mount(9, 8, "row", true);
+        trial.turn(9, 15, 15);
+        same(0, pictures(trial.at(800)).size(), "the item replaced its picture");
+        var row = trial.canvas.gestureTransform$main(9);
+        same(12f, row.getRotateDeg(), "the row replaces its own angle during the return");
+        same(0.6f, row.getOpacityOverride(), "the row returns");
+        same(null, trial.canvas.gestureTransform$main(8), "the item does not also move");
+        trial.leaveRow("fade", 2, new int[]{4}, 9, 8, 9);
+        same(java.util.Arrays.toString(new double[]{50, 20, 40, 0, 0.8f, 0.8f, 12, 0.6f}),
+                ExitNative.started, "the row leaves again from the displayed pose");
+        trial.gone(2900, "the item finished");
+    }
+
+    private static void exploresTheReturningBox() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.returns(7);
+        var box = trial.scene.getNodes().get(7);
+        box.setLabel("Tooltip");
+        box.setFlags(FLAG_PRESSABLE);
+        var ax = trial.canvas.getAx$main();
+        trial.at(800);
+        ax.shownBounds$main(7);
+        trial.at(1200);
+        var bounds = ax.shownBounds$main(7);
+        same(List.of(52, 39, 98, 61), List.of(bounds.left, bounds.top, bounds.right, bounds.bottom),
+            "bounds halfway back at scale 0.9 and 6 degrees");
+        same(7, ax.getVirtualViewAt(90, 50), "touch exploration finds the moving box");
+        trial.at(1600);
+        same(false, ax.getVirtualViewAt(90, 50) == 7, "the box has moved away");
+    }
+
+    private static void dismissingASheetEndsItsReturn() {
+        var trial = new ExitMotionTest();
+        var sheet = trial.canvas(1);
+        var exits = trial.scene.getExits$main();
+        exits.setSheet(node -> sheet);
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.returns(7);
+        same(true, exits.getResuming(), "the sheet owns a return");
+        sheet.destroyGestures();
+        same(false, exits.getRunning(), "the dismissed sheet no longer needs frames");
+        same(0, ExitNative.live, "the sheet released its player");
+    }
+
+    private static void aReturningFieldTakesATapAndPreviewsBack() {
+        var fields = new Fields();
+        var trial = fields.trial;
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.returns(7);
+        fields.field(5, 7, 0, 0);
+        trial.scene.getNodes().get(7).setChildren(new int[]{5});
+        trial.at(800);
+        var binding = fields.host.bindings.get(5);
+        var edit = binding.getView();
+        var bounds = binding.getBounds();
+        edit.layout(bounds.leftMargin, bounds.topMargin, bounds.leftMargin + bounds.width, bounds.topMargin + bounds.height);
+        edit.getMatrix().preRotate(edit.getRotation());
+        edit.getMatrix().preScale(edit.getScaleX(), edit.getScaleY());
+        // The sibling covers the point a tap would reach without the rotation.
+        trial.node(4, 2, 82, 4, 16, 9).setFlags(FLAG_PRESSABLE);
+        var tap = MotionEvent.obtain(1, 1, MotionEvent.ACTION_DOWN, 43, 3, 0);
+        same(true, binding.acceptDown(tap), "the tilted top edge takes a tap");
+        var frame = ExactPredictiveBack.INSTANCE.computeStackFrame(0.5f, 0, 0, 0, 400, 700, 1, false);
+        fields.host.applyPredictiveBackTransform(frame, 1, 0, 0);
+        trial.at(1200);
+        same(0f, edit.getRotation(), "the preview owns the pivot");
+        fields.host.clearPredictiveBackTransform();
+        same(6f, edit.getRotation(), "the field resumes at the current angle");
+        trial.at(1600);
+    }
+
+    private static void hostedViewsFollowTheReturn() {
+        var fields = new Fields();
+        var trial = fields.trial;
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.mount(7, 2, "row", false);
+        fields.field(5, 7, 0, 0);
+        trial.scene.getNodes().get(7).setChildren(new int[]{5});
+        var edit = fields.host.bindings.get(5).getView();
+        var video = trial.node(6, 7, 0, 0, 50, 20);
+        var alpha = new java.util.ArrayList<Float>();
+        trial.canvas.setVideoTransformListener$main(() -> {
+            var frame = VideoGeometryKt.projectMediaGeometry(trial.scene, video, 0, 1, trial.canvas::gestureTransform$main);
+            alpha.add(frame.getAlpha());
+            return Unit.INSTANCE;
+        });
+        var active = new java.util.ArrayList<Boolean>();
+        trial.canvas.setNativeViewTransformListener$main(() -> {
+            active.add(trial.canvas.hasActiveGestureTransforms$main());
+            return Unit.INSTANCE;
+        });
+        trial.at(800);
+        same(0.6f, edit.getAlpha(), "the field returns with its panel");
+        same(12f, edit.getRotation(), "the editor turns with its panel");
+        trial.canvas.getAx$main().setStale(false);
+        trial.at(1200);
+        same(true, trial.canvas.getAx$main().getStale(), "accessibility reads the new geometry");
+        same(0.8f, edit.getAlpha(), "the field follows the fade");
+        same(0.9f, edit.getScaleX(), "the field follows the scale");
+        trial.at(1600);
+        same(1f, edit.getAlpha(), "the field finishes with the panel");
+        same(0f, edit.getRotation(), "the editor ends upright");
+        same(List.of(0.6f, 0.8f, 1f), alpha, "video follows the panel through its last frame");
+        same(List.of(true, true, false), active, "hosted views follow through the last frame");
+    }
+
+    private static void aTimedMountCanReturnAgain() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.mount(3, 2, "@1800:row", true);
+        same(0, pictures(trial.at(800)).size(), "the session start leaves the address intact");
+        same(1, ExitNative.live, "one player after the first turn");
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(1600);
+        trial.mount(3, 2, "@2600:row", true);
+        same(0, pictures(trial.at(1600)).size(), "the next mount takes the new exit");
+        same(1, ExitNative.live, "one player after the second turn");
+        trial.at(2400);
+        same(0, ExitNative.live, "no player after the return");
+    }
+
+    private static void aNewParentCannotTakeThePicture() {
+        var trial = new ExitMotionTest();
+        trial.leave("fade", 2, new int[]{4}, 3);
+        trial.at(800);
+        trial.scene.getNodes().get(2).setMountedAt$main(trial.scene.getRevision() + 1);
+        trial.mount(7, 2, "row", false);
+        same(0, pictures(trial.at(800)).size(), "the old parent is gone");
+        same(null, trial.canvas.gestureTransform$main(7), "a new parent starts at rest");
+        same(0, ExitNative.live, "the old picture retired");
     }
 
     private static void goesAtOnce() {
@@ -612,6 +814,14 @@ final class ExitMotionTest {
         fractionalScroll();
         staysInItsListOverAField();
         passesOverTheFieldsOfItsList();
+        returnsFromTheDepartingPose();
+        aListReturnsTheRowInsideItsItem();
+        exploresTheReturningBox();
+        dismissingASheetEndsItsReturn();
+        aReturningFieldTakesATapAndPreviewsBack();
+        hostedViewsFollowTheReturn();
+        aTimedMountCanReturnAgain();
+        aNewParentCannotTakeThePicture();
         clearsEachCanvas();
         refusesABrokenFrame();
         goesAtOnce();

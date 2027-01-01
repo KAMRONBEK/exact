@@ -36,9 +36,9 @@ class ExactCanvasView(
         return (if (SLIDERS) scene.sliderSettlement(this, id, wireKind) else null) ?: gestures.releaseSettlement(id, wireKind)
     }
     /** Where the node takes touches. A pressed or hovered control is drawn with [gestureTransform]. */
-    internal fun restingTransform(id: Int): GestureController.TransformState? = gestures.transformFor(id)
+    internal fun restingTransform(id: Int) = (if (EXIT_MOTION) scene.exits.visual(id) else null) ?: gestures.transformFor(id)
     internal fun gestureTransform(id: Int): GestureController.TransformState? {
-        var transform = gestures.transformFor(id)
+        var transform = if (EXIT_MOTION) restingTransform(id) else gestures.transformFor(id)
         // A lifted row is recorded once for its whole drag, so nothing looks pressed until it drops.
         if (gestures.hiddenReorderRowId != 0) return transform
         if (HOVER_LOOK && hover != null) transform = hover.visual(id, transform)
@@ -75,7 +75,7 @@ class ExactCanvasView(
         }
     }
     internal fun hasActiveGestureTransforms(): Boolean =
-        gestures.hasActiveTransforms() || SCROLL_ZOOM && scene.anyZoomed()
+        gestures.hasActiveTransforms() || SCROLL_ZOOM && scene.anyZoomed() || EXIT_MOTION && scene.exits.resuming
     internal fun hiddenReorderRowId(): Int = gestures.hiddenReorderRowId
     private var nativeTransformListener: (() -> Unit)? = null
     private var videoTransformListener: (() -> Unit)? = null
@@ -483,6 +483,7 @@ class ExactCanvasView(
     }
 
     fun destroyGestures() {
+        if (EXIT_MOTION) scene.exits.detach(this)
         if (MOTION_RESULTS) scene.motionResults?.detach(this)
         gestures.destroy()
     }

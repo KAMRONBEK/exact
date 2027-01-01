@@ -440,8 +440,17 @@ internal class ExactFieldHost(
         fun acceptDown(event: MotionEvent): Boolean {
             if (canvasView == null || rootLayout !is FieldScrollLayout) return true
             val density = canvasView.primitives.density
-            val x = (event.x * view.scaleX + view.x - canvasView.left) / density
-            val y = (event.y * view.scaleY + view.y - canvasView.top) / density
+            val x: Float
+            val y: Float
+            if (EXIT_MOTION && view.rotation != 0f) {
+                val point = floatArrayOf(event.x, event.y)
+                view.matrix.mapPoints(point)
+                x = (point[0] + view.left - canvasView.left) / density
+                y = (point[1] + view.top - canvasView.top) / density
+            } else {
+                x = (event.x * view.scaleX + view.x - canvasView.left) / density
+                y = (event.y * view.scaleY + view.y - canvasView.top) / density
+            }
             val hit = canvasView.hitTest(x, y, id)
             if (hit.fieldId != id) return false
             if (TEXT_SELECTION && !scene.leaveSelection(canvasView, x * density, y * density)) return false
@@ -733,6 +742,7 @@ internal class ExactFieldHost(
                 edit.translationX = frame.outgoingTxPx
                 edit.translationY = frame.outgoingTyPx
                 if (!edit.backPreview) {
+                    if (EXIT_MOTION) edit.rotation = 0f
                     edit.backPreview = true
                     if (edit.port != 0) rootLayout.invalidate()
                 }
@@ -762,6 +772,12 @@ internal class ExactFieldHost(
                 edit.translationX = 0f
                 edit.translationY = 0f
                 edit.applyFieldScale()
+                if (EXIT_MOTION && scene.exits.resuming && canvasView != null) {
+                    val field = scene.nodes[id]
+                    if (field != null && place(field, canvasView.renderRootOverride, density, null)) {
+                        edit.rotation = placement.turn
+                    }
+                }
                 edit.clipBounds = edit.viewportClip
                 edit.backPreview = false
                 if (edit.port != 0) rootLayout.invalidate()
@@ -1062,7 +1078,10 @@ internal class ExactFieldHost(
                 edit.portScaleY = placement.portScaleY
             }
         }
-        if (NODE_TRANSFORMS && (edit.fieldScale != placement.scale || edit.fieldScaleY != placement.scaleY)) {
+        if (NODE_TRANSFORMS && (edit.fieldScale != placement.scale || edit.fieldScaleY != placement.scaleY ||
+            EXIT_MOTION && edit.rotation != placement.turn)
+        ) {
+            if (EXIT_MOTION && !edit.backPreview) edit.rotation = placement.turn
             edit.fieldScale = placement.scale
             edit.fieldScaleY = placement.scaleY
             if (!edit.backPreview) edit.applyFieldScale()

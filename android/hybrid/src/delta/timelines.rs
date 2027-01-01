@@ -1,5 +1,7 @@
 //! The drag that each `animation-timeline` follows (LLP 1057.003 D4).
-use exact_scene::motion::{decode_base64_wire, encode_base64_motion, names_timeline, WireTimeline};
+use exact_scene::motion::{
+    decode_base64_wire, encode_base64_addressed, names_timeline, WireTimeline,
+};
 use exact_scene::{KeyframeAnim, Revision, Snapshot, Table};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -27,10 +29,10 @@ pub(super) fn followers(snapshot: &Snapshot) -> BTreeMap<u32, String> {
         .filter(|(_, wire)| names_timeline(wire))
         .filter_map(|(row, wire)| {
             let motion = decode_base64_wire(wire).ok()?;
-            Some((row.node, (motion.enter, motion.timeline?)))
+            Some((row.node, motion))
         })
         .collect();
-    let timeline = |node: u32| rows.get(&node).map(|(_, timeline)| timeline);
+    let timeline = |node: u32| rows.get(&node)?.timeline.as_ref();
     let sets = |node, name| timeline(node).is_some_and(|t| t.source == name);
     let scopes = |node, name| {
         timeline(node).is_some_and(|t| t.scope.first() == Some(&0) || t.scope.contains(&name))
@@ -46,8 +48,11 @@ pub(super) fn followers(snapshot: &Snapshot) -> BTreeMap<u32, String> {
         .ok()
     };
     (rows.iter())
-        .filter(|(_, (enter, t))| t.consumer != 0 && !enter.is_empty())
-        .filter_map(|(&node, (enter, t))| {
+        .filter_map(|(&node, motion)| {
+            let t = motion.timeline.as_ref()?;
+            if t.consumer == 0 || motion.enter.is_empty() {
+                return None;
+            }
             let source = source(node, t.consumer).unwrap_or(0);
             let bound = WireTimeline {
                 source,
@@ -55,7 +60,14 @@ pub(super) fn followers(snapshot: &Snapshot) -> BTreeMap<u32, String> {
                 scope: Vec::new(),
                 ..t.clone()
             };
-            Some((node, encode_base64_motion(enter, &[], Some(&bound)).ok()?))
+            let wire = encode_base64_addressed(
+                &motion.enter,
+                &motion.exit,
+                Some(&bound),
+                motion.exit_address.as_deref(),
+            )
+            .ok()?;
+            Some((node, wire))
         })
         .collect()
 }
