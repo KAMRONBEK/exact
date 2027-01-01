@@ -73,6 +73,34 @@ fn a_box_handed_over_keeps_the_records_of_its_last_layout() {
     assert_fresh_in(in_width(160), page, &edits);
 }
 
+/// The second edit patches the layout of the innermost column at its content height, and the general
+/// solver then lays that column out at half the height of the one around it. A longer text changes
+/// neither, and the column keeps the later one.
+#[test]
+fn a_column_handed_over_after_a_patch_keeps_the_records_of_its_last_layout() {
+    let inner = BoxStyle {
+        align_items: AlignItems::FlexStart,
+        ..column()
+    };
+    let half = BoxStyle {
+        size: [LengthValue::Auto, LengthValue::Percent(0.5)],
+        flex_basis: LengthValue::Percent(0.),
+        ..inner.clone()
+    };
+    let low = BoxStyle {
+        size: [LengthValue::Auto, px(40.)],
+        ..column()
+    };
+    let inside = vec![
+        block(vec![node(sized(LengthValue::Auto, px(16.)), vec![])]),
+        node(sized(px(130.), px(4.)), vec![]),
+        text(style(Display::Block), 1),
+    ];
+    let outer = node(column(), vec![node(column(), vec![node(inner, inside)])]);
+    let edits = [Edit::Style(4, half), Edit::Style(2, low), Edit::Text(8, 2)];
+    assert_fresh(block(vec![row(vec![outer])]), &edits);
+}
+
 /// A resize takes the place of one that waits, and that one's layouts are gone when the resize is
 /// recorded.
 #[test]

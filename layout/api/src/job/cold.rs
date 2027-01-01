@@ -170,6 +170,8 @@ pub(crate) struct ColdObsSink {
     pub(crate) any_measured: bool,
     /// Whether the pass left a box to the general solver, which recorded at once.
     pub(crate) hands_over: bool,
+    /// Whether the pass had records when it last did.
+    pub(crate) handed_after: bool,
     pub(crate) pass_serial: u64,
     pub(crate) last_serial: u64,
     pub(crate) drained_questions: u32,

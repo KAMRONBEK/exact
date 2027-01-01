@@ -489,6 +489,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             sink.measured.push((id, run, Some(node)));
         }
         sink.hands_over = true;
+        sink.handed_after = !sink.records.is_empty();
         // Without this the box counts as laid out by an unknown run, and an edit inside it does
         // not stop there.
         sink.last_serial = run;

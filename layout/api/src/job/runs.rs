@@ -83,6 +83,31 @@ impl<T: LayoutTree> Asking<'_, T> {
         layout.map(|(id, _)| id)
     }
 
+    /// Gives the records of each replaced patch a run that is [`REPLACED`]. A patch has the serial of
+    /// the run that it patched, which is not after `base`, the last one before the pass. The general
+    /// solver may since have laid the box out again and recorded that at once.
+    #[inline(never)]
+    pub(super) fn replace_patches(
+        &self,
+        records: &mut [ColdObs],
+        base: u64,
+        shared: &mut Vec<u64>,
+    ) {
+        let mut found = false;
+        for rec in records {
+            let obs = || self.state.caches.observation(&rec.child);
+            if rec.parent_run <= base
+                && obs()
+                    .is_some_and(|obs| obs.parent() == Some(rec.parent) && obs.parent_run > base)
+            {
+                (rec.parent_run, found) = (self.state.pass_serial + 1, true);
+            }
+        }
+        if found {
+            shared.push(REPLACED);
+        }
+    }
+
     /// What `Shared` holds for a pass that counted its runs on from the start of `runs` to its end.
     /// `own` is the pass's own run and the serial it shares. A run also shares one with the run
     /// that measured the box, where that is known, and so do the runs of a child in both.
