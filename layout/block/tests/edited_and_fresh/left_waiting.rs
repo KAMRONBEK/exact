@@ -886,3 +886,49 @@ fn a_box_is_asked_again_while_the_record_of_its_new_layout_waits() {
     assert!(waiting[1] > waiting[2] && waiting[2] > 0, "{waiting:?}");
     assert_fresh(page, &edits);
 }
+
+/// The second edit ends inside the growing row, so the resize renews the row's older layout before it asks
+/// for the height of its content. An edit of the text goes on to the box that asked.
+#[test]
+fn a_row_renewed_for_a_resize_keeps_who_asked_for_its_height() {
+    let window = |width: f32| BoxStyle {
+        size: [px(width), px(400.)],
+        ..style(Display::Block)
+    };
+    let auto = LengthValue::Auto;
+    let words = |count| text(sized(px(60.), auto), count);
+    let page = |in_row: Node| {
+        let mut column = flex(FlexDirection::Column);
+        column.size[1] = px(300.);
+        let mut row = flex(FlexDirection::Row);
+        (row.size[0], row.flex_grow) = (px(120.), 1.);
+        let mut rest = style(Display::Block);
+        rest.flex_grow = 1.;
+        let beside = vec![
+            text(style(Display::Block), 5),
+            text(sized(px(60.), LengthValue::Percent(1.)), 5),
+        ];
+        let boxes = vec![
+            node(row, vec![in_row]),
+            node(flex(FlexDirection::Column), beside),
+            text(style(Display::Block), 3),
+            node(rest, vec![]),
+            text(style(Display::Block), 7),
+        ];
+        node(window(100.), vec![block(vec![]), node(column, boxes)])
+    };
+    let nested = block(vec![text(style(Display::Block), 2), words(6)]);
+    // The text that is edited last, and the two edits before the resize.
+    let same = Edit::Text(5, 2);
+    for (in_row, last, edits) in [
+        (words(1), 4, [Edit::Text(4, 5), Edit::Text(4, 5)]),
+        (nested, 6, [Edit::Text(10, 5), same]),
+    ] {
+        for (width, count) in [(230., 1), (500., 1), (500., 7)] {
+            let [first, second] = edits.clone();
+            let resize = Edit::Style(0, window(width));
+            let edits = [first, second, resize, Edit::Text(last, count)];
+            assert_fresh_in(in_width(600), page(in_row.clone()), &edits);
+        }
+    }
+}

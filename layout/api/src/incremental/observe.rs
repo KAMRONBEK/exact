@@ -587,6 +587,13 @@ impl ObservedNode {
     pub(crate) fn accepted(&self) -> Option<FragmentId> {
         (self.accepted_raw != NO_FRAGMENT).then_some(self.accepted_raw)
     }
+    /// Whether the box answered with `layout` before the pass that counted its runs on from `start`. One
+    /// that was renewed for that pass has a number among those of the pass's own layouts.
+    pub(crate) fn held_before(&self, start: u64, layout: FragmentId) -> bool {
+        let asked = |e: &ObservedEntry| matches!(*e, ObservedEntry::Box(.., id) if id == layout);
+        self.parent_run <= start
+            && (self.accepted() == Some(layout) || self.questions.iter().any(asked))
+    }
     #[inline(always)]
     pub(crate) fn replace_accepted(&mut self, next: Option<FragmentId>) -> Option<FragmentId> {
         let old = self.accepted();

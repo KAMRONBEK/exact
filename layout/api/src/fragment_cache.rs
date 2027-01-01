@@ -306,9 +306,13 @@ impl NodeCache {
         self.retain_layouts(|e| e.fragment > last);
     }
 
-    /// Takes out the widths, and what was made before `first`.
-    pub(crate) fn forget_before(&mut self, first: FragmentId) {
-        self.retain_layouts(|e| e.fragment >= first);
+    /// Takes out the widths, and what was made before `first` or `ObservedNode::held_before` the pass from
+    /// `start`.
+    pub(crate) fn forget_before(&mut self, first: FragmentId, start: u64) {
+        let observed = self.observed.take();
+        let held = |id| (observed.as_ref()).is_some_and(|obs| obs.held_before(start, id));
+        self.retain_layouts(|e| e.fragment >= first && !held(e.fragment));
+        self.observed = observed;
         self.intrinsics = None;
     }
 
