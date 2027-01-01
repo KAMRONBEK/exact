@@ -299,7 +299,7 @@ fn inputs<'a>(component: &'a Component, facts: &Facts) -> BTreeMap<String, Input
         .chain(states)
         .chain(resources)
         .chain(derives)
-        .filter(|(name, _)| !facts.contains_key(*name))
+        .filter(|(name, _)| matches!(facts.get(*name), None | Some(Fact::Runtime(_))))
         .map(|(name, kind)| {
             let platform = false;
             (name.clone(), Input { kind, platform })
@@ -313,14 +313,18 @@ struct Found<'a> {
 }
 
 impl Found<'_> {
+    // Only an `if` can lose an arm while its condition still runs.
+    fn add_if(&mut self, cond: &Expr, scope: &Scope<'_>, kept: Vec<Span>) {
+        if self.target.settles(cond, &scope.facts).is_none() {
+            self.add(cond, scope, kept);
+        }
+    }
+
     /// Add `cond`, which stays, if it reads the platform. A fragment that is called twice has it
     /// twice.
     fn add(&mut self, cond: &Expr, scope: &Scope<'_>, kept: Vec<Span>) {
-        let (target, facts) = (&self.target, &scope.facts);
-        if target.fact(cond, facts).is_some()
-            || target.settles(cond, facts).is_some()
-            || !scope.reads_platform(cond, target)
-        {
+        let target = &self.target;
+        if !scope.reads_platform(cond, target) {
             return;
         }
         let (input, reason, advice) = target
@@ -361,7 +365,7 @@ impl Found<'_> {
                     kept.extend(attrs(node).iter().map(|a| a.span));
                     kept.extend(node.exprs().flat_map(Expr::walk).map(Expr::span));
                 }
-                self.add(cond, scope, kept);
+                self.add_if(cond, scope, kept);
             }
             for expr in node.exprs() {
                 let mut attrs = attrs(node).iter();
@@ -408,7 +412,7 @@ impl Found<'_> {
             if let Stmt::If { cond, .. } = &*stmt {
                 let mut kept = Vec::new();
                 places(stmt, &mut kept);
-                self.add(cond, &scope, kept);
+                self.add_if(cond, &scope, kept);
             }
             for expr in stmt.exprs() {
                 self.value(expr, &scope, None);
@@ -481,6 +485,8 @@ mod tests {
         for (page, body, reason) in [
             ("", "  view:\n    if busy || page.platform == \"ios\":\n      text \"a\"\n", changing),
             ("", "  view:\n    text \"a\" color=(page.platform == \"android\" && busy ? \"red\" : \"blue\")\n", changing),
+            ("", "  state other = false\n  derive native = busy && page.platform == \"ios\"\n  view:\n    if native || other:\n      text \"a\"\n", changing),
+            ("", "  derive native = busy && page.platform == \"ios\"\n  view:\n    text \"a\" color=(native ? \"red\" : \"blue\")\n", changing),
             // The derive is followed to what it reads.
             ("", "  derive native = busy || page.platform == \"ios\"\n  view:\n    if !native:\n      text \"a\"\n", changing),
             ("", "  action go:\n    if busy || page.platform == \"ios\":\n      ring()\n  view:\n    button \"a\" press=go\n", changing),

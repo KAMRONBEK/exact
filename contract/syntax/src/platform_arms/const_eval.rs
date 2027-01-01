@@ -173,6 +173,7 @@ impl Eval<'_, '_> {
                         self.uses_fact = true;
                         Bool(*b)
                     }
+                    Fact::Runtime(_) => return None,
                     Fact::Page => Page,
                     Fact::Platform => Platform,
                 }

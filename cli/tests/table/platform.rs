@@ -602,6 +602,27 @@ fn publish(source: &str) -> Result<BTreeMap<OsString, Vec<u8>>, String> {
 }
 
 #[test]
+fn a_named_platform_guard_excludes_only_unreachable_fixed_rows() {
+    let source = app(
+        "  state busy = false\n  derive native = busy && page.platform != \"web\"\n",
+        r#"if native:
+  list virtualized=true height=400 estimated-item-height=40:
+    for i in range(20) key=i:
+      column height=40:
+        text `${i}` position="fixed" top=0
+else:
+  text "Web results""#,
+    );
+    publish(&source).unwrap();
+    let reachable = source.replace("!=", "==");
+    let refusal = publish(&reachable).unwrap_err();
+    assert!(
+        refusal.contains("A virtualized row moves with its window"),
+        "{refusal}"
+    );
+}
+
+#[test]
 fn a_page_leaves_out_an_alert_button_that_only_other_hosts_take() {
     let alert = |condition: &str| {
         app(

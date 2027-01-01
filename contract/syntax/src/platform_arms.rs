@@ -29,6 +29,8 @@ enum Fact {
     Platform,
     /// Whether a condition on the platform holds.
     Is(bool),
+    /// The only possible result, but evaluating the condition can trap.
+    Runtime(bool),
 }
 
 /// The names in scope that hold a fact.
@@ -436,7 +438,7 @@ impl Platform<'_> {
     /// provides it.
     ///
     /// A component that declares a name twice knows nothing, and the type check refuses it. So a name
-    /// never changes its fact, and the loops here and in [`Self::facts`] only add some.
+    /// can gain a fact, or a runtime condition can become fully decided.
     fn known_to(
         &self,
         (file, component): (&File, &Component),
@@ -466,13 +468,16 @@ impl Platform<'_> {
         facts.extend(pages.map(|r| (r.name.clone(), Fact::Page)));
         // A derive can read one that is written below it.
         loop {
-            let known = facts.len();
+            let mut changed = false;
             for derive in &component.derives {
-                if let Some(fact) = self.fact(&derive.expr, &facts) {
-                    facts.insert(derive.name.clone(), fact);
+                let fact = self
+                    .fact(&derive.expr, &facts)
+                    .or_else(|| self.settles(&derive.expr, &facts).map(Fact::Runtime));
+                if let Some(fact) = fact {
+                    changed |= facts.insert(derive.name.clone(), fact) != Some(fact);
                 }
             }
-            if facts.len() == known {
+            if !changed {
                 return facts;
             }
         }
@@ -485,7 +490,10 @@ impl Platform<'_> {
     /// runs and can trap, so it leaves the condition undecided.
     fn fact(&self, expr: &Expr, facts: &Facts) -> Option<Fact> {
         match expr {
-            Expr::Ident(name, _) => facts.get(name).copied(),
+            Expr::Ident(name, _) => facts
+                .get(name)
+                .copied()
+                .filter(|f| !matches!(f, Fact::Runtime(_))),
             Expr::Call(name, args, span) => match self.helper(name, args, facts, *span)? {
                 Expr::Bool(b, _) => Some(Fact::Is(b)),
                 _ => None,
@@ -495,13 +503,13 @@ impl Platform<'_> {
             }
             Expr::Unary(UnOp::Not, of, _) => match self.fact(of, facts)? {
                 Fact::Is(holds) => Some(Fact::Is(!holds)),
-                Fact::Page | Fact::Platform => None,
+                _ => None,
             },
             Expr::Binary(op @ (BinOp::And | BinOp::Or), left, right, _) => {
                 match self.fact(left, facts)? {
                     Fact::Is(holds) if holds == (*op == BinOp::Or) => Some(Fact::Is(holds)),
                     Fact::Is(_) => self.fact(right, facts),
-                    Fact::Page | Fact::Platform => None,
+                    _ => None,
                 }
             }
             Expr::Binary(op @ (BinOp::Eq | BinOp::Ne), left, right, _) => {
@@ -520,6 +528,10 @@ impl Platform<'_> {
     /// operand behind one that is undecided, so the condition itself must stay.
     fn settles(&self, cond: &Expr, facts: &Facts) -> Option<bool> {
         match cond {
+            Expr::Ident(name, _) => match facts.get(name)? {
+                Fact::Runtime(holds) | Fact::Is(holds) => Some(*holds),
+                _ => None,
+            },
             Expr::Unary(UnOp::Not, of, _) => self.settles(of, facts).map(|holds| !holds),
             Expr::Binary(op @ (BinOp::And | BinOp::Or), left, right, _) => {
                 let sides = [self.settles(left, facts), self.settles(right, facts)];
@@ -531,7 +543,7 @@ impl Platform<'_> {
             }
             _ => match self.fact(cond, facts)? {
                 Fact::Is(holds) => Some(holds),
-                Fact::Page | Fact::Platform => None,
+                _ => None,
             },
         }
     }
@@ -1148,26 +1160,29 @@ fn ignore(p: Page, n: number, flag: bool, busy: bool) -> bool = web(p)
 component App:
   resource page = exactPage() as shape Page
   state busy = false
+  derive native = busy && page.platform == "ios"
   action run:
     if web(page):
       show()
   view:
     column class=(web(page) ? Big : none):
       text label(page)
+      if ignore(page, -1, !false, native):
+        text "named"
       if ignore(page, -1, !false, busy):
         text "runtime"
 "#;
         let file = crate::parse(source).unwrap();
         for (platform, words, action) in [
-            ("web", "browser if runtime", "run: show"),
-            ("ios", "native if runtime", "run:"),
+            ("web", "browser if named if runtime", "run: show"),
+            ("ios", "native if named if runtime", "run:"),
         ] {
             assert_eq!(shown(&file, platform).as_deref(), Some(words));
             assert_eq!(actions(&file, platform).as_deref(), Some(action));
             let selected = select_platform(&file, platform, &KNOWN, &[]).unwrap();
             let open = undecided_platform(&selected, platform, &KNOWN);
-            assert_eq!(open.len(), 1);
-            assert!(open[0].reason.contains("`busy`"));
+            assert_eq!(open.len(), 2);
+            assert!(open.iter().all(|u| u.reason.contains("`busy`")));
             let mut exprs = selected.components[0].view[0].exprs();
             assert!(!exprs.any(|e| matches!(e, Expr::Ternary(..))));
         }
@@ -1288,10 +1303,13 @@ component App:
             ("ios && (ready || ios)", "no", "if yes"),
             // The first one runs and could trap, so the condition stays.
             ("ready && ios", "if no", "if yes no"),
+            ("native", "if no", "if yes no"),
+            ("!native", "if yes", "if yes no"),
             ("ready || !ios", "if yes", "if yes no"),
         ] {
             let file = parse(&format!(
                 "{DEVICE}  state ready = true
+  derive native = ready && ios
   derive ios = page.platform == \"ios\"
   view:
     column:
