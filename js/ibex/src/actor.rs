@@ -361,6 +361,33 @@ impl IbexActorRuntime {
         source: &str,
         args: &[u8],
     ) -> Result<ActorTicket, RuntimeFault> {
+        self.start_call(instance, carrier, source, args, |_| {})
+    }
+
+    /// Also return the request IDs issued by the source before its first wait.
+    /// Preparing a fresh realm runs the initializer and drains its microtasks first.
+    pub fn start_local_call_with_requests(
+        &mut self,
+        instance: &ActorInstance,
+        carrier: &IbexAppCarrier,
+        source: &str,
+        args: &[u8],
+    ) -> Result<(ActorTicket, std::ops::RangeInclusive<u64>), RuntimeFault> {
+        let mut first = 0;
+        let ticket = self.start_call(instance, carrier, source, args, |realm| {
+            first = realm.local.as_ref().unwrap().borrow().last_request() + 1;
+        })?;
+        Ok((ticket, first..=self.own.1))
+    }
+
+    fn start_call(
+        &mut self,
+        instance: &ActorInstance,
+        carrier: &IbexAppCarrier,
+        source: &str,
+        args: &[u8],
+        before_invoke: impl FnOnce(&Realm),
+    ) -> Result<ActorTicket, RuntimeFault> {
         self.admit(instance)?;
         if self.mode != ExecutionMode::StatefulActor {
             return Err(RuntimeFault::BadArguments {
@@ -378,14 +405,23 @@ impl IbexActorRuntime {
             instance: instance.clone(),
             id,
         };
-        self.realm.as_mut().unwrap().pending.push(Pending {
+        let realm = self.realm.as_mut().unwrap();
+        realm.pending.push(Pending {
             ticket: ticket.clone(),
             source: source.into(),
             result: signature.result.clone(),
             reader: None,
         });
+        before_invoke(realm);
         self.run_local(Input::Start(source, args, signature));
         Ok(ticket)
+    }
+
+    pub fn has_requests(&self) -> bool {
+        self.realm
+            .as_ref()
+            .and_then(|r| r.local.as_ref())
+            .is_some_and(|host| !host.borrow().requests.is_empty())
     }
 
     pub fn take_requests(&mut self) -> Vec<(ActorOperation, LocalRequest)> {

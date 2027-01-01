@@ -46,9 +46,30 @@ app’s HTTP client. One fetch may serve several callers. A reset or a fault tha
 every outstanding exchange. The runtime checks the instance on each
 completion. An app with signed updates cannot bind this list.
 
-Run the [sign-in and live resource examples](../android/hybrid/tests/data_actor.rs)
-through the Android session and inspect the deltas sent to the view with
-`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --test all data_actor`.
+The window owner sends the module calls of the actor to Kotlin, through the
+queue that the other calls of `app.ts` use. A call belongs to the realm, because
+several sources can await the same promise. It therefore continues when its first
+caller leaves. Each ticket carries the realm number. When a reset or fault
+retires the realm, the worker advances that number before waking the owner.
+The owner checks it before passing a call to Kotlin or accepting a reply,
+even while the retirement event is queued. It cancels only calls Kotlin
+received. An empty reply rejects the shared promise with `targetGone`.
+Operations that require a press to present a screen belong in Contract.
+The compiler refuses their TypeScript imports by name.
+
+The APK links actor module tickets, cancellations and ownership checks only
+when Kotlin providers are staged and the TypeScript bundle exports
+`__exactLocalPump`. A call from Contract alone needs only the providers.
+
+Ibex records the request counter after module initialization and its microtasks,
+just before it invokes the source, and again when the source first waits or
+returns. Only requests issued between those points carry the press that started
+the mutation. The build refuses module streams in the actor’s TypeScript bundle.
+
+With `exact-ts-build` and its TypeScript tools installed, run the
+[Android session tests](../android/hybrid/tests/data_actor.rs), including the
+generated bindings for `@exact/location` and `@exact/clipboard`, with
+`EXACT_ANDROID_ACTOR=other,notes RUSTFLAGS="--cfg exact_android_canvas --cfg exact_native --cfg exact_native_views --cfg exact_local_calls --cfg exact_app_http --cfg exact_app_upload --cfg exact_app_download --cfg exact_android_open_url" cargo test -p exact-android --features data-actor --lib --test all -- data_actor:: --include-ignored`.
 
 #### One Apple actor per session between navigation resets
 

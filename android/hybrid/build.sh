@@ -753,10 +753,10 @@ fi
 if [ "$has_native_views" = "1" ]; then
     rustflags="--cfg exact_native_views $rustflags"
 fi
-# Requests of `app.ts` share the queue of the calls to app-owned modules.
 if [ "$has_local_calls" = 1 ] || [ "${has_data_actor:-0}" = 1 ] || { [ "$has_ibc" = 1 ] && [ "$has_app_http" = 1 ]; }; then
     rustflags="--cfg exact_local_calls $rustflags"
     [ "$has_local_calls" = 1 ] || rustflags="--cfg exact_no_module_calls $rustflags"
+    [ "${has_data_actor:-0}" = 0 ] || [ "$has_local_calls$actor_modules" = 11 ] || rustflags="--cfg exact_no_actor_modules $rustflags"
 fi
 host_app_code=0
 if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then

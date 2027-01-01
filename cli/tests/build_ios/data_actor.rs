@@ -327,7 +327,15 @@ export function count() { return 1 }"#,
     );
     write("app.contract", APP);
     write("app.ts", "import {read} from 'local/localdata'; export async function count() { return await read() }");
-    refused(dir, "android", "remove dataActor");
+    fs::create_dir_all(dir.join("modules/localdata/android")).unwrap();
+    write(
+        "modules/localdata/android/Localdata.kt",
+        "package exact.local.localdata\n\nsuspend fun read(): Double = 1.0\n",
+    );
+    // `exact check` also warns on a machine without the compiler of Android builds.
+    let mut android = findings(dir, &["check", "android"]);
+    android.retain(|s| !s.contains("exact-ts-build"));
+    assert_eq!(android, [""; 0]);
     manifest(actor.clone());
     fs::remove_file(dir.join("app.ts")).unwrap();
     write("app.ibc", "stale");
