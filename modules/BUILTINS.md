@@ -1965,8 +1965,10 @@ export async function pressed(activity: string, name: string, value: string): Pr
 - The source takes the id of the activity, the `name` and the `value`, and returns
   `unit`, `bool` or `string`. It has 30 seconds. Presses run one after another.
 - It runs like [a background task](PACKAGES.md#exactbackground): in the bytecode of
-  the app, without a page. An `app.ts` that imports `exact:http` cannot have one, and
-  neither can an app with signed updates (`delivery.json`).
+  the app, without a page. An `app.ts` that imports `exact:http`, `exact:app` or
+  `exact:table` cannot handle a press, and neither can an `app.ts` in an app with
+  signed updates (`delivery.json`). Export the press source from compiled app code
+  instead when the app uses those imports or signed updates.
 - It cannot call `updateActivity`. The activity changes when that Swift module updates
   it, with the next push, or when the page next runs.
 - `exact check` refuses a button in the compact and the minimal places, where iOS runs

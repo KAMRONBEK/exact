@@ -173,7 +173,7 @@ On iPad with a keyboard, a `role="toolbar"` and a `role="grid"` also get one Tab
 
 For a toolbar in the page on iOS, put `role="toolbar"` on a row or column without `toolbarPlacement`, and the press action on each button. The only placement that iOS accepts on a `role="toolbar"` is `toolbarPlacement="bottom"`, for the [native bar at the bottom of a page](../docs/site/pages/navigation.md#put-actions-and-search-at-the-bottom). For a row of buttons without the toolbar keys, use `role="group"`. Exact adds no arrow keys to that group.
 
-On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop.
+On the web, macOS, Linux, Windows and iOS, a `keydown`, `keycapture` or `keyup` action on a toolbar or grid with built-in keys, or on an element inside it other than a text field, turns those keys off. A text field in the group keeps its own keys and Tab stop. Windows refuses `keyup`.
 
 On Android, a `role="tablist"` of `role="tab"` buttons also gets one Tab stop, arrow keys and focus recovery. In all three groups, the arrows move focus between pressable controls, such as buttons, links, checkboxes and switches, without pressing them.
 

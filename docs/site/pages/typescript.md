@@ -1446,7 +1446,7 @@ On Linux, an app that imports `exact:http` can also have a [device collection](d
 
 On Windows, an `app.ts` that imports `exact:http` cannot also call a native module. Call the module from an action in `app.contract`, or use a Contract HTTP source.
 
-`app.ts` can import from `exact:http` and [`exact:secrets`](#keep-a-secret). In an app with `dataActor`, it can also import from [`exact:fetch`](#read-a-reply-as-it-arrives). Beside compiled app code such as `app.rs`, it can [import from `exact:app` and `exact:table`](rust.md#call-rust-from-typescript), except on Android in an app with `dataActor`. Native builds and `exact test` refuse every other `exact:` import, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
+`app.ts` can import from `exact:http` and [`exact:secrets`](#keep-a-secret). In an app with `dataActor`, it can also import from [`exact:fetch`](#read-a-reply-as-it-arrives). Beside compiled app code such as `app.rs`, it can [import from `exact:app` and `exact:table`](rust.md#call-rust-from-typescript), except on Android in an app with `dataActor`, and on iOS and macOS in an [account app](sign-in.md#keep-records-per-account). In those apps, export a source from the compiled file and call it from Contract. Native builds and `exact test` refuse every other `exact:` import, including `exact:env`, `exact:fs` and `exact:mod/*`, with `Cannot find module`.
 
 | To | Use |
 | --- | --- |

@@ -65,7 +65,10 @@ compiled languages via `"exact:app"`, passing flat record tables from
 `"exact:table"`. Native calls read the table in place. On the web, passing a
 table between WebAssembly modules copies its rows into the receiving module.
 Direct calls require a host that runs both `app.ts` and the compiled language.
-The watch entry runs no `app.ts`.
+The watch entry runs no `app.ts`. Direct calls also do not work [in an account
+app on iOS or macOS, or in an Android app with
+`dataActor`](typescript.md#what-a-function-can-use). There, export a source
+from the compiled file and call it from Contract.
 
 | Language | Export Contract sources | Export direct functions for `app.ts` |
 | --- | --- | --- |
