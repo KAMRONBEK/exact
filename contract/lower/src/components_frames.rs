@@ -13,6 +13,7 @@ use crate::components_empty::EmptyProps;
 use crate::components_svg_tint as svg;
 use contract_syntax::{Attr, Component, Expanded, Expr, Node, Span, Stmt};
 use contract_types::{ComponentTypes, Ty, Types};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Tags allowed inside a Slice-B framed component body.
@@ -1051,27 +1052,60 @@ pub(crate) fn has_lifted(ex: &Expanded) -> bool {
         || ex.root.resources.iter().any(|r| r.name.contains('#'))
 }
 
-/// A lifted declaration's numeric suffix belongs to one expansion. Its
-/// checked type belongs to the declaring instance and the written name.
+/// The parts of a state or action declaration that identify its checked type.
+/// Owners stay in the expansion, in the same order.
+#[derive(Default)]
+pub(crate) struct Names {
+    states: Vec<(String, Span)>,
+    actions: Vec<(String, Span)>,
+}
+
+impl Names {
+    pub(crate) fn take(full: &mut Expanded) -> Self {
+        let root = std::mem::take(&mut full.root);
+        full.root.span = root.span;
+        full.root.resources = root.resources;
+        full.root.mutations = root.mutations;
+        full.thunks = Vec::new();
+        full.curried_args.clear();
+        full.sibling_captures.clear();
+        Self {
+            states: root.states.into_iter().map(|b| (b.name, b.span)).collect(),
+            actions: root.actions.into_iter().map(|a| (a.name, a.span)).collect(),
+        }
+    }
+}
+
 pub(crate) fn project_types(
     full: &Expanded,
-    types: &contract_types::Types,
+    types: &Types,
     selected: &Expanded,
-    pruned: bool,
-) -> Result<Option<contract_types::Types>, ()> {
+) -> Result<Option<Types>, ()> {
+    match project(full, Cow::Borrowed(types), selected, None)? {
+        Cow::Borrowed(_) => Ok(None),
+        Cow::Owned(types) => Ok(Some(types)),
+    }
+}
+
+/// A lifted declaration's numeric suffix belongs to one expansion. Its
+/// checked type belongs to the declaring instance and the written name.
+pub(crate) fn project<'a>(
+    full: &Expanded,
+    mut types: Cow<'a, Types>,
+    selected: &Expanded,
+    pruned: Option<&Names>,
+) -> Result<Cow<'a, Types>, ()> {
     let lifted = has_lifted(full) || has_lifted(selected);
     let surfaces = types.components[0].has_surfaces();
     if !lifted && !surfaces {
-        return Ok(None);
+        return Ok(types);
     }
-    let instances = checked_instances(full, selected, pruned);
-    let placed = surfaces.then(|| {
-        let mut types = types.clone();
-        types.components[0].place_surfaces(&instances);
-        types
-    });
+    let instances = checked_instances(full, selected, pruned.is_some());
+    if surfaces {
+        types.to_mut().components[0].place_surfaces(&instances);
+    }
     if !lifted {
-        return Ok(placed);
+        return Ok(types);
     }
     type Row<'a> = (&'a str, Span, u32);
     fn key((name, span, _): Row<'_>, owner: usize) -> (&str, Span, usize) {
@@ -1107,19 +1141,25 @@ pub(crate) fn project_types(
             })
             .collect()
     }
-    fn states(ex: &Expanded) -> impl Iterator<Item = Row<'_>> {
+    fn states<'a>(ex: &'a Expanded, taken: Option<&'a Names>) -> impl Iterator<Item = Row<'a>> {
+        let names = taken.into_iter().flat_map(|n| &n.states);
         ex.root
             .states
             .iter()
+            .map(|d| (d.name.as_str(), d.span))
+            .chain(names.map(|(name, span)| (name.as_str(), *span)))
             .zip(&ex.state_instances)
-            .map(|(b, &i)| (b.name.as_str(), b.span, i))
+            .map(|((name, span), &i)| (name, span, i))
     }
-    fn actions(ex: &Expanded) -> impl Iterator<Item = Row<'_>> {
+    fn actions<'a>(ex: &'a Expanded, taken: Option<&'a Names>) -> impl Iterator<Item = Row<'a>> {
+        let names = taken.into_iter().flat_map(|n| &n.actions);
         ex.root
             .actions
             .iter()
+            .map(|d| (d.name.as_str(), d.span))
+            .chain(names.map(|(name, span)| (name.as_str(), *span)))
             .zip(&ex.action_instances)
-            .map(|(a, &i)| (a.name.as_str(), a.span, i))
+            .map(|((name, span), &i)| (name, span, i))
     }
     fn resources(ex: &Expanded) -> impl Iterator<Item = Row<'_>> {
         ex.root.resources.iter().map(|r| {
@@ -1140,9 +1180,20 @@ pub(crate) fn project_types(
         })
     }
     let root = &types.components[0];
-    let slots = indices(&root.slots, states(full), states(selected), &instances).ok_or(())?;
-    let action_ids =
-        indices(&root.actions, actions(full), actions(selected), &instances).ok_or(())?;
+    let slots = indices(
+        &root.slots,
+        states(full, pruned),
+        states(selected, None),
+        &instances,
+    )
+    .ok_or(())?;
+    let action_ids = indices(
+        &root.actions,
+        actions(full, pruned),
+        actions(selected, None),
+        &instances,
+    )
+    .ok_or(())?;
     let request_ids = indices(
         &root.resources,
         resources(full),
@@ -1171,18 +1222,17 @@ pub(crate) fn project_types(
         && kept_order(&request_ids, root.resources.len())
         && kept_order(&mutation_ids, root.mutations.len())
     {
-        return Ok(placed);
+        return Ok(types);
     }
-    let mut projected = placed.unwrap_or_else(|| types.clone());
-    let target = &mut projected.components[0];
-    target.slots = pick(&root.slots, &slots);
+    let target = &mut types.to_mut().components[0];
+    target.slots = pick(&target.slots, &slots);
     target.actions = action_ids
         .into_iter()
-        .map(|i| root.actions[i].clone())
+        .map(|i| target.actions[i].clone())
         .collect();
-    target.resources = pick(&root.resources, &request_ids);
-    target.mutations = pick(&root.mutations, &mutation_ids);
-    Ok(Some(projected))
+    target.resources = pick(&target.resources, &request_ids);
+    target.mutations = pick(&target.mutations, &mutation_ids);
+    Ok(types)
 }
 
 pub(crate) use crate::components_signatures::{
