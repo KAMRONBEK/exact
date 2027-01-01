@@ -285,30 +285,42 @@ pub(super) fn check_grid_percentages(
 ) -> Result<(), super::LowerError> {
     use crate::cx::PERCENT_END;
     use cssparser::{Parser, ParserInput, Token};
+    enum Problem {
+        Precision(f64),
+        Mixed,
+    }
     fn percentage(text: &str) -> Option<f64> {
         exact_num::css_f64(text.trim().strip_suffix('%')?)
     }
 
     // A calculation stores its simplified result. For example, both operands
     // of calc(33.333% - 0.003%) have more digits than the track needs.
-    fn calculated(text: &str) -> Option<f64> {
+    fn calculated(text: &str) -> Option<Problem> {
         let tracks = exact_kernel_style::GridTracks::parse(text)?;
         let css = tracks.css().strip_suffix(')')?;
         let args = css
             .strip_prefix("calc(")
             .or_else(|| css.strip_prefix("min("))?;
-        args.split(',').filter_map(percentage).find(|&n| {
-            n >= 0. && (n > PERCENT_END || exact_num::roundtrip_basis_points(n as f32).is_none())
-        })
+        if css.starts_with("calc(") && args.contains('%') && args.contains("px") {
+            return Some(Problem::Mixed);
+        }
+        args.split(',')
+            .filter_map(percentage)
+            .find(|&n| {
+                n >= 0.
+                    && (n > PERCENT_END || exact_num::roundtrip_basis_points(n as f32).is_none())
+            })
+            .map(Problem::Precision)
     }
 
-    fn read<'i>(p: &mut Parser<'i, '_>) -> Result<(), cssparser::ParseError<'i, f64>> {
+    fn read<'i>(p: &mut Parser<'i, '_>) -> Result<(), cssparser::ParseError<'i, Problem>> {
         while !p.is_exhausted() {
             p.skip_whitespace();
             let start = p.position();
             let bad = match p.next()? {
                 Token::Percentage { .. } => percentage(p.slice_from(start))
-                    .filter(|&n| n > PERCENT_END || (n * 100.).round() / 100. != n),
+                    .filter(|&n| n > PERCENT_END || (n * 100.).round() / 100. != n)
+                    .map(Problem::Precision),
                 Token::Function(f)
                     if ["repeat", "minmax", "fit-content"]
                         .iter()
@@ -334,10 +346,17 @@ pub(super) fn check_grid_percentages(
     }
     let mut input = ParserInput::new(text);
     if let Err(cssparser::ParseError {
-        kind: cssparser::ParseErrorKind::Custom(n),
+        kind: cssparser::ParseErrorKind::Custom(problem),
         ..
     }) = read(&mut Parser::new(&mut input))
     {
+        let Problem::Precision(n) = problem else {
+            return super::err(
+                "lower-attr-value",
+                format!("Native grid tracks cannot combine pixels and a percentage in `{name}` (`{text}`). Use one percentage or one pixel length for that track, such as `33.33%` or `120px`."),
+                span,
+            );
+        };
         let nearest = ((n * 100.).round() / 100.).min(PERCENT_END);
         return super::err(
             "lower-attr-value",

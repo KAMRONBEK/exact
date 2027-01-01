@@ -971,6 +971,42 @@ fn style_values_start_or_are_refused_at_the_value() {
             missing(),
         ),
         (r#"animation=duration("pulse", seconds)"#, missing()),
+        (
+            r#"animation=withTime(on ? "breathe" : "pulse", slow ? "2s" : "1s")"#,
+            missing(),
+        ),
+        (
+            r#"animation=`${duration(on ? "breathe" : "pulse", seconds)} linear`"#,
+            missing(),
+        ),
+        (
+            r#"animation=`${timed(true ? "breathe" : "pulse")} linear ${seconds}s`"#,
+            missing(),
+        ),
+        (
+            r#"animation=`${timed(true ? "pulse" : "breathe")} linear ${seconds}s`"#,
+            missing(),
+        ),
+        (
+            r#"animation=withTime(on ? "breathe" : "pulse", slow ? "-1s" : "1s")"#,
+            missing(),
+        ),
+        (
+            r#"animation=withTime(on ? "breathe" : "pulse", slow ? " 2s " : "1s")"#,
+            missing(),
+        ),
+        (
+            r#"display="grid" grid-template-columns="calc(33.33% - 1px) 1fr""#,
+            Web("cannot combine"),
+        ),
+        (
+            r#"display="grid" grid-template-columns="calc(33.33% + 1px) 1fr""#,
+            Web("one percentage or one pixel length"),
+        ),
+        (
+            r#"display="grid" grid-template-rows="repeat(2, minmax(calc(1px + 25%), 1fr))""#,
+            Web("one percentage or one pixel length"),
+        ),
     ] {
         let child = if attr.starts_with("display") {
             "\n      box testId=\"track\""
@@ -983,10 +1019,12 @@ fn style_values_start_or_are_refused_at_the_value() {
 enum Kind = One | Two
 enum Single = Only
 fn timed(name: string) -> string = `${{name}} 1s`
+fn withTime(name: string, t: string) -> string = `${{name}} ${{t}}`
 fn duration(name: string, t: number) -> string = `${{name}} ${{t}}s`
 component App
   state on = true
   state kind = Kind.Two
+  state slow = false
   state single = Single.Only
   state widthText = "1em"
   state seconds = 2
