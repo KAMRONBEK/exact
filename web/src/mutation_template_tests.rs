@@ -172,7 +172,7 @@ fn large_inspector_tables_preserve_inline_text_and_source_locations() {
 #[test]
 fn workers_share_the_published_inspector_table() {
     let mut site = crate::provenance::Site::default();
-    site.patch.tokens = Some(vec![("color", "a".repeat(1024))]);
+    site.patch().tokens = Some(vec![("color", "a".repeat(1024))]);
     let inspector = Inspector::new(&vec![site; 256], &Default::default(), 2, false, false);
     let worker = inspector.clone();
     let shared = inspector.asset.as_ref().unwrap().as_ptr();
