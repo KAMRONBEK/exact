@@ -1447,13 +1447,10 @@ pub(crate) fn prepare_with_expanded_tier(
             drop((ex, called));
             (ex, called, errors) = select(false);
         }
-        let places = |instances: &[u32]| -> usize {
-            (instances.iter().map(|&at| expanded.times(at as usize))).sum()
-        };
         let same = errors.is_empty()
             && (allow_frames
-                || (ex.root.states.len() == places(&expanded.state_instances)
-                    && ex.root.actions.len() == places(&expanded.action_instances)));
+                || (ex.root.states.len() == expanded.declarations(&expanded.state_instances)
+                    && ex.root.actions.len() == expanded.declarations(&expanded.action_instances)));
         if !same || defs.is_empty() {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject_all_unset("expansion-mismatch-fallback");

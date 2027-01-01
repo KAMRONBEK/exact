@@ -3,13 +3,13 @@ use super::*;
 #[derive(Clone)]
 pub(in crate::inline) struct Provided {
     pub(in crate::inline) name: String,
-    value: Expr,
-    pub(super) origin: Origin,
+    pub(in crate::inline) value: Expr,
+    pub(in crate::inline) origin: Origin,
     request: Option<status::Request>,
 }
 
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Origin {
+pub(in crate::inline) enum Origin {
     View,
     Slot(usize),
     Fallback,

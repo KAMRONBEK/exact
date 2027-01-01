@@ -9,7 +9,7 @@
 use super::names::{classify, Blank, Call, Names, WIDGETS};
 use super::{has, literal};
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Instance, Node, Span};
+use contract_syntax::{Attr, Expanded, Expr, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
@@ -77,18 +77,29 @@ impl<'a> Described<'a> {
         places.insert(place.clone());
     }
 
-    pub(super) fn findings(self, instances: &[Instance]) -> Vec<Finding> {
+    pub(super) fn findings(self, expanded: &Expanded) -> Vec<Finding> {
         let Self { found, calls } = self;
+        let instances = &expanded.instances;
+        // The nodes of one instance can stand for those of others.
+        let mut alike = BTreeMap::<u32, Vec<u32>>::new();
+        for &(at, first) in expanded.shared_nodes() {
+            alike.entry(first).or_default().push(at);
+        }
         (found.into_iter())
             .map(|((span, message), (id, places))| {
                 let mut spans = BTreeSet::new();
                 let mut seen = places.clone();
                 let mut pending: Vec<_> = places.into_iter().collect();
                 while let Some((instance, body)) = pending.pop() {
-                    let mut above = instances.get(instance as usize);
-                    while let Some((call, parent)) = above.and_then(|i| Some((i.call, i.parent?))) {
-                        spans.insert(call);
-                        above = instances.get(parent as usize);
+                    let others = alike.get(&instance).into_iter().flatten();
+                    for &at in others.chain([&instance]) {
+                        let mut above = instances.get(at as usize);
+                        while let Some((call, parent)) =
+                            above.and_then(|i| Some((i.call, i.parent?)))
+                        {
+                            spans.insert(call);
+                            above = instances.get(parent as usize);
+                        }
                     }
                     for (span, place) in body.iter().filter_map(|b| calls.get(b)).flatten() {
                         spans.insert(*span);

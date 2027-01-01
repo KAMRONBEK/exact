@@ -1185,6 +1185,7 @@ pub(crate) fn project<'a>(
     }
     fn indices<'a, T: PartialEq>(
         types: &[T],
+        ex: &Expanded,
         full: impl Iterator<Item = Row<'a>>,
         selected: impl Iterator<Item = Row<'a>>,
         instances: &[Vec<usize>],
@@ -1201,7 +1202,9 @@ pub(crate) fn project<'a>(
         selected
             .map(|row| {
                 let owners = instances[row.2 as usize].iter();
-                let mut found = owners.map(|&at| by_id.get(&key(row, at)).copied().flatten());
+                let declarer = |at: usize| ex.declarer(at as u32) as usize;
+                let mut found =
+                    owners.map(|&at| by_id.get(&key(row, declarer(at))).copied().flatten());
                 let first = found.next()??;
                 found
                     .all(|i| i.is_some_and(|i| types[i] == types[first]))
@@ -1250,6 +1253,7 @@ pub(crate) fn project<'a>(
     let root = &types.components[0];
     let slots = indices(
         &root.slots,
+        full,
         states(full, pruned),
         states(selected, None),
         &instances,
@@ -1257,6 +1261,7 @@ pub(crate) fn project<'a>(
     .ok_or(())?;
     let action_ids = indices(
         &root.actions,
+        full,
         actions(full, pruned),
         actions(selected, None),
         &instances,
@@ -1264,6 +1269,7 @@ pub(crate) fn project<'a>(
     .ok_or(())?;
     let request_ids = indices(
         &root.resources,
+        full,
         resources(full),
         resources(selected),
         &instances,
@@ -1271,6 +1277,7 @@ pub(crate) fn project<'a>(
     .ok_or(())?;
     let mutation_ids = indices(
         &root.mutations,
+        full,
         mutations(full),
         mutations(selected),
         &instances,

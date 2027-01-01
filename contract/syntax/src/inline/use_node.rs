@@ -1,6 +1,7 @@
 //! Component use expansion has its own frame, separate from each view site.
 
 use super::derives::expr_mentions_free;
+use super::rename::needs_rename;
 use super::*;
 use crate::normalize_vnext::fallback;
 use crate::Nodes;
@@ -15,8 +16,7 @@ pub(super) use shared_reads::Reader;
 use shared_reads::{computed, share_instance_props, shared_props};
 
 mod providers;
-use providers::Origin;
-pub(super) use providers::{bind_injects, root_providers, Provided};
+pub(super) use providers::{bind_injects, root_providers, Origin, Provided};
 
 /// A default and its override both stand for a read of the declared input.
 /// Resolve a default in file scope and a supplied value in the caller's scope.
@@ -143,6 +143,8 @@ struct Prepared<'a> {
     instance: u32,
     /// The callee's `provide` bindings, in this use's scope.
     provides: Vec<Provided>,
+    /// This use, if a later one can hold its nodes.
+    call: Option<(u64, super::shared_calls::Call)>,
 }
 
 /// Inline a component use. The stack holds this frame once for each use
@@ -172,7 +174,9 @@ pub(super) fn inline_use(
         unreachable!("inline_use only receives uses")
     };
     let first_task = ctx.visit_tasks.len();
-    let Some(prepared) = prepare_use(node, subst, ctx) else {
+    let drawing = ctx.drawing.len();
+    let Some(prepared) = prepare_use(node, subst, group.is_some(), ctx, out) else {
+        ctx.drawing.truncate(drawing);
         return;
     };
     let outer_fill = std::mem::replace(&mut ctx.fill, prepared.fill);
@@ -192,13 +196,18 @@ pub(super) fn inline_use(
         View::Written(nodes) => *nodes,
         View::Rewritten(nodes) => nodes.as_slice(),
     };
+    ctx.enter_component(name);
     let body = inline_nodes(view, &mut child, ctx);
+    ctx.leave_component();
     ctx.in_element = in_element;
     ctx.path.pop();
     ctx.depth -= 1;
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     let mut body = finish_use(name, node.span(), &prepared.resources, body, ctx);
+    if let Some(call) = prepared.call {
+        ctx.end_call(call, &body);
+    }
     // A detached child owns fresh bindings in this arm. Only an actual
     // parent visit draws the provider's view and starts its visit requests.
     if let Some((conditions, destinations)) = group {
@@ -350,12 +359,14 @@ fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<No
 }
 
 /// Check a use, lift the callee's declarations into the root, and rename
-/// its view apart: `None` when the use is refused.
+/// its view apart: `None` when the use is refused, or `out` has the nodes of an equal one.
 #[inline(never)]
 fn prepare_use<'a>(
     node: &Node,
     subst: &mut Subst<'_, Expr>,
+    grouped: bool,
     ctx: &mut Ctx<'a>,
+    out: &mut Vec<Node>,
 ) -> Option<Prepared<'a>> {
     let Node::Use {
         name,
@@ -463,9 +474,23 @@ fn prepare_use<'a>(
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
+    let call = (!grouped && !unknown && children.is_empty())
+        .then(|| ctx.call(index, args, &child_subst))
+        .flatten();
+    if let Some(call) = &call {
+        if ctx.repeat_call(call, *span, out) {
+            return None;
+        }
+        ctx.begin_draw();
+    }
     *ctx.counter += 1;
     let n = *ctx.counter;
-    let owner = ctx.arms.last().copied().unwrap_or(Owner::Instance);
+    let (declared, known) = if grouped || unknown {
+        (n, false)
+    } else {
+        ctx.declares(index, args, &child_subst, n)
+    };
+    let owner = ctx.owner();
     let instance = ctx.instances.len() as u32;
     if unknown {
         ctx.bodies.insert(instance);
@@ -500,10 +525,10 @@ fn prepare_use<'a>(
     }
     let mut names: BTreeMap<String, String> = BTreeMap::new();
     for st in &c.states {
-        names.insert(st.name.clone(), lifted(&st.name, n));
+        names.insert(st.name.clone(), lifted(&st.name, declared));
     }
     for a in &c.actions {
-        names.insert(a.name.clone(), lifted(&a.name, n));
+        names.insert(a.name.clone(), lifted(&a.name, declared));
     }
     for st in &c.states {
         child_subst.insert(st.name.clone(), Expr::Ident(names[&st.name].clone(), *span));
@@ -528,7 +553,7 @@ fn prepare_use<'a>(
         .filter(|prop| !prop.ty.as_ref().is_some_and(is_action))
         .enumerate()
         .map(|(i, prop)| {
-            let hidden = format!("@capture:{n}:{i}");
+            let hidden = format!("@capture:{declared}:{i}");
             (
                 Param {
                     name: hidden.clone(),
@@ -582,9 +607,9 @@ fn prepare_use<'a>(
         let inherited = curried.len().saturating_sub(written.len());
         let mut held = Vec::new();
         for (j, arg) in curried.into_iter().enumerate() {
-            let hidden = format!("@capture:{n}:a{pi}:{j}");
+            let hidden = format!("@capture:{declared}:a{pi}:{j}");
             let written = j.checked_sub(inherited).and_then(|i| written.get(i));
-            if written.is_some_and(|e| e.span() == arg.span()) {
+            if !known && written.is_some_and(|e| e.span() == arg.span()) {
                 let typed = with_lets(arg.clone(), &ctx.lets);
                 ctx.curried_args.insert(hidden.clone(), (typed, owner));
             }
@@ -1150,7 +1175,10 @@ fn prepare_use<'a>(
     }
     ctx.extra_actions
         .extend(callbacks.into_iter().map(|a| (a, instance)));
-    for st in &c.states {
+    if !c.states.is_empty() {
+        ctx.own_state(known);
+    }
+    for st in c.states.iter().filter(|_| !known) {
         let expr = with_lets(subst_expr(&st.expr, &mut child), &ctx.lets);
         if state_owner != owner {
             super::owned::refuse_framed_state(c, &expr, st, ctx);
@@ -1169,8 +1197,8 @@ fn prepare_use<'a>(
             instance,
         ));
     }
-    ctx.extra_actions
-        .extend(actions.into_iter().map(|a| (a, instance)));
+    let actions = actions.into_iter().filter(|_| !known);
+    ctx.extra_actions.extend(actions.map(|a| (a, instance)));
     if !children.is_empty() && !c.slot {
         ctx.refuse("syntax-no-slot", c.no_slot_message(), children[0].span());
     }
@@ -1260,6 +1288,7 @@ fn prepare_use<'a>(
         fill,
         instance,
         provides,
+        call,
     })
 }
 
@@ -1320,71 +1349,4 @@ impl Component {
             self.declared_name()
         )
     }
-}
-
-/// Return None if the view exceeds the remaining depth budget.
-fn needs_rename(
-    nodes: &[Node],
-    file: &crate::File,
-    component_index: &std::collections::HashMap<&str, usize>,
-    discarded_slots: &BTreeSet<String>,
-    parent_depth: usize,
-) -> Option<bool> {
-    let mut rename = false;
-    let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
-    while let Some((node, parent_depth)) = pending.pop() {
-        let depth = parent_depth
-            + usize::from(!matches!(
-                node,
-                Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
-            ));
-        if depth > 256 {
-            return None;
-        }
-        match node {
-            Node::Element { children, .. }
-            | Node::Let { body: children, .. }
-            | Node::WithStyle { body: children, .. }
-            | Node::Section { body: children, .. } => {
-                rename |= !matches!(node, Node::Element { .. });
-                pending.extend(children.iter().map(|child| (child, depth)));
-            }
-            Node::When {
-                then, otherwise, ..
-            } => {
-                pending.extend(then.iter().chain(otherwise).map(|child| (child, depth)));
-            }
-            Node::Each { body, .. } => {
-                rename = true;
-                pending.extend(body.iter().map(|child| (child, depth)));
-            }
-            Node::Match { some, none, .. } => {
-                rename = true;
-                pending.extend(some.1.iter().chain(none).map(|child| (child, depth)));
-            }
-            Node::MatchArms { arms, .. } => {
-                rename = true;
-                pending.extend(
-                    arms.iter()
-                        .flat_map(|arm| arm.body.iter())
-                        .map(|child| (child, depth)),
-                );
-            }
-            // A discarded slot fill is neither renamed nor emitted. Count a
-            // fill only when the callee renders it, including forwarded slots.
-            Node::Use { name, children, .. } => {
-                rename |= !children.is_empty() && discarded_slots.contains(name);
-                if let Some(component) = component_index
-                    .get(name.as_str())
-                    .map(|&idx| &file.components[idx])
-                {
-                    if component.slot && !discarded_slots.contains(name) {
-                        pending.extend(children.iter().map(|child| (child, depth)));
-                    }
-                }
-            }
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
-        }
-    }
-    Some(rename)
 }

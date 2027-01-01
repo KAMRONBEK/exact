@@ -524,6 +524,8 @@ The type check and those passes still copy `children` into each place in cases s
 - `children` contains a component with a `resource` or a `task`, or calls `localId`.
 - The app declares a `collection`.
 
+On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. It still copies a call that passes `children`. It also copies a call whose component contains an `id`, a `resource`, a `mutation`, a `task`, a `report`, a `button` without an `appearance` or a status read of a prop such as `pending(data)`, directly or in a component that it calls.
+
 Use `--costs` to find out which calls share a body and how much space each component takes in the plan.
 
 ```sh
@@ -559,14 +561,14 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
 - `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
-- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once. After `lower`, every copy in the plan counts.
+- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once in `nodes`, and so does what equal calls share. After `lower`, every copy in the plan counts.
 
 The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
 | `load` | Reads the files. |
-| `check` | Copies every component into its calls and checks the types. Branches share one copy of `children` where they can. |
+| `check` | Copies every component into its calls and checks the types. Branches share one copy of `children` where they can. On a large page, so do equal calls. |
 | `analyze` | Checks the rules that need the whole app. |
 | `evaluate` | Runs asserts and lists the pages of `pages=`. |
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |

@@ -245,3 +245,70 @@ pub(super) fn map_positional(tag: &str, e: &Expr, f: impl FnOnce(&Expr) -> Expr)
         f(e)
     }
 }
+
+/// Return None if the view exceeds the remaining depth budget.
+pub(super) fn needs_rename(
+    nodes: &[Node],
+    file: &crate::File,
+    component_index: &std::collections::HashMap<&str, usize>,
+    discarded_slots: &BTreeSet<String>,
+    parent_depth: usize,
+) -> Option<bool> {
+    let mut rename = false;
+    let mut pending: Vec<_> = nodes.iter().map(|node| (node, parent_depth)).collect();
+    while let Some((node, parent_depth)) = pending.pop() {
+        let depth = parent_depth
+            + usize::from(!matches!(
+                node,
+                Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
+            ));
+        if depth > 256 {
+            return None;
+        }
+        match node {
+            Node::Element { children, .. }
+            | Node::Let { body: children, .. }
+            | Node::WithStyle { body: children, .. }
+            | Node::Section { body: children, .. } => {
+                rename |= !matches!(node, Node::Element { .. });
+                pending.extend(children.iter().map(|child| (child, depth)));
+            }
+            Node::When {
+                then, otherwise, ..
+            } => {
+                pending.extend(then.iter().chain(otherwise).map(|child| (child, depth)));
+            }
+            Node::Each { body, .. } => {
+                rename = true;
+                pending.extend(body.iter().map(|child| (child, depth)));
+            }
+            Node::Match { some, none, .. } => {
+                rename = true;
+                pending.extend(some.1.iter().chain(none).map(|child| (child, depth)));
+            }
+            Node::MatchArms { arms, .. } => {
+                rename = true;
+                pending.extend(
+                    arms.iter()
+                        .flat_map(|arm| arm.body.iter())
+                        .map(|child| (child, depth)),
+                );
+            }
+            // A discarded slot fill is neither renamed nor emitted. Count a
+            // fill only when the callee renders it, including forwarded slots.
+            Node::Use { name, children, .. } => {
+                rename |= !children.is_empty() && discarded_slots.contains(name);
+                if let Some(component) = component_index
+                    .get(name.as_str())
+                    .map(|&idx| &file.components[idx])
+                {
+                    if component.slot && !discarded_slots.contains(name) {
+                        pending.extend(children.iter().map(|child| (child, depth)));
+                    }
+                }
+            }
+            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+        }
+    }
+    Some(rename)
+}

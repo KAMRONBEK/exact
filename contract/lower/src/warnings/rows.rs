@@ -430,18 +430,12 @@ fn holding_attr(name: &str) -> bool {
 
 impl<'c> Held<'c> {
     fn new(checked: &'c Checked<'_>) -> Self {
-        let owning = (checked.expanded.owners.iter())
-            .filter_map(|o| match o {
-                contract_syntax::Owner::Arm { tag, .. } => Some(*tag),
-                _ => None,
-            })
-            .collect();
         let styles = (checked.file.styles.iter())
             .filter(|s| s.attrs.iter().any(|a| holding_attr(&a.name)))
             .map(|s| s.name.as_str())
             .collect();
         Held {
-            owning,
+            owning: checked.expanded.owning_regions(),
             styles,
             declared: &checked.file.styles,
         }

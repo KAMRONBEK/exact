@@ -302,3 +302,27 @@ fn push_when(
         span,
     });
 }
+
+#[inline(never)]
+pub(super) fn inline_match(
+    subject: &Expr,
+    some: &(String, Nodes),
+    none: &[Node],
+    span: crate::Span,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+    out: &mut Vec<Node>,
+) {
+    let tag = ctx.tag();
+    let body = ctx.in_arm(tag, 0, Gate::Option, |ctx| {
+        inline_nodes(&some.1, subst, ctx)
+    });
+    let none = ctx.in_arm(tag, 1, Gate::Option, |ctx| inline_nodes(none, subst, ctx));
+    out.push(Node::Match {
+        tag,
+        subject: subst_expr(subject, subst),
+        some: (some.0.clone(), body.into()),
+        none: none.into(),
+        span,
+    });
+}

@@ -367,7 +367,7 @@ pub(crate) fn refusals(
     repeats: &Repeats,
 ) -> (Vec<LowerError>, Vec<Finding>) {
     let names = Names::read(file, expanded, repeats);
-    (names.out, names.described.findings(&expanded.instances))
+    (names.out, names.described.findings(expanded))
 }
 
 impl<'a> Names<'a> {

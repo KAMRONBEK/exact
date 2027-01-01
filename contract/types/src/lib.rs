@@ -1040,8 +1040,10 @@ pub fn check_all_expanded(
     check_with_sites(file, (mapped, true, Copies::All), style_attr, strings).0
 }
 
-/// [`check_all`] for a compile. Places that draw the same fill can share its nodes, which
-/// lowering expands again where it needs each place ([`contract_syntax::Expanded::repeats`]).
+/// [`check_all`] for a compile. Places that draw the same fill can share its nodes, and so can
+/// equal calls, which lowering expands again where it needs each place
+/// ([`contract_syntax::Expanded::repeats`]). A finding on the result that
+/// [stands for others](contract_syntax::inline::Shared::stands_in) needs another check.
 /// Also returns the typed [`HoleInfo`] map collected directly by the hole pass so callers
 /// (`contract check`, `exact check`) never re-parse diagnostic prose.
 pub fn check_all_with_holes(
@@ -1255,6 +1257,16 @@ fn check_with_sites(
     // callees read, after the checks spoke in the author's (LLP 1089 D7).
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
+    let shared = expanded.shared_calls();
+    if (sink.errors.iter()).any(|e| shared.stands_in(e.span, &e.message)) {
+        let mut apart = file.clone();
+        apart.names.vnext_mut().expand_all_calls = true;
+        let kind = (capture_sites, capture_callers, copies);
+        let strings = types.shapes.strings.clone();
+        if let (Err(errors), holes) = check_with_sites(&apart, kind, style_attr, strings) {
+            return (Err(errors), holes);
+        }
+    }
     let holes = sink.holes;
     if sink.errors.is_empty() {
         selection::drop_unread_fields(&mut types.shapes);

@@ -344,6 +344,9 @@ pub struct VNextSyntax {
     /// Keep the frame of a component that a call gives a key, also where its body loses a style
     /// of the caller. Set for a page that is refused otherwise.
     pub keep_keyed_calls: bool,
+    /// Expand each call for the checks ([`crate::inline::Shared`]). Set for a page with a finding
+    /// that could be needed at several calls.
+    pub expand_all_calls: bool,
 }
 
 /// A slot a component declares by name (`@footer: view` or `slot footer`).
