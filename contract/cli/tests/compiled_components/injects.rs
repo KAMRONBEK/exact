@@ -826,3 +826,82 @@ fn braced_slot_and_provide_bindings_share_the_indentation_repair() {
         assert!(err.message.contains("indented block"), "{err}");
     }
 }
+
+#[test]
+fn repacked_fields_follow_state_and_keep_the_callers_scope() {
+    let source = r#"type Pair = { a: number, b: number }
+component App:
+  state first = 4
+  state second = 9
+  action change:
+    second = 16
+  view:
+    column:
+      button "Change" press=change
+      Swap(pair=Pair(a=first, b=second))
+component Swap(pair: Pair):
+  provide:
+    swapped = pair with { a: pair.b, b: pair.a }
+  view:
+    Reader()
+component Reader:
+  inject:
+    swapped: Pair
+  state second = 1
+  action keep:
+    second = swapped.a
+  view:
+    button "Keep" press=keep appearance="none" padding=second
+"#;
+    let mut runtime = boot(contract::compile(source).unwrap()).unwrap();
+    let children = runtime
+        .kernel()
+        .node(runtime.roots()[0])
+        .unwrap()
+        .children();
+    let (change, keep) = (children[0], children[1]);
+    for expected in [9., 16.] {
+        if expected == 16. {
+            runtime.dispatch(change, Event::Press).unwrap();
+        }
+        runtime.dispatch(keep, Event::Press).unwrap();
+        assert_eq!(
+            runtime.kernel().node(keep).unwrap().style.padding_top,
+            Dimension::Points(expected)
+        );
+    }
+    let bad = source.replace("a=first", "a=false");
+    assert_eq!(contract::compile(&bad).unwrap_err().id, "type-argument");
+}
+
+#[test]
+fn repacking_a_root_inject_preserves_duplicate_field_errors() {
+    let src = r#"type Pair = { a: string, b: string }
+data x: string = "first"
+data y: string = "second"
+component App:
+  inject:
+    p: Pair = Pair(a=x, b=y)
+  view:
+    text((p with { a: p.b, a: p.a }).a)
+"#;
+    assert_eq!(
+        contract::compile(src).unwrap_err().id,
+        "type-record-duplicate"
+    );
+}
+
+#[test]
+fn lean_keeps_the_declared_input_and_update_shape() {
+    let src = r#"type Pair = { a: string, b: string }
+data x: string = "first"
+data y: string = "second"
+component App:
+  inject:
+    p: Pair = Pair(a=x, b=y)
+  view:
+    text((p with { a: p.b }).a)
+"#;
+    let lean = contract::lean::lean(src, "PairUpdate").unwrap();
+    assert!(lean.contains("(.record \"Pair\" (.some (.typed "), "{lean}");
+}

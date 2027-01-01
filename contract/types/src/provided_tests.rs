@@ -170,3 +170,84 @@ fn readers_share_a_record() {
         }
     }
 }
+
+fn chain(depth: usize, form: Form, row: bool) -> String {
+    let list = |f: &dyn Fn(usize) -> String| (0..10).map(f).collect::<Vec<_>>().join(", ");
+    let fields = list(&|i| format!("f{i}: string"));
+    let mut source = format!(
+        "type R = {{ {fields} }}\ncomponent App:\n  state s = \"first\"\n  view:\n    column:\n"
+    );
+    let (indent, input) = if row {
+        source += "      for item in [s, \"second\"] key=item:\n";
+        ("        ", "item")
+    } else {
+        ("      ", "s")
+    };
+    let initial = list(&|i| format!("f{i}={input}"));
+    writeln!(source, "{indent}Stage0(r=R({initial}))").unwrap();
+    let args = list(&|i| format!("f{i}=r.f{}", if row { 9 - i } else { i }));
+    let updates = list(&|i| format!("f{i}: r.f{}", 9 - i));
+    for stage in 0..depth {
+        let next = stage + 1;
+        if stage == 0 || form == Form::Prop {
+            writeln!(source, "component Stage{stage}(r: R):").unwrap();
+        } else {
+            writeln!(
+                source,
+                "component Stage{stage}:\n  inject:\n    r{stage}: R\n  derive r = r{stage}"
+            )
+            .unwrap();
+        }
+        if next == depth {
+            source += "  view:\n    column:\n";
+            for i in 0..10 {
+                writeln!(source, "      text(r.f{i})").unwrap();
+            }
+        } else if form == Form::Prop {
+            writeln!(
+                source,
+                "  view:\n    column:\n      Stage{next}(r=R({args}))"
+            )
+            .unwrap();
+        } else {
+            match form {
+                Form::Derive => writeln!(
+                    source,
+                    "  derive packed = R({args})\n  provide:\n    r{next} = packed"
+                ),
+                Form::Update => {
+                    writeln!(source, "  provide:\n    r{next} = r with {{ {updates} }}")
+                }
+                _ => writeln!(source, "  provide:\n    r{next} = R({args})"),
+            }
+            .unwrap();
+            writeln!(source, "  view:\n    column:\n      Stage{next}()").unwrap();
+        }
+    }
+    source
+}
+
+#[test]
+fn repacking_visits_each_stage_once() {
+    for (form, row) in [
+        (Form::Record, false),
+        (Form::Prop, false),
+        (Form::Derive, false),
+        (Form::Update, false),
+        (Form::Record, true),
+    ] {
+        let visits = |depth| {
+            let source = chain(depth, form, row);
+            let file = contract_syntax::parse(&source).unwrap();
+            let checked = super::check_all_expanded(&file, false, |_| false, None).unwrap();
+            [checked.expanded, contract_syntax::expand(&file).unwrap()]
+                .map(|view| held(&view, false))
+        };
+        let five = visits(5);
+        assert!(five.iter().all(|&n| n < 5000), "{form:?} {row} {five:?}");
+        let ten = visits(10);
+        for (a, b) in five.into_iter().zip(ten) {
+            assert!(b <= 2 * a, "{form:?} {row} {a} -> {b}");
+        }
+    }
+}
