@@ -1142,7 +1142,7 @@ fn check_with_sites(
     for e in refused {
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
-    // The checks would visit every copy, and some walk the fills again without a limit.
+    // The checks would visit every copy.
     if contract_syntax::inline::Refusal::names(&sink.errors, contract_syntax::inline::COPIES) {
         return (Err(sink.errors), sink.holes);
     }

@@ -1,38 +1,73 @@
-//! Provider checks along component paths, bounded by emitted site depth.
+//! Provider checks along component paths, bounded by emitted site depth. Each view and each
+//! fill is read once for the providers it can see (LLP 1243.000 D2).
 
 use super::{err, infer, Ref, Scope, Ty, TypeError, Types};
 use crate::checks::can_unify;
 use contract_syntax::{Binding, File, Node};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::hash::{Hash, Hasher};
+use std::rc::Rc;
+
+/// Component calls and emitted sites, the two measures of depth.
+type Depth = (u32, usize);
+
+const MAX_DEPTH: Depth = (32, 256);
+
+fn below(at: Depth, by: Depth) -> Depth {
+    (at.0 + by.0, at.1 + by.1)
+}
+
+fn deeper(a: Depth, b: Depth) -> Depth {
+    (a.0.max(b.0), a.1.max(b.1))
+}
+
+/// Nodes that are checked as one: a component's view, or what a call puts into one of its slots,
+/// by the address of the call's children.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+enum Body<'a> {
+    View(usize),
+    Fill(*const Node, Option<&'a str>),
+}
+
+/// What a checked body adds to the depth at which it stands. The slots it draws are its
+/// caller's, so they are named here and measured apart.
+#[derive(Default)]
+struct Reach<'a> {
+    own: Depth,
+    draws: BTreeMap<Option<&'a str>, Depth>,
+}
 
 struct InjectCache<'a> {
     component_index: HashMap<&'a str, usize>,
-    scopes: HashMap<usize, Scope>,
-    /// For non-`slot` components, the minimum `(depth, site_depth)` that has already
-    /// succeeded under a given `(component_index, providers_signature)`. A subsequent
-    /// visit with the same signature and `depth <= min_depth && site_depth <= min_site_depth`
-    /// is guaranteed to stay within both depth bounds and check identical injects.
-    checked: HashMap<(usize, u64), (u32, usize)>,
+    scopes: HashMap<usize, Rc<Scope>>,
+    /// The bodies that were checked without an error, each with the signature of the providers
+    /// around it. Together they decide every check in a body but those of depth and of the
+    /// slots that it draws.
+    checked: HashMap<(Body<'a>, u64), Rc<Reach<'a>>>,
+    /// The body being checked, and the depth at which it stands.
+    reach: Reach<'a>,
+    start: Depth,
     /// Closed-interface components kept unexpanded during frontend checking (`LLP 1243.002`
-    /// Wave 4): their bodies have zero `provide`/`inject` and are bounded DAGs (<= 16), so
-    /// their `slot` fills are checked directly in the caller's scope without exponential
-    /// re-traversal of multi-yield `slot` wrappers.
-    unexpanded: &'a std::collections::BTreeSet<String>,
+    /// D4): their bodies have no `provide` or `inject` and nest at most 16 deep, so what
+    /// fills their slots is checked in the caller's scope.
+    unexpanded: &'a BTreeSet<String>,
     /// With an unexpanded component, those that draw their children. Children passed to
     /// another are drawn nowhere and need no provider.
-    drawing: std::collections::BTreeSet<&'a str>,
+    drawing: BTreeSet<&'a str>,
+    #[cfg(test)]
+    visits: usize,
+    /// Walk every path, as the oracle of the tests.
+    #[cfg(test)]
+    every_path: bool,
 }
 
-/// Incremental provider scope: O(1) lookup by name and O(1) signature hash,
-/// avoiding O(P) linear scans and O(P log P) hashing at every `Node::Use`.
+/// The providers in scope, with O(1) lookup by name and an O(1) signature.
 struct ProvideEnv<'a> {
     stack: Vec<Provider<'a>>,
     by_name: HashMap<&'a str, Vec<usize>>,
-    /// Incremental generation counter per distinct provider-frame stack shape.
-    /// Two sibling uses at the same provider frame share the exact same `sig` in O(1).
+    /// The hashes of the visible providers, the innermost of each name, combined.
     sig: u64,
-    sig_stack: Vec<u64>,
 }
 
 impl<'a> ProvideEnv<'a> {
@@ -41,7 +76,6 @@ impl<'a> ProvideEnv<'a> {
             stack: Vec::with_capacity(items.len()),
             by_name: HashMap::with_capacity(items.len()),
             sig: 0,
-            sig_stack: Vec::new(),
         };
         for p in items {
             env.push(p);
@@ -57,33 +91,23 @@ impl<'a> ProvideEnv<'a> {
         self.stack.len()
     }
 
+    fn visible_hash(&self, name: &str) -> u64 {
+        self.get(name).map_or(0, |p| p.hash)
+    }
+
     fn push(&mut self, p: Provider<'a>) {
-        let idx = self.stack.len();
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        self.sig.hash(&mut h);
-        p.binding.name.hash(&mut h);
-        p.computed_action.hash(&mut h);
-        p.binding.span.hash(&mut h);
-        p.ty_hash.hash(&mut h);
-        self.sig_stack.push(self.sig);
-        self.sig = h.finish();
-        self.by_name
-            .entry(p.binding.name.as_str())
-            .or_default()
-            .push(idx);
+        let name = p.binding.name.as_str();
+        self.sig ^= self.visible_hash(name) ^ p.hash;
+        self.by_name.entry(name).or_default().push(self.stack.len());
         self.stack.push(p);
     }
 
     fn truncate(&mut self, len: usize) {
         while self.stack.len() > len {
             let p = self.stack.pop().unwrap();
-            self.sig = self.sig_stack.pop().unwrap_or(0);
-            if let Some(indices) = self.by_name.get_mut(p.binding.name.as_str()) {
-                indices.pop();
-                if indices.is_empty() {
-                    self.by_name.remove(p.binding.name.as_str());
-                }
-            }
+            let name = p.binding.name.as_str();
+            self.by_name.get_mut(name).unwrap().pop();
+            self.sig ^= p.hash ^ self.visible_hash(name);
         }
     }
 
@@ -94,7 +118,7 @@ impl<'a> ProvideEnv<'a> {
 }
 
 impl<'a> InjectCache<'a> {
-    fn new(file: &'a File, unexpanded: &'a std::collections::BTreeSet<String>) -> Self {
+    fn new(file: &'a File, unexpanded: &'a BTreeSet<String>) -> Self {
         let mut component_index = HashMap::with_capacity(file.components.len());
         for (idx, c) in file.components.iter().enumerate() {
             component_index.entry(c.name.as_str()).or_insert(idx);
@@ -103,21 +127,103 @@ impl<'a> InjectCache<'a> {
             component_index,
             scopes: HashMap::new(),
             checked: HashMap::new(),
+            reach: Reach::default(),
+            start: (0, 0),
             unexpanded,
             drawing: match unexpanded.is_empty() {
                 true => Default::default(),
                 false => file.child_renderers(),
             },
+            #[cfg(test)]
+            visits: 0,
+            #[cfg(test)]
+            every_path: false,
         }
     }
 
-    fn scope(&mut self, target: usize, types: &Types, file: &File) -> Scope {
+    fn scope(&mut self, target: usize, types: &Types, file: &File) -> Rc<Scope> {
         self.scopes
             .entry(target)
             .or_insert_with(|| {
-                types.component_scope(&file.components[target], &types.components[target])
+                Rc::new(types.component_scope(&file.components[target], &types.components[target]))
             })
             .clone()
+    }
+
+    fn reached(&mut self, at: Depth) {
+        let by = (at.0 - self.start.0, at.1 - self.start.1);
+        self.reach.own = deeper(self.reach.own, by);
+    }
+
+    fn drew(&mut self, slot: Option<&'a str>, at: Depth) {
+        let by = (at.0 - self.start.0, at.1 - self.start.1);
+        let most = self.reach.draws.entry(slot).or_default();
+        *most = deeper(*most, by);
+    }
+
+    /// Check `body` at `at`, and keep what it reaches.
+    fn body(
+        &mut self,
+        body: (Body<'a>, u64),
+        at: Depth,
+        check: impl FnOnce(&mut Self) -> Result<(), TypeError>,
+    ) -> Result<(), TypeError> {
+        let start = std::mem::replace(&mut self.start, at);
+        let outer = std::mem::take(&mut self.reach);
+        check(self)?;
+        self.start = start;
+        let reach = std::mem::replace(&mut self.reach, outer);
+        self.checked.insert(body, Rc::new(reach));
+        Ok(())
+    }
+
+    /// What `body` and the slots it draws from `fill` add to its depth, if all were checked.
+    fn reach_of(&self, body: (Body<'a>, u64), fill: Option<&Fill<'a, '_>>) -> Option<Depth> {
+        #[cfg(test)]
+        if self.every_path {
+            return None;
+        }
+        let reach = self.checked.get(&body)?;
+        let mut most = reach.own;
+        for (slot, by) in &reach.draws {
+            let Some(fill) = fill else { break };
+            let known = fill.reach.borrow().get(slot).copied();
+            let filled = match known {
+                Some(filled) => filled,
+                None => {
+                    let filled = self.reach_of(fill.body(*slot), fill.outer)?;
+                    fill.reach.borrow_mut().insert(*slot, filled);
+                    filled
+                }
+            };
+            most = deeper(most, below(*by, filled));
+        }
+        Some(most)
+    }
+
+    /// Whether another check of `body` at `at` would find nothing. A body that would pass a
+    /// limit here is walked again, which names the node that passes it first.
+    fn passes(&self, body: (Body<'a>, u64), fill: Option<&Fill<'a, '_>>, at: Depth) -> bool {
+        self.reach_of(body, fill).is_some_and(|by| {
+            let end = below(at, by);
+            end.0 <= MAX_DEPTH.0 && end.1 <= MAX_DEPTH.1
+        })
+    }
+
+    /// Count a checked call at `at` into the body that makes it. What fills the slots is
+    /// written there, so the slots that it draws are those of this body.
+    fn called(&mut self, view: (Body<'a>, u64), fill: Option<&Fill<'a, '_>>, at: Depth) {
+        let view = self.checked[&view].clone();
+        self.reached(below(at, view.own));
+        for (slot, by) in &view.draws {
+            let Some(fill) = fill else { break };
+            let filled = self.checked[&fill.body(*slot)].clone();
+            let at = below(at, *by);
+            self.reached(below(at, filled.own));
+            for (slot, by) in &filled.draws {
+                self.drew(*slot, below(at, *by));
+            }
+        }
     }
 }
 
@@ -125,7 +231,7 @@ impl<'a> InjectCache<'a> {
 struct Provider<'a> {
     binding: &'a Binding,
     ty: Ty,
-    ty_hash: u64,
+    hash: u64,
     computed_action: bool,
 }
 
@@ -138,24 +244,39 @@ impl<'a> Provider<'a> {
     ) -> Result<Self, TypeError> {
         let ty = infer(&binding.expr, scope, &types.shapes)?;
         let mut h = std::collections::hash_map::DefaultHasher::new();
+        let computed_action = super::uses::computed_action(&binding.expr, scope, types, file);
+        binding.name.hash(&mut h);
+        binding.span.hash(&mut h);
+        computed_action.hash(&mut h);
         format!("{ty:?}").hash(&mut h);
         Ok(Self {
             binding,
             ty,
-            ty_hash: h.finish(),
-            computed_action: super::uses::computed_action(&binding.expr, scope, types, file),
+            hash: h.finish(),
+            computed_action,
         })
     }
 }
 
+/// What a call puts into the slots of its component.
 /// Only explicit slot bindings augment the caller's providers (LLP 1243.002 D4).
-#[derive(Clone)]
-struct Fill<'a> {
+struct Fill<'a, 'f> {
     nodes: &'a [Node],
-    scope: Scope,
+    scope: &'f Scope,
     provides: Vec<Provider<'a>>,
+    /// The signature of `provides`.
+    sig: u64,
     exposes: Vec<Provider<'a>>,
-    outer: Option<Box<Fill<'a>>>,
+    outer: Option<&'f Fill<'a, 'f>>,
+    /// What each slot adds to the depth where it is drawn, once that is known.
+    reach: RefCell<BTreeMap<Option<&'a str>, Depth>>,
+}
+
+impl<'a> Fill<'a, '_> {
+    /// The call decides its component, so its children stand for `exposes` too.
+    fn body(&self, slot: Option<&'a str>) -> (Body<'a>, u64) {
+        (Body::Fill(self.nodes.as_ptr(), slot), self.sig)
+    }
 }
 
 /// Check the concrete provider path to every inject after component typing:
@@ -166,7 +287,22 @@ pub(super) fn check_injects<'a>(
     scope: &Scope,
     types: &Types,
     file: &'a File,
-    unexpanded: &'a std::collections::BTreeSet<String>,
+    unexpanded: &'a BTreeSet<String>,
+) -> Result<(), TypeError> {
+    let mut cache = InjectCache::new(file, unexpanded);
+    let checked = check_paths(nodes, provides, scope, types, file, &mut cache);
+    #[cfg(test)]
+    tests::same_as_every_path(&checked, nodes, provides, scope, types, file, unexpanded);
+    checked
+}
+
+fn check_paths<'a>(
+    nodes: &'a [Node],
+    provides: &'a [Binding],
+    scope: &Scope,
+    types: &Types,
+    file: &'a File,
+    cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     // Fast path: if the file has no `provide`/`inject` anywhere and only one component
     // (the root, so no component inlining depth or slot fills exist), `check_injects` is a
@@ -179,7 +315,6 @@ pub(super) fn check_injects<'a>(
         provided.push(Provider::new(b, scope, types, file)?);
     }
     let mut env = ProvideEnv::from_vec(provided);
-    let mut cache = InjectCache::new(file, unexpanded);
     if let Some(routes) = &file.routes {
         for row in &routes.rows {
             let Some(parent) = contract_syntax::inline::routes::providing_parent(file, routes, row)
@@ -204,12 +339,12 @@ pub(super) fn check_injects<'a>(
                 None,
                 0,
                 0,
-                &mut cache,
+                cache,
             )?;
             env.truncate(outer);
         }
     }
-    check_inject_nodes(nodes, scope, types, file, &mut env, None, 0, 0, &mut cache)
+    check_inject_nodes(nodes, scope, types, file, &mut env, None, 0, 0, cache)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -219,14 +354,18 @@ fn check_inject_nodes<'a>(
     types: &Types,
     file: &'a File,
     provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
+    fill: Option<&Fill<'a, '_>>,
     depth: u32,
     site_depth: usize,
     cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
     for node in nodes {
+        #[cfg(test)]
+        {
+            cache.visits += 1;
+        }
         let is_site = !matches!(node, Node::Use { .. } | Node::Children { .. });
-        if is_site && site_depth >= 256 {
+        if is_site && site_depth >= MAX_DEPTH.1 {
             return err(
                 "syntax-inline-depth",
                 "inlined views nest more than 256 sites deep",
@@ -234,6 +373,7 @@ fn check_inject_nodes<'a>(
             );
         }
         let next_site_depth = site_depth + usize::from(is_site);
+        cache.reached((depth, next_site_depth));
         match node {
             Node::Element { children, .. } => {
                 check_inject_nodes(
@@ -267,11 +407,12 @@ fn check_inject_nodes<'a>(
                 cache,
             )?,
             Node::Children { .. } | Node::Slot { .. } => {
+                let name = match node {
+                    Node::Slot { name, .. } => name.as_deref(),
+                    _ => None,
+                };
+                cache.drew(name, (depth, next_site_depth));
                 if let Some(fill) = fill {
-                    let name = match node {
-                        Node::Slot { name, .. } => name.as_deref(),
-                        _ => None,
-                    };
                     check_inject_fill(fill, name, types, file, depth, next_site_depth, cache)?;
                 }
             }
@@ -401,7 +542,7 @@ fn check_inject_use<'a>(
     types: &Types,
     file: &'a File,
     provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
+    fill: Option<&Fill<'a, '_>>,
     depth: u32,
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
@@ -454,17 +595,15 @@ fn check_inject_use<'a>(
             return err("type-provide", message, binding.span);
         }
     }
-    if depth >= 32 {
+    if depth >= MAX_DEPTH.0 {
         return err(
             "syntax-inline-depth",
             format!("component `{name}` nests too deeply (a cycle?)"),
             span,
         );
     }
-    // Closed-interface components kept unexpanded have zero `provide`/`inject` and
-    // form a bounded acyclic DAG (<= 16), so their slot fills can be checked once
-    // directly in the caller's environment without exponentially re-walking
-    // multi-yield `slot` wrappers (`LLP 1243.002` D4 / Wave 4).
+    let at = (depth + 1, next_site_depth);
+    cache.reached(at);
     if cache.unexpanded.contains(name) {
         if !children.is_empty() && cache.drawing.contains(name) {
             check_inject_nodes(
@@ -481,18 +620,6 @@ fn check_inject_use<'a>(
         }
         return Ok(());
     }
-    // Only memoize components that do not declare a `slot`: a `slot`
-    // component's view renders the caller's particular `fill` in its
-    // captured caller context, so a valid first use must never suppress
-    // a refusal inside a later use's fill (`LLP 1243.000` D2.8).
-    let memo_key = (!target_c.slot).then_some((target, provides.sig));
-    if let Some(key) = memo_key {
-        if let Some(&(ok_depth, ok_site_depth)) = cache.checked.get(&key) {
-            if depth <= ok_depth && next_site_depth <= ok_site_depth {
-                return Ok(());
-            }
-        }
-    }
     let target_scope = cache.scope(target, types, file);
     let exposes = target_c
         .exposes
@@ -501,71 +628,80 @@ fn check_inject_use<'a>(
         .collect::<Result<_, _>>()?;
     let child_fill = target_c.slot.then(|| Fill {
         nodes: children,
-        scope: scope.clone(),
+        scope,
         provides: provides.snapshot(),
+        sig: provides.sig,
         exposes,
-        outer: fill.cloned().map(Box::new),
+        outer: fill,
+        reach: RefCell::default(),
     });
-    let outer = provides.len();
-    for b in &target_c.provides {
-        provides.push(Provider::new(b, &target_scope, types, file)?);
+    let child_fill = child_fill.as_ref();
+    let view = (Body::View(target), provides.sig);
+    if !cache.passes(view, child_fill, at) {
+        let outer = provides.len();
+        for b in &target_c.provides {
+            provides.push(Provider::new(b, &target_scope, types, file)?);
+        }
+        cache.body(view, at, |cache| {
+            check_inject_nodes(
+                &target_c.view,
+                &target_scope,
+                types,
+                file,
+                provides,
+                child_fill,
+                at.0,
+                at.1,
+                cache,
+            )
+        })?;
+        provides.truncate(outer);
     }
-    let checked = check_inject_nodes(
-        &target_c.view,
-        &target_scope,
-        types,
-        file,
-        provides,
-        child_fill.as_ref(),
-        depth + 1,
-        next_site_depth,
-        cache,
-    );
-    provides.truncate(outer);
-    checked?;
-    if let Some(key) = memo_key {
-        let entry = cache.checked.entry(key).or_insert((depth, next_site_depth));
-        entry.0 = entry.0.max(depth);
-        entry.1 = entry.1.max(next_site_depth);
-    }
+    cache.called(view, child_fill, at);
     Ok(())
 }
 
 #[inline(never)]
 fn check_inject_fill<'a>(
-    fill: &Fill<'a>,
-    name: Option<&str>,
+    fill: &Fill<'a, '_>,
+    name: Option<&'a str>,
     types: &Types,
     file: &'a File,
     depth: u32,
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
 ) -> Result<(), TypeError> {
+    let (body, at) = (fill.body(name), (depth, next_site_depth));
+    if cache.passes(body, fill.outer, at) {
+        return Ok(());
+    }
     let mut env = ProvideEnv::from_vec(fill.provides.clone());
     if name.is_none() {
         for p in &fill.exposes {
             env.push(p.clone());
         }
     }
-    for node in fill.nodes {
-        let nodes = match (node, name) {
-            (Node::Section { name, body, .. }, Some(slot)) if name == slot => body.as_slice(),
-            (Node::Section { .. }, _) | (_, Some(_)) => continue,
-            _ => std::slice::from_ref(node),
-        };
-        check_inject_nodes(
-            nodes,
-            &fill.scope,
-            types,
-            file,
-            &mut env,
-            fill.outer.as_deref(),
-            depth,
-            next_site_depth,
-            cache,
-        )?;
-    }
-    Ok(())
+    cache.body(body, at, |cache| {
+        for node in fill.nodes {
+            let nodes = match (node, name) {
+                (Node::Section { name, body, .. }, Some(slot)) if name == slot => body.as_slice(),
+                (Node::Section { .. }, _) | (_, Some(_)) => continue,
+                _ => std::slice::from_ref(node),
+            };
+            check_inject_nodes(
+                nodes,
+                fill.scope,
+                types,
+                file,
+                &mut env,
+                fill.outer,
+                depth,
+                next_site_depth,
+                cache,
+            )?;
+        }
+        Ok(())
+    })
 }
 
 #[inline(never)]
@@ -579,7 +715,7 @@ fn check_inject_each<'a>(
     types: &Types,
     file: &'a File,
     provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
+    fill: Option<&Fill<'a, '_>>,
     depth: u32,
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
@@ -617,7 +753,7 @@ fn check_inject_match<'a>(
     types: &Types,
     file: &'a File,
     provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
+    fill: Option<&Fill<'a, '_>>,
     depth: u32,
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
@@ -668,7 +804,7 @@ fn check_inject_match_arms<'a>(
     types: &Types,
     file: &'a File,
     provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
+    fill: Option<&Fill<'a, '_>>,
     depth: u32,
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
@@ -712,7 +848,7 @@ fn check_inject_let<'a>(
     types: &Types,
     file: &'a File,
     provides: &mut ProvideEnv<'a>,
-    fill: Option<&Fill<'a>>,
+    fill: Option<&Fill<'a, '_>>,
     depth: u32,
     next_site_depth: usize,
     cache: &mut InjectCache<'a>,
@@ -732,3 +868,6 @@ fn check_inject_let<'a>(
         cache,
     )
 }
+
+#[cfg(test)]
+mod tests;
