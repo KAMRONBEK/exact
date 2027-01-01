@@ -136,6 +136,7 @@ extension SessionView {
     var inertRoots = [UInt32]()
     var accessibilityRoots = [UInt32]()
     var reorderedParents = [UInt32]()
+    var reordered = false
     var placementSet = Set<UInt32>()
     var placementOnly = Set<UInt32>()
     var movedParents = Set<UInt32>()
@@ -239,6 +240,12 @@ extension SessionView {
           }
           if row.children_count > 1 && !sameChildren && (reparented || !sameOrder) {
             reorderedParents.append(row.node)
+            // Rows that leave and arrive together, as in a scroll, leave the others in order.
+            reordered =
+              reordered || reparented
+              || !snapshot.withChildren(row.node) { old in
+                isSubseq(next.filter { snapshot.parent($0) == Int64(row.node) }, old)
+              }
           }
           if before?.generation != row.generation { movedParents.insert(row.node) }
           if let before, before.x != row.x || before.y != row.y {
@@ -456,7 +463,7 @@ extension SessionView {
     }
 
     // A layout-only node can own keydown without mounting an AppKit view.
-    syncMacKeyListeners(self, snapshot, revision, touched, removed, !reorderedParents.isEmpty)
+    syncMacKeyListeners(self, snapshot, revision, touched, removed, reordered)
     var newlyMountedIds: [UInt32] = []
     var demoted: [NSView] = []
     func detachDemotedViews() {
@@ -708,7 +715,6 @@ extension SessionView {
     refreshSliderLists(self, snapshot, touched, !removed.isEmpty || !inertRoots.isEmpty)
     refreshHoverLook(self)
     press.refresh(self)
-    let reordered = !reorderedParents.isEmpty
     syncAppMenuCommands(
       self, snapshot, revision, whole: whole, changed: touched.union(resnapRoots), removed: removed,
       reordered: reordered)
