@@ -378,7 +378,9 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
             && !path.ends_with("atoms/MarkdownLabels.kt")
             && !path.ends_with("world/ExactSurfaceHost.kt")
             && !path.ends_with("world/SurfaceNative.kt")
+            && !path.ends_with("world/WorldModels.kt")
     });
+    kt.push(Path::new(HOST).join("world/WorldModelsStub.kt"));
     kt.extend(["ExactProtocolStub.kt", "ExactControlsStub.kt"].map(|n| Path::new(HOST).join(n)));
     kt.push(Path::new(HOST).join("RustSourcesStub.kt"));
     kt.push(hybrid.join("../../modules/packages/clipboard/android/ClipboardText.kt"));

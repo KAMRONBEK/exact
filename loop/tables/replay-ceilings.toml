@@ -305,6 +305,7 @@ grow = [
   [1, "app-library-suite compiles app.rs, app.c and app.swift and runs exact test web in the shared build directory."],
   [1, "The unit of the Windows event streams also runs the test of saved pictures, with other features."],
   [1, "The post effect row builds a small release program to search it for a shader translator."],
+  [1, "The kept-order browser row publishes its pages through Cargo in the shared build directory."],
 ]
 
 [measured_seconds]

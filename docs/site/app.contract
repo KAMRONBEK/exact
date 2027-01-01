@@ -76,6 +76,7 @@ routes nav:
   blood "/docs/learn/blood" render=build
   swift "/docs/learn/swift" render=build
   kotlin "/docs/learn/kotlin" render=build
+  alien "/docs/learn/alien" render=build
   forma "/docs/learn/forma" render=build
   styles "/docs/learn/styles" render=build
   motion "/docs/learn/motion" render=build
@@ -244,7 +245,6 @@ routes nav:
   gameEffects "/docs/reference/game-effects" render=build
   gameCrates "/docs/reference/game-crates" render=build
   gamePitfalls "/docs/reference/game-pitfalls" render=build
-  components "/dev-components" render=build
   agents "/docs/agents" render=build
   contractCard "/docs/agents/contract-card" render=build
   exact2StartHere "/docs/exact2/start" render=build

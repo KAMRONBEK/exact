@@ -33,9 +33,11 @@ const nativeAdvance = advance;
   const capture = '(() => { counts.recording = true; try { const frame = recordedFrame(output(), wasm.output_arena_len(pointer)); counts.frame = [...frame]; return frame; } finally { counts.recording = false; } })()';
   worker = worker.replace('recordedFrame(output(), wasm.output_arena_len(pointer))', capture);
   worker = worker.replace('async function live(now) {', 'async function live(now) { counts.callbacks++;');
-  worker = worker.replace('if (away || !turned.rest) schedule();', `if (counts.wakeCallbacks?.length < 2) counts.wakeCallbacks.push({ ticks: counts.ticks - counts.wakeStart, time: now });
+  const again = worker.match(/if \(away \|\| !turned\.rest \|\| \(\w+ && moving\(\)\)\) schedule\(\);/)?.[0];
+  if (!again) throw Error("the worker's next frame seam is missing");
+  worker = worker.replace(again, `if (counts.wakeCallbacks?.length < 2) counts.wakeCallbacks.push({ ticks: counts.ticks - counts.wakeStart, time: now });
   if (captureResume === 'next') { counts.firstResumed = state(); held = true; captureResume = false; }
-  if (away || !turned.rest) schedule();`);
+  ${again}`);
   worker = worker.replace("case 'suspend':", "case 'suspend': if (captureResume) captureResume = data.value ? 'hidden' : 'next';");
   worker = worker.replace(/(case 'input':[\s\S]*?invoke\('input'\);)/, '$1 if (!held && !counts.wakeCallbacks) { counts.wakeCallbacks = []; counts.wakeStart = counts.ticks; } counts.events.push(data.kind);');
   worker = worker.replace('if (!await drain(inspect)) return;', `if (growAfterSubmit) {
@@ -116,9 +118,9 @@ const nativeAdvance = advance;
   if (seed === 'held-recovery') replace("await arrive(null, held || suspended ? null : () => draw(1, false));", "await arrive(null, () => draw(1, false));");
   if (seed === 'clock-picture') replace('async function draw(phase, inspect = true) {', 'async function draw(phase, inspect = true) { phase = (performance.now() % 1000) / 1000;');
   if (seed === 'input') replace("invoke('input');", '/* dropped admission */');
-  if (seed === 'rest') { replace('if (turned.draw) await draw(', 'if (true) await draw('); replace('if (!turned.rest) schedule();', 'schedule();'); }
+  if (seed === 'rest') { replace('if (turned.draw) await draw(', 'if (true) await draw('); replace(again, 'schedule();'); }
   if (seed === 'backlog') replace('if (turned.ticks) ran(turned.ticks);', "if (turned.ticks) ran(turned.ticks); if (turned.ticks >= state().cap) advance(Math.floor((now - self.lastLive) * tickRate / 1000) - turned.ticks); self.lastLive = now;");
-  if (seed === 'rest-callback') replace('if (!turned.rest) schedule();', 'schedule();');
+  if (seed === 'rest-callback') replace(again, 'schedule();');
   if (seed === 'wake') replace("const wake = () => { invoke('clock', 2); schedule(); };", 'const wake = () => schedule();');
   if (seed === 'rate') replace('if (turned.ticks) ran(turned.ticks);', "if (turned.ticks) ran(turned.ticks); else advance(1);");
   if (seed === 'suspended-advance') replace("if (suspended) throw Error('session suspended; fix: resume before advancing');", '');

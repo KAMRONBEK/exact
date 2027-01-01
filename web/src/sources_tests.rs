@@ -627,3 +627,60 @@ if(!Object.is(family.value[1],-0))throw Error('changed answer');
 "#;
     crate::tests::run_js(&format!("{gates}{check}"));
 }
+
+#[test]
+fn page_source_decoder_refuses_unknown_checked_enum_members() {
+    let source = r#"type Reply = {
+  status: enum<"open", "closed">,
+  verified: bool,
+}
+
+source getReply() -> Reply:
+  url "https://sources.example/reply"
+
+component App:
+  resource reply = getReply() as shape Reply
+  view:
+    text reply.status
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    assert!(super::extended(&plan));
+    let ty = plan.resources[0].ty;
+    let status = plan.fields[plan.type_(ty).fields.iter().next().unwrap().0 as usize].ty;
+    assert!(exact_plan::Value::str("open").conforms(&compiled, status));
+    assert!(!exact_plan::Value::str("outside").conforms(&compiled, status));
+    for status in ["\"outside\"", "42"] {
+        let answer = exact_data_seam::Outcome::Response(exact_data_seam::Response {
+            status: 200,
+            headers: vec![],
+            body: format!("{{\"status\":{status},\"verified\":true}}").into_bytes(),
+        });
+        let error =
+            exact_data_seam::fetches::decode_source_reply(&compiled, ty, "getReply", answer)
+                .unwrap_err();
+        assert!(
+            matches!(error, exact_data_seam::DataError::Failed(code, _, _) if code.name() == "shape"),
+            "{error:?}"
+        );
+    }
+    let decoder = super::decode(&plan, ty, "answer", Some("reply")).unwrap();
+    let script = format!(
+        "{}\nconst decode = answer => {decoder};
+        const good = decode({{status:'open',verified:true}});
+        if(good[0]!=='open' || good[1]!==true) throw Error('control did not decode');
+        for(const status of ['outside',42]) {{
+            let refused=false;
+            try {{
+                decode({{status,verified:true}});
+            }} catch(error) {{
+                if(!error.message.includes('status')) throw error;
+                refused=true;
+            }}
+            if(!refused)throw Error('accepted an invalid enum member: '+status);
+        }}
+        ",
+        super::helpers(&plan)
+    );
+    crate::tests::run_js(&script);
+}
