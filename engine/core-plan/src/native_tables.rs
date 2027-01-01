@@ -5,6 +5,15 @@ use exact_plan::RoutesRow;
 use exact_plan::{BindingKind, BindingsRow, EventKind, NodesId, NodesRow, Opcode, Plan, StrId};
 use exact_schema::{NodeType, PropId};
 
+/// Whether a field's input handler takes a record after its bound arguments and value.
+pub fn takes_input_record(plan: &Plan, node: &NodesRow) -> bool {
+    node.handlers.iter().any(|id| {
+        let handler = plan.handler(id);
+        handler.event == EventKind::Input
+            && plan.takes_record(core::iter::once(handler), 1, |_| true)
+    })
+}
+
 /// Visit-owned lookups marked by the route declaration (LLP 1212.000 D4).
 pub fn restoration_resources(plan: &Plan) -> impl Iterator<Item = usize> + '_ {
     plan.resources

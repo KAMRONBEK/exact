@@ -40,6 +40,33 @@ extension SessionView {
 }
 
 extension TextAreaProbeMain {
+  static func checkPostEditRange(_ host: SessionView, _ s: Snapshot, _ area: SceneTextArea) {
+    // Keep the pasted text literal between two letters.
+    let spacing = area.smartInsertDeleteType
+    area.smartInsertDeleteType = .no
+    defer { area.smartInsertDeleteType = spacing }
+    s.hints[2]!.editor_events = 1 << 16
+    for (inserted, offset) in [("猫", 2), ("🍑", 3)] {
+      area.text = "AB"
+      area.selectedRange = NSRange(location: 1, length: 0)
+      if inserted == "猫" {
+        let count = host.posts.count
+        area.paste(itemProviders: [NSItemProvider(object: inserted as NSString)])
+        let deadline = Date(timeIntervalSinceNow: 5)
+        while host.posts.count == count && deadline.timeIntervalSinceNow > 0 {
+          RunLoop.main.run(mode: .default, before: deadline)
+        }
+      } else {
+        area.insertText(inserted)
+      }
+      settleSelection()
+      check(
+        host.posts.last?.1 == "A\(inserted)B" && host.edits == ["\(offset) \(offset)"]
+          && host.selections.isEmpty, "wrong input for \(inserted) with offsets \(host.edits)")
+      host.edits.removeAll()
+    }
+  }
+
   static func checkInputSelection() {
     let frame = CGRect(x: 0, y: 0, width: 320, height: 44)
     let bar = SelectionBar(frame: frame)

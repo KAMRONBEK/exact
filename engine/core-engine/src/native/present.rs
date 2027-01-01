@@ -49,6 +49,17 @@ pub(in super::super) fn field(
         scroll_margin_bottom: margins[1],
         ..FieldHints::default()
     };
+    #[cfg(all(
+        exact_selection_events,
+        not(any(exact_host_appkit, exact_android_canvas)),
+        any(not(exact_core_product), exact_composition)
+    ))]
+    if exact_core_plan::native_tables::takes_input_record(
+        _plan,
+        &_plan.node(exact_plan::NodesId(site.declaration)),
+    ) {
+        row.editor_events |= 1 << 16;
+    }
     #[cfg(any(not(exact_core_product), exact_inline_cancel))]
     if row.search != 0
         && exact_core_plan::handles(

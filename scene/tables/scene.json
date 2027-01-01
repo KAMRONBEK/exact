@@ -2621,8 +2621,8 @@
         [
           "editor_events",
           "u32",
-          [0, 65535],
-          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler. Bits 9 through 15 give the placeholder size in points on Apple hosts. Zero inherits the editor size."
+          [0, 131071],
+          "Report UTF-16 selection and source text (bit 0), composition completion (bit 1), a paste (bit 2) or composition start (bit 3), independently. Bit 4 ends editing from the keyboard accessory. Bit 5 cuts an edit at a grapheme boundary for maxlength. Bit 6 adds a minus key to the iOS decimal pad. Bit 7 enables system Find inside a text area. Bit 8 marks a search field with a cancel handler. Bits 9 through 15 give the placeholder size in points on Apple hosts. Zero inherits the editor size. Bit 16 requests UTF-16 offsets with each UIKit input record."
         ],
         [
           "content_sizing",

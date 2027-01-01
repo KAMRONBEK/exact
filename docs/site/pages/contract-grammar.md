@@ -2016,7 +2016,7 @@ On the web, iOS, macOS, Android and Windows, `input` also runs for each change d
 
 If your action gives the field another `value` in between, such as the text in capitals, the field on the web, macOS and Android keeps the marked text and takes the new value when the composition ends. A press on a button ends it first, so a Send button finds the whole text and a Clear button empties the field. Leaving the field or the app ends it too.
 
-`selectionStart` and `selectionEnd` of `input` are the selection after the edit on the web. They are too in a field on iOS and in a `textarea` on macOS that also has `selectionchange`. Everywhere else both are 0.
+On the web, in iOS text fields and in a macOS `textarea`, an `input` handler that takes an `InputEvent` receives the selection after the edit. `selectionStart` and `selectionEnd` count UTF-16 units from zero. Inserting 🍑 between A and B leaves both offsets at 3. To paste without extra spaces on iOS and macOS, set `-exact-smart-insert-delete=false`. Use `selectionchange` to track moves between edits. On other fields and hosts both offsets are 0.
 
 There is no `compositionupdate`. `compositionstart` carries only the old text, so on its own it leaves an `input` or `textarea` with `value` read-only. Add `input`, `change` or `compositionend`. To leave Enter or Escape to the input method, read `isComposing` of the `KeyboardEvent`.
 

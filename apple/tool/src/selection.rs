@@ -698,13 +698,7 @@ pub fn paste(plan: &Plan) -> bool {
 }
 
 pub(crate) fn marked_input(plan: &Plan) -> bool {
-    fields::inputs(plan).any(|node| {
-        node.handlers.iter().any(|id| {
-            let handler = plan.handler(id);
-            handler.event == EventKind::Input
-                && plan.action(handler.action).params.len > handler.args.len + 1
-        })
-    })
+    fields::inputs(plan).any(|node| exact_core_plan::native_tables::takes_input_record(plan, &node))
 }
 
 pub(crate) fn field_selection(plan: &Plan) -> bool {

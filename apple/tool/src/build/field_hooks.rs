@@ -132,8 +132,9 @@ impl SwiftHooks {
             "swift/TextAreaDismissal",
         );
         self.field_selection = self.field && enabled(selection::field_selection);
-        config.selection_events =
-            self.field_selection || !canvas && enabled(exact_core_plan::selection_events);
+        config.selection_events = self.field_selection
+            || self.field && enabled(selection::marked_input)
+            || !canvas && enabled(exact_core_plan::selection_events);
         self.selection_actions = (self.field || !canvas) && enabled(selection::selection_actions);
         self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
         let actions = self.selection_actions || self.keyboard_actions;
@@ -472,6 +473,46 @@ fn scan_text_links_only_the_camera_recipient_and_field_binding() {
         assert!(!linked("KeyboardActions.swift") && !linked("SelectionActions.swift"));
         assert!(!selection::menu_commands(&plan));
         assert!(exact_core_link::admit_ios(&plan, false).is_ok());
+    }
+}
+
+#[test]
+fn input_records_link_edit_offsets_without_a_selection_observer() {
+    for editor in ["textarea", "input"] {
+        for (handler, record) in [("edit", true), ("save", false)] {
+            let plan = contract::compile(&format!(
+                r#"component App:
+  state draft = "AB"
+  state caret = -1
+  action edit(value: string, e: InputEvent):
+    draft = value
+    caret = e.selectionStart
+  action save(value: string):
+    draft = value
+  view:
+    column:
+      {editor} value=draft input={handler} aria-label="Draft"
+      text `Caret ${{caret}}`
+"#
+            ))
+            .unwrap();
+            let (config, _, hooks) = field_sources(&plan, false, false);
+            assert_eq!(config.selection_events, record, "{editor} {handler}");
+            assert!(!hooks.field_selection);
+            let embedded = crate::build::native_session::Host::default()
+                .field()
+                .field_input()
+                .command_drain()
+                .textarea()
+                .text_styles()
+                .typography()
+                .native_hints()
+                .emit(&plan)
+                .unwrap();
+            for flag in ["exact_selection_events", "exact_composition"] {
+                assert_eq!(embedded.required_cfgs.contains(&flag), record, "{flag}");
+            }
+        }
     }
 }
 

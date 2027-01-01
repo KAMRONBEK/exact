@@ -452,8 +452,13 @@ fn an_edit_reports_the_selection_that_the_host_posted_with_it() {
     let mut engine = open(&source).unwrap();
     let mut scene = Snapshot::default();
     show(&mut engine, &mut scene);
-    let field = scene.item(scene.tables().roots[0]).unwrap().children[0];
+    let field = scene.item(scene.tables().roots[0]).unwrap().children[1];
+    let hints = scene.row::<exact_scene::FieldHints>(field).unwrap().0;
+    assert_eq!(hints.editor_events, 1 << 16);
     for (sent, text, expected) in [
+        (Some("2 2"), "A猫B", "2 2"),
+        (Some("3 3"), "A🍑B", "3 3"),
+        (Some("0 0"), "B", "0 0"),
         (Some("2 3"), "Bx🌊c", "2 3"),
         (Some("1 1"), "x🌊c", "1 1"),
         // The selection belongs to one edit.

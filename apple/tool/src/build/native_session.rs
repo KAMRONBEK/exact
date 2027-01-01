@@ -542,6 +542,7 @@ impl Host {
         let editor_find = hooks.textarea && exact_core_plan::native_tables::editor_find(plan);
         let open_editor_find = editor_find && exact_core_plan::opens_find(plan);
         let language = exact_core_plan::text_language(plan);
+        let input_record = selection::marked_input(plan);
         let mut bindings = Bindings {
             vectors,
             header: String::new(),
@@ -561,7 +562,14 @@ impl Host {
                     "exact_tile_reorder",
                 ),
                 (hooks.owner.insets.opening_display, "exact_screen_turn"),
-                (hooks.paragraph_selection, "exact_selection_events"),
+                (
+                    hooks.paragraph_selection || input_record,
+                    "exact_selection_events",
+                ),
+                (
+                    input_record || selection::composition(plan),
+                    "exact_composition",
+                ),
                 (commands.share_results, "exact_share_results"),
                 (commands.show_file, "exact_show_file"),
                 (commands.url_results, "exact_url_results"),

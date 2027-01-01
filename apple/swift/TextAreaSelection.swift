@@ -8,17 +8,6 @@ import UIKit
   objc_getAssociatedObject(input, TextAreaSelections.key) as? TextAreaSelections
 }
 
-/// The text of an edit has no selection of its own. Post it first, for the `input` event.
-@MainActor func postEditSelection(_ input: TextInputView) {
-  let node = UInt32(clamping: input.tag)
-  guard let host = input.textInputHost, let scene = host.snapshot,
-    let hints: ExactSceneFieldHints = scene.row(node, .fieldhints), hints.editor_events & 1 != 0,
-    let range = input.textInputSelection, let target = scene.nativeTarget(node)
-  else { return }
-  let value = "\(range.location) \(NSMaxRange(range))"
-  host.nativeInput(target, .selectionchange, value: value, reportError: false)
-}
-
 extension SessionView {
   // A plan with a `TextRange` links the concrete overload.
   @inline(__always) fileprivate func selectionName<T>(_: T) -> String { "" }
