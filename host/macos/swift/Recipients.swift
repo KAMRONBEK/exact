@@ -110,6 +110,7 @@ final class SceneRecipientField: NSTokenField, NSTokenFieldDelegate, MacDraftEdi
   override func layout() {
     super.layout()
     edgeLayers?.layout(self)
+    fitMacHints(self)
     alignMacEditor()
   }
 

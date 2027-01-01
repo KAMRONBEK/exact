@@ -831,3 +831,14 @@ fn caret_affinity_on_appkit() {
         super::exercise_list_fixture(worker, "Affinity", &with_list(app), window);
     }
 }
+
+#[test]
+#[ignore = "resizes four live AppKit fields with generated hint links"]
+fn placeholder_choices_follow_each_cell_layout() {
+    super::exercise_list_fixture(
+        false,
+        "Hints",
+        include_str!("hints.contract"),
+        include_str!("HintsWindow.swift"),
+    );
+}

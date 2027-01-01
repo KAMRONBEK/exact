@@ -108,6 +108,7 @@ final class MacTokenSearch: MacHeaderSearch, MacBorderSurface, MacDropLine {
     let resized = strip.frame.width != width
     strip.frame = NSRect(x: x, y: bounds.midY - 10, width: width, height: 20)
     if rtl && resized { scrollToStart() }
+    fitMacHints(self)
     if !alignSearchHint(self as NSTextField),
       let clip = currentEditor()?.superview as? NSClipView, clip.superview === self
     {

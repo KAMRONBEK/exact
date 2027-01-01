@@ -670,7 +670,7 @@ fn placeholder_alternatives_need_a_fixed_input_on_supported_hosts() {
         let errors = contract::compile_path_ported_for_target(&path, host).err()?;
         Some(format!("{errors:?}"))
     };
-    for host in ["ios", "web", "android"] {
+    for host in ["ios", "macos", "web", "android"] {
         assert_eq!(refusal(field, host), None);
         for invalid in ["[]", "[1]", r#"[""]"#] {
             let broken = format!(r#"input aria-label="Catalog" placeholder={invalid}"#);
@@ -685,7 +685,7 @@ fn placeholder_alternatives_need_a_fixed_input_on_supported_hosts() {
             assert!(said.contains("fixed single-line input"), "{host}: {said}");
         }
     }
-    for host in ["linux", "macos", "windows"] {
+    for host in ["linux", "windows"] {
         let said = refusal(field, host).expect(host);
         assert!(said.contains("one placeholder string"), "{host}: {said}");
     }
@@ -986,7 +986,7 @@ component Search(name: string, longHint: string, shortHint: string):
     input type="search" aria-label=name placeholder=[longHint, shortHint] testId="query"
 "#;
     let path = dir.write("app.contract", source);
-    for host in ["ios", "android"] {
+    for host in ["ios", "macos", "android"] {
         let contract::PortCompiled::Ordinary(plan, _) =
             contract::compile_path_ported_for_target(&path, host).unwrap()
         else {

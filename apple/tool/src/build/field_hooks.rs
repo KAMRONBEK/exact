@@ -95,10 +95,9 @@ impl SwiftHooks {
         );
         let textarea = self.field && enabled(selection::textarea);
         config.hint_size = self.field && enabled(exact_core_plan::native_tables::hint_size);
-        config.uikit.hint_choices =
-            self.field && enabled(exact_core_plan::native_tables::hint_choices);
+        config.hint_choices = self.field && enabled(exact_core_plan::native_tables::hint_choices);
         sources.swift(config.hint_size, "controls/HintSize");
-        sources.swift(config.uikit.hint_choices, "controls/HintChoices");
+        sources.swift(config.hint_choices, "controls/HintChoices");
         config.editor_find = textarea && enabled(exact_core_plan::native_tables::editor_find);
         if config.editor_find {
             sources.group("keyboard", &["TextAreaFind", "FindEscape"]);
@@ -294,7 +293,7 @@ fn only_placeholder_choices_or_reload_link_fitting() {
         let linked = |files: &[PathBuf]| files.iter().any(|p| p.ends_with("HintChoices.swift"));
         for reload in [false, true] {
             let (config, files, hooks) = field_sources(&plan, false, reload);
-            assert_eq!(config.uikit.hint_choices, choices || reload);
+            assert_eq!(config.hint_choices, choices || reload);
             assert_eq!(hooks.padded_fields, reload);
             assert_eq!(linked(&files), choices || reload);
         }

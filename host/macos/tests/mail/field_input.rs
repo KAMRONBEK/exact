@@ -23,6 +23,25 @@ fn a_limit_cuts_every_edit_and_a_committed_composition() {
 }
 
 #[test]
+fn fitting_hints_keep_the_active_editor() {
+    let contract = include_str!("fields.contract").replace(
+        r#"placeholder="Subject""#,
+        r#"placeholder=["Search orders", "Search"]"#,
+    );
+    let common = include_str!("FieldInput.swift")
+        .split("NSApplication.shared")
+        .next()
+        .unwrap();
+    let script = [
+        common,
+        include_str!("../../swift/HintSize.swift"),
+        include_str!("HintChoices.swift"),
+    ]
+    .join("\n");
+    run(&contract, &script);
+}
+
+#[test]
 fn hint_sizes_keep_the_editor_baseline() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("app.contract");
@@ -41,6 +60,7 @@ fn hint_sizes_keep_the_editor_baseline() {
         };
         let selected = exact_macos::build::select_for_plan(&plan, &config, true);
         let (_, links) = exact_macos::build::emit_links(&selected);
+        assert!(!links.contains("installMacHints"));
         assert_eq!(selected.archive_plan.hint_size, sized);
         assert_eq!(links.contains("func alignHint("), sized);
         assert_eq!(links.contains("size: hints?.hintSize"), sized);
@@ -160,6 +180,10 @@ fn output(contract: &str, script: &str, seed: &dyn Fn(String) -> String) -> Outp
     let config = exact_macos::MacosAppConfig::defaults_for("fields");
     let selected = exact_macos::build::select_for_plan(&plan, &config, true);
     let (_, links) = exact_macos::build::emit_links(&selected);
+    if contract.contains("placeholder=[") {
+        assert!(links.contains("hintChoices: row.editor_events & (1 << 17) != 0"));
+        assert!(links.contains("installMacHints(field, hints.placeholder, colour: phColor"));
+    }
     let suggestions = links.contains("class MacSuggestions");
     assert_eq!(suggestions, contract.contains("list="));
     let cells = &links[links.find("final class SceneTextFieldCell:").unwrap()..];

@@ -171,11 +171,37 @@ extension NSTextField {
     alignMacEditor()
   }
 
-  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false, hint: NSFont? = nil) {
-    let insetCell = cell as? MacInsetCell
+  func placeholderColour(_ colour: NSColor?, dark: Bool) -> NSColor? {
     // AppKit draws plain placeholders at nearly full contrast in a bare field.
     let bare = !isBezeled && !isBordered
-    let resolved = colour ?? (bare ? (dark ? macBareDark : macBareLight) : nil)
+    return colour ?? (bare ? (dark ? macBareDark : macBareLight) : nil)
+  }
+
+  func placeholderStyle(_ text: String, _ colour: NSColor, _ hint: NSFont?) -> MacPlaceholderCache {
+    MacPlaceholderCache(
+      alignment: currentEditor()?.alignment ?? alignment, lineBreakMode: lineBreakMode,
+      color: colour,
+      font: hint ?? font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize),
+      text: MacLabelText(value: text))
+  }
+
+  func placeholderAttributes(_ key: MacPlaceholderCache, _ hint: NSFont?) -> [NSAttributedString
+    .Key: Any]
+  {
+    var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: key.color, .font: key.font]
+    if key.alignment != .natural {
+      let paragraph = NSMutableParagraphStyle()
+      paragraph.alignment = key.alignment
+      paragraph.lineBreakMode = key.lineBreakMode
+      attrs[.paragraphStyle] = paragraph
+    }
+    alignHint(&attrs, self, hint)
+    return attrs
+  }
+
+  func applyPlaceholder(_ text: String, colour: NSColor?, dark: Bool = false, hint: NSFont? = nil) {
+    let insetCell = cell as? MacInsetCell
+    let resolved = placeholderColour(colour, dark: dark)
     guard !text.isEmpty, let resolved else {
       insetCell?.placeholderCache = nil
       guard placeholderAttributedString != nil || !macSameUTF8(placeholderString ?? "", text)
@@ -185,20 +211,9 @@ extension NSTextField {
       alignMacEditor()
       return
     }
-    let resolvedFont = hint ?? font ?? NSFont.systemFont(ofSize: NSFont.systemFontSize)
-    let align = currentEditor()?.alignment ?? alignment
-    let key = MacPlaceholderCache(
-      alignment: align, lineBreakMode: lineBreakMode, color: resolved, font: resolvedFont,
-      text: MacLabelText(value: text))
+    let key = placeholderStyle(text, resolved, hint)
     if insetCell?.placeholderCache == key { return }
-    var attrs: [NSAttributedString.Key: Any] = [.foregroundColor: resolved, .font: resolvedFont]
-    if align != .natural {
-      let paragraph = NSMutableParagraphStyle()
-      paragraph.alignment = align
-      paragraph.lineBreakMode = lineBreakMode
-      attrs[.paragraphStyle] = paragraph
-    }
-    alignHint(&attrs, self, hint)
+    let attrs = placeholderAttributes(key, hint)
     let next = NSAttributedString(string: text, attributes: attrs)
     insetCell?.placeholderCache = key
     if placeholderAttributedString != next {
@@ -431,6 +446,7 @@ final class SceneTextField: NSTextField, NSTextFieldDelegate, MacBorderSurface, 
   override func layout() {
     super.layout()
     edgeLayers?.layout(self)
+    fitMacHints(self)
     alignMacEditor()
   }
 
@@ -1163,6 +1179,7 @@ final class SceneSecureTextField: NSSecureTextField, NSTextFieldDelegate, MacBor
   override func layout() {
     super.layout()
     edgeLayers?.layout(self)
+    fitMacHints(self)
     alignMacEditor()
   }
 

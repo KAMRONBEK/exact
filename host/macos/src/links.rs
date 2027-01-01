@@ -1161,6 +1161,8 @@ fn emit_field_cells(selected: &SelectedPlan, swift: &mut String) {
 "), "}\n"
             ] else "private typealias MacTokenCellBase = MacHeaderSearchCell\n");
         }
+        swift_sources!(swift; selected.archive_plan.hint_choices => [include_str!("../swift/HintChoices.swift")]
+            else "@MainActor @inline(__always) func fitMacHints(_ field: NSTextField) {}\n");
         swift_sources!(swift; selected.archive_plan.hint_size => [include_str!("../swift/HintSize.swift")]);
         swift_sources!(swift; selected.spaced_field => [include_str!("../swift/FieldSpacing.swift")]
             else "@MainActor @inline(__always) func spaceMacEditor(_ view: NSView) {}\n");
@@ -1192,13 +1194,14 @@ pub(crate) fn asks_before_edits(field: &str) -> String {
 
 fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
     emit_field_cells(selected, swift);
+    let choices = |source| optional(selected.archive_plan.hint_choices, source);
     swift_sources!(swift; true => [r#"struct MacFieldHints {
   let placeholder: String
   let coloured, light, dark, secure, multiple: UInt32
   let correctionOff, spellingOff, substitutionsOff: UInt32
   var contentSizing: UInt32 = 0
   var returnKey: UInt32 = 0
-"#, optional(selected.archive_plan.hint_size, "  var hintSize: CGFloat = 0\n"), "}\n"]);
+"#, optional(selected.archive_plan.hint_size, "  var hintSize: CGFloat = 0\n"), choices("  var hintChoices = false\n"), "}\n"]);
     hooks! { swift, selected.native_hints;
         "macFieldInsets(_ snapshot: Snapshot, _ id: UInt32) -> NSEdgeInsets" => [r#"{
   guard let row: ExactSceneFieldInsets = snapshot.row(id, .fieldinsets) else { return NSEdgeInsets() }
@@ -1222,7 +1225,7 @@ fn emit_field_and_tier2_links(selected: &SelectedPlan, swift: &mut String) {
   return MacFieldHints(
     placeholder: placeholder, coloured: row.coloured, light: row.light, dark: row.dark,
     secure: row.secure, multiple: row.multiple, correctionOff: row.correction_off, spellingOff: row.spelling_off,
-    substitutionsOff: row.substitutions_off, contentSizing: row.content_sizing, returnKey: row.returnkey"#, optional(selected.archive_plan.hint_size, ", hintSize: CGFloat((row.editor_events >> 9) & 127)"), r#")
+    substitutionsOff: row.substitutions_off, contentSizing: row.content_sizing, returnKey: row.returnkey"#, optional(selected.archive_plan.hint_size, ", hintSize: CGFloat((row.editor_events >> 9) & 127)"), choices(", hintChoices: row.editor_events & (1 << 17) != 0"), r#")
 }
 "#] else "@inline(__always) func snapshotFieldHints(_ snapshot: Snapshot, _ id: UInt32) -> MacFieldHints? { nil }\n");
 
@@ -1325,7 +1328,6 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
     field.applyMacAlignment(alignment)
     applyMacFieldBox(field, node, snapshot, dark)
     field.textColor = color
-    field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark"#, size, r#")
     (field as? SceneTextField)?.fieldHints = hints
 "#,
         optional(selected.search_tokens(), r#"    if let search = field as? MacTokenSearch {
@@ -1336,6 +1338,12 @@ func matchesMacFieldView(_ view: NSView, _ node: ExactSceneNode, _ scene: Snapsh
         optional(selected.archive_plan.font_smoothing, "    smoothMacEditor(field, field.currentEditor())\n"),
         recipient("    (field as? SceneRecipientField)?.configure(snapshot, hints: hints)\n"),
         "    if hasValue, macFieldSettled(host, node) { draft.applyControlledValue(snapshot.text(id)) }\n",
+        choices("    if let hints, hints.hintChoices {\n      installMacHints(field, hints.placeholder, colour: phColor, dark: dark"),
+        optional(selected.archive_plan.hint_choices && selected.archive_plan.hint_size, ", size: hints.hintSize"),
+        optional(selected.archive_plan.hint_choices && selected.spaced_field, ", spacing: field.cell is MacSpacedCell ? CGFloat(ts?.spacing ?? 0) : 0"),
+        choices(")\n    } else {\n  "),
+        r#"    field.applyPlaceholder(hints?.placeholder ?? "", colour: phColor, dark: dark"#, size, ")\n",
+        choices("    }\n"),
         optional(selected.spaced_field, "    field.applyMacSpacing(CGFloat(ts?.spacing ?? 0))\n"),
         optional(selected.archive_plan.field_decorations, "    if let line = field as? any MacSingleLine { paintMacLine(line) }\n"),
         r#"  } else if let areaScroll = scroll {

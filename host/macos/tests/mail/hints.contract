@@ -1,0 +1,13 @@
+component App:
+  state query = ""
+  action filters(ids: string[]):
+    query = ids.join(",")
+  view:
+    column:
+      input type="search" testId="plain" aria-label="Catalog" placeholder=["Search orders", "Find"] width=320 text-align="right"
+      input type="password" testId="secure" aria-label="Password" placeholder=["Search orders", "Find"] width=320
+      input type="email" multiple=true testId="to" aria-label="Recipients" placeholder=["Search orders", "Find"] width=320
+      row:
+        input id="q" type="search" value=query testId="tokens" aria-label="Filtered" placeholder=["Search orders", "Find"] width=320 letter-spacing=2
+        select multiple change=filters aria-controls="q" toolbarPlacement="search":
+          option "Study" value="deck" selected=true

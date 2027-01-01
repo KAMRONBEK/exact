@@ -333,6 +333,7 @@ selection_flags! {
         field_length: true from selection::field_length(plan),
         field_graphemes: true from selection::field_graphemes(plan),
         editor_find: true from exact_core_plan::native_tables::editor_find(plan),
+        hint_choices: true from exact_core_plan::native_tables::hint_choices(plan),
         hint_size: true from exact_core_plan::native_tables::hint_size(plan),
         range_frames: true from exact_core_plan::uses_range_frame(plan),
         page_scroll: true from exact_core_link::plan_uses_page_scroll(plan),
