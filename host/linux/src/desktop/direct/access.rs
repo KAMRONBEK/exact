@@ -73,6 +73,7 @@ fn describe(model: &Model, c: &Control) -> Option<Node> {
             field
         }
         Kind::Button | Kind::Pressable => pressable(c.role, name),
+        Kind::Box if c.pressed_box() => pressable(c.role, name),
         Kind::Text if c.photo.is_none() && structure(c.role).is_none() => named(Role::Label, name),
         _ => {
             let picture = c.photo.as_ref().map(|_| Role::Image);

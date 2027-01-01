@@ -1373,7 +1373,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     continue;
                 }
                 Action::Press(t) | Action::Click(t, ..)
-                    if matches!(shown(*t), Some(Kind::Button | Kind::Pressable)) =>
+                    if input::takes_press(&surface, *t, shown(*t)) =>
                 {
                     if input::intercept_press(&surface, *t, host, &open_web) {
                         continue;

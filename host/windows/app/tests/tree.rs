@@ -992,3 +992,55 @@ fn a_list_that_opens_changes_the_field_that_controls_it() {
     assert!(after.changed(&before, field));
     assert!(!after.changed(&before, id("Show")));
 }
+
+/// A person who listens cannot tell a box with a press from a button of the same role.
+#[test]
+fn seeded_a_pressed_box_is_what_a_button_of_its_role_is() {
+    for (role, state) in [
+        ("button", "aria-expanded"),
+        ("link", "aria-expanded"),
+        ("checkbox", "aria-checked"),
+        ("switch", "aria-checked"),
+        ("radio", "aria-checked"),
+        ("tab", "aria-selected"),
+        ("option", "aria-selected"),
+        ("treeitem", "aria-selected"),
+        ("menuitem", "aria-expanded"),
+        ("menuitemcheckbox", "aria-checked"),
+        ("menuitemradio", "aria-checked"),
+    ] {
+        let mut display = open(&format!(
+            r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column:
+      button role="{role}" {state}=(n == 1) press=press:
+        text "Button"
+      row role="{role}" {state}=(n == 1) press=press height=20:
+        text "Box"
+      text `Count ${{n}}`
+"#
+        ));
+        let watch = read(&mut display);
+        let says = |name| {
+            let tree = watch.tree();
+            let e = named(&tree, name);
+            (e.kind, e.state, e.enabled, e.focusable)
+        };
+        assert!(says("Box").0.presses() && says("Box").3, "{role}");
+        assert_eq!(says("Box"), says("Button"), "{role}");
+        let off = says("Box").1;
+        act(&mut display, &watch, "Box", Action::Press);
+        named(&watch.tree(), "Count 1");
+        assert_ne!(says("Box").1, off, "{role}");
+        assert_eq!(says("Box"), says("Button"), "{role}");
+        act(&mut display, &watch, "Box", Action::Focus);
+        assert!(named(&watch.tree(), "Box").focused, "{role}");
+        for (key, count) in [("Enter", "Count 2"), (" ", "Count 3")] {
+            send(&mut display, Input::Stroke(key, Default::default(), false));
+            named(&watch.tree(), count);
+        }
+    }
+}

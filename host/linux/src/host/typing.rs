@@ -10,7 +10,7 @@ use crate::keymap;
 use crate::keys::{Held, Keys};
 use exact_core_engine::TerminalNodeMeta;
 use exact_engine_api::{Engine, Event};
-use exact_scene::Kind;
+use exact_scene::{Kind, Role};
 
 /// What the system's keyboard was asked for, until its text is typed or dropped.
 pub(super) struct Asked {
@@ -619,7 +619,15 @@ impl<
         } else if let Some(field) = field(self).filter(|_| held.types()) {
             self.edit(field, name);
         } else if matches!(name, "Enter" | " ") && held.types() {
-            if let Some(focus) = self.live_focus().filter(|_| !repeat) {
+            // Space presses a link on Windows, whose host has `text-links`, and not on Linux.
+            let skips = |node| {
+                name == " "
+                    && !cfg!(feature = "text-links")
+                    && self.kind(node) == Some(Kind::Box)
+                    && self.snapshot.role(node) == Some(Role::Link)
+            };
+            let focus = self.live_focus();
+            if let Some(focus) = focus.filter(|&node| !repeat && !skips(node)) {
                 self.press(focus)?;
             }
         } else if held.types() && !held.shift {

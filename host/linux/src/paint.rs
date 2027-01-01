@@ -94,9 +94,11 @@ const CONTROL_RADII: Radii = [(3, 3); 4];
 const FIELD_PAD: i32 = 3;
 
 pub(crate) fn text_action(kind: Kind, meta: Option<&TerminalNodeMeta>) -> bool {
-    cfg!(feature = "text-links")
-        && matches!(kind, Kind::Text | Kind::Box)
-        && meta.is_some_and(|m| m.has_press || m.href.is_some())
+    let presses = || meta.is_some_and(|m| m.has_press);
+    kind == Kind::Box && presses()
+        || cfg!(feature = "text-links")
+            && matches!(kind, Kind::Text | Kind::Box)
+            && (presses() || meta.is_some_and(|m| m.href.is_some()))
 }
 
 #[cfg(feature = "app-surfaces")]

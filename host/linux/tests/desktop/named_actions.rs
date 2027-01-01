@@ -299,3 +299,38 @@ fn a_button_and_a_link_offer_their_click_and_what_they_name() {
     }
     state.window.destroy();
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_box_with_a_press_offers_its_click_and_what_it_names() {
+    const APP: &str = r#"component App:
+  state n = 0
+  action press:
+    n = n + 1
+  view:
+    column width=240 height=200:
+      row role="option" testId="song" press=press aria-actions="share":
+        text "Song"
+      button "Share" id="share" testId="share" press=press
+"#;
+    let plan = contract::compile(APP).unwrap();
+    exact_linux_api::describe(tempfile::tempdir().unwrap().path(), &plan, false).unwrap();
+    let host = Host::boot(plan, "/", (), (), (240, 200)).unwrap();
+    let [song, share] = ["song", "share"].map(|id| target(&host, id));
+    let mut frames = replies(host, [Action::Presented(1), Action::End].into_iter());
+    let (tx, pressed) = mpsc::channel();
+    let mut state = button_window(tx);
+    state.window.present();
+    state.present(frames.remove(0)).unwrap();
+    let widget = state.widgets[&song].widget.clone();
+    assert_eq!(state.actions.names(&widget), ["Share."]);
+    for (action, at) in [("click", song), ("Share.", share)] {
+        widget.activate_action(action, None).unwrap();
+        let sent: Vec<_> = pressed.try_iter().collect();
+        assert!(
+            matches!(sent[..], [Action::Press(t)] if t == at),
+            "{action}"
+        );
+    }
+    state.window.destroy();
+}

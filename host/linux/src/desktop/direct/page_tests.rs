@@ -1466,3 +1466,6 @@ fn a_pinned_control_leaves_its_place_in_the_tree_to_tab_on_wayland() {
     window.key("Tab");
     assert_eq!(window.host.focused, window.find("Inside"));
 }
+
+#[path = "pressed_tests.rs"]
+mod pressed_boxes;

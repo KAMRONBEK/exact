@@ -254,7 +254,7 @@ impl Groups {
         };
         let moved = next.iter().find(|w| w.grab_focus());
         if let Some(widget) = moved.filter(|_| radio) {
-            widget.downcast_ref::<Button>().unwrap().emit_clicked();
+            native::press(widget);
         }
         window.set_focus_visible(true);
         true

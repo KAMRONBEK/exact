@@ -1290,7 +1290,7 @@ impl Play for Rc<Player> {
             shell: (motion.nest.is_some() && hollows).then(|| Shell {
                 hollow: false,
                 name: if c.name.is_empty() { &c.title } else { &c.name }.clone(),
-                focusable: c.meta.tab_index == Some(0) && !c.hidden,
+                focusable: native::takes_focus(c) && !c.hidden,
             }),
             drawn: native::drawn(c),
         };

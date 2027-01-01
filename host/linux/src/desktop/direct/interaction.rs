@@ -196,7 +196,7 @@ fn word(text: &str, i: usize) -> (usize, usize) {
 
 impl Control {
     pub(super) fn interactive(&self) -> bool {
-        matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable)
+        matches!(self.kind, Kind::Button | Kind::Field | Kind::Pressable) || self.pressed_box()
     }
 }
 
@@ -705,6 +705,12 @@ impl Model {
             .controls
             .iter()
             .any(|c| hit == Hit::Control(c.target) && c.state & (EXPANDED | COLLAPSED) != 0)
+    }
+    /// Whether it is a box with a press and the role `link`, which Space does not press.
+    fn is_boxed_link(&self, hit: Hit) -> bool {
+        let mut controls = self.frame.controls.iter();
+        let link = |c: &Control| c.pressed_box() && c.role == exact_scene::Role::Link;
+        controls.any(|c| hit == Hit::Control(c.target) && link(c))
     }
     pub fn activate(&mut self, hit: Hit) {
         self.clicks = Default::default();
@@ -1274,7 +1280,10 @@ impl Model {
                     && self.choose_beside(k.symbol >= 0xff53) => {}
             0xff09 | 0xfe20 => return self.step(k.shift || k.symbol == 0xfe20),
             0xff0d | 0xff8d | 0x20 if k.symbol != 0x20 || self.editor.is_none() => {
-                if let Some(h) = self.focused.filter(|h| !repeat || !self.discloses(*h)) {
+                let presses = |h: &Hit| {
+                    !(repeat && self.discloses(*h) || k.symbol == 0x20 && self.is_boxed_link(*h))
+                };
+                if let Some(h) = self.focused.filter(presses) {
                     self.activate(h)
                 }
                 return;

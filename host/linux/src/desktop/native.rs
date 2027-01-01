@@ -436,54 +436,6 @@ fn gesture_data(c: &Control) -> Option<&String> {
     c.meta.dataset.as_ref().filter(|_| c.meta.has_gesture)
 }
 
-fn selection_keys(tab: &Widget) {
-    let keys = gtk4::EventControllerKey::new();
-    keys.connect_key_pressed(|keys, key, _, mods| {
-        let forward = match key {
-            gdk::Key::Left | gdk::Key::Up => false,
-            gdk::Key::Right | gdk::Key::Down => true,
-            _ => return glib::Propagation::Proceed,
-        };
-        if mods.intersects(gtk4::accelerator_get_default_mod_mask()) {
-            return glib::Propagation::Proceed;
-        }
-        let current = keys.widget().unwrap();
-        let parent = current.parent().unwrap();
-        if current.accessible_role() == Ar::Radio
-            && std::iter::successors(Some(parent.clone()), WidgetExt::parent)
-                .any(|w| w.accessible_role() == Ar::RadioGroup)
-        {
-            return glib::Propagation::Proceed;
-        }
-        let mut next = current.clone();
-        loop {
-            let sibling = if forward {
-                next.next_sibling().or_else(|| parent.first_child())
-            } else {
-                next.prev_sibling().or_else(|| parent.last_child())
-            };
-            let Some(widget) = sibling else { break };
-            if widget == current {
-                break;
-            }
-            // A button on its way out takes no focus.
-            if widget.accessible_role() == current.accessible_role()
-                && widget.is_sensitive()
-                && widget.can_focus()
-            {
-                if let Some(button) = button(&widget) {
-                    button.grab_focus();
-                    button.emit_clicked();
-                    return glib::Propagation::Stop;
-                }
-            }
-            next = widget;
-        }
-        glib::Propagation::Proceed
-    });
-    tab.add_controller(keys);
-}
-
 // Input methods can use the surface's unmap notification to dismiss their
 // popups. Keep the editor realized until those handlers have returned.
 pub(super) async fn destroy(window: &Window) {
@@ -599,10 +551,12 @@ mod hollow;
 pub(super) mod ink;
 mod lined;
 mod pressable;
+mod pressed;
 #[cfg(feature = "commands")]
 pub(super) mod ranges;
 mod roles;
 mod rows;
+mod selection;
 mod sets;
 mod spin;
 pub(super) use acting::{button, front};
@@ -617,11 +571,13 @@ use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
 pub(super) use pressable::{marker, plain_caption, solid};
 use pressable::{ButtonLook, Pressable};
+pub(super) use pressed::{press, pressed, takes_focus};
 pub(super) use roles::structure;
 #[cfg(feature = "wayland-desktop")]
 pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
+use selection::selection_keys;
 pub(super) mod history;
 
 /// Whether the uniform renderer draws what this control shows.
@@ -708,6 +664,7 @@ impl Native {
             && acting::fits(&self.widget, c)
             && lined::fits(front(&self.widget), c.row.is_some())
             && spin::fits(&self.widget, c)
+            && pressed::fits(&self.widget, c)
             && (c.multiline || c.port.is_some()) == self.widget.is::<ScrolledWindow>()
             && (c.kind != Kind::Progress
                 || self.widget.is::<ProgressBar>() == (c.state & state::VALUED != 0))
@@ -883,6 +840,7 @@ impl Native {
             _ if c.group && !matches!(c.kind, Kind::Pressable | Kind::Button) => revealed
                 .unwrap_or_else(|| match spin::facts(c) {
                     Some(_) => spin::new(c, &tx),
+                    None if c.pressed_box() => pressed::new(c, &tx),
                     None => mounts.group(c),
                 }),
             _ if c.symbol.is_some() && !matches!(c.kind, Kind::Pressable | Kind::Button) => {
@@ -990,7 +948,10 @@ impl Native {
         }
         #[cfg(feature = "context-menus")]
         layers::watch_menus(&widget, target, c, &context);
-        if c.kind == Kind::Box && c.meta.tab_index == Some(0) {
+        if pressed::stops(c) && matches!(c.role, Role::Radio | Role::Tab) {
+            selection_keys(&widget);
+        }
+        if takes_focus(c) {
             mounts.focus_ring(&widget);
             let click = gtk4::GestureClick::new();
             click.set_propagation_phase(gtk4::PropagationPhase::Capture);
@@ -1000,7 +961,7 @@ impl Native {
                 // A selectable label reports focusable even when it cannot take focus.
                 let mut path = std::iter::successors(hit, WidgetExt::parent);
                 let owner = path.find(|w| w.can_focus() && w.is_focusable());
-                if owner.as_ref() == Some(&group) {
+                if owner.as_ref() == Some(&group) && group.gets_focus_on_click() {
                     group.grab_focus();
                 }
             });
@@ -1073,8 +1034,9 @@ impl Native {
             if !rows::plain(c) {
                 group.imp().bound.set(true);
             }
-            if c.meta.tab_index == Some(0) {
+            if takes_focus(c) {
                 group.set_focusable(!c.hidden);
+                group.set_focus_on_click(!c.meta.retain_focus);
             }
             // What such an element holds can still tell it, or the element around a fixed box, of
             // the pointer.
@@ -1320,6 +1282,9 @@ impl Native {
             }
             Role::Row | Role::Gridcell => w.reset_state(gtk4::AccessibleState::Selected),
             Role::Radio | Role::Menuitemradio | Role::Menuitemcheckbox => {
+                w.update_state(&[State::Checked(tri(checked))])
+            }
+            Role::Checkbox | Role::Switch if roles::toggles(c) => {
                 w.update_state(&[State::Checked(tri(checked))])
             }
             _ if c.meta.toggle || pressed => {

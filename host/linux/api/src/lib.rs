@@ -843,14 +843,16 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
             }
             match PropId::from_wire(prop.id) {
                 Some(PropId::TabIndex) => {
-                    if !(button && refusal::button_stop(p, &prop))
+                    let presses = button
+                        || kind == NodeType::View && exact_core_plan::has_press_action(p, &n);
+                    if !(presses && refusal::button_stop(p, &prop))
                         && (kind != NodeType::View
                             || literal(PropId::SemanticTag, "dialog")
                             || has(PropId::Popover)
                             || exact_core_plan::binding_literal_value(p, &prop)
                                 != Some(exact_plan::Value::Number(0.)))
                     {
-                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button, or remove `tabindex`.".into());
+                        return Err("On Linux, put literal `tabindex=0` on an ordinary view, `0` or `-1` on a button or a view with `press`, or remove `tabindex`.".into());
                     }
                     checked_bindings.insert(id.0);
                 }

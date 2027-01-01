@@ -589,9 +589,7 @@ impl Shown {
             K::Left | K::Escape => self.dismiss(tx, depth),
             K::Right => {
                 if let Some((widget, true)) = at.map(|i| items[i]) {
-                    if let Some(button) = widget.downcast_ref::<Button>() {
-                        button.emit_clicked();
-                    }
+                    native::press(widget);
                 }
             }
             K::Tab | K::ISO_Left_Tab => self.dismiss(tx, self.first_menu(depth)),
@@ -874,7 +872,11 @@ impl Display {
             let mut child = menu.and_then(|n| n.container().first_child());
             while let Some(w) = child {
                 child = w.next_sibling();
+                let item = w.accessible_role() == gtk4::AccessibleRole::MenuItem;
                 let Some(button) = native::button(&w) else {
+                    if native::pressed(&w) && w.is_sensitive() {
+                        items.push((w.clone(), item));
+                    }
                     continue;
                 };
                 if let Some(label) = button.child().and_downcast::<Label>() {
@@ -884,10 +886,7 @@ impl Display {
                 }
                 buttons.push(w.clone());
                 if w.is_sensitive() {
-                    items.push((
-                        button.clone().upcast(),
-                        w.accessible_role() == gtk4::AccessibleRole::MenuItem,
-                    ));
+                    items.push((button.clone().upcast(), item));
                 }
             }
             let extra = (width.min(self.root.width()) - given).max(0);

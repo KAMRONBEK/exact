@@ -25,7 +25,7 @@ fn only_a_spinbutton_that_takes_the_arrow_keys_has_a_value() {
 }
 
 #[test]
-fn a_button_says_only_whether_tab_stops_at_it() {
+fn a_button_or_a_pressed_box_says_only_whether_tab_stops_at_it() {
     let check = |element: &str, tab: &str| {
         let plan = contract::compile(&format!(
             "component App:\n  state n = 1\n  state on = false\n  action turn:\n    n = 1 - n\n  view:\n    {element} tabindex={tab}\n"
@@ -36,8 +36,11 @@ fn a_button_says_only_whether_tab_stops_at_it() {
         checked.map(drop).map_err(|e| e.to_string())
     };
     let button = "button \"Turn\" press=turn";
+    // A box that takes a press needs no text for this check, because it has a name.
+    let option = "view role=\"option\" aria-label=\"Turn\" press=turn";
     for tab in ["0", "-1", "(n == 1 ? 0 : -1)"] {
         assert_eq!(check(button, tab), Ok(()), "{tab}");
+        assert_eq!(check(option, tab), Ok(()), "{tab}");
     }
     let toggle = "input type=\"checkbox\" aria-label=\"On\" bind=on";
     let progress = "progress value=0.5 aria-label=\"Done\"";
@@ -45,6 +48,8 @@ fn a_button_says_only_whether_tab_stops_at_it() {
         (button, "2"),
         (button, "-2"),
         (button, "n"),
+        (option, "2"),
+        ("view role=\"group\" aria-label=\"Turn\"", "-1"),
         (toggle, "-1"),
         (progress, "0"),
     ] {

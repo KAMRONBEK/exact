@@ -2,9 +2,10 @@
 use exact_core_engine::recovery::{key_order, FocusCell, GroupKeys, Step};
 use exact_scene::{Kind, Role};
 
-/// A button with a custom face reaches the scene as a pressable.
-pub(crate) fn radio_button(role: Role, kind: Kind) -> bool {
-    role == Role::Radio && matches!(kind, Kind::Button | Kind::Pressable)
+/// A button with a custom face reaches the scene as a pressable. `presses` says that a box has a
+/// press of its own.
+pub(crate) fn radio_button(role: Role, kind: Kind, presses: bool) -> bool {
+    role == Role::Radio && (presses || matches!(kind, Kind::Button | Kind::Pressable))
 }
 
 /// The roles that have keys of their own, so a group inside another is no part of it.

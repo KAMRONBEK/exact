@@ -1236,6 +1236,31 @@ In a list of fallback roles such as `role="custom link"`, the first recognized r
 
 Enter clicks the focused widget after your `keydown` actions. Space does too unless its role is `link`. Call `preventDefault()` if your action already handles the key. The click has `detail` 0. Holding the key, composing text, or holding Control, Alt or Meta adds no click.
 
+## Press a widget on Linux and Windows
+
+On Linux and Windows, a `row`, `column` or `box` with `press` and a widget role is a control as a `button` of that role is. Orca, Narrator and other clients find it by its role and name, hear its state and can press it. A click, Enter or Space presses it, and Tab stops at it. Its name is its `aria-label`, or else the text inside it.
+
+```contract
+component App:
+  state online = true
+  state deck = "Verbs"
+  action turn:
+    online = !online
+  action pick(name: string):
+    deck = name
+  view:
+    column gap=12 padding=16:
+      row role="switch" aria-checked=online press=turn gap=8 padding=8:
+        text "Study offline"
+        text (online ? "On" : "Off") aria-hidden=true
+      column role="listbox" aria-label="Decks":
+        for name in ["Verbs", "Nouns"] key=name:
+          row role="option" aria-selected=(deck == name) press=pick(name) padding=8:
+            text name
+```
+
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and on Linux also with `row` and `gridcell`. On Windows, a `treeitem`, `menuitemcheckbox` or `menuitemradio` is a plain button without its state, so say the state in the name there. On Linux, Space does not press a `link`. A `button` inside the box keeps its own press. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+
 ## Sliders and progress
 
 `input type="range"` follows HTML's rules. `min` is 0 and `max` is 100 by default, and a `max` below `min` becomes `min`. `step` is 1 by default, and `step="any"` removes it. A value is held between `min` and `max` and moved to the nearest step from `min`. A range with no `value` shows the midpoint.

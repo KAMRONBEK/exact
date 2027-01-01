@@ -38,7 +38,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// The kinds that a group moves between. Fields, selects and sliders keep their own keys.
     fn group_member(&self, owner: Role, node: u32, role: Role) -> bool {
         match owner {
-            Role::Radiogroup => self.kind(node).is_some_and(|kind| radio_button(role, kind)),
+            Role::Radiogroup => self.kind(node).is_some_and(|kind| {
+                radio_button(role, kind, kind == Kind::Box && self.text_action(node))
+            }),
             Role::Toolbar | Role::Grid => {
                 self.button(node) || matches!(self.kind(node), Some(Kind::Checkbox | Kind::Switch))
             }

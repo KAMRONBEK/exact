@@ -46,11 +46,13 @@ pub(super) fn keyed(
         .collect()
 }
 
-pub(super) fn member(kind: Kind) -> bool {
-    matches!(
-        kind,
-        Kind::Button | Kind::Pressable | Kind::Checkbox | Kind::Switch
-    )
+/// `presses` says that a box has a press of its own.
+fn member(kind: Kind, presses: bool) -> bool {
+    presses
+        || matches!(
+            kind,
+            Kind::Button | Kind::Pressable | Kind::Checkbox | Kind::Switch
+        )
 }
 
 pub(super) fn selected(c: &Control) -> bool {
@@ -64,18 +66,18 @@ pub(super) fn selected(c: &Control) -> bool {
 }
 
 fn eligible(c: &Control) -> bool {
-    c.enabled && !c.hidden && member(c.kind)
+    c.enabled && !c.hidden && member(c.kind, c.pressed_box())
 }
 
 /// The controls of a toolbar or a grid on this page.
 pub(super) type Group = crate::focus_group::Group<Target>;
 
 impl Group {
-    fn accepts(&self, role: Role, kind: Kind) -> bool {
+    fn accepts(&self, role: Role, kind: Kind, presses: bool) -> bool {
         if self.radio() {
-            radio_button(role, kind)
+            radio_button(role, kind, presses)
         } else {
-            member(kind)
+            member(kind, presses)
         }
     }
 
@@ -130,7 +132,7 @@ pub(super) fn read(
                     (!group.radio() || native.written == Role::Radio) && selected(target),
                     || sides(target, &widget),
                 );
-                if group.accepts(native.written, native.kind) {
+                if group.accepts(native.written, native.kind, native::pressed(&native.widget)) {
                     group.add(place, target.node, target, hidden);
                 }
             }
@@ -147,7 +149,7 @@ pub(super) fn replacements(
     controls: &[Control],
 ) -> Option<impl Iterator<Item = Target>> {
     let current = old.get(&focused)?;
-    if !member(current.kind) {
+    if !member(current.kind, native::pressed(&current.widget)) {
         return None;
     }
     let owner = std::iter::successors(current.parent, |p| old.get(p)?.parent)
@@ -170,11 +172,11 @@ pub(super) fn replacements(
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control> {
     let find = |t: Target| controls.iter().find(|c| c.target == t);
-    let current = find(member_of).filter(|c| member(c.kind))?;
+    let current = find(member_of).filter(|c| member(c.kind, c.pressed_box()))?;
     std::iter::successors(current.parent, |p| find(*p)?.parent)
         .find_map(|p| find(p).filter(|c| boundary(c.written)))
         .filter(|c| match c.written {
-            Role::Radiogroup => radio_button(current.written, current.kind),
+            Role::Radiogroup => radio_button(current.written, current.kind, current.pressed_box()),
             Role::Grid | Role::Toolbar => true,
             _ => false,
         })
@@ -196,7 +198,7 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
         let place = parent.child(c.target.node, c.written, selected, || {
             (x as f64, x as f64 + c.rect.w as f64)
         });
-        if group.accepts(c.written, c.kind) {
+        if group.accepts(c.written, c.kind, c.pressed_box()) {
             group.add(place, c.target.node, c.target, c.hidden);
         }
         places.insert(c.target, (place, c.content_left(x)));

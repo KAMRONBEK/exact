@@ -188,7 +188,7 @@ A state that a host does not pass on is silent there, even though `exact check` 
 
 - Use `disabled`, not `aria-disabled`, to turn a control off. [`aria-disabled` does not stop a press](#aria-disabled-does-not-stop-a-press).
 - For a section that opens, change the button's text too, such as "Show options" and "Hide options". Before iOS 18, `aria-expanded` alone says nothing.
-- On Linux, use `input type="checkbox" switch` for a switch. A `button role="switch"` says whether it is on only in an app that [draws its own window](platforms/linux.md#run-and-build-the-app), and is silent about it in a GTK window.
+- On Linux, a `button` or a box with `press` and `role="checkbox"` or `role="switch"` says from `aria-checked` whether it is on. `input type="checkbox" switch` is the desktop's own switch.
 
 See [State-bound attributes on the web](controls.md#state-bound-attributes-on-the-web) for examples of buttons and fields that change with state.
 
@@ -364,7 +364,9 @@ The hosts move the screen reader themselves when a screen changes:
 
 On Linux, write a literal `tabindex=0` on a box, as in `column tabindex=0 role="group" aria-label="Board" keydown=move`. Tab then stops at the box, and a click on it gives it the focus. A click on a button or field inside the box focuses that control instead. [Keyboard](interactions.md#keyboard) describes the keys that the box hears.
 
-`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it. On a `button`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. The value can be a condition between the two.
+`exact check linux` refuses any other value there, a computed value, and `tabindex` on a `dialog`, a popover or an element that is not a box, such as an `input`, `text`, `scroll` or `canvas`. Buttons and text fields take the focus without it. On a `button` or a box with `press`, `tabindex=-1` makes Tab pass over it, and `tabindex=0` keeps the stop. The value can be a condition between the two.
+
+On Linux, a [box with `press`](controls.md#press-a-widget-on-linux-and-windows) takes the focus without `tabindex` too.
 
 On Linux, Tab follows the order in the view. It finishes one column before it enters the next, wherever they are drawn:
 
@@ -652,7 +654,7 @@ With VoiceOver on "Example sentence", "Listen" is in the Actions rotor on iOS an
 - Use the attribute on a `text`, a `button`, a `link`, a box with `role="group" a11y-merge=true` or an element with a widget role. Put the named button beside a merged box, not inside it: on iOS and Android, a box that holds a visible button is not a single stop. Keep the button visible for everyone else.
 - A test runs the action by its name, as in the example below. `exact press "sentence" --action "Listen"` does it in an app that you opened with `exact open`, `exact press web` in the browser, `exact press ios` in the iOS simulator, and `exact press android` in [the app in front on an Android device](platforms/android.md#press-by-testid).
 - Browsers are still adding support, so a web reader may have only the button. On Windows 11, an app names the buttons in the same UI Automation property as Chromium browsers. A reader that does not know the property, and any reader on Windows 10, has only the button.
-- A `button`, a `link` or a `summary` keeps its own press beside the actions. On Linux that press is the action `click`. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
+- A `button`, a `link`, a `summary` or a box with `press` keeps its own press beside the actions. On Linux that press is the action `click`. Linux gives the actions in no fixed order, and on a `text` they are among GTK's own, such as `clipboard.copy`.
 
 ```contract-test
 test "Listen from the sentence":

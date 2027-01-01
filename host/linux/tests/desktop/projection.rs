@@ -47,6 +47,8 @@ mod offsets;
 mod opacity;
 #[path = "pointers.rs"]
 mod pointers;
+#[path = "pressed_boxes.rs"]
+mod pressed_boxes;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]

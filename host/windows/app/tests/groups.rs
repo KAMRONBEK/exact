@@ -577,3 +577,29 @@ fn radio_arrows_press_once_and_tab_enters_at_the_checked_button() {
         "MovePenLineMoveLineMidThinWideown"
     );
 }
+
+#[test]
+fn seeded_radio_arrows_stop_at_a_box_with_a_press() {
+    let mut display = open(
+        r#"component App:
+  state size = "A"
+  action pick(name: string):
+    size = name
+  view:
+    column:
+      row role="radiogroup" aria-label="Size":
+        for name in ["A", "B", "C"] key=name:
+          row role="radio" aria-checked=(size == name) press=pick(name) width=40 height=30 testId=name:
+            text name
+      button "After"
+      text size testId="size"
+"#,
+    );
+    walk(
+        &mut display,
+        &[("Tab", "A"), ("ArrowRight", "B"), ("ArrowRight", "C")],
+    );
+    assert_eq!(display.host.text("size").unwrap(), "C");
+    // The group is one Tab stop.
+    walk(&mut display, &[("Tab", "After"), ("shift+Tab", "C")]);
+}

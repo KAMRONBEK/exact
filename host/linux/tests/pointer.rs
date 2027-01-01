@@ -1277,3 +1277,58 @@ component App:
         );
     }
 }
+
+#[test]
+fn a_box_with_a_press_takes_a_click_and_the_keys() {
+    let source = r#"component App
+  state n = 0
+  action press
+    n = n + 1
+  action inner
+    n = n + 100
+  view
+    column width=160
+      row role="option" press=press testId="song" width=160 height=40
+        text "Song" width=60
+        button "Share" press=inner testId="share" width=60 height=40
+      text `${n}` testId="count"
+"#;
+    let mut host = support::boot(source, (160, 100));
+    click(&mut host, (10., 10.));
+    assert_eq!(text(&host, "count"), "1");
+    assert_eq!(focused(&host), "song");
+    host.key(exact_linux::Key::Ok).unwrap();
+    host.frame().unwrap();
+    assert_eq!(text(&host, "count"), "2");
+    click_on(&mut host, "share");
+    assert_eq!(text(&host, "count"), "102");
+}
+
+#[test]
+fn seeded_space_presses_no_box_that_is_a_link() {
+    let source = r#"component App
+  state n = 0
+  action press
+    n = n + 1
+  view
+    column width=160
+      row role="link" press=press testId="album" width=160 height=30
+        text "Album"
+      row role="button" press=press testId="play" width=160 height=30
+        text "Play"
+      text `${n}` testId="count"
+"#;
+    let mut host = support::boot(source, (160, 100));
+    for (key, focus, count) in [
+        ("Tab", "album", "0"),
+        (" ", "album", "0"),
+        ("Enter", "album", "1"),
+        ("Tab", "play", "1"),
+        (" ", "play", "2"),
+    ] {
+        host.stroke(key, Default::default(), false).unwrap();
+        host.frame().unwrap();
+        assert_eq!(focused(&host), focus, "{key:?}");
+        assert_eq!(text(&host, "count"), count, "{key:?} on {focus}");
+    }
+}
