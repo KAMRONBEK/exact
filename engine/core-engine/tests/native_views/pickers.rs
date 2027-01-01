@@ -764,11 +764,13 @@ fn a_display_key_opens_each_picker_as_a_press_does() {
             let pickers = commands.filter(|command| matches!(command, ShowPicker { .. }));
             pickers.collect::<Vec<_>>()
         };
+        // On AppKit only the file panel can consume the key, so the second request wins.
+        let on_t = if cfg!(exact_host_appkit) { docs } else { time };
         for (key, repeat, opens) in [
             ("Escape", false, None),
             ("o", true, Some(docs)),
             ("o", false, Some(docs)),
-            ("t", false, Some(time)),
+            ("t", false, Some(on_t)),
         ] {
             let stroke = Some(([false; 4], repeat));
             let heard = engine.dispatch_display_key(Some(go), None, key, stroke, 0);

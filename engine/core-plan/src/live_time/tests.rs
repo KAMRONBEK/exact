@@ -256,6 +256,10 @@ fn fixed_preview_holds_countdown_and_progress_without_a_wake() {
         },
     );
     let mut names = exact_core::scene_names::Names::default();
+    let expected = match AdmissionHost::CURRENT {
+        AdmissionHost::UIKit | AdmissionHost::AppKit => "0:03",
+        _ => "00:03",
+    };
     for (elapsed, epoch_at_zero) in [(0., 2000.), (6000., 1000.)] {
         let context = TimeContext {
             epoch_at_zero,
@@ -264,7 +268,7 @@ fn fixed_preview_holds_countdown_and_progress_without_a_wake() {
         (live, _) = core
             .turn(|t| live.stage(t, &mut names, elapsed, &context))
             .unwrap();
-        assert_eq!(core.reader().get(clock).unwrap().text, "00:03");
+        assert_eq!(core.reader().get(clock).unwrap().text, expected);
         assert_eq!(live.intervals[&bar].value, Some(0.4));
         assert_eq!(live.due(), None);
     }

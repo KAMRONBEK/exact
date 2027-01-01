@@ -232,7 +232,7 @@ fn words_in_place_of_others_leave_the_widths_around_their_button() {
     };
     // The first edit makes the records that the later ones read.
     edit("ab");
-    let replaced = ["cde f", "ab", "cde f"].map(&mut edit);
+    let replaced = ["cde f", "ab", "\u{a0}", "cde f"].map(&mut edit);
     let taken = ["  ", "ab", "", "f"].map(&mut edit);
     let most = taken.into_iter().min().unwrap() * 3 / 4;
     assert!(

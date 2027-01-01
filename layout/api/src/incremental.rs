@@ -1164,17 +1164,15 @@ impl LayoutJob {
         }
         // Words in place of others, in a box of nothing else, are what another source is for a
         // text that a host measures. Beside other boxes they can become an item or stop being one.
-        let words = |text: &str| !text.trim().is_empty();
-        let replaced = self.state.txn.active
+        let had_words = self.state.txn.active
             && !self.state.txn.inserted(key)
             && self.tree.children(key).is_empty()
             && self.tree.style(key).display.child_solver() == Solver::Block
-            && words(&text)
-            && words(self.tree.text(key));
+            && self.tree.has_non_collapsible_text(key);
         let txn = &mut self.state.txn;
         self.tree
             .set_text_inner(key, text, Some(&mut |anc| txn.mark_dirty(anc)));
-        if replaced {
+        if had_words && self.tree.has_non_collapsible_text(key) {
             txn.new_lines = true;
             txn.queue(key);
         } else {

@@ -381,7 +381,9 @@ fn set(
     use exact_kernel_style::{style::relative::Unit, RowValue, StyleId as K};
     let id = K::from_bit(u32::from(binding.id))?;
     if matches!(id, K::TextColor | K::BackgroundColor) {
-        if let Some(css) = value.as_str().and_then(|s| theme_batch::platform(plan, s)) {
+        if let Some(css) = value.as_str().and_then(|name| {
+            theme_batch::platform(plan, name).filter(|_| !allow_roles.keeps_name(plan, name))
+        }) {
             return accents::platform_paint(plan, binding, css, allow_roles);
         }
     }

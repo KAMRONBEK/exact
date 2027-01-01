@@ -814,9 +814,15 @@ component App:
         "-exact-platform-color(ios systemTealColor, light-dark(#30b0c7, #40c8e0))",
     );
     // Only iOS reads this name. The other hosts take the written pair.
-    let teal = pair([0x30b0c7ff, 0x40c8e0ff]);
+    let colours = [0x30b0c7ff_u32, 0x40c8e0ff];
+    let teal = pair(colours);
     let named = teal.replace("background(", "platform_background(0, ");
     check(&plan, named, teal);
+    let links = emit_uikit(&plan, false, false, true, false).unwrap();
+    assert!(
+        links.contains(&format!("Set(PlatformColor(0, {colours:?}))")),
+        "{links}"
+    );
     // A role has a pair on UIKit. One that follows the tint has none.
     update(&mut plan, "-exact-label");
     let links = emit_uikit(&plan, false, false, true, false).unwrap();

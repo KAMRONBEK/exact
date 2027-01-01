@@ -178,6 +178,10 @@ impl TreeNode {
 }
 
 impl SimpleTree {
+    pub(crate) fn has_non_collapsible_text(&self, key: NodeKey) -> bool {
+        matches!(self.node(key).text_class(), Some(TextClass::Visible))
+    }
+
     pub(crate) fn unsupported_boxes(&self, k: NodeKey) -> u32 {
         if k.is_anonymous_text() {
             return u32::from(self.style(k).admission(self.text_style(k), None).is_some());
