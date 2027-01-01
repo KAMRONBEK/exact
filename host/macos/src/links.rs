@@ -264,7 +264,7 @@ class MacMenuView: SceneSelectView {
     }
     emit_session_and_input_links(selected, &mut header, &mut swift);
     emit_transport_and_clock_links(selected, &mut header, &mut swift);
-    emit_feature_flags_and_rows(selected, &mut swift);
+    emit_feature_flags_and_rows(selected, &mut header, &mut swift);
     emit_dialog_and_origin_links(selected, &mut swift);
     swift_sources!(swift; selected.archive_plan.editor_find && selected.field => [
         include_str!("../swift/TextAreaFind.swift")
@@ -830,7 +830,7 @@ func refreshShownAuthority(_ session: UnsafeMutableRawPointer, _ snapshot: Snaps
 mod transport_links;
 use transport_links::emit_transport_and_clock_links;
 
-fn emit_feature_flags_and_rows(selected: &SelectedPlan, swift: &mut String) {
+fn emit_feature_flags_and_rows(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     if selected.scroll && selected.archive_plan.development {
         swift.push_str(
             r#"func macScrollerLaunch(_ args: [String]) -> MacScrollerStyle? {
@@ -921,9 +921,9 @@ extension MacTextBox {
 "#]);
     // AppKit titles a document's window with the name of its file.
     swift_sources!(swift; selected.document => ["  if host.window?.windowController != nil { return \"\" }\n"]);
-    swift_sources!(swift; selected.scene_admission => [r#"  let title = stringBytes { exact_snapshot_title(snapshot.raw, $0) }
-  if !title.isEmpty { return title }
-"#]);
+    swift_sources!(swift; selected.scene_admission => [
+        crate::links_toolbar::document_title(selected, header), "  if !title.isEmpty { return title }\n"
+    ]);
     swift_sources!(swift; selected.archive_plan.pane_choice => [
         "  if let title = host.paneChoice.pageTitle(host, snapshot) { return title }\n"
     ]);

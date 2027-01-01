@@ -384,6 +384,9 @@ fn image_api_from(
     backdrop: bool,
     platform: bool,
 ) -> Result<(String, String)> {
+    // Only the shared snapshot and revision exports are declared in Session.h.
+    let shared =
+        |name: &str| name.starts_with("exact_snapshot_") || name.starts_with("exact_revision_");
     for implementation in [
         include_str!("../../../src/snapshot.rs"),
         include_str!("../../../src/revision.rs"),
@@ -392,6 +395,9 @@ fn image_api_from(
         for line in implementation.lines() {
             if let Some(declaration) = line.strip_prefix("pub unsafe extern \"C\" fn ") {
                 let name = declaration.split('(').next().unwrap();
+                if !shared(name) {
+                    continue;
+                }
                 // `host_hooks` adds the optional choice declarations.
                 let count = [source, selection::CHOICE_HEADER]
                     .iter()
@@ -422,7 +428,7 @@ fn image_api_from(
             .ok_or("C image export has no parameters; restore its declaration")?
             + start;
         let name = &line[start..end];
-        if !name.starts_with("exact_snapshot_") && !name.starts_with("exact_revision_") {
+        if !shared(name) {
             continue;
         }
         reject_if!(source.matches(&format!("{name}(")).count() != 1 =>

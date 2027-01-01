@@ -1,0 +1,55 @@
+routes nav:
+  library "/" Library:
+    book "/book" Book:
+      notes "/book/notes" modal Notes
+
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigate=follow width="100%" height="100%":
+      head title="App"
+      outlet
+
+component Library:
+  view:
+    column:
+      link "Open book" href="/book" testId="open"
+
+component Book:
+  state mode = "text"
+  action show(value: string):
+    mode = value
+  view:
+    column navigationBar="clear":
+      if mode == "local":
+        head title="First edition"
+      header:
+        if mode == "mark" || mode == "broken":
+          row:
+            image (mode == "mark" ? "assets/sender.png" : "assets/broken.png") alt=""
+            h2 "Book"
+        else:
+          if mode != "empty":
+            h2 "Book"
+        if mode == "tabs":
+          row role="tablist":
+            button "Book" role="tab" aria-selected=true press=show("text")
+            button "Cover" role="tab" aria-selected=false press=show("mark")
+      text mode testId="mode"
+      button "Local title" press=show("local") testId="local"
+      button "Mark" press=show("mark") testId="mark"
+      button "Broken" press=show("broken") testId="broken"
+      button "Tabs" press=show("tabs") testId="tabs"
+      button "Empty" press=show("empty") testId="empty"
+      link "Notes" href="/book/notes" testId="notes"
+
+component Notes:
+  action close:
+    nav = back(nav)
+  view:
+    column:
+      head title="Notes"
+      header:
+        h2 "Notes"
+      button "Close" press=close testId="close"

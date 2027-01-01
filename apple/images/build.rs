@@ -31,6 +31,7 @@ const CFGS: &[&str] = &[
     "exact_glass_unions",
     "exact_list_rotors",
     "exact_mac_combobox",
+    "exact_mac_presenter_title",
     "exact_mac_type_select",
     "exact_motion_transaction",
     "exact_native",

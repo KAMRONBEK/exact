@@ -21,6 +21,8 @@ fn image_snapshot_exports_follow_scene_admission() {
     for (admission, panels) in [(false, false), (false, true), (true, false), (true, true)] {
         let (header, swift) =
             image_api_from(SESSION_HEADER, admission, panels, false, !panels, panels).unwrap();
+        assert!(!header.contains("presenter_title"));
+        assert!(!swift.contains("presenter_title"));
         let backdrop = "exact_images_snapshot_backdrop_colour";
         assert_eq!(header.contains(backdrop), !panels);
         assert_eq!(swift.contains(backdrop), !panels);

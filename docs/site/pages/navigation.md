@@ -478,6 +478,8 @@ On Android, the system navigation buttons can have a different colour from the s
 
 On macOS, `navigationBar="clear"` removes the separator and keeps the native toolbar transparent as you scroll. Give the route’s outer element a solid `background-color`, such as `light-dark(#fff2d0,#221f18)`, to extend the colour behind the window buttons. A sheet or a second window keeps its own appearance. Back restores the previous page’s toolbar. On macOS, `opaque` behaves like `auto`.
 
+If the Mac window opens with `host.macos.window.hiddenTitle: true`, put `navigationBar="clear"` on the detail page and a heading such as `h2 "Book"` in its `header`. The title appears in the same toolbar, at the same height. It follows the heading unless `head` supplies a title. A wordmark or a tab list keeps the title position. Back restores the previous page’s wordmark or hidden title.
+
 Android and the web show your `header` as with `auto` for both values. Linux draws it without its background for `clear`.
 
 A `chrome` block in the route's component sets the same things in one place:

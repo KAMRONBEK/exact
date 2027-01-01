@@ -26,21 +26,39 @@
   }
 }
 
+// Release the outgoing title before a wordmark saves the window's defaults.
+@MainActor private func clearToolbarPage(
+  _ window: NSWindow, _ scene: Snapshot, _ routes: Set<UInt32>
+) -> UInt32? {
+  if routes.count == 1, let route = routes.first,
+    let chrome: ExactSceneChrome = scene.row(route, .chrome), chrome.mode == 3
+  {
+    return route
+  }
+  let key = WindowBarAppearance.key
+  if let saved = objc_getAssociatedObject(window, key) as? WindowBarAppearance {
+    saved.apply(window, clear: false)
+    if window.reservesWindowButtons && window.titleVisibility != .hidden {
+      window.titleVisibility = .hidden
+    }
+    if window.title == saved.heading { window.title = saved.title }
+    objc_setAssociatedObject(window, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+  }
+  return nil
+}
+
 @MainActor private func applyClearToolbar(
-  _ host: SessionView, _ window: NSWindow, _ scene: Snapshot, _ routes: Set<UInt32>
+  _ host: SessionView, _ window: NSWindow, _ scene: Snapshot, _ page: UInt32?,
+  titleFree: Bool
 ) {
+  let heading = page.map { scene.sideText($0, .chrome) } ?? ""
+  if window.reservesWindowButtons {
+    let visibility: NSWindow.TitleVisibility = titleFree && !heading.isEmpty ? .visible : .hidden
+    if window.titleVisibility != visibility { window.titleVisibility = visibility }
+  }
+  guard let route = page else { return }
   let key = WindowBarAppearance.key
   let saved = objc_getAssociatedObject(window, key) as? WindowBarAppearance
-  guard routes.count == 1, let route = routes.first,
-    let chrome: ExactSceneChrome = scene.row(route, .chrome), chrome.mode == 3
-  else {
-    if let saved {
-      saved.apply(window, clear: false)
-      if window.title == saved.heading { window.title = saved.title }
-      objc_setAssociatedObject(window, key, nil, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    }
-    return
-  }
   let original = saved ?? WindowBarAppearance(window)
   if saved == nil {
     objc_setAssociatedObject(window, key, original, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
@@ -52,10 +70,8 @@
     color = macCaptionColor(paint.background_light, paint.background_dark)
   }
   original.apply(window, clear: true, color: color)
-  if window === host.window, window.windowController == nil,
-    snapshotDocumentTitle(host, scene).isEmpty
-  {
-    let heading = scene.sideText(route, .chrome)
+  guard window === host.window, window.windowController == nil else { return }
+  if snapshotDocumentTitle(host, scene).isEmpty {
     let title = heading.isEmpty ? original.title : heading
     original.heading = title
     if window.title != title { window.title = title }

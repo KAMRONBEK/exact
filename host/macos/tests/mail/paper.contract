@@ -19,16 +19,20 @@ component Library:
       link "New window" href="/" target="other"
 
 component Book:
+  state renamed = false
   state saved = false
+  action rename:
+    renamed = true
   action save:
     saved = true
   view:
     column navigationBar="clear" position="absolute" inset=0 background-color="light-dark(#fff2d0,#221f18)":
       header:
-        h2 "Book"
+        h2 (renamed ? "New edition" : "Book")
         button "Save" press=save disabled=saved
       scroll flex=1 testId="scroll":
         column height=1600:
+          button "Rename" press=rename testId="rename"
           text "Chapter one"
           link "Notes" href="/book/notes" testId="notes"
 
@@ -37,4 +41,7 @@ component Notes:
     nav = back(nav)
   view:
     column:
+      head title="Notes"
+      header:
+        h2 "Notes"
       button "Close" press=close testId="close"

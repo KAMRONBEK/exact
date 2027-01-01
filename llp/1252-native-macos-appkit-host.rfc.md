@@ -1055,6 +1055,22 @@ owns its own window. Link this rule only when a route can request it.
 Check scrolling, sheet presentation and dismissal, Back and a second window
 in `clear_toolbar_follows_the_reading_page`.
 
+In a window that reserves space for the buttons with `hiddenTitle`, a clear
+bar with a text heading shows the native title. Leave the title hidden for
+a wordmark, a tab list or a page without a heading. On Back, restore the
+window’s title and visibility before the returning wordmark saves them.
+Keep the text hidden while the image loads. Keep the same toolbar and content
+inset. Check a push, a title change, a sheet and Back with a second window
+open in `clear_toolbar_shows_the_detail_title`.
+
+When a sheet covers a clear bar, the parent window takes the presenting
+page’s document title, then the app’s title from `head`, then the heading.
+Only a Mac app with `head`, clear bars and route sheets needs this lookup.
+Check the archive and both host bindings in
+`only_a_possible_clear_bar_links_the_window_appearance`. Check the page and
+app titles, a loaded and a broken wordmark, tabs and a header without a
+heading in `clear_toolbar_respects_the_document_and_title_items`.
+
 #### Back in a native header
 
 When one presented stack can go back, its visible header may name the
