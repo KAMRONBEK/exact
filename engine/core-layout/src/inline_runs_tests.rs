@@ -122,6 +122,123 @@ fn an_empty_element_keeps_its_padding_beside_words() {
     }
 }
 
+/// An element without any text has its padding on the line all the same, also around another one.
+#[test]
+fn an_element_without_text_keeps_its_padding() {
+    let absent = |session: &mut CoreSession, text, sides: [i32; 2]| {
+        let site = StyleSite::new(StyleIr::compile(&[]).unwrap());
+        let made = session.turn(|t| {
+            let space = Constraints::default();
+            let id = t.layout_node("", Some(text), LayoutKind::AbsentText, space, site)?;
+            for (side, points) in [LEFT, RIGHT].into_iter().zip(sides) {
+                t.set_style_value(id, side, Some(StyleOperand::Value(px(points))))?;
+            }
+            Ok(id)
+        });
+        made.unwrap()
+    };
+    for inner in [None, Some([0, 0]), Some([3, 2])] {
+        let (mut session, root) = label_session_with(fragments::Square(false));
+        let text = label(&mut session, root, "", []);
+        label(&mut session, text, "a", []);
+        let element = absent(&mut session, text, [8, 4]);
+        let room: i32 = inner.map_or(0, |sides| {
+            absent(&mut session, element, sides);
+            sides.iter().sum()
+        });
+        let word = label(&mut session, text, "b", []);
+        let b = |room: i32| [('a', 0.), ('b', 16. + room as f32)];
+        assert_eq!(lines(&session, text), [b(12 + room)], "{inner:?}");
+        // The numbers of the runs after it.
+        let placed = session.run_fragments(text, &|id| id == word).unwrap();
+        assert_eq!(placed[0].1[0].x, 28. + room as f32);
+
+        let mut set = |value| {
+            for side in [LEFT, RIGHT] {
+                let value = Some(StyleOperand::Value(px(value)));
+                session
+                    .turn(|t| t.set_style_value(element, side, value))
+                    .unwrap();
+            }
+            lines(&session, text)
+        };
+        assert_eq!(set(0), [b(room)]);
+        assert_eq!(set(5), [b(10 + room)]);
+    }
+}
+
+/// Its line height counts without padding too (CSS 2.2 §10.8.1).
+#[test]
+fn an_element_without_text_makes_its_line_higher() {
+    let (mut session, root) = label_session_with(fragments::Square(false));
+    let text = label(&mut session, root, "", []);
+    label(&mut session, text, "a", []);
+    let site = text_site([(P::FONT_SIZE, px(32))]);
+    session
+        .turn(|t| {
+            let space = Constraints::default();
+            t.layout_node("", Some(text), LayoutKind::AbsentText, space, site)
+        })
+        .unwrap();
+    let height = session.layout_output(text).unwrap().rect.height;
+    assert_eq!(height, 32 * 64 + 1);
+}
+
+/// A platform that measures the paragraph gets what it gets without the element.
+#[test]
+fn a_host_gets_no_run_for_an_element_without_text() {
+    let seen = |element: Option<&[(P, V)]>, own: &str, words: &[&str]| {
+        let texts = Rc::new(RefCell::new(Vec::new()));
+        let measured = texts.clone();
+        let mut session = exact_core::layout_seam::SessionInputs {
+            measure: Some(Rc::new(move |request| {
+                let text = (request.text, request.runs, request.size, request.leading);
+                let rules = (request.white_space, request.width, request.min_content);
+                measured.borrow_mut().push(format!("{text:?} {rules:?}"));
+                [80., 20., 15.]
+            })),
+            ..1.into()
+        }
+        .session();
+        session.set_layout_driver(Some(crate::driver_block_without_inline()));
+        let space = Constraints::new(165 * 64, 600 * 64);
+        let root = session
+            .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+            .unwrap();
+        let text = label(&mut session, root, own, []);
+        for word in words {
+            label(&mut session, text, word, []);
+        }
+        if let Some(sides) = element {
+            let site = StyleSite::new(StyleIr::compile(&[]).unwrap());
+            session
+                .turn(|t| {
+                    let space = Constraints::default();
+                    let id = t.layout_node("", Some(text), LayoutKind::AbsentText, space, site)?;
+                    for &(side, value) in sides {
+                        t.set_style_value(id, side, Some(StyleOperand::Value(value)))?;
+                    }
+                    Ok(())
+                })
+                .unwrap();
+        }
+        let height = session.layout_output(text).unwrap().rect.height;
+        let last = texts.borrow().last().cloned();
+        (height, last)
+    };
+    for (own, words) in [("", &["a", "b"][..]), ("", &["a"]), ("", &[]), ("ab", &[])] {
+        let without = seen(None, own, words);
+        assert_eq!(without.1.is_some(), !words.is_empty() || !own.is_empty());
+        for sides in [&[][..], &[(LEFT, px(8)), (RIGHT, px(4))]] {
+            assert_eq!(
+                seen(Some(sides), own, words),
+                without,
+                "{own} {words:?} {sides:?}"
+            );
+        }
+    }
+}
+
 /// An image of 12px by `height` in a text.
 fn image(session: &mut CoreSession, text: SlotId, height: i32) -> SlotId {
     let site = StyleSite::new(StyleIr::compile(&[]).unwrap());

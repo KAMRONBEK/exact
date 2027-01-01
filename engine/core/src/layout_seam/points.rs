@@ -72,6 +72,8 @@ pub struct OwnedTextRun {
     /// The width and the height of an image, for the lines that Exact breaks. `room` has the width
     /// too, for a host that measures the image as a letter.
     pub image: Option<[f32; 2]>,
+    /// An element without any text in it. Only the lines that Exact breaks have its room.
+    pub textless: bool,
     /// The size in 1/64 px and the line height it was authored with, for a paragraph that shrinks.
     #[cfg(exact_text_fit)]
     pub own: (i32, crate::style_ir::named::FontStart),

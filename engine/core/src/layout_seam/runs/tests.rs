@@ -309,6 +309,41 @@ fn a_host_that_places_no_room_gets_what_it_gets_without_padding() {
     assert_eq!(room, [10., 0.]);
 }
 
+/// A host that places the room does not measure an element without text, so the room of that
+/// element is in Exact's own lines only.
+#[test]
+fn a_host_places_no_room_for_an_element_without_text() {
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(Box::<MockDriver>::default()));
+    let empty = StyleSite::new(StyleIr::compile(&[]).unwrap());
+    let ids = s.turn(|t| {
+        let mut node = |text: &str, parent, kind, left: i32| {
+            let id = t.layout_node(text, parent, kind, Constraints::default(), empty.clone())?;
+            let left = Some(StyleOperand::Value(V::Length(left * 64)));
+            t.set_style_value(id, P::PAD_LEFT, left)?;
+            Ok::<_, CoreFault>(id)
+        };
+        let root = node("", None, LayoutKind::Text, 0)?;
+        let alone = node("", Some(root), LayoutKind::AbsentText, 8)?;
+        let outer = node("", Some(root), LayoutKind::AbsentText, 4)?;
+        node("", Some(outer), LayoutKind::AbsentText, 2)?;
+        let text = node("", Some(outer), LayoutKind::Text, 0)?;
+        Ok([root, alone, text])
+    });
+    let [root, alone, text] = ids.unwrap();
+    let mut runs = Runs::default();
+    (s.layout
+        .collect_descendant_runs(root, Ink::default(), &mut runs))
+    .unwrap();
+    let own = runs.list.iter().map(|run| (run.textless, run.room[0]));
+    assert_eq!(
+        own.collect::<Vec<_>>(),
+        [(true, 8.), (true, 2.), (false, 4.)]
+    );
+    let placed = |id| s.layout.row(id).unwrap().room;
+    assert_eq!([placed(alone), placed(text)], [[0; 2], [4 * 64, 0]]);
+}
+
 #[cfg(any(not(exact_core_product), exact_platform_paint))]
 #[test]
 fn two_platform_inks_with_the_same_fallback_keep_their_own_runs() {

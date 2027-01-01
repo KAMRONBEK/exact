@@ -759,6 +759,16 @@ impl super::CoreLayoutDriver {
             )
     }
 
+    /// The runs of a paragraph that a host measures.
+    fn measured_runs(&self, id: SlotId) -> Option<Rc<[OwnedTextRun]>> {
+        let runs = self.text_runs.get(&id)?;
+        if !runs.iter().any(|run| run.textless) {
+            return Some(runs.clone());
+        }
+        let kept: Rc<[_]> = runs.iter().filter(|run| !run.textless).cloned().collect();
+        (!kept.is_empty()).then_some(kept)
+    }
+
     /// What measures a box, if it has anything to measure. A text without words is an empty box:
     /// it has no line, and margins collapse through it (CSS 2.2 §8.3.1).
     pub(crate) fn leaf_of(
@@ -770,7 +780,7 @@ impl super::CoreLayoutDriver {
         markdown: bool,
     ) -> Option<Rc<dyn MeasureLeaf>> {
         let empty = matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
-            && match self.text_runs.get(&id) {
+            && match self.measured_runs(id) {
                 // Padding or a border beside a run keeps its line (CSS 2.2 §9.4.2).
                 Some(runs) => {
                     (runs.iter()).all(|r| r.room == [0.; 2] && collapses(&r.text, r.whitespace))
@@ -926,7 +936,7 @@ impl super::CoreLayoutDriver {
                 extras.native_baseline = meta.and_then(|meta| meta.native_baseline);
             }
         }
-        if let Some(runs) = self.text_runs.get(&id).filter(|_| label) {
+        if let Some(runs) = self.measured_runs(id).filter(|_| label) {
             let typography = self.typography.and_then(|_| style.measurement_typography());
             #[cfg(exact_text_fit)]
             let leaf = match fit::shrinking(leaf, typography, Some(runs.clone()), style) {

@@ -176,6 +176,7 @@ impl Runs {
             |run: &dyn Fn(&usize) -> bool| Some((own.clone().find(run)?, own.clone().rfind(run)?));
         let found = ends(&stays)
             .or_else(|| ends(&shown))
+            .or_else(|| ends(&|i| !self.list[*i].textless))
             .or_else(|| ends(&|_| true));
         let Some((first, last)) = found else {
             return;
@@ -230,7 +231,8 @@ impl Runs {
             (last, last, 1, after, turned),
         ];
         for (i, at, side, units, turned) in sides {
-            self.rooms[i].1[side] += if places_room() { units } else { 0 };
+            let places = places_room() && !self.list[i].textless;
+            self.rooms[i].1[side] += if places { units } else { 0 };
             self.list[i].room[side] += points(units);
             if units == 0 {
                 continue;
@@ -456,7 +458,9 @@ impl LayoutSeam {
             if picked.is_some() {
                 out.push((child, next.unwrap_or(0)..0));
             }
-            if row.first.is_some() && !row.formatted_time {
+            let before = *next;
+            let nested = row.first.is_some() && !row.formatted_time;
+            if nested {
                 self.find_runs(child, paints, next, out)?;
             } else if let Some(next) =
                 (next.as_mut()).filter(|_| row.kind != LayoutKind::AbsentText)
@@ -469,6 +473,9 @@ impl LayoutSeam {
                 #[cfg(not(exact_markdown_runs))]
                 let texts = 1;
                 *next += texts;
+            }
+            if *next == before && (nested || row.kind == LayoutKind::AbsentText) {
+                *next = next.map(|next| next + 1);
             }
             if let Some(at) = picked {
                 out[at].1.end = next.unwrap_or(0);
@@ -490,11 +497,15 @@ impl LayoutSeam {
             };
             let next = row.next.get();
             if makes_runs(row) {
-                #[cfg(exact_run_room)]
                 let start = out.list.len();
-                if row.first.is_some() && !row.formatted_time {
+                let nested = row.first.is_some() && !row.formatted_time;
+                if nested {
                     self.collect_descendant_runs(child, para_ink, out)?;
-                } else if row.kind != LayoutKind::AbsentText {
+                }
+                // An element without text has a line height and padding all the same (CSS 2.2 §10.8.1).
+                let absent = nested || row.kind == LayoutKind::AbsentText;
+                let textless = absent && out.list.len() == start;
+                if textless || !absent {
                     let style = row.style.get();
                     let color_rgba = if ink(&style) != para_ink {
                         style.color
@@ -516,11 +527,11 @@ impl LayoutSeam {
                     let font = font_size(row.kind, &style);
                     let transform = style.text_transform();
                     let text = row.text.with_str(|text| {
-                        // An image is a word joiner with room for it.
-                        let text = if is_run_image(row.kind) {
-                            "\u{2060}"
-                        } else {
-                            text
+                        let text = match row.kind {
+                            _ if textless => "",
+                            // An image is a word joiner with room for it.
+                            kind if is_run_image(kind) => "\u{2060}",
+                            _ => text,
                         };
                         crate::style_ir::apply_text_transform(text, transform).into_owned()
                     });
@@ -538,6 +549,7 @@ impl LayoutSeam {
                         color_rgba,
                         decorations: run_decorations(&style),
                         language: typography.language,
+                        textless,
                         #[cfg(exact_text_fit)]
                         own: (font.units, style.text.start),
                         ..Default::default()
