@@ -44,7 +44,7 @@ pub fn main() {
             let maps = !json && args.iter().any(|arg| arg == "--map");
             web::build_usage(message, maps)
         }),
-        Err(_) => web::usage("Arguments must be UTF-8"),
+        Err(arg) => web::usage(format!("This argument is not UTF-8: {}", arg.display())),
     };
     if !args.iter().any(|s| s == "--closure") {
         if let Some(obj) = envelope.result.as_object_mut() {

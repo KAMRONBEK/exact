@@ -34,6 +34,7 @@ pub(super) struct Shell {
     classes: Vec<crate::css_sheet::Class>,
     keys: crate::tab_keys::Selection,
     pattern: bool,
+    row_paths: bool,
     place_boxes: bool,
     /// The published script that hides a guarded page.
     guarded: Option<&'static str>,
@@ -92,6 +93,7 @@ impl Recipe {
     ) -> Result<Page, String> {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
+        census.drawings.clone_from(&source.facts.drawings);
         census.mode_css.clone_from(&self.mode_css);
         census.tab_keys.clone_from(&shell.keys);
         census.pattern_cover = shell.pattern;
@@ -99,8 +101,10 @@ impl Recipe {
         census.request_placement = shell.place_boxes;
         census.answered = answered;
         census.css_sheet = crate::css_sheet::Sheet::of(&shell.classes);
+        let mut plan = Plan::for_projection(&source, view.plan());
+        plan.facts.variable_address = shell.row_paths;
         let page = projection::project_plan(
-            Plan::for_projection(&source, view.plan()),
+            plan,
             view,
             None,
             documents,
@@ -154,9 +158,10 @@ impl Shell {
             keys: shared.keys.get(file).cloned().unwrap_or_default(),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
+            row_paths: shared.row_paths.contains(file),
             guarded,
         };
-        let view = plan.boot(url).map_err(|d| d.message)?;
+        let view = plan.boot_document(url, true).map_err(|d| d.message)?;
         let page = recipe.page(&view, &shared.routes, &shell, false)?;
         let (head, rest) =
             output::before_metadata(head, census.pointer.sheets().1).ok_or_else(whole)?;

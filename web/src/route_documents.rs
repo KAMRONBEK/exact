@@ -78,6 +78,8 @@ pub(crate) struct Out {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) request_keys: BTreeMap<String, tab_keys::Selection>,
+    /// The documents with `variable_address`, for the request renderer.
+    pub(crate) request_row_paths: BTreeSet<String>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
     pub(crate) mask_retries: BTreeMap<String, projection::props::artwork::Retry>,
@@ -527,6 +529,9 @@ pub(crate) fn project(
                     projection_plan.facts.tx_split = true;
                     projection_plan.facts.variable_address = shared.shells.contains(file)
                         || crate::url_inputs::in_view(&projection_plan);
+                    if census.prepare_requests.is_some() && projection_plan.facts.variable_address {
+                        out.request_row_paths.insert(file.clone());
+                    }
                     let arms = &*route_arms;
                     let (derives, has_reactive_each, has_cold_handlers) =
                         split_facts.get(arms).cloned().unwrap_or_else(|| {
@@ -1264,6 +1269,7 @@ impl Out {
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
         self.request_keys.extend(part.request_keys);
+        self.request_row_paths.extend(part.request_row_paths);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
         self.mask_retries.extend(part.mask_retries);

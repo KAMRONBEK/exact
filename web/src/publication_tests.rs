@@ -3,6 +3,8 @@ mod constant_conditions;
 
 #[path = "publication_tests/background_tests.rs"]
 mod backgrounds;
+#[path = "publication_tests/drawing_tests.rs"]
+mod drawings;
 #[path = "publication_tests/early_media_tests.rs"]
 mod early_media;
 #[path = "publication_tests/files_tests.rs"]

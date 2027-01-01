@@ -476,7 +476,7 @@ fn publish(
     let absent = control::admission::absent();
     control::admission::mark(&mut outcome.text, &mut outcome.result, absent);
     let mut input = json!({
-        "app": options.app, "out": options.out, "dev": options.development,
+        "app": options.app.to_string_lossy(), "out": options.out.to_string_lossy(), "dev": options.development,
         "fragment": options.fragment, "inputs_sha256": hash,
     });
     if let Some(digest) = wasm {

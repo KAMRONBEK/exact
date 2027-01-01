@@ -41,7 +41,7 @@ beforeAll(async () => {
     }
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
     if (pathname.endsWith('.wav')) return void response.writeHead(200, {'content-type': 'audio/wav'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (/^\/(regions|assets|drawers|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
@@ -484,6 +484,32 @@ test('buttons of a request page without state share, open a link and refresh', (
   assert.deepEqual(asked, ['/api/product/7']);
   assert.ok(await page.evaluate(() => window.first.heading === document.querySelector('h1')));
 }, {session: 'stateless', setup: outside}), 30000);
+
+test('scripts in files keep the rows that an answer added', () => visit(async (page, reads) => {
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  for (const id of ['more-1', 'more-2']) await reads(id, id.slice(-1));
+  assert.ok(await page.evaluate(() => window.row.isConnected), 'the page keeps its rows');
+  assert.equal(await page.locator('[data-testid^="more-"]').count(), 2);
+  assert.deepEqual(asked, []);
+}, {session: 'split-list', setup: context => context.addInitScript(() => new MutationObserver((_, observer) => {
+  window.row = document.querySelector('[data-testid="more-1"]');
+  if (window.row) observer.disconnect();
+}).observe(document, {childList: true, subtree: true}))}), 30000);
+
+test('a canvas draws the answer of the document and then the state of the page', () => visit(async (page, reads) => {
+  const red = x => page.waitForFunction(x => {
+    const canvas = document.querySelector('canvas canvas, [aria-label="Price"] canvas, canvas[aria-label="Price"]');
+    const pixel = at => [...canvas.getContext('2d').getImageData(at * canvas.width / 120, canvas.height / 2, 1, 1).data].join();
+    return canvas?.width && pixel(x - 5) === '255,0,0,255' && pixel(x + 5) === '0,0,0,0';
+  }, x, {timeout: 5000});
+  await red(40);
+  assert.equal(await page.evaluate(() => window.first.text), 'Lamp 7');
+  await page.locator('[data-testid="widen"]').click();
+  await red(100);
+  assert.ok(await page.evaluate(() => window.first.heading.isConnected), 'the page keeps its nodes');
+  assert.deepEqual(asked, []);
+}, {session: 'drawing'}), 30000);
 
 test('a guard, a keyed family and `current` start from the answers', () => visit(async (page, reads) => {
   await opens(page, reads);

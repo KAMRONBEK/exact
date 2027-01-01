@@ -116,6 +116,17 @@ pub(crate) fn prepare_for(
     resolve: &mut ResolveInput,
 ) -> Result<Prepared, Vec<Diagnostic>> {
     use diagnostic::{refusal, IO};
+    // Receipts, source maps and the addresses of files hold paths as text.
+    let utf8 = |place: &str, path: &Path| match path.to_str() {
+        Some(_) => Ok(()),
+        None => Err(vec![refusal(
+            diagnostic::USAGE,
+            format!("The {place} path is not UTF-8: {}", path.display()),
+            "Rename the folder in the path that has other bytes, or choose another path",
+        )]),
+    };
+    utf8("app", &options.app)?;
+    utf8("output", &options.out)?;
     let app = options.app.canonicalize().map_err(|e| {
         vec![refusal(
             IO,
@@ -123,6 +134,7 @@ pub(crate) fn prepare_for(
             "Pass an existing app directory",
         )]
     })?;
+    utf8("app", &app)?;
     if options
         .fragment
         .as_ref()

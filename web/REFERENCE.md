@@ -181,6 +181,8 @@ restarts the settle from the displayed height with zero velocity. [CSS Transitio
 
 Each flag can appear at most once, and option values cannot start with `-`.
 Builds without `--dev` are already release builds, so `--release` is refused.
+The app and output paths must be UTF-8. The build refuses another path by name
+(`web.usage`) before it writes anything.
 
 | Flag | Default / requirement | What it does |
 | --- | --- | --- |
@@ -348,7 +350,8 @@ reads and the origin of `index.js` if the app has several languages, a shader or
 game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
 such as one with a `gesture` or a game with sound. On another origin than the page,
 every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
-because its worker has the policy of the page. If the game loads a `.glb` file that
+because its worker has the policy of the page. A canvas of `web_drawers` needs
+`'wasm-unsafe-eval'` and `worker-src blob:` on any origin. If the game loads a `.glb` file that
 a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
@@ -619,7 +622,7 @@ no entries. If no modules qualify, the table is empty.
 | `web.rust-bake-reply` | Answer each query with exactly one plan value. Arguments and replies are bounded at 16 MiB. |
 | `web.rust-bake-history` | Answer the same query with the same reply every time. The build asks a fresh instance and a retained one and refuses when their replies differ. |
 | `web.rust-module` | Fix the Rust source that the message names, or the type of its arguments or answer. The build compiles it to WebAssembly for the page. |
-| `web.usage` | Use `exact --static-web build APP --out DIRECTORY`. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
+| `web.usage` | Use `exact --static-web build APP --out DIRECTORY`, with UTF-8 paths. Start fragment ids with an ASCII letter or `_`, then use ASCII letters, digits, `_` or `-`. |
 | `web.route-not-separate` | A route in `web_routes.separate` is still in another page. Remove what the message says blocks the split, draw the route in its own `if top(nav).name == "…"`, or remove it from the list. An app with route guards can list a route unless a rule in the message blocks the split. Cookie sign-in, browser sign-in and server-driven views are such rules. |
 | `web.region-fallback` (warning) | The build published the full route session. To publish active regions, fix the reason given for refusing the region build. |
 | `web.share-target-get` (warning) | The static site receives shares by GET. Use distinct query parameter names for the shared title, text and URL. The web manifest omits file fields. |
@@ -1036,6 +1039,19 @@ the request renderer can prepare the release page. You can run the check before 
 deployment origin. Leave `activate` and `paint` at their defaults so the request renderer can
 send the settled page with its scripts.
 
+Preparation can refuse one route and keep the others, such as a page that needs a package operation
+that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
+request for a refused route answers 500 with an empty body. Log these routes when the server starts,
+and serve their published pages instead:
+
+```rust
+for (route, why) in server.refusals() {
+    eprintln!("{route} has no request page: {why}");
+}
+```
+
+The list covers `render_interactive` and `render_public`.
+
 The server runs no action, so a button on the page can use any
 [host command that works on the web](../docs/site/pages/contract-grammar.md#host-commands), such as
 `share`, `openURL` or `scrollIntoView`. The browser also delivers `resize` and `intersect` events
@@ -1088,7 +1104,7 @@ exact build web --release --out dist --request-server --public-source lookup --j
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Use UTF-8 paths for the app and output directories. Each build creates its own private file beside
+Each build creates its own private file beside
 `dist`, even when two builds produce identical bytes. Copy `dist` and the file at
 `result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
 private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to

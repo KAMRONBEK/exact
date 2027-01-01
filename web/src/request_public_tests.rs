@@ -642,6 +642,8 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         assert_eq!(page.status, 500, "{page:?}");
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");
+        let refused: Vec<_> = server.refusals().collect();
+        assert_eq!(refused, [("/details/:id", why.as_str())]);
     }
 }
 
@@ -731,6 +733,10 @@ fn app_source_active_package_names_the_read_and_route() {
         refused(&server, url, route);
         if others {
             seven(&server);
+            // The other gate depends on the address, which only a request has.
+            let refusals: Vec<_> = server.refusals().map(|(path, _)| path).collect();
+            let expected = (route == "settings").then_some("/settings");
+            assert_eq!(refusals, Vec::from_iter(expected));
         }
     }
     let server = prepared_with(PACKAGES, PACKAGE, &[], &[]).unwrap();
@@ -1248,6 +1254,44 @@ fn request_export_refuses_non_utf8_paths_before_publishing() {
 
 #[cfg(unix)]
 #[test]
+fn a_build_refuses_non_utf8_paths_by_name_before_writing() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
+    let temp = tempfile::tempdir().unwrap();
+    // The app exists, so only its name can be refused.
+    let odd = temp.path().join(OsStr::from_bytes(b"app-\xff"));
+    std::fs::create_dir(&odd).unwrap();
+    for name in ["app.contract", "app.json", "app.ts"] {
+        std::fs::copy(app.path().join(name), odd.join(name)).unwrap();
+    }
+    let link = temp.path().join("link");
+    std::os::unix::fs::symlink(&odd, &link).unwrap();
+    let out = temp.path().join("dist");
+    let odd_out = temp.path().join(OsStr::from_bytes(b"site-\xff"));
+    for (site, place, name) in [
+        (release_at(&odd, out.clone()), "app", "app-\u{fffd}"),
+        (release_at(&link, out.clone()), "app", "app-\u{fffd}"),
+        (release_at(app.path(), odd_out), "output", "site-\u{fffd}"),
+    ] {
+        let results = [
+            crate::build(&site),
+            crate::build_dev(&site, &mut crate::DevSession::default()),
+        ];
+        for result in results {
+            assert_ne!(result.exit_code, 0);
+            let finding = &result.findings[0];
+            assert_eq!(finding.id, "web.usage");
+            let start = format!("The {place} path is not UTF-8: ");
+            assert!(finding.message.starts_with(&start), "{finding:?}");
+            assert!(finding.message.contains(name), "{finding:?}");
+        }
+        assert_eq!(temp.path().read_dir().unwrap().count(), 2);
+        assert_eq!(odd.read_dir().unwrap().count(), 3);
+    }
+}
+
+#[cfg(unix)]
+#[test]
 fn request_export_rollback_leaves_a_completed_sibling_loadable() {
     use sha2::{Digest, Sha256};
     let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
@@ -1439,6 +1483,74 @@ fn check_answered_markup(app: &Path) {
     let answer = resolve(&load_public(&site.out, file, pin, &["lookup"]).unwrap());
     assert_eq!(answer.status, 200, "{:?}", answer.refusal);
     assert_eq!(answer.html, expected.html);
+}
+
+/// Pages that read their query, so the published scripts find each row by its whole path.
+#[test]
+fn a_list_with_a_query_answers_with_the_row_keys_of_the_published_page() {
+    let source = include_str!("../../apps/web-fixture/app.contract");
+    let edits = [
+        (
+            "type Product = {",
+            "type Detail = {\n  title: string,\n}\ntype Product = {",
+        ),
+        (
+            "  derive current = top(nav)\n",
+            "  derive current = top(nav)\n  resource item = lookup(\"7\") as shape Detail else empty()\n",
+        ),
+        (
+            "            h1 \"Objects for an invented room\"\n",
+            "            h1 \"Objects for an invented room\"\n            text item.title\n",
+        ),
+        // Two rows with one key differ by their ordinals.
+        ("id=\"loop-tray\"", "id=\"fold-box\""),
+    ];
+    let source = edits.iter().fold(source.to_owned(), |source, (from, to)| {
+        assert_eq!(source.matches(from).count(), 1, "{from}");
+        source.replacen(from, to, 1)
+    });
+    let article = include_str!("../../apps/web-fixture/article.contract");
+    let picture = include_str!("../../apps/web-fixture/assets/object.svg");
+    let files = [
+        ("app.ts", APP),
+        ("article.contract", article),
+        ("assets/hero.svg", picture),
+        ("assets/object.svg", picture),
+    ];
+    let manifest = include_str!("../../apps/web-fixture/app.json");
+    let app = app_of(manifest, &source, &files);
+    let parent = tempfile::tempdir().unwrap();
+    let site = release_at(app.path(), parent.path().join("dist"));
+    let built = build_public(&site, None, &["lookup"]);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let private = &built.result["request_server"];
+    let file = Path::new(private["path"].as_str().unwrap());
+    let pin = private["sha256"].as_str().unwrap();
+    let loaded = load_public(&site.out, file, pin, &["lookup"]).unwrap();
+    let prepared = prepare_public(app.path(), &["lookup"]).unwrap();
+    for server in [&prepared, &loaded] {
+        assert_eq!(server.refusals().count(), 0);
+        for (url, rows) in [
+            (
+                "/products",
+                &["fold-box:0", "fold-box:1", "paper-lamp:0"][..],
+            ),
+            ("/products?category=light", &["paper-lamp:0"]),
+            ("/products?category=absent", &[]),
+            ("/products/fold-box", &["fold-box:0", "fold-box:1"]),
+        ] {
+            let page = render_public(server, url, LIMITS, no_get, |_| {
+                Ok(json!({"title": "From the host"}))
+            })
+            .unwrap();
+            assert_eq!((page.status, &page.refusal), (200, &None), "{url}");
+            for row in ["fold-box:0", "fold-box:1", "paper-lamp:0"] {
+                let (id, ordinal) = row.split_once(':').unwrap();
+                let key = format!("&quot;\\&quot;{id}\\&quot;:{ordinal}&quot;]]\"");
+                assert_eq!(page.html.contains(&key), rows.contains(&row), "{url} {row}");
+            }
+        }
+    }
 }
 
 #[test]

@@ -326,6 +326,16 @@ fn request_index(
 }
 
 impl Server {
+    /// The `render=request` routes that no interactive document can answer, each with the reason.
+    /// Every request for one answers 500. Log them at startup and serve their published pages.
+    pub fn refusals(&self) -> impl Iterator<Item = (&str, &str)> {
+        let routes = self.interactive.iter();
+        routes.filter_map(|(&route, (policy, _))| match policy {
+            Policy::Refuse(why) => Some((&*self.routes.table.routes[route].pattern, &**why)),
+            _ => None,
+        })
+    }
+
     pub(crate) fn from_publication(
         plan: &Plan,
         census: &Census,
@@ -333,8 +343,9 @@ impl Server {
         files: &BTreeMap<String, Vec<u8>>,
         openers: native_route::Openers,
         keys: BTreeMap<String, crate::tab_keys::Selection>,
+        row_paths: BTreeSet<String>,
     ) -> Result<Self, Box<Diagnostic>> {
-        let pages = Pages::new(shared, openers, keys)?;
+        let pages = Pages::new(shared, openers, keys, row_paths)?;
         Self::from_pages(plan, census, pages, files, false)
     }
 
