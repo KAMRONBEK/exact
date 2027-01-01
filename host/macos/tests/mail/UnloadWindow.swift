@@ -5,15 +5,17 @@ extension ExactMacAppDelegate {
     func check(_ passed: Bool, _ message: String = "", line: Int = #line) {
       if !passed { fatalError("window review at line \(line) \(message)") }
     }
+    var mode = RunLoop.Mode.default
     func until(_ label: String, _ ready: () -> Bool) {
       let deadline = Date().addingTimeInterval(20)
       while !ready() {
         check(Date() < deadline, label)
         window.layoutIfNeeded()
-        _ = RunLoop.main.run(mode: .default, before: Date().addingTimeInterval(0.05))
+        _ = RunLoop.main.run(mode: mode, before: Date().addingTimeInterval(0.05))
       }
     }
-    func press(_ name: String) {
+    func press(_ name: String, in target: SessionView? = nil) {
+      let host = target ?? host
       until(name) {
         guard let id = host.testIds.first(where: { $0.value == name })?.key else { return false }
         return host.performAccessiblePress(id)
@@ -100,6 +102,62 @@ extension ExactMacAppDelegate {
       press("finish")
       until("approved close hides") { !window.isVisible }
       showMacWindow(window)
+    }
+    if !kept {
+      press("new")
+      func auxiliary() -> ExactWindow? {
+        NSApp.windows.compactMap { $0 as? ExactWindow }.first {
+          $0 !== window && $0.sessionView?.firstFrameTime != nil
+        }
+      }
+      until("second window") { auxiliary() != nil }
+      let second = auxiliary()!
+      let other = second.sessionView!
+      check(allowsMacClose(second), "a clean window saw the first draft")
+      press("save")
+      let sheet = NSWindow()
+      second.beginSheet(sheet)
+      check(second.attachedSheet === sheet)
+      check(applicationShouldTerminate(NSApp) == .terminateNow)
+      until("auxiliary sheet still attached") { second.sheets.isEmpty }
+      press("edit")
+      press("edit", in: other)
+      second.performClose(nil)
+      press("stay", in: other)
+      let deferredSheet = NSWindow()
+      second.beginSheet(deferredSheet)
+      for approve in [false, true] {
+        second.orderOut(nil)
+        check(!second.isVisible)
+        let count = replies.count
+        check(reviewMacQuit { replies.append($0) } == .terminateLater)
+        mode = .modalPanel
+        check(!second.isVisible, "reviewed the hidden window first")
+        press("finish")
+        until("second prompt") { other.testIds.values.contains("stay") }
+        check(second.isVisible && second.attachedSheet === deferredSheet)
+        press("save")
+        let allowed = allowsMacClose(window)
+        MacUnloadReview.answer(host, true)
+        check(!allowed && !host.retired && window.isVisible, "closed an earlier window")
+        press("edit")
+        let repeated = reviewMacQuit { _ in fatalError("second quit received a reply") }
+        press(approve ? "finish" : "stay", in: other)
+        until("both reviews") { replies.count > count }
+        mode = .default
+        check(repeated == .terminateCancel, "restarted quit")
+        check(replies.count == count + 1 && replies.last == approve)
+        check(!host.retired && !other.retired)
+        if approve {
+          until("deferred sheet dismissal") { second.sheets.isEmpty }
+        } else {
+          check(second.attachedSheet === deferredSheet)
+        }
+      }
+      replies.removeLast(2)
+      press("save", in: other)
+      second.performClose(nil)
+      until("clean auxiliary close") { other.retired }
     }
     check(reviewMacQuit { replies.append($0) } == .terminateLater)
     check(!allowsMacClose(window))

@@ -281,7 +281,7 @@ pub fn embedded_swift_mapped(
 ) -> Result<EmbeddedSwift, String> {
     reject_if!(exact_core_plan::native_tables::root_before_unload(plan) != Ok(false)
         || exact_core_plan::calls_command(plan, "cancelClose") =>
-        "Remove beforeunload and cancelClose() from the embedded session. They require one standalone window.");
+        "Remove beforeunload and cancelClose() from the embedded session. They require a standalone app.");
     if let Some((_, message)) = delivery::check_mac(plan, app, false) {
         return Err(message);
     }

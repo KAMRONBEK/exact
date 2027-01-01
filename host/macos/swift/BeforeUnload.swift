@@ -4,6 +4,15 @@
   private var reply: (@MainActor (Bool) -> Void)?
   private var modalPump: Timer?
   private var asking = false
+  private var isReviewing: Bool { asking || reply != nil }
+
+  fileprivate static var reviewInProgress: Bool {
+    macosHasMultiWindow
+      && NSApp.windows.contains { window in
+        let host = (window as? ExactWindow)?.sessionView
+        return (host?.workspaceStorage as? MacUnloadReview)?.isReviewing == true
+      }
+  }
 
   static func review(_ host: SessionView, quit: (@MainActor (Bool) -> Void)? = nil)
     -> NSApplication.TerminateReply
@@ -16,7 +25,7 @@
   private func ask(_ host: SessionView, _ quit: (@MainActor (Bool) -> Void)?)
     -> NSApplication.TerminateReply
   {
-    guard !asking, reply == nil else { return .terminateCancel }
+    guard !isReviewing else { return .terminateCancel }
     guard host.snapshot != nil else { return .terminateNow }
     asking = true
     defer { asking = false }
@@ -42,7 +51,9 @@
       host.take()
       return .terminateNow
     }
-    if let window = host.window as? ExactWindow, !window.isVisible || window.isMiniaturized {
+    if let window = host.window as? ExactWindow,
+      !window.isVisible || window.isMiniaturized || (macosHasMultiWindow && quit != nil)
+    {
       showMacWindow(window)
     }
     if macDefersQuit, let quit {
@@ -89,7 +100,7 @@
     guard !host.retired, review?.asking != true else { return }
     if let review, review.reply != nil {
       review.finish(approve)
-    } else if approve, let window = host.window as? ExactWindow {
+    } else if approve, !reviewInProgress, let window = host.window as? ExactWindow {
       for sheet in window.sheets { window.endSheet(sheet) }
       if !hideMacWindowIfKept(window) { window.close() }
     }
@@ -98,6 +109,7 @@
 
 @MainActor func allowsMacClose(_ window: ExactWindow) -> Bool {
   guard let host = window.sessionView, !host.retired else { return true }
+  guard !MacUnloadReview.reviewInProgress else { return false }
   return MacUnloadReview.review(host) == .terminateNow
 }
 
@@ -109,8 +121,37 @@
 @MainActor func reviewMacQuit(_ completion: @escaping @MainActor (Bool) -> Void)
   -> NSApplication.TerminateReply
 {
-  guard let host = (NSApp.delegate as? ExactMacAppDelegate)?.sessionView, !host.retired else {
+  if !macosHasMultiWindow {
+    guard let host = (NSApp.delegate as? ExactMacAppDelegate)?.sessionView, !host.retired else {
+      return .terminateNow
+    }
+    return MacUnloadReview.review(host, quit: completion)
+  }
+  guard !MacUnloadReview.reviewInProgress else { return .terminateCancel }
+  // AppKit's orderedWindows omits hidden windows. Session IDs stay stable
+  // when bringing a window forward changes the order.
+  var pending = NSApp.windows.compactMap { ($0 as? ExactWindow)?.sessionView }
+    .sorted { $0.sessionId > $1.sessionId }
+  func advance() -> NSApplication.TerminateReply {
+    while let host = pending.popLast() {
+      if host.retired { continue }
+      let reply = MacUnloadReview.review(host) { approved in
+        guard approved else {
+          completion(false)
+          return
+        }
+        let next = advance()
+        if next != .terminateLater { completion(next == .terminateNow) }
+      }
+      if reply != .terminateNow { return reply }
+    }
+    // finishQuit ends the primary window's sheets. Leave every sheet
+    // attached until the last window has approved.
+    let primary = (NSApp.delegate as? ExactMacAppDelegate)?.sessionView?.window
+    for case let window as ExactWindow in NSApp.windows where window !== primary {
+      for sheet in window.sheets { window.endSheet(sheet) }
+    }
     return .terminateNow
   }
-  return MacUnloadReview.review(host, quit: completion)
+  return advance()
 }

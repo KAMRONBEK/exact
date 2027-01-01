@@ -107,6 +107,9 @@ component App:
 On macOS and Linux, a root component can ask whether any mounted editor has a pending save. Declare the Boolean under `collect:` and read it in the action bound to `beforeunload`. Each editor reports a Boolean expression of its own state, props or mutation status. Read layout in an action and save the result in state before reporting it.
 
 ```contract
+routes nav:
+  home "/"
+
 source save() -> bool:
   url "https://example.org/save"
   method "POST"
@@ -117,8 +120,11 @@ component App:
   action before:
     if saving:
       preventDefault()
+  action another:
+    openWindow("/", reuse=false)
   view:
     column beforeunload=before:
+      button "New window" press=another
       Editor()
 
 component Editor:
@@ -137,7 +143,9 @@ Put `report:` on the component that owns the list. A component inside a `for` ro
 
 With no reports, `saving` is false. Visits to the same address count separately. A sheet covering an editor or a switch to another tab keeps the editor's report while it stays mounted. Popping the page removes its report as soon as navigation commits. If a write must block Quit after the page is gone, let the app own the write.
 
-On macOS, put the listener in a standalone app with one window: `exact check macos` refuses it in an app with a collection, an account or a `workspace`, and in one that can open another window or calls `restartSession`. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
+On macOS, each standalone window reads only its own editors' reports. Close asks just that window. Quit asks each window in turn, including hidden windows. If the app uses `cancelClose()`, a veto pauses Quit. Call `close()` to continue to the next window or `cancelClose()` to stop Quit and leave the windows open. While Quit waits for an answer, other windows ignore Close and `close()`. Without `cancelClose()`, the first veto stops Quit.
+
+`exact check macos` refuses the listener in an app with a collection, an account, a `workspace`, an embedded route such as `route-panel`, or `host.macos.document`, or one that calls `restartSession`. The close button and ⌘W ask before hiding a window kept by `keepRunning` or a status item. Calling `hideWindow()` directly skips the question. ⌘Q and Quit from the Dock ask even when the window is hidden. A veto brings the window back.
 
 To answer after a save on macOS, include both `close()` and `cancelClose()` in the app. Call `close()` on success to finish the original close or quit. Call `cancelClose()` when the person stays or the save fails. Every vetoed quit needs an answer, since macOS can be waiting to log out or restart. Without a call to `cancelClose()` in the app, a veto cancels Quit immediately and a later `close()` closes only the window.
 

@@ -112,6 +112,20 @@ fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
     assert!(fs::read_to_string(out.path().join("AppModules.swift"))
         .unwrap()
         .contains("exactModule"));
+    let source = include_str!("mail/unload.contract").replace(
+        "      input value=draft",
+        "      route-panel width=24 height=24\n      input value=draft",
+    );
+    fs::write(app.join("app.contract"), source).unwrap();
+    let guarded = exact_macos::build::compile_app_plan(app).unwrap().0;
+    let errors = admit_plan(&guarded, app, false).unwrap_err();
+    assert!(
+        errors.iter().any(
+            |error| error.key.as_deref() == Some("handlers.event.beforeunload")
+                && error.message.contains("route-panel")
+        ),
+        "{errors:?}"
+    );
     let contract_source = include_str!("package/Panel.contract")
         .replace("        route-panel width=24 height=24", "");
     fs::write(app.join("app.contract"), contract_source).unwrap();

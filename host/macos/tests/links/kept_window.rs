@@ -47,7 +47,7 @@ fn macos_reminder_tap_reads_only_what_every_app_declares() {
 }
 
 #[test]
-fn beforeunload_requires_a_permanent_root_in_one_standalone_window() {
+fn beforeunload_requires_a_permanent_root_in_a_standalone_app() {
     use exact_macos::admit::admit_plan;
     use std::path::Path;
     let source = include_str!("../mail/unload.contract");
@@ -78,8 +78,8 @@ fn beforeunload_requires_ownership_of_the_window_and_session() {
             check_macos_product(&plan, app.path(), None, origin, account, true, true).unwrap_err();
         assert!(format!("{errors:?}").contains(reason), "{errors:?}");
     };
-    refused(source, true, false, "one standalone window");
-    refused(source, false, true, "one standalone window");
+    refused(source, true, false, "a standalone app");
+    refused(source, false, true, "a standalone app");
     refused(
         &source.replace(" beforeunload=before", ""),
         false,
@@ -94,14 +94,37 @@ fn beforeunload_requires_ownership_of_the_window_and_session() {
                 &format!("dirty = false\n    {command}(path(\"home\"))\n  view:")
             )
         );
-        refused(&routed, false, false, "one standalone window");
+        if command == "openWindow" {
+            let plan = contract::compile(&routed).unwrap();
+            check_macos_product(&plan, app.path(), None, false, false, true, true).unwrap();
+        } else {
+            refused(&routed, false, false, "a standalone app");
+        }
     }
     let manifest = serde_json::json!({"host":{"macos":{"workspace":{
         "panes":["source","items","detail"], "dividers":["left","right"],
         "documentField":"body","documentTitle":"title","rows":"rows"
     }}}});
     std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
-    refused(source, false, false, "one standalone window");
+    refused(source, false, false, "a standalone app");
+}
+
+#[test]
+fn beforeunload_leaves_package_save_review_to_appkit() {
+    use exact_macos::admit::check_macos_product;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/document");
+    let path = dir.join("app.contract");
+    let source = include_str!("../document/app.contract").replace(
+        "  view:\n    column:",
+        "  action before:\n    preventDefault()\n  view:\n    column beforeunload=before:",
+    );
+    let plan = contract::compile_path_source(&path, &source).unwrap();
+    let errors = check_macos_product(&plan, &dir, None, false, false, true, true).unwrap_err();
+    assert!(
+        errors[0].key.as_deref() == Some("handlers.event.beforeunload")
+            && errors[0].message.contains("host.macos.document"),
+        "{errors:?}"
+    );
 }
 
 #[test]

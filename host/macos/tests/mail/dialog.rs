@@ -384,6 +384,21 @@ component Draft(dirty: bool):
   view:
     text "Draft"
 "#;
+    let source = format!("routes nav:\n  home \"/\"\n{source}")
+        .replace(
+            "  action before:",
+            r#"  action another:
+    openWindow("/", reuse=false)
+  action changeDraft:
+    dirty = true
+  action before:"#,
+        )
+        .replace(
+            "      Draft(dirty=dirty)",
+            r#"      Draft(dirty=dirty)
+      button "New" testId="new" press=another
+      button "Edit" testId="edit" press=changeDraft"#,
+        );
     exercise_list_fixture(false, "Unload", &source, include_str!("UnloadWindow.swift"));
 }
 
