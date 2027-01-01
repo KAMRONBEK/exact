@@ -191,7 +191,7 @@ fn migration_agrees_with_check_about_data() {
             &["ios", "macos", "linux"],
         ),
         (
-            "On macOS and iPad, an app can open several windows over local or account rows.",
+            "On Linux, the windows of an app share its local rows.",
             &plain,
             rows(
                 "routes nav:\n  home \"/\"\n",
@@ -200,7 +200,7 @@ fn migration_agrees_with_check_about_data() {
                 "      button \"Another\" press=another\n",
             ),
             // Android opens the second window, which then closes.
-            &["ios", "macos", "android"],
+            &["ios", "macos", "android", "linux"],
         ),
         (
             "On macOS and iPad, an app can open several windows over local or account rows.",

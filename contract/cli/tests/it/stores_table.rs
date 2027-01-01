@@ -7,6 +7,7 @@ use std::path::Path;
 /// A kind of member. In each text `§draft` is `desk.draft` with a store and `draft` by hand, and
 /// `{a|b}` is `a` with a store and `b` by hand. `~focus` is `focus` in a store and `heldfocus` by
 /// hand: the plan keeps one copy of a text, which `focus` by hand would share with the command.
+#[derive(Clone, Copy)]
 struct Kind {
     name: &'static str,
     members: &'static str,
@@ -26,6 +27,9 @@ struct Kind {
     /// The call breaks the `where` of a parameter. An inject by hand has no `where`, so there only
     /// the owner refuses the call. A reader of a store refuses it too.
     bounded: bool,
+    /// The members without a `where`. Nobody can provide an action by hand whose parameter has
+    /// one, so there the store makes the plan that these members make by hand.
+    unbounded: Option<&'static str>,
 }
 
 const NOTHING: Kind = Kind {
@@ -38,6 +42,7 @@ const NOTHING: Kind = Kind {
     call: "ran = true",
     alike: false,
     bounded: false,
+    unbounded: None,
 };
 
 const KINDS: &[Kind] = &[
@@ -59,6 +64,7 @@ const KINDS: &[Kind] = &[
         injects: &[("count", "number", "count")],
         when: "§count > 0",
         call: "§put(2)",
+        unbounded: Some("  state count: number = 0\n  action put(to: number):\n    count = to\n"),
         ..NOTHING
     },
     Kind {
@@ -673,6 +679,13 @@ fn a_store_and_its_members_by_hand_are_one_program() {
                         differ.push(format!("{cell}\n    store: {store:.200?}"));
                     }
                     continue;
+                }
+                let provided = matches!(used, Use::ReaderCall | Use::OwnerArm | Use::ReaderArm);
+                if let Some(members) = kind.unbounded.filter(|_| provided) {
+                    if hand != Err("type-refinement-unproved at `put`".to_owned()) {
+                        differ.push(format!("{cell}\n    hand: {hand:.200?}"));
+                    }
+                    hand = outcome(&app(&Kind { members, ..*kind }, used, screen, true), used);
                 }
                 let alike = kind.alike && used != Use::Owner && store.is_ok() && hand.is_ok();
                 if store == hand || alike {

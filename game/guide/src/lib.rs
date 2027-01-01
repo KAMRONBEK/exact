@@ -860,12 +860,11 @@ mod tests {
         // 1,050 lines, 186 for the physics chapter, two for bloom, four for a new game's commands,
         // six for the lit-3D summary and 3D starter pointer, two for the public docs notice, two
         // for a window's store and a blob its start cannot open, one for the Mac's Metal
-        // compiler, 12 for the GPU times of a held native run, and 38 for the chapter list and
-        // the headings of chapter 5, and 35 for
-        // meshes and masks.
+        // compiler, 12 for the GPU times of a held native run, 38 for the chapter list and the
+        // headings of chapter 5, 35 for meshes and masks, and 38 for a game in a Linux app.
         assert!(
-            GUIDE.lines().count() <= 1_338,
-            "GUIDE.md exceeds 1,338 lines"
+            GUIDE.lines().count() <= 1_376,
+            "GUIDE.md exceeds 1,376 lines"
         );
     }
 
