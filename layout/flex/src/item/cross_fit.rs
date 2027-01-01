@@ -59,6 +59,12 @@ impl Item {
         tree.deps(self.node).available_block != 0
             || tree.hints(self.node).intrinsic_depends_on_block != 0
     }
+    /// Whether a minimum in pixels decides the width of a row's item that does not grow.
+    pub(super) fn at_minimum_width(&self, s: &BoxStyle) -> bool {
+        let m = &self.metrics;
+        s.min_size[0].is_nonneg_finite_px()
+            && (m.max[0] == Some(m.min[0]) || self.base.is_some_and(|v| v + m.edges[0] <= m.min[0]))
+    }
     pub(super) fn fits_column_at_height(&self) -> bool {
         matches!(self.cross_limit, CrossLimit::ColumnMinimum(_))
     }
