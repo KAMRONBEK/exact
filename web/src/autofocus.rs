@@ -31,8 +31,6 @@ pub(crate) fn on_arrival(plan: &Plan) -> bool {
 
 fn script(plan: &Plan, root: &str, embed: bool) -> String {
     let source = select_template(include_str!("autofocus.js"), "embed", embed);
-    let arrival = on_arrival(plan);
-    let source = select_template(&source, "arrival", arrival);
     // In a client shell the router decides about a field that comes with an answer.
     let late = crate::resource_heading::late_field(plan);
     let source = select_template(&source, "window", crate::list_window::enabled(plan));

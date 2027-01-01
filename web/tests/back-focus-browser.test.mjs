@@ -179,10 +179,26 @@ component App:
 });
 
 describe('an autofocus field that mounts beside a dialog, a list or a route takes the focus', () => {
-  let dir, sites;
+  let dir, sites, transaction;
   beforeAll(() => {
     dir = mkdtempSync(join(tmpdir(), 'exact-mounted-field-'));
     const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    // A focus command anywhere in the app selects the ordered command queue.
+    transaction = publishLiteral(dir, 'transaction', `routes nav:
+  home "/"
+component App:
+  state editing = false
+  action begin:
+    editing = true
+    showModal("editor")
+  view:
+    column:
+      button "Begin" press=begin
+      dialog id="editor" aria-label="Editor":
+        button "Stop" commandfor="editor" command="close"
+        if editing:
+          input autofocus=true aria-label="Edit"
+`, cli);
     const source = `keyframes out:
   to opacity=0
 routes nav:
@@ -191,6 +207,11 @@ routes nav:
 component App:
   state open = false
   state more = false
+  state prompt = false
+  action shortcut(key: string):
+    if key == "F2":
+      prompt = true
+      showModal("warns")
   action rename:
     open = true
   action act:
@@ -221,9 +242,12 @@ component App:
             button "Fade" commandfor="fades" command="show-modal"
             dialog id="fades" aria-label="Fades" -exact-exit-animation="out 40ms linear both":
               button "Leave" press=rename commandfor="fades" command="close"
+            button "Shortcut" keydown=shortcut
             button "Warn" commandfor="warns" command="show-modal"
             dialog id="warns" aria-label="Warns" cancel=rename:
               button "Stay"
+              if prompt:
+                input autofocus=true aria-label="Confirm"
             button "Done" press=done
             button "Other" id="other"
             button "Later" press=later
@@ -251,6 +275,12 @@ component App:
   for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
     const browser = await suiteBrowser(engine);
     try {
+      await inBrowser(browser, transaction, 'precommit', async ({page, open, errors}) => {
+        await open('/');
+        await page.getByText('Begin').click();
+        expect(await page.evaluate(focusedName), 'a field added while opening the dialog').toBe('Edit');
+        expect(errors).toEqual([]);
+      });
       for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
         const focused = () => page.evaluate(focusedName);
         const reaches = name => page.waitForFunction(({source, name}) => (0, eval)(`(${source})`)() === name,
@@ -273,6 +303,11 @@ component App:
         await press('Done');
         // A pointer click need not focus a button. Use the keyboard to test focus restoration.
         const enter = name => page.getByRole('button', {name, exact: true}).press('Enter');
+        await page.getByRole('button', {name: 'Shortcut'}).press('F2');
+        expect(await focused(), 'a field added before the queued dialog opens').toBe('Confirm');
+        await page.keyboard.press('Escape');
+        await reaches('Name');
+        await enter('Done');
         await enter('Ask');
         await enter('Keep');
         expect(await focused(), 'a dialog that stays open').toBe('Keep');
@@ -416,6 +451,32 @@ component App:
           expect(await page.getByLabel('Reply').isVisible()).toBe(true);
           expect(await focused(), `${step} before the field arrives in the same task`).toBe('body');
         }
+
+        await visit('Book');
+        await page.evaluate(() => document.addEventListener('click', e => e.stopPropagation(), {once: true}));
+        await page.getByRole('button', {name: 'Other book'}).press('Enter');
+        await page.evaluate(() => document.activeElement.blur());
+        await load();
+        expect(await focused(), 'an answer after a stopped click').toBe('body');
+
+        // Hold the arrival frame until a second turn has mounted the field.
+        await open('/');
+        await page.waitForFunction(() => document.activeElement.textContent === 'Book');
+        await page.evaluate(() => {
+          const frame = requestAnimationFrame, pending = [];
+          window.requestAnimationFrame = callback => pending.push(callback);
+          window.releaseFrames = () => {
+            window.requestAnimationFrame = frame;
+            pending.forEach(callback => frame(callback));
+          };
+        });
+        await page.keyboard.press('Enter');
+        await page.waitForSelector('h1', {state: 'attached'});
+        await page.getByRole('button', {name: 'Load', exact: true}).press('Enter');
+        expect(await focused(), 'a press before the arrival frame').toBe('Reply');
+        await page.evaluate(() => releaseFrames());
+        await settled(page);
+        expect(await focused()).toBe('Reply');
 
         await visit('Plain');
         await load();

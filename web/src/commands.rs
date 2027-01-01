@@ -926,6 +926,17 @@ pub(crate) fn turn_template(plan: &Plan, template: &str, popovers: bool) -> Resu
     let mut template = template.to_owned();
     for (marker, parts) in TRANSACTION {
         let mut code = optional(transaction, || stack(parts, popovers));
+        // Both dialog queues choose a target before the mount observer runs.
+        if marker == "/*turn.effects*/"
+            && selection.dialog
+            && crate::autofocus::mounts_later(plan, true)
+        {
+            let pending = choose(transaction, "_d.length", "browserCommands?.length");
+            code.insert_str(
+                0,
+                &format!("if({pending})for(const n of r.querySelectorAll('dialog [data-exact-af]'))n.autofocus=true;"),
+            );
+        }
         if marker == PREPARE_DIALOGS && selection.dialog {
             if !transaction {
                 code.push_str("prepareBrowserDialogs();");

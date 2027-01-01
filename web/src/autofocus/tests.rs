@@ -77,5 +77,5 @@ component App:
         .unwrap();
     let script = std::str::from_utf8(script.1).unwrap();
     assert!(script.contains("function routeArrive("));
-    assert!(!script.contains("_arriving"));
+    assert!(!script.contains("data-exact-af"));
 }

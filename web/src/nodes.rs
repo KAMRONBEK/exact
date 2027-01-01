@@ -763,7 +763,12 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
     // Let the observer set the attribute once the field is connected.
     let focus = crate::control_emission::pick(
         crate::autofocus::mounts_later(plan, true),
-        "if(name==='autofocus'&&!node.isConnected)node.dataset.exactAf='';else ",
+        // Sample dispatch while writing. The observer may run after the event has ended.
+        if crate::resource_heading::late_field(plan) {
+            "if(name==='autofocus'&&!node.isConnected)node.dataset.exactAf=r._pressEvent?.eventPhase||'';else "
+        } else {
+            "if(name==='autofocus'&&!node.isConnected)node.dataset.exactAf='';else "
+        },
     );
     if presence || muted || !image.is_empty() || !focus.is_empty() {
         let guard = [
