@@ -97,7 +97,9 @@ pub(super) fn root_warning(
     roots: &[String],
     signed: bool,
 ) -> Option<Diagnostic> {
-    let source = app_root(&request.cwd);
+    let path = contract::delivery_file(&request.cwd);
+    let source = app_root(&path);
+    let file = path.file_name()?.to_str()?;
     let keys = request.string("keys").map(|keys| request.cwd.join(keys));
     let mut newest = Vec::new();
     for text in roots {
@@ -111,17 +113,25 @@ pub(super) fn root_warning(
             continue;
         };
         let (held, later) = (root.version, other.version);
-        let (message, fix) = if !signer::roots::Roots::follows(keys.as_deref(), text, next) {
-            (format!("The app's delivery.json has root {later}, and no signatures were found that lead to it from root {held} of this release. Name the folder with the newest roots.json in --keys, or restore the delivery.json of this app."), ("push", "Show the options"))
+        let follows = signer::roots::Roots::follows(keys.as_deref(), text, next);
+        let remedy = if request.verb == "sign" {
+            "Copy every file listed by `exact keys renew` into the folder named by --keys, including roots.json and any new private release keys from --new-release-keys. Keep the sequence file. Sign again with a higher sequence and the manifest in a new output folder."
+        } else if follows {
+            "Sign the release again with the newest roots.json."
+        } else {
+            "Name the folder with the newest roots.json in --keys."
+        };
+        let (message, fix) = if !follows {
+            (format!("The app's {file} has root {later}, and no signatures were found that lead to it from root {held} of this release. {remedy} If {file} belongs to another app, restore the file for this app."), (request.verb, "Show the options"))
         } else if signed {
-            (format!("This release is signed under root {held}, and the app's delivery.json has root {later}. Sign the release again with the newest roots.json."), ("sign", "Review the signing inputs"))
+            (format!("This release is signed under root {held}, and the app's {file} has root {later}. {remedy}"), ("sign", "Review the signing inputs"))
         } else {
             newest.push(other.clone());
             continue;
         };
         return Some(
             Diagnostic::new(ids::CHECK_WARNING, message)
-                .actual("delivery.json")
+                .actual(file)
                 .fix(super::help::step(fix.0, fix.1)),
         );
     }
@@ -130,11 +140,13 @@ pub(super) fn root_warning(
 
 /// Warns of a root that has run out or has less than 30 days left.
 pub(super) fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
+    let path = contract::delivery_file(Path::new(""));
+    let file = path.to_str()?;
     let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
-    let notice = signer::roots::notice(root, now)?;
+    let notice = signer::roots::notice(root, now, file)?;
     Some(
         Diagnostic::new(ids::CHECK_WARNING, notice)
-            .actual("delivery.json")
+            .actual(file)
             .fix(super::help::step(
                 "keys renew",
                 "Show how to renew the root",
@@ -142,9 +154,28 @@ pub(super) fn expiry_warning(root: &exact_trust::RootMetadata) -> Option<Diagnos
     )
 }
 
+pub(super) fn archive_warning(root: &exact_trust::RootMetadata) -> Option<Diagnostic> {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).ok()?.as_secs();
+    let when = signer::roots::expiry(root, now)?;
+    let date = super::feedback::session::format_utc_rfc3339(root.expires_at);
+    let message = format!(
+        "Root {} in this archive {when} ({date}). Check the published release for a newer root before renewing. Apps that already took a newer root can keep updating. Renewal leaves the archive unchanged.",
+        root.version
+    );
+    Some(
+        Diagnostic::new(ids::CHECK_WARNING, message)
+            .actual("delivery.json")
+            .fix(super::help::step("push", "Review the release options")),
+    )
+}
+
+pub(super) fn source_warning(app: &Path) -> Option<Diagnostic> {
+    expiry_warning(&app_root(&contract::delivery_file(app))?.1)
+}
+
 /// The root in the delivery.json of the app's source.
-fn app_root(app: &Path) -> Option<(String, exact_trust::RootMetadata)> {
-    let bytes = std::fs::read(contract::delivery_file(app)).ok()?;
+fn app_root(file: &Path) -> Option<(String, exact_trust::RootMetadata)> {
+    let bytes = std::fs::read(file).ok()?;
     let (app, root) = exact_delivery::DeliveryBootstrap::parse_for_launch(&bytes).ok()?;
     Some((app.root_text, root))
 }

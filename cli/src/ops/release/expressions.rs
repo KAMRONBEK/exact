@@ -98,11 +98,16 @@ impl Build {
         if !missing.is_empty() {
             return Err(format!("The selected build does not list {} in delivery.json. Ship a build with these capabilities or check a prepared update with its recovery plan.", missing.join(", ")));
         }
-        Ok(Outcome::new(
+        let mut out = Outcome::new(
             json!({"state":"checked", "target":"ios-arm64", "bootstrap_sha256":bootstrap,
                    "plan_decoding":"pending"}),
             "Checked the iOS source plan. Check the prepared update separately before publishing.",
-        ))
+        );
+        if let Ok((_, root)) = exact_trust::parse_root(installed.root_text.as_bytes()) {
+            out.findings
+                .extend(crate::ops::signing::archive_warning(&root));
+        }
+        Ok(out)
     }
 
     pub fn receipt(&self, mut out: Outcome) -> Outcome {

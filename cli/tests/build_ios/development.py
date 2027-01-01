@@ -121,6 +121,14 @@ extendedKeyUsage = codeSigning
                     "-inkey", cls.root / "key", "-signer", cls.root / "cert", data=data)
 
 
+class MacDelivery(Identity):
+    def test_sign(self):
+        bundle = Path(sys.argv[2])
+        tool("codesign", "--force", "--keychain", self.chain, "--sign", self.sha1,
+             "--timestamp=none", bundle)
+        tool("codesign", "--verify", "--strict", bundle)
+
+
 class MacHandoff(Identity):
     def test_handoff(self):
         identifier = "org.example.shelf"
@@ -1152,7 +1160,9 @@ if __name__ == "__main__":
         with patch.object(dev, "run", signing_step):
             dev.main()
         sys.exit()
-    if sys.argv[1] == "mac":
+    if sys.argv[1] == "delivery":
+        suite = "MacDelivery"
+    elif sys.argv[1] == "mac":
         suite = "MacHandoff"
         MacHandoff.name = sys.argv[4]
     elif sys.argv[1] == "domains":

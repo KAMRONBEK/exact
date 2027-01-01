@@ -543,3 +543,21 @@ fn exact_dev_keeps_the_last_page_while_its_variant_is_undeclared() {
     std::fs::write(&file, manifest().to_string()).unwrap();
     wait("built (");
 }
+
+#[test]
+fn policy_warning_renews_the_selected_variant() {
+    let app = notes(HI);
+    let dev = stream("org.example.notes.dev", 8, "macos-arm64");
+    std::fs::write(app.0.join("delivery.dev.json"), dev).unwrap();
+    let (ok, out) = exact_with("dev", &app.0, &["push", "--check"]);
+    let warning = &out["findings"][0];
+    assert!(
+        ok && warning["actual"] == "delivery.dev.json"
+            && warning["message"]
+                .as_str()
+                .unwrap()
+                .contains("exact keys renew delivery.dev.json")
+            && !warning.to_string().contains("delivery.json"),
+        "{out}"
+    );
+}

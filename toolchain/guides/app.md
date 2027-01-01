@@ -233,9 +233,15 @@ sequence file between updates. Use one directory per target and channel.
 
 ### Renew the root
 
-An installed app takes no update once its newest root has run out. `exact sign`
-and `exact push` warn when fewer than 30 days are left. Renew the root on the
-machine that holds `root.pk8`. The command needs only files:
+When fewer than 30 days remain, `exact sign` and `exact push` warn about root
+expiry. `exact push --check` reads the app's source. With `EXACT_VARIANT=dev`,
+use `delivery.dev.json` as the input below and copy the result back to that file.
+
+`exact push ios --check --against` reports the date for the archived build.
+Renewal leaves that archive unchanged. Check the published release for a newer
+root first. Apps that already took it can keep updating.
+
+Renew on the machine that holds `root.pk8`. The command needs only files.
 
 ```sh
 exact keys renew ../my-app/delivery.json --keys ../private/notes
@@ -252,6 +258,9 @@ wrote, so the result builds again. Then:
    Leave the `sequence` file there as it is. Each renewal also lists the replaced
    release keys that are in use, in case an earlier copy was missed.
 3. Publish a release with a higher sequence, even if the app did not change.
+   If `exact sign` already signed under the old root, repeat step 2. Put the
+   manifest in a new output folder and sign again with a higher sequence.
+   The first attempt wrote `update.json` and reserved its sequence.
 
 Keep passing the `delivery.json` of the shipped binary to `--bootstrap` or
 `--against`. The release carries the roots that lead from there to the newest
@@ -259,7 +268,18 @@ one, and the app checks each of them. This works after the shipped root has run
 out too, so a late renewal still reaches installed apps. Once the root in the
 app's own `delivery.json` has run out, `exact push macos` asks for step 1 first.
 
-The same command changes what the root allows:
+For example, from the Mac app's source directory, check and publish the next
+release against the app you shipped. Use the same output directory for both
+commands so the check includes the previous release.
+
+```sh
+exact push macos --check --against ../installed/Notes.app \
+  --keys ../private/notes/release --out ../origin
+exact push macos --against ../installed/Notes.app \
+  --keys ../private/notes/release --sequence 4 --commit "$revision" --out ../origin
+```
+
+These options to `exact keys renew` change what the root allows.
 
 - `--new-root-key` replaces the root key. The new one is `root.<version>.pk8`.
   Keep it offline. Renewals no longer need the old key.

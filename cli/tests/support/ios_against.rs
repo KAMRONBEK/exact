@@ -239,3 +239,52 @@ fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
         "{next:?}"
     );
 }
+
+#[test]
+fn ios_against_warns_when_the_archived_root_runs_out_soon() {
+    let (_, bootstrap) = ios_fixture();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    let out = source_check(source, source, &bootstrap);
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("runs out in less than a day")),
+        "{out:?}"
+    );
+}
+
+#[test]
+fn an_expired_archive_does_not_imply_that_installs_lack_a_renewal() {
+    let (mut fixture, bootstrap) = ios_fixture();
+    fixture.root.issued_at = 1_699_999_000;
+    fixture.root.expires_at = 1_700_000_000;
+    let mut archive: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+    archive["root_text"] = String::from_utf8(fixture.bootstrap().root_bytes)
+        .unwrap()
+        .into();
+    let source = "component App:\n  view:\n    text \"Hello\"\n";
+    let out = source_check(source, source, &serde_json::to_vec(&archive).unwrap());
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    let message = &out.findings[0].message;
+    assert!(
+        message.contains("archive")
+            && message.contains("2023-11-14")
+            && message.contains("published")
+            && !message.contains("Installed apps take no update"),
+        "{message}"
+    );
+}
+
+#[test]
+fn policy_check_warns_when_the_source_root_runs_out_soon() {
+    let (_, bootstrap) = ios_fixture();
+    let out = super::super::run("exact push --check", &[("delivery.json", &bootstrap)]).0;
+    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(
+        out.findings
+            .iter()
+            .any(|f| f.message.contains("runs out in less than a day")),
+        "{out:?}"
+    );
+}

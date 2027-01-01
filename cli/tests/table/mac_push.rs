@@ -109,7 +109,29 @@ component App:
     run("build macos --release --out installed", true);
     let bundle = dir.join("installed/Reader.app");
     let resources = bundle.join("Contents/Resources");
-    let installed = fs::read(resources.join("delivery.json")).unwrap();
+    // Date the shipped root 91 days back before signing the app. The host and
+    // publisher then see the same expired root without setting the machine clock.
+    let old = signing::expired_first_root(dir);
+    let file = resources.join("delivery.json");
+    let mut shipped: exact_delivery::DeliveryBootstrap =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    shipped.root_text = old.root_text;
+    let installed = serde_json::to_vec(&shipped).unwrap();
+    fs::write(&file, &installed).unwrap();
+    assert!(Command::new("/usr/bin/python3")
+        .args(["-IB", "tests/build_ios/development.py", "delivery"])
+        .arg(&bundle)
+        .status()
+        .unwrap()
+        .success());
+    let renew = |options: &str| {
+        run(
+            &format!("keys renew delivery.json --keys private {options}"),
+            true,
+        );
+        fs::copy(dir.join("private/delivery.json"), dir.join("delivery.json")).unwrap();
+    };
+    renew("--new-release-keys");
     let mut incomplete: Value = serde_json::from_slice(&installed).unwrap();
     incomplete
         .as_object_mut()
@@ -231,6 +253,13 @@ component App:
     let why = format!("{:?}", mismatch.findings);
     assert!(why.contains("expression code"), "{why}");
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    let check = || {
+        run(
+            "push macos --check --against installed/Reader.app --keys private/release --out origin",
+            true,
+        );
+    };
+    check();
     let valid = publish(3, "installed/Reader.app");
     let published = fs::read(&head).unwrap();
     let restored = serve(
@@ -248,8 +277,7 @@ component App:
         restored.as_array().unwrap().contains(&json!("Before 1")),
         "{restored}"
     );
-    drop(listener);
-    for name in ["second", "third"] {
+    let offline = |name: &str, expected: &str| {
         assert!(launch(name, "wait-for:answer:10000")
             .arg("--exact-exit-after-probe")
             .status()
@@ -260,10 +288,10 @@ component App:
             probe["texts"]
                 .as_array()
                 .unwrap()
-                .contains(&json!("After 3")),
+                .contains(&json!(expected)),
             "{probe}"
         );
-    }
+    };
 
     edit("Later", 4, r#" title="Tip""#);
     let refused = run(
@@ -276,11 +304,32 @@ component App:
         reason.contains("tooltips") && reason.contains("ship a new executable"),
         "{reason}"
     );
-    assert_eq!(fs::read(head).unwrap(), published);
+    assert_eq!(fs::read(&head).unwrap(), published);
     assert_eq!(
         fs::read_to_string(dir.join("private/release/sequence")).unwrap(),
         "3"
     );
+
+    renew("");
+    edit("Renewed", 4, "");
+    check();
+    let next = publish(4, "installed/Reader.app");
+    let update: Value = serde_json::from_slice(&fs::read(&head).unwrap()).unwrap();
+    assert_eq!(update["root_chain"].as_array().unwrap().len(), 2);
+    let staged = serve(
+        &next,
+        "fourth",
+        "wait-for:answer:10000;wait-for:selected:15000",
+        false,
+    );
+    assert!(
+        staged.as_array().unwrap().contains(&json!("After 3")),
+        "{staged}"
+    );
+    drop(listener);
+    offline("second", "Renewed 4");
+    offline("third", "Renewed 4");
+    assert_eq!(fs::read(file).unwrap(), installed);
 }
 
 #[test]

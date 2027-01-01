@@ -359,7 +359,7 @@ fn a_release_leads_back_as_many_roots_as_the_host_follows() {
 fn a_root_with_less_than_30_days_left_is_named() {
     let stream = Stream::new(true);
     let (_, root) = DeliveryBootstrap::parse_for_launch(&stream.builds[0]).unwrap();
-    let at = |left: u64| notice(&root, root.expires_at - left);
+    let at = |left: u64| notice(&root, root.expires_at - left, "delivery.json");
     assert_eq!(at(30 * DAY), None);
     for (left, text) in [
         (30 * DAY - 1, "Root 1 runs out in 29 days"),
@@ -894,4 +894,69 @@ fn a_check_reads_only_the_list_in_the_keys_folder() {
     let roots = Roots::between(Some(&release), &app(0), &app(2));
     mode(0o700);
     assert_eq!(roots.unwrap().newest().version, 3);
+}
+
+#[test]
+fn renewal_holds_the_signers_lock_until_the_files_are_ready() {
+    let stream = Stream::new(true);
+    let dir = stream.dir();
+    let release = dir.join("release");
+    drop(lock(&release).unwrap());
+    let probe = fs::OpenOptions::new()
+        .write(true)
+        .open(release.join("lock"))
+        .unwrap();
+    renew_with(
+        &dir,
+        &dir.join("delivery.json"),
+        change("release"),
+        NOW + 1,
+        |path, bytes| {
+            assert!(matches!(
+                probe.try_lock(),
+                Err(std::fs::TryLockError::WouldBlock)
+            ));
+            replace(path, bytes)
+        },
+    )
+    .unwrap();
+    probe.try_lock().unwrap();
+}
+
+#[test]
+fn renewal_checks_the_stream_even_when_the_first_root_is_forgotten() {
+    let mut stream = Stream::new(true);
+    for n in 1..=17 {
+        stream.renew(Change::default(), NOW + n);
+    }
+    let dir = stream.dir();
+    let mut roots = Roots::read(&dir).unwrap().unwrap();
+    let now = NOW + 100 * DAY;
+    assert_eq!(
+        roots.fit(roots.bytes().unwrap().len() - 1, now).unwrap(),
+        Some(1)
+    );
+    roots.write(&dir).unwrap();
+    roots.write(&dir.join("release")).unwrap();
+    let output = dir.join("delivery.json");
+    for (field, replacement) in [
+        ("example.app", "other"),
+        ("stable", "other"),
+        ("ios-arm64", "macos-arm64"),
+    ] {
+        let other = stream.temp.path().join(field);
+        let config = stream.temp.path().join("config.json");
+        fs::write(&config, CONFIG.replace(field, replacement)).unwrap();
+        keys(&other, &config, NOW, true).unwrap();
+        let foreign = fs::read(other.join("delivery.json")).unwrap();
+        fs::write(&output, &foreign).unwrap();
+        let error = why(stream.try_renew(17, Change::default(), now));
+        assert!(
+            error.contains("different domain, channel or target"),
+            "{error}"
+        );
+        assert_eq!(fs::read(&output).unwrap(), foreign);
+    }
+    fs::write(&output, &stream.builds[0]).unwrap();
+    stream.try_renew(17, Change::default(), now).unwrap();
 }

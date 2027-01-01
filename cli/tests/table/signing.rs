@@ -1,5 +1,6 @@
 use super::*;
 use sha2::{Digest, Sha256};
+use std::path::Path;
 
 pub fn offline_signing() -> [String; 3] {
     let config = br#"{"domain":"example.app","channel":"stable","origin":"https://example.org","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
@@ -450,11 +451,36 @@ fn a_renewal_does_not_print_the_keys_folder() {
     assert!(!said.contains(feed.dir.0.to_str().unwrap()), "{said}");
 }
 
-#[test]
-fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
-    use exact_delivery::{DeliveryBootstrap, MAC_HOST};
+pub(super) fn expired_first_root(dir: &std::path::Path) -> exact_delivery::DeliveryBootstrap {
+    use exact_delivery::DeliveryBootstrap;
     use exact_trust::{encode_envelope, key_id, serialize_root, SignatureEntry};
     use ring::signature::{Ed25519KeyPair, KeyPair};
+    // The same root, made 91 days ago.
+    let bytes = std::fs::read(dir.join("private/delivery.json")).unwrap();
+    let (mut old, mut root) = DeliveryBootstrap::parse_for_launch(&bytes).unwrap();
+    root.issued_at -= 91 * 86_400;
+    root.expires_at -= 91 * 86_400;
+    let key = std::fs::read(dir.join("private/root.pk8")).unwrap();
+    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
+    let text = serialize_root(&root);
+    let signature = SignatureEntry {
+        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
+        signature: key.sign(text.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    old.root_text = encode_envelope(&text, &[signature]);
+    for name in ["delivery.json", "private/delivery.json"] {
+        std::fs::write(dir.join(name), serde_json::to_vec(&old).unwrap()).unwrap();
+    }
+    let list = serde_json::to_vec(&[&old.root_text]).unwrap();
+    for name in ["private/roots.json", "private/release/roots.json"] {
+        std::fs::write(dir.join(name), &list).unwrap();
+    }
+    old
+}
+
+#[test]
+fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
+    use exact_delivery::MAC_HOST;
     let config = serde_json::json!({
         "domain": "example.app", "channel": "stable", "origin": "https://example.org/update.json",
         "target": "macos-arm64", "runtime_abi": 1, "plan_format": 7, "schema_version": 1
@@ -473,26 +499,7 @@ fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
         exact_cli::run(&args, &dir.0)
     };
     assert_eq!(run("keys config.json --out private").verdict, Verdict::Pass);
-    // The same root, made 91 days ago.
-    let bytes = std::fs::read(dir.0.join("private/delivery.json")).unwrap();
-    let (mut old, mut root) = DeliveryBootstrap::parse_for_launch(&bytes).unwrap();
-    root.issued_at -= 91 * 86_400;
-    root.expires_at -= 91 * 86_400;
-    let key = std::fs::read(dir.0.join("private/root.pk8")).unwrap();
-    let key = Ed25519KeyPair::from_pkcs8(&key).unwrap();
-    let text = serialize_root(&root);
-    let signature = SignatureEntry {
-        key_id: key_id(key.public_key().as_ref().try_into().unwrap()),
-        signature: key.sign(text.as_bytes()).as_ref().try_into().unwrap(),
-    };
-    old.root_text = encode_envelope(&text, &[signature]);
-    for name in ["delivery.json", "private/delivery.json"] {
-        std::fs::write(dir.0.join(name), serde_json::to_vec(&old).unwrap()).unwrap();
-    }
-    let list = serde_json::to_vec(&[&old.root_text]).unwrap();
-    for name in ["private/roots.json", "private/release/roots.json"] {
-        std::fs::write(dir.0.join(name), &list).unwrap();
-    }
+    let mut old = expired_first_root(&dir.0);
     old.linked_capabilities.insert(MAC_HOST.into());
     std::fs::write(
         dir.0.join("shipped.json"),
@@ -530,6 +537,15 @@ fn a_mac_push_from_a_source_whose_root_ran_out_names_the_renewed_file() {
 
 #[test]
 fn a_release_under_an_older_root_than_the_app_has_warns_at_once() {
+    missed_transfer("");
+}
+
+#[test]
+fn a_signer_that_missed_replaced_release_keys_can_retry() {
+    missed_transfer("--new-release-keys");
+}
+
+fn missed_transfer(option: &str) {
     let config = br#"{"domain":"example.app","channel":"stable","origin":"https://example.org","target":"ios-arm64","runtime_abi":1,"plan_format":7,"schema_version":1}"#;
     let manifest = br#"{"target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],"linked_capabilities":[],"schema":{"min_read":1,"max_read":1,"writes":1},"assets":{}}"#;
     let dir = Scratch::new(&[("config.json", config), ("next/manifest.json", manifest)]);
@@ -542,22 +558,54 @@ fn a_release_under_an_older_root_than_the_app_has_warns_at_once() {
     let copy = |from: &str, to: &str| std::fs::copy(dir.0.join(from), dir.0.join(to)).unwrap();
     run("keys config.json --out private");
     copy("private/delivery.json", "shipped.json");
-    copy("private/release/roots.json", "stale.json");
-    run("keys renew shipped.json --keys private");
-    copy("private/delivery.json", "delivery.json");
-    // The signing machine did not get the new list.
-    copy("stale.json", "private/release/roots.json");
+    std::fs::create_dir(dir.0.join("signer")).unwrap();
+    for name in ["roots.json", "targets.pk8", "timestamp.pk8", "sequence"] {
+        copy(
+            &format!("private/release/{name}"),
+            &format!("signer/{name}"),
+        );
+    }
     let digest = format!("{:x}", Sha256::digest(manifest));
-    let out = run(&format!("sign next/manifest.json --keys private/release --bootstrap shipped.json --sha256 {digest} --sequence 1 --commit r1"));
-    let [warning] = &out.findings[..] else {
-        panic!("{:?}", out.findings)
+    let sign = |seq| {
+        let folder = format!("out{seq}");
+        std::fs::create_dir(dir.0.join(&folder)).unwrap();
+        copy("next/manifest.json", &format!("{folder}/manifest.json"));
+        run(&format!("sign {folder}/manifest.json --keys signer --bootstrap shipped.json --sha256 {digest} --sequence {seq} --commit r{seq}"))
     };
-    assert!(
-        warning.message.contains("signed under root 1")
-            && warning.message.contains("delivery.json has root 2"),
-        "{}",
-        warning.message
-    );
+    for seq in 1..=2 {
+        let renewal = run(&format!(
+            "keys renew private/delivery.json --keys private {option}"
+        ));
+        copy("private/delivery.json", "delivery.json");
+        let out = sign(seq);
+        let message = &out.findings[0].message;
+        let reason = if seq == 1 {
+            "signed under root 1"
+        } else {
+            "no signatures"
+        };
+        assert!(
+            message.contains(reason)
+                && message.contains("roots.json")
+                && message.contains("--keys")
+                && message.contains("private release keys")
+                && message.contains("higher sequence")
+                && message.contains("new output folder"),
+            "{message}"
+        );
+        if seq == 2 {
+            for file in renewal.result["release_files"].as_array().unwrap() {
+                let file = Path::new(file.as_str().unwrap());
+                let inside = file.strip_prefix("release").unwrap();
+                let [from, to] = [
+                    Path::new("private").join(file),
+                    Path::new("signer").join(inside),
+                ];
+                std::fs::copy(dir.0.join(from), dir.0.join(to)).unwrap();
+            }
+        }
+    }
+    assert!(sign(3).findings.is_empty());
 }
 
 #[test]

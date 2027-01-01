@@ -77,7 +77,7 @@ fn policy(request: &Request) -> Outcome {
             ["exact", "push", "--check", "--profile", profile.as_str()],
         ))]);
     }
-    Outcome::new(
+    let mut out = Outcome::new(
         json!({
             "profile": profile.as_str(),
             "admitted": true,
@@ -88,7 +88,10 @@ fn policy(request: &Request) -> Outcome {
             "Local check ({}) completed with {verdict}. No update was published.",
             profile.as_str()
         ),
-    )
+    );
+    out.findings
+        .extend(crate::ops::signing::source_warning(&request.cwd));
+    out
 }
 
 /// Check iOS source, publish a Mac build or compare prepared releases (LLP 1209.002.000 D3).
