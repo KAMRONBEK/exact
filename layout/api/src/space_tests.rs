@@ -291,3 +291,40 @@ fn a_node_holds_every_greatest_width_it_can() {
         assert_eq!(held(width), None, "{width:?}");
     }
 }
+
+/// A scroller may leave a row where it is at every height exactly when the record of the row
+/// answers for every height.
+#[test]
+fn a_box_keeps_no_outer_height_where_one_record_answers_for_all() {
+    use super::*;
+    let at = |height| ConstraintSpace {
+        available: [Available::MaxContent, Available::Definite(height)],
+        percent_basis: [None, Some(height)],
+        ..Default::default()
+    };
+    let [low, high] = [64, 128].map(LayoutUnit::from_raw).map(at);
+    let flags = [
+        0,
+        SubtreeHints::NODE_NO_OWN_BLOCK_OFFER,
+        SubtreeHints::NODE_NO_OWN_BLOCK_BASIS,
+        SubtreeHints::NODE_NO_OWN_BLOCK_OFFER | SubtreeHints::NODE_NO_OWN_BLOCK_BASIS,
+    ];
+    for (available_block, percentage, calc) in [(0, 0, 0), (1, 0, 0), (1, 1, 0), (1, 0, 1)] {
+        let deps = SubtreeDeps {
+            available_block,
+            percentage: [0, percentage],
+            calc: [0, calc],
+            ..Default::default()
+        };
+        for node_flags in flags {
+            let hints = SubtreeHints {
+                node_flags,
+                ..Default::default()
+            };
+            assert_eq!(
+                ConstraintSpace::keeps_no_outer_height(&deps, hints),
+                low.normalize_for(&deps, hints) == high.normalize_for(&deps, hints)
+            );
+        }
+    }
+}

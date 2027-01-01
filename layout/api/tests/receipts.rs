@@ -50,13 +50,12 @@ fn transition(a: &FragmentArena, scene: &mut SceneModel, root: FragmentId) -> La
 #[test]
 fn small_receipt_operations_reserve_only_the_bytes_they_encode() {
     let parent = Some((node(0), 0));
-    for kind in 0..3 {
+    for kind in 0..2 {
         let ops = (1..=128)
             .map(|i| {
                 let key = (node(i), 0);
                 match kind {
                     0 => ReceiptOp::Remove { key },
-                    1 => ReceiptOp::Reorder { key, ordinal: i },
                     _ => ReceiptOp::Replace {
                         key,
                         parent,
@@ -76,7 +75,7 @@ fn small_receipt_operations_reserve_only_the_bytes_they_encode() {
 }
 
 #[test]
-fn cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts() {
+fn cached_root_return_and_removal_refuse_seeded_receipts() {
     let a = FragmentArena::default();
     let first = add(&a, 1, 1, &[]);
     let second = add(&a, 2, 2, &[]);
@@ -86,14 +85,12 @@ fn cached_root_return_removal_and_same_offset_reorder_refuse_seeded_receipts() {
     let mut scene = SceneModel::default();
     transition(&a, &mut scene, root_a);
     let b = transition(&a, &mut scene, root_b);
-    for seed in 0..3 {
+    for seed in 0..2 {
         let mut faulty = b.clone();
         faulty.ops.retain(|op| {
             !matches!(
                 (seed, op),
-                (0, ReceiptOp::Replace { .. })
-                    | (1, ReceiptOp::Remove { .. })
-                    | (2, ReceiptOp::Reorder { .. })
+                (0, ReceiptOp::Replace { .. }) | (1, ReceiptOp::Remove { .. })
             )
         });
         let mut old = fresh_walk(&a, root_a);

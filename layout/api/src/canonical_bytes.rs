@@ -324,11 +324,7 @@ record!(ShownBox {
     has_edges,
     scrolls_or_has_lines
 });
-record!(Placement {
-    parent,
-    offset,
-    ordinal
-});
+record!(Placement { parent, offset });
 impl Encode for ReceiptOp {
     fn encode(&self, out: &mut Vec<u8>) {
         match self {
@@ -361,11 +357,6 @@ impl Encode for ReceiptOp {
                 out.push(3);
                 key.encode(out);
             }
-            Self::Reorder { key, ordinal } => {
-                out.push(4);
-                key.encode(out);
-                ordinal.encode(out);
-            }
         }
     }
 }
@@ -383,10 +374,9 @@ impl LayoutReceipt {
             size + 13
                 + match op {
                     ReceiptOp::Remove { .. } => 0,
-                    ReceiptOp::Reorder { .. } => 4,
                     ReceiptOp::Replace { parent, .. } => 9 + 12 * usize::from(parent.is_some()),
                     ReceiptOp::Update { .. } => 18,
-                    ReceiptOp::Insert { .. } => 18 + 25,
+                    ReceiptOp::Insert { .. } => 18 + 21,
                 }
         });
         let mut bytes = Vec::with_capacity(capacity);

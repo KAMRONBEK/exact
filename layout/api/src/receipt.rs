@@ -39,11 +39,10 @@ fn insert(f: (FragmentId, &Fragment), placement: Placement) -> ReceiptOp {
     }
 }
 
-fn place(parent: SceneKey, child: &PlacedChild, ordinal: usize) -> Placement {
+fn place(parent: SceneKey, child: &PlacedChild) -> Placement {
     Placement {
         parent: Some(parent),
         offset: child.offset,
-        ordinal: ordinal as u32,
     }
 }
 
@@ -61,11 +60,11 @@ fn emit_fresh_tree(
     let mut at = (frag(store, root), 0);
     ops.push(insert((root, at.0), Placement::default()));
     loop {
-        let (parent, ordinal) = at;
-        if let Some(child) = parent.children.get(ordinal) {
+        let (parent, next) = at;
+        if let Some(child) = parent.children.get(next) {
             at.1 += 1;
             let f = frag(store, child.fragment);
-            let place = place(key(parent), child, ordinal);
+            let place = place(key(parent), child);
             ops.push(insert((child.fragment, f), place));
             if !f.children.is_empty() {
                 stack.push(core::mem::replace(&mut at, (f, 0)));
@@ -122,7 +121,6 @@ impl From<&Fragment> for Geometry {
 pub struct Placement {
     pub parent: Option<SceneKey>,
     pub offset: LayoutPoint,
-    pub ordinal: u32,
 }
 /// What a receipt says of a box. A page's first layout has one of these for each box, so it holds
 /// only what a host reads of all of them. `layout` has the rest. The next flush of the turn can
@@ -174,10 +172,6 @@ pub enum ReceiptOp {
     },
     Remove {
         key: SceneKey,
-    },
-    Reorder {
-        key: SceneKey,
-        ordinal: u32,
     },
 }
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -385,9 +379,47 @@ impl Unmatched {
 
 pub(crate) struct Children {
     ids: Sides<FragmentId>,
-    index: usize,
-    // The walk starts each list at this index. At most one starts late.
-    leading: [usize; 2],
+    at: Aligned,
+}
+/// Where the walk of two lists is.
+#[derive(Clone, Copy)]
+struct Aligned {
+    /// The next child of each.
+    next: [usize; 2],
+    /// How many of those each has before one that the other has too. At most one has any.
+    alone: [usize; 2],
+    /// How far ahead such a child is looked for.
+    reach: usize,
+}
+impl Aligned {
+    const REACH: usize = 2 * CHUNK_SIZE;
+    const START: Self = Self {
+        next: [0; 2],
+        alone: [0; 2],
+        reach: Self::REACH,
+    };
+
+    /// At two different boxes: looks ahead in each list for the one that the other list has here.
+    /// Lists in quite another order soon stop that, as each search without a find halves the next.
+    #[cold]
+    #[inline(never)]
+    fn look_ahead(&mut self, lists: [&ChildList; 2]) {
+        let [old, new] = self.next;
+        let id = |side: usize, at| lists[side].get(at).map(|c: &PlacedChild| c.fragment);
+        let (first, other) = (id(0, old), id(1, new));
+        for n in 1..=self.reach {
+            if id(0, old + n) == other {
+                self.alone[0] = n;
+            } else if id(1, new + n) == first {
+                self.alone[1] = n;
+            } else {
+                continue;
+            }
+            self.reach = Self::REACH;
+            return;
+        }
+        self.reach /= 2;
+    }
 }
 /// The boundaries patched since the fragments being compared were made: the live
 /// fragment of each, and for each node above one how many lie below it. Lent by the
@@ -453,12 +485,6 @@ impl Operations {
                 key,
                 parent: to.parent,
                 offset: to.offset,
-            });
-        }
-        if from.ordinal != to.ordinal {
-            self.push(ReceiptOp::Reorder {
-                key,
-                ordinal: to.ordinal,
             });
         }
     }
@@ -528,23 +554,24 @@ struct Walk<'a, 'b> {
     room: usize,
 }
 impl<'a> Walk<'a, '_> {
-    /// Compares aligned children, from `idx` on, each with all below it, up to
-    /// the first two that are different boxes. `plain`: equal entries hold equal boxes.
+    /// Compares aligned children, each with all below it, up to the first two that are different
+    /// boxes. `plain`: equal entries hold equal boxes.
     #[inline(always)]
     fn pairs(
         &mut self,
         [olds, news]: [&[PlacedChild]; 2],
         (parent, plain): (SceneKey, bool),
-        leading: [usize; 2],
-        idx: &mut usize,
+        lists: [&ChildList; 2],
+        at: &mut Aligned,
     ) -> Unpaired {
+        let (start, mut seen) = (at.next, 0);
         for (o, n) in olds.iter().zip(news) {
             if self.room == 0 {
                 break;
             }
-            let ordinal = *idx;
-            *idx += 1;
             self.room -= 1;
+            let ordinals = start.map(|first| first + seen);
+            seen += 1;
             if !(plain && o == n) {
                 let old = resolve_old(self.store, self.patches, o.fragment);
                 let new = if n.fragment == old.0 {
@@ -552,104 +579,92 @@ impl<'a> Walk<'a, '_> {
                 } else {
                     (n.fragment, frag(self.store, n.fragment))
                 };
-                let from = place(parent, o, ordinal - leading[0]);
-                let to = place(parent, n, ordinal - leading[1]);
+                let from = place(parent, o);
+                let to = place(parent, n);
                 if key(old.1) != key(new.1) {
+                    at.next = ordinals;
+                    at.look_ahead(lists);
+                    if at.alone != [0; 2] {
+                        return [None, None];
+                    }
+                    at.next = ordinals.map(|n| n + 1);
                     return [Some(unpaired(old, from)), Some(unpaired(new, to))];
                 }
                 self.ops.move_child(key(new.1), from, to);
                 if compare_box(old, new, self.patches, self.ops) {
-                    let below = self.below(old, new, 0, [0, 0]);
+                    let below = self.below(old, new, Aligned::START);
                     if !matches!(below, [None, None]) {
+                        at.next = ordinals.map(|n| n + 1);
                         return below;
                     }
                 }
             }
         }
+        at.next = start.map(|first| first + seen);
         [None, None]
     }
 
-    // Look ahead two chunks for the first retained row. Check the far end
-    // too, so a local swap does not misalign the rest of the list. Each
-    // pair still has to match by key, even when the window has shifted.
-    fn leading(before: &ChildList, after: &ChildList) -> [usize; 2] {
-        const LIMIT: usize = 2 * CHUNK_SIZE;
-        if before.len().min(after.len()) <= LIMIT {
-            return [0, 0];
-        }
-        let shift = |a: &ChildList, b: &ChildList| {
-            let first = b.get(0)?.fragment;
-            let n = a.iter().take(LIMIT + 1).position(|c| c.fragment == first)?;
-            let end = (a.len() - n).min(b.len()) - 1;
-            (n == 0 || a.get(n + end)?.fragment == b.get(end)?.fragment).then_some(n)
-        };
-        match shift(before, after) {
-            Some(n) => [0, n],
-            None => [shift(after, before).unwrap_or(0), 0],
-        }
-    }
-
-    /// Compares the children of a box from `idx` on, each with all below it, up to the
+    /// Compares the children of a box from `at` on, each with all below it, up to the
     /// first place where the two lists hold different boxes. `lists` takes what is left.
     fn below(
         &mut self,
         old: (FragmentId, &'a Fragment),
         new: (FragmentId, &'a Fragment),
-        mut idx: usize,
-        mut leading: [usize; 2],
+        mut at: Aligned,
     ) -> Unpaired {
-        let (before, after) = (&old.1.children, &new.1.children);
+        let lists = [&old.1.children, &new.1.children];
+        let [before, after] = lists;
         let plain = !patched_below(self.patches, old.1);
-        let (at, parent) = (self.lists.len(), key(new.1));
+        let (depth, parent) = (self.lists.len(), key(new.1));
         let mut found = [None, None];
         let few = before.inline_slice().zip(after.inline_slice());
-        let len = if let Some((olds, news)) = few.filter(|(a, b)| a.len() == b.len() && idx == 0) {
-            found = self.pairs([olds, news], (parent, plain), [0, 0], &mut idx);
-            olds.len()
-        } else {
-            if idx == 0 {
-                leading = Self::leading(before, after);
-            }
-            (before.len() + leading[0]).max(after.len() + leading[1])
-        };
-        let shifted = leading != [0, 0];
-        let shares = plain && !shifted && len > crate::child_list::INLINE_LIST_CAP;
-        while idx < len && self.room > 0 && matches!(found, [None, None]) {
-            if shares && idx % CHUNK_SIZE == 0 && before.chunk_ptr_eq(after, idx / CHUNK_SIZE) {
-                idx += CHUNK_SIZE;
-                self.room -= 1;
-                continue;
-            }
-            let [olds, news] = [(before, leading[0]), (after, leading[1])].map(|(list, skip)| {
-                let Some(idx) = idx.checked_sub(skip) else {
-                    return &[][..];
-                };
-                let chunk = list.chunk_slice(idx / CHUNK_SIZE);
-                chunk.get(idx % CHUNK_SIZE..).unwrap_or(&[])
-            });
-            found = self.pairs([olds, news], (parent, plain && !shifted), leading, &mut idx);
-            if olds.is_empty() || news.is_empty() {
-                let old = olds.first().map(|c| {
-                    let old = resolve_old(self.store, self.patches, c.fragment);
-                    unpaired(old, place(parent, c, idx - leading[0]))
-                });
-                let new = news.first().map(|c| {
-                    let new = (c.fragment, frag(self.store, c.fragment));
-                    unpaired(new, place(parent, c, idx - leading[1]))
-                });
-                found = [old, new];
-                idx += 1;
-                self.room -= 1;
-            }
+        if let Some((olds, news)) = few.filter(|(a, b)| a.len() == b.len() && at.next == [0; 2]) {
+            found = self.pairs([olds, news], (parent, plain), lists, &mut at);
         }
-        if idx < len {
+        let lens = lists.map(ChildList::len);
+        let shares = plain && lens[0].max(lens[1]) > crate::child_list::INLINE_LIST_CAP;
+        while at.next != lens && self.room > 0 && matches!(found, [None, None]) {
+            let same_place = at.next[0] == at.next[1];
+            let [olds, news] = [0, 1].map(|side| {
+                let chunk = lists[side].chunk_slice(at.next[side] / CHUNK_SIZE);
+                chunk.get(at.next[side] % CHUNK_SIZE..).unwrap_or(&[])
+            });
+            let side = if at.alone[0] > 0 || news.is_empty() {
+                0
+            } else if at.alone[1] > 0 || olds.is_empty() {
+                1
+            } else {
+                let chunk = at.next[0] / CHUNK_SIZE;
+                if shares
+                    && same_place
+                    && at.next[0] % CHUNK_SIZE == 0
+                    && before.chunk_ptr_eq(after, chunk)
+                {
+                    at.next = at.next.map(|n| n + olds.len());
+                    self.room -= 1;
+                } else {
+                    found = self.pairs([olds, news], (parent, plain), lists, &mut at);
+                }
+                continue;
+            };
+            let child = [olds, news][side].first().unwrap();
+            let box_of = if side == 0 {
+                resolve_old(self.store, self.patches, child.fragment)
+            } else {
+                (child.fragment, frag(self.store, child.fragment))
+            };
+            found[side] = Some(unpaired(box_of, place(parent, child)));
+            at.next[side] += 1;
+            at.alone[side] = at.alone[side].saturating_sub(1);
+            self.room -= 1;
+        }
+        if at.next != lens {
             // Under what the boxes below left, which is compared before it.
             let rest = Children {
                 ids: [Some(old.0), Some(new.0)],
-                index: idx,
-                leading,
+                at,
             };
-            self.lists.insert(at, rest);
+            self.lists.insert(depth, rest);
         }
         found
     }
@@ -767,7 +782,7 @@ impl ReceiptDiffJob {
                 lists: &mut lists,
                 room: 256,
             };
-            unpaired = walk.below(old, new, 0, [0, 0]);
+            unpaired = walk.below(old, new, Aligned::START);
         }
         drop(store);
         let done = lists.is_empty() && ops.chunks.is_empty();
@@ -845,8 +860,7 @@ impl ReceiptDiffJob {
         if has_children {
             self.lists.push(Children {
                 ids: pair.map(|visit| visit.map(|v| v.id)),
-                index: 0,
-                leading: [0, 0],
+                at: Aligned::START,
             });
         }
     }
@@ -858,13 +872,12 @@ impl ReceiptDiffJob {
         store: &crate::fragment::Storage,
         patches: &mut Option<DiffOverrides<'_>>,
     ) {
-        let (parent, idx) = (frag(store, list.ids[side].unwrap()), list.index);
+        let (parent, idx) = (frag(store, list.ids[side].unwrap()), list.at.next[side]);
         let child = parent.children.get(idx).unwrap();
         if idx + 1 < parent.children.len() {
-            self.lists.push(Children {
-                index: idx + 1,
-                ..list
-            });
+            let mut rest = list;
+            rest.at.next[side] = idx + 1;
+            self.lists.push(rest);
         }
         let found = if side == 0 {
             resolve_old(store, patches, child.fragment)
@@ -872,7 +885,7 @@ impl ReceiptDiffJob {
             (child.fragment, frag(store, child.fragment))
         };
         let mut boxes = [None; 2];
-        boxes[side] = Some(unpaired(found, place(key(parent), child, idx)));
+        boxes[side] = Some(unpaired(found, place(key(parent), child)));
         // The lists below this one are of its side too: only a waiting box can be a partner.
         if self.unmatched.counts[1 - side] == 0 {
             self.compare(boxes.map(|b| b.map(|(_, visit)| visit)), store, patches);
@@ -918,7 +931,7 @@ impl ReceiptDiffJob {
                     room: limit - work,
                 };
                 let [old, new] = [old, new].map(|id| (id, frag(store, id)));
-                let boxes = walk.below(old, new, list.index, list.leading);
+                let boxes = walk.below(old, new, list.at);
                 work = limit - walk.room;
                 self.meet(boxes, store, patches);
             } else {
@@ -1053,9 +1066,6 @@ pub fn apply_receipt(
                 p.parent = *parent;
                 p.offset = *offset;
             }
-            ReceiptOp::Reorder { key, ordinal } => {
-                scene.records.get_mut(key).unwrap().placement.ordinal = *ordinal
-            }
             ReceiptOp::Remove { .. } => {}
         }
     }
@@ -1074,13 +1084,12 @@ pub fn fresh_walk(arena: &FragmentArena, root: FragmentId) -> SceneModel {
                     placement,
                 },
             );
-            for (ordinal, c) in f.children.iter().enumerate() {
+            for c in f.children.iter() {
                 stack.push((
                     c.fragment,
                     Placement {
                         parent: Some(key(f)),
                         offset: c.offset,
-                        ordinal: ordinal as u32,
                     },
                 ))
             }

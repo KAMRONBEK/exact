@@ -28,6 +28,7 @@ mod plain_text;
 mod prepared_cache;
 mod ratio_sizing;
 mod scroll_containers;
+mod scrolled_texts;
 mod settle;
 mod static_position_law;
 mod tree_stores;

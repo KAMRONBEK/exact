@@ -292,10 +292,7 @@ fn receipt_edits_moves_removals_and_cached_return() {
     );
     let a = run(&mut job, root, 140, 64);
     let r = apply_checked(&job, &a, &mut scene);
-    assert!(r
-        .ops
-        .iter()
-        .any(|o| matches!(o,ReceiptOp::Reorder{key,..}if key.0==empty2)));
+    assert!(r.ops.is_empty(), "the order of two boxes at one place");
 }
 #[test]
 fn linked_shape_and_balance_policies_run_in_registry() {

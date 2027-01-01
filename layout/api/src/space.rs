@@ -290,6 +290,13 @@ impl ConstraintSpace {
             || !given && self.percent_basis[0].is_some_and(|basis| basis > held)
     }
 
+    /// Whether a box in flow answers the same at every height of its container: the question to it
+    /// keeps neither the height offered nor the one that percentages refer to.
+    pub fn keeps_no_outer_height(deps: &SubtreeDeps, hints: SubtreeHints) -> bool {
+        (deps.available_block == 0 || hints.node_no_own_block_offer())
+            && (!deps.reads_basis(1, false) || hints.node_no_own_block_basis())
+    }
+
     /// Narrows the space to `held`, the greatest width of a box that has it in every wider space.
     #[cold]
     #[inline(never)]

@@ -74,7 +74,10 @@ pub(crate) fn independent_height(
     s: &BoxStyle,
     quirks: bool,
 ) -> bool {
-    if tree.hints(node).unproven_natural_height == 0 && !tree.deps(node).reads_basis(1, false) {
+    let (deps, hints) = (tree.deps(node), tree.hints(node));
+    if hints.unproven_natural_height == 0 && !deps.reads_basis(1, false)
+        || ConstraintSpace::keeps_no_outer_height(deps, hints)
+    {
         return true;
     }
     // A plain auto-height section offers its children an indefinite height.
@@ -465,10 +468,10 @@ impl Resume {
             return false;
         };
         let x = metrics.start.x + m.left;
-        let (ok, h, end_strut, bfc_off) = ctx.arena.with(id, |f| {
+        let (ok, size, end_strut, bfc_off) = ctx.arena.with(id, |f| {
             (
                 child_placed_ok(f, cs, m, x, inner_w, metrics.start.x),
-                f.size.height,
+                f.size,
                 f.end_margin_strut,
                 f.bfc_block_offset,
             )
@@ -487,7 +490,6 @@ impl Resume {
             offset: point(x, offset_y),
         };
         if let Some(content) = scroll {
-            let size = ctx.arena.with(id, |f| f.size);
             content.include_flow(placed.offset, size, m, metrics.padding, [false; 2]);
         }
         if self.index < self.list.len() {
@@ -495,15 +497,17 @@ impl Resume {
         } else {
             self.list.extend([(ctx.arena, placed)]);
         }
-        self.cursor = self.cursor.add_unit(offset_y - base).add_unit(h);
+        self.cursor = (self.cursor)
+            .add_unit(offset_y - base)
+            .add_unit(size.height);
         self.pending = margin(end_strut, m.bottom);
         self.index += 1;
         true
     }
-}
 
-impl Resuming for Resume {
-    fn step(
+    /// Goes on with the next row, which needs no answer where its last layout stands.
+    #[inline(always)]
+    fn row(
         &mut self,
         ctx: &StepContext<'_>,
         metrics: &Metrics,
@@ -585,12 +589,8 @@ impl Resuming for Resume {
         } else if self.index < self.end {
             // Inside edited range: reuse previous child if its observed inputs still stand.
             if let Some(fragment) = ctx.previous_child(key) {
-                let strut_matches = bfc
-                    || ctx
-                        .arena
-                        .space(ctx.arena.with(fragment, |f| f.key.0))
-                        .margin_strut
-                        == strut;
+                let strut_matches =
+                    bfc || (ctx.arena).with_space(fragment, |_, space| space.margin_strut == strut);
                 let row = scroll.as_deref_mut();
                 if strut_matches
                     && self.place_and_advance(ctx, metrics, row, cs, fragment, m, strut, bfc, base)
@@ -623,6 +623,24 @@ impl Resuming for Resume {
                 kind: QuestionKind::Layout(child_space),
             }
         })
+    }
+}
+
+impl Resuming for Resume {
+    fn step(
+        &mut self,
+        ctx: &StepContext<'_>,
+        metrics: &Metrics,
+        space: &ConstraintSpace,
+        mut scroll: Option<&mut ScrollContent>,
+    ) -> ResumeStep {
+        for _ in 0..CHUNK_SIZE {
+            let step = self.row(ctx, metrics, space, scroll.as_deref_mut());
+            if !matches!(step, ResumeStep::Continue) {
+                return step;
+            }
+        }
+        ResumeStep::Continue
     }
 
     fn receive(

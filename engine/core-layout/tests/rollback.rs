@@ -238,13 +238,6 @@ impl World {
                         placement.parent = *parent;
                         placement.offset = *offset;
                     }
-                    ReceiptOp::Reorder { key, ordinal } if *whole || key.0 != *root => {
-                        self.scene
-                            .get_mut(key)
-                            .expect("reordered")
-                            .placement
-                            .ordinal = *ordinal;
-                    }
                     _ => {}
                 }
             }
@@ -265,8 +258,8 @@ impl World {
             let parent = record.placement.parent.and_then(|(k, _)| name_of(k));
             let _ = writeln!(
                 out,
-                "{name}: in {parent:?} at {:?} ordinal {} {:?}",
-                record.placement.offset, record.placement.ordinal, record.geometry
+                "{name}: in {parent:?} at {:?} {:?}",
+                record.placement.offset, record.geometry
             );
         }
         out

@@ -270,6 +270,8 @@ impl<T: LayoutTree> Asking<'_, T> {
                     b.remaining > 0
                         && (!work.record_observations
                             || !self.state.may_resume(q.node, input)
+                            // What a saved list spares of a short one is less than a frame costs.
+                            || self.tree.children(q.node).len() < 8
                             || (q.solver == Solver::Grid
                                 && self.tree.style(q.node).display.is_grid_lanes()))
                 }) {

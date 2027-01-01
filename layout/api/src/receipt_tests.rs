@@ -42,9 +42,178 @@ fn a_sliding_window_keeps_only_its_leading_edges_pending() {
     }
 }
 
+/// Two lists of boxes, each one or more of these: a row comes, goes, moves or changes.
+fn random_lists(arena: &FragmentArena, seed: u32, edits: u32) -> [FragmentId; 2] {
+    let mut state = seed.wrapping_mul(0x9e37_79b9) | 1;
+    let mut below = |n: usize| {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        (state >> 8) as usize % n
+    };
+    let count = below(100);
+    let place = |fragment| PlacedChild {
+        fragment,
+        offset: LayoutPoint::default(),
+    };
+    let box_of = |at: usize, size: i32, children: ChildList| {
+        arena.insert(Fragment {
+            node: NodeKey {
+                index: at as u32,
+                generation: 1,
+            },
+            size: LayoutSize {
+                width: LayoutUnit::from_raw(size),
+                ..Default::default()
+            },
+            children,
+            ..Default::default()
+        })
+    };
+    let row = |at: usize, size| {
+        let inside = box_of(2 + 2 * at, size, ChildList::default());
+        box_of(1 + 2 * at, size, [place(inside)].into_iter().collect())
+    };
+    let mut rows: Vec<_> = (0..count).map(|at| (at, row(at, 1))).collect();
+    let list = |rows: &[(usize, FragmentId)]| -> ChildList {
+        rows.iter().map(|row| place(row.1)).collect()
+    };
+    let old = list(&rows);
+    for new in 0..edits as usize {
+        let (at, to) = (below(rows.len() + 1), below(rows.len().max(1)));
+        match below(4) {
+            0 => rows.insert(at, (count + new, row(count + new, 1))),
+            _ if at == rows.len() => {}
+            1 => drop(rows.remove(at)),
+            2 => {
+                let moved = rows.remove(at);
+                rows.insert(to, moved);
+            }
+            _ => rows[at].1 = row(rows[at].0, 2 + new as i32),
+        }
+    }
+    let mut new = list(&rows);
+    if new.len() == old.len() {
+        // The same list, written where it differs, shares the rest.
+        new = old.clone();
+        for (at, row) in rows.iter().enumerate() {
+            new.replace(arena, at, place(row.1));
+        }
+    }
+    [old, new].map(|list| box_of(0, 1, list))
+}
+
+/// The receipt says what differs and nothing else, whatever happened to the list and however
+/// little a charge admits.
+#[test]
+fn a_receipt_has_an_operation_for_each_difference_of_two_lists() {
+    for seed in 1..=400 {
+        let arena = FragmentArena::default();
+        let [old, new] = random_lists(&arena, seed, [1, 3, 10, 200][seed as usize % 4]);
+        let [before, after] = [old, new].map(|root| fresh_walk(&arena, root));
+        let changed = after.records.iter().map(|(key, now)| {
+            let Some(was) = before.records.get(key) else {
+                return 1;
+            };
+            let moved = was.placement != now.placement;
+            usize::from(was.geometry != now.geometry) + usize::from(moved)
+        });
+        let gone = before.records.keys();
+        let gone = gone.filter(|key| !after.records.contains_key(*key)).count();
+        let differences = changed.sum::<usize>() + gone;
+        for units in [1, u32::MAX] {
+            let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
+            let receipt = loop {
+                if let Some(receipt) = job.step(&mut Budget::new(units)) {
+                    break receipt;
+                }
+            };
+            assert_eq!(receipt.ops.len(), differences, "seed {seed}");
+            let mut scene = before.clone();
+            apply_receipt(&mut scene, &arena, &receipt).unwrap();
+            assert_eq!(scene, after, "seed {seed}");
+        }
+    }
+}
+
+/// After a row that only one of the lists has, the next ones meet at once. So only such rows wait for
+/// a partner.
+#[test]
+fn lists_align_again_after_each_difference() {
+    let arena = FragmentArena::default();
+    let row = |i| fragment(&arena, i, &[]);
+    let ids: Vec<_> = (1..=80).map(row).collect();
+    let mut edited = ids.clone();
+    // No search finds these, so each makes the next shorter, until one finds its row.
+    for at in (4..8).chain(40..44) {
+        edited[at] = row(100 + at as u32);
+    }
+    edited.remove(60);
+    edited.insert(20, row(91));
+    edited.insert(21, row(92));
+    edited.remove(12);
+    let alone = 2 * 8 + 4;
+    let (old, new) = (fragment(&arena, 0, &ids), fragment(&arena, 0, &edited));
+    for (old, new) in [(old, new), (new, old)] {
+        let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
+        let store = arena.store.borrow();
+        while job.lists.len() + job.unmatched.len() > 0 || !job.started {
+            job.step_diff_batch(&store, &mut None, 1);
+            assert!(job.unmatched.len() <= alone, "{}", job.unmatched.len());
+        }
+    }
+}
+
+/// A row moves to the last place of the part that it is in, so that the walk comes to the next part,
+/// which both lists share, in one list before the other.
+#[test]
+fn a_shared_part_is_passed_over_only_in_both_lists_at_once() {
+    let arena = FragmentArena::default();
+    let place = |index| PlacedChild {
+        fragment: fragment(&arena, index, &[]),
+        offset: LayoutPoint::default(),
+    };
+    let list: ChildList = (1..=70).map(place).collect();
+    let mut moved = list.clone();
+    for at in 3..CHUNK_SIZE {
+        let from = if at + 1 == CHUNK_SIZE { 3 } else { at + 1 };
+        moved.replace(&arena, at, *list.get(from).unwrap());
+    }
+    assert!(list.chunk_ptr_eq(&moved, 1));
+    let [old, new] = [list, moved].map(|children| {
+        arena.insert(Fragment {
+            children,
+            ..Default::default()
+        })
+    });
+    for (old, new) in [(old, new), (new, old)] {
+        let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
+        let receipt = job.step(&mut Budget::new(u32::MAX)).unwrap();
+        let mut scene = fresh_walk(&arena, old);
+        apply_receipt(&mut scene, &arena, &receipt).unwrap();
+        assert_eq!(scene, fresh_walk(&arena, new));
+    }
+}
+
+/// Each row of a reversed list would otherwise search as far as the first did.
+#[test]
+fn a_list_in_another_order_is_not_searched_for_long() {
+    let arena = FragmentArena::default();
+    let mut ids: Vec<_> = (1..=400).map(|i| fragment(&arena, i, &[])).collect();
+    let old = fragment(&arena, 0, &ids);
+    ids.reverse();
+    let new = fragment(&arena, 0, &ids);
+    let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
+    let store = arena.store.borrow();
+    for _ in 0..10 {
+        job.step_diff_batch(&store, &mut None, 1);
+    }
+    assert_eq!(job.lists[0].at.reach, 0);
+}
+
 #[test]
 fn a_rotated_window_matches_sparse_keys_across_the_page_threshold() {
-    for count in [32, 34] {
+    for count in [64, 68] {
         let arena = FragmentArena::default();
         let mut ids: Vec<_> = (1..=count).map(|i| fragment(&arena, i, &[])).collect();
         let half = ids.len() / 2;
@@ -54,18 +223,19 @@ fn a_rotated_window_matches_sparse_keys_across_the_page_threshold() {
         let mut job = ReceiptDiffJob::new(&arena, Some(old), new);
         {
             let store = arena.store.borrow();
-            for _ in 0..half {
+            // The first finds how far the window went.
+            for _ in 0..=half {
                 job.step_diff_batch(&store, &mut None, 1);
             }
         }
-        assert_eq!(job.unmatched.len(), ids.len());
-        assert_eq!(job.unmatched.directory_chunks() == 0, count == 32);
+        assert_eq!(job.unmatched.len(), half);
+        assert_eq!(job.unmatched.directory_chunks() == 0, count == 64);
         let receipt = loop {
             if let Some(receipt) = job.step(&mut Budget::new(1)) {
                 break receipt;
             }
         };
-        assert_eq!(receipt.ops.len(), ids.len());
+        assert_eq!(receipt.ops, [], "no box moved");
         let mut scene = fresh_walk(&arena, old);
         apply_receipt(&mut scene, &arena, &receipt).unwrap();
         assert_eq!(scene, fresh_walk(&arena, new));

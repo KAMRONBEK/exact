@@ -59,9 +59,6 @@ impl Scene {
                         let placement = &mut self.known(key).placement;
                         (placement.parent, placement.offset) = (*parent, *offset);
                     }
-                    ReceiptOp::Reorder { key, ordinal } => {
-                        self.known(key).placement.ordinal = *ordinal;
-                    }
                 }
             }
         }
@@ -85,11 +82,10 @@ impl Scene {
                     placement,
                 };
                 assert_eq!(self.0.get(&key), Some(&record), "the host's {key:?}");
-                for (ordinal, child) in f.children.iter().enumerate() {
+                for child in f.children.iter() {
                     let placement = Placement {
                         parent: Some(key),
                         offset: child.offset,
-                        ordinal: ordinal as u32,
                     };
                     left.push((child.fragment, placement));
                 }
