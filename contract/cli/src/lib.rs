@@ -752,6 +752,63 @@ pub fn compile_path_source_mapped(
         .map_err(first)
 }
 
+#[cfg(any(windows, test))]
+fn push_android_asset(path: &str, push: impl FnMut(&str)) {
+    // A verbatim Windows path needs a native separator at every level.
+    path.split('/').for_each(push);
+}
+
+#[test]
+fn android_svg_keeps_a_verbatim_windows_path_free_of_slashes() {
+    let mut file = String::from(r"\\?\C:\app");
+    push_android_asset("assets/icons/badge.svg", |part| {
+        file.push('\\');
+        file.push_str(part);
+    });
+    assert_eq!(file, r"\\?\C:\app\assets\icons\badge.svg");
+}
+
+/// Open a bundled Android image without following links, as the APK builder does.
+pub fn android_svg(
+    root: &Path,
+    path: &str,
+    load_sizes: bool,
+) -> Result<exact_svg_file::Drawing, String> {
+    if !path.starts_with("assets/")
+        || !exact_plan::is_portable_asset_path(path)
+        || !path.to_ascii_lowercase().ends_with(".svg")
+        || path.split('/').any(|s| s.starts_with('.'))
+    {
+        return Err("expected an SVG under assets/ with no hidden folders or files".into());
+    }
+    let read = || -> std::io::Result<Vec<u8>> {
+        let app = root.canonicalize()?;
+        let dir = exact_filesystem::Directory::root(
+            app.to_str().ok_or(std::io::ErrorKind::InvalidInput)?,
+            false,
+        )?;
+        let (parent, name) = dir.parent(path, false)?;
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            let mut file = app.clone();
+            push_android_asset(path, |part| file.push(part));
+            if !file.canonicalize()?.ends_with(path) {
+                return Err(std::io::Error::other("match the case of the asset path"));
+            }
+            for part in file.ancestors().take_while(|p| *p != app) {
+                if part.symlink_metadata()?.file_attributes() & 0x2 != 0 {
+                    return Err(std::io::Error::other("choose a non-hidden file and folder"));
+                }
+            }
+        }
+        parent.read(&name)
+    };
+    let bytes = read().map_err(|e| e.to_string())?;
+    let xml = bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes);
+    exact_svg_file::Drawing::parse(xml, load_sizes)
+}
+
 /// Every source compiling `path` reads, the root first, with where each came
 /// from, and the loader's refusals if it stopped (LLP 1091 D10): what a
 /// capture copies, a watcher watches, and a deploy freezes.

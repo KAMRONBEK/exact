@@ -38,7 +38,7 @@ pub fn publish_plan_output<'a>(
     plan: Option<&'a [u8]>,
     publication: impl IntoIterator<Item = (&'a Path, Option<&'a [u8]>)>,
 ) -> Result<(), CompileError> {
-    publish(output, plan, publication, None)
+    publish(output, plan, publication, None, None)
 }
 
 pub(crate) fn publish<'a>(
@@ -46,6 +46,7 @@ pub(crate) fn publish<'a>(
     plan: Option<&'a [u8]>,
     publication: impl IntoIterator<Item = (&'a Path, Option<&'a [u8]>)>,
     collection: Option<(&'a Path, Option<&'a [u8]>)>,
+    retire_map: Option<&'a Path>,
 ) -> Result<(), CompileError> {
     let refuse = |error| output_error(output, error);
     let primary = absolute_file(output).map_err(refuse)?;
@@ -53,6 +54,7 @@ pub(crate) fn publish<'a>(
     let mut destinations = publication
         .into_iter()
         .chain(collection)
+        .chain(retire_map.map(|path| (path, None)))
         .chain(plan.map(|bytes| (output, Some(bytes))))
         .map(|(given, bytes)| {
             let path = absolute_file(given).map_err(|error| output_error(given, error))?;
@@ -77,8 +79,12 @@ pub(crate) fn publish<'a>(
         .map(|path| lock_output(path))
         .collect::<Result<Vec<_>, _>>()?;
     transaction.recover(&seen).map_err(refuse)?;
-    // Only the recovered plan and envelope, under both locks, can tell us whether
-    // the previous build owns the sibling file.
+    // Check ownership of optional outputs after recovery, under the writer locks.
+    if let Some(path) = retire_map {
+        if !previous_svg_map(output, path) {
+            destinations.retain(|(_, (given, _))| *given != path);
+        }
+    }
     if let Some((path, replacement)) = collection {
         let existing = optional(fs::symlink_metadata(path)).map_err(|e| output_error(path, e))?;
         if existing.is_some_and(|meta| !meta.is_file() || !previous_collection(output, path)) {
@@ -135,6 +141,17 @@ pub(crate) fn publish<'a>(
     // cleanup interrupted here without rolling it back.
     let _ = transaction.clean_committed(&journal);
     Ok(())
+}
+
+fn previous_svg_map(output: &Path, path: &Path) -> bool {
+    if !path.symlink_metadata().is_ok_and(|m| m.is_file()) || !output.is_file() {
+        return false;
+    }
+    let Some(map) = crate::package_views::read(path) else {
+        return false;
+    };
+    map["svgImages"].is_array()
+        && fs::read(output).is_ok_and(|plan| map["digest"] == crate::plan_digest(&plan))
 }
 
 fn previous_collection(output: &Path, path: &Path) -> bool {

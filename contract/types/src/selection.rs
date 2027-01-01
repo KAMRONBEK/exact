@@ -7,7 +7,7 @@
 //! `setSelectionRange` command's arguments, and the media session's
 //! two (LLP 1098 D1, D2).
 use super::{err, infer, Scope, Shapes, Ty, TypeError};
-use contract_syntax::{Expr, File, Node, Span, TypeExpr};
+use contract_syntax::{Component, Expr, File, Node, Span, TypeExpr};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// HTML's range replacement, with the field's id first (LLP 1069.001).
@@ -664,20 +664,29 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) {
     );
 }
 
+/// Whether a load handler on an image in the expanded view takes its dimensions.
+pub fn takes_image_load_size(root: &Component) -> bool {
+    takes_record(std::slice::from_ref(root), "load", 0, Some("image"))
+}
+
 /// Whether a handler of `event` takes its record after `scalars` other values. In an app where no
 /// action names that record, one that names the event's second record does not count.
-fn takes_record(file: &File, event: &str, scalars: usize) -> bool {
-    let mut params =
-        (file.components.iter()).flat_map(|c| c.actions.iter().flat_map(|a| &a.params));
+fn takes_record(components: &[Component], event: &str, scalars: usize, only: Option<&str>) -> bool {
+    let mut params = components
+        .iter()
+        .flat_map(|c| c.actions.iter().flat_map(|a| &a.params));
     let names = |ty: &Option<TypeExpr>| matches!(ty, Some(TypeExpr::Named(name, _)) if event_record(event) == Some(name.as_str()));
     let other = alternate_event_record(event).filter(|_| !params.any(|p| names(&p.ty)));
     let named = |ty: Option<&TypeExpr>| match ty {
         Some(TypeExpr::Named(name, _)) => other != Some(name.as_str()),
         _ => true,
     };
-    file.components.iter().any(|c| {
+    components.iter().any(|c| {
         Node::walk(&c.view).any(|node| {
-            let Node::Element { attrs, .. } = node else { return false };
+            let Node::Element { tag, attrs, .. } = node else { return false };
+            if only.is_some_and(|expected| tag != expected) {
+                return false;
+            }
             attrs.iter().any(|a| {
                 if a.name != event {
                     return false;
@@ -869,7 +878,7 @@ pub(super) fn declare_host_shapes(file: &File, shapes: &mut Shapes) {
     ] {
         if !shapes.map.contains_key(record)
             && !shapes.tagged_enums.contains_key(record)
-            && takes_record(file, event, scalars)
+            && takes_record(&file.components, event, scalars, None)
         {
             let fields = fields.iter().map(|&field| {
                 let text = field == "pointerType";

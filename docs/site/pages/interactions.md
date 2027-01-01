@@ -670,7 +670,7 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
-Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`. On Android, use a PNG or draw an inline `svg`.
+Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The Android, iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`.
 
 ```contract
 data home: string = "assets/home.svg"

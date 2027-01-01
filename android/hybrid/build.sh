@@ -435,7 +435,7 @@ if [ "$material_sp" != 0 ]; then
     cp "$root/android/hybrid/app/src/material/WindowFont.kt" "$stage/WindowFont.kt"
     printf '\nprivate val materialSp = intArrayOf(%s)\n' "$material_sp" >> "$stage/WindowFont.kt"
 fi
-rm -f "$stage/assets/app.plan.map.json" "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
+rm -f "$stage/assets/app.bundle.json" "$stage/assets/app.bundle.mjs" "$stage/assets"/.app.*.exact-publication.lock
 if [ -d "$nv_stage/src/assets" ]; then
     cp -R "$nv_stage/src/assets/." "$stage/assets/"
 fi

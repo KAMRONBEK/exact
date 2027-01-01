@@ -49,12 +49,15 @@ fn seeded_no_library_can_name_a_file_of_the_host() {
         "assets/app_assets/photo.png",
         "assets/App_Assets/photo.png",
         "assets/app_assets",
+        "assets/ExactImages",
+        "assets/exactimages/icons/badge.svg.png",
         "assets/world.shaders",
         "assets/world.Assets",
     ] {
         assert!(is_host_asset(own), "{own}");
     }
     assert!(!is_host_asset("assets/map/app.plan"));
+    assert!(!is_host_asset("assets/ExactImagesBackup"));
 }
 
 #[test]

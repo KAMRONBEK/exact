@@ -632,6 +632,16 @@ pub(super) fn compile_loaded_once(
             costs.as_mut(),
         ),
     };
+    if host == Some("android") {
+        let plan = compiled.as_ref().ok().map(|(lowered, _)| match lowered {
+            LoweredPlan::Ordinary(plan) => plan,
+            LoweredPlan::Collection(collection, _) => collection.plan(),
+        });
+        let errors = sources::check_android_images(&file, &app_root, plan);
+        if !errors.is_empty() {
+            return Err(errors.into_iter().map(|e| sources.resolve(e)).collect());
+        }
+    }
     // An earlier try can leave errors that are not this result's.
     if let (Err(all), Some(errors)) = (&compiled, finalization_errors) {
         if all.iter().any(|e| e.id == ACCOUNT_REFUSED) {

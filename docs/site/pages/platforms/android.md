@@ -71,6 +71,8 @@ After an edit, build and install again. The first build from a source checkout c
 
 From a source checkout on Windows, `exact build android` builds a test-signed `arm64-v8a` development APK (`--profile direct`) for plain Contract apps: views, text, bundled images, buttons, keyed rows, text inputs with local state, declared sounds and `event_streams`. Run `exact build android --plan` first to check the Android SDK, NDK Clang for `host.android.minSdkVersion` (default 29), `KOTLIN_HOME` and plan compatibility before compiling.
 
+For a Windows source build without `--host-pack`, give `image` a literal path under `assets/`. You can pass the path through component arguments and defaults. If the compiled plan still reads a `data` binding or chooses the path from state, use a matching host pack or build on macOS or Linux.
+
 Exact keeps your Windows test key in `%LOCALAPPDATA%\exact\android\debug.keystore`. Builds from different folders use the same key, including builds with a host pack. To check that two builds can update the same installation, run this command in each app folder with the Android SDK build tools on your path. The signer certificate’s SHA-256 digest should match.
 
 ```powershell
@@ -285,6 +287,20 @@ A video plays on under an opaque box, so you can show the box until `playing`. A
 - `user-select="text"` inside a `button`. Put selectable text outside the button. A paragraph with a run hidden from TalkBack offers TalkBack no selection.
 - An SVG shape with a computed `transition`, a `transition` of another value than `stroke-dashoffset`, or a spring, `steps()`, `step-start`, `step-end` or `linear()` easing. A new outline, color or dash list shows at once. Bind a changing `stroke-width`, `stroke-opacity`, `stroke-dasharray` or `stroke-dashoffset` on each shape, not on its `g`.
 
-An `image` decodes raster files only: name a PNG, or draw the picture with an inline `svg`.
+For a static drawing, put the SVG file under `assets/` and give its path to `image`. With `assets/home.svg` and `assets/work.svg`, this app shows both badges.
+
+```contract
+component App:
+  view:
+    row:
+      Badge(label="Home")
+      Badge(label="Work", icon="assets/work.svg")
+
+component Badge(label: string, icon: string = "assets/home.svg"):
+  view:
+    image icon alt=label width=48 height=48
+```
+
+The build draws each picture once and puts a PNG in the APK. You can move `Badge` to another Contract file and import it. Paths still start at the app directory. If a file is missing, `exact check android` points to the argument or default that names it. Write each complete path so the build can find it. For a drawing that changes with data, use an inline `svg`.
 
 To release on Google Play, follow [Export a mobile package](../../../@main/toolchain/guides/store.md#export-for-play).

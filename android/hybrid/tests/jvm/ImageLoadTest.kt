@@ -13,13 +13,18 @@ import javax.imageio.ImageIO
 internal object ImageLoadTest {
     @JvmStatic
     fun main(args: Array<String>) {
+        load("assets/photo.png", "app_assets/photo.png")
+        load("./assets/badge.SVG", "ExactImages/badge.SVG.png")
+    }
+
+    private fun load(url: String, asset: String) {
         val root = Files.createTempDirectory("image-load").toFile()
         val context = object : ContextWrapper(null) {
             override fun getCacheDir(): File = root
             override fun getFilesDir(): File = File(root, "files")
         }
         val picture = BufferedImage(40, 30, BufferedImage.TYPE_INT_RGB)
-        ImageIO.write(picture, "png", File(File(root, "app_assets").apply { mkdir() }, "photo.png"))
+        ImageIO.write(picture, "png", File(root, asset).apply { parentFile.mkdirs() })
         val backend = object : HttpBackend {
             override fun execute(
                 method: String,
@@ -47,7 +52,6 @@ internal object ImageLoadTest {
                 }
             }
             scene.revision = 3
-            val url = "assets/photo.png"
             scene.nodes[1] = SceneNode(1).apply {
                 generation = 2
                 kind = KIND_IMAGE

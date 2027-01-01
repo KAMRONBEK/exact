@@ -191,6 +191,9 @@ fn digest(bytes: &[u8]) -> String {
 #[test]
 fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
     let staged = Staged::new();
+    let images = staged.dir.path().join("assets/ExactImages");
+    std::fs::create_dir(&images).unwrap();
+    std::fs::write(images.join("logo.svg.png"), b"drawing").unwrap();
     std::fs::write(staged.dir.path().join("assets/app.collection"), b"records").unwrap();
     staged.stage(FACTS).unwrap();
     let embedded: std::collections::BTreeMap<String, exact_delivery::Blob> =
@@ -209,6 +212,10 @@ fn a_hybrid_apk_gets_the_digests_of_its_plan_files_and_the_features_it_links() {
     let expected = [
         "host.android.v1".into(),
         "host.android.v1.collection".into(),
+        format!(
+            "host.android.v1.file:ExactImages/logo.svg.png#{}",
+            short(b"drawing")
+        ),
         format!(
             "host.android.v1.file:assets/art/logo.png#{}",
             short(b"logo")
@@ -287,6 +294,10 @@ fn a_change_to_any_file_makes_another_apk() {
     };
     let mut last = id();
     assert_eq!(id(), last, "the files the build writes must not change it");
+    let map = staged.dir.path().join("assets/app.plan.map.json");
+    std::fs::write(&map, br#"{"svgImages":["assets/logo.svg"]}"#).unwrap();
+    assert_eq!(id(), last, "the build-only map never enters the APK");
+    std::fs::remove_file(map).unwrap();
     for name in [
         "assets/app.ibc",
         "dex/classes.dex",
@@ -361,4 +372,117 @@ fn a_local_origin_needs_a_build_that_allows_cleartext() {
     staged
         .stage(&FACTS.replace("cleartext=0", "cleartext=1"))
         .unwrap();
+}
+
+#[test]
+fn an_svg_without_a_viewport_uses_the_default_size_only_for_load_events_with_dimensions() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let stage = app.join("out");
+    std::fs::create_dir(&stage).unwrap();
+    std::fs::create_dir(app.join("assets")).unwrap();
+    std::fs::write(
+        app.join("assets/plain.svg"),
+        r#"<svg xmlns="http://www.w3.org/2000/svg"><rect width="9" height="9"/></svg>"#,
+    )
+    .unwrap();
+    for (params, expected) in [("", (9, 9)), ("(e: ImageLoadEvent)", (300, 150))] {
+        let source = format!(
+            r#"component App:
+  state ready = false
+  action loaded{params}:
+    ready = true
+  view:
+    image "assets/plain.svg" alt="" load=loaded
+"#
+        );
+        std::fs::write(app.join("app.contract"), source).unwrap();
+        build_android_plan(app, &stage);
+        stage_assets(app, &stage).unwrap();
+        let png = std::fs::read(stage.join("ExactImages/plain.svg.png")).unwrap();
+        let width = u32::from_be_bytes(png[16..20].try_into().unwrap());
+        let height = u32::from_be_bytes(png[20..24].try_into().unwrap());
+        assert_eq!((width, height), expected);
+    }
+}
+
+fn build_android_plan(app: &std::path::Path, stage: &std::path::Path) {
+    let status = contract::build_command::run(&[
+        app.join("app.contract").display().to_string(),
+        "--target".into(),
+        "android".into(),
+        "-o".into(),
+        stage.join("app.plan").display().to_string(),
+    ]);
+    assert_eq!(status, std::process::ExitCode::SUCCESS);
+}
+
+#[test]
+fn apk_stages_only_the_svg_drawings_selected_by_images() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let stage = app.join("stage/assets");
+    std::fs::create_dir_all(&stage).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.pictures","name":"Pictures"}}"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"use Badge from "./badge.contract"
+component App:
+  view:
+    column:
+      Badge(icon="./assets/work.SVG")
+      Badge()
+"#,
+    )
+    .unwrap();
+    std::fs::write(
+        app.join("badge.contract"),
+        r#"component Badge(icon: string = "assets/home.svg"):
+  view:
+    row:
+      image icon alt=icon
+      image "assets/star.svg" alt=""
+"#,
+    )
+    .unwrap();
+    std::fs::create_dir(app.join("assets")).unwrap();
+    let names = ["work.SVG", "home.svg", "star.svg", "unused.svg"];
+    for (i, name) in names.iter().enumerate() {
+        let width = 8 + i;
+        let drawing = format!(
+            r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="8">
+            <rect width="8" height="8" fill="red"/>
+        </svg>"#
+        );
+        std::fs::write(app.join("assets").join(name), drawing).unwrap();
+    }
+    let (plan, _, drawings) = crate::windows_host::compile_for(app, None, true, false).unwrap();
+    let windows = crate::windows_host::stage(app, app, &plan, &drawings).unwrap();
+    build_android_plan(app, &stage);
+    stage_assets(app, &stage).unwrap();
+    let images = stage.join("ExactImages");
+    assert_eq!(files(&images).unwrap().len(), 3);
+    for (i, name) in names[..3].iter().enumerate() {
+        let png = std::fs::read(images.join(format!("{name}.png"))).unwrap();
+        let other = windows
+            .join("assets/ExactImages")
+            .join(format!("{name}.png"));
+        assert_eq!(std::fs::read(other).unwrap(), png);
+        assert_eq!(&png[..8], b"\x89PNG\r\n\x1a\n");
+        assert_eq!(
+            u32::from_be_bytes(png[16..20].try_into().unwrap()),
+            8 + i as u32
+        );
+    }
+    std::fs::remove_file(app.join("assets/home.svg")).unwrap();
+    let error = crate::windows_host::compile(app, None, true).err().unwrap();
+    assert!(error.contains("badge.contract:1:32"), "{error}");
+    std::fs::write(stage.join("app.plan"), b"changed").unwrap();
+    assert!(stage_assets(app, &stage)
+        .unwrap_err()
+        .contains("another plan"));
 }

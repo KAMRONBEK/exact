@@ -90,14 +90,21 @@ pub(super) fn supported(plan: &Plan) -> bool {
                     | (EventKind::Submit, None)
                     | (EventKind::Input, Some(TypeKind::String))
             )
-    }) && plan.regions.iter().all(|r| match r.kind {
-        RegionKind::When => local_read(plan, r.subject),
-        RegionKind::Each => {
-            slot_read(plan, r.subject, TypeKind::List)
-                && bytecode::instructions_of(plan.code_at(r.key))
-                    .map(|step| step.ok().map(|s| (s.op, s.args[0])))
-                    .eq([Some((Opcode::LoadItem, 0)), Some((Opcode::Return, 0))])
-        }
-        _ => false,
-    })
+    }) && plan
+        .regions
+        .iter()
+        .zip(plan.component_regions())
+        .all(|(r, component)| {
+            component
+                || match r.kind {
+                    RegionKind::When => local_read(plan, r.subject),
+                    RegionKind::Each => {
+                        slot_read(plan, r.subject, TypeKind::List)
+                            && bytecode::instructions_of(plan.code_at(r.key))
+                                .map(|step| step.ok().map(|s| (s.op, s.args[0])))
+                                .eq([Some((Opcode::LoadItem, 0)), Some((Opcode::Return, 0))])
+                    }
+                    _ => false,
+                }
+        })
 }

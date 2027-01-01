@@ -94,7 +94,7 @@ pub use payload::{
 };
 pub use selection::{
     alternate_event_record, defaults_to_empty, event_hands, event_record, optional_field,
-    OPTIONAL_EVENT_FIELDS,
+    takes_image_load_size, OPTIONAL_EVENT_FIELDS,
 };
 pub use url::normalize_http_origin;
 /// The strings call and the tables it is checked against (LLP 1060).

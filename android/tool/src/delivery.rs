@@ -117,7 +117,48 @@ pub fn stage_assets(app: &Path, stage: &Path) -> Result<()> {
         io(fs::create_dir_all(to.parent().unwrap()), "stage assets")?;
         io(fs::copy(app.join(&name), to), "stage assets")?;
     }
-    manifest.omit_assets(app, "android", stage, &Default::default())
+    manifest.omit_assets(app, "android", stage, &Default::default())?;
+    let map = stage.join("app.plan.map.json");
+    if io(map.try_exists(), "check the plan map")? {
+        let bytes = io(fs::read(map), "read the plan map")?;
+        let doc: serde_json::Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+        if let Some(images) = doc.get("svgImages") {
+            let plan = io(fs::read(stage.join("app.plan")), "read the Android plan")?;
+            if doc["digest"] != contract::plan_digest(&plan) {
+                return Err("The SVG image list is for another plan. Rebuild the app.".into());
+            }
+            let paths: Vec<String> =
+                serde_json::from_value(images.clone()).map_err(|e| e.to_string())?;
+            let plan = exact_plan::Plan::decode(&plan)
+                .map_err(|e| format!("decode Android plan for SVG images: {e}"))?;
+            stage_drawings(app, stage, &plan, &paths)?;
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn stage_drawings(
+    app: &Path,
+    stage: &Path,
+    plan: &exact_plan::Plan,
+    paths: &[String],
+) -> Result<()> {
+    let load_sizes = !paths.is_empty() && exact_core_plan::load_sizes(plan);
+    for path in paths {
+        let png = contract::android_svg(app, path, load_sizes)
+            .and_then(|drawing| drawing.png(false))
+            .map_err(|e| format!("Cannot draw {path} ({e}). Use a static SVG or PNG."))?;
+        let name = path
+            .strip_prefix("assets/")
+            .ok_or("expected an asset path")?;
+        let output = stage.join("ExactImages").join(format!("{name}.png"));
+        io(
+            fs::create_dir_all(output.parent().unwrap()),
+            "stage SVG images",
+        )?;
+        io(fs::write(output, png), "write SVG image")?;
+    }
+    Ok(())
 }
 
 /// Writes what a hybrid APK holds for signed updates (LLP 1030.006): `delivery.json`, checked
@@ -228,6 +269,10 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
     let mut packaged = BTreeMap::new();
     for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
         for (name, path) in files(&stage.join(folder))? {
+            // The first pass precedes drawing the images and discarding the map.
+            if folder == "assets" && name == "app.plan.map.json" {
+                continue;
+            }
             let bytes = io(fs::read(path), "read a packaged file")?;
             packaged.insert(format!("{prefix}{name}"), Sha256::digest(bytes).into());
         }
@@ -297,6 +342,12 @@ fn features(
     let stacks = assets.join("font-stacks.json");
     if stacks.is_file() {
         bundled.insert("font-stacks.json".into(), stacks);
+    }
+    for (name, path) in files(&assets.join("ExactImages"))? {
+        linked.insert(format!(
+            "{ANDROID_HOST}.file:ExactImages/{name}#{}",
+            digest(&path)?
+        ));
     }
     for (name, path) in bundled {
         linked.insert(format!(

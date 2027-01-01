@@ -40,6 +40,11 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
         b"BM\x00\x00".to_vec(),
         8,
     ));
+    entries.push((
+        "assets/ExactImages/icons/mark.SVG.png".into(),
+        b"\x89PNG\r\n\x1a\n".to_vec(),
+        0,
+    ));
     let refs: Vec<(&str, &[u8], u16)> = entries
         .iter()
         .map(|(n, b, m)| (n.as_str(), b.as_slice(), *m))
@@ -51,7 +56,7 @@ fn hybrid_verify_admits_allowlisted_bundled_images_including_deflated_and_upperc
         &plain_exp,
         &MockTools::plain("com.exact.hello", false),
     )
-    .expect("hybrid APK with 20 allowlisted bundled images under assets/app_assets/ must pass");
+    .expect("hybrid APK with raster images and a baked drawing must pass");
     assert!(sizes.resources >= 18 * 7);
 }
 
@@ -76,6 +81,12 @@ fn seeded_hybrid_verify_refuses_bad_bundled_assets_empty_deflated_and_entry_over
             &b"<other/>"[..],
             0,
             "carAppService",
+        ),
+        (
+            "assets/ExactImages/../mark.svg.png",
+            &b"png"[..],
+            0,
+            "unexpected hybrid APK entry",
         ),
         (
             "assets/app_assets/../app.plan.png",
@@ -481,7 +492,7 @@ component App:
     };
     let dir = tempfile::tempdir().unwrap();
     let decoded = exact_plan::Plan::decode(&plan).unwrap();
-    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded).unwrap();
+    let stage = crate::windows_host::stage(dir.path(), dir.path(), &decoded, &[]).unwrap();
     let valid = std::fs::read(stage.join("assets/launch.exls")).unwrap();
     assert_eq!(
         Some(&valid),
@@ -757,7 +768,7 @@ fn the_files_that_an_app_lists_reach_its_apk() {
 
     let plan = exact_plan::Plan::decode(minimal_plan_bytes()).unwrap();
     let out = tempfile::tempdir().unwrap();
-    let stage = crate::windows_host::stage(app.path(), out.path(), &plan).unwrap();
+    let stage = crate::windows_host::stage(app.path(), out.path(), &plan, &[]).unwrap();
     let staged = |name: &str| std::fs::read(stage.join("assets/app_assets").join(name));
     assert_eq!(staged("words/order.json").unwrap(), b"[]");
     assert!(staged("draft.json").is_err());

@@ -4,6 +4,31 @@ use super::*;
 #[path = "android_interactive.rs"]
 mod interactive;
 
+/// The literal strings supplied to an image, including through forwarded props.
+/// A computed argument leaves the set open and needs a prepared host.
+pub fn android_image_literals(plan: &Plan, binding: BindingsRow) -> Option<Vec<&str>> {
+    use exact_plan::{Opcode, StrId};
+    let mut pending = vec![binding.expr];
+    let mut seen = BTreeSet::new();
+    let mut paths = Vec::new();
+    while let Some(expr) = pending.pop() {
+        let code = plan.code_at(expr);
+        if let Some(id) = exact_core_plan::direct(&code, Opcode::Str) {
+            paths.push(plan.str(StrId(id)));
+            continue;
+        }
+        let id = exact_core_plan::direct(&code, Opcode::LoadDerive)?;
+        if seen.insert(id) {
+            let (def, index) = plan.component_prop(id)?;
+            for site in plan.component_uses.iter().filter(|site| site.def == def) {
+                let arg = site.args.iter().nth(index as usize)?;
+                pending.push(plan.arg(arg).expr);
+            }
+        }
+    }
+    (!paths.is_empty()).then_some(paths)
+}
+
 /// Admission for the Android source host (LLP 1209.002 D1). `streams` has the rows of
 /// `event_streams`. Every other resource needs a host pack.
 pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), String> {
@@ -86,9 +111,11 @@ pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), Strin
             return b.direct_text(plan).is_some();
         }
         if b.is_prop(PropId::ImageSource) {
-            return b
-                .direct_text(plan)
-                .is_some_and(|src| src.starts_with("assets/"));
+            return android_image_literals(plan, b).is_some_and(|paths| {
+                paths
+                    .iter()
+                    .all(|src| src.trim_start_matches("./").starts_with("assets/"))
+            });
         }
         if b.is_prop(PropId::Text) {
             return text_value(b);
@@ -119,7 +146,9 @@ pub fn check_android_source_plan(plan: &Plan, streams: &str) -> Result<(), Strin
         n.node_type == NodeType::Image as u8 && b.is_prop(PropId::AccessibilityLabel)
     };
     if plan.nodes.iter().any(|n| {
-        exact_core_plan::node_bindings(plan, &n).any(|b| image_label(&n, b) && !text_value(b))
+        exact_core_plan::node_bindings(plan, &n).any(|b| {
+            image_label(&n, b) && !text_value(b) && android_image_literals(plan, b).is_none()
+        })
     }) {
         return Err("On Windows, write an image's alt as text or as a template of local state, such as alt=`Photo ${count}`. For another alt, supply --host-pack STAGE.".into());
     }

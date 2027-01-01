@@ -25,17 +25,12 @@ For an embedded game such as Plant Life, set up the hybrid builder's Vulkan
 shader tools. The worker packages the declared world, its renderer and
 its baked files. UI-only apps omit the renderer.
 
-Android `image` decodes raster files only. The build fails with
-`android-svg-image` when a reachable `image` can select a complete
-`.svg` path under `assets/` that the build finds. Use an inline `svg`
-or a PNG asset instead.
+Android and iOS builds draw static SVG files under `assets/` to PNGs.
+Give `image` a complete path, such as `"assets/home.svg"`. Both builds
+follow component arguments and defaults across imports, including
+functions and inline `data` declarations in other Contract files.
 
-An iOS build draws each `.svg` asset that it finds this way to a PNG
-and keeps the original file.
-
-Both builds find a complete path that an `image` source names directly
-or in a ternary. Within the component's file, they also follow the
-source through:
+The build also follows a path through a ternary or any of these sources.
 
 - the arms of an enum or option `match`
 - a literal list, through `for` or a `match` on `.at()`
@@ -45,19 +40,18 @@ source through:
 - the result of a function, including a path passed as its argument
 - a field of a record written in the app
 
-The iOS build also follows a path passed as a component's argument, and
-a function or inline `data` declaration imported from another
-`.contract` file. The Android build does not report a path that an
-`image` reaches only in these ways, so check those images yourself.
-
 Neither build follows a path in a file that `data` loads with `from`,
 or one interpolated from a list item, such as
 `` `assets/icons/${name}.svg` ``. Write each complete path in the app
 instead.
 
-The iOS build draws static shapes and gradients but no text, and loads
-no external resources or embedded images. For a path written directly or
-in a ternary, in the `image` or in a component's argument, the iOS build
+Use shapes and gradients. The build draws no text and loads no external
+resources or embedded images. Keep the longest edge at or below 4096
+pixels. On Android, `exact check android` and the build report
+`android-svg-image` at the path if the file is missing or cannot be drawn.
+
+The iOS build keeps the original file too. For a path written directly
+or in a ternary, in the `image` or in a component’s argument, the build
 fails when it cannot draw the file or the drawing's longest edge exceeds
 4096 pixels. It skips such a file when the `image` reaches it only
 through a `match`, list, `state`, `derive`, `data`, function or record

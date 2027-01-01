@@ -629,12 +629,7 @@ fn svg_images(map: &contract::SourceMap) -> impl Iterator<Item = &Path> {
     map.bundled_svg_images().filter(|p| p.starts_with("assets"))
 }
 
-struct Drawing {
-    tree: resvg::usvg::Tree,
-    size: resvg::tiny_skia::IntSize,
-    scale: u32,
-    suffix: &'static str,
-}
+use exact_svg_file::Drawing;
 
 fn svg_failure(path: &Path, reason: impl std::fmt::Display) -> StampError {
     let file = path.display();
@@ -651,48 +646,16 @@ fn svg_drawing(
     direct: bool,
     load_sizes: bool,
 ) -> Result<Option<Drawing>, StampError> {
-    use resvg::usvg;
     // The compiler also accepts raster files with an SVG extension.
     let xml = data.strip_prefix(b"\xef\xbb\xbf").unwrap_or(data);
     if !xml.trim_ascii_start().starts_with(b"<") {
         return Ok(None);
     }
-    let resolvers = usvg::Resolvers {
-        image_href: usvg::ImageHrefResolver {
-            resolve_data: Box::new(|_, _, _, _| None),
-            resolve_string: Box::new(|_, _, _| None),
-        },
-    };
-    let tree = match usvg::Tree::from_data(xml, &usvg::Options::default(), &resolvers) {
-        Ok(tree) => tree,
-        Err(_) if !direct => return Ok(None),
-        Err(e) => return Err(svg_failure(path, e)),
-    };
-    // Without a viewport the renderer crops to the paint bounds. The image owns
-    // the default viewport even when its contents fill only a corner of it.
-    let size = if load_sizes && exact_svg_file::natural(xml) == Some(Default::default()) {
-        let (width, height) = exact_svg_file::DEFAULT_SIZE;
-        usvg::Size::from_wh(width, height).unwrap()
-    } else {
-        tree.size()
+    match Drawing::parse(xml, load_sizes) {
+        Ok(drawing) => Ok(Some(drawing)),
+        Err(_) if !direct => Ok(None),
+        Err(e) => Err(svg_failure(path, e)),
     }
-    .to_int_size();
-    // Larger drawings already cover the loader's largest thumbnail.
-    let (scale, suffix) = match size.width().max(size.height()) {
-        0..768 => (3, "3x.png"),
-        768..=4096 => (1, "png"),
-        _ if !direct => return Ok(None),
-        _ => {
-            let reason = "reduce the longest edge to 4096 pixels";
-            return Err(svg_failure(path, reason));
-        }
-    };
-    Ok(Some(Drawing {
-        tree,
-        size,
-        scale,
-        suffix,
-    }))
 }
 
 /// Why an Apple build cannot draw a picture of the app, read from the author's files.
@@ -718,7 +681,6 @@ pub fn bake_svg_images(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
 ) -> Result<(), StampError> {
-    use resvg::tiny_skia;
     let load_sizes = exact_core_plan::load_sizes(plan);
     for path in svg_images(map) {
         let source = join_confined(bundle, path)?;
@@ -730,15 +692,15 @@ pub fn bake_svg_images(
         else {
             continue;
         };
-        let Drawing { size, scale, .. } = drawing;
-        let mut pixels = tiny_skia::Pixmap::new(size.width() * scale, size.height() * scale)
-            .ok_or_else(|| svg_failure(path, "invalid image size"))?;
-        let transform = tiny_skia::Transform::from_scale(scale as f32, scale as f32);
-        resvg::render(&drawing.tree, transform, &mut pixels.as_mut());
-        let png = pixels.encode_png().map_err(|e| svg_failure(path, e))?;
+        let suffix = if drawing.scale() == 3 {
+            "3x.png"
+        } else {
+            "png"
+        };
+        let png = drawing.png(true).map_err(|e| svg_failure(path, e))?;
         let output = Path::new("ExactImages")
             .join(path)
-            .with_added_extension(drawing.suffix);
+            .with_added_extension(suffix);
         write_file_mode(&join_confined(bundle, &output)?, &png, false)?;
     }
     Ok(())

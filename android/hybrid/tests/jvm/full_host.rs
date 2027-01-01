@@ -41,7 +41,10 @@ pub(super) fn check(root: &Path, stage: &TempDir, jdk: &tools::Jdk, run_cp: &std
         "java ImageLoadTest",
     );
     let [load] = native_event_tags(["load"]);
-    assert_eq!(events, format!("event 7 3 1 2 {load} [40,30] 9\n"));
+    assert_eq!(
+        events,
+        format!("event 7 3 1 2 {load} [40,30] 9\n").repeat(2)
+    );
     for suite in [
         "exact.android.BackdropBlurTest",
         "exact.android.FieldDecorationsTest",

@@ -3,6 +3,11 @@
 //! an SVG is the model: no scripts, no external references, no interaction;
 //! animation is ignored (§3's declared deviation).
 
+#[cfg(feature = "bake")]
+mod bake;
+#[cfg(feature = "bake")]
+pub use bake::Drawing;
+
 mod css;
 mod lower;
 mod values;

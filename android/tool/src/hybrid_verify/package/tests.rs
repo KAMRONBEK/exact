@@ -417,8 +417,8 @@ fn package_source(app: &Path) -> PathBuf {
         include_bytes!("../../../../../apps/apple-images/assets/sample.png"),
     )
     .unwrap();
-    let plan = android::compile(app, None, true).unwrap();
-    let assets = android::stage(app, app, &plan).unwrap();
+    let (plan, _, drawings) = android::compile_for(app, None, true, false).unwrap();
+    let assets = android::stage(app, app, &plan, &drawings).unwrap();
     let apk = app.join("app.apk");
     let local = tempfile::tempdir().unwrap();
     let sizes = package_in(
@@ -966,13 +966,13 @@ fn seeded_source_and_relink_require_exact_nonempty_paths_at_staging() {
     for pack in [None, Some(app)] {
         android::compile(app, pack, true).unwrap();
     }
-    let stage = android::stage(app, app, &plan).unwrap();
+    let stage = android::stage(app, app, &plan, &[]).unwrap();
     let output = stage.join("assets/app_assets/icons");
     assert_eq!(fs::read(output.join("card.png")).unwrap(), b"card");
     assert_eq!(fs::read_dir(output).unwrap().count(), 1);
     fs::remove_file(&image).unwrap();
     let next = tempfile::tempdir().unwrap();
-    let error = android::stage(app, next.path(), &plan).unwrap_err();
+    let error = android::stage(app, next.path(), &plan, &[]).unwrap_err();
     assert!(error.contains("assets/icons/card.png"), "{error}");
     fs::write(&image, b"card").unwrap();
     for name in ["unused.png", "missing.png", "CARD.png", ".hidden.png"] {
@@ -1012,8 +1012,8 @@ fn source_pack(app: &Path, pack: &Path) {
     }
     fs::create_dir(pack).unwrap();
     let pack = &tool_path(pack).unwrap();
-    let plan = android::compile(app, None, true).unwrap();
-    let assets = android::stage(app, pack, &plan).unwrap();
+    let (plan, _, drawings) = android::compile_for(app, None, true, false).unwrap();
+    let assets = android::stage(app, pack, &plan, &drawings).unwrap();
     let opts = HybridVerifyOptions {
         app_dir: Some(app.into()),
         host_dev: true,
@@ -1096,9 +1096,9 @@ fn relinking_hello_requires_restage_when_the_minimum_changes() {
         crate::check_stage(&pack).unwrap();
         let build = |selected: u32| {
             select(selected);
-            let plan = android::compile(&app, Some(&pack), true).unwrap();
+            let (plan, _, drawings) = android::compile_for(&app, Some(&pack), true, false).unwrap();
             let dir = tempfile::tempdir_in(&app).unwrap();
-            let assets = android::stage(&app, dir.path(), &plan).unwrap();
+            let assets = android::stage(&app, dir.path(), &plan, &drawings).unwrap();
             package_in(
                 Some(&pack),
                 &app,

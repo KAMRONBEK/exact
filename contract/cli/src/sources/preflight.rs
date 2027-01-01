@@ -105,7 +105,44 @@ pub(crate) fn preflight_entries(
     app: &Path,
     target: Option<&str>,
 ) -> Result<(), Vec<PreflightDiagnostic>> {
-    with_admitted_entry(app, target, None, |_| ())
+    with_admitted_entry(app, target, None, |mut loader| {
+        // Only a scoped entry can resolve imported image choices and prop defaults.
+        if target != Some("android")
+            || !loader
+                .units
+                .iter()
+                .any(|u| contract_lower::may_select_svg(&u.file))
+        {
+            return Ok(());
+        }
+        // Preflight reads the admitted Contract files only. Leave errors in
+        // scoping or normalization to the build, which also loads the design.
+        let Ok((mut file, mut scopes)) = loader.scope(false) else {
+            return Ok(());
+        };
+        loader.sources.entry_names = std::mem::take(&mut scopes[0].names);
+        let selected = loader.selected_entry(&file);
+        if contract_syntax::normalize_merged(&mut file).is_err() {
+            return Ok(());
+        }
+        let mut errors = loader.sources.check_android_snapshots(&mut file);
+        if errors.is_empty() {
+            if let Some(mut shown) = selected {
+                if contract_syntax::normalize_selected(&mut shown).is_err() {
+                    return Ok(());
+                }
+                file = shown;
+            }
+            errors = check_android_images(&file, loader.app_root, None);
+        }
+        if errors.is_empty() {
+            return Ok(());
+        }
+        Err(errors
+            .into_iter()
+            .map(|e| source_diagnostic(loader.sources.resolve(e), &loader.root_given))
+            .collect())
+    })?
 }
 
 // Carried entries supply their retained operations. A declared watch that
@@ -259,19 +296,7 @@ impl Loader<'_, '_> {
             .then(|| manifest.watch().ok().flatten())
             .flatten();
         let watch_path = watch.as_ref().map(|watch| app_root.join(&watch.source));
-        let mut app_roots: Vec<_> = manifest
-            .widgets()
-            .unwrap_or_default()
-            .into_iter()
-            .map(|w| w.component)
-            .collect();
-        app_roots.extend(
-            manifest
-                .live_activities()
-                .unwrap_or_default()
-                .into_iter()
-                .map(|a| a.component),
-        );
+        let app_roots: Vec<_> = snapshot_roots(&manifest).collect();
         let app_key = app.canonicalize().unwrap_or_else(|_| app.clone());
         let watch_key = watch_path
             .as_ref()
@@ -777,11 +802,6 @@ impl Loader<'_, '_> {
         for &(unit, index) in &reached {
             let file = &self.units[unit].file;
             let component = &file.components[index];
-            if primary && target == Some("android") {
-                contract_lower::visit_image_sources(file, component, |path, span| {
-                    check_android_image(path, span, &mut self.edge_errors);
-                });
-            }
             for node in Node::walk(&component.view) {
                 let Node::Element {
                     tag,

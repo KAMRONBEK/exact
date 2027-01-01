@@ -244,8 +244,10 @@ fn a_build_stages_the_clips_and_the_rows_of_the_streams() {
         let app = &dir.path().join(if clip { "sound" } else { "stream" });
         fs::create_dir(app).unwrap();
         write(app, source);
-        let plan = android::compile(app, None, true).unwrap();
-        let assets = android::stage(app, app, &plan).unwrap().join("assets");
+        let (plan, _, drawings) = android::compile_for(app, None, true, false).unwrap();
+        let assets = android::stage(app, app, &plan, &drawings)
+            .unwrap()
+            .join("assets");
         assert_eq!(assets.join("app_assets/tick.wav").is_file(), clip);
         let staged = fs::read_to_string(assets.join("event-streams")).ok();
         assert_eq!(staged.as_deref(), rows);

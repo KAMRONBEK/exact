@@ -34,7 +34,7 @@ pub(crate) use binding_rows::{prop_row, style_row, IMPLIED};
 mod box_transform;
 mod bundled;
 mod labelled_by;
-pub use bundled::{image_svg_paths, visit_image_sources, SvgImages};
+pub use bundled::{image_svg_paths, may_select_svg, visit_svg_images, SvgImages};
 mod button_spinner;
 mod buttons;
 mod cells;

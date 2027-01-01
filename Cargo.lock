@@ -804,6 +804,7 @@ dependencies = [
  "exact-plan-observe",
  "exact-route",
  "exact-scene",
+ "exact-svg-file",
  "icu_casemap",
  "icu_normalizer",
  "libc",
@@ -4967,6 +4968,7 @@ dependencies = [
  "cssparser 0.37.0",
  "exact-kernel-style",
  "exact-num",
+ "resvg",
 ]
 
 [[package]]

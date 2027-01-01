@@ -117,6 +117,7 @@ PYEOF
 fi
 # The files that `assets` in app.json lists for Android, of any type, without those of other hosts.
 host_tool exact-android-tool stage-assets "$app_dir" "$stage/assets"
+rm -f "$stage/assets/app.plan.map.json"
 delivery_assets
 if [ -d "$nv_stage/src/META-INF/services" ]; then
     cp -R "$nv_stage/src/META-INF" "$stage/"

@@ -6,7 +6,6 @@ use super::*;
 /// other letter case for the same file.
 pub(crate) fn is_host_asset(entry: &str) -> bool {
     let entry = entry.to_ascii_lowercase();
-    let folder = BUNDLED_ASSET_PREFIX.trim_end_matches('/');
     let own = [
         HYBRID_PLAN,
         HYBRID_ADMISSION,
@@ -27,11 +26,18 @@ pub(crate) fn is_host_asset(entry: &str) -> bool {
         delivery::EMBEDDED,
     ];
     own.iter().any(|name| name.eq_ignore_ascii_case(&entry))
-        || entry == folder
-        || entry.starts_with(BUNDLED_ASSET_PREFIX)
+        || [BUNDLED_ASSET_PREFIX, "assets/exactimages/"]
+            .iter()
+            .any(|prefix| entry == prefix.trim_end_matches('/') || entry.starts_with(prefix))
         || entry.starts_with(widgets::PLANS)
         || entry.ends_with(".shaders")
         || entry.ends_with(".assets")
+}
+
+pub(super) fn is_drawing(name: &str) -> bool {
+    name.strip_prefix("assets/ExactImages/")
+        .and_then(|s| s.strip_suffix(".png"))
+        .is_some_and(|s| valid_asset_path(s, &[".svg"]))
 }
 
 /// Refuse the videos in the app's folder that no APK can hold, before a build packages them.
@@ -65,7 +71,7 @@ pub fn check_videos(app: &Path, plan: &exact_plan::Plan) -> Result<()> {
 // `sound` clips are at most 10 s, and an `audio` streams its file from the APK.
 pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64; 3]) -> Result<()> {
     let name = item.name;
-    if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) {
+    if is_bundled_asset(name, &BUNDLED_IMAGE_EXTS) || is_drawing(name) {
         reject_if!(item.data.is_empty() || item.uncompressed_len == 0 =>
             "bundled image asset {name} is empty");
         return Ok(());

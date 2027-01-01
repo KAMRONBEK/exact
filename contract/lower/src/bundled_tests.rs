@@ -199,3 +199,21 @@ fn root(b: bool) -> string = b ? pair(b) : pair(b)"#,
         assert_eq!(paths, ["assets/work.svg"]);
     }
 }
+
+#[test]
+fn recursive_calls_do_not_cache_partial_image_results() {
+    let file = contract_syntax::parse(
+        r#"fn first(x: string) -> string = true ? second(x) : x
+fn second(x: string) -> string = first(x)
+component App:
+  view:
+    column:
+      image first("assets/home.svg")
+      image second("assets/work.svg")"#,
+    )
+    .unwrap();
+    assert_eq!(
+        super::image_svg_paths(&file),
+        ["assets/home.svg", "assets/work.svg"]
+    );
+}

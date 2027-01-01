@@ -1288,7 +1288,8 @@ pub fn paint_refusal(p: &Plan, gaps: &[PaintGap]) -> (String, &'static str) {
 #[path = "android_admission.rs"]
 mod android;
 pub use android::{
-    android_presenter_refusals, check_android_commands, check_android_source_plan, PresenterRefusal,
+    android_image_literals, android_presenter_refusals, check_android_commands,
+    check_android_source_plan, PresenterRefusal,
 };
 
 /// For a host that plays a transition and cannot skip it for one update.

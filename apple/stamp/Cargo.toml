@@ -18,7 +18,7 @@ exact-op = { path = "../../cli/op" }
 contract = { path = "../../contract/cli" }
 exact-core-link = { path = "../../engine/core-link" }
 exact-core-plan = { path = "../../engine/core-plan" }
-exact-svg-file = { path = "../../host/svg-file" }
+exact-svg-file = { path = "../../host/svg-file", features = ["bake"] }
 exact-schema = { path = "../../kernel/schema" }
 exact-module-schema = { path = "../../modules/schema" }
 exact-plan = { path = "../../plan" }

@@ -12,7 +12,11 @@ publish = false
 [lib]
 name = "exact_svg_file"
 
+[features]
+bake = ["dep:resvg"]
+
 [dependencies]
+resvg = { version = "0.51.0", default-features = false, optional = true }
 exact-kernel-style = { path = "../../kernel/style" }
 exact-num = { path = "../../num" }
 cssparser = { version = "0.37.0", default-features = false }

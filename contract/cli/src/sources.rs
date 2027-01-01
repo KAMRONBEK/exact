@@ -16,7 +16,8 @@ use helpers::{builtin_types, compiler_call, declarations, unknown, use_error};
 pub(crate) use helpers::{described, name_error, unreadable_target};
 pub(crate) use members::standalone_members;
 pub(crate) use preflight::{
-    load_admitted, load_snapshot_entries, load_snapshot_entry, preflight_entries, preflight_saved,
+    check_android_images, load_admitted, load_snapshot_entries, load_snapshot_entry,
+    preflight_entries, preflight_saved,
 };
 pub(crate) mod packages;
 mod platform;
@@ -292,6 +293,15 @@ impl Loader<'_, '_> {
         self.load_static_data()
     }
 
+    fn selected_entry(&self, file: &File) -> Option<File> {
+        // A session without a host or a target answers `exactPage().platform` as the web.
+        let hostless = self.cx.hostless.then_some("web");
+        let target = self.cx.page_target.as_deref().or(hostless)?;
+        let manifest = self.sources.manifest.as_ref();
+        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
+    }
+
     /// The program rooted at `path` (canonically `root_key`), loaded and scoped.
     fn finish(
         &mut self,
@@ -442,22 +452,7 @@ impl Loader<'_, '_> {
                     file = sample;
                     launch = Some(options);
                 }
-                // A session without a host or a target answers `exactPage().platform` as the web.
-                let hostless = self.cx.hostless.then_some("web");
-                let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
-                let mut selected = self
-                    .cx
-                    .page_target
-                    .as_deref()
-                    .or(hostless)
-                    .and_then(|target| {
-                        contract_syntax::select_platform(
-                            &file,
-                            target,
-                            &exact_plan::page::PLATFORMS,
-                            &started,
-                        )
-                    });
+                let mut selected = self.selected_entry(&file);
                 // The children of a map become lists, in which an arm can no longer be left out.
                 if let Some(map) = self.sources.map_view() {
                     let lists = |file: &mut File| crate::package_views::map_children(map, file);
@@ -479,8 +474,15 @@ impl Loader<'_, '_> {
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
-                self.sources
-                    .select_map_layers(selected.as_deref().unwrap_or(&file));
+                self.sources.entry_names = std::mem::take(&mut scopes[0].names);
+                if target == Some("android") {
+                    let errors = self.sources.check_android_snapshots(&mut file);
+                    if !errors.is_empty() {
+                        return Err(resolve(&self.sources, errors));
+                    }
+                }
+                let shown = selected.as_deref().unwrap_or(&file);
+                self.sources.select_map_layers(shown);
                 self.sources.event_names = file
                     .modules
                     .iter()
@@ -489,7 +491,6 @@ impl Loader<'_, '_> {
                     .collect();
                 self.sources.preview = launch;
                 self.sources.selected = selected;
-                self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 Ok(file)
             }
             Err(all) => Err(resolve(&self.sources, all)),

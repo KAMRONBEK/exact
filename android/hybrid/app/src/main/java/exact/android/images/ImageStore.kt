@@ -1085,6 +1085,7 @@ class ImageStore(
         }
         val parts = stripped.split('/')
         if (parts.any { it.isEmpty() || it == "." || it == ".." || it.startsWith('.') }) return null
+        if (stripped.endsWith(".svg", ignoreCase = true)) return "ExactImages/$stripped.png"
         return "app_assets/$stripped"
     }
 
