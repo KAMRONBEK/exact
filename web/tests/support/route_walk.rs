@@ -644,6 +644,7 @@ fn seeded_launch_scan_and_duplicate_timer_reads_fail_the_walk() {
             parent: None,
             tab: false,
             notfound: false,
+            peer: false,
             allowed_values: None,
         })
         .collect();

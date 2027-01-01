@@ -251,6 +251,7 @@ fn second_route_places(own: Own) {
         parent: None,
         tab: false,
         notfound,
+        peer: false,
         allowed_values: None,
     };
     let table = exact_route::Table {

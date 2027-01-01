@@ -1,10 +1,10 @@
-const stack=regionState.stack,leaf=stack.at(-1),tab=stack[0][1];
+const stack=regionState.stack,leaf=stack.at(-1),tab=/*peers{*/regionPeers.get(stack[0][1])??/*}else{*//*}peers*/stack[0][1];
 /*tabs{*/const tabs=regionRoots.map(([name,url],id)=>[name,[[id,name,url,name,leaf[4].map(()=>''),'']]]);
 const routeTab=(tabs,name)=>tabs.find(t=>t?.[0]===name);
 const selected=routeTab(tabs,tab),root=selected[1][0];
 let next=tabs.length;
 for(const visit of stack){
-  visit[0]=visit===stack[0]&&(visit===leaf||visit[2]===root[2])?root[0]:next++;
+  visit[0]=visit===stack[0]&&/*peers{*/visit[1]===tab&&/*}else{*//*}peers*/(visit===leaf||visit[2]===root[2])?root[0]:next++;
   visit[3]=tab;
 }
 selected[1]=stack;

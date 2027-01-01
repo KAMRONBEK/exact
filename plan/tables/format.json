@@ -904,7 +904,7 @@
         {
           "name": "presentation",
           "codec": "enum:RoutePresentation",
-          "_comment": "@ref LLP 1209 D2/D3: route stack presentation (push, sheet, full-screen, modal-on-compact)."
+          "_comment": "@ref LLP 1209 D2/D3: route stack presentation (push, sheet, full-screen, modal-on-compact), or peer for an alternative first screen of a tab."
         },
         {
           "name": "detents",
@@ -1480,7 +1480,7 @@
   ],
   "_enums": "Wire ordinal is the 0-based index. An unknown ordinal is a typed decode rejection.",
   "enums": {
-    "RoutePresentation": ["push", "sheet", "full-screen", "modal-on-compact"],
+    "RoutePresentation": ["push", "sheet", "full-screen", "modal-on-compact", "peer"],
     "RouteParamKind": ["text", "safe-uint", "safe-int", "bool", "enum"],
     "SurfaceArgsMode": ["named", "positional"],
     "MutationMode": ["newest", "queue", "parallel"],

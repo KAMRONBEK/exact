@@ -254,6 +254,53 @@ fn a_client_shell_with_tabs_starts_with_the_tabs_that_it_draws() {
     }
 }
 
+/// A peer opens without the first screen of its tab, so the shell does not ask for that view.
+#[test]
+fn a_client_shell_starts_a_peer_without_the_view_of_its_tab() {
+    let app = local_routes(true, 48);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let source = source
+        .replace("  home \"", "  tab home \"")
+        .replace(
+            "  page1 \"/page1\" render=client\n",
+            "  tab page1 \"/page1\" render=client:\n",
+        )
+        .replace(
+            "  page2 \"/page2\" render=client\n",
+            "    page2 \"/page2\" peer render=client:\n",
+        )
+        .replace("  page3 \"/page3\"", "      page3 \"/page3\"")
+        .replace("  page4 \"/page4\"", "    page4 \"/page4\"");
+    let at = source.find("      if top(nav).name").unwrap();
+    let (head, views) = source.split_at(at);
+    let views = views.replace("top(nav).name", "e.name");
+    let views = views.lines().map(|line| format!("    {line}\n"));
+    let views: String = views.collect();
+    let stack = "      for e in stack(nav) key=e.id:\n        column:\n";
+    std::fs::write(&path, format!("{head}{stack}{views}")).unwrap();
+    let (regions, files) = published(app.path(), Default::default());
+    assert!(regions["client_shell"] == true);
+    let html = std::str::from_utf8(&files[Path::new("index.html")]).unwrap();
+    let from = html.find("const codec=").unwrap();
+    let to = html.find("return names};").unwrap() + "return names};".len();
+    let js = format!(
+        "let location;const document={{currentScript:{{parentElement:{{}}}}}};{}\nconst at=pathname=>(location={{pathname,search:''}},opening());\n\
+         require('node:assert/strict').deepEqual(['/page1','/page2','/page3','/page4'].map(at),\
+         [['page1'],['page2'],['page3','page2'],['page4','page1']])",
+        &html[from..to]
+    );
+    let run = std::process::Command::new("node")
+        .args(["-e", &js])
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+}
+
 /// The compiler writes a `notfound` route for an app that draws its stack. The report lists only
 /// the routes of the author.
 #[test]

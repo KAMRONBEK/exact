@@ -590,7 +590,7 @@ route       = [ "tab" ] NAME STRING [ route-query ] [ "split" ] [ present ]
               ( NAME { field } | { field } [ NAME ] )
               [ block( route-query NL | field { field } NL | guard | route | redirect ) ]
             | "notfound" [ NAME ] { field } ;
-present     = "modal" | "fullscreen" | "modal-on-compact" | "modalOnCompact" | "inspector" ;
+present     = "modal" | "fullscreen" | "modal-on-compact" | "modalOnCompact" | "inspector" | "peer" ;
 route-query = "?" param-q { "&" param-q } ;
 param-q     = NAME [ ":" route-type ] [ "identity" ] [ "=" literal ] [ "identity" ] ;
 route-type  = "string" | "uint" | "int" | "bool" | NAME ;

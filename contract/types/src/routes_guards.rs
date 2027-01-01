@@ -156,6 +156,7 @@ pub(crate) fn check_link_attrs(file: &File, scope: &Scope, types: &Types, sink: 
                 parent: None,
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             })
             .collect(),

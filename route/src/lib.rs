@@ -200,6 +200,9 @@ pub struct Route {
     pub parent: Option<usize>,
     /// This row is a tab root.
     pub tab: bool,
+    /// A literal alternative to the parent tab’s initial screen.
+    #[serde(default, skip_serializing_if = "core::ops::Not::not")]
+    pub peer: bool,
     /// Absorb a location that no pattern matches.
     pub notfound: bool,
     /// Optional closed parameter domain (`LLP 1235` D2): `Some(values)` restricts a
@@ -207,6 +210,21 @@ pub struct Route {
     /// when `values` is empty); `None` admits any non-empty segment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub allowed_values: Option<Vec<String>>,
+}
+
+#[cfg(test)]
+impl Route {
+    fn screen(name: &str, pattern: &str, parent: Option<usize>) -> Self {
+        Self {
+            name: name.into(),
+            pattern: pattern.into(),
+            parent,
+            tab: parent.is_none(),
+            notfound: false,
+            peer: false,
+            allowed_values: None,
+        }
+    }
 }
 
 /// The declaration, in match order. Validate once with [`Table::check`].

@@ -112,6 +112,7 @@ fn indexed_and_linear_checked_tables_match_on_ambiguous_deep_and_constrained_rou
                 parent: None,
                 tab: true,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -120,6 +121,7 @@ fn indexed_and_linear_checked_tables_match_on_ambiguous_deep_and_constrained_rou
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -128,6 +130,7 @@ fn indexed_and_linear_checked_tables_match_on_ambiguous_deep_and_constrained_rou
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["alpha".into(), "beta".into()]),
             },
             Route {
@@ -136,6 +139,7 @@ fn indexed_and_linear_checked_tables_match_on_ambiguous_deep_and_constrained_rou
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -144,6 +148,7 @@ fn indexed_and_linear_checked_tables_match_on_ambiguous_deep_and_constrained_rou
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["ok".into()]),
             },
             Route {
@@ -152,6 +157,7 @@ fn indexed_and_linear_checked_tables_match_on_ambiguous_deep_and_constrained_rou
                 parent: None,
                 tab: false,
                 notfound: true,
+                peer: false,
                 allowed_values: None,
             },
         ],
@@ -247,6 +253,7 @@ fn project_stacks_small_and_large_route_tables_preserve_last_duplicate_and_split
             parent: (i > 0).then_some(0),
             tab: i == 0,
             notfound: false,
+            peer: false,
             allowed_values: None,
         });
     }
@@ -257,6 +264,7 @@ fn project_stacks_small_and_large_route_tables_preserve_last_duplicate_and_split
         parent: Some(0),
         tab: false,
         notfound: false,
+        peer: false,
         allowed_values: None,
     });
     let table = Table { routes };

@@ -559,6 +559,10 @@ fn a_replace_that_may_not_be_refused_or_reached_at_launch_is_not_named() {
         // The navigation stack recipe's swap of a detail, guarded by the top.
         ("a guard on the top", first_screen("    nav = top(nav).name == \"habit\" ? replace(nav, path(\"habit\", \"8\")) : push(nav, path(\"habit\", \"8\"))\n", WELCOME)),
         ("a guard in the action", first_screen(&format!("    if depth(nav) > 1\n  {LEAVE}"), WELCOME)),
+        ("a peer of the root", first_screen(LEAVE, WELCOME).replace(
+            "  welcome \"/\"\n  habits \"/habits\"\n    habit",
+            "  tab welcome \"/\"\n    habits \"/habits\" peer\n    habit",
+        )),
         // The root itself, by its route or with a query: the replace succeeds.
         ("the root", first_screen("    nav = replace(nav, path(\"welcome\"))\n", WELCOME)),
         ("the root's query", first_screen("    nav = replace(nav, \"/?filter=done\")\n", WELCOME)),

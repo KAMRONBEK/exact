@@ -228,7 +228,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### `replace` leaves the first screen open
 
-The first screen in a stack stays its root route, so `replace` with another route changes nothing there. The compiler warns with `lower-replace-root`. [Give the first route a guard](#reset-still-shows-back) that opens the other route.
+Unless you declare [peer paths](navigation.md#change-a-filter-or-section) for a tab, `replace` with another route changes nothing at the root. The compiler warns with `lower-replace-root`. [Give the first route a guard](#reset-still-shows-back) that opens the other route.
 
 ### `reset` still shows Back
 

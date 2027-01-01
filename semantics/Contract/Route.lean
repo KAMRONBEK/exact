@@ -420,6 +420,9 @@ def chain (t : Table) (location : String) : List Destination := Id.run do
       | .some is => pure is
       | .none => return []
   let indices := (if indices.contains root then indices else indices ++ [root]).reverse
+  let indices : List Nat := match indices with
+    | _ :: i :: rest => if (t[i]?).any (fun (r : RouteDecl) => r.presentation == "peer") then i :: rest else indices
+    | _ => indices
   return indices.filterMap fun i => (t[i]?).map fun r =>
     let entryUrl :=
       if i == index then url
@@ -531,15 +534,20 @@ def push (t : Table) (r : Router) (location : String) : Verb :=
   let (e, out) ← mint r d
   return setStack out index (· ++ [{ e with fragment }])
 
-/-- Rewrite the top visit, keeping its id; at depth one only to the tab's
-own root route. -/
+private def tabRoot (t : Table) (tab name : String) : Bool :=
+  name == tab || t.any fun row =>
+    row.presentation == "peer" && row.name == name &&
+      (row.parent.bind (t[·]?)).any (fun (r : RouteDecl) => r.name == tab)
+
+/-- Rewrite the top visit, keeping its id. -/
 def replace (t : Table) (r : Router) (location : String) : Verb :=
   if r.tabs.isEmpty then «open» t r location else do
   let d ← destination t r location
   let index ← selected r
   let .some tab := r.tabs[index]? | throw "router has no top"
   let .some root := tab.stack.head? | throw "router has no top"
-  if tab.stack.length == 1 && d.name != root.name then
+  if tab.stack.length == 1 && d.name != root.name &&
+      !(tabRoot t r.tab root.name && tabRoot t r.tab d.name) then
     throw "replace cannot change the tab's root route"
   let .some old := tab.stack.getLast? | throw "router has no top"
   let e : Entry := { id := old.id, name := d.name, url := d.url, tab := d.tab, params := d.params,
@@ -555,7 +563,8 @@ def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries 
   let index ← selected r
   let .some tab := r.tabs[index]? | throw "router has no top"
   let .some root := tab.stack.head? | throw "router has no top"
-  if tab.stack.length == 1 && d.name != root.name then
+  if tab.stack.length == 1 && d.name != root.name &&
+      !(tabRoot t r.tab root.name && tabRoot t r.tab d.name) then
     throw "replace cannot change the tab's root route"
   let .some old := tab.stack.getLast? | throw "router has no top"
   let routeIdQueries := ((t.find? (·.name == d.name)).map (·.identityQueries)).getD []
@@ -684,7 +693,7 @@ def projectStacksForViewport (t : Table) (r : Router) (splits : List SplitSpec)
       let pres :=
         if rawPres == "modalOnCompact" then
           match width with | .compact => "sheet" | .regular => "push"
-        else rawPres
+        else if rawPres == "peer" then "push" else rawPres
       let startsModal := pres == "sheet" || pres == "fullscreen"
       let (curModal', modalOrd') := if startsModal then (.some e.id, 0) else (curModal, modalOrd)
       let isTop := active && idx == lastIdx
@@ -809,7 +818,7 @@ def routerOf (t : Table) (v : Value) : Option Router := do
   let ids := (r.tabs.flatMap (·.stack)).map (·.id)
   if ids.eraseDups.length != ids.length then .none
   let ok := r.tabs.all fun tb =>
-    (tb.stack.head?.map (·.name)) == .some tb.name &&
+    tb.stack.head?.any (fun (e : Entry) => tabRoot t tb.name e.name) &&
     tb.stack.all fun e =>
       e.tab == tb.name && e.id < r.next && canonical e.url == e.url &&
       match matchName t e.url with

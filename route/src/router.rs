@@ -555,7 +555,7 @@ fn push_resolved(
 /// Rewrite the top visit at the same stack depth, minting a fresh visit id
 /// when the route or any path parameter changes and keeping `old.id` on
 /// ordinary query-only or fragment-only updates (LLP 1209 D1). At depth one
-/// only a location matching the stack's own root route can replace it.
+/// only the same route or a declared peer in this tab can replace it.
 pub fn replace(table: &Table, r: Router, location: &str) -> (Router, Option<Refusal>) {
     replace_entity(table, r, location, &[])
 }
@@ -614,7 +614,10 @@ fn replace_at(
         Err(err) => return (r, Some(err)),
     };
     let old = &stack[position];
-    if position == 0 && d.name != old.name {
+    if position == 0
+        && d.name != old.name
+        && !(table.is_tab_root(&r.tab, &old.name) && table.is_tab_root(&r.tab, &d.name))
+    {
         return (
             r,
             Some(refusal("replace cannot change the tab's root route")),

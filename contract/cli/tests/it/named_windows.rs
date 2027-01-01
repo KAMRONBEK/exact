@@ -188,3 +188,70 @@ fn retargeting_replaces_the_root_with_a_fresh_visit_in_the_snapshot() {
         Some("/settings/general")
     );
 }
+
+#[test]
+fn tab_peers_share_one_root_and_preserve_other_stacks() {
+    let source = r#"routes nav:
+  tab home "/":
+    deals "/deals"
+  tab feed "/feed":
+    newest "/feed/new" peer:
+      detail "/feed/new/detail"
+    following "/feed/following" peer
+    topic "/feed/topic"
+
+component App:
+  action change(url: string):
+    nav = replace(nav, url)
+  action pick(tab: string):
+    nav = select(nav, tab)
+  action pop:
+    nav = back(nav)
+  view:
+    text `${nav.tab} ${depth(nav)} ${top(nav).url} #${top(nav).id}` testId="where"
+"#;
+    let mut r = boot(source, Launch::NONE, "/deals");
+    for (action, arg, expected) in [
+        ("pick", "feed", "feed 1 /feed #1"),
+        ("change", "/feed/new", "feed 1 /feed/new #3"),
+        ("change", "/feed/following", "feed 1 /feed/following #4"),
+        ("change", "/feed/topic", "feed 1 /feed/following #4"),
+        ("change", "/", "feed 1 /feed/following #4"),
+        ("pick", "home", "home 2 /deals #2"),
+        ("pick", "feed", "feed 1 /feed/following #4"),
+        ("change", "/feed", "feed 1 /feed #5"),
+    ] {
+        r.act(action, vec![Value::str(arg)]).unwrap();
+        assert_eq!(text(&r, "where"), expected);
+    }
+    for url in ["/feed/new", "/feed/new/detail"] {
+        let mut r = boot(source, Launch::NONE, url);
+        r.act("pop", vec![]).unwrap();
+        assert_eq!(text(&r, "where"), "feed 1 /feed/new #2");
+    }
+    for invalid in [
+        "tab home \"/\" peer",
+        "tab home \"/\":\n    item \"/:id\" peer",
+        "home \"/\" peer",
+    ] {
+        let app =
+            format!("routes nav:\n  {invalid}\ncomponent App:\n  view:\n    text top(nav).url\n");
+        assert!(contract::compile(&app)
+            .err()
+            .unwrap()
+            .message
+            .contains("directly under a tab"));
+    }
+    let split = source.replace("\"/feed/new\" peer", "\"/feed/new\" split peer");
+    let refusal = contract::compile(&split).unwrap_err();
+    assert_eq!(refusal.id, "route-split-modal");
+    assert!(refusal.message.contains("`peer`"), "{}", refusal.message);
+    // A split under a peer opens without the split of the peer's tab, which can be wider.
+    let nested = source
+        .replace("tab feed \"/feed\":", "tab feed \"/feed\" split width=320 minWidth=900:")
+        .replace("\"/feed/new/detail\"", "\"/feed/new/detail\" split width=320 minWidth=700:\n        part \"/feed/new/detail/part\"");
+    contract::compile(&nested).unwrap();
+    // A peer leaves the navigation keys of a hand-written router to its author.
+    let bindings = |source: &str| contract::compile(source).unwrap().bindings.len();
+    assert_eq!(bindings(source), bindings(&source.replace(" peer", "")));
+}

@@ -822,6 +822,7 @@ impl Emitter<'_> {
                     .map(|p| match p {
                         "modal" | "sheet" | "inspector" => "sheet",
                         "fullscreen" => "fullscreen",
+                        "peer" => "peer",
                         "modal-on-compact" | "modalOnCompact" => "modalOnCompact",
                         _ => "push",
                     });

@@ -93,12 +93,13 @@ r.exactDestroy=()=>{{routeEmbedAc.abort();}};"
 
 /// Whether an address names a page below the one that shows, as the session's stack holds it.
 const RETURN: &str = "function routeBelow(d){let row=routeRows.find(x=>x.name===nav[1]);\
-do row=row.notfound?routeRows.find(x=>x.name===nav[3]):routeRows[row.parent];while(row&&row!==d.row);\
+do row=/*peers{*/row.peer?null:/*}else{*//*}peers*/row.notfound?routeRows.find(x=>x.name===nav[3]):routeRows[row.parent];while(row&&row!==d.row);\
 return row&&!d.url.includes('?')&&paramNames.every((n,i)=>!d.params[n]||d.params[n]===nav[4][i]);}";
 
 /// How an embedded app without a route session opens, stamps and follows its own address `d`, and
 /// where that address keeps its fragment.
-pub(crate) fn own_address(history: HistoryMode) -> [String; 4] {
+pub(crate) fn own_address(history: HistoryMode, peers: bool) -> [String; 4] {
+    let below = crate::routes::select_template(RETURN, "peers", peers);
     let entries = choose(
         history == HistoryMode::Document,
         "globalThis.navigation",
@@ -129,7 +130,7 @@ pub(crate) fn own_address(history: HistoryMode) -> [String; 4] {
     // A refused address leaves the page as it is.
     let show = format!("()=>{{try{{routeShow({full});}}catch{{return;}}patch(r,view());}}");
     [
-        format!("var visitCount;const routeVisits=new Set();{RETURN}function routeShow(raw,push){{const d=routeURL(raw,true),full=d.url+(d.fragment&&'#'+d.fragment),back=push&&routeBelow(d)&&{entries}?.entries().findLast(e=>e.index<{entries}.currentEntry.index&&routeVisits.has(e.key)&&e.url==={origin}+full);if(back){{for(const p of Object.values({entries}.traverseTo(back.key)??{{}}))p.catch(()=>{{}});{arrives}}}"),
+        format!("var visitCount;const routeVisits=new Set();{below}function routeShow(raw,push){{const d=routeURL(raw,true),full=d.url+(d.fragment&&'#'+d.fragment),back=push&&routeBelow(d)&&{entries}?.entries().findLast(e=>e.index<{entries}.currentEntry.index&&routeVisits.has(e.key)&&e.url==={origin}+full);if(back){{for(const p of Object.values({entries}.traverseTo(back.key)??{{}}))p.catch(()=>{{}});{arrives}}}"),
         "d.fragment".into(),
         format!("if({full}!==full){write};routeVisits.add({entries}?.currentEntry.key);}}try{{routeShow({full});"),
         follow.replace("SHOW", &show),
@@ -165,4 +166,26 @@ fn rooted_css(css: &str, root: &str) -> String {
         );
     }
     scoped
+}
+
+#[test]
+fn embedded_peer_stops_back_at_the_first_visit() {
+    let [open, ..] = own_address(HistoryMode::Memory, true);
+    let (below, _) = open.split_once("function routeShow").unwrap();
+    let js = format!(
+        r#"
+const routeRows=[{{name:'feed',parent:null}},{{name:'newest',peer:true,parent:0}},{{name:'detail',parent:1}}];
+const paramNames=[], nav=[2,'newest','/feed/new','feed',[]];
+{below}
+const below=i=>!!routeBelow({{row:routeRows[i],url:'/feed'}});
+if(below(0))throw Error('default below peer');
+nav[1]='detail';
+if(!below(1)||below(0))throw Error('wrong ancestors below detail');
+"#
+    );
+    assert!(std::process::Command::new("node")
+        .args(["-e", &js])
+        .status()
+        .unwrap()
+        .success());
 }

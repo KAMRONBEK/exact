@@ -4,7 +4,7 @@ use super::{literal, Document};
 use crate::control_emission::pick;
 use crate::events::Template;
 use crate::routes::codec::{emit_codec, CodecSpec, RouteSpec};
-use crate::routes::{first_root, stack_parent, tab_contexts};
+use crate::routes::{peer_tab, stack_parent, tab_contexts};
 use crate::{active, census::Census, plan::Plan, projection, resource};
 use exact_core_engine::DevStyleSnapshot;
 use exact_plan::Opcode;
@@ -238,14 +238,7 @@ pub(super) fn attach_stack(
 
 /// The pages below a page that opens on its own, nearest first.
 pub(crate) fn ancestors(plan: &Plan, index: usize) -> Vec<usize> {
-    let row = &plan.routes[index];
-    let parent = stack_parent(plan);
-    let first = if row.notfound {
-        first_root(plan)
-    } else {
-        parent(row).map(|id| id as usize)
-    };
-    std::iter::successors(first, |&i| parent(&plan.routes[i]).map(|id| id as usize)).collect()
+    super::opened_stack(plan, index).skip(1).collect()
 }
 
 fn captured(plan: &Plan, index: usize) -> bool {
@@ -274,6 +267,18 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
         let rows = crate::sanitize::escape_inline_script(&serde_json::json!(roots).to_string());
         script.push_str(&format!("const regionRoots={rows};"));
     }
+    let peers: Vec<_> = plan
+        .routes
+        .iter()
+        .filter_map(|row| {
+            let tab = peer_tab(row)?;
+            Some((plan.str(row.name), plan.str(plan.routes[tab].name)))
+        })
+        .collect();
+    if !peers.is_empty() {
+        let rows = crate::sanitize::escape_inline_script(&serde_json::json!(peers).to_string());
+        script.push_str(&format!("const regionPeers=new Map({rows});"));
+    }
     let kinds = scroll_kinds(plan);
     let places = crate::route_scroll::places(plan);
     let (nodes, inert, _) = crate::route_scroll::capture_nodes(
@@ -300,6 +305,7 @@ pub(super) fn capture(plan: &Plan) -> Result<String, String> {
         include_str!("region-capture.js"),
         &[("capture-nodes", &nodes)],
     )?;
+    let capture = select_template(&capture, "peers", !peers.is_empty());
     let capture = select_template(&capture, "scroll", places);
     let capture = select_template(&capture, "private", private.is_some());
     let capture = crate::events::replace_once(
@@ -542,4 +548,55 @@ pub(super) fn dynamic(
         script,
         local_url.is_some() && (page.route_href || cold_plan.facts.route_href.get()),
     ))
+}
+
+#[test]
+fn peer_opening_stacks() {
+    let source = r#"routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer:
+      detail "/feed/new/detail"
+component App:
+  view:
+    text top(nav).url
+"#;
+    let compiled = contract::compile(source).unwrap();
+    let plan = Plan::new(&compiled);
+    let ordinary = contract::compile(&source.replace(" peer", "")).unwrap();
+    let init =
+        crate::tx_opt::cold_nav_init(&plan, "detail", "/feed/new/detail", &mut Default::default())
+            .unwrap();
+    let capture = capture(&plan).unwrap();
+    let mut dynamic = ColdScript::inline(String::new());
+    attach_stack(&plan, 3, None, &mut dynamic, true, false).unwrap();
+    let attach = dynamic.code;
+    let js = format!(
+        r#"
+const assert=require('node:assert/strict');
+const regionState={{stack:[[2,'newest','/feed/new','feed',[],'']]}};
+const routeAddress=()=>'/feed/new/detail',routeShape=x=>x;
+const cold={init};
+const expected=[[2,'newest','/feed/new','feed',[],''],[3,'detail','/feed/new/detail','feed',[],'']];
+assert.deepEqual(cold.tabs[1],['feed',expected]);
+assert.equal(cold.next,4);
+function captured(){{
+  {capture}
+  return initial;
+}}
+assert.deepEqual(captured().stack,expected.slice(0,1));
+const d={{}},routeTop=()=>[0,'detail','/feed/new/detail','',[],''];
+{attach}
+assert.deepEqual(captured().stack,expected);
+"#
+    );
+    let status = std::process::Command::new("node")
+        .args(["-e", &js])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    assert_ne!(
+        crate::routes::scope_key(&plan).unwrap(),
+        crate::routes::scope_key(&Plan::new(&ordinary)).unwrap()
+    );
 }

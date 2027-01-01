@@ -308,6 +308,7 @@ pub fn route_table(p: &Plan) -> Table {
                 parent: r.parent.map(|id| id.0 as usize),
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation == exact_plan::RoutePresentation::Peer,
                 allowed_values: p.route_static_pages(r),
             })
             .collect(),
@@ -398,7 +399,7 @@ impl Routes {
         let mut detents = Vec::with_capacity(p.routes.len());
         for r in &p.routes {
             presentations.push(match r.presentation {
-                RoutePresentation::Push => StackPresentation::Push,
+                RoutePresentation::Push | RoutePresentation::Peer => StackPresentation::Push,
                 RoutePresentation::Sheet => StackPresentation::Sheet,
                 RoutePresentation::FullScreen => StackPresentation::FullScreen,
                 RoutePresentation::ModalOnCompact => StackPresentation::ModalOnCompact,
@@ -923,7 +924,9 @@ impl Routes {
         let [id, name, _, tab, ..] = fields(only)? else {
             return None;
         };
-        (name.as_str()? == tab.as_str()? && tab.as_str()? != first).then_some((integer(id)?, first))
+        let tab = tab.as_str()?;
+        (tab != first && self.table.is_tab_root(tab, name.as_str()?))
+            .then_some((integer(id)?, first))
     }
 
     fn current_stack(value: &Value) -> Option<&[Value]> {
@@ -1097,7 +1100,10 @@ impl Routes {
                     fragment: fragment.as_str()?.into(),
                 });
             }
-            if !stack.first().is_some_and(|e| e.name == name || self.rooted) {
+            if !stack
+                .first()
+                .is_some_and(|e| self.rooted || self.table.is_tab_root(name, &e.name))
+            {
                 return None;
             }
             tabs.push(Tab {

@@ -19,6 +19,7 @@ pub(super) struct Below<'p, 'a> {
 pub(crate) fn opened_stack<'p>(plan: &'p Plan, route: usize) -> impl Iterator<Item = usize> + 'p {
     let parent = crate::routes::stack_parent(plan);
     let below = move |&at: &usize| match &plan.routes[at] {
+        row if crate::routes::peer_tab(row).is_some() => None,
         row if row.notfound => crate::routes::first_root(plan),
         row => parent(row).map(|at| at as usize),
     };

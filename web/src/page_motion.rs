@@ -40,7 +40,7 @@ pub(crate) fn admit(plan: &mut Plan, standalone: bool) -> Result<(), Box<exact_d
 pub(crate) fn presents(plan: &Plan) -> bool {
     let slides = plan.facts.route_options.page_slide;
     let declared = |r: &exact_plan::RoutesRow| match r.presentation {
-        RoutePresentation::Push => false,
+        RoutePresentation::Push | RoutePresentation::Peer => false,
         RoutePresentation::FullScreen => slides,
         _ => true,
     };

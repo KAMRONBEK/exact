@@ -536,21 +536,16 @@ pub(crate) fn door_address(plan: &Plan, deferred: bool) -> String {
     }
 }
 
-fn tab_entries(plan: &Plan) -> String {
-    crate::resource::comma(
-        crate::routes::stacks(plan)
-            .enumerate()
-            .map(|(i, (_, r))| format!("{}:{i}", crate::resource::quote(plan.str(r.name)))),
-    )
-}
-
 /// Small tab tables cost less to print than to reconstruct at startup.
 pub(crate) fn tab_index(plan: &Plan, mut source: String) -> String {
     if let Some(index) = source
         .lines()
         .find(|line| line.starts_with("const routeTabIndex="))
     {
-        let table = format!("const routeTabIndex={{{}}};", tab_entries(plan));
+        let table = format!(
+            "const routeTabIndex={{{}}};",
+            crate::routes::tab_entries(plan)
+        );
         if table.len() < index.len() {
             source = source.replacen(index, &table, 1);
         }
@@ -580,7 +575,7 @@ pub(crate) fn cold_nav_core(plan: &Plan, full_session: &str) -> Result<String, S
             "const routeTabIndex={{{}}};\
 {lookup}\
 function routeShape(v){{return Object.defineProperties(v,{{stack:{{get(){{return routeTab(this.tabs,this.tab)?.[1]||[];}},set(x){{routeTab(this.tabs,this.tab)[1]=x;}},enumerable:true}},0:{{get(){{return this.tab;}}}},1:{{get(){{return this.tabs;}}}},2:{{get(){{return this.next;}}}}}});}}",
-            tab_entries(plan)
+            crate::routes::tab_entries(plan)
         )
     } else {
         String::new()
@@ -653,7 +648,7 @@ pub(crate) fn cold_nav_init(
     let tabs = crate::routes::stacks(plan);
     let mut chain: Vec<_> = crate::regions::opened_stack(plan, target_idx).collect();
     chain.reverse();
-    let root_idx = chain[0];
+    let root_idx = crate::routes::peer_tab(&plan.routes[chain[0]]).unwrap_or(chain[0]);
     let root_name = plan.str(plan.routes[root_idx].name);
 
     boot.wrapped_shape = crate::routes::expanded(plan);
@@ -679,11 +674,14 @@ pub(crate) fn cold_nav_init(
             js.push_if(id > 0, ",");
             let name = plan.str(row.name);
             write!(js, "[{},[", q(name)).unwrap();
-            visit(&mut js, id, idx, name);
+            let has_default = idx != root_idx || idx == chain[0];
+            if has_default {
+                visit(&mut js, id, idx, name);
+            }
             if idx == root_idx {
-                for &child in &chain[1..] {
-                    js.push(',');
-                    visit(&mut js, next, child, name);
+                for (i, &page) in chain.iter().enumerate().skip(usize::from(has_default)) {
+                    js.push_if(i > 0, ",");
+                    visit(&mut js, next, page, name);
                     next += 1;
                 }
             }

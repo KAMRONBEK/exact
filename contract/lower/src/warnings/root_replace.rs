@@ -1,7 +1,7 @@
 //! `lower-replace-root`: a `replace` that the router refuses on the screen a launch
 //! opens. A launch at `/` opens one root route, `T`, as the only visit of its stack,
-//! and while `T` is alone the router keeps the stack's root route: a location matching
-//! any other route is refused ("replace cannot change the tab's root route",
+//! and while `T` is alone only another root of its tab can replace it. A location
+//! matching any other route is refused ("replace cannot change the tab's root route",
 //! `exact_route::replace`), the value is returned unchanged and only the log says so. A
 //! welcome screen at `/` whose Continue button replaces it with a main-list route
 //! therefore leaves that button doing nothing. The claim: if the app boots and draws
@@ -290,6 +290,7 @@ fn root_replace(checked: &Checked<'_>) -> Vec<LowerError> {
         slot: &decl.slot,
         table,
         launched: &launched.name,
+        tab: &launched.tab,
     };
     let Some((navigation, routes)) = app.navigation_root() else {
         return Vec::new();
@@ -505,6 +506,7 @@ struct App<'a> {
     table: &'a Table,
     /// The root route a launch at `/` opens alone.
     launched: &'a str,
+    tab: &'a str,
 }
 
 /// An element that may be hidden, or not pressable, while it holds this
@@ -753,7 +755,7 @@ impl App<'_> {
             _ => return None,
         };
         let to = self.table.matches(&url)?.name;
-        (to != self.launched).then_some(to)
+        (to != self.launched && !self.table.is_tab_root(self.tab, &to)).then_some(to)
     }
 
     /// The route a pressed action's `replace` names, and where, when the

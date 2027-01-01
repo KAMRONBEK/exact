@@ -764,6 +764,18 @@ From `/book/7?section=overview`, `replace` does this:
 
 The visit ID is `top(nav).id`. State or an element that you key by it lasts as long as the visit.
 
+For filters with separate paths, mark each alternative root of a tab with `peer`. Give it a literal path and put it directly under the tab.
+
+```text
+routes nav:
+  tab home "/"
+  tab feed "/feed":
+    newest "/feed/new" peer
+    following "/feed/following" peer
+```
+
+In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = replace(nav, "/feed")` to return to the default. Each change of route starts a new visit at depth one. Back skips earlier filters and the other tabs keep their stacks. A link to `/feed/following` opens Feed with just that visit. A detail nested under a peer opens above it. A peer cannot be a `split` itself, but a route under it can.
+
 ## Tabs
 
 `tab mail "/"` declares a tab, and the routes indented under it belong to its stack. `select(nav, "mail")` shows a tab as the person left it. Selecting the tab that already shows returns it to its first screen. With `outlet`, each tab button needs `aria-controls="panel-<tab name>"`.

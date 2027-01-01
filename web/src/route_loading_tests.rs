@@ -668,6 +668,11 @@ fn a_loop_over_the_stack_opens_the_first_root() {
     let [home, detail] = kinds(nested, "e.id", ["home", "detail"]);
     assert_eq!(home, "always_open");
     assert_ne!(detail, "always_open");
+    // A peer stands in place of its tab's first screen.
+    let peers = "  tab home \"/\" render=build:\n    newest \"/new\" peer render=build\n";
+    let [home, newest] = kinds(peers, "e.id", ["home", "newest"]);
+    assert_ne!(home, "always_open");
+    assert_ne!(newest, "always_open");
 }
 
 /// Routes that only share a view have none to load separately.

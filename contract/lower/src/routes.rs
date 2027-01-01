@@ -367,6 +367,7 @@ impl Lowerer<'_> {
                     self.b.route_inspector(id);
                     exact_plan::RoutePresentation::Sheet
                 }
+                Some("peer") => exact_plan::RoutePresentation::Peer,
                 Some("modal") => exact_plan::RoutePresentation::Sheet,
                 Some("fullscreen") => exact_plan::RoutePresentation::FullScreen,
                 Some("modal-on-compact") => exact_plan::RoutePresentation::ModalOnCompact,

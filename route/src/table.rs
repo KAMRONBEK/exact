@@ -46,6 +46,18 @@ impl Route {
 }
 
 impl Table {
+    /// Whether this route can be the first visit of the named tab.
+    pub fn is_tab_root(&self, tab: &str, name: &str) -> bool {
+        name == tab
+            || self.routes.iter().any(|r| {
+                r.peer
+                    && r.name == name
+                    && r.parent
+                        .and_then(|i| self.routes.get(i))
+                        .is_some_and(|parent| parent.name == tab)
+            })
+    }
+
     /// Parameter names in first-declaration order, each exactly once.
     /// This is the field order for the plan's positional Params record.
     pub fn param_names(&self) -> Vec<&str> {
@@ -134,6 +146,24 @@ impl Table {
                         format!("an earlier pattern fully shadows {}", route.name),
                     ));
                 }
+            }
+            if route.peer
+                && (route.tab
+                    || route.notfound
+                    || route.captures().next().is_some()
+                    || !route
+                        .parent
+                        .and_then(|p| self.routes.get(p))
+                        .is_some_and(|p| p.tab))
+            {
+                return Err(reject(
+                    "route-pattern",
+                    i,
+                    format!(
+                        "declare peer {} with a literal path directly under a tab",
+                        route.name
+                    ),
+                ));
             }
             if let Some(first_parent) = route.parent {
                 let mut seen = Seen::default();
@@ -532,6 +562,10 @@ impl Table {
         }
         if !indices.contains(&root) {
             indices.push(root);
+        }
+        // A peer supplies the first visit. Its parent still owns the tab.
+        if indices.len() > 1 && self.routes[indices[indices.len() - 2]].peer {
+            indices.pop();
         }
         let mut out = Vec::with_capacity(indices.len());
         for &i in indices[1..].iter().rev() {
@@ -1296,6 +1330,7 @@ fn deep_literal_prefix_is_checked_matched_and_dropped_on_a_small_stack() {
                         parent: None,
                         tab: false,
                         notfound: false,
+                        peer: false,
                         allowed_values: None,
                     })
                     .into(),
@@ -1316,20 +1351,14 @@ fn deep_literal_prefix_is_checked_matched_and_dropped_on_a_small_stack() {
 fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound() {
     let table = Table {
         routes: vec![
-            crate::Route {
-                name: "home".into(),
-                pattern: "/".into(),
-                parent: None,
-                tab: true,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("home", "/", None),
             crate::Route {
                 name: "article".into(),
                 pattern: "/articles/:slug".into(),
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["intro".into(), "guide-v2".into(), "café".into()]),
             },
             crate::Route {
@@ -1338,6 +1367,7 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec![]),
             },
             crate::Route {
@@ -1346,6 +1376,7 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
                 parent: None,
                 tab: false,
                 notfound: true,
+                peer: false,
                 allowed_values: None,
             },
         ],
@@ -1392,38 +1423,18 @@ fn closed_domain_allowed_values_matches_enumerated_and_falls_through_to_notfound
 fn multi_param_allowed_values_matches_checked_table_and_shadow_analysis() {
     let table = Table {
         routes: vec![
-            crate::Route {
-                name: "home".into(),
-                pattern: "/".into(),
-                parent: None,
-                tab: true,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("home", "/", None),
             crate::Route {
                 name: "pair".into(),
                 pattern: "/:a/:b".into(),
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["x".into(), "y".into()]),
             },
-            crate::Route {
-                name: "literal_after".into(),
-                pattern: "/x/z".into(),
-                parent: Some(0),
-                tab: false,
-                notfound: false,
-                allowed_values: None,
-            },
-            crate::Route {
-                name: "catch_all".into(),
-                pattern: "/:p/:q".into(),
-                parent: Some(0),
-                tab: false,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("literal_after", "/x/z", Some(0)),
+            Route::screen("catch_all", "/:p/:q", Some(0)),
         ],
     };
     table
@@ -1444,30 +1455,17 @@ fn multi_param_allowed_values_matches_checked_table_and_shadow_analysis() {
     // True shadowing: a literal inside the allowed_values domain IS shadowed.
     let shadowed = Table {
         routes: vec![
-            crate::Route {
-                name: "home".into(),
-                pattern: "/".into(),
-                parent: None,
-                tab: true,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("home", "/", None),
             crate::Route {
                 name: "pair".into(),
                 pattern: "/:a/:b".into(),
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: Some(vec!["x".into(), "y".into()]),
             },
-            crate::Route {
-                name: "dup".into(),
-                pattern: "/x/y".into(),
-                parent: Some(0),
-                tab: false,
-                notfound: false,
-                allowed_values: None,
-            },
+            Route::screen("dup", "/x/y", Some(0)),
         ],
     };
     let err = shadowed

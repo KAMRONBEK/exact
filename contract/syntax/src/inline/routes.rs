@@ -37,7 +37,10 @@ pub fn declared_router(file: &File) -> Option<&RoutesDecl> {
         .any(|f| f.name == "shell" || (f.name == "back" && matches!(f.value, Expr::Str(..))))
         || routes.rows.iter().any(|row| {
             row.component.is_some()
-                || row.presentation.is_some()
+                || row
+                    .presentation
+                    .as_deref()
+                    .is_some_and(|word| word != "peer")
                 || row.fields.iter().any(|f| f.name == "scroll")
         });
     declared.then_some(routes)

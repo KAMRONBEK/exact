@@ -350,6 +350,7 @@ admission! {
         ("routes.presentation.sheet", Metadata),
         ("routes.presentation.full-screen", Metadata),
         ("routes.presentation.modal-on-compact", Metadata),
+        ("routes.presentation.peer", Metadata),
         ("table.route_params", Metadata),
         ("table.redirects", Metadata),
         ("table.route_guards", Metadata),

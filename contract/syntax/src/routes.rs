@@ -7,7 +7,8 @@ use std::collections::{BTreeMap, BTreeSet};
 /// What follows a refusal of a line that is no route.
 const FORM: &str = "as in\n  routes nav:\n    list \"/\" List\n    item \"/items/:id\" Item";
 
-const PRESENTATIONS: [&str; 5] = [
+const PRESENTATIONS: [&str; 6] = [
+    "peer",
     "modal",
     "fullscreen",
     "modal-on-compact",

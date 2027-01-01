@@ -19,6 +19,7 @@ fn build_200_screen_table() -> Table {
             parent: None,
             tab: true,
             notfound: false,
+            peer: false,
             allowed_values: None,
         });
         for child_idx in 1..20usize {
@@ -28,6 +29,7 @@ fn build_200_screen_table() -> Table {
                 parent: Some(root_index),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             });
         }

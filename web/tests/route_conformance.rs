@@ -130,7 +130,9 @@ routes nav:
     secret "/browse/secret" Secret:
       when signedIn else redirect login
   login "/login" ?next: string = "" Login
-  tab saved "/saved" Saved
+  tab saved "/saved" Saved:
+    recent "/saved/recent" peer Recent:
+      when signedIn else redirect login
   redirect "/legacy/:id" -> note status = 301
   notfound NotFound
 
@@ -202,6 +204,10 @@ component Other:
     delta: number
   view:
     text `Other ${delta}`
+
+component Recent:
+  view:
+    text "Recent"
 
 component Browse:
   view:
@@ -513,6 +519,7 @@ component NotFound
                 parent: None,
                 tab: true,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -521,6 +528,7 @@ component NotFound
                 parent: Some(0),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -529,6 +537,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
             Route {
@@ -537,6 +546,7 @@ component NotFound
                 parent: Some(1),
                 tab: false,
                 notfound: false,
+                peer: false,
                 allowed_values: None,
             },
         ],
@@ -630,6 +640,7 @@ component NotFound
         .replace("  tab home ", "  home ")
         .replace("  tab browse ", "  browse ")
         .replace("  tab saved ", "  saved ")
+        .replace(" peer Recent", " Recent")
         .replace(
             r#"      row role="tablist"
         button role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=selectBrowse
@@ -863,6 +874,30 @@ function makeRichEnv(extra = {}) {
     return { topUrl };
   })()`, ctx);
   eq(selectRes.topUrl, '/login?next=%2Fbrowse%2Fsecret', 'the turn that selects a tab asks the guard of its top');
+
+  const peers = vm.runInContext(`(() => {
+    const recent = routeMove('open', nav, '/saved/recent');
+    const saved = routeMove('replace', recent, '/saved');
+    const again = routeMove('replace', saved, '/saved/recent');
+    if (new Set([recent, saved, again].map(s => s.stack[0][0])).size !== 3) throw Error('peer replacement reused a visit');
+    return [recent, saved, again].map(s => [s.tab, s.stack.length, s.stack[0][2]]);
+  })()`, ctx);
+  eq(peers, [['saved', 1, '/saved/recent'], ['saved', 1, '/saved'], ['saved', 1, '/saved/recent']],
+    'a peer opens and replaces at depth one in its own tab');
+
+  const denied = vm.runInContext(`(() => {
+    const before = nav;
+    s0 = s1 = s2 = true;
+    nav = routeMove('open', nav, '/saved/recent');
+    routeGuardEnforce();
+    nav = routeMove('select', nav, 'home');
+    s0 = s1 = s2 = false;
+    routeGuardEnforce();
+    const root = nav.tabs.find(t => t[0] === 'saved')[1][0][1];
+    nav = before;
+    return root;
+  })()`, ctx);
+  eq(denied, 'saved', 'signing out clears a guarded peer in a background tab');
 
   const visits = vm.runInContext(`(() => {
     s0 = true; s1 = true; s2 = true;

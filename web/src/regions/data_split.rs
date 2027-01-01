@@ -509,7 +509,12 @@ fn shell_boot(
             plan.facts.route_options.reserve_literals && crate::routes::has_pattern_shell(plan),
             "if(p.parts.some(k=>k.startsWith(':')))try{codec.routePathname(p,d.params)}catch{continue}",
         );
-        format!("const rows=codec.routeRows;for(let p=d.row.notfound?rows[{root}]:rows[d.row.parent];p;p=rows[p.parent]){{{check}names.push(p.name)}}")
+        // A peer stands in place of its tab's first screen.
+        let (first, next) = match crate::routes::has_peers(plan) {
+            true => ("d.row.peer?null:", "p.peer?null:"),
+            false => ("", ""),
+        };
+        format!("const rows=codec.routeRows;for(let p=d.row.notfound?rows[{root}]:{first}rows[d.row.parent];p;p={next}rows[p.parent]){{{check}names.push(p.name)}}")
     };
     let roots: String = below
         .drawn_roots()
@@ -560,11 +565,12 @@ fn shell_boot(
     )
 }
 
-/// `route` and the routes it is declared under, up to its tab, and the first root under a not-found
-/// route. A page beside the tabs opens above the first root too (`opened_stack`).
+/// `route` and the routes it is declared under, up to its tab or a peer, and the first root under a
+/// not-found route. A page beside the tabs opens above the first root too (`opened_stack`).
 pub(crate) fn chain<'p>(plan: &'p Plan, route: usize) -> Vec<&'p str> {
-    // A tab starts a stack, also when it is declared under a page.
-    let parent = |row: &RoutesRow| row.parent.filter(|_| !row.tab).map(|p| p.0 as usize);
+    // A tab or a peer starts a stack, also when it is declared under a page.
+    let starts = |row: &RoutesRow| row.tab || crate::routes::peer_tab(row).is_some();
+    let parent = |row: &RoutesRow| row.parent.filter(|_| !starts(row)).map(|p| p.0 as usize);
     let row = &plan.routes[route];
     let mut chain = vec![plan.str(row.name)];
     let mut below = match row.notfound {

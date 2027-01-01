@@ -45,6 +45,7 @@ pub fn table(routes: &contract_syntax::RoutesDecl) -> exact_route::Table {
                 parent: r.parent,
                 tab: r.tab,
                 notfound: r.notfound,
+                peer: r.presentation.as_deref() == Some("peer"),
                 allowed_values: None,
             })
             .collect(),
@@ -297,6 +298,16 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             shapes
                 .route_splits
                 .insert(row.name.clone(), shapes.route_splits.len());
+            if row.presentation.as_deref() == Some("peer") {
+                return err(
+                    "route-split-modal",
+                    format!(
+                        "`split` on route `{}` cannot be combined with `peer`. Remove one of them, or put `split` on a route under the peer",
+                        row.name
+                    ),
+                    row.span,
+                );
+            }
             if row.notfound || row.presentation.is_some() {
                 return err(
                     "route-split-modal",
@@ -332,7 +343,10 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
                         parent_min_pane = split_min_panes[p];
                     }
                 }
-                cur = routes.rows[p].parent;
+                // A peer replaces its tab's first screen, so no split above it is open.
+                cur = routes.rows[p]
+                    .parent
+                    .filter(|_| routes.rows[p].presentation.as_deref() != Some("peer"));
             }
             if split_ancestors >= 2 {
                 return err(
@@ -659,6 +673,7 @@ pub(super) fn declare(file: &File, shapes: &mut Shapes) -> Result<(), TypeError>
             parent: None,
             tab: false,
             notfound: true,
+            peer: false,
             allowed_values: None,
         });
     }

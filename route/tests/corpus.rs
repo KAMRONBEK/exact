@@ -917,6 +917,7 @@ fn back_skips_a_parent_whose_url_names_another_screen() {
         parent,
         tab: false,
         notfound: false,
+        peer: false,
         allowed_values: None,
     };
     let table = Table {

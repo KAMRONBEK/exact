@@ -738,38 +738,10 @@ mod tests {
     fn sample_table() -> Table {
         Table {
             routes: vec![
-                Route {
-                    name: "notes".into(),
-                    pattern: "/".into(),
-                    parent: None,
-                    tab: true,
-                    notfound: false,
-                    allowed_values: None,
-                },
-                Route {
-                    name: "note".into(),
-                    pattern: "/notes/:id".into(),
-                    parent: Some(0),
-                    tab: false,
-                    notfound: false,
-                    allowed_values: None,
-                },
-                Route {
-                    name: "newNote".into(),
-                    pattern: "/compose".into(),
-                    parent: Some(0),
-                    tab: false,
-                    notfound: false,
-                    allowed_values: None,
-                },
-                Route {
-                    name: "settings".into(),
-                    pattern: "/settings".into(),
-                    parent: None,
-                    tab: true,
-                    notfound: false,
-                    allowed_values: None,
-                },
+                Route::screen("notes", "/", None),
+                Route::screen("note", "/notes/:id", Some(0)),
+                Route::screen("newNote", "/compose", Some(0)),
+                Route::screen("settings", "/settings", None),
             ],
         }
     }
@@ -1103,38 +1075,10 @@ mod tests {
     fn adaptive_split_projects_two_and_three_columns_with_width_invariance_and_modal_domination() {
         let t = Table {
             routes: vec![
-                Route {
-                    name: "folders".into(),
-                    pattern: "/".into(),
-                    parent: None,
-                    tab: true,
-                    notfound: false,
-                    allowed_values: None,
-                },
-                Route {
-                    name: "folder".into(),
-                    pattern: "/f/:fid".into(),
-                    parent: Some(0),
-                    tab: false,
-                    notfound: false,
-                    allowed_values: None,
-                },
-                Route {
-                    name: "note".into(),
-                    pattern: "/f/:fid/n/:id".into(),
-                    parent: Some(1),
-                    tab: false,
-                    notfound: false,
-                    allowed_values: None,
-                },
-                Route {
-                    name: "compose".into(),
-                    pattern: "/compose".into(),
-                    parent: Some(0),
-                    tab: false,
-                    notfound: false,
-                    allowed_values: None,
-                },
+                Route::screen("folders", "/", None),
+                Route::screen("folder", "/f/:fid", Some(0)),
+                Route::screen("note", "/f/:fid/n/:id", Some(1)),
+                Route::screen("compose", "/compose", Some(0)),
             ],
         };
         let presentations = [

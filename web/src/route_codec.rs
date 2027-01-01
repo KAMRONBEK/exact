@@ -120,6 +120,7 @@ impl CodecSpec {
             }
             match r.presentation {
                 Push => {}
+                Peer => row["peer"] = json!(true),
                 Sheet => row["presentation"] = json!("sheet"),
                 FullScreen => row["presentation"] = json!("fullscreen"),
                 ModalOnCompact => row["presentation"] = json!("modalOnCompact"),
