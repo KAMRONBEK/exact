@@ -1,0 +1,13 @@
+{
+  "name": "Chat timing",
+  "app": { "id": "dev.exact.appcode", "name": "Chat timing" },
+  "host": {
+    "ios": { "minimumOS": "18.0", "localNetworking": "Measure chat transfers on this device." },
+    "android": { "minSdkVersion": 29 }
+  },
+  "grants": [
+    "net.fetch http://127.0.0.1:18443",
+    "net.websocket ws://127.0.0.1:18443",
+    "secret.keep chat.bench"
+  ]
+}

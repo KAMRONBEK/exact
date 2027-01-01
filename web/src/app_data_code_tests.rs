@@ -59,7 +59,7 @@ fn first_message(diags: &[exact_diag::Diagnostic]) -> String {
 }
 
 #[test]
-fn parse_fetch_grants_handles_valid_rules_and_refuses_local_network_and_bad_syntax() {
+fn parse_fetch_grants_handles_valid_rules_skips_native_ones_and_refuses_bad_syntax() {
     let manifest = json!({
         "grants": [
             "clipboard.write",
@@ -97,9 +97,21 @@ fn parse_fetch_grants_handles_valid_rules_and_refuses_local_network_and_bad_synt
         ]
     );
 
-    let local_err =
-        parse_fetch_grants(&json!({"grants": ["net.fetch local-network"]})).unwrap_err();
-    assert!(local_err.contains("local-network"), "{local_err}");
+    // An app for phones and the web keeps the lines that only its native hosts can honor.
+    let native = parse_fetch_grants(&json!({
+        "grants": [
+            "net.fetch local-network",
+            "net.websocket local-network",
+            "secret.keep token",
+            "background.sync",
+            "net.fetch https://api.example.com",
+        ],
+        "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "sync" }],
+    }))
+    .unwrap();
+    assert_eq!(native.csp_origins, ["https://api.example.com"]);
+    assert_eq!(native.rules.len(), 1);
+    assert!(native.ws_rules.is_empty());
 
     let bad_self = parse_fetch_grants(&json!({"grants": ["net.fetch self bogus"]})).unwrap_err();
     assert!(bad_self.contains("net.fetch self"), "{bad_self}");

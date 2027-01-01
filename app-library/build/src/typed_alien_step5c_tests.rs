@@ -167,7 +167,7 @@ fn step5c_packages_codegen_all_31_packages_compile_and_p9_emits_only_used() {
 }
 
 #[test]
-fn step5c_services_detection_and_web_platform_refusal() {
+fn step5c_services_detection() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(
@@ -228,7 +228,7 @@ fn step5c_services_detection_and_web_platform_refusal() {
     assert!(need.life);
     assert!(need.transfers);
 
-    // Web must refuse platform handles clearly; native hosts allow it.
+    // An app with platform handles builds for the web too, where the call says why it fails.
     let plat_manifest: serde_json::Value = serde_json::json!({
         "app": {"id": "dev.exact.svcneed", "name": "SvcNeed"},
         "grants": ["net.fetch https://api.example.com"]
@@ -243,17 +243,9 @@ fn step5c_services_detection_and_web_platform_refusal() {
 "#,
     )
     .unwrap();
-    let web_err = check_service_grants(app, &plat_manifest, Some(Host::Web))
-        .expect_err("Host::Web must refuse platform handles in app.aln");
-    assert!(
-        web_err.to_ascii_lowercase().contains("native window")
-            || web_err.to_ascii_lowercase().contains("web"),
-        "unexpected web platform error: {web_err}"
-    );
-    check_service_grants(app, &plat_manifest, Some(Host::Hostless))
-        .expect("Hostless allows platform handles");
-    check_service_grants(app, &plat_manifest, Some(Host::Macos))
-        .expect("macOS allows platform handles");
+    for host in [Host::Web, Host::Hostless, Host::Macos] {
+        check_service_grants(app, &plat_manifest, Some(host)).unwrap();
+    }
 }
 
 #[test]

@@ -240,7 +240,11 @@ fn table_builders_from_vec_iter_edit_in_place_and_direct_zero_copy() {
 
     // 7. Direct view handoff + round-trip back into `Table::from_direct` costs zero copies.
     let ptr_before = back.data_ptr();
+    // A batch can answer two reads of the same cached table.
+    let other = back.clone().into_direct_view();
     let view = back.into_direct_view();
+    assert_eq!(other.bytes.data, ptr_before);
+    unsafe { crate::table::drop_view(other.handle) };
     assert_ne!(view.handle, 0);
     assert_eq!(view.bytes.data, ptr_before);
     let round_trip = unsafe { Table::<Order>::from_direct(&view) }.unwrap();

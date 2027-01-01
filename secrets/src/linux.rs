@@ -6,8 +6,8 @@ use super::{
 use crate::file::{KeyringGuard, KeyringLocks};
 use gio::{glib, prelude::*, Cancellable};
 use libsecret::{
-    prelude::*, Collection, CollectionFlags, Item, ItemCreateFlags, Schema, SchemaAttributeType,
-    SchemaFlags, SearchFlags, Service, ServiceFlags, Value,
+    prelude::*, Collection, CollectionCreateFlags, CollectionFlags, Item, ItemCreateFlags, Schema,
+    SchemaAttributeType, SchemaFlags, SearchFlags, Service, ServiceFlags, Value,
 };
 use std::time::Instant;
 use std::{
@@ -457,7 +457,8 @@ fn unlock_dbus_path(service: &Service, path: &str, c: &Cancellable) -> AppResult
 
 struct AppSecretSession {
     service: Service,
-    collection: Collection,
+    /// None until a person, or the first write, makes a default collection.
+    collection: Option<Collection>,
     schema: Schema,
 }
 unsafe impl Send for AppSecretSession {}
@@ -487,27 +488,46 @@ impl AppSecretSession {
         })
     }
 
-    fn default_collection(service: &Service, c: &Cancellable) -> AppResult<Collection> {
+    fn default_collection(service: &Service, c: &Cancellable) -> AppResult<Option<Collection>> {
         Collection::for_alias_sync(Some(service), "default", CollectionFlags::NONE, Some(c))
-            .map_err(|e| {
-                map_app_glib_err(e, Some(c), "org.freedesktop.secrets default collection")
-            })?
-            .ok_or_else(|| {
-                LinuxAppSecretError::Unavailable(
-                    "org.freedesktop.secrets has no default collection".into(),
-                )
-            })
+            .map_err(|e| map_app_glib_err(e, Some(c), "org.freedesktop.secrets default collection"))
+    }
+
+    /// The default collection, unlocked. The system asks the person for its password where it
+    /// needs one.
+    fn writable(&mut self, c: &Cancellable) -> AppResult<&Collection> {
+        if self.collection.is_none() {
+            self.collection = Self::default_collection(&self.service, c)?;
+        }
+        if self.collection.is_none() {
+            // `secret_service_store` makes it in the same way, under this name.
+            let made = Collection::create_sync(
+                Some(&self.service),
+                "Default keyring",
+                Some("default"),
+                CollectionCreateFlags::NONE,
+                Some(c),
+            )
+            .map_err(|e| map_app_glib_err(e, Some(c), "org.freedesktop.secrets new collection"))?;
+            self.collection = Some(made);
+        }
+        self.unlock_default(false, c)?;
+        Ok(self.collection.as_ref().unwrap())
     }
 
     fn unlock_default(&mut self, force: bool, c: &Cancellable) -> AppResult<()> {
         if force {
             self.collection = Self::default_collection(&self.service, c)?;
-        } else if !self.collection.is_locked() {
+        }
+        let Some(collection) = &self.collection else {
+            return Ok(());
+        };
+        if !force && !collection.is_locked() {
             return Ok(());
         }
-        unlock_dbus_path(&self.service, self.collection.object_path().as_str(), c)?;
+        unlock_dbus_path(&self.service, collection.object_path().as_str(), c)?;
         self.collection = Self::default_collection(&self.service, c)?;
-        if self.collection.is_locked() {
+        if self.collection.as_ref().is_some_and(|c| c.is_locked()) {
             return Err(LinuxAppSecretError::Locked(
                 "org.freedesktop.secrets default collection remains locked".into(),
             ));
@@ -530,9 +550,14 @@ impl AppSecretSession {
         name: &str,
         c: &Cancellable,
     ) -> AppResult<Option<Item>> {
+        if self.collection.is_none() {
+            self.collection = Self::default_collection(&self.service, c)?;
+        }
         self.unlock_default(false, c)?;
-        let mut items = self
-            .collection
+        let Some(collection) = &self.collection else {
+            return Ok(None);
+        };
+        let mut items = collection
             .search_sync(
                 Some(&self.schema),
                 Self::attrs(app_id, dev, name),
@@ -666,11 +691,11 @@ impl LinuxAppSecrets {
             format!("{}:{name}", self.app_id)
         };
         self.with_session(scope, |s, c| {
-            s.unlock_default(false, c)?;
             let sv = binary_secret_value(value)?;
+            let schema = s.schema.clone();
             Item::create_sync(
-                &s.collection,
-                Some(&s.schema),
+                s.writable(c)?,
+                Some(&schema),
                 AppSecretSession::attrs(&self.app_id, self.dev, name),
                 &label,
                 &sv,

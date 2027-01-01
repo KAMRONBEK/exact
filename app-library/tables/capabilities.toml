@@ -1239,7 +1239,7 @@ refusal = "app.swift on watchOS requires watchOS 26.0 or later."
 id = "web_local_network"
 capability = "http"
 host = "web"
-sentence = "A web page cannot tell which hosts are on the local network; replace `net.fetch local-network` in app.json with the origin of each server."
+sentence = "A web page cannot tell which hosts are on the local network, so `net.fetch local-network` in app.json grants nothing there; add the origin of each server."
 
 [[host_refusal]]
 id = "web_life_background_task"
@@ -1293,7 +1293,7 @@ sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTT
 id = "web_ws_local_network"
 capability = "websocket"
 host = "web"
-sentence = "A web page cannot tell which hosts are on the local network; replace `net.websocket local-network` in app.json with the origin of each server."
+sentence = "A web page cannot tell which hosts are on the local network, so `net.websocket local-network` in app.json grants nothing there; add the origin of each server."
 
 [[host_refusal]]
 id = "web_ws_headers"

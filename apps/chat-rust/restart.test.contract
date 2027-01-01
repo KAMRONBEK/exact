@@ -1,0 +1,24 @@
+test "a lost reply and a restart recover the receipt without posting a second time":
+  answer fetch "http://127.0.0.1:18442/auth/login" method POST with 200 {"token":"tok-demo","user":"demo"}
+  answer fetch "http://127.0.0.1:18442/messages/archive" with 200 []
+  answer fetch "http://127.0.0.1:18442/messages/by-client/" with 200 {"seq":1,"sentAt":5,"author":"demo","body":"kept"}
+  answer fetch "http://127.0.0.1:18442/messages" method POST with 503 "lost"
+  answer socket "ws://127.0.0.1:18442/live" with [
+    at 0 "{\"type\":\"presence\",\"summary\":\"connected\"}"
+  ] close 1000 at 5000
+  tap "sign-in"
+  type "composer" "kept"
+  tap "send"
+  expect text "page-summary" == "Total 0 · Shown 1 · Range 0..0 · Pending 1 · Gaps 0"
+  tap "sign-out"
+  reload
+  tap "sign-in"
+  expect text "current-user" == "demo"
+  tap "more"
+  tap "flush"
+  expect text "body-m-1" == "kept"
+  expect text "page-summary" == "Total 1 · Shown 1 · Range 1..1 · Pending 0 · Gaps 0"
+  expect fetch "http://127.0.0.1:18442/messages" method POST times == 1
+  expect fetch "http://127.0.0.1:18442/messages/by-client/" method GET times == 1
+  tap "sign-out"
+  expect no failures

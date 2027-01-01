@@ -608,6 +608,27 @@ enum Product {
     Update,
 }
 
+fn select_session(
+    app: &PresentedApp,
+    config: &mut MacosAppConfig,
+    release: bool,
+    dir: &Path,
+    manifest: &serde_json::Value,
+) -> SelectedPlan {
+    let services = config
+        .app_code
+        .then(|| app_code::services_need(dir, manifest))
+        .unwrap_or_default();
+    // The display callback and refresh handler both enter Session directly.
+    // A list worker owns a different session type on its engine thread.
+    if services.streams || services.refresh {
+        config.worker_engine = false;
+    }
+    let mut selected = app.select(config, release);
+    selected.archive_plan.app_services = services;
+    selected
+}
+
 fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
     selected.archive_plan.mac_updates = updates;
     selected.worlds = worlds;
@@ -701,7 +722,13 @@ fn build_compiled(
     config.any_expression = manifest.updates_use_any_expression("macos")?
         && options.release
         && contract::delivery_file(app_dir).is_file();
-    let mut selected = compiled.select(&mut config, options.release);
+    let mut selected = select_session(
+        &compiled,
+        &mut config,
+        options.release,
+        app_dir,
+        &manifest.json,
+    );
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));
@@ -712,7 +739,6 @@ fn build_compiled(
         reject_if!(use_pack => BuildError::Admission(app_code::standalone(app_code::file_name_in(app_dir))));
         selected.archive_plan.ibex_carrier = ibc.is_some();
         selected.archive_plan.app_direct = exact_apple_tool::build::app_direct(ibc.as_deref());
-        selected.archive_plan.app_services = app_code::services_need(app_dir, &manifest.json);
     }
     selected.archive_plan.quick = !options.release && !release.export_host_pack;
     selected.archive_plan.app_http = (compiled.account.is_none()

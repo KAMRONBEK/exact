@@ -2995,7 +2995,9 @@ by HTTP, Ibex3 or a native store in the same window. Set `host.macos.workerEngin
 in `app.json` to keep Core on main. Setting it to `true` preserves the
 capability checks in `host/macos/src/select.rs`. Development builds,
 prebuilt hosts, signed update plans and plans requiring direct session
-access keep Core on main.
+access keep Core on main. Compiled streams and source refreshes need that
+access. The display callback publishes samples into a window session,
+and the refresh handler asks its engine to reread a source.
 
 For `exact:http`, the window uses the same optional URLSession sender as
 iOS (LLP 1266.000 D1). When Core runs off main, the engine worker passes

@@ -74,6 +74,10 @@ internal fun classifyWsError(t: Throwable): Int {
     }
 }
 
+// A text frame crosses JNI as bytes. ASCII needs neither a decoder nor a String.
+internal fun validWsText(bytes: ByteArray): Boolean =
+    bytes.all { it >= 0 } || validateUtf8Strict(bytes) != null
+
 internal fun validateUtf8Strict(bytes: ByteArray, offset: Int = 0, len: Int = bytes.size): String? {
     return try {
         val dec = StandardCharsets.UTF_8.newDecoder()

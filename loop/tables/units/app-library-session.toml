@@ -4,4 +4,5 @@ budget_ms = 400
 readings_ms = [186, 179, 184, 199, 190]
 gate = true
 package = "exact-library-session"
+paths = ["apps/duo-lab/assets/alpine-water.png"]
 reason = "A request that the session ended does not start, although its thread still holds it. The tests of the hosts run the rest of the session, which every native host shares (LLP 1279)."

@@ -1270,3 +1270,36 @@ component Book:
     }
     assert!(failures.is_empty(), "{failures:#?}");
 }
+
+#[test]
+fn a_compiled_stream_or_refresh_needs_direct_access_to_the_list_session() {
+    use super::super::{compile_presented_app, select_session, MacosAppConfig};
+
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let manifest = serde_json::json!({"app":{"name":"Room","id":"dev.exact.room"}});
+    fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component Room:
+  resource status = statusText() as shape string
+  view:
+    list virtualized=true height=100:
+      for i in range(8) key=i:
+        text `Row ${i} ${status}`
+"#,
+    )
+    .unwrap();
+    for (body, worker) in [
+        ("", true),
+        ("exact_app::refresh(\"statusText\");", false),
+        ("let _: Option<exact_app::Stream<String>> = None;", false),
+    ] {
+        let src = format!("exact_app::export!(Room: statusText);\nfn example() {{ {body} }}");
+        fs::write(dir.join("app.rs"), src).unwrap();
+        let app = compile_presented_app(dir, None, true).unwrap();
+        let mut config = MacosAppConfig::load(dir).unwrap();
+        let plan = select_session(&app, &mut config, true, dir, &manifest);
+        assert_eq!(plan.worker_engine, worker, "{body}");
+    }
+}

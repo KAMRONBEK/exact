@@ -3,7 +3,6 @@
 //! (`LLP 1279 step 5`, `P9`).
 
 use crate::{
-    capabilities,
     code_text::{compiled_code, is_ident_byte, CodeText},
     keeps_secrets, opens_sockets, sends, sources, Host, Language,
 };
@@ -363,49 +362,6 @@ fn uses_background_transfer_code(code: &[CodeText]) -> bool {
         flat: &["transfer_"],
     }
     .in_code(code)
-}
-
-fn uses_tcp_udp_code(code: &[CodeText]) -> bool {
-    Names {
-        any: &[
-            "std::net::TcpListener",
-            "std::net::TcpStream",
-            "std::net::UdpSocket",
-            "TcpListener::",
-            "TcpStream::",
-            "UdpSocket::",
-            "std.posix.socket",
-            "std.net.",
-            "AF_INET",
-            "AF_INET6",
-            "SOCK_STREAM",
-            "SOCK_DGRAM",
-            "ServerSocket",
-            "DatagramSocket",
-            "java.net.Socket",
-            "SocketChannel",
-            "DatagramChannel",
-            "NWListener",
-            "NWConnection",
-        ],
-        cpp: &[],
-        zig: &[],
-        flat: &[],
-    }
-    .in_code(code)
-}
-
-fn has_ws_local_network_grant(manifest: &serde_json::Value) -> bool {
-    manifest["grants"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .any(|line| {
-            line.as_str().is_some_and(|s| {
-                let mut parts = s.split_whitespace();
-                parts.next() == Some("net.websocket") && parts.next() == Some("local-network")
-            })
-        })
 }
 
 fn uses_timers_code(code: &[CodeText]) -> bool {
@@ -853,14 +809,6 @@ pub fn check_service_grants(
         );
     }
 
-    if host == Some(Host::Web) && uses_background_transfer_code(&code) {
-        return Err(capabilities::host_refusal("web_background_transfer").into());
-    }
-
-    if host == Some(Host::Web) && uses_tcp_udp_code(&code) {
-        return Err(capabilities::host_refusal("web_tcp_udp").into());
-    }
-
     if uses_sockets_code(&code) {
         if !opens_sockets(manifest) {
             return Err(
@@ -868,16 +816,10 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-        if host == Some(Host::Web) && has_ws_local_network_grant(manifest) {
-            return Err(capabilities::host_refusal("web_ws_local_network").into());
-        }
     }
 
     let uses_secrets = uses_secrets_code(&code);
     if uses_secrets {
-        if host == Some(Host::Web) {
-            return Err(capabilities::host_refusal("web_secrets").into());
-        }
         if !keeps_secrets(manifest) {
             return Err(
                 "Compiled app code uses secrets or hardware keys, which require a `secret.keep` grant in app.json (for example, `\"grants\": [\"secret.keep api.token\"]`)."
@@ -921,9 +863,6 @@ pub fn check_service_grants(
 
     let uses_bg = uses_background_api(&code);
     if uses_bg {
-        if host == Some(Host::Web) {
-            return Err(capabilities::host_refusal("web_background").into());
-        }
         if !has_background_grant(manifest) {
             return Err(
                 "Compiled app code uses background work, which requires the `\"background.sync\"` grant in app.json."
@@ -939,10 +878,6 @@ pub fn check_service_grants(
                     .into(),
             );
         }
-    }
-
-    if uses_platform_code(&code) && host == Some(Host::Web) {
-        return Err(capabilities::host_refusal("web_platform").into());
     }
 
     Ok(())

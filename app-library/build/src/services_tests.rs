@@ -218,14 +218,14 @@ fn check_service_grants_names_every_missing_grant_and_setting() {
     let with_fetch = serde_json::json!({ "grants": ["net.fetch https://a.test"] });
     check_service_grants(dir.path(), &with_fetch, Some(Host::Ios)).unwrap();
 
-    // Missing secret.keep + Web refusal
+    // Missing secret.keep
     write_rs("async fn f() { let _ = exact_app::secrets::read(\"tok\").await; }");
     let err = check_service_grants(dir.path(), &empty, Some(Host::Android)).unwrap_err();
     assert!(err.contains("secret.keep"), "{err}");
-    let web_err = check_service_grants(dir.path(), &empty, Some(Host::Web)).unwrap_err();
-    assert!(web_err.to_lowercase().contains("web"), "{web_err}");
     let with_secret = serde_json::json!({ "grants": ["secret.keep tok"] });
-    check_service_grants(dir.path(), &with_secret, Some(Host::Ios)).unwrap();
+    for host in [Host::Ios, Host::Web] {
+        check_service_grants(dir.path(), &with_secret, Some(host)).unwrap();
+    }
 
     // Missing NSFaceIDUsageDescription on iOS for biometric unlock
     write_rs(
@@ -270,16 +270,16 @@ fn check_service_grants_names_every_missing_grant_and_setting() {
     check_service_grants(dir.path(), &with_groups, Some(Host::Ios)).unwrap();
     check_service_grants(dir.path(), &with_groups, Some(Host::Macos)).unwrap();
 
-    // Missing background.sync, missing background_tasks on iOS/Android, and Web refusal
+    // Missing background.sync, and missing background_tasks on iOS/Android
     write_rs(
         "async fn f() { let _ = exact_app::background::register(\"sync\", &exact_app::background::TaskSpec::refresh(\"tick\")).await; }",
     );
     let err = check_service_grants(dir.path(), &empty, None).unwrap_err();
     assert!(err.contains("background.sync"), "{err}");
-    let web_err = check_service_grants(dir.path(), &empty, Some(Host::Web)).unwrap_err();
-    assert!(web_err.to_lowercase().contains("web"), "{web_err}");
     let bg_grant_only = serde_json::json!({ "grants": ["background.sync"] });
-    check_service_grants(dir.path(), &bg_grant_only, None).unwrap();
+    for host in [None, Some(Host::Web)] {
+        check_service_grants(dir.path(), &bg_grant_only, host).unwrap();
+    }
     for host in [Host::Ios, Host::Android] {
         let err = check_service_grants(dir.path(), &bg_grant_only, Some(host)).unwrap_err();
         assert!(err.contains("background_tasks"), "{host:?}: {err}");
@@ -469,7 +469,7 @@ final class App {
         "expected net.websocket refusal: {err_ws}"
     );
 
-    // Kotlin 5b + 5c APIs (including Web refusals for transfers, TCP/UDP, platform)
+    // Kotlin 5b + 5c APIs (the web builds with them; each call fails there)
     let kt = tempfile::tempdir().unwrap();
     fs::write(
         kt.path().join("app.kt"),
@@ -504,11 +504,7 @@ class App {
     let with_all = serde_json::json!({
         "grants": ["net.fetch https://a.test", "net.websocket wss://a.test"]
     });
-    let web_tx_err = check_service_grants(kt.path(), &with_all, Some(Host::Web)).unwrap_err();
-    assert!(
-        web_tx_err.to_lowercase().contains("web") || web_tx_err.to_lowercase().contains("browser"),
-        "expected web transfer refusal: {web_tx_err}"
-    );
+    check_service_grants(kt.path(), &with_all, Some(Host::Web)).unwrap();
 
     let kt_tcp = tempfile::tempdir().unwrap();
     fs::write(
@@ -516,11 +512,7 @@ class App {
         "import java.net.ServerSocket\nval exactApp = exactExport(::App, \"p\")\nclass App { fun p() { ServerSocket(0).close() } }\n",
     )
     .unwrap();
-    let web_tcp_err = check_service_grants(kt_tcp.path(), &empty, Some(Host::Web)).unwrap_err();
-    assert!(
-        web_tcp_err.to_lowercase().contains("tcp") || web_tcp_err.to_lowercase().contains("web"),
-        "expected web tcp refusal: {web_tcp_err}"
-    );
+    check_service_grants(kt_tcp.path(), &empty, Some(Host::Web)).unwrap();
 }
 
 fn need_of(file: &str, code: &str) -> ServicesNeed {

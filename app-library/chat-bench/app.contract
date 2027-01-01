@@ -1,0 +1,22 @@
+component ChatTiming:
+  resource folder = prepare() as shape string
+  resource first = platformOpen(folder) when folder != "" as shape string
+  resource firstTime = frameTime(first) when first != "" as shape string
+  resource direct = platformWork(folder) when firstTime != "" as shape string
+  resource second = exactOpen(folder) when direct != "" as shape string
+  resource secondTime = frameTime(second) when second != "" as shape string
+  resource result = exactWork() when secondTime != "" as shape string
+
+  derive page = (firstTime == "" ? first : second).split("|").slice(1, 51)
+  view:
+    column padding=18 gap=10 height="100%" background-color="light-dark(#f7f7fc, #18182a)":
+      text "Chat timing" font-size=24 font-weight=700 color="light-dark(#211e54, #ededff)"
+      text "Platform" font-weight=700 color="light-dark(#514ab7, #bcb7ff)"
+      text `${firstTime} ${direct}` color="light-dark(#18192f, #f3f3ff)" testId="platform"
+      text "Exact" font-weight=700 color="light-dark(#514ab7, #bcb7ff)"
+      text `${secondTime} ${result}` color="light-dark(#18192f, #f3f3ff)" testId="exact"
+      text (result != "" ? "Finished" : "Running…") color="light-dark(#345675, #aecce8)"
+      text "Newest 50" font-weight=700 color="light-dark(#514ab7, #bcb7ff)"
+      list virtualized=true flex=1 width="100%":
+        for line in page key=line:
+          text line padding=6 color="light-dark(#27254e, #ededff)" font-size=14

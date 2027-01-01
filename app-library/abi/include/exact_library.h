@@ -45,8 +45,8 @@ typedef struct {
     int32_t (*turn)(void *app, const exact_batch *events, exact_batch *work);
     void (*release)(void *app);
     void (*close)(void *app);
-    /* Called once, from any thread, also after close, for each nonzero work view handle.
-     * Null when the library only gives handle 0. */
+    /* Called from any thread, also after close, once for each work view with a nonzero handle:
+     * twice for a handle that two views carry. Null when the library only gives handle 0. */
     void (*drop_view)(uint64_t handle);
 } exact_library;
 

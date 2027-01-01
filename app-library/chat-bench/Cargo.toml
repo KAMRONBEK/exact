@@ -1,0 +1,4 @@
+[dependencies]
+base64 = "0.23"
+sha1 = "0.10"
+tungstenite = "0.29"

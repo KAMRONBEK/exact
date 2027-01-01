@@ -2,8 +2,8 @@
 #![cfg(all(target_os = "linux", feature = "linux-service"))]
 
 use exact_secrets::{
-    CredentialLease, LeasedBackend, LinuxStore, LoggedFileBackend, OAuthFileStore, SecretError,
-    TypedBackend,
+    CredentialLease, LeasedBackend, LinuxAppSecrets, LinuxStore, LoggedFileBackend, OAuthFileStore,
+    SecretError, TypedBackend,
 };
 use std::io::Write;
 use std::path::Path;
@@ -199,6 +199,38 @@ fn exercise(root: &Path) {
         .read_typed("item")
         .unwrap()
         .is_none());
+    let default_collection = |path: &str| {
+        assert!(Command::new("gdbus")
+            .args([
+                "call",
+                "--session",
+                "-d",
+                "org.freedesktop.secrets",
+                "-o",
+                "/org/freedesktop/secrets",
+                "-m",
+                "org.freedesktop.Secret.Service.SetAlias",
+                "default",
+                path,
+            ])
+            .status()
+            .unwrap()
+            .success());
+    };
+    // Without a default collection nothing is stored yet, and a write asks the person for one.
+    // This bus has no program that could ask.
+    default_collection("/");
+    let app = LinuxAppSecrets::new("com.exact.app".into(), false);
+    assert_eq!(app.read("token", (0, 0)).unwrap(), None);
+    app.delete("token", (0, 0)).unwrap();
+    assert!(app.write("token", b"one", (0, 0)).is_err());
+    // Another program made one.
+    default_collection("/org/freedesktop/secrets/collection/login");
+    app.write("token", b"one", (0, 0)).unwrap();
+    assert_eq!(
+        app.read("token", (0, 0)).unwrap().as_deref(),
+        Some(&b"one"[..])
+    );
     assert!(Command::new("gdbus")
         .args([
             "call",

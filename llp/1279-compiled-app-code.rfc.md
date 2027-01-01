@@ -5,18 +5,18 @@
 **Systems:** App sources, the TypeScript carrier, grants, host services, platform builders, delivery, the web publisher
 **Related:** LLP 1172 (P1, P3, P9, P11, P12, P15, P17, P18), LLP 1172.005 (E19, E20), LLP 1172.008.003 (D3), LLP 1172.010 (E11), LLP 1172.014 (E7), LLP 1172.026 (§3.2, §8), LLP 1177.010, LLP 1198.001 (D2), LLP 1208 (D1, D6), LLP 1208.001, LLP 1229 (D1, D2), LLP 1279.000, LLP 1279.001
 **Scope:** The foundations for app code in languages other than TypeScript: how it is compiled and run, how it exchanges data with Exact and TypeScript, and what an edit costs in time and disk. LLP 1279.000 says what such code can do. Implementer: the app-code lane. First consumer: `apps/caltrain`. Games and per-frame drawing stay as they are.
-**Governs:** `app-library/`, `services/authority/`, `services/http/`, `services/sockets/`, `services/timers/`, `services/secrets/`, `services/files/`, `apple/tool/src/build/app_code.rs`, `apple/tool/src/build/watch.rs`, `apple/watch/WatchApp.swift`, `apple/watch/WatchDriver.swift`, `apple/src/mac_calls/library.rs`, `apple/src/library_http.rs`, `apple/src/library_sockets.rs`, `apple/src/library_services.rs`, `apple/native-views/LibraryHttp.swift`, `apple/native-views/LibraryHttpTransfers.swift`, `apple/native-views/LibrarySockets.swift`, `apple/native-views/LibraryServices.swift`, `apple/background/BackgroundHost.swift`, `apple/background/BackgroundIbex.swift`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `android/hybrid/src/library_http.rs`, `android/hybrid/src/library_services.rs`, `android/hybrid/src/jni/app_library_http.rs`, `android/hybrid/src/jni/app_library_sockets.rs`, `android/hybrid/app/src/main/java/exact/android/appcode/`, `host/linux/src/app_code.rs`, `host/linux/src/app_code_services/`, `host/linux/src/providers/compiled.rs`, `host/linux/src/library_http.rs`, `host/linux/src/library_http/`, `host/windows/app/`, `cli/src/ops/release/service_probes.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
+**Governs:** `apps/chat-rust/`, `app-library/`, `services/authority/`, `services/http/`, `services/sockets/`, `services/timers/`, `services/secrets/`, `services/files/`, `apple/tool/src/build/app_code.rs`, `apple/tool/src/build/watch.rs`, `apple/watch/WatchApp.swift`, `apple/watch/WatchDriver.swift`, `apple/src/mac_calls/library.rs`, `apple/src/library_http.rs`, `apple/src/library_sockets.rs`, `apple/src/library_services.rs`, `apple/native-views/LibraryHttp.swift`, `apple/native-views/LibraryHttpTransfers.swift`, `apple/native-views/LibrarySockets.swift`, `apple/native-views/LibraryServices.swift`, `apple/background/BackgroundHost.swift`, `apple/background/BackgroundIbex.swift`, `android/tool/src/app_code.rs`, `android/hybrid/src/app_library.rs`, `android/hybrid/src/library_http.rs`, `android/hybrid/src/library_services.rs`, `android/hybrid/src/jni/app_library_http.rs`, `android/hybrid/src/jni/app_library_sockets.rs`, `android/hybrid/app/src/main/java/exact/android/appcode/`, `host/linux/src/app_code.rs`, `host/linux/src/app_code_services/`, `host/linux/src/providers/compiled.rs`, `host/linux/src/library_http.rs`, `host/linux/src/library_http/`, `host/windows/app/`, `cli/src/ops/release/service_probes.rs`, `web/src/app_data_code.rs`, `js/api/src/direct.rs`, `js/ts-build/src/direct.rs`, `js/ibex/src/capsec_direct.rs`
 
 ## Properties
 
 | Id | Statement | Check | Status |
 |---|---|---|---|
-| `1279/native-in-a-release` | A release for a native host runs app code as machine code from its own compiler, except Kotlin on Android, and adds no WebAssembly interpreter (D2). | — | unmeasured |
-| `1279/a-call-is-cheap` | On a phone, a direct call from TypeScript to a compiled function costs at most 1 µs more than the function itself (D1). | — | unmeasured |
-| `1279/reads-in-place` | Native code reads a table or bytes that Exact holds at the address where they lie, and a row that TypeScript does not read makes no JavaScript object (D4). | — | unmeasured |
-| `1279/edit-in-two-seconds` | Where D2 allows an edit without an install, an edit to one file of app code is on screen within 2 s of the save (D2, D5). | — | unmeasured |
-| `1279/bounded-disk` | The build outputs for app code stay under one limit per person, whatever the number of apps and checkouts (D5). | — | unmeasured |
-| `1279/one-suite` | A supported language passes the suite of LLP 1279.000 in a release on every native host and on the web, and every other difference between languages is in one table (D6). | — | unmeasured |
+| `1279/native-in-a-release` | A release for a native host runs app code as machine code from its own compiler, except Kotlin on Android, and adds no WebAssembly interpreter (D2). | `cd apps/chat-rust && exact build macos --release && exact build ios --sdk simulator --release && exact build android --abis arm64-v8a --release` | unmeasured |
+| `1279/a-call-is-cheap` | On a phone, a direct call from TypeScript to a compiled function costs at most 1 µs more than the function itself (D1). | `cargo run --release -p exact-library-carrier --example cost` | unmeasured |
+| `1279/reads-in-place` | Native code reads a table or bytes that Exact holds at the address where they lie, and a row that TypeScript does not read makes no JavaScript object (D4). | `cargo test -p exact-library-carrier --test library read_range_slices_in_place_on_native && cargo test -p exact-js-ibex --lib --features direct capsec_direct::tests` | holds |
+| `1279/edit-in-two-seconds` | Where D2 allows an edit without an install, an edit to one file of app code is on screen within 2 s of the save (D2, D5). | `EXACT_BIN="$PWD/target/debug/exact" bun test web/tests/app-code-browser.test.mjs -t 'exact dev web reloads on app.rs edit'` | fails |
+| `1279/bounded-disk` | The build outputs for app code stay under one limit per person, whatever the number of apps and checkouts (D5). | `du -sk apps/chat-rust/.exact app-library/chat-bench/.exact` | unmeasured |
+| `1279/one-suite` | A supported language passes the suite of LLP 1279.000 in a release on every native host and on the web, and every other difference between languages is in one table (D6). | `cargo test -p exact-cli --test all -- --ignored app_code_suite::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails` | fails |
 
 ## Summary
 
@@ -347,6 +347,32 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 - **Young languages change.** Name one version of the compiler of Blood, Laser S, Alien and Zig for each Exact release, and refuse others.
 
 A calculation can also be written in `.ibx.ts`, which stays with LLP 1208.001 and waits for an app that needs it.
+
+## How to check the properties
+
+The chat in `apps/chat-rust` builds and runs in release mode on macOS,
+the iOS Simulator, an Android emulator and the web. Check the Apple link
+map for the Rust entry points and the APK for `libexact_app_code.so`.
+This covers one language and a subset of native hosts. For the phone
+comparison use `app-library/chat-bench`. D1 measures a different cost.
+Run the one-row direct call against the same function on the phone,
+as in D1. The cost example on a development machine is a local check.
+
+A library can return one table several times in a batch. Each view holds one
+reference, and the carrier calls `drop_view` once for each of them.
+
+The edit target fails under load. From saving a string in the chat's
+`app.rs` to the second Simulator relaunch reported by `exact dev ios` took
+5.50 s on a Mac with a one-minute load average of 187. The first frame
+must wait for that relaunch. The browser test checks the changed text,
+including recovery from an invalid edit. For a timing, start at the
+file write and stop when the changed text is visible.
+
+A disk sample of two apps gives a lower bound. D5 also covers shared
+dependencies, older libraries and other checkouts. The language suite
+fails its browser cleanup check when Chromium needs forced termination.
+The suite covers hostless and browser cells. Each native release still
+needs its own run.
 
 ## Steps
 

@@ -622,6 +622,31 @@ fn seeded_linux_document_builds_require_a_linked_store() {
 }
 
 #[test]
+fn linux_keeps_the_chat_token_beside_notifications() {
+    let files: Files = &[
+        (
+            "app.contract",
+            include_bytes!("../../../apps/chat-rust/app.contract"),
+        ),
+        (
+            "app.json",
+            include_bytes!("../../../apps/chat-rust/app.json"),
+        ),
+        ("app.rs", include_bytes!("../../../apps/chat-rust/app.rs")),
+        (
+            "Cargo.toml",
+            include_bytes!("../../../apps/chat-rust/Cargo.toml"),
+        ),
+        (
+            "Cargo.lock",
+            include_bytes!("../../../apps/chat-rust/Cargo.lock"),
+        ),
+    ];
+    let (answer, _) = run("exact check linux", files);
+    assert_eq!(answer.exit_code, 0, "{:?}", answer.findings);
+}
+
+#[test]
 fn linux_takes_app_rs_whether_or_not_the_build_can_fix_its_answers() {
     let contract = include_str!("../../../apps/web-fixture/data-rust/app.contract");
     let manifest = include_bytes!("../../../apps/web-fixture/data-rust/app.json");

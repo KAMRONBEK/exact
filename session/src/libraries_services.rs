@@ -27,8 +27,29 @@ use exact_service_secrets::native::{CompatSecretStore, GrantedSecrets};
 use exact_service_timers::{DrivenClock, TimerQueue, TimerQueueConfig};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+// SocketsBackend calls the client synchronously during WsConnect. Carry the
+// initiating call across that boundary only in the test transport.
+struct TestSockets {
+    backend: exact_library_session::sockets::SocketsBackend,
+    connecting: Arc<AtomicU64>,
+}
+
+impl exact_library_session::services::SocketBackend for TestSockets {
+    fn handle(&mut self, op: exact_library_session::ServiceOp) {
+        if let exact_library_session::ServiceOp::WsConnect { call, .. } = &op {
+            self.connecting.store(*call, Ordering::Relaxed);
+        }
+        self.backend.handle_op(op);
+    }
+
+    fn close_opening(&mut self, opening: u64) {
+        self.backend.close_opening(opening);
+    }
+}
 
 const TEST_WALL_EPOCH_MS: f64 = 1_700_000_000_000.0;
 const TEST_RANDOM_SEED: u64 = 0x5EED_E8AC_7000_0001;
@@ -204,12 +225,16 @@ impl TestServices {
         let granted = self.make_granted_secrets()?;
         let assets = Arc::new(DirAssetBackend::new(self.assets_dir.clone()));
         let wake = self.wake.clone();
+        let connecting = Arc::new(AtomicU64::new(abi::SESSION));
+        let caller = connecting.clone();
         let make_ws: Arc<exact_library_session::sockets::MakeSocketClient> = Arc::new(move || {
             let client_id = ws_hub
                 .lock()
                 .unwrap_or_else(|e| e.into_inner())
                 .alloc_client_id();
             Ok(Arc::new(crate::libraries_net::TestWsClient {
+                owner,
+                connecting: caller.clone(),
                 client_id,
                 hub: ws_hub.clone(),
                 owned: Mutex::default(),
@@ -245,7 +270,10 @@ impl TestServices {
                 faults: self.faults.clone(),
             })
             .with_platform_main(TestPlatformMainBackend)
-            .with_sockets(ws_backend);
+            .with_sockets(TestSockets {
+                backend: ws_backend,
+                connecting,
+            });
         Ok((bundle, ws_closes))
     }
 

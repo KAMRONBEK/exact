@@ -214,6 +214,9 @@ object LibraryHttpRepairTest {
 
     @JvmStatic
     fun main(args: Array<String>) {
+        check(validWsText("typing".toByteArray()))
+        check(validWsText("café".toByteArray()))
+        check(!validWsText("typing".toByteArray() + 0xc3.toByte()))
         val checks = listOf(
             "item6_zero_los_slice_and_slow_reader" to ::testItem6ZeroLosAndSlowReader,
             "item9_duplicate_running_transfer" to ::testItem9DuplicateRunningTransfer,

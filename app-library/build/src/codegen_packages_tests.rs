@@ -441,3 +441,34 @@ fn every_package_compiles_in_blood_and_laser() {
         assert!(built.is_ok(), "{language:?}: {:?}", built.err());
     }
 }
+
+#[test]
+fn plain_reminders_use_the_host_provider_record() {
+    let id = "@exact/notifications";
+    let pkg = parse_package(id, "notifications", declaration_json(id).unwrap()).unwrap();
+    let schedule = pkg
+        .operations
+        .iter()
+        .find(|op| op.wire_name == "scheduleLocal")
+        .unwrap();
+    let fields: Vec<_> = schedule
+        .options
+        .iter()
+        .map(|f| f.wire_name.as_str())
+        .collect();
+    assert_eq!(
+        fields,
+        [
+            "at",
+            "body",
+            "channelId",
+            "daily",
+            "group",
+            "groupSummary",
+            "id",
+            "requestPermission",
+            "tapUrl",
+            "title"
+        ]
+    );
+}

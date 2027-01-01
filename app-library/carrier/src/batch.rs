@@ -294,8 +294,9 @@ pub(crate) enum Work {
 /// and borrows nonzero-handle views without copying until `drop_view(handle)` runs.
 ///
 /// Every nonzero-handle view in a valid `batch.views` array is wrapped in a `Table` even if a
-/// later field in the batch is invalid, so refusing a batch still calls `drop_view` once per
-/// nonzero handle and never leaks.
+/// later field in the batch is invalid, so refusing a batch still calls `drop_view` once for each
+/// of them and never leaks. Two views can share a handle: a library that counts references gives
+/// each view one.
 ///
 /// # Safety
 /// Each non-null address in `batch` holds as many bytes as it says, and any nonzero view handle
@@ -324,15 +325,10 @@ pub(crate) unsafe fn copied(
         error = Some("views without an address");
     } else if batch.view_count > 0 {
         views.reserve(batch.view_count);
-        let mut seen_handles = std::collections::BTreeSet::new();
         for at in 0..batch.view_count {
             // SAFETY: caller's `views` array is aligned and in bounds.
             let view = unsafe { &*batch.views.add(at) };
             if view.handle != 0 {
-                if !seen_handles.insert(view.handle) {
-                    error.get_or_insert("duplicate nonzero view handle in work batch");
-                    continue;
-                }
                 let Some(drop_fn) = drop_view else {
                     error.get_or_insert("a view in work with a handle without drop_view");
                     continue;
@@ -367,7 +363,7 @@ pub(crate) unsafe fn copied(
     }
 
     if let Some(why) = error {
-        // Dropping `views` here calls `drop_view` once for every nonzero handle seen above.
+        // Dropping `views` here calls `drop_view` once for every view with a handle.
         return Err(why);
     }
 
@@ -509,4 +505,43 @@ fn one(record: &Value, views: &[Table]) -> Option<Work> {
             }
         }
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn release(handle: u64) {
+        // SAFETY: the test gives the address of a cell that it keeps alive.
+        let references = unsafe { &*(handle as usize as *const std::sync::atomic::AtomicUsize) };
+        references.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    #[test]
+    fn each_view_of_a_shared_table_is_released_once() {
+        let references = std::sync::atomic::AtomicUsize::new(2);
+        let bytes = abi::Bytes {
+            data: [1u8; 4].as_ptr(),
+            length: 4,
+        };
+        let view = || abi::View {
+            handle: std::ptr::from_ref(&references) as usize as u64,
+            bytes,
+        };
+        let views = [view(), view()];
+        let batch = abi::Batch {
+            records: abi::Bytes {
+                data: std::ptr::null(),
+                length: 0,
+            },
+            views: views.as_ptr(),
+            view_count: 2,
+        };
+        // SAFETY: the bytes and the cell outlive the tables.
+        let (_, mut tables) = unsafe { copied(&batch, Some(release)) }.unwrap();
+        tables.pop();
+        assert_eq!(references.load(std::sync::atomic::Ordering::SeqCst), 1);
+        tables.pop();
+        assert_eq!(references.load(std::sync::atomic::Ordering::SeqCst), 0);
+    }
 }

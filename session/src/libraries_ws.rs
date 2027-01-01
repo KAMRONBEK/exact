@@ -10,12 +10,14 @@ use exact_service_sockets::{
     WsMessageKind, WsOpened,
 };
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 type WsKey = (u64, u64);
 
 enum WsCmd {
     Connect {
+        caller: (usize, u64),
         key: WsKey,
         req: SocketOpenRequest,
         on_event: OnWsEvent,
@@ -40,6 +42,7 @@ enum WsCmd {
 }
 
 struct TestWsConn {
+    caller: (usize, u64),
     url: String,
     schedule: Arc<Schedule>,
     start_ms: f64,
@@ -83,14 +86,17 @@ impl TestWsHub {
         })
     }
 
-    pub fn has_clock_waiter(&self, now_ms: f64) -> bool {
-        self.open.values().any(|c| {
-            c.credits > 0
-                && match c.schedule.events.get(c.next) {
-                    Some((at, _)) => c.start_ms + f64::from(*at) > now_ms,
-                    None => true,
-                }
-        })
+    pub fn parked_call_ids(&self, now_ms: f64) -> impl Iterator<Item = (usize, u64)> + '_ {
+        self.open
+            .values()
+            .filter(move |c| {
+                c.credits > 0
+                    && match c.schedule.events.get(c.next) {
+                        Some((at, _)) => c.start_ms + f64::from(*at) > now_ms,
+                        None => true,
+                    }
+            })
+            .map(|c| c.caller)
     }
 
     pub fn next_deadline_ms(&self) -> Option<f64> {
@@ -110,7 +116,12 @@ impl TestWsHub {
         let mut out = Vec::new();
         while let Some(cmd) = self.cmds.pop_front() {
             match cmd {
-                WsCmd::Connect { key, req, on_event } => {
+                WsCmd::Connect {
+                    caller,
+                    key,
+                    req,
+                    on_event,
+                } => {
                     let found = faults.and_then(|f| f.lock().servers.schedule(&req.url).cloned());
                     let url = &req.url;
                     let found = match found {
@@ -137,6 +148,7 @@ impl TestWsHub {
                     self.open.insert(
                         key,
                         TestWsConn {
+                            caller,
                             url: req.url,
                             schedule,
                             start_ms: now_ms,
@@ -311,6 +323,8 @@ impl TestWsHub {
 }
 
 pub(crate) struct TestWsClient {
+    pub owner: usize,
+    pub connecting: Arc<AtomicU64>,
     pub client_id: u64,
     pub hub: Arc<Mutex<TestWsHub>>,
     pub owned: Mutex<BTreeSet<u64>>,
@@ -328,6 +342,7 @@ impl AsyncWebSocketClient for TestWsClient {
             .unwrap_or_else(|e| e.into_inner())
             .cmds
             .push_back(WsCmd::Connect {
+                caller: (self.owner, self.connecting.load(Ordering::Relaxed)),
                 key: (self.client_id, id),
                 req,
                 on_event,
@@ -421,6 +436,7 @@ fn a_convex_deployment_refuses_a_socket_of_compiled_code() {
         .unwrap();
     let url = "wss://a.test/sync";
     hub.cmds.push_back(WsCmd::Connect {
+        caller: (0, 1),
         key: (1, 1),
         req: SocketOpenRequest {
             url: url.into(),

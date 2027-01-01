@@ -527,16 +527,16 @@ impl HostlessLibraries {
                 parked.insert(call.issued.capability.ticket);
             }
         }
-        if self
+        // A socket opened by spawn belongs to the session. Its next frame
+        // cannot settle a different call still waiting for a file or a reply.
+        for (owner, call_id) in self
             .ws_hub
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .has_clock_waiter(self.now_ms)
+            .parked_call_ids(self.now_ms)
         {
-            for (owner, call_id) in self.libraries.iter_active_call_ids() {
-                if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
-                    parked.insert(call.issued.capability.ticket);
-                }
+            if let Some(call) = self.libraries.cap_for_call(owner, call_id) {
+                parked.insert(call.issued.capability.ticket);
             }
         }
         let quiet = (self.stream_quiet.iter()).filter(|(_, at)| **at <= self.quiet_read);

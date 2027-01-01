@@ -1,0 +1,44 @@
+{
+  "name": "Chat",
+  "app": {
+    "id": "dev.exact.chatrust",
+    "name": "Chat"
+  },
+  "packages": [
+    "@exact/notifications"
+  ],
+  "permissions": {
+    "android.permission.POST_NOTIFICATIONS": "Show notifications when new chat messages arrive."
+  },
+  "host": {
+    "ios": {
+      "minimumOS": "18.0",
+      "localNetworking": "Connect to your chat server on the local network."
+    },
+    "macos": {
+      "minimumOS": "15.0",
+      "appTransportSecurity": {
+        "allowsLocalNetworking": true
+      }
+    },
+    "android": {
+      "minSdkVersion": 29
+    }
+  },
+  "grants": [
+    "net.fetch http://127.0.0.1:18442",
+    "net.websocket ws://127.0.0.1:18442",
+    "net.fetch https:",
+    "net.websocket wss:",
+    "secret.keep chat.token",
+    "background.sync",
+    "notifications.deliver"
+  ],
+  "background_tasks": [
+    {
+      "id": "chat-refresh",
+      "kind": "refresh",
+      "handler": "backgroundRefresh"
+    }
+  ]
+}

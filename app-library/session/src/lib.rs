@@ -896,7 +896,21 @@ impl<Cap> Libraries<Cap> {
     }
 
     pub fn idle(&self) -> bool {
-        self.asked.is_empty() && self.failed.is_empty()
+        if !self.failed.is_empty() || self.asked.is_empty() {
+            return self.failed.is_empty();
+        }
+        // The first sample answers a resource. Its subscription stays open.
+        let streams = self
+            .answered
+            .streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        !streams.has_immediate()
+            && !streams.has_pending_latest()
+            && self
+                .asked
+                .keys()
+                .all(|ticket| streams.states.get(ticket).is_some_and(|s| s.sequence > 0))
     }
 
     /// Whether any installed carrier worker currently has queued messages or an active turn.
@@ -985,6 +999,29 @@ impl Services for NoNetwork {
 mod tests {
     use super::*;
     use std::ffi::c_void;
+
+    #[test]
+    fn a_live_subscription_is_idle_between_deliveries() {
+        let mut libs = Libraries::<()>::new(|| {});
+        libs.asked.insert(1, (0, 1, ()));
+        libs.answered.give_stream(
+            1,
+            StreamEvent::Opened {
+                kind: StreamKind::Latest,
+            },
+        );
+        libs.drain_streams(false, |_| {});
+        assert!(!libs.idle());
+        for _ in 0..2 {
+            libs.answered
+                .give_stream(1, StreamEvent::Sample(StreamSample::Bytes(vec![])));
+            assert!(!libs.idle());
+            libs.drain_streams(true, |_| {});
+            assert!(libs.idle());
+        }
+        libs.asked.insert(2, (0, 2, ()));
+        assert!(!libs.idle(), "a pending action still needs its answer");
+    }
 
     // Valid encoded export list containing one source: `notes` (`[[1, "notes", ""]]`).
     static EXPORTS: &[u8] = &[

@@ -1,0 +1,55 @@
+test "fills a gap between history and repeated live delivery, searches and transfers pictures":
+  answer fetch "http://127.0.0.1:18442/auth/login" method POST with 200 {"token":"tok-alice-1","user":"alice"}
+  answer fetch "http://127.0.0.1:18442/messages/archive" method GET with 200 [
+    {"seq":1,"sentAt":1000,"author":"bob","body":"First archived message"},
+    {"seq":2,"sentAt":2000,"author":"alice","body":"Second archived message with needle"},
+    {"seq":3,"sentAt":3000,"author":"bob","body":"Third newest message"}
+  ]
+  answer fetch "http://127.0.0.1:18442/messages" method POST with 201 {"seq":4,"sentAt":4000,"author":"alice","body":"Hello from Rust chat","clientId":""}
+  answer fetch "http://127.0.0.1:18442/pictures/welcome.png" method GET with 200 "PNGDATA123456"
+  answer fetch "http://127.0.0.1:18442/pictures/" method PUT with 200 {"url":"http://127.0.0.1:18442/pictures/up.png","seq":6}
+  answer socket "ws://127.0.0.1:18442/live" with [
+    at 0 "{\"type\":\"presence\",\"online\":4,\"summary\":\"4 online\"}",
+    at 10 "{\"type\":\"typing\",\"user\":\"bob\",\"active\":true}",
+    at 19 "{\"type\":\"message\",\"seq\":5,\"sentAt\":5000,\"author\":\"bob\",\"body\":\"Live over socket\"}",
+    at 20 "{\"type\":\"message\",\"seq\":5,\"sentAt\":5000,\"author\":\"bob\",\"body\":\"Live over socket\"}"
+  ] close 1000 at 5000
+  answer call "scheduleLocal" with null
+  answer call "requestNotificationPermission" with {"available":true,"state":"granted"}
+
+  tap "sign-in"
+  expect text "current-user" == "alice"
+  clock +30
+  expect text "presence" == "4 online"
+  expect text "typing" == "bob is typing…"
+
+  tap "sync"
+  expect text "page-summary" == "Total 4 · Shown 4 · Range 1..5 · Pending 0 · Gaps 1"
+  expect text "notification" == "notified:chat-msg-5"
+
+  type "composer" "Hello from Rust chat"
+  expect sent "ws://127.0.0.1:18442/live" == "{\"type\":\"typing\",\"active\":true}"
+  defer fetch "http://127.0.0.1:18442/messages" method POST
+  tap "send"
+  expect fetch "http://127.0.0.1:18442/messages" method POST has header "Idempotency-Key"
+  expect text "page-summary" == "Total 4 · Shown 5 · Range 1..5 · Pending 1 · Gaps 1"
+  release fetch "http://127.0.0.1:18442/messages" method POST
+  expect fetch "http://127.0.0.1:18442/messages" method POST times == 1
+  expect text "body-m-4" == "Hello from Rust chat"
+  expect text "page-summary" == "Total 5 · Shown 5 · Range 1..5 · Pending 0 · Gaps 0"
+
+  type "search" "needle"
+  expect text "page-summary" == "Total 1 · Shown 1 · Range 2..2 · Pending 0 · Gaps 0"
+  type "search" ""
+
+  tap "more"
+  tap "bg-enable"
+  tap "bg-run"
+  expect text "bg-run-out" == "Received 0 messages"
+  tap "alerts"
+  expect text "notification" == "Notifications granted"
+  tap "recv-picture"
+  expect text "action-detail" == "Saved welcome.png (13 B)"
+  tap "send-file"
+  expect text "action-detail" == "Uploaded welcome.png (13 B in 1 part)"
+  expect no failures

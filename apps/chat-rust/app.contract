@@ -1,0 +1,218 @@
+type ChatMessage = {
+  id: string,
+  seq: number,
+  author: string,
+  body: string,
+  sentAt: number,
+  status: string,
+  pictureUrl: string,
+  pictureFile: string,
+}
+
+type SessionState = {
+  signedIn: bool,
+  user: string,
+  lastDetail: string,
+  secretNote: string,
+  backgroundNote: string,
+  wsHeaderNote: string,
+}
+
+type LiveStatus = {
+  socketState: string,
+  typing: string,
+  presence: string,
+  transferState: string,
+  transferDone: number,
+  transferTotal: number,
+  lastNotification: string,
+}
+
+type PageInfo = {
+  total: number,
+  shown: number,
+  oldestSeq: number,
+  newestSeq: number,
+  pendingCount: number,
+  hasOlder: bool,
+  gapCount: number,
+}
+
+fn statusTag(item: ChatMessage) -> string:
+  (item.status == "pending" ? "Sending…" :
+   item.status == "reconciling" ? "Checking…" :
+   item.pictureFile != "" ? `Saved · #${item.seq}` :
+   item.pictureUrl != "" ? `Picture · #${item.seq}` :
+   `#${item.seq}`)
+
+component Chat:
+  state server = "http://127.0.0.1:18442"
+  state username = "alice"
+  state password = "demo-password"
+  state draft = ""
+  state query = ""
+  state windowSize = 50
+  state pictureName = "welcome.png"
+  state expanded = false
+
+  resource session = sessionState() as shape SessionState
+  resource live = liveStatus() as shape LiveStatus
+  resource messages = loadMessages(query, windowSize) as shape ChatMessage[] else empty()
+  resource page = pageInfo(query, windowSize) as shape PageInfo
+
+  mutation authOut as shape string refreshes session, messages, page, live
+  mutation sendOut as shape string refreshes messages, page, session
+  mutation syncOut as shape string refreshes messages, page, session
+  mutation flushOut as shape string refreshes messages, page, session
+  mutation typingOut as shape string
+  mutation pictureOut as shape string refreshes messages, page, session
+  mutation alertsOut as shape string
+  mutation bgEnableOut as shape string refreshes session
+  mutation bgRunOut as shape string refreshes messages, page, session
+
+  derive problem = match failure(authOut) {
+    case some(f) => `${f.code}: ${f.message}`,
+    case none => match failure(sendOut) {
+      case some(f) => `${f.code}: ${f.message}`,
+      case none => match failure(pictureOut) {
+        case some(f) => `${f.code}: ${f.message}`,
+        case none => match failure(syncOut) {
+          case some(f) => `${f.code}: ${f.message}`,
+          case none => match failure(bgEnableOut) {
+            case some(f) => `${f.code}: ${f.message}`,
+            case none => ""
+          }
+        }
+      }
+    }
+  }
+
+  action editServer(v: string):
+    server = v
+  action editUser(v: string):
+    username = v
+  action editPassword(v: string):
+    password = v
+  action doSignIn:
+    send authOut = signIn(server, username, password)
+  action doSignOut:
+    send authOut = signOut()
+  action editQuery(v: string):
+    query = v
+    windowSize = 50
+  action editDraft(v: string):
+    draft = v
+    send typingOut = sendTyping(v.trim() != "")
+  action doSend:
+    if draft.trim() != "" && !pending(sendOut):
+      let text = draft
+      draft = ""
+      send sendOut = sendMessage(text)
+  action loadOlder:
+    if page.hasOlder:
+      windowSize = windowSize + 100
+  action toggleTools:
+    expanded = !expanded
+  action doSavePicture(url: string):
+    let next = url.slice(0, 2048).split("/").at(-1) ?? "welcome.png"
+    send pictureOut = receivePicture(next)
+    pictureName = next
+  action doSync:
+    send syncOut = syncHistory()
+  action doFlush:
+    send flushOut = flushOutbox()
+  action doPickPicture:
+    send pictureOut = pickAndSendPicture()
+  action doReceivePicture:
+    send pictureOut = receivePicture(pictureName)
+  action doSendPrivatePicture:
+    send pictureOut = sendPrivatePicture(pictureName)
+  action doAlerts:
+    send alertsOut = enableAlerts()
+  action doEnableBg:
+    send bgEnableOut = enableBackgroundRefresh()
+  action doRunBg:
+    send bgRunOut = backgroundRefresh()
+
+  view:
+    column width="100%" height="100%" padding=14 gap=10 box-sizing="border-box" background-color="light-dark(#f5f6fb, #171822)":
+      head title="Chat"
+      row height=36 align-items="center" gap=10 flex-shrink=0 width="100%" max-width=1120 align-self="center":
+        column justify-content="center" gap=4 width=24 height=24:
+          column width=20 height=9 border-radius=4 background-color="light-dark(#514ab7, #bfb8ff)"
+          row justify-content="flex-end":
+            column width=16 height=7 border-radius=4 background-color="light-dark(#db6e4b, #ffae91)"
+        text "Chat" font-size="max(20px, 1.25rem)" font-weight=700 color="light-dark(#202342, #eeedff)"
+        text live.presence font-size="max(13px, 0.8125rem)" font-weight=600 color="light-dark(#4741a9, #cec7ff)" testId="presence" flex=1
+        text live.socketState font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId="socket-state"
+        if session.signedIn:
+          text session.user font-size="max(13px, 0.8125rem)" font-weight=600 color="light-dark(#202342, #eeedff)" testId="current-user"
+          button "Sign out" press=doSignOut testId="sign-out" width=82 min-height=30 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+
+      if !session.signedIn:
+        column gap=10 padding=16 box-sizing="border-box" border-radius=8 background-color="light-dark(#ffffff, #242633)" width="100%" max-width=520 align-self="center":
+          text "Sign in to Chat" font-size="max(18px, 1.125rem)" font-weight=700 color="light-dark(#202342, #eeedff)"
+          input value=server input=editServer placeholder="Server URL" aria-label="Server URL" height=36 padding-left=10 padding-right=10 border-radius=6 testId="server"
+          input value=username input=editUser placeholder="Username" aria-label="Username" height=36 padding-left=10 padding-right=10 border-radius=6 testId="username"
+          input type="password" value=password input=editPassword placeholder="Password" aria-label="Password" height=36 padding-left=10 padding-right=10 border-radius=6 testId="password"
+          button "Sign in" press=doSignIn disabled=pending(authOut) testId="sign-in" min-height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(14px, 0.875rem)" font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #201c48)" border-radius=6
+          if session.secretNote != "":
+            text session.secretNote font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId="secret-note"
+          if session.wsHeaderNote != "":
+            text session.wsHeaderNote font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId="ws-note"
+          if session.backgroundNote != "":
+            text session.backgroundNote font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId="bg-note"
+          if problem != "":
+            text problem font-size="max(13px, 0.8125rem)" color="light-dark(#922c19, #ffb7ac)" testId="problem"
+          if session.lastDetail != "":
+            text session.lastDetail font-size="max(13px, 0.8125rem)" color="light-dark(#454960, #c5c9df)" testId="action-detail"
+      else:
+        row height=34 gap=8 align-items="center" flex-shrink=0 width="100%" max-width=1120 align-self="center":
+          input value=query input=editQuery inputmode="search" placeholder="Search 100,000 messages" aria-label="Search messages" height=34 padding-left=10 padding-right=10 border-radius=6 flex=1 min-width=0 testId="search"
+          button "Sync" press=doSync testId="sync" width=64 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+          button "More" press=toggleTools testId="more" width=60 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+        if expanded:
+          column gap=6 width="100%" max-width=1120 align-self="center" flex-shrink=0:
+            row gap=6 width="100%":
+              button "Pick picture" press=doPickPicture testId="pick-picture" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+              button "Receive picture" press=doReceivePicture testId="recv-picture" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+              button "Send file" press=doSendPrivatePicture testId="send-file" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+            row gap=6 width="100%":
+              button "Retry queue" press=doFlush testId="flush" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+              button "Alerts" press=doAlerts testId="alerts" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+            row gap=6 width="100%":
+              button "Background" press=doEnableBg testId="bg-enable" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+              button "Refresh now" press=doRunBg testId="bg-run" flex=1 min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+
+        column gap=3 align-items="center" flex-shrink=0 width="100%" max-width=1120 align-self="center":
+          text `Total ${page.total} · Shown ${page.shown} · Range ${page.oldestSeq}..${page.newestSeq} · Pending ${page.pendingCount} · Gaps ${page.gapCount}` font-size="max(12px, 0.75rem)" font-weight=600 color="light-dark(#4741a9, #cec7ff)" testId="page-summary"
+          if live.typing != "":
+            text live.typing font-size="max(12px, 0.75rem)" color="light-dark(#913f26, #ffbdad)" testId="typing"
+          if live.transferState != "":
+            text `${live.transferState} ${live.transferDone}/${live.transferTotal}` font-size="max(12px, 0.75rem)" color="light-dark(#4741a9, #cec7ff)" testId="transfer-progress"
+          if live.lastNotification != "":
+            text live.lastNotification font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId="notification"
+
+        if problem != "":
+          text problem font-size="max(13px, 0.8125rem)" color="light-dark(#922c19, #ffb7ac)" testId="problem"
+        if session.lastDetail != "":
+          text session.lastDetail font-size="max(12px, 0.75rem)" color="light-dark(#454960, #c5c9df)" testId="action-detail"
+        if match bgRunOut { case some(v) => v != "", case none => false }:
+          text match bgRunOut { case some(v) => v, case none => "" } font-size="max(12px, 0.75rem)" color="light-dark(#454960, #c5c9df)" testId="bg-run-out"
+
+        list id="timeline" listStyle="none" virtualized=true estimated-item-height=68 reachend=loadOlder flex=1 min-height=0 width="100%" max-width=1120 align-self="center" testId="timeline":
+          for msg in messages key=msg.id:
+            column width="100%" box-sizing="border-box" padding-bottom=6:
+              column width="100%" padding=10 box-sizing="border-box" gap=4 border-radius=8 background-color=(msg.status == "pending" ? "light-dark(#fff3d8, #47371f)" : msg.author == session.user ? "light-dark(#eeedff, #302e4b)" : "light-dark(#ffffff, #242633)"):
+                row align-items="center" gap=8:
+                  text msg.author font-size="max(14px, 0.875rem)" font-weight=700 color=(msg.author == session.user ? "light-dark(#913f26, #ffbdad)" : "light-dark(#4741a9, #cec7ff)") flex=1
+                  text statusTag(msg) font-size="max(12px, 0.75rem)" color="light-dark(#545870, #c4c6dc)" testId=`status-${msg.id}`
+                text msg.body font-size="max(15px, 0.9375rem)" color="light-dark(#252942, #efeff5)" white-space="pre-wrap" testId=`body-${msg.id}`
+                if msg.pictureUrl != "":
+                  button "Save picture" press=doSavePicture(msg.pictureUrl) testId=`save-${msg.id}` min-height=34 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#dcdaf8, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+
+        row height=36 gap=8 align-items="center" flex-shrink=0 width="100%" max-width=1120 align-self="center":
+          if page.hasOlder:
+            button "Load older" press=loadOlder testId="load-older" width=104 min-height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(13px, 0.8125rem)" font-weight=600 background-color="light-dark(#e4e3fb, #37345f)" color="light-dark(#35308a, #e9e7ff)" border-radius=6
+          input value=draft input=editDraft submit=doSend placeholder="Write a message" aria-label="Message" height=36 padding-left=10 padding-right=10 border-radius=6 flex=1 min-width=0 testId="composer"
+          button "Send" press=doSend disabled=pending(sendOut) testId="send" width=80 min-height=36 appearance="none" display="flex" align-items="center" justify-content="center" font-size="max(14px, 0.875rem)" font-weight=600 background-color="light-dark(#514ab7, #bfb8ff)" color="light-dark(#ffffff, #201c48)" border-radius=6
