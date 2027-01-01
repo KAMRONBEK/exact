@@ -1,5 +1,30 @@
 //! The functions through which the Swift code of both hosts reads the language and line colours of a text.
 
+pub const AUTO_UNDERLINE: &str = r#"typealias DecorationMetrics = Float
+@inline(__always) func strokeWidth(_ width: Float) -> Float { width }
+@inline(__always) func readOffset(_: inout Float, _: ExactTextLineInk) {}
+@inline(__always) func markOffset(_: Float, _: inout [NSAttributedString.Key: Any]) {}
+"#;
+
+pub fn underline_offset(plan: &exact_plan::Plan) -> bool {
+    use exact_core_plan::BindingKey;
+    plan.bindings
+        .unique_iter()
+        .any(|b| b.is_style(exact_schema::StyleId::TextUnderlineOffset))
+}
+
+pub(super) fn link_ink(
+    hooks: &super::swift_hooks::SwiftHooks,
+    sources: &mut Vec<std::path::PathBuf>,
+) {
+    use super::SwiftFiles;
+    sources.swift(hooks.text_line_ink, "fonts/TextLineInk");
+    if hooks.underline_offset {
+        sources.swift(true, "fonts/UnderlinePosition");
+        super::swift_link::link_label_layout(sources);
+    }
+}
+
 pub const LINE_INK: &str = "\
 typedef struct { uint32_t node; float width; uint32_t light, dark; } ExactTextStroke;
 const ExactTextStroke *exact_revision_text_strokes(const void *, size_t *);
@@ -35,6 +60,10 @@ mod tests {
         for (ink, linked) in [
             ("", false),
             (r#"text-decoration="underline""#, false),
+            (
+                r#"text-decoration="underline" text-underline-offset=4"#,
+                true,
+            ),
             (r#"text-decoration="underline #245c46""#, true),
             (r#"-webkit-text-stroke="2px black""#, true),
         ] {
@@ -48,6 +77,12 @@ mod tests {
                 .typography()
                 .emit(&page)
                 .unwrap();
+            assert_eq!(
+                host.required_sources
+                    .iter()
+                    .any(|p| p.ends_with("fonts/UnderlinePosition.swift")),
+                ink.contains("text-underline-offset")
+            );
             assert_eq!(host.header.contains("exact_snapshot_text_line_ink"), linked);
             assert_eq!(host.header.contains("exact_snapshot_text_stroke"), linked);
             assert_eq!(host.required_cfgs.contains(&"exact_text_line_ink"), linked);

@@ -140,6 +140,7 @@ private final class ParagraphContainer: NSTextContainer {
   func display(_ content: NSAttributedString) {
     if let range = replaceParagraph(content, in: textStorage, keeping: selectedRange) {
       selectedRange = range
+      redrawUnderline(self)
     }
   }
 }
@@ -226,6 +227,7 @@ private final class ParagraphContainer: NSTextContainer {
   paragraph.resetForReuse()
 }
 
+@inline(__always) private func redrawUnderline(_: some UIView) {}
 @inline(__always) private func observeParagraph(_: some UIView, _: SessionView?, _: UInt32) {}
 
 @inline(__always) private func selectableMarkdown<T>(

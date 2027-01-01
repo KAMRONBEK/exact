@@ -22,6 +22,7 @@ func markdownText(
     content?.addAttributes(line, range: range)
     content?.addAttributes(textDecoration(span.decoration), range: range)
   }
+  positionMarkdown(content, snapshot, id)
   placeAtoms(host, id, content, label)
   return valid ? content : nil
 }
@@ -50,9 +51,11 @@ private func markdownFont(_ span: ExactSceneMarkdownRun) -> UIFont {
     content?.addAttribute(.font, value: markdownFont(span), range: range)
     content?.addAttributes(textDecoration(span.decoration), range: range)
   }
+  positionMarkdown(content, snapshot, id)
   return valid ? content : nil
 }
 
 // A text with inline atoms links the concrete overload.
 @inline(__always) private func placeAtoms<T>(_: some UIView, _: UInt32, _: T, _: UIView) {}
 @inline(__always) private func markLineInk<T, U>(_: inout T, _: U, _: UInt32) {}
+@inline(__always) private func positionMarkdown<T>(_: T, _: Snapshot, _: UInt32) {}

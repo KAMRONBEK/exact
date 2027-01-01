@@ -14,6 +14,9 @@ pub(super) fn emit(
     swift: &mut String,
 ) {
     if hooks.text_line_ink {
+        if !hooks.underline_offset {
+            swift.push_str(super::text_language::AUTO_UNDERLINE);
+        }
         let ink = super::text_language::LINE_INK;
         if images {
             *header += &ink.replace("exact_", "exact_images_");

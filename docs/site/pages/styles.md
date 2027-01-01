@@ -1083,12 +1083,14 @@ The web, iOS, macOS, Android and Linux draw the colour. On Linux, the line is as
 component Terms:
   view:
     column padding=16:
-      text "Read the terms" font-size=20 text-decoration="underline" text-underline-offset="4px"
+      text "Read the terms" font-size=20 line-height=1.6 text-decoration="underline #245c46" text-underline-offset="4px"
 ```
 
-The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web and Android draw the offset. `exact check` refuses it on iOS, macOS, Linux and Windows. Omit it there, and the line stays where the font puts it.
+The offset is the distance from the baseline of the letters to the top of the line. `auto`, the default, leaves the line where the font puts it. An inner `text` inherits the offset for an underline of its own, and a strike does not move. The web, iOS, macOS and Android draw the offset on each line when text wraps. `exact check` refuses it on Linux and Windows. Omit it there, and the line stays where the font puts it.
 
-Android draws one underline for each run of letters. Where an inner `text` has an underline of its own inside an underlined `text`, the web draws both lines, and Android draws the inner one. An offset cannot read `env()` on Android, and `exact check` refuses it there.
+Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
+
+On iOS, macOS and Android each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On the three native hosts, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 

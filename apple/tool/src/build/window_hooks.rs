@@ -1289,6 +1289,10 @@ pub(crate) fn attach_text_selection(
             "selection",
             &["ParagraphStorage", "SelectableParagraph", file],
         );
+        sources.swift(
+            reloadable || super::super::text_language::underline_offset(plan),
+            "fonts/UnderlineReader",
+        );
         hooks.select_paragraph_reports(plan, reloadable, sources);
         let undo = reloadable || crate::selection::undo_button(plan);
         sources.swift(undo, "selection/ParagraphUndo");

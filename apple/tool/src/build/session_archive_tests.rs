@@ -736,6 +736,10 @@ fn ink_overflow_is_linked_only_when_lines_can_be_tight() {
     let run = |style: &str| inside("text", style, "font-size=40");
     for (body, expected) in [
         (text("letter-spacing=1"), false),
+        (
+            text(r#"text-decoration="underline" text-underline-offset=4"#),
+            true,
+        ),
         (text(r#"line-height="normal""#), false),
         (text("line-height=1.2"), false),
         (text("line-height=1.5"), false),

@@ -224,6 +224,7 @@ extension SessionView {
   -> ((NSAttributedString) -> NSAttributedString)?
 { nil }
 
+@inline(__always) private func drawOffsetLabel<T>(_: T, _: CGRect) -> Bool { false }
 @inline(__always) private func strokeLabel<T>(_: T, _: UILabel) -> UILabel? { nil }
 @inline(__always) private func hasTextStroke<T>(_: T, _: UInt32) -> Bool { false }
 
@@ -249,6 +250,7 @@ class PlainTypographyLabel: UILabel {
       if let stroke = strokeLabel(shown, self) {
         normalLines(self, stroke, rect.width)?.draw(rect.origin)
       }
+      if drawOffsetLabel(self, rect) { return }
       return lines.draw(rect.origin)
     }
     let offset = fitParagraph(shown, &rect)
@@ -260,6 +262,7 @@ class PlainTypographyLabel: UILabel {
     }
     defer { context?.restoreGState() }
     strokeLabel(shown, self)?.drawText(in: rect)
+    if drawOffsetLabel(self, rect) { return }
     if let projected {
       projected.drawText(in: rect)
     } else {

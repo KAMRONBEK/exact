@@ -97,7 +97,7 @@ enum SceneKernelTextOverflow: UInt32 { case clip = 0, ellipsis = 1 }
 enum SceneKernelFontStyle: UInt32 { case normal = 0, italic = 1 }
 enum SceneKernelFontVariantNumeric: UInt32 { case normal = 0, tabularnums = 1 }
 enum SceneKind: UInt32 { case box = 1, text = 2, button = 3, field = 4, select = 5, image = 6 }
-enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5, label = 6, textselection = 7, paint = 8 }
+enum SceneTable: UInt32 { case textcolour = 1, slop = 2, href = 3, textstyle = 4, fieldinsets = 5, label = 6, textselection = 7, paint = 8, cliprect = 9, text = 10 }
 enum SceneFlag {
   static let disabled: UInt32 = 1 << 1
   static let layoutRtl: UInt32 = 1 << 6
@@ -154,6 +154,7 @@ final class Revision {
 final class Snapshot {
   var selected: UInt32?
   var colours: [UInt32: ExactSceneTextColour] = [:]
+  var offsets: [UInt32: Float] = [:]
   var lines: [UInt32: (underline: ExactSceneTextColour, strike: ExactSceneTextColour)] = [:]
   var texts: [UInt32: String] = [:]
   var faces: [UInt32: ButtonFaceOverride] = [:]
@@ -1197,7 +1198,7 @@ fn a_cached_label_tracks_its_line_colour() {
         .unwrap();
     let options = include_str!("../../../fonts/FaceOptionsStub.swift");
     fs::write(dir.join("Support.swift"), format!("{support}\n{options}")).unwrap();
-    let sim = Simulator::fresh_named("f3-embedded-inline-runs").unwrap();
+    let sim = Simulator::fresh_named("f3-underline-offset-apple").unwrap();
     for select in ["", r#" user-select="text""#] {
         let source = format!(
             r#"component App:
@@ -1225,6 +1226,12 @@ fn a_cached_label_tracks_its_line_colour() {
             root.join("swift/TextStyle.swift"),
             root.join("swift/Typography.swift"),
             root.join("fonts/MarkdownText.swift"),
+            root.join("fonts/LineHeight.swift"),
+            root.join("fonts/UnderlinePosition.swift"),
+            root.join("fonts/UnderlineReader.swift"),
+            root.join("selection/SelectableParagraph.swift"),
+            root.join("selection/ParagraphStorage.swift"),
+            root.join("selection/NoParagraphLinks.swift"),
             root.join("fonts/TextLineInk.swift"),
             root.join("tool/tests/typography/LineInkProbe.swift"),
         ];

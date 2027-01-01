@@ -16,7 +16,7 @@ import UIKit
 @MainActor
 final class SelectionLayout {
   let storage: NSTextStorage
-  let layout = NSLayoutManager()
+  let layout = labelLayout(SelectionLayout.self)
   let container: NSTextContainer
   let offset: CGPoint
 
@@ -175,3 +175,5 @@ final class SelectionLayout {
     return CGRect(x: right ? rect.maxX : rect.minX, y: rect.minY, width: 1, height: rect.height)
   }
 }
+
+@inline(__always) private func labelLayout<T>(_: T.Type) -> NSLayoutManager { NSLayoutManager() }

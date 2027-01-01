@@ -64,3 +64,18 @@ fn check_line_mutations(check: &str, mutations: &[(&str, &str, &str)]) {
         assert!(!passed && errors.contains(expected), "{find}: {errors}");
     }
 }
+
+#[test]
+fn only_a_positioned_underline_links_the_painter() {
+    use super::{emit_links, select_for_plan, MacosAppConfig};
+    let config = MacosAppConfig::defaults_for("Lines");
+    for offset in ["", " text-underline-offset=4"] {
+        let plan = contract::compile(&format!(
+            "component App:\n  view:\n    text \"Under\" user-select=\"text\" text-decoration=\"underline #245c46\"{offset}\n"
+        ))
+        .unwrap();
+        let (_, links) = emit_links(&select_for_plan(&plan, &config, true));
+        assert_eq!(links.contains("func drawUnderlines("), !offset.is_empty());
+        assert_eq!(links.contains("func underlineReader("), !offset.is_empty());
+    }
+}

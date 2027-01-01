@@ -21,7 +21,7 @@ private final class InkEdge: CALayer {}
 extension PlainTypographyLabel {
   override func layoutSubviews() {
     super.layoutSubviews()
-    let strips = inkStrips()
+    let strips = underlineEdges(self, inkStrips())
     let old = layer.sublayers?.compactMap { $0 as? InkEdge } ?? []
     guard strips != old.map(\.frame) else { return }
     for edge in old { edge.removeFromSuperlayer() }
@@ -95,3 +95,5 @@ extension PlainTypographyLabel {
     super.draw(rect)
   }
 }
+
+@inline(__always) private func underlineEdges<T>(_: T, _ strips: [CGRect]) -> [CGRect] { strips }

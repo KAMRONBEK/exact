@@ -1118,11 +1118,11 @@ fn an_underline_distance_is_admitted_or_refused_by_host() {
         let source = format!(
             "component App:\n  state on = false\n  view:\n    text \"Sale\" text-decoration=\"underline\" text-underline-offset={offset}\n"
         );
-        for host in ["web", "android"] {
+        for host in ["web", "android", "ios", "macos"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_eq!(out.exit_code, 0, "{host} {offset}: {:?}", out.findings);
         }
-        for host in ["ios", "macos", "linux", "windows"] {
+        for host in ["linux", "windows"] {
             let out = run_app(&format!("exact check {host}"), &source);
             assert_ne!(out.exit_code, 0, "{host}");
             let repair = "where the font puts it";

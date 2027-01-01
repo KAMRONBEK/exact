@@ -505,6 +505,7 @@ impl Host {
         hooks.select_system_actions(plan, false);
         hooks.text_size_limit = exact_core_plan::text_size_limit(plan);
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
+        hooks.underline_offset = super::text_language::underline_offset(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
@@ -722,7 +723,7 @@ impl Host {
             "text-size/TextSizeCategory",
         );
         files.swift(hooks.text_size_limit, "text-size/TextSizeLimit");
-        files.swift(hooks.text_line_ink, "fonts/TextLineInk");
+        super::text_language::link_ink(hooks, files);
         files.swift(hooks.key_releases, "keyboard/KeyRelease");
         if let Some(pan) = hooks.layout_pan {
             pan.companions(files);

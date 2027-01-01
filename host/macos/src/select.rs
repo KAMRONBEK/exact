@@ -795,6 +795,7 @@ selection_flags! {
         text_decorations: false from selection::text_decorations(plan),
         inline_paragraphs: true derived(base.archive_plan.markdown_runs || base.text_decorations || selection::inline_paragraphs(plan)),
         inline_pills: true => "macosHasInlinePills" from selection::appkit::inline_pills(plan),
+        underline_offset: true from exact_apple_tool::build::text_language::underline_offset(plan),
         run_room: true from exact_core_plan::pads_runs(plan),
         run_symbol: true from exact_core_plan::symbol_runs(plan),
         transform: true [hint],

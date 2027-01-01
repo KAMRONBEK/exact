@@ -93,6 +93,8 @@ paths = [
     "apple/fonts/ShownWords.swift",
     "apple/fonts/TextLanguage.swift",
     "apple/fonts/TextLineInk.swift",
+    "apple/fonts/UnderlinePosition.swift",
+    "apple/fonts/UnderlineReader.swift",
     "apple/worker/LineRoom.swift",
     "apple/worker/NormalLine.swift",
     "apple/selection/EditorText.swift",

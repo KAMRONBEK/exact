@@ -372,11 +372,14 @@ fn parity_source(check: &str) -> (String, Vec<String>) {
         include_str!("../swift/ReaderMetrics.swift"),
         include_str!("../../../apple/tool/tests/typography/FontLeading.swift"),
         include_str!("MixedLines.swift"),
+        include_str!("../../../apple/fonts/UnderlinePosition.swift"),
+        include_str!("../../../apple/fonts/UnderlineReader.swift"),
         include_str!("../../../apple/fonts/TextLineInk.swift"),
         include_str!("../swift/BitmapCache.swift"),
         // Controls.swift already supplies the sidebar fallback in this file.
         row_cache().split_once("// An app whose tabs").unwrap().0,
         include_str!("IdleLayerParity.swift"),
+        include_str!("UnderlineOffset.swift"),
         &format!("MainActor.assumeIsolated {{ {check} }}"),
     ]
     .join("\n");

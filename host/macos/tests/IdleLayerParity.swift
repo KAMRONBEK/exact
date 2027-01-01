@@ -134,7 +134,8 @@ func exact_snapshot_text_stroke(
 ) -> UnsafePointer<ExactTextStroke>? { nil }
 struct ExactTextLineInk {
   let node: UInt32 = 1
-  let lines: UInt32 = 3
+  var lines: UInt32 = 3
+  var underline_offset: Float = 0
   var underline_light: UInt32 = 0x00ff_00ff
   var underline_dark: UInt32 = 0x0000_ffff
   var through_light: UInt32 = 0xff00_00ff
@@ -176,7 +177,7 @@ extension SceneTextView {
   func takesSelection(_: NSPoint) -> Bool { false }
   func fillSelection(in _: CGContext) {}
 }
-enum MacParagraph {
+class MacParagraph: NSTextView {
   static func reader(_ view: SceneTextView) -> NSTextView? { nil }
   static func display(_ reader: NSTextView, _ text: NSAttributedString) {}
 }
@@ -191,7 +192,7 @@ typealias MacInterestControl = SceneBoxView
 let macHasTabRanks = false
 let macosHasTypography = true
 let macosIsUniform = false
-let macosHasMiddleEllipsis = false
+let macosHasMiddleEllipsis = true
 let macosHasInlinePills = false
 let macosHasScroll = false
 typealias MacTextBase = SceneBitmapView
@@ -1401,6 +1402,7 @@ private func checkIdleLayerParity() {
   let label = SceneTextView(frame: NSRect(x: 0, y: 0, width: 150, height: 120))
   host.addSubview(label)
   defer { label.removeFromSuperview() }
+  checkOffsets(host, scene, label)
   let underline = ExactTextLineInk()
   let strike = ExactTextLineInk(
     underline_light: underline.through_light, underline_dark: underline.through_dark,
