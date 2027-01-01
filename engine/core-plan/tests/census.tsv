@@ -119,7 +119,7 @@ plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
 default	plan	web-fixture/refusals	app	2	2	command.hideWindow=1 command.relaunch=1
-appkit	plan	web-fixture/refusals	app	1	1	command.relaunch=1
+appkit	plan	web-fixture/refusals	app	0	0
 plan	web-fixture/requests	app	0	0
 plan	web-fixture/requests	branches.contract	0	0
 plan	web-fixture/requests	joined-handler-index.contract	0	0
@@ -821,7 +821,7 @@ default	missing	handlers.event.ratechange	1	2
 default	missing	handlers.event.timeupdate	1	2
 default	missing	command.hideWindow	1	1
 default	missing	command.openURL	1	1
-missing	command.relaunch	1	1
+default	missing	command.relaunch	1	1
 default	missing	command.showPopover	1	1
 missing	completion.modules	1	1
 default	missing	handlers.event.pan	1	1
