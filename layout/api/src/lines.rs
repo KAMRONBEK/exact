@@ -85,13 +85,10 @@ impl Eq for LineGlyph {}
 impl Hash for LineGlyph {
     #[inline]
     fn hash<H: Hasher>(&self, hasher: &mut H) {
-        let [a, b, c, d, e, f] = self.words();
-        let (x, y) = (self.position.x.raw() as u32, self.position.y.raw() as u32);
-        for [hi, lo] in [[a, b], [c, d], [e, f], [x, y]] {
-            hasher.write_u64((u64::from(hi) << 32) | u64::from(lo));
-        }
-        hasher.write_usize(self.source.start);
-        hasher.write_usize(self.source.end);
+        // What tells most lines apart. Equal hashes are followed by a comparison.
+        let pair = |hi: u32, lo: u32| (u64::from(hi) << 32) | u64::from(lo);
+        hasher.write_u64(pair(self.glyph.id, self.glyph.cluster));
+        hasher.write_u64(pair(self.face, self.position.x.raw() as u32));
     }
 }
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]

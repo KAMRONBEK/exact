@@ -721,24 +721,23 @@ pub(crate) fn encode_glyph_lines(
                 end += 1;
             }
             let (sz_bits, color_rgba, decorations) = style;
-            let mut glyphs = Vec::with_capacity(end - i);
-            for g in &visible[i..end] {
+            let glyphs = visible[i..end].iter().map(|g| {
                 let source_start = u32::try_from(g.source.start).unwrap_or(0);
-                glyphs.push(ExglGlyph {
+                ExglGlyph {
                     gid: u16::try_from(g.glyph.id).unwrap_or(0),
                     x: g.position.x.raw() as f32 / 64.0 + g.glyph.x_offset,
                     y: g.position.y.raw() as f32 / 64.0 - g.glyph.y_offset,
                     advance: g.glyph.advance,
                     source_start,
                     source_end: u32::try_from(g.source.end).unwrap_or(source_start),
-                });
-            }
+                }
+            });
             exgl_runs.push(ExglRun {
                 face_index: face,
                 size_bits: sz_bits,
                 color_rgba,
                 decorations,
-                glyphs,
+                glyphs: glyphs.collect(),
             });
             i = end;
         }

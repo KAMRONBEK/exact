@@ -576,15 +576,19 @@ impl LineOutput {
                 };
                 let base_y = offset.y + line.block;
                 let (mut top, mut bottom) = (self.block_extent[0], self.block_extent[1]);
-                for g in &line.glyphs[self.glyph..end] {
-                    top = top.min(g.baseline + edges[0]);
-                    bottom = bottom.max(g.baseline + edges[1]);
-                    record.glyphs.push(LineGlyph {
+                let glyphs = &line.glyphs[self.glyph..end];
+                // Most lines have one baseline.
+                for level in glyphs.chunk_by(|a, b| a.baseline == b.baseline) {
+                    let baseline = level[0].baseline;
+                    top = top.min(baseline + edges[0]);
+                    bottom = bottom.max(baseline + edges[1]);
+                    let y = base_y + baseline;
+                    record.glyphs.extend(level.iter().map(|g| LineGlyph {
                         glyph: g.glyph.clone(),
                         face: g.font.0,
                         source: g.source.clone(),
-                        position: point(offset.x + g.inline, base_y + g.baseline),
-                    });
+                        position: point(offset.x + g.inline, y),
+                    }));
                 }
                 self.block_extent = [top, bottom];
             }
