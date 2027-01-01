@@ -1,10 +1,8 @@
 //! Whether a large expansion will pass the copy limit, found by counting the copies that it
 //! has yet to build.
 //!
-//! An expansion that keeps the arms of every condition draws each fill as often as the calls
-//! around it say, whatever their arguments. So a walk of the written views, which follows
-//! each call into its component and each `children` back to the caller, meets the same draws
-//! in the same order.
+//! Follow each call into its component and each `children` back to the caller. This meets
+//! the same draws in expansion order until an argument could exclude one of them.
 
 use super::owned::Copies;
 use super::routes::ROUTE_GROUP;
@@ -17,7 +15,9 @@ pub(super) const LOOK_AHEAD: usize = 8_192;
 
 /// One instance on the way to a node.
 struct Frame<'a, 'f> {
-    component: &'a str,
+    component: &'a crate::Component,
+    /// Substitution in this frame can only replace names with other names.
+    names_only: bool,
     instance: u32,
     /// What the call gives the component's slots.
     children: &'a [Node],
@@ -46,7 +46,8 @@ impl Ctx<'_> {
             return false;
         }
         let root = Frame {
-            component: &self.file.components[0].name,
+            component: &self.file.components[0],
+            names_only: self.file.components[0].injects.is_empty(),
             instance: 0,
             children: &[],
             caller: None,
@@ -56,7 +57,7 @@ impl Ctx<'_> {
             copies: Copies::default(),
             instances: 0,
         };
-        let Err(span) = walk.nodes(self.view, &root, (0, 0)) else {
+        let Err(Some(span)) = walk.nodes(self.view, &root, (0, 0)) else {
             return false;
         };
         self.refuse_copies(span);
@@ -67,23 +68,32 @@ impl Ctx<'_> {
 
 impl<'a> Walk<'_, 'a> {
     /// Count the draws under `nodes`, below so many calls and sites. The error is the fill
-    /// that passes the limit first.
+    /// that passes the limit first, or `None` when the expansion must decide.
     fn nodes(
         &mut self,
         nodes: impl IntoIterator<Item = &'a Node>,
         at: &Frame<'a, '_>,
         (calls, sites): (u32, usize),
-    ) -> Result<(), Span> {
+    ) -> Result<(), Option<Span>> {
         for node in nodes {
             match node {
                 Node::Use { name, children, .. } if name == ROUTE_GROUP => {
                     self.nodes(children, at, (calls, sites))?;
                 }
-                Node::Use { name, children, .. } => {
-                    self.call(name, children, at, (calls, sites))?
-                }
+                Node::Use {
+                    name,
+                    args,
+                    children,
+                    ..
+                } => self.call(name, args, children, at, (calls, sites))?,
                 Node::Children { .. } => self.fill(None, at, (calls, sites))?,
                 Node::Slot { name, .. } => self.fill(name.as_deref(), at, (calls, sites))?,
+                // Only the expansion knows the argument that can remove this branch.
+                Node::When {
+                    then, otherwise, ..
+                } if !at.names_only && super::arms::wraps_twice(then, otherwise, at.component) => {
+                    return Err(None)
+                }
                 // The expansion refuses what nests deeper.
                 _ if sites >= 256 => {}
                 _ => self.nodes(
@@ -99,10 +109,11 @@ impl<'a> Walk<'_, 'a> {
     fn call(
         &mut self,
         name: &str,
+        args: &[crate::Attr],
         children: &'a [Node],
         at: &Frame<'a, '_>,
         (calls, sites): (u32, usize),
-    ) -> Result<(), Span> {
+    ) -> Result<(), Option<Span>> {
         let ctx = self.ctx;
         let Some(&index) = ctx.component_index.get(name) else {
             return Ok(());
@@ -118,12 +129,19 @@ impl<'a> Walk<'_, 'a> {
             return self.nodes(unnamed, at, (calls, sites));
         }
         let mut callers = std::iter::successors(Some(at), |frame| frame.caller);
-        if calls > 32 || callers.any(|frame| frame.component == name) {
+        if calls > 32 || callers.any(|frame| frame.component.name == name) {
             return Ok(());
         }
         self.instances += 1;
         let frame = Frame {
-            component: &c.name,
+            component: c,
+            names_only: at.names_only
+                && c.injects.is_empty()
+                && c.derives.is_empty()
+                && c.props.iter().all(|p| {
+                    args.iter()
+                        .any(|a| a.name == p.name && matches!(a.value, crate::Expr::Ident(..)))
+                }),
             instance: self.instances,
             children: if fills { children } else { &[] },
             caller: Some(at),
@@ -137,7 +155,7 @@ impl<'a> Walk<'_, 'a> {
         name: Option<&str>,
         at: &Frame<'a, '_>,
         depth: (u32, usize),
-    ) -> Result<(), Span> {
+    ) -> Result<(), Option<Span>> {
         let Some(caller) = at.caller else {
             return Ok(());
         };
@@ -178,9 +196,9 @@ impl<'a> Walk<'_, 'a> {
         Ok(())
     }
 
-    fn draw(&mut self, first: Option<Span>, caller: &Frame<'a, '_>) -> Result<(), Span> {
+    fn draw(&mut self, first: Option<Span>, caller: &Frame<'a, '_>) -> Result<(), Option<Span>> {
         match first {
-            Some(span) if self.copies.draw(caller.instance, span, &mut []) => Err(span),
+            Some(span) if self.copies.draw(caller.instance, span, &mut []) => Err(Some(span)),
             _ => Ok(()),
         }
     }
@@ -287,6 +305,34 @@ component Named:
     fn a_fill_that_a_component_passes_on_counts_at_each_draw() {
         assert_accepted(&["Pass()", FOUR, FOUR, FOUR, FOUR, FOUR], &[]);
         assert_refused(&["Pass()", "Five()", FOUR, FOUR, FOUR, FOUR], &[]);
+    }
+
+    #[test]
+    fn lookahead_counts_both_arms_only_when_they_can_both_draw() {
+        let source = page(&["Pick(a=a)"; 13])
+            + "component Pick(a: bool):
+  slot
+  view:
+    if a:
+      row:
+        children
+    else:
+      column:
+        children
+";
+        let (dynamic, errors) = expand(&source, &[]);
+        assert!(dynamic.certain && errors[0].id == COPIES);
+
+        // Start looking ahead before reaching the first of the thirteen calls.
+        let prefix = "      text \"before\"\n".repeat(LOOK_AHEAD);
+        let source = source.replace("Pick(a=a)", "Pick(a=true)").replacen(
+            "      Pick",
+            &(prefix + "      Pick"),
+            1,
+        );
+        let (fixed, errors) = expand(&source, &[]);
+        assert!(errors.is_empty(), "{errors:?}");
+        assert_eq!(sites(&fixed), LOOK_AHEAD + 1 + 13 + 4);
     }
 
     #[test]

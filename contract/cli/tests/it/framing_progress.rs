@@ -631,3 +631,126 @@ component Card(value: string):
         .unwrap();
     assert_eq!(twice.status.code(), Some(2), "{twice:?}");
 }
+
+/// The slot holds a second call, so counting the controls alone would miss a copied fill.
+#[test]
+fn settled_controls_expand_like_two_single_site_components() {
+    let build = |split_controls: bool| {
+        let mut source = String::from(
+            "component App:\n  state n = 0\n  action tap:\n    n = n + 1\n  view:\n    column:\n      text n.toString()\n",
+        );
+        for i in 0..200 {
+            let call = match (split_controls, i % 2) {
+                (true, 0) => "Open(act=tap)",
+                (true, _) => "Pick(act=tap)",
+                (false, 0) => "Control(kind=\"link\", act=tap)",
+                (false, _) => "Control(kind=\"button\", act=tap)",
+            };
+            source += &format!("      {call}:\n        Caption(label=\"item {i}\")\n");
+        }
+        source += r#"component Caption(label: string):
+  view:
+    row role="group" aria-label=label:
+      text label
+"#;
+        source += if split_controls {
+            r#"component Open(act: action()):
+  slot
+  view:
+    link href="/help":
+      children
+component Pick(act: action()):
+  slot
+  view:
+    button press=act:
+      children
+"#
+        } else {
+            r#"component Control(kind: enum<"link", "button">, act: action()):
+  slot
+  view:
+    if kind == "link":
+      link href="/help":
+        children
+    else:
+      button press=act:
+        children
+"#
+        };
+        let app = Folder::app(&[("app.contract", &source)]);
+        let output = contract(
+            app.parent().unwrap(),
+            &["build", "app.contract", "--target", "web"],
+        )
+        .args(["--json", "-o", "app.plan", "--progress"])
+        .output()
+        .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let sites: Vec<_> = records
+            .iter()
+            .filter(|r| r["expanded"] == "App")
+            .map(|r| r["sites"].as_u64().unwrap())
+            .collect();
+        let nodes = |phase: &str| {
+            records
+                .iter()
+                .filter(|r| r["ended"] == phase)
+                .filter_map(|r| r["nodes"].as_u64())
+                .collect::<Vec<_>>()
+        };
+        (sites, nodes("check"), nodes("lower"))
+    };
+    let split = build(true);
+    assert_eq!(split, (vec![602, 402], vec![602], vec![404]));
+    assert_eq!(build(false), split);
+}
+
+#[test]
+fn progress_counts_who_decides_a_branch_that_still_copies_its_fill() {
+    let source = r#"component App:
+  state open = false
+  view:
+    column:
+      Outer(show=open):
+        Frame(wide=true):
+          text "one"
+        Frame(wide=false):
+          text "two"
+      Frame(wide=open):
+        text "three"
+component Frame(wide: bool):
+  slot
+  view:
+    if wide:
+      row:
+        text "wide"
+        children
+    else:
+      column:
+        children
+component Outer(show: bool):
+  slot
+  view:
+    if show:
+      row:
+        children
+    else:
+      column:
+        children
+"#;
+    let output = check(source, Some("progress"));
+    assert!(output.status.success(), "{output:?}");
+    let (records, _) = split(&output);
+    let first = records.iter().find(|r| r["expanded"] == "App").unwrap();
+    assert!(!first["fills"].as_array().unwrap().is_empty());
+    let branch = &first["branches"][0];
+    assert_eq!(branch["name"], "Frame");
+    assert!(first["held"].as_u64().unwrap() < first["sites"].as_u64().unwrap());
+    assert_eq!(branch["line"], 15);
+    assert_eq!(branch["callers"], 5);
+    assert_eq!(branch["settled"], 4);
+    assert_eq!(branch["kept"], 5);
+    assert!(branch["hint"].as_str().unwrap().contains("two components"));
+    assert_eq!(output.stdout, check(source, None).stdout);
+}

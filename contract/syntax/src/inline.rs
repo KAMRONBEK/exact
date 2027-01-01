@@ -59,7 +59,7 @@ mod use_node;
 pub mod visit_visible;
 mod vnext;
 
-pub use arms::settled;
+pub use arms::{expand_written, settled};
 use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
@@ -197,17 +197,6 @@ pub struct Expanded {
     /// For each instance, at how many places it stands. Those past its end stand at one.
     times: Vec<usize>,
     shared: shared_calls::Shared,
-}
-
-impl Expanded {
-    /// The size of the root for a record of [`crate::progress`].
-    pub fn counts(&self) -> [(&'static str, usize); 3] {
-        [
-            ("nodes", Node::walk_once(&self.root.view).count()),
-            ("instances", self.instances.len()),
-            ("resources", self.root.resources.len()),
-        ]
-    }
 }
 
 /// A component-owned resource's row in the expanded root.
@@ -757,6 +746,7 @@ fn expand_once<'a>(
         sites: 0,
         count_at: usize::MAX,
         progress_at: usize::MAX,
+        branches: Default::default(),
         sizes: Default::default(),
         copies: owned::Copies::default(),
         drawing: Vec::new(),
@@ -768,6 +758,7 @@ fn expand_once<'a>(
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
+        wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
         missing_injects: HashMap::new(),
@@ -985,6 +976,7 @@ struct Ctx<'a> {
     /// The number of sites at which the next [`Ctx::count`] is due.
     count_at: usize,
     progress_at: usize,
+    branches: counts::Branches,
     /// The sizes of the values that components received.
     sizes: counts::Sizes,
     copies: owned::Copies,
@@ -1003,6 +995,7 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    wrapper_parent: vnext::WrapperParent,
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
     instances: Vec<Instance>,
@@ -1149,6 +1142,10 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         if let Some(view) = checked {
             ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
         }
+        let (n, owned_arm) = match n {
+            Node::When { .. } if ctx.fill.is_some() => arms::wrapper(n, subst, ctx),
+            _ => (n, None),
+        };
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
@@ -1243,7 +1240,14 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 otherwise,
                 span,
                 ..
-            } => inline_when(cond, then, otherwise, *span, subst, ctx, &mut out),
+            } => {
+                let arms: (&[Node], &[Node]) = match owned_arm {
+                    Some(true) => (then, &[]),
+                    Some(false) => (&[], otherwise),
+                    None => (then, otherwise),
+                };
+                inline_when(cond, arms.0, arms.1, *span, subst, ctx, &mut out)
+            }
             Node::Each { .. } => owned::inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,

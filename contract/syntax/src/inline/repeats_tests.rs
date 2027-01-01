@@ -60,7 +60,7 @@ component Work
 ";
 
 fn page(view: &str) -> String {
-    format!("component App\n  view\n    column\n{view}{WRAPS}")
+    format!("component App\n  state wide = true\n  view\n    column\n{view}{WRAPS}")
 }
 
 fn expand(source: &str) -> [(Expanded, Vec<SyntaxError>); 2] {
@@ -85,14 +85,14 @@ fn written(expanded: &Expanded) -> String {
 #[test]
 fn places_that_repeat_a_fill_read_the_same_nodes() {
     for (view, held) in [
-        ("      Two(a=true)\n        Count()\n", 3),
+        ("      Two(a=wide)\n        Count()\n", 3),
         (
-            "      Two(a=true)\n        Two(a=false)\n          Two(a=true)\n            Count()\n",
+            "      Two(a=wide)\n        Two(a=!wide)\n          Two(a=wide)\n            Count()\n",
             5,
         ),
         // The second call has a fill of its own.
         (
-            "      Two(a=true)\n        Count()\n      Two(a=true)\n        Count()\n",
+            "      Two(a=wide)\n        Count()\n      Two(a=wide)\n        Count()\n",
             5,
         ),
     ] {
@@ -121,7 +121,7 @@ fn a_repeat_counts_the_instances_of_an_earlier_draw() {
       Two(a=b)
         children
 ";
-    let source = page("      Both(b=true)\n        Count()\n") + both;
+    let source = page("      Both(b=wide)\n        Count()\n") + both;
     let [(copies, _), (shared, _)] = expand(&source);
     assert!(shared.repeats);
     let uses = |ex: &Expanded, name: &str| -> usize {
@@ -143,8 +143,8 @@ fn a_place_that_differs_for_the_fill_expands_it() {
         "      Mixed(rows=[\"a\"])\n        Count()\n",
         "      Twice()\n        Count()\n",
         "      Lists(a=true)\n        Count()\n",
-        "      Two(a=true)\n        Ask()\n",
-        "      Two(a=true)\n        Work()\n",
+        "      Two(a=wide)\n        Ask()\n",
+        "      Two(a=wide)\n        Work()\n",
     ] {
         let [(copies, before), (shared, after)] = expand(&page(view));
         assert_eq!(before, after, "{view}");
@@ -160,7 +160,7 @@ fn a_repeated_fill_counts_toward_the_copy_limit() {
     for (depth, refused) in [(12, false), (13, true)] {
         let mut view = String::new();
         for level in 0..depth {
-            view += &format!("{}Two(a=true)\n", "  ".repeat(3 + level));
+            view += &format!("{}Two(a=wide)\n", "  ".repeat(3 + level));
         }
         view += &format!("{}Count()\n", "  ".repeat(3 + depth));
         let [(_, before), (_, after)] = expand(&page(&view));
@@ -173,8 +173,8 @@ fn a_repeated_fill_counts_toward_the_copy_limit() {
 /// like the page does.
 #[test]
 fn places_that_repeat_a_fill_retain_the_same_calls() {
-    let view = "      Two(a=true)
-        Two(a=false)
+    let view = "      Two(a=wide)
+        Two(a=!wide)
           Leaf(n=1)
           Leaf(n=2)
       Shell()
@@ -184,9 +184,10 @@ fn places_that_repeat_a_fill_retain_the_same_calls() {
   view
     text `${n}`
 component Shell
+  state wide = false
   view
     column
-      Two(a=true)
+      Two(a=wide)
         Leaf(n=3)
 ";
     let file = crate::parse(&source).unwrap();
@@ -331,4 +332,90 @@ fn selection_keeps_the_sign_of_zero() {
         super::expand_selective_sites(&file, &BTreeSet::new(), None, true, &checked);
     assert!(errors.is_empty(), "{errors:?}");
     assert_eq!(sign(&ex), Some(false));
+}
+
+#[test]
+fn a_forwarded_literal_picks_the_control_before_drawing_its_children() {
+    for (ty, yes, no, cond) in [
+        ("bool", "true", "false", "value"),
+        ("number", "0", "1", "value == 0"),
+        ("number?", "some(-1)", "none", "value != none"),
+        ("string?", "some(\"/help\")", "none", "value != none"),
+        ("string?", "none", "some(\"/help\")", "none == value"),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      Pass(value={yes}):
+        text "first"
+      Pass(value={no}):
+        text "second"
+component Pass(value: {ty}):
+  slot
+  view:
+    Control(value=value):
+      children
+component Control(value: {ty}):
+  slot
+  view:
+    if {cond}:
+      link href="/help":
+        children
+    else:
+      button:
+        children
+"#
+        );
+        for (view, errors) in expand(&source) {
+            assert!(errors.is_empty(), "{errors:?}");
+            let tags: Vec<_> = crate::Node::walk(&view.root.view)
+                .map(|node| match node {
+                    crate::Node::Element { tag, .. } => tag.as_str(),
+                    _ => "region",
+                })
+                .collect();
+            assert_eq!(tags, ["column", "link", "text", "button", "text"], "{cond}");
+        }
+    }
+}
+
+#[test]
+fn a_settled_wrapper_keeps_the_owner_but_only_one_copy_of_state() {
+    for (view, errors) in expand(&page("      Two(a=false)\n        Count()\n")) {
+        assert!(errors.is_empty(), "{errors:?}");
+        let [crate::Node::Element { children, .. }] = &view.root.view[..] else {
+            panic!("missing column");
+        };
+        let [crate::Node::When {
+            then, otherwise, ..
+        }] = children.as_slice()
+        else {
+            panic!("the arm owns the state");
+        };
+        assert!(then.is_empty() && otherwise.len() == 1);
+        assert_eq!(view.instances.len(), 3);
+    }
+}
+
+#[test]
+fn a_fill_in_a_box_and_a_description_list_checks_the_second_parent() {
+    let source = page("      Pair(a=wide)\n        Two(a=true)\n          text \"item\"\n")
+        + "component Pair(a: bool)
+  slot
+  view
+    if a
+      row
+        children
+    else
+      dl
+        children
+";
+    for (view, errors) in expand(&source) {
+        assert!(errors.is_empty(), "{errors:?}");
+        let conditions = crate::Node::walk(&view.root.view)
+            .filter(|n| matches!(n, crate::Node::When { .. }))
+            .count();
+        assert_eq!(conditions, 2);
+    }
 }

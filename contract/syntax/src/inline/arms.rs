@@ -6,6 +6,8 @@ use super::*;
 #[derive(Clone, Copy)]
 pub(super) enum Expansion {
     Full(Places),
+    /// Keep both outlets for a node-by-node comparison with the Lean expander.
+    Written,
     /// What the checks read: [`Self::Full`] with one body of each component it retains
     /// ([`Expanded::unexpanded`]).
     Checked {
@@ -19,6 +21,11 @@ pub(super) enum Expansion {
         owning: bool,
         places: Places,
     },
+}
+
+/// Expand every written arm for the structural comparison with `Contract.Expand`.
+pub fn expand_written(file: &File) -> (Expanded, Vec<SyntaxError>) {
+    expand_with_sites(file, (true, Expansion::Written), None)
 }
 
 /// What an expansion holds for the places that draw one fill.
@@ -53,7 +60,7 @@ impl Expansion {
             Self::Full(places) | Self::Checked { places, .. } | Self::Pruned { places, .. } => {
                 places
             }
-            Self::Typed => Places::Own,
+            Self::Typed | Self::Written => Places::Own,
         }
     }
 
@@ -75,6 +82,13 @@ pub fn settled(cond: &Expr) -> Option<bool> {
             let same = match (untyped(l), untyped(r)) {
                 (Expr::Str(a, _), Expr::Str(b, _)) => a == b,
                 (Expr::Bool(a, _), Expr::Bool(b, _)) => a == b,
+                (Expr::None(_), Expr::None(_)) => true,
+                (Expr::Some(value, _), Expr::None(_)) | (Expr::None(_), Expr::Some(value, _))
+                    if matches!(untyped(value), Expr::Str(..) | Expr::Bool(..))
+                        || untyped(value).numeric_literal().is_some() =>
+                {
+                    false
+                }
                 (
                     Expr::EnumVariant {
                         enum_name: left,
@@ -89,7 +103,7 @@ pub fn settled(cond: &Expr) -> Option<bool> {
                         ..
                     },
                 ) if left == right && x.is_empty() && y.is_empty() => a == b,
-                _ => return None,
+                (a, b) => a.numeric_literal()? == b.numeric_literal()?,
             };
             Some(same == (*op == Eq))
         }
@@ -161,6 +175,184 @@ impl Ctx<'_> {
         let fills = |node: &Node| matches!(node, Node::Children { .. } | Node::Slot { .. });
         arms.iter().any(|arm| uses(arm, &reach.owning))
             && !(arms.iter()).any(|arm| uses(arm, &reach.busy) || Node::walk(arm).any(fills))
+    }
+}
+
+/// A string literal, a string input or `href ?? "/"` on an optional string
+/// input. A destination that still needs a type check keeps its arm.
+fn destination(e: &Expr, c: &Component) -> bool {
+    let input = |name: &str| visible_prop(c, name, &[]).and_then(|p| p.ty.as_ref());
+    let string = |ty: &TypeExpr| matches!(ty, TypeExpr::Named(t, _) if t == "string");
+    match e {
+        Expr::Str(..) => true,
+        Expr::Ident(name, _) => input(name).is_some_and(string),
+        Expr::Match {
+            subject,
+            var,
+            some,
+            none,
+            ..
+        } => {
+            matches!(&**some, Expr::Ident(n, _) if n == var)
+                && matches!(&**none, Expr::Str(..))
+                && matches!(&**subject, Expr::Ident(n, _)
+                    if matches!(input(n), Some(TypeExpr::Option(inner, _)) if string(inner)))
+        }
+        _ => false,
+    }
+}
+
+/// Both arms must place the same slot once. Other elements and attributes
+/// can need admission in the caller's scope even if they never show.
+fn wraps(nodes: &[Node], c: &Component) -> bool {
+    let [Node::Element {
+        tag,
+        positional,
+        attrs,
+        children,
+        ..
+    }] = nodes
+    else {
+        return false;
+    };
+    positional.is_empty()
+        && matches!(children.as_slice(), [Node::Children { .. }])
+        && match (tag.as_str(), attrs.as_slice()) {
+            ("link", [a]) => a.name == "href" && destination(&a.value, c),
+            ("button" | "column" | "row" | "view", []) => true,
+            ("button", [a]) => a.name == "press" && matches!(a.value, Expr::Ident(..)),
+            ("column" | "row" | "view", [a]) => {
+                a.name == "padding"
+                    && matches!(a.value, Expr::Number(n, _) if n >= 0.0 && (n as f32).is_finite())
+            }
+            _ => false,
+        }
+}
+
+pub(super) fn wraps_twice(then: &[Node], otherwise: &[Node], c: &Component) -> bool {
+    wraps(then, c) && wraps(otherwise, c)
+}
+
+/// The chosen element goes through normal checks. The other one must have
+/// no work left for handler inference, row binding or URL admission.
+fn can_omit(node: &Node, c: &Component, subst: &mut Subst<'_, Expr>, file: &File) -> bool {
+    let Node::Element { tag, attrs, .. } = node else {
+        return false;
+    };
+    match (tag.as_str(), attrs.as_slice()) {
+        ("button", [press]) => {
+            let Expr::Ident(name, _) = &press.value else {
+                return false;
+            };
+            matches!(visible_prop(c, name, &[]).and_then(|p| p.ty.as_ref()),
+                Some(TypeExpr::Action(Some(params), _)) if params.is_empty())
+        }
+        ("link", [href]) => {
+            if file.routes.is_some() {
+                return false;
+            }
+            let value = subst_expr(&href.value, subst);
+            let path = match untyped(&value) {
+                Expr::Match { subject, none, .. } if matches!(untyped(subject), Expr::None(_)) => {
+                    none.as_ref()
+                }
+                other => other,
+            };
+            matches!(path, Expr::Str(s, _) if s.strip_prefix('/').is_some_and(|rest|
+                !rest.starts_with(['/', '\\']) && !rest.chars().any(char::is_control)))
+        }
+        _ => true,
+    }
+}
+
+impl Ctx<'_> {
+    /// A forwarded slot still belongs to the call that supplied it. Keep the
+    /// region if it could own anything declared along that path.
+    fn owns_fill(&self) -> bool {
+        let mut next = self.fill.as_deref();
+        while let Some(fill) = next {
+            if fill.unknown || fill.local_ids {
+                return true;
+            }
+            let mut forwarded = false;
+            for node in Node::walk(&fill.nodes) {
+                match node {
+                    Node::Use { name, .. } => {
+                        let reach = self.reach.get_or_init(|| Reach::new(self.file));
+                        if reach.owning.contains(name.as_str())
+                            || reach.busy.contains(name.as_str())
+                        {
+                            return true;
+                        }
+                    }
+                    Node::Slot { .. } => return true,
+                    Node::Children { .. } => forwarded = true,
+                    _ => {}
+                }
+            }
+            if !forwarded {
+                return false;
+            }
+            next = fill.outer.as_deref();
+        }
+        true
+    }
+}
+
+/// Select before charging a site so even the first expansion does the work of
+/// a single wrapper. The second result selects an arm in a region that must
+/// still own its fill. The type pass checks the declaration and every call.
+#[inline(never)]
+pub(super) fn wrapper<'n>(
+    node: &'n Node,
+    subst: &mut Subst<'_, Expr>,
+    ctx: &mut Ctx<'_>,
+) -> (&'n Node, Option<bool>) {
+    let Node::When {
+        cond,
+        then,
+        otherwise,
+        span,
+        ..
+    } = node
+    else {
+        return (node, None);
+    };
+    if matches!(ctx.mode, Expansion::Written)
+        || ctx
+            .fill
+            .as_ref()
+            .is_none_or(|f| f.unknown || f.nodes.is_empty())
+    {
+        return (node, None);
+    }
+    let name = &ctx.instances[ctx.instance as usize].component;
+    let index = ctx.component_index[name.as_str()];
+    let component = &ctx.file.components[index];
+    let simple = ctx.wrapper_parent == vnext::WrapperParent::Ordinary
+        && wraps_twice(then, otherwise, component);
+    if !simple && ctx.progress_at == usize::MAX {
+        return (node, None);
+    }
+    let selected = settled(&subst_expr(cond, subst)).filter(|_| settled(cond).is_none());
+    let pick = selected.filter(|&taken| {
+        let excluded = if taken { otherwise } else { then };
+        simple && can_omit(&excluded[0], component, subst, ctx.file)
+    });
+    if ctx.progress_at != usize::MAX {
+        ctx.count_branch(
+            index,
+            *span,
+            [then, otherwise],
+            selected.is_some(),
+            pick.is_some(),
+        );
+    }
+    match pick {
+        Some(_) if ctx.owns_fill() => (node, pick),
+        Some(true) => (&then[0], None),
+        Some(false) => (&otherwise[0], None),
+        None => (node, None),
     }
 }
 

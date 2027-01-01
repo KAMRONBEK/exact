@@ -1,10 +1,10 @@
 //! What an expansion reports of itself while it runs ([`crate::progress`]).
 
-use super::Ctx;
+use super::{Ctx, Expanded};
 use crate::ast::Component;
 use crate::budget::{Budget, Counts, Passed, MAX_EXPRESSIONS};
 use crate::progress::{asked, record, FIRST_COUNT, NAMED};
-use crate::{Args, Expr, Span};
+use crate::{Args, Expr, Node, Span};
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
@@ -65,7 +65,88 @@ fn shared_list(e: &Expr) -> Option<(Option<&Expr>, &Args)> {
     }
 }
 
+impl Expanded {
+    /// The size of the root for a record of [`crate::progress`].
+    pub fn counts(&self) -> [(&'static str, usize); 3] {
+        [
+            ("nodes", Node::walk_once(&self.root.view).count()),
+            ("instances", self.instances.len()),
+            ("resources", self.root.resources.len()),
+        ]
+    }
+}
+
+/// One count for the whole branch, even when every fill has a different span.
+pub(super) type Branches = BTreeMap<(usize, Span), Branch>;
+
+#[derive(Default)]
+pub(super) struct Branch {
+    callers: usize,
+    settled: usize,
+    kept: usize,
+}
+
 impl Ctx<'_> {
+    pub(super) fn count_branch(
+        &mut self,
+        index: usize,
+        span: Span,
+        arms: [&[Node]; 2],
+        settled: bool,
+        picked: bool,
+    ) {
+        let draws = |arm: &[Node]| {
+            Node::walk(arm)
+                .filter(|n| matches!(n, Node::Children { .. }))
+                .take(2)
+                .count()
+                == 1
+        };
+        if !arms.into_iter().all(draws) {
+            return;
+        }
+        self.add_branch(
+            (index, span),
+            &Branch {
+                callers: 1,
+                settled: usize::from(settled),
+                kept: usize::from(!(picked || settled && self.mode.prunes())),
+            },
+        );
+    }
+
+    /// A repeated draw skips its inner calls. Keep their counts with the draw
+    /// so that each place adds them, including inside another repeated draw.
+    pub(super) fn add_branch(&mut self, key: (usize, Span), more: &Branch) {
+        let add = |branches: &mut Branches| {
+            let branch = branches.entry(key).or_default();
+            branch.callers += more.callers;
+            branch.settled += more.settled;
+            branch.kept += more.kept;
+        };
+        add(&mut self.branches);
+        for draw in &mut self.drawing {
+            add(draw.branches.get_or_insert_default());
+        }
+    }
+
+    fn write_branches(&self) -> String {
+        let counts = self
+            .branches
+            .iter()
+            .filter(|(_, b)| b.kept > 0)
+            .map(|(&key, b)| (key, b.kept));
+        most(counts, |(index, span)| {
+            let name = self.file.components[index].declared_name();
+            let branch = &self.branches[&(index, span)];
+            let hint = "If callers know the choice, two components can each expand children once.";
+            format!(
+                r#""name":"{name}","source_id":{},"line":{},"col":{},"callers":{},"settled":{},"hint":"{hint}","kept""#,
+                span.source_id, span.line, span.col, branch.callers, branch.settled
+            )
+        })
+    }
+
     /// Schedule the next sample or progress record at the first count due.
     pub(super) fn begin_counts(&mut self) {
         if let Some(budget) = self.file.budget() {
@@ -234,7 +315,9 @@ impl Ctx<'_> {
         });
         let held = self.sites - self.repeated;
         let counts = [("sites", self.sites), ("held", held), ("instances", places)];
-        let rest = format!(",\"components\":[{components}],\"fills\":[{fills}]");
+        let branches = self.write_branches();
+        let rest =
+            format!(",\"components\":[{components}],\"fills\":[{fills}],\"branches\":[{branches}]");
         record(event, &self.path[0], &counts, &rest);
     }
 }

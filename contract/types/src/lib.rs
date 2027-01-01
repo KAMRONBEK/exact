@@ -1040,6 +1040,15 @@ pub fn check_all_expanded(
     check_with_sites(file, (mapped, true, Copies::All), style_attr, strings).0
 }
 
+/// Check every written arm for the structural comparison with the Lean expander.
+pub fn check_written(
+    file: &File,
+    style_attr: fn(&str) -> bool,
+    strings: Option<Arc<strings::Strings>>,
+) -> Result<Checked<'_>, Vec<TypeError>> {
+    check_with_sites(file, (false, true, Copies::Written), style_attr, strings).0
+}
+
 /// [`check_all`] for a compile. Places that draw the same fill can share its nodes, and so can
 /// equal calls, which lowering expands again where it needs each place
 /// ([`contract_syntax::Expanded::repeats`]). A finding on the result that
@@ -1070,7 +1079,9 @@ pub fn check_all_for_verification(
 /// Which copies the checked expansion leaves out.
 #[derive(Clone, Copy, PartialEq)]
 enum Copies {
-    /// None: each call and each place has its own nodes.
+    /// Keep every arm, even when a slot wrapper has a known choice.
+    Written,
+    /// Give each call and each surviving place its own nodes.
     All,
     /// Those of closed components ([`closed::select_unexpanded`]).
     Calls,
@@ -1190,7 +1201,8 @@ fn check_with_sites(
     // Classify strictly closed-interface components that can stay unexpanded during frontend
     // checking (`LLP 1243.002` D4 / Wave 4), preventing O(2^D) slot blowup and O(U * |C|)
     // expansion cost before lowering.
-    let unexpanded = if copies != Copies::All && sink.errors.is_empty() {
+    let selective = matches!(copies, Copies::Calls | Copies::Places);
+    let unexpanded = if selective && sink.errors.is_empty() {
         closed::select_unexpanded(&called, &types)
     } else {
         std::collections::BTreeSet::new()
@@ -1210,7 +1222,9 @@ fn check_with_sites(
             ),
         ]
     });
-    let (mut expanded, refused) = if copies != Copies::All {
+    let (mut expanded, refused) = if copies == Copies::Written {
+        contract_syntax::inline::expand_written(&called)
+    } else if selective {
         // A collection tells apart the places that read it.
         let repeats = copies == Copies::Places && types.shapes.collections.is_none();
         contract_syntax::inline::expand_checked_selective(

@@ -711,3 +711,39 @@ fn a_row_key_cannot_shadow_a_popover_outside_its_literal_edges() {
         refused(&collision, "constant id is declared more than once");
     }
 }
+
+#[test]
+fn publication_checks_an_excluded_link_in_a_live_region() {
+    let source = r#"component App:
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button "Flip" press=flip
+      if open:
+        Control(linked=false, url="javascript:alert(1)"):
+          text "Choose"
+component Control(linked: bool, url: string):
+  slot
+  view:
+    if linked:
+      link href=url:
+        children
+    else:
+      button:
+        children
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    let result = crate::build(&request);
+    assert_ne!(result.exit_code, 0);
+    assert!(
+        result
+            .findings
+            .iter()
+            .any(|d| d.message.contains("href scheme")),
+        "{:?}",
+        result.findings
+    );
+}
