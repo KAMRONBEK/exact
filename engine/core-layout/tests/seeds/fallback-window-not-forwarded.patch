@@ -1,0 +1,23 @@
+# test: exact-text lib itemize::fallback_tests::an_edit_keeps_the_hosts_fallback_windows
+# expect: expected paragraph fallback
+--- a/text/engine/src/edit.rs
++++ b/text/engine/src/edit.rs
+@@ -570,18 +570,6 @@
+     fn fallback_is_edit_local(&self) -> bool {
+         self.inner.fallback_is_edit_local()
+     }
+-    fn fallback_window_limit(&self) -> usize {
+-        self.inner.fallback_window_limit()
+-    }
+-    fn fallback_window(
+-        &mut self,
+-        paragraph: &str,
+-        target: Range<usize>,
+-        font: &FontStyle,
+-        lang: Lang,
+-    ) -> Vec<(Range<usize>, FontId)> {
+-        self.inner.fallback_window(paragraph, target, font, lang)
+-    }
+     fn word_boundaries(&mut self, s: &str, l: Lang) -> Option<Segmentation> {
+         self.inner.word_boundaries(s, l)
+     }

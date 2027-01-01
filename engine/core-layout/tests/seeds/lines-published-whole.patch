@@ -1,7 +1,4 @@
-# A call that publishes a shifted line hashes 256 parts for each unit it is offered.
-# Refused by a call offered every unit, in a test of the solver and not of an interface
-# call: a layout polled with a large budget is one call whatever its frames take.
-# run: cargo test -p exact-layout-block --lib line_output::tests::a_call_publishes_a_bounded_part_whatever_its_budget
+# test: exact-layout-block lib line_output::tests::a_call_publishes_a_bounded_part_whatever_its_budget
 # expect: a shifted line
 --- a/layout/block/src/line_output.rs
 +++ b/layout/block/src/line_output.rs

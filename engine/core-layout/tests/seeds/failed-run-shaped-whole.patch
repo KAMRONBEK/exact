@@ -1,4 +1,5 @@
-# test: exact-layout-block --lib shaper::tests::failed_run_retains_the_deterministic_glyphs_in_both_directions
+# test: exact-layout-block lib shaper::tests::failed_run_retains_the_deterministic_glyphs_in_both_directions
+# expect: assertion failed: polls >= 1 + 2 * bytes.div_ceil(FALLBACK_BYTES_PER_POLL)
 --- a/layout/block/src/shaper.rs
 +++ b/layout/block/src/shaper.rs
 @@ -355,7 +355,7 @@

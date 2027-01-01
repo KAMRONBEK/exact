@@ -1,5 +1,5 @@
-# The last owner step frees the whole transaction mark table.
-# run: cargo test --release -p exact-core-layout --test turns sparse_turn_marks_retire_a_bounded_part_per_owner_step
+# test: exact-core-layout turns drops::sparse_turn_marks_retire_a_bounded_part_per_owner_step
+# expect: a step of the owner frees
 --- a/layout/api/src/retirement.rs
 +++ b/layout/api/src/retirement.rs
 @@ -154,5 +154,4 @@

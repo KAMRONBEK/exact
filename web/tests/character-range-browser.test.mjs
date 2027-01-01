@@ -15,7 +15,7 @@ const source=`component App:
   view:
     column width=600 padding=20 font-size=20:
       text "🍵生の声を生かす" contextmenu=inspect testId="plain"
-      text "🍵生の声を生かす" contextmenu=inspect testId="narrow" width=105
+      text "🍵生の声を生かす" contextmenu=inspect testId="narrow" width=60
       text "👨‍👩‍👧x and" contextmenu=inspect testId="family"
       text contextmenu=inspect testId="runs":
         text "Hi "

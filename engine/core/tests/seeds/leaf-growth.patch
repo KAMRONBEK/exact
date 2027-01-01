@@ -2,10 +2,10 @@
 # abort-bytes: 672
 --- a/engine/core/src/order_tree.rs
 +++ b/engine/core/src/order_tree.rs
-@@ -828,11 +828,6 @@
+@@ -841,11 +841,6 @@ impl BTree {
              return Err(CoreFault::StaleBase);
          }
-         let mut block = self.storage.edit(leaf, true)?;
+         let mut block = self.storage.edit(leaf, true, owned)?;
 -        if block.entries.len() == FANOUT {
 -            block.entries.try_reserve_exact(1)?;
 -        } else {

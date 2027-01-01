@@ -5,12 +5,12 @@
 # expect: 16384 overlays:
 --- a/layout/api/src/incremental/children.rs
 +++ b/layout/api/src/incremental/children.rs
-@@ -25,7 +25,7 @@ pub(crate) struct Bookmarks(Option<Box<dyn Marks>>);
+@@ -59,7 +59,7 @@ impl<M: Marks + ?Sized> Marked<M> {
  
  /// What one call reads of a bookmark's overlays: so many of them, the first in each
  /// chunk of the list, which may be the write that copies it, counting as five.
 -const OVERLAYS: usize = 256;
 +const OVERLAYS: usize = usize::MAX;
  
- /// The placements a kept layout saved, as they are read: its fragment's list, with the
- /// current layout of each retained overlay before `next` in its place.
+ /// How many rows a scroll container of another height keeps, at a unit for each chunk of them.
+ const RESIZED_ROWS: usize = CHUNK_SIZE * 64;

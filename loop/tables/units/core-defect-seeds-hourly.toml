@@ -3,7 +3,7 @@ builds = "Each mutation builds its named library or integration test in the temp
 hourly_seconds = 3700.0
 exclusive = ["build-directory"]
 gate = false
-# Over eighty mutations, each rebuilt in a copied tree: an exhaustive sweep, daily.
+# Over a hundred mutations, each rebuilt in a copied tree: an exhaustive sweep, daily.
 daily = true
 platform = "linux"
 paths = ["."]

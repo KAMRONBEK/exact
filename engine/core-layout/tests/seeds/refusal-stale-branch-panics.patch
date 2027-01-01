@@ -1,5 +1,5 @@
-# A stale refusal branch aborts the search with a panic.
-# run: cargo test -p exact-layout --lib rollback_restores_admission_and_a_stale_branch_is_skipped
+# test: exact-layout lib style::admission::tests::rollback_restores_admission_and_a_stale_branch_is_skipped
+# expect: a counted refusal has a child
 --- a/layout/api/src/style/admission.rs
 +++ b/layout/api/src/style/admission.rs
 @@ -183,6 +183,7 @@

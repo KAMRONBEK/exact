@@ -1,0 +1,13 @@
+# test: exact-text lib lines::paint::tests::sparse_directional_marks_only_reserve_their_own_ranges
+# expect: reserved for ordinary letters
+--- a/text/engine/src/lines/paint.rs
++++ b/text/engine/src/lines/paint.rs
+@@ -398,7 +398,7 @@
+                 });
+             }
+             Phase::Slots => {
+-                self.text_ranges.reserve_exact(self.range_count);
++                self.text_ranges.reserve_exact(self.end - self.start);
+                 self.phase = Phase::Run;
+             }
+             Phase::Run => self.start_run(p, shaper),

@@ -11,4 +11,4 @@
 +        if one_base && bases.iter().all(|&b| b == resolved_default_base) {
              bases = Vec::new();
          }
-         let cluster_starts =
+         let cluster_starts = crate::grapheme::GraphemeBounds::for_flow(&flow, work).await;

@@ -6,6 +6,8 @@ const field="r.querySelector('[data-testid=f0]')";
 const mutations={
   quietWrite:[root,root+"addEventListener('DOMContentLoaded',()=>{"+field+'.value='+field+".value;},{once:true});",'L4 adoption'],
   quietRead:[root,root+"addEventListener('DOMContentLoaded',()=>{"+field+".value;},{once:true});",'L4 unclassified reads f0/value'],
+  // A publisher that finds `checked` set may leave out its write, but not read `value` as well.
+  publishRead:['function controlPublish(n,value,shape){','function controlPublish(n,value,shape){if(n.checked===value){n.value;n.model=value;return;}','L4 publish reads'],
   restoredFirst:[textEdit,'q.unshift([n,v]);','L1'],
   dropSecond:[textEdit,"if(!q.some(([prior,e])=>prior===n&&typeof e==='string'))q.push([n,v]);",'L2'],
   // A reader only stores its argument, so the invented delivery carries a mark the
@@ -32,6 +34,7 @@ export function seeds(){
   const rows={
     quietWrite:{...common,image:false,tail:false,restore:'native',wake:'show'},
     quietRead:{...common,image:false,tail:false,restore:'native',wake:'show'},
+    publishRead:{...common,shape:98,image:false,tail:false,restore:'native',wake:'show'},
     restoredFirst:{...common,back:'recreated',acts:[['save']],arrive:1},
     dropSecond:{...common,acts:[['type',0,'x'],['type',0,'y'],['save']],arrive:3},
     inventDefault:{...common,acts:[['save']],arrive:1},

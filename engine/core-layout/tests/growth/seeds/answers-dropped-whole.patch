@@ -5,11 +5,11 @@
 # expect: the poll that ends a revalidation past the bound at 65536 boxes
 --- a/layout/api/src/incremental.rs
 +++ b/layout/api/src/incremental.rs
-@@ -451,7 +451,7 @@ impl LayoutJob {
+@@ -515,7 +515,7 @@ impl LayoutJob {
      /// which frees them a page a step: boxes whose keys share no page hold a page
      /// each, and no call frees them all (LLP 1186 §3.3).
      pub(crate) fn retire_isolated(&mut self) {
--        std::mem::take(&mut self.state.txn.isolated).retire(&self.state.arena);
+-        core::mem::take(&mut self.state.txn.isolated).retire(&self.state.arena);
 +        self.state.txn.isolated = Default::default();
      }
      pub fn intern_calc(&mut self, expr: CalcExpression) -> CalcId {

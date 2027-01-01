@@ -1,4 +1,5 @@
-# test: exact-core-layout --test turns the_block_adapter_keeps_fallback_faces_across_windows
+# test: exact-core-layout turns shapes::the_block_adapter_keeps_fallback_faces_across_windows
+# expect: 10000 bytes: fallback faces differ from whole-run fallback
 --- a/layout/block/src/shaper.rs
 +++ b/layout/block/src/shaper.rs
 @@ -444,10 +444,8 @@

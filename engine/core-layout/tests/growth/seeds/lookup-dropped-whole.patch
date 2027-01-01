@@ -4,9 +4,9 @@
 # expect: a lookup dropped at 65536 lines:
 --- a/layout/api/src/lines.rs
 +++ b/layout/api/src/lines.rs
-@@ -334,7 +334,7 @@
+@@ -335,7 +335,7 @@ impl Drop for LineIntern {
      fn drop(&mut self) {
-         let began = self.within.as_ref().and_then(std::rc::Weak::upgrade);
+         let began = self.within.as_ref().and_then(alloc::rc::Weak::upgrade);
          if let Some((records, store)) = self.records.take().zip(began) {
 -            crate::FragmentArena { store }.retire_values(records);
 +            drop((records, store));

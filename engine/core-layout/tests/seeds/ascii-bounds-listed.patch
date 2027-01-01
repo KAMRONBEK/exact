@@ -1,0 +1,13 @@
+# test: exact-text lib grapheme::tests::compact_bounds_match_explicit_across_ascii_crlf_and_unicode
+# expect: variant for ""
+--- a/text/engine/src/grapheme.rs
++++ b/text/engine/src/grapheme.rs
+@@ -146,7 +146,7 @@
+                 break;
+             }
+         }
+-        if !has_cr {
++        if false && !has_cr {
+             return GraphemeBounds::EveryByte(text.len());
+         }
+     }

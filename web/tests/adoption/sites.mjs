@@ -126,7 +126,8 @@ export function publications(shapes, referencePublisher) {
           // the reference publisher may be one, and it must be.
           if(!!result.admitted_control_writer!==!!referencePublisher)
             throw Error((referencePublisher?'The reference publisher admits documents':'This publisher was built without the admitted control writer')+': '+publisher);
-          writeFileSync(join(dir,'early-control.json'),JSON.stringify(needs?.early_input??null));
+          writeFileSync(join(dir,'early-control.json'),JSON.stringify(needs?.early_input
+            ?{...needs.early_input,presses:needs.early_presses?.kept||undefined}:null));
         }
         dirs.set(kind + '/' + mode, dir);
       }

@@ -2,7 +2,7 @@
 # expect: a record is gone before the turn is kept
 --- a/engine/core-layout/src/lib.rs
 +++ b/engine/core-layout/src/lib.rs
-@@ -256,9 +256,6 @@
+@@ -270,9 +270,6 @@ impl CoreLayoutDriver {
      pub fn commit_step(&mut self, budget: &mut Budget) -> bool {
          unmounted!(self, "commit");
          debug_assert!(self.txn_active, "`commit` with no turn open");
@@ -12,13 +12,13 @@
          while !self.undo.is_empty() {
              if !budget.charge(1) {
                  return false;
-@@ -267,6 +264,9 @@
-                 let Some(item) = self.undo.pop() else { break };
+@@ -286,6 +283,9 @@ impl CoreLayoutDriver {
                  drop(item);
              }
-+        }
+         }
 +        if !self.job.commit_txn(budget) {
 +            return false;
-         }
++        }
          self.styled
              .drain(..self.styled.len().saturating_sub(KEPT_STYLES));
+         // The turn's end can release a calculation that only such a style names.

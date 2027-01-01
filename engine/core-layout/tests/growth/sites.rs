@@ -8,6 +8,8 @@
 //! whatever it is offered, offered every unit a budget holds too. Beside each stands its seed. A seed a script can make is made here; one that
 //! takes the checkpoints out of the code is a change to the source, kept beside this
 //! file (`seeds/`), which names the test that refuses it and what that test reads.
+//! One that a test on Linux refuses too is in `../seeds/`, which
+//! `engine/core/tests/seeds/check.py` runs.
 use super::worlds::Axis;
 use super::{
     driver, envelopes, fallback, resident, scripts, thrice, worlds, Call, Judged, Trace, BOUND,
@@ -623,7 +625,7 @@ fn sparse_turn_marks_do_not_rehash_at_the_product_edge() {
     }
 }
 
-/// Seeded by `seeds/whitespace-scanned-whole.patch`.
+/// Seeded by `../seeds/whitespace-scanned-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn whitespace_only_text_is_checked_under_the_instruction_bound() {
@@ -699,7 +701,7 @@ fn setting_text_of_each_collapsible_byte_is_under_the_bound() {
     assert!(over.is_empty(), "over the bound: {over:?}");
 }
 
-/// Seeded by `seeds/shift-reads-siblings.patch`.
+/// Seeded by `../seeds/shift-reads-siblings.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn moving_and_restoring_the_first_child_stay_bounded_at_the_product_edge() {
@@ -723,7 +725,7 @@ fn moving_and_restoring_the_first_child_stay_bounded_at_the_product_edge() {
     }
 }
 
-/// Seeded by `seeds/refusal-rollback-whole.patch`.
+/// Seeded by `../seeds/refusal-rollback-whole.patch`.
 #[test]
 #[ignore = "release arm64 macOS instruction readings; run alone"]
 fn narrow_rollback_repairs_refusal_flags_in_parts() {

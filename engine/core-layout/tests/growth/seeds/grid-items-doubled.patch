@@ -4,8 +4,8 @@
 # expect: one layout at 65536 children:
 --- a/layout/grid/src/lib.rs
 +++ b/layout/grid/src/lib.rs
-@@ -662,7 +662,7 @@ impl GridFrame {
-         self.refs.retained.push(id);
+@@ -711,7 +711,7 @@ impl GridFrame {
+         }
          // The list takes its room once: one that doubled would move half the items in a
          // step.
 -        if self.laid_out.capacity() == 0 {

@@ -1,0 +1,13 @@
+# test: exact-core-layout lib text_edit::tests::a_long_native_button_caption_only_copies_its_text
+# expect: left: 3
+--- a/engine/core-layout/src/lib.rs
++++ b/engine/core-layout/src/lib.rs
+@@ -675,7 +675,7 @@ impl LayoutDriver for CoreLayoutDriver {
+                     || p.is_caption
+             });
+         let in_canvas = parent_meta.is_some_and(|p| p.kind == LayoutKind::Canvas);
+-        let grid = !is_caption && self.keeps_line_lengths(kind, style);
++        let grid = self.keeps_line_lengths(kind, style);
+         let core::task::Poll::Ready(text) =
+             TextEdit::poll(&mut self.text_edit, "mount", id, text, None, grid)?
+         else {

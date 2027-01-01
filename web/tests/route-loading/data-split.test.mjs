@@ -792,15 +792,24 @@ for (const engine of Object.keys(engines)) {
       markup: '<form method="get"><button name="order" value="one">Send</button></form>'};
     await withPublicationHost(sites.icons.out, async origin => {
       const {page} = await openPage(browser);
+      let sending = false;
       try {
+        // An empty answer ends the navigation of a form, which would otherwise cancel the next page.
+        await page.route(() => sending, route => {
+          const request = route.request();
+          return request.isNavigationRequest() ? route.fulfill({status: 204}) : route.fallback();
+        });
         await page.route('**/regions/**', () => {});
         for (const {press, markup, method = 'POST'} of [...foreignForms, get]) {
+          sending = false;
           await page.goto(origin, {waitUntil: 'domcontentloaded'});
+          sending = true;
           await page.evaluate(markup => document.body.insertAdjacentHTML('afterbegin', markup), markup);
           const sent = page.waitForRequest(request => request.isNavigationRequest(), {timeout: 4000})
             .catch(() => assert.fail(`not sent: ${markup}`));
           await page.getByText(press, {exact: press === 'Send'}).click({position: {x: 2, y: 2}, noWaitAfter: true});
           const request = await sent;
+          await request.response();
           assert.equal(request.method(), method, markup);
           assert.equal(request.postData() ?? new URL(request.url()).search.slice(1), 'order=one', markup);
         }

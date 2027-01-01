@@ -1,0 +1,21 @@
+# test: exact-text lib lines::scheduling_tests::preparation_cancelled_before_poll_retires_item_chunks_in_steps
+# expect: cancellation did not defer all item chunks
+--- a/text/engine/src/lines/prepare.rs
++++ b/text/engine/src/lines/prepare.rs
+@@ -20,7 +20,7 @@
+     }
+
+     pub fn new(
+-        mut items: Items,
++        items: Items,
+         styles: alloc::rc::Rc<Vec<TextStyle>>,
+         mut settings: Settings,
+         mut shaper: S,
+@@ -29,7 +29,6 @@
+         intrinsic: Option<Available>,
+         releases: exact_layout::FragmentArena,
+     ) -> Result<Self, LayoutRefusal> {
+-        items.attach_releases(releases.clone());
+         settings.resolve_indent(&styles, basis, Some(calc))?;
+         let task = Box::pin(async move {
+             let mut work = crate::work::Work::scheduled(releases);

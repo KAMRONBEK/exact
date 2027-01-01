@@ -2,7 +2,7 @@
 # expect: oracle cost rule press
 --- a/engine/core-plan/src/state/rows.rs
 +++ b/engine/core-plan/src/state/rows.rs
-@@ -801,6 +801,8 @@
+@@ -826,6 +826,8 @@ impl Rows {
                  dirty.insert(id);
              }
          }
@@ -10,4 +10,4 @@
 +        dirty.extend(self.kept.iter().map(|kept| &*kept.identity));
          // Which occurrences render again, move or go is decided before any nested region
          // turns, so that a nested region of an occurrence rebuilt or removed is not placed.
-         let mut render: Vec<(Keyed, usize)> = Vec::new();
+         let mut pending = Vec::new();

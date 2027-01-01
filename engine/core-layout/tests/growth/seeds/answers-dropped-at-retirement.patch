@@ -4,10 +4,12 @@
 # expect: LayoutReleases::step past the bound at 65536 boxes
 --- a/layout/api/src/retirement.rs
 +++ b/layout/api/src/retirement.rs
-@@ -153,5 +153,5 @@
+@@ -159,7 +159,7 @@ impl<T: LayoutTree> LayoutJob<T> {
          }
+         state.inline_cache.close(&state.arena);
          // What a revalidation abandoned with its job kept.
 -        mem::take(&mut state.txn.isolated).retire(&state.arena);
 +        state.txn.isolated = Default::default();
          state.txn.reclaim_marks(&state.arena);
          // A removal abandoned with its job: its box's record is released with the turn's.
+         state.txn.abandon_removal();

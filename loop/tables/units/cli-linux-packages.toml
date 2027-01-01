@@ -1,0 +1,12 @@
+check = "cargo test --locked -p exact-cli --test all process::linux::"
+
+builds = "Builds the exact command and its process tests."
+exclusive = ["build-directory"]
+
+gate = false
+platform = "linux"
+package = "exact-cli"
+paths = ["cli/src/ops", "cli/tests/process.rs", "cli/tests/process/linux.rs", "host/linux/api"]
+requires = ["test \"$(uname -m)\" = x86_64"]
+
+reason = "`exact build linux` refuses a presenter that cannot verify the package or lacks a part that the app uses. These tests compile only on Linux x86-64."

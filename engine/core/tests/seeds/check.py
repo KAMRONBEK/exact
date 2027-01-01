@@ -10,6 +10,8 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[4]
 FOLDERS = ("engine/core*/tests/seeds", "engine/core-engine/src/fuzz_tests/seeds", "layout/api/tests/seeds")
+# Their witnesses count instructions on a Mac with Apple silicon, so only the patches are checked here.
+MAC = "engine/core-layout/tests/growth/seeds"
 
 
 def witness(patch):
@@ -57,7 +59,7 @@ def main():
         cases = [(p, witness(p)) for folder in FOLDERS for p in sorted(source.glob(f"{folder}/*.patch"))]
         if not cases:
             raise ValueError("missing core source mutations")
-        failed = [p.stem for p, _ in cases
+        failed = [p.stem for p in [p for p, _ in cases] + sorted(source.glob(f"{MAC}/*.patch"))
                   if subprocess.run(["git", "apply", "--check", p], cwd=source).returncode]
         print("patches that do not apply:", *failed or ["none"], flush=True)
 

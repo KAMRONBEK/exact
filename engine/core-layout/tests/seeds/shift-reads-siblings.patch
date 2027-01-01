@@ -1,6 +1,5 @@
-# Moving a group rewrites every sibling ordinal in the new positions.
-# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture moving_and_restoring_the_first_child_stay_bounded_at_the_product_edge
-# run: cargo test -p exact-layout --lib deleting_first_child_renumbers_groups_and_the_rewritten_boundary
+# test: exact-layout lib style::order::tests::deleting_first_child_renumbers_groups_and_the_rewritten_boundary
+# expect: assertion failed: tree.ordinal_writes - before <=
 --- a/layout/api/src/style/order.rs
 +++ b/layout/api/src/style/order.rs
 @@ -88,12 +88,7 @@

@@ -1,0 +1,12 @@
+# test: exact-core-layout lib text_edit::tests::multiline_fields_build_no_line_length_histogram
+# expect: TextArea has the wrong histogram
+--- a/engine/core-layout/src/leaf.rs
++++ b/engine/core-layout/src/leaf.rs
+@@ -763,7 +763,6 @@ impl super::CoreLayoutDriver {
+ 
+     pub(crate) fn keeps_line_lengths(&self, kind: LayoutKind, style: &ComputedStyle) -> bool {
+         !self.is_tier2_text(kind, style)
+-            && matches!(kind, LayoutKind::Text | LayoutKind::AbsentText)
+             && self.measurer.borrow().uses_default_grid()
+     }
+ 

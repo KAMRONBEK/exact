@@ -66,9 +66,16 @@ fn run_files(seed: &str, suite: &str, files: &[(&str, &str)]) -> Value {
     fs::create_dir_all(root.join("core/bin")).unwrap();
     let exe = root.join("core/bin/exact");
     let cli = &super::support::exact_binary();
-    fs::hard_link(cli, &exe)
-        .or_else(|_| fs::copy(cli, &exe).map(drop))
-        .unwrap();
+    // On another file system a child makes the copy. A process that another test starts meanwhile
+    // would inherit this one's open file, and Linux refuses to run a program open for writing.
+    if fs::hard_link(cli, &exe).is_err() {
+        assert!(Command::new("cp")
+            .arg(cli)
+            .arg(&exe)
+            .status()
+            .unwrap()
+            .success());
+    }
     fs::write(
         root.join("core/manifest.json"),
         json!({"parts":{"browser":{"sha256":pin}}}).to_string(),

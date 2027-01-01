@@ -1,0 +1,12 @@
+# test: exact-core-layout turns drops::a_job_dropped_at_every_unfinished_return_of_a_long_line_releases_its_slots_in_parts
+# expect: a step of the owner frees
+--- a/text/engine/src/lines/paint.rs
++++ b/text/engine/src/lines/paint.rs
+@@ -227,7 +227,6 @@ impl Drop for PaintJob {
+         // Cancellation can leave unconsumed glyph and piece buffers.
+         if let Some(arena) = &self.releases {
+             arena.retire_list(core::mem::take(&mut self.spills));
+-            self.pieces.retire(arena);
+         }
+     }
+ }

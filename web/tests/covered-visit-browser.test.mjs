@@ -410,7 +410,12 @@ for (const engine of ['chromium', 'firefox', 'webkit']) for (const [mode, files]
       const release = holdScripts();
       try {
         await page.reload({waitUntil: 'commit'});
-        await page.goBack({waitUntil: 'commit'});
+        // The page goes back itself: `goBack` asks the browser for its history,
+        // which fails while the reload still replaces the page's process.
+        await Promise.all([
+          page.waitForURL(url => url.pathname !== '/contact', {waitUntil: 'commit'}),
+          page.evaluate(() => history.back()),
+        ]);
       } finally {
         release();
       }

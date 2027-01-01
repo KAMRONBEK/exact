@@ -5,10 +5,10 @@
 # expect: site\toffered\tlayout/api/src/job.rs:835
 --- a/engine/core-layout/tests/growth/table.rs
 +++ b/engine/core-layout/tests/growth/table.rs
-@@ -262,7 +262,7 @@
+@@ -310,7 +310,7 @@ fn sites_of(cells: &[Cell]) -> String {
+             continue;
          };
-         let cap = envelopes::limit(c.axis, envelopes::PRODUCT);
-         let inside = match cap.is_some_and(|cap| crossing <= cap) {
+         let inside = match reached {
 -            true => 1 + u8::from(!c.call.whole()),
 +            true => 2,
              false => 0,

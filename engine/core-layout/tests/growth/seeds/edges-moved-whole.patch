@@ -14,8 +14,8 @@
          let (start, parts, mut split) = match e.kind {
 --- a/text/engine/src/whitespace.rs
 +++ b/text/engine/src/whitespace.rs
-@@ -77,7 +77,7 @@ pub(crate) async fn collapsed(
-         }
+@@ -87,7 +87,7 @@ pub(crate) async fn collapsed(
+         return flow;
      }
      let mut raw: Vec<RawCell> = Vec::with_capacity(items.text().len());
 -    let mut edges = crate::work::Parts::default();
@@ -23,7 +23,7 @@
      // The preceding text cell crosses box edges and out-of-flow places.
      // If all the text of a leaf box collapses here, leave its empty paint
      // position at that boundary, as for an authored empty inline.
-@@ -146,8 +146,7 @@ pub(crate) async fn collapsed(
+@@ -156,8 +156,7 @@ pub(crate) async fn collapsed(
          }
      }
      let mut flow = Flow::with_capacity(items.text().len(), raw.len());

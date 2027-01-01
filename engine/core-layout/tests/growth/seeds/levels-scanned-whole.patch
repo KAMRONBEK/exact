@@ -3,8 +3,8 @@
 # expect: right to left at 
 --- a/text/engine/src/lines/prepare.rs
 +++ b/text/engine/src/lines/prepare.rs
-@@ -746,6 +746,7 @@
-                 && owned_styles.len() == 1
+@@ -784,6 +784,7 @@ impl Prepared {
+                 && !boxes
                  && !flow.has_non_text
                  && all_at_base
 +                && (resolved_default_base == 0 || (0..cells).all(|i| merged.level(i) == Some(1)))

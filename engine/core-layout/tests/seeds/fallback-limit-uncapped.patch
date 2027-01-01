@@ -1,0 +1,24 @@
+# test: exact-text lib itemize::fallback_tests::default_fallback_limit_yields_between_ascii_windows
+# expect: fallback requested
+--- a/text/engine/src/itemize.rs
++++ b/text/engine/src/itemize.rs
+@@ -551,9 +551,7 @@
+     let paragraph = &flow.text;
+     let text = &paragraph[run.bytes.clone()];
+     let scalars = cells.len();
+-    let limit = shaper
+-        .fallback_window_limit()
+-        .min(exact_layout::FALLBACK_BYTES_PER_POLL);
++    let limit = shaper.fallback_window_limit();
+     let mut bounds = None;
+     if text.len() > limit {
+         bounds = Some(run_boundaries(paragraph_bounds, run.bytes.start, text, scalars, work).await);
+@@ -588,7 +586,7 @@
+         } else {
+             (text.len(), text.len())
+         };
+-        if work.can_wait_for_shaping {
++        if work.can_wait_for_shaping && limit != usize::MAX {
+             crate::work::checkpoint().await;
+         }
+         let target = run.bytes.start + at..run.bytes.start + target_end;

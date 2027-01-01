@@ -1,0 +1,22 @@
+# test: exact-text lib lines::scheduling_tests::synchronous_line_layout_shapes_without_waiting_for_a_reply
+# expect: polled again before a reply
+--- a/text/engine/src/shaping.rs
++++ b/text/engine/src/shaping.rs
+@@ -237,15 +237,11 @@
+         &mut self,
+         shaper: &mut dyn Shaper,
+         text: &ShapeParagraph,
+-        synchronous: bool,
++        _synchronous: bool,
+     ) -> (Poll<Result<ShapedRun, ShapeFailure>>, bool) {
+         let mut waiting = false;
+         let progress = self.advance(text, Some(text), |request| {
+-            let reply = if synchronous {
+-                Poll::Ready(shaper.shape(request))
+-            } else {
+-                shaper.poll_shape(request)
+-            };
++            let reply = shaper.poll_shape(request);
+             waiting = reply.is_pending();
+             reply
+         });

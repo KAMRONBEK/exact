@@ -225,7 +225,8 @@ async function worker() {
           strict=capture?[]:judge(reading);
           failures=capture?[]:!old&&awaitsRow(job)?[...strict.filter(f=>f.law.startsWith('L4')),...bytes]:
             args.includes('--strict')?strict:judge(reading,true);
-          if(!capture&&!old&&awaitsRow(job)&&frame.recorder)failures.push({law:'awaited recorder',expected:false,actual:true});
+          // A large page outside admission still keeps early presses, in a recorder of their own.
+          if(!capture&&!old&&awaitsRow(job)&&!receipt.presses&&frame.recorder)failures.push({law:'awaited recorder',expected:false,actual:true});
         }
         record={id,r,shape,failures,strict,frame,...(awaitsRow(job)?{files}:{})};
         if(job.lawful){

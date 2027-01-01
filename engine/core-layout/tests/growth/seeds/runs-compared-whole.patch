@@ -4,18 +4,20 @@
 # expect: fallback runs at 65536 runs: 
 --- a/text/engine/src/lines/prepare.rs
 +++ b/text/engine/src/lines/prepare.rs
-@@ -731,7 +731,13 @@
+@@ -759,7 +759,15 @@ impl Prepared {
              }
          }
          let shaper_caps = shaper.capabilities();
 -        let runs_contiguous_same_level = !runs.is_empty() && contiguous == Some(flow.text.len());
 +        let runs_contiguous_same_level = !runs.is_empty()
-+            && runs.last().is_some_and(|r| r.run.bytes.end == flow.text.len())
++            && runs
++                .last()
++                .is_some_and(|r| r.run.bytes.end == flow.text.len())
 +            && contiguous.is_some()
 +            && runs.iter().enumerate().all(|(idx, cache)| {
 +                cache.run.level.0 == resolved_default_base
 +                    && (idx == 0 || runs[idx - 1].run.bytes.end == cache.run.bytes.start)
 +            });
-         let plain_measure = itemization.boxes.is_empty()
-             && tabs.is_empty()
-             && edge_prefix.is_empty()
+         let boxes = !itemization.boxes.is_empty();
+         // Boxes that neither add to a line nor change where it ends.
+         let plain_boxes = boxes

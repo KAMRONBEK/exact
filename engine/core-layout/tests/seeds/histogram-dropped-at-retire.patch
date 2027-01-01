@@ -1,4 +1,5 @@
-# test: exact-core-layout --test turns drops::a_driver_dropped_at_any_unfinished_return_of_its_other_operations_leaks_nothing
+# test: exact-core-layout turns drops::a_driver_dropped_at_any_unfinished_return_of_its_other_operations_leaks_nothing
+# expect: retire frees 66 blocks
 --- a/engine/core-layout/src/text_edit.rs
 +++ b/engine/core-layout/src/text_edit.rs
 @@ -235,7 +235,8 @@

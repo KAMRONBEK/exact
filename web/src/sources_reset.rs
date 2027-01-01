@@ -84,7 +84,9 @@ pub(super) fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
     if resets_rows(plan)? || hears && !first.is_empty() {
         let source = include_str!("drop-rows.js").replace("/*first*/", &first);
         let source = source.replace("/*gates*/", gate_call(&runtime));
-        code += &select_template(&source, "drops", drops_answers(plan));
+        let source = select_template(&source, "drops", drops_answers(plan));
+        let refreshes = crate::routes::requests::refreshable(plan);
+        code += &select_template(&source, "refresh", refreshes);
         if hears {
             // The first accepted turn has shown the answers that the page started from.
             runtime.after(

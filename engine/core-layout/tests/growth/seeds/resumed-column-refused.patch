@@ -3,15 +3,15 @@
 # script having to be answered.
 # run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture sites::a_column_reads_the_rows_that_held_a_bounded_part_a_poll_at_65_536_overlays
 # expect: a turn was refused
---- a/layout/flex/src/layout.rs
-+++ b/layout/flex/src/layout.rs
-@@ -1092,6 +1092,9 @@ impl Layout {
+--- a/layout/flex/src/layout/cold.rs
++++ b/layout/flex/src/layout/cold.rs
+@@ -563,6 +563,9 @@ impl Layout {
+                 return Some(FrameStep::Continue);
              }
-             Phase::Finish => {
-                 if let Some(resume) = self.resume.as_mut() {
-+                    if ctx.tree.children(ctx.node).len() >= 16_384 {
-+                        return FrameStep::Refuse(LayoutRefusal::UnsupportedSpace);
-+                    }
-                     if !self.independent {
-                         return self.restart(ctx);
-                     }
+             *steps += 1;
++            if ctx.tree.children(ctx.node).len() >= 16_384 {
++                return Some(FrameStep::Refuse(LayoutRefusal::UnsupportedSpace));
++            }
+             let resume = self.resume.as_mut().unwrap();
+             let placed = match self.independent {
+                 true => resume.place(ctx, &self.c, &self.placed),

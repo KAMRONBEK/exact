@@ -1,12 +1,13 @@
-# One rollback charge walks every refusal, dependency and keyword ancestor in its undo records.
-# run: cargo test -p exact-layout --lib narrow_rollback_budgets_refusal_dependency_and_keyword_ancestors
-# run: cargo test --release -p exact-core-layout --test growth -- --ignored --test-threads=1 --nocapture narrow_rollback_repairs_refusal_flags_in_parts
+# test: exact-layout lib incremental::rollback::tests::narrow_rollback_budgets_refusal_dependency_and_keyword_ancestors
+# expect: one rollback charge updates 11718 ancestor summaries
 --- a/layout/api/src/incremental/rollback.rs
 +++ b/layout/api/src/incremental/rollback.rs
-@@ -87,5 +87,5 @@
+@@ -122,7 +122,7 @@ impl LayoutJob {
          let walk = suspended.as_deref_mut().unwrap_or(&mut local);
+         let mut last_evicted: Option<(NodeKey, Epoch)> = None;
          while budget.charge(1) {
 -            let mut ancestors = super::LEVELS;
 +            let mut ancestors = usize::MAX;
              for record in 0..32 {
                  if !walk.advance(&mut self.tree, &mut ancestors) {
+                     break;
