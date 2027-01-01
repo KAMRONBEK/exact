@@ -35,10 +35,11 @@ fn measure_at(
     node: NodeKey,
     env: EnvRevision,
     known: [Option<U>; 2],
+    edges: [U; 2],
     leaf_memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     let src = tree.leaf_source(node).flatten()?;
-    measure_item_leaf(tree, node, src.as_ref(), env, known, leaf_memos)
+    measure_item_leaf(tree, node, src.as_ref(), env, known, edges, leaf_memos)
 }
 
 /// Measure or reuse a `natural_block_is_final()` leaf item's cross size and baseline
@@ -73,6 +74,7 @@ pub(super) fn measure_leaf_cross(
                 src.as_ref(),
                 env,
                 [Some(w_content), h_fixed],
+                it.edges,
                 leaf_memos,
             )?;
             (nh, b)
@@ -82,7 +84,7 @@ pub(super) fn measure_leaf_cross(
         it.cross_used = h_c + it.edges[1];
         if h_fixed.is_none() && bl.is_some_and(|bl| bl > h_c) {
             let known = [Some(w_content), Some(h_c)];
-            measure_at(tree, it.node, env, known, leaf_memos)?.3
+            measure_at(tree, it.node, env, known, it.edges, leaf_memos)?.3
         } else {
             bl
         }
@@ -96,7 +98,7 @@ pub(super) fn measure_leaf_cross(
                 natural
             } else {
                 let known = [Some(w_content), Some(h_content)];
-                measure_at(tree, it.node, env, known, leaf_memos)?.3
+                measure_at(tree, it.node, env, known, it.edges, leaf_memos)?.3
             };
             it.cross_used = w_border;
             bl
@@ -107,7 +109,8 @@ pub(super) fn measure_leaf_cross(
                 (it.nat_w, natural)
             } else {
                 let known = [None, Some(h_content)];
-                let (min_w, max_w, nat_h, bl) = measure_at(tree, it.node, env, known, leaf_memos)?;
+                let (min_w, max_w, nat_h, bl) =
+                    measure_at(tree, it.node, env, known, it.edges, leaf_memos)?;
                 it.set_measured_unconstrained(true);
                 it.set_min_deferred(false);
                 it.nat_min_w = min_w;

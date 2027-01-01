@@ -973,7 +973,7 @@ fn simple_flex_intrinsic(
                     let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
                     let height = resolve_border_axis(cs.size[1], None, cs.box_sizing, edges, calc)?;
                     let known = [None, height.map(|height| height - edges)];
-                    let [width, _] = measure_image(cs, src.as_ref(), known)?;
+                    let [width, _] = measure_image(cs, src.as_ref(), known, [cedges, edges])?;
                     MinMaxSizes::fixed(clamp_c(width + cedges))
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);

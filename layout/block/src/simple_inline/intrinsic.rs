@@ -110,7 +110,6 @@ pub(super) fn try_answer_cold_block_intrinsic(
             || cs.has_intrinsic_bounds(0) && cinfo.children.is_empty()
             || cs.size[0].is_intrinsic_keyword()
                 && (cinfo.children.is_empty() || !cs.fits_content())
-            || cs.leaf_sizing.is_replaced() && !cs.has_given_sizes()
             || cold.declines_text(&cinfo)
             || cinfo.deps.nan_lengths != 0
         {
@@ -122,15 +121,40 @@ pub(super) fn try_answer_cold_block_intrinsic(
         let cm = Metrics::new(cs, &child_max_sp, calc).ok()?;
         let contribution = if cinfo.children.is_empty() && !cinfo.has_text {
             if cinfo.has_leaf {
+                let image =
+                    cs.leaf_sizing.is_replaced() && !cs.has_given_sizes() && !cs.has_odd_ratio();
                 if !allow_leaf
-                    || cs.uses_ratio()
+                    || cs.uses_ratio() && !image
+                    || image && cs.size[0].is_auto()
                     || matches!(cs.leaf_sizing, LeafSizing::Block { .. })
                     || tree.text_style(ch).properties.is_some()
                 {
                     return None;
                 }
-                if let Some(w) = cm.size[0].filter(|_| !cm.grows[0]) {
+                // A percentage as its width or its maximum lets an image shrink to its minimum while
+                // the width around it is not known (CSS Sizing 3 §5.2.2).
+                let shrinks = image && child_max_sp.percent_basis[0].is_none();
+                let shrinks = shrinks
+                    && [cs.size[0], cs.max_size[0]]
+                        .iter()
+                        .any(|v| v.reads_basis(calc));
+                if let Some(w) = cm.size[0].filter(|_| !cm.grows[0] && !shrinks) {
                     MinMaxSizes::fixed(w)
+                } else if image {
+                    let widest = match cs.size[0] {
+                        LengthValue::Px(_) => cm.size[0]?,
+                        _ => {
+                            let src = tree.leaf_source(ch).flatten()?;
+                            natural_image_width(cs, src.as_ref(), calc)? + cm.edges[0]
+                        }
+                    };
+                    // The edges across it give it no least width by the ratio, as they do a box.
+                    let limits = child_max_sp.border_limits(cs, 0, cm.edges[0], calc);
+                    let [least, most] = limits.ok()?;
+                    MinMaxSizes {
+                        min_content: least,
+                        max_content: widest.min(most).max(least),
+                    }
                 } else {
                     let src = tree.leaf_source(ch).flatten()?;
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);

@@ -330,7 +330,7 @@ pub(super) fn leaf_widths(
             return Some((min_w.unwrap_or(ZERO), max_w, h, b));
         }
     }
-    measure_item_leaf(tree, it.node, src, env, [None, known_b], memos)
+    measure_item_leaf(tree, it.node, src, env, [None, known_b], it.edges, memos)
 }
 
 /// [`measure_leaf_cached`] for an item, which can be an image with an automatic size.
@@ -341,10 +341,11 @@ pub(super) fn measure_item_leaf(
     src: &dyn MeasureLeaf,
     env: EnvRevision,
     known: [Option<U>; 2],
+    edges: [U; 2],
     memos: &mut Pages<LeafMemo>,
 ) -> Option<(U, U, U, Option<U>)> {
     measure_leaf_cached(tree, node, src, env, known, memos)
-        .or_else(|| measure_open_image(tree.style(node), src, known))
+        .or_else(|| measure_open_image(tree.style(node), src, known, edges))
 }
 
 /// The content-based minimum of an item whose min-content border box is `border`, without
@@ -363,7 +364,8 @@ pub(super) fn fill_minimum(
     memos: &mut Pages<LeafMemo>,
 ) -> Option<U> {
     let src = tree.leaf_source(it.node).flatten()?;
-    let (min_w, _, _, _) = measure_item_leaf(tree, it.node, src.as_ref(), env, [None; 2], memos)?;
+    let (min_w, _, _, _) =
+        measure_item_leaf(tree, it.node, src.as_ref(), env, [None; 2], it.edges, memos)?;
     it.set_min_deferred(false);
     it.nat_min_w = min_w;
     Some(min_w)

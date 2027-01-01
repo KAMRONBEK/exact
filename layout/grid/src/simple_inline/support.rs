@@ -907,11 +907,12 @@ pub(super) fn simple_item_geometry(
 }
 
 /// Whether an item is a square as wide as its column, with nothing around it. Content can make it
-/// higher.
+/// higher. An image does not stretch to its row, and so takes no width from it.
 #[cold]
 pub(super) fn is_square_tile(style: &BoxStyle) -> bool {
     matches!(style.display, Display::Block | Display::Flex)
         && style.aspect_ratio == Some(AspectRatio::new(1., 1.))
+        && !style.leaf_sizing.is_replaced()
         && style.size == [LengthValue::Percent(1.), LengthValue::Auto]
         && [style.min_size, style.max_size] == [[LengthValue::Auto; 2]; 2]
         && style.border == LayoutSides::default()
@@ -1160,29 +1161,6 @@ fn limit_lets_shrink(style: &BoxStyle) -> bool {
     style.max_size[0].is_percentage() && style.leaf_sizing.is_replaced()
 }
 
-/// The content width of an image whose own width is a percentage without a basis: its natural
-/// width, or the width that its height gives.
-#[cold]
-#[inline(never)]
-fn natural_image_width(
-    tree: &dyn LayoutTree,
-    node: NodeKey,
-    style: &BoxStyle,
-) -> Option<LayoutUnit> {
-    let calc = tree.calc_table();
-    let src = tree.leaf_source(node).flatten()?;
-    // A limit to the height would limit the width by the ratio.
-    if !is_image_of_given_width(style, src.as_ref())
-        || [style.min_size[1], style.max_size[1]] != [LengthValue::Auto; 2]
-    {
-        return None;
-    }
-    let edges = box_edges(style, None, calc).ok()?[1];
-    let height = resolve_length(style.size[1], None, calc).ok()?;
-    let height = height.map(|v| style.specified_border_size(v, 1, edges) - edges);
-    Some(measure_image(style, src.as_ref(), [None, height])?[0])
-}
-
 #[inline]
 fn simple_leaf_intrinsic(
     tree: &dyn LayoutTree,
@@ -1260,7 +1238,8 @@ pub(super) fn item_widths(
             sizes
         });
     } else if s.leaf_sizing.is_replaced() {
-        let width = natural_image_width(tree, node, s)? + edges;
+        let src = tree.leaf_source(node).flatten()?;
+        let width = natural_image_width(s, src.as_ref(), calc)? + edges;
         MinMaxSizes {
             min_content: min,
             max_content: width,

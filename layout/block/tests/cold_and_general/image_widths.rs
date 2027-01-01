@@ -327,7 +327,7 @@ fn a_box_as_wide_as_an_image_leaves_out_the_percentages_that_limit_it() {
     let half = LengthValue::Percent(0.5);
     type Shape = (fn(&mut BoxStyle, LengthValue), [[f32; 3]; 2]);
     // The width of the box, then the size of the image, in a column of no width and in one of 320.
-    let shapes: [Shape; 5] = [
+    let shapes: [Shape; 6] = [
         (
             |s, _| (s.size[0], s.max_size[0]) = (px(80.), px(50.)),
             [[50., 50., 25.]; 2],
@@ -347,6 +347,13 @@ fn a_box_as_wide_as_an_image_leaves_out_the_percentages_that_limit_it() {
         (
             |s, half| (s.size, s.min_size[0]) = ([px(10.), px(30.)], half),
             [[50., 25., 30.]; 2],
+        ),
+        (
+            |s, _| {
+                let sum = calculations(&mut CalcTable::default())[0];
+                (s.size[0], s.max_size[0]) = (px(80.), sum);
+            },
+            [[50., 11., 5.5], [80., 14., 7.]],
         ),
     ];
     for (which, (edit, expected)) in shapes.into_iter().enumerate() {
@@ -492,4 +499,259 @@ fn a_drawing_with_one_size_is_laid_out_as_an_image() {
         assert_eq!(boxes(&layout(&root))[1], [0., 0., 200., 40.]);
     }
     assert_cold_with_flex(&root);
+}
+
+/// An image whose style gives it a ratio is laid out as one that takes the ratio of its source, and
+/// for the same work.
+#[test]
+fn an_image_with_a_ratio_of_its_own_is_laid_out_as_another() {
+    let [half, auto] = [LengthValue::Percent(0.5), LengthValue::Auto];
+    let wide = |style: BoxStyle| {
+        let mut image = host_image(style);
+        image.0.aspect_ratio = Some(AspectRatio::new(4., 1.));
+        image.0.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        image
+    };
+    // What the style gives, then the size in a container 200 wide.
+    let shapes: [(fn(&mut BoxStyle, LengthValue), [f32; 2]); 7] = [
+        (|s, _| s.size[0] = px(80.), [80., 20.]),
+        (|s, half| s.size[0] = half, [100., 25.]),
+        (|s, _| s.size[1] = px(10.), [40., 10.]),
+        (
+            |s, _| (s.size[0], s.max_size[0]) = (px(80.), px(60.)),
+            [60., 15.],
+        ),
+        (
+            |s, _| (s.size[0], s.max_size[1]) = (px(80.), px(15.)),
+            [80., 15.],
+        ),
+        (
+            |s, half| (s.size, s.max_size[1]) = ([half, LengthValue::Percent(1.)], px(15.)),
+            [100., 15.],
+        ),
+        (
+            |s, _| {
+                s.box_sizing = BoxSizing::BorderBox;
+                (s.size[0], s.padding[0], s.padding[3]) = (px(80.), px(4.), px(6.));
+            },
+            [80., 20.],
+        ),
+    ];
+    let mut containers = vec![style(Display::Block), columns(Display::Grid, &[200.])];
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        let mut flex = style(Display::Flex);
+        (flex.flex_direction, flex.align_items) = (direction, AlignItems::Center);
+        containers.push(flex);
+    }
+    for container in &containers {
+        for (which, (edit, expected)) in shapes.iter().enumerate() {
+            for width in [px(200.), auto] {
+                let mut drawn = style(Display::Block);
+                drawn.align_self = AlignSelf::FlexStart;
+                edit(&mut drawn, half);
+                // Left to the general solver: percentages of a height in a grid, a width that a
+                // height gives in a grid or a block, and the natural width of a flex container.
+                let skips = match container.display {
+                    Display::Grid => drawn.size[1].is_percentage() || which == 2,
+                    Display::Block => which == 2,
+                    _ => width == auto,
+                };
+                let page = |image| {
+                    let mut around = container.clone();
+                    around.size[0] = width;
+                    // Without a width, the box is as wide as its content.
+                    let mut row = style(Display::Flex);
+                    row.align_items = AlignItems::FlexStart;
+                    node(row, vec![node(around, vec![image])])
+                };
+                let at = format!("{:?} {which} {width:?}", container.display);
+                let root = page(wide(drawn.clone()));
+                let general = boxes(&solve(&root, 1));
+                // A host can name the ratio of the style as that of the source.
+                let mut named = wide(drawn.clone());
+                named.0.leaf_sizing = LeafSizing::Replaced {
+                    ratio_from_host: true,
+                };
+                let named = page(named);
+                for layout in LAYOUTS {
+                    assert_eq!(
+                        boxes(&layout(&named)),
+                        boxes(&solve(&named, 1)),
+                        "named {at}"
+                    );
+                }
+                if width == px(200.) {
+                    assert_eq!(general[2][2..], *expected, "{at}");
+                }
+                for layout in LAYOUTS {
+                    assert_eq!(boxes(&layout(&root)), general, "{at}");
+                }
+                let charges = |root| solve_and_charge(root, u32::MAX).1;
+                let other = page(host_image(drawn.clone()));
+                if !skips {
+                    assert_eq!(charges(&root), charges(&other), "declined {at}");
+                }
+            }
+        }
+    }
+}
+
+/// A picture that fills a tile with a ratio costs as much as a box of its size.
+#[test]
+fn an_image_fills_a_tile_with_a_ratio() {
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for overflow in [Overflow::Hidden, Overflow::Visible] {
+            let page = |image: Option<Node>| {
+                let mut tile = style(Display::Flex);
+                tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+                tile.size[0] = px(100.);
+                tile.overflow = [overflow; 2];
+                let mut list = style(Display::Flex);
+                list.flex_direction = direction;
+                let mut filler = style(Display::Block);
+                filler.size = [px(100.); 2];
+                let inner = image.unwrap_or_else(|| node(filler, vec![]));
+                node(list, vec![node(tile, vec![inner])])
+            };
+            let mut photo = style(Display::Block);
+            photo.size = [LengthValue::Percent(1.); 2];
+            let root = page(Some(host_image(photo.clone())));
+            for layout in LAYOUTS {
+                assert_eq!(boxes(&layout(&root))[2][2..], [100.; 2], "{direction:?}");
+            }
+            let charges = |root| solve_and_charge(root, u32::MAX).1;
+            if overflow == Overflow::Hidden {
+                assert_eq!(
+                    charges(&root),
+                    charges(&page(None)),
+                    "declined {direction:?}"
+                );
+            } else if direction == FlexDirection::Column {
+                // The content height of the tile is asked too, and a percentage of it is `auto`.
+                photo.size[1] = LengthValue::Auto;
+                let other = page(Some(host_image(photo)));
+                assert_eq!(
+                    charges(&root),
+                    charges(&other),
+                    "declined in a visible tile"
+                );
+            }
+        }
+    }
+}
+
+/// The ratio of a style takes a limited natural width back from the height that it gives it: 24 by
+/// 33.594, which is 23.984 wide. A flex container counts it with 24.
+#[test]
+fn a_ratio_rounds_the_limited_natural_width_of_an_image() {
+    for (display, wide) in [(Display::Block, 23.984375), (Display::Flex, 24.)] {
+        for width in [LengthValue::Percent(1.), LengthValue::Auto] {
+            let mut photo = style(Display::Block);
+            (photo.size[0], photo.max_size[0]) = (width, px(24.));
+            let mut photo = host_image(photo);
+            photo.0.aspect_ratio = Some(AspectRatio::new(5., 7.));
+            photo.0.leaf_sizing = LeafSizing::Replaced {
+                ratio_from_host: false,
+            };
+            let mut row = style(Display::Flex);
+            row.align_items = AlignItems::FlexStart;
+            let root = node(row, vec![node(style(display), vec![photo])]);
+            for layout in LAYOUTS {
+                assert_eq!(boxes(&layout(&root))[1][2], wide, "{display:?} {width:?}");
+            }
+        }
+    }
+}
+
+/// The ratio takes the automatic minimum of an image that shrinks from its limited cross size: a row
+/// of 30 shrinks one of 80 by 80 that is at most 5 high to its own width.
+#[test]
+fn a_ratio_gives_an_automatic_minimum_from_a_limited_cross_size() {
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        let main = usize::from(direction == FlexDirection::Column);
+        let mut photo = style(Display::Block);
+        photo.size = [px(80.); 2];
+        photo.max_size[1 - main] = px(5.);
+        let mut photo = host_image(photo);
+        photo.0.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        photo.0.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        let mut list = style(Display::Flex);
+        list.flex_direction = direction;
+        list.size[main] = px(30.);
+        let root = node(list, vec![photo]);
+        let expected = [[30., 5.], [5., 30.]][main];
+        for layout in LAYOUTS {
+            assert_eq!(boxes(&layout(&root))[1][2..], expected, "{direction:?}");
+        }
+    }
+}
+
+/// Square pictures leave the columns of a grid their own widths, which can differ by a unit.
+/// Square boxes would give each the height of the row.
+#[test]
+fn square_images_in_a_grid_keep_the_widths_of_its_columns() {
+    let page = |ratio: bool| {
+        let mut photo = style(Display::Block);
+        photo.size[0] = LengthValue::Percent(1.);
+        if ratio {
+            photo.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        }
+        photo.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(386.);
+        grid.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+        node(
+            grid,
+            (0..4)
+                .map(|_| Node(photo.clone(), Source::Loaded, vec![]))
+                .collect(),
+        )
+    };
+    let root = page(true);
+    for layout in LAYOUTS {
+        let boxes = boxes(&layout(&root));
+        let widths = [128.65625, 128.671875, 128.671875, 128.65625];
+        for (photo, width) in boxes[1..].iter().zip(widths) {
+            assert_eq!(photo[2..], [width; 2], "{boxes:?}");
+        }
+    }
+    let charges = |root| solve_and_charge(root, u32::MAX).1;
+    assert_eq!(charges(&root), charges(&page(false)), "declined");
+}
+
+/// An image whose width is a percentage shrinks to its own edges where that width is not known. The
+/// edges above and below it give it no width by the ratio, as they would a box.
+#[test]
+fn the_edges_above_an_image_give_it_no_least_width() {
+    for (ratio, border) in [(2., 3), (1., 50)] {
+        let mut photo = style(Display::Block);
+        photo.size[0] = LengthValue::Percent(1.);
+        photo.box_sizing = BoxSizing::BorderBox;
+        photo.aspect_ratio = Some(AspectRatio::new(ratio, 1.));
+        photo.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        photo.border.top = units(border);
+        photo.border.left = units(5);
+        // An item that starts at nothing takes its automatic minimum.
+        let mut holder = style(Display::Block);
+        holder.flex_basis = px(0.);
+        for depth in 1..3 {
+            let mut image = Node(photo.clone(), Source::Loaded, vec![]);
+            for _ in 1..depth {
+                image = node(style(Display::Block), vec![image]);
+            }
+            let row = style(Display::Flex);
+            let root = node(row, vec![node(holder.clone(), vec![image])]);
+            for layout in LAYOUTS {
+                assert_eq!(boxes(&layout(&root))[1][2], 5., "{ratio} {depth}");
+            }
+        }
+    }
 }

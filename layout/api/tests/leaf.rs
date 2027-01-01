@@ -851,7 +851,7 @@ fn width_reuse_preserves_the_uncapped_baseline_and_intrinsic_width() {
 #[test]
 fn a_source_without_a_ratio_measures_as_its_natural_size_but_for_a_given_one() {
     let style = BoxStyle::default();
-    let measure = |source: LeafMetrics, known| measure_image(&style, &source, known);
+    let measure = |source: LeafMetrics, known| measure_image(&style, &source, known, [px(0); 2]);
     let empty = LeafMetrics::fixed([px(0); 2]);
     assert_eq!(measure(empty, [None; 2]), Some([px(0); 2]));
     assert_eq!(measure(empty, [Some(px(30)), None]), Some([px(30), px(0)]));
@@ -871,7 +871,10 @@ fn a_source_without_a_ratio_measures_as_its_natural_size_but_for_a_given_one() {
             Ok(LeafMetrics::fixed([px(300), px(-150)]))
         }
     }
-    assert_eq!(measure_image(&style, &Negative, [Some(px(30)), None]), None);
+    assert_eq!(
+        measure_image(&style, &Negative, [Some(px(30)), None], [px(0); 2]),
+        None
+    );
     let video = LeafMetrics::fixed([px(300), px(150)]);
     assert_eq!(
         measure(video, [Some(px(30)), None]),

@@ -282,9 +282,9 @@ fn solve_simple_flex_items(
             if let (Some(own), Some(other)) = (size[a], size[b]) {
                 cold_path();
                 if let Some(r) = AspectRatio::preferred(cs.aspect_ratio).ok()? {
-                    if ratio_transfer(r, cs, edges, a, other) >= own {
+                    if ratio_transfer(r, cs, edges, a, it.clamp(b, other)) >= own {
                         automatic_min = false;
-                        min_content_main = own - edges[a];
+                        min_content_main = own.min(max[a].unwrap_or(U::MAX)) - edges[a];
                     } else if !cs.leaf_sizing.is_replaced() {
                         return None;
                     }
@@ -562,6 +562,7 @@ fn solve_simple_flex_items(
                     src.as_ref(),
                     space.env,
                     [Some(known_w), None],
+                    edges,
                     cold.leaf_memos,
                 )?;
                 it.set_measured_constrained(true);
@@ -613,6 +614,7 @@ fn solve_simple_flex_items(
                             src.as_ref(),
                             space.env,
                             [Some(fit_w), None],
+                            edges,
                             cold.leaf_memos,
                         )?;
                         (height, baseline)

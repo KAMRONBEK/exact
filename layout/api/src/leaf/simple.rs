@@ -33,6 +33,46 @@ pub fn is_image_of_given_width(style: &BoxStyle, source: &dyn MeasureLeaf) -> bo
     !heights.iter().any(|v| v.is_percentage()) && is_image_in_flow(style, source)
 }
 
+/// The answer for an image with an automatic size, or a height that is a percentage of an unknown
+/// one. The general solver has to find what the natural size of an image with two sizes decides.
+#[cold]
+#[inline(never)]
+pub fn measure_open_image(
+    s: &BoxStyle,
+    src: &dyn MeasureLeaf,
+    known: [Option<U>; 2],
+    edges: [U; 2],
+) -> Option<(U, U, U, Option<U>)> {
+    let open = s.size.contains(&LengthValue::Auto) || s.size[1].is_percentage();
+    if !s.leaf_sizing.is_replaced() || !open {
+        return None;
+    }
+    let [w, h] = measure_image(s, src, known, edges)?;
+    Some((w, w, h, None))
+}
+
+/// The content width of an image whose own width is a percentage without a basis: its natural
+/// width, or the width that its height gives.
+#[cold]
+#[inline(never)]
+pub fn natural_image_width(
+    style: &BoxStyle,
+    source: &dyn MeasureLeaf,
+    calc: &CalcTable,
+) -> Option<U> {
+    // A limit to the height would limit the width by the ratio.
+    if !is_image_of_given_width(style, source)
+        || [style.min_size[1], style.max_size[1]] != [LengthValue::Auto; 2]
+        || style.limits_width_by_ratio()
+    {
+        return None;
+    }
+    let edges = box_edges(style, None, calc).ok()?;
+    let height = resolve_length(style.size[1], None, calc).ok()?;
+    let height = height.map(|v| style.specified_border_size(v, 1, edges[1]) - edges[1]);
+    Some(measure_image(style, source, [None, height], edges)?[0])
+}
+
 /// Whether the leaf is an absolute image whose size follows from its style, its natural size and its
 /// ratio alone. Percentages resolve against its containing block, whose size is known, and
 /// [`BoxStyle::is_simple_absolute_but_for_alignment`] leaves out other keywords and ratios. A limit
@@ -105,7 +145,7 @@ fn measure_sized_leaf(
     let mut measure = |sizes| measure_leaf_cached(tree, node, src, space.env, sizes, memos);
     let (_, natural_width, mut natural_height, mut baseline) = match measure(known) {
         Some(answer) => answer,
-        None => measure_open_image(style, src, known)?,
+        None => measure_open_image(style, src, known, edges)?,
     };
     let clamp = |width: U| width.min(max[0]).max(min[0]);
     let mut width = clamp(natural_width);
@@ -113,23 +153,21 @@ fn measure_sized_leaf(
         let known = [Some(width), known[1]];
         (_, _, natural_height, baseline) = match measure(known) {
             Some(answer) => answer,
-            None => measure_open_image(style, src, known)?,
+            None => measure_open_image(style, src, known, edges)?,
         };
         // With both sizes open, the ratio gives the width again from the rounded height.
         if style.leaf_sizing.is_replaced() && style.size == [LengthValue::Auto; 2] {
             let known = [None, Some(natural_height)];
-            width = clamp(measure_open_image(style, src, known)?.1);
+            width = clamp(measure_open_image(style, src, known, edges)?.1);
         }
     }
     let mut height = known[1].unwrap_or_else(|| natural_height.min(max[1]).max(min[1]));
-    // An image that takes its ratio from its source has been measured by it.
-    if known[1].is_none() && style.uses_ratio() && !style.leaf_sizing.ratio_from_host() {
+    if known[1].is_none() && style.uses_ratio() && !style.leaf_sizing.is_replaced() {
         if let Some(ratio) = AspectRatio::preferred(style.aspect_ratio).ok()? {
             let border = style.transfer_border_size(ratio, edges, 1, width + edges[0]);
-            let content =
-                !style.leaf_sizing.is_replaced() && space.ratio_block_grows_to_content(style);
+            let content = space.ratio_block_grows_to_content(style);
             let least = if content { natural_height } else { ZERO };
-            height = (border - edges[1]).max(least).min(max[1]).max(min[1]);
+            height = (border - edges[1]).max(least);
         }
     }
     if known[1].is_none() && height != natural_height {

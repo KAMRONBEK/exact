@@ -1,5 +1,5 @@
-//! Images that take a size from the box around them.
-use super::images::{loaded, UNLOADED};
+//! Images that take a size from the box around them or from a ratio of their style.
+use super::images::{drawing, loaded, UNLOADED};
 use super::*;
 
 /// The height around an image that fills its box becomes known and unknown again, and the image changes.
@@ -24,4 +24,85 @@ fn an_image_fills_a_box_while_its_height_is_known() {
         Edit::Style(1, auto),
     ];
     assert_fresh(node(style(Display::Block), vec![holder]), &edits);
+}
+
+/// A style can give an image a ratio, take it back and give it another, in every container.
+#[test]
+fn an_image_follows_a_ratio_that_its_style_gives_and_takes_back() {
+    let image = |ratio: Option<f32>, width: LengthValue| {
+        let mut image = sized(width, LengthValue::Auto);
+        image.aspect_ratio = ratio.map(|ratio| AspectRatio::new(ratio, 1.));
+        image.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: ratio.is_none(),
+        };
+        image
+    };
+    let [all, half] = [1., 0.5].map(LengthValue::Percent);
+    let edits = [
+        Edit::Style(2, image(Some(4.), all)),
+        Edit::Text(2, loaded(1, 3)),
+        Edit::Style(2, image(Some(0.5), half)),
+        Edit::Text(2, UNLOADED),
+        Edit::Style(2, image(None, half)),
+        Edit::Text(2, loaded(6, 4)),
+        Edit::Style(2, image(Some(1.), px(50.))),
+    ];
+    let containers = [
+        style(Display::Block),
+        flex(FlexDirection::Row),
+        flex(FlexDirection::Column),
+        grid(Display::Grid, 2),
+    ];
+    for container in containers {
+        let photo = Node(image(None, all), loaded(4, 2), vec![]);
+        let list = node(
+            container,
+            vec![photo, node(sized(px(20.), px(50.)), vec![])],
+        );
+        assert_fresh(node(style(Display::Block), vec![list]), &edits);
+    }
+}
+
+/// A ratio of zero is no ratio (CSS Values 4 §5.7), and an image that loads brings its own.
+#[test]
+fn a_ratio_of_zero_gives_an_image_no_size() {
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        let mut photo = style(Display::Block);
+        photo.aspect_ratio = Some(AspectRatio::new(0., 1.));
+        photo.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        let row = node(flex(direction), vec![Node(photo, UNLOADED, vec![])]);
+        let edits = [drawing(13, 8), UNLOADED, loaded(4, 2)].map(|source| Edit::Text(2, source));
+        assert_fresh(node(style(Display::Block), vec![row]), &edits);
+    }
+}
+
+/// A scrollbar takes its room from the height that the ratio of an image reads.
+#[test]
+fn an_image_with_a_ratio_and_a_scrollbar_has_one_width_in_every_layout() {
+    let mut photo = sized(LengthValue::Percent(1.), px(90.));
+    photo.box_sizing = BoxSizing::ContentBox;
+    photo.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    photo.leaf_sizing = LeafSizing::Replaced {
+        ratio_from_host: false,
+    };
+    photo.overflow = [Overflow::Hidden, Overflow::Scroll];
+    photo.scrollbar_gutter.bottom = units(12);
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    column.grid_item.justify_self = GridAlignment::Standard(AlignSelf::End);
+    for width in [LengthValue::Percent(1.), LengthValue::Auto] {
+        photo.size[0] = width;
+        let mut lower = photo.clone();
+        lower.size[1] = px(50.);
+        let image = Node(photo.clone(), loaded(3, 2), vec![]);
+        let inside = node(style(Display::Block), vec![image]);
+        let inside = node(style(Display::Block), vec![inside]);
+        let root = node(
+            style(Display::Block),
+            vec![node(column.clone(), vec![inside])],
+        );
+        assert_fresh(root, &[Edit::Style(4, lower)]);
+    }
 }

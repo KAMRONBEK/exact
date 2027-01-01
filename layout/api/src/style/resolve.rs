@@ -1,6 +1,6 @@
 //! Length resolution from computed style values into layout units.
 use super::*;
-use crate::MinMaxSizes;
+use crate::{LeafSizing, MinMaxSizes};
 
 impl BoxStyle {
     /// A parent can read the host's ratio before it measures the leaf.
@@ -15,6 +15,34 @@ impl BoxStyle {
     /// Only the automatic minimum of a flex item still reads the ratio.
     pub fn uses_ratio(&self) -> bool {
         self.aspect_ratio.is_some() && !self.has_unread_ratio()
+    }
+
+    /// The ratio that the style of an image gives it, before that of its source.
+    pub fn own_image_ratio(&self) -> Result<Option<AspectRatio>, UnitDiagnostic> {
+        match self.leaf_sizing {
+            LeafSizing::Replaced {
+                ratio_from_host: false,
+            } => AspectRatio::preferred(self.aspect_ratio),
+            _ => Ok(None),
+        }
+    }
+
+    /// Whether the box is an image with a ratio in its style whose natural width has a limit. The
+    /// general solver takes such a width back from the height that the ratio gives it, which can
+    /// round it.
+    pub fn limits_width_by_ratio(&self) -> bool {
+        self.leaf_sizing.is_replaced()
+            && self.uses_ratio()
+            && [self.min_size[0], self.max_size[0]] != [LengthValue::Auto; 2]
+    }
+
+    /// Whether the box is an image with a ratio in its style that only the general solver reads: one
+    /// that its host took from the source, one of zero, which is none, or one beside a scrollbar
+    /// gutter.
+    pub fn has_odd_ratio(&self) -> bool {
+        self.leaf_sizing.is_replaced()
+            && self.uses_ratio()
+            && (self.has_gutter() || !matches!(self.own_image_ratio(), Ok(Some(_))))
     }
 
     /// Whether the box is an image that fills the width it is given if it has a ratio alone.

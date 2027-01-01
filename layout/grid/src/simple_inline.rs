@@ -186,8 +186,9 @@ fn plain_box(info: &NodeInfo<'_>) -> bool {
 fn ratio_gives_height(style: &BoxStyle) -> bool {
     !style.size[0].is_auto()
         && !style.uses_intrinsic_keyword(0)
-        && !style.leaf_sizing.is_replaced()
-        && [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3]
+        && !style.has_odd_ratio()
+        && (style.leaf_sizing.is_replaced()
+            || [style.size[1], style.min_size[1], style.max_size[1]] == [LengthValue::Auto; 3])
 }
 
 /// Which items the grid's own layout and the edit in place can solve.

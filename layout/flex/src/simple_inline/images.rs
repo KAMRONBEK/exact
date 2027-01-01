@@ -27,9 +27,9 @@ pub(super) fn image_child_is_simple(
         && info.is_plain_item()
         && info.deps.nan_lengths == 0
         && matches!(s.display, Display::Block | Display::Inline)
-        && !parent.uses_ratio()
+        && !s.has_odd_ratio()
+        && !(s.size == [LengthValue::Auto; 2] && s.limits_width_by_ratio())
         && !(align == AlignItems::Baseline && a == 1 || align == AlignItems::LastBaseline)
-        && !s.uses_ratio()
         && s.size
             .into_iter()
             .chain(s.min_size)
@@ -41,11 +41,15 @@ pub(super) fn image_child_is_simple(
         && (tree.leaf_source(node).flatten()).is_some_and(|source| !source.text_can_overflow())
 }
 
-/// Whether the sizes that are not given are automatic, and so follow from the source. For a
-/// percentage that does not resolve, the natural size and ratio stand in.
+/// Whether the sizes that are not given follow from the source or the ratio. Beside a given width, so
+/// does a height that is a percentage without a basis. For such a limit to the width, the natural
+/// size and ratio stand in.
 fn open_sizes_are_simple(s: &BoxStyle, size: [Option<U>; 2], basis: [Option<U>; 2]) -> bool {
     let unresolved = |v: LengthValue| v.is_percentage() && basis[0].is_none();
-    (0..2).all(|a| size[a].is_some() || s.size[a].is_auto())
+    (size[0].is_some() || s.size[0].is_auto())
+        && (size[1].is_some()
+            || s.size[1].is_auto()
+            || size[0].is_some() && s.size[1].is_percentage())
         && !unresolved(s.min_size[0])
         && !unresolved(s.max_size[0])
 }
@@ -115,7 +119,15 @@ pub(super) fn settle_images(
         }
         // The height gives the width, also where a limit to the width gave the height.
         let known = [None, Some(it.target)];
-        let (width, ..) = measure_item_leaf(tree, it.node, src.as_ref(), env, known, leaf_memos)?;
+        let (width, ..) = measure_item_leaf(
+            tree,
+            it.node,
+            src.as_ref(),
+            env,
+            known,
+            it.edges,
+            leaf_memos,
+        )?;
         it.cross_known = OptU::some(it.clamp(0, width + it.edges[0]));
         it.tried = it.cross_known;
     }
