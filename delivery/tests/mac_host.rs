@@ -326,7 +326,7 @@ fn an_apple_update_brings_the_drawings_of_its_plan() {
 #[cfg(any(target_os = "macos", target_os = "linux", windows))]
 #[test]
 fn publishing_names_the_missing_expression_without_listing_body_digests() {
-    use exact_delivery::prepare::{mac_manifest, MAC_TARGET};
+    use exact_delivery::prepare::{mac_manifest, RootList, MAC_TARGET};
     let mut fixture = Fixture::new();
     fixture.root.expires_at = u64::from(u32::MAX);
     let root = String::from_utf8(fixture.bootstrap().root_bytes).unwrap();
@@ -337,6 +337,7 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
         "linked_capabilities": [MAC_HOST, "host.macos.v1.kind.node.Text"]
     }))
     .unwrap();
+    let roots = RootList::first(installed.root_text.clone()).unwrap();
     let mut candidate = installed.clone();
     let digest = encode_hex(blob(PLAN).sha256);
     candidate
@@ -350,7 +351,9 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
             serde_json::to_vec(candidate).unwrap(),
         )
         .unwrap();
-        mac_manifest(&installed, dir).unwrap_err().to_string()
+        mac_manifest(&installed, dir, &roots)
+            .unwrap_err()
+            .to_string()
     };
     candidate
         .linked_capabilities

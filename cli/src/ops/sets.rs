@@ -78,6 +78,9 @@ pub(super) fn run(request: &Request, ios: Option<&dyn PlanCheck>) -> Outcome {
              Plan decoding pending. Saved states {saved}. Fleet {}. Comparison {}",
             r.changed, r.excluded, r.fleet_sha256, r.comparison
         ),
+        findings: crate::ops::signing::root_warning(request, &r.roots, true)
+            .into_iter()
+            .collect(),
         ..Outcome::default()
     }
 }

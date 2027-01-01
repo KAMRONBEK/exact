@@ -29,9 +29,25 @@ pub fn delivery_bootstrap(
     app: &Path,
     raw: &[u8],
 ) -> Result<exact_delivery::DeliveryBootstrap, String> {
+    exact_delivery::DeliveryBootstrap::parse_and_validate(raw).map_err(|e| {
+        let e = e.to_string();
+        match e.contains("RootExpired") {
+            true => format!("{e}. Renew the root with `exact keys renew` and copy the new delivery.json into the app"),
+            false => e,
+        }
+    })?;
+    shipped_bootstrap(app, raw)
+}
+
+/// The same checks for the file of a shipped build, whose root can have run out.
+#[cfg(feature = "exact-delivery")]
+pub fn shipped_bootstrap(
+    app: &Path,
+    raw: &[u8],
+) -> Result<exact_delivery::DeliveryBootstrap, String> {
     use exact_delivery::DeliveryBootstrap;
     use std::io::Read;
-    let (boot, root) = DeliveryBootstrap::parse_and_validate(raw).map_err(|e| e.to_string())?;
+    let (boot, root) = DeliveryBootstrap::parse_for_launch(raw).map_err(|e| e.to_string())?;
     let (manifest, bytes) = super::Manifest::read_with_source(app)?;
     if !manifest.declared {
         return Ok(boot);

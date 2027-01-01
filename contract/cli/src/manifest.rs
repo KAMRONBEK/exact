@@ -29,9 +29,9 @@ pub use activities::{Activity, LiveUpdate};
 pub use car::CarAppService;
 pub use icons::{AlternateIcon, LauncherIcons, RELEASED_ICONS};
 pub use streams::{EventStream, ResolvedStream};
-#[cfg(feature = "exact-delivery")]
-pub use variants::delivery_bootstrap;
 pub use variants::{apply_variant, delivery_file, for_variant, macos_name, variant, VARIANT};
+#[cfg(feature = "exact-delivery")]
+pub use variants::{delivery_bootstrap, shipped_bootstrap};
 mod watch;
 pub use watch::{WatchEntry, WATCH_KIND};
 

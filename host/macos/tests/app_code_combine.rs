@@ -479,7 +479,7 @@ mod signed;
 #[test]
 #[ignore = "builds and launches an AppKit release against a signed loopback feed"]
 fn open_window_observes_signed_updates() {
-    use exact_delivery::prepare::{mac_build, mac_manifest, MAC_TARGET};
+    use exact_delivery::prepare::{mac_build, mac_manifest, RootList, MAC_TARGET};
     use std::io::{BufRead, BufReader, Write};
     use std::net::TcpListener;
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -547,7 +547,8 @@ component App:
     .unwrap();
     let resources = product.bundle.join("Contents/Resources");
     let installed = mac_build(&resources.join("delivery.json")).unwrap();
-    let manifest = mac_manifest(&installed, &resources).unwrap();
+    let roots = RootList::first(installed.root_text.clone()).unwrap();
+    let manifest = mac_manifest(&installed, &resources, &roots).unwrap();
     let time = now();
     let update = fixture.signed_with(
         1,

@@ -1,11 +1,13 @@
 //! The Mac build supplies the exact plan, drawings and optional bytecode it would install.
 use super::*;
 use crate::{FEATURE_HOSTS, MAC_HOST, VECTORS};
+use exact_trust::VerifiedOutcome;
 
 pub const MAC_TARGET: &str = "macos-arm64";
 
 pub fn mac_build(path: &Path) -> Result<DeliveryBootstrap> {
-    let (app, _) = DeliveryBootstrap::parse_and_validate_at(&input(path)?, clock()?)?;
+    // The root of a shipped build can have run out. A later root still leads on from it.
+    let (app, _) = DeliveryBootstrap::parse_for_launch(&input(path)?)?;
     if app.target != MAC_TARGET || !app.linked_capabilities.contains(MAC_HOST) {
         return Err(invalid("use a built macos-arm64 delivery.json with linked_capabilities from Contents/Resources"));
     }
@@ -39,7 +41,12 @@ pub(super) fn check_files(app: &DeliveryBootstrap, manifest: &BundleManifest) ->
     Ok(())
 }
 
-pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<BundleManifest> {
+/// The bundle of an update built in `resources`. `roots` leads on from the root of `installed`.
+pub fn mac_manifest(
+    installed: &DeliveryBootstrap,
+    resources: &Path,
+    roots: &RootList,
+) -> Result<BundleManifest> {
     // Only grants and linked features can differ. The envelope checks both as subsets.
     let mut build = mac_build(&resources.join("delivery.json"))?;
     let v = build.schema_version;
@@ -88,6 +95,12 @@ pub fn mac_manifest(installed: &DeliveryBootstrap, resources: &Path) -> Result<B
         }
         return Err(error);
     }
+    // A renewal gives the app's source a later root than the shipped build has.
+    let held = roots.position(&installed.root_text);
+    if held.is_some() && roots.position(&build.root_text) > held {
+        build.root_version = installed.root_version;
+        build.root_text.clone_from(&installed.root_text);
+    }
     if &build != installed {
         return Err(invalid(
             "use the same delivery.json as the shipped Mac build",
@@ -119,25 +132,67 @@ pub fn mac_embedded_plan(bootstrap: &Path, installed: &DeliveryBootstrap) -> Res
     Ok(bytes)
 }
 
-/// Compare the shipped build and the newest runnable release before publishing.
+/// Verifies the release in the origin. A build can hold a later root than that release was signed
+/// under, and then only `roots` can lead back to it. A renewal can keep the release keys, so
+/// several roots can verify it. The oldest counts, because an app can still hold that one.
+fn published(
+    installed: &TrustState,
+    prior: &SignedUpdateMetadata,
+    roots: &RootList,
+) -> Result<VerifiedOutcome> {
+    let now = clock()?;
+    let mut refusal = "it names no root, and the list starts after root 1".to_owned();
+    // A release without a chain is from before the first renewal.
+    if !prior.root_chain.is_empty() || roots.roots()[0].1.version == 1 {
+        for (text, root) in roots.roots() {
+            let state = TrustState {
+                root_version: root.version,
+                root_bytes: text.clone().into_bytes(),
+                ..installed.clone()
+            };
+            match historical(&state, prior, now) {
+                Err(Error::Trust(error)) => refusal = error.to_string(),
+                verified => return verified,
+            }
+        }
+    }
+    Err(invalid(format!("no known root of this app verifies the published update.json: {refusal}. If the root was renewed, name the folder with the newest roots.json in --keys. If that list no longer reaches back to this release, ship a new binary with an origin of its own")))
+}
+
+/// What a check and a publication refuse alike: saved states that the candidate cannot read, and
+/// a chain in `roots` that an installed app cannot follow.
 pub fn mac_saved_states(
     origin: &Path,
     installed: &DeliveryBootstrap,
     shipped: &[u8],
     candidate: (&BundleManifest, &[u8]),
     needs: PlanNeeds,
+    roots: &RootList,
 ) -> Result<(String, Option<u64>)> {
+    let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
+    Ok((compared, prior.map(|(sequence, _)| sequence)))
+}
+
+/// Also returns the sequence and the newest root of the published release.
+fn saved_states(
+    origin: &Path,
+    installed: &DeliveryBootstrap,
+    shipped: &[u8],
+    candidate: (&BundleManifest, &[u8]),
+    needs: PlanNeeds,
+    roots: &RootList,
+) -> Result<(String, Option<(u64, String)>)> {
     (needs.installed)(candidate.0, shipped, candidate.1, None, None).map_err(invalid)?;
     let mut newest = None;
-    let mut sequence = None;
+    let mut published_release = None;
     let mut status = None;
     if let Some(head) = record::open(&origin.join("update.json"))? {
         let prior: SignedUpdateMetadata =
             serde_json::from_slice(&bounded(head, METADATA_JSON_LIMIT)?)?;
         let config = configuration(installed);
-        let verified = historical(&config.bootstrap.into_trust_state(), &prior, clock()?)?;
-        sequence = Some(verified.targets.sequence);
-        match verify_head(&verified, prior.manifest.as_bytes(), &config.envelope) {
+        let state = config.bootstrap.into_trust_state();
+        let verified = published_release.insert(published(&state, &prior, roots)?);
+        match verify_head(verified, prior.manifest.as_bytes(), &config.envelope) {
             Ok((_, manifest)) => {
                 if check_files(installed, &manifest).is_err() {
                     status = Some("; newest release not compared (installed binary cannot run it)");
@@ -166,10 +221,22 @@ pub fn mac_saved_states(
     }
     .to_owned();
     compared.push_str(status.unwrap_or(""));
-    Ok((compared, sequence))
+    roots.check_reaches(&installed.root_text)?;
+    let prior = match published_release {
+        Some(prior) => {
+            // An app can hold the newest root of that release.
+            let held = held_root(&prior)?;
+            roots.check_reaches(&held)?;
+            Some((prior.targets.sequence, held))
+        }
+        None => None,
+    };
+    Ok((compared, prior))
 }
 
-/// Serialize writers across sequence reservation and replacement of the head.
+/// Serialize writers across sequence reservation and replacement of the head. `sign` gets the
+/// newest root of the published release. It can read a later list than `roots`, and must refuse
+/// one whose chain does not reach that root.
 pub fn publish_mac(
     origin: &Path,
     resources: &Path,
@@ -178,16 +245,17 @@ pub fn publish_mac(
     sequence: u64,
     manifest: &BundleManifest,
     needs: PlanNeeds,
-    sign: impl FnOnce() -> Result<Vec<u8>>,
+    roots: &RootList,
+    sign: impl FnOnce(Option<&str>) -> Result<Vec<u8>>,
 ) -> Result<String> {
     let _lock = record::transaction(origin)?;
     let candidate = fs::read(resources.join(FEATURE_HOSTS[0].asset))?;
-    let (compared, current) =
-        mac_saved_states(origin, installed, shipped, (manifest, &candidate), needs)?;
-    if current.is_some_and(|seq| seq >= sequence) {
+    let candidate = (manifest, &candidate[..]);
+    let (compared, prior) = saved_states(origin, installed, shipped, candidate, needs, roots)?;
+    if prior.as_ref().is_some_and(|(last, _)| *last >= sequence) {
         return Err(invalid("choose a sequence above the published Mac release"));
     }
-    let signed = sign()?;
+    let signed = sign(prior.as_ref().map(|(_, held)| held.as_str()))?;
     let blobs = Directory::open(origin)?.ensure("blobs")?;
     for (name, blob) in &manifest.assets {
         let hash = encode_hex(blob.sha256);

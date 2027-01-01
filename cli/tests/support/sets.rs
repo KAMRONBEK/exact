@@ -171,6 +171,69 @@ fn release_set_switches_together_and_preserves_in_flight_reads() {
 }
 
 #[test]
+fn a_route_follows_a_renewed_root() {
+    let (dir, mut plan) = inputs(1);
+    let dir = &dir.0;
+    let receipt = check(dir, &plan);
+    run(dir, &plan, Some(&receipt), true);
+    let boot: Value =
+        serde_json::from_slice(&fs::read(dir.join("shop-0-delivery.json")).unwrap()).unwrap();
+    let (_, mut root) =
+        exact_trust::parse_root(boot["root_text"].as_str().unwrap().as_bytes()).unwrap();
+    root.version = 2;
+    let next = Fixture::new().sign(&exact_trust::serialize_root(&root));
+    let file = dir.join("shop-0-3.json");
+    let mut head: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    head["root_chain"] = json!([String::from_utf8(next).unwrap()]);
+    fs::write(&file, head.to_string()).unwrap();
+    plan["changes"][0]["candidate"] = json!("shop-0-3.json");
+    let receipt = check(dir, &plan);
+    run(dir, &plan, Some(&receipt), true);
+    // A later release that leaves root 2 out would strand the installs that hold it.
+    let mut f = Fixture::new();
+    f.root = root;
+    f.envelope.target = "macos-arm64".into();
+    candidate(&f, dir, "shop-0", 4, b"revised", now());
+    plan["changes"][0]["candidate"] = json!("shop-0-4.json");
+    run(dir, &plan, None, false);
+}
+
+#[test]
+fn a_route_says_when_installs_fell_behind_its_chain() {
+    let (dir, mut plan) = inputs(1);
+    let dir = &dir.0;
+    let boot: Value =
+        serde_json::from_slice(&fs::read(dir.join("shop-0-delivery.json")).unwrap()).unwrap();
+    let (_, mut root) =
+        exact_trust::parse_root(boot["root_text"].as_str().unwrap().as_bytes()).unwrap();
+    let roots: Vec<String> = (2..=18)
+        .map(|version| {
+            root.version = version;
+            let text = Fixture::new().sign(&exact_trust::serialize_root(&root));
+            String::from_utf8(text).unwrap()
+        })
+        .collect();
+    let chain = |sequence: u64, roots: &[String]| {
+        let file = dir.join(format!("shop-0-{sequence}.json"));
+        let mut head: Value = serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+        head["root_chain"] = json!(roots);
+        fs::write(&file, head.to_string()).unwrap();
+    };
+    chain(2, &roots[..16]);
+    run(dir, &plan, Some(&check(dir, &plan)), true);
+    chain(3, &roots[1..]);
+    plan["changes"][0]["candidate"] = json!("shop-0-3.json");
+    write(dir, "set.json", &plan);
+    let args = "push --set set.json --out origin --check".split(' ');
+    let out = exact_cli::run(&args.map(String::from).collect::<Vec<_>>(), dir);
+    let message = &out.findings[0].message;
+    assert!(
+        message.contains("hold root 1") && message.contains("need a new binary"),
+        "{message}"
+    );
+}
+
+#[test]
 fn disjoint_rings_can_advance_and_an_overlap_needs_new_approval() {
     let (dir, plan) = inputs(2);
     let dir = &dir.0;

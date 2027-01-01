@@ -7,14 +7,60 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::Path;
 
+#[path = "signing_roots.rs"]
+pub(crate) mod roots;
+use roots::Roots;
+
 pub(crate) type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+/// A failed write, named without its folder, which can be the one with the keys.
+fn unwritten<'a>(path: &'a Path) -> impl Fn(std::io::Error) -> String + 'a {
+    let name = path.file_name().unwrap_or_default().to_string_lossy();
+    move |e| format!("cannot write {name}: {}", e.kind())
+}
+
+fn temporary(path: &Path, bytes: &[u8]) -> Result<tempfile::NamedTempFile> {
+    let write = || {
+        let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
+        file.write_all(bytes)?;
+        file.as_file().sync_all()?;
+        Ok(file)
+    };
+    Ok(write().map_err(unwritten(path))?)
+}
+
 fn save(path: &Path, bytes: &[u8]) -> Result<()> {
-    let mut file = tempfile::NamedTempFile::new_in(path.parent().unwrap())?;
-    file.write_all(bytes)?;
-    file.as_file().sync_all()?;
-    file.persist_noclobber(path)?;
+    let kept = temporary(path, bytes)?.persist_noclobber(path);
+    kept.map_err(|e| unwritten(path)(e.error))?;
     Ok(())
+}
+
+/// Writes a whole file in place of the one before it.
+fn replace(path: &Path, bytes: &[u8]) -> Result<()> {
+    let kept = temporary(path, bytes)?.persist(path);
+    kept.map_err(|e| unwritten(path)(e.error))?;
+    Ok(())
+}
+
+fn private_dir(path: &Path) -> Result<()> {
+    let mut directory = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
+    Ok(directory.create(path)?)
+}
+
+/// Keeps a second signer out of `dir` until the file is dropped. Its keys can change, so the
+/// lock has a file of its own.
+fn lock(dir: &Path) -> Result<fs::File> {
+    let mut options = fs::OpenOptions::new();
+    let file = options
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join("lock"))
+        .map_err(|e| format!("lock in the keys folder: {e}"))?;
+    file.lock()?;
+    Ok(file)
 }
 
 fn generate() -> Result<(ring::pkcs8::Document, Ed25519KeyPair)> {
@@ -36,33 +82,31 @@ fn public(key: &Ed25519KeyPair) -> PublicKeyEntry {
     }
 }
 
-fn envelope(key: &Ed25519KeyPair, payload: &str) -> String {
-    encode_envelope(
-        payload,
-        &[SignatureEntry {
-            key_id: public(key).key_id,
-            signature: key.sign(payload.as_bytes()).as_ref().try_into().unwrap(),
-        }],
-    )
+fn single(key: &Ed25519KeyPair) -> RoleKeys {
+    RoleKeys {
+        threshold: 1,
+        keys: vec![public(key)],
+    }
 }
 
-fn parse_bootstrap(bytes: &[u8], now: u64) -> Result<(DeliveryBootstrap, RootMetadata)> {
-    #[cfg(any(target_os = "macos", target_os = "linux", windows))]
-    {
-        Ok(DeliveryBootstrap::parse_and_validate_at(bytes, now)?)
-    }
-    #[cfg(all(test, not(any(target_os = "macos", target_os = "linux", windows))))]
-    {
-        // The app library exposes only the launch parser. Check the signing clock separately.
-        let (app, _) = DeliveryBootstrap::parse_for_launch(bytes)?;
-        let root = verify_root_self_signature(
-            app.root_text.as_bytes(),
-            (now > 0).then_some(now),
-            &RingEd25519Verifier,
-            Default::default(),
-        )?;
-        Ok((app, root))
-    }
+fn envelope(keys: &[Ed25519KeyPair], payload: &str) -> String {
+    let sign = |key: &Ed25519KeyPair| SignatureEntry {
+        key_id: public(key).key_id,
+        signature: key.sign(payload.as_bytes()).as_ref().try_into().unwrap(),
+    };
+    encode_envelope(payload, &keys.iter().map(sign).collect::<Vec<_>>())
+}
+
+/// A static origin has no signer to run every day, so each release carries its own expiry.
+fn set_signed_head(root: &mut RootMetadata) {
+    root.freshness = FreshnessPolicy::SignedHead {
+        max_age_secs: DEFAULT_SIGNED_HEAD_MAX_AGE,
+    };
+    root.max_targets_validity = DEFAULT_SIGNED_HEAD_MAX_AGE;
+    root.timestamp = RoleKeys {
+        threshold: 0,
+        keys: vec![],
+    };
 }
 
 pub(crate) fn keys(dir: &Path, config: &Path, now: u64, signed_head: bool) -> Result<()> {
@@ -78,54 +122,43 @@ pub(crate) fn keys(dir: &Path, config: &Path, now: u64, signed_head: bool) -> Re
     let mut app: DeliveryBootstrap = serde_json::from_value(config)?;
     let (root_key, key) = generate()?;
     let (targets_key, targets) = generate()?;
-    let timestamp = (!signed_head).then(generate).transpose()?;
-    let (freshness, max_targets_validity) = if signed_head {
-        let max_age_secs = DEFAULT_SIGNED_HEAD_MAX_AGE;
-        (FreshnessPolicy::SignedHead { max_age_secs }, max_age_secs)
-    } else {
-        let max_age_secs = DEFAULT_AUTOMATED_MAX_AGE;
-        (FreshnessPolicy::Automated { max_age_secs }, max_age_secs)
-    };
-    let role = |key| RoleKeys {
-        threshold: 1,
-        keys: vec![public(key)],
-    };
-    let root = RootMetadata {
+    let (timestamp_key, timestamp) = generate()?;
+    let mut root = RootMetadata {
         domain: app.domain.clone(),
         channel: app.channel.clone(),
         version: 1,
         issued_at: now,
         expires_at: now + MAX_SIGNED_HEAD_AGE,
-        freshness,
-        max_targets_validity,
-        root: role(&key),
-        targets: role(&targets),
-        timestamp: match &timestamp {
-            Some((_, key)) => role(key),
-            None => RoleKeys {
-                threshold: 0,
-                keys: vec![],
-            },
+        freshness: FreshnessPolicy::Automated {
+            max_age_secs: DEFAULT_AUTOMATED_MAX_AGE,
         },
+        max_targets_validity: DEFAULT_AUTOMATED_MAX_AGE,
+        root: single(&key),
+        targets: single(&targets),
+        timestamp: single(&timestamp),
     };
-    app.root_text = envelope(&key, &serialize_root(&root));
+    if signed_head {
+        set_signed_head(&mut root);
+    }
+    app.root_text = envelope(&[key], &serialize_root(&root));
     let bytes = serde_json::to_vec_pretty(&app)?;
-    parse_bootstrap(&bytes, now)?;
-    let mut directory = fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut directory, 0o700);
-    directory.create(dir)?;
+    DeliveryBootstrap::parse_for_launch(&bytes)?;
+    let roots = Roots::first(app.root_text.clone())?;
+    roots::check_current(&roots, now)?;
+    private_dir(dir)?;
     let release = dir.join("release");
-    directory.create(&release)?;
+    private_dir(&release)?;
     save(&dir.join("root.pk8"), root_key.as_ref())?;
     save(&release.join("targets.pk8"), targets_key.as_ref())?;
-    if let Some((key, _)) = timestamp {
-        save(&release.join("timestamp.pk8"), key.as_ref())?;
+    if !signed_head {
+        save(&release.join("timestamp.pk8"), timestamp_key.as_ref())?;
     }
     save(
         &release.join("sequence"),
         app.targets_seq_floor.to_string().as_bytes(),
     )?;
+    roots.write(dir)?;
+    roots.write(&release)?;
     save(&dir.join("delivery.json"), &bytes)
 }
 
@@ -137,7 +170,7 @@ pub(crate) fn sign(
     seq: u64,
     commit: &str,
     now: u64,
-) -> Result<()> {
+) -> Result<String> {
     let mut manifest = String::new();
     let limit = exact_delivery::host::METADATA_JSON_LIMIT;
     fs::File::open(path)?
@@ -148,10 +181,15 @@ pub(crate) fn sign(
             "manifest exceeds the metadata bound or differs from the approved digest".into(),
         );
     }
-    let bytes = sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now)?;
-    save(&path.with_file_name("update.json"), &bytes)
+    let (bytes, root) =
+        sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now, None)?;
+    save(&path.with_file_name("update.json"), &bytes)?;
+    Ok(root)
 }
 
+/// Signs for the binary that `bootstrap` belongs to, under the newest root of the record in
+/// `dir`. The release carries the roots that lead there, also from `before`, the newest root of
+/// the release it replaces. Returns it with the text of its own newest root.
 pub(crate) fn sign_manifest(
     dir: &Path,
     bootstrap: &[u8],
@@ -159,13 +197,20 @@ pub(crate) fn sign_manifest(
     seq: u64,
     commit: &str,
     now: u64,
-) -> Result<Vec<u8>> {
-    let (app, root) = parse_bootstrap(bootstrap, now)?;
+    before: Option<&str>,
+) -> Result<(Vec<u8>, String)> {
+    let (app, _) = DeliveryBootstrap::parse_for_launch(bootstrap)?;
     check_host_plan(&app, &manifest)?;
-    let lock = fs::File::open(dir.join("targets.pk8"))?;
     // Another release can be signing. A process that starts meanwhile can also hold a copy
     // of a closed lock until it runs its own program.
-    lock.lock()?;
+    let _lock = lock(dir)?;
+    let roots = Roots::of(dir, &app)?;
+    roots::check_current(&roots, now)?;
+    let root = roots.newest().clone();
+    let (root_chain, steps) = roots.chain(&app)?;
+    if let Some(before) = before {
+        roots.list().check_reaches(before)?;
+    }
     let sequence = dir.join("sequence");
     if seq <= fs::read_to_string(&sequence)?.parse::<u64>()? {
         return Err("choose a sequence above the last signed release".into());
@@ -176,7 +221,7 @@ pub(crate) fn sign_manifest(
     };
     let expires_at = (now + age.min(root.max_targets_validity)).min(root.expires_at);
     let targets = envelope(
-        &decode_key(&fs::read(dir.join("targets.pk8"))?)?,
+        &roots::role_keys(dir, "targets", &root.targets)?,
         &serialize_targets(&TargetsMetadata {
             domain: app.domain.clone(),
             channel: app.channel.clone(),
@@ -194,7 +239,7 @@ pub(crate) fn sign_manifest(
     let timestamp = match root.freshness {
         FreshnessPolicy::SignedHead { .. } => None,
         FreshnessPolicy::Automated { .. } => Some(envelope(
-            &decode_key(&fs::read(dir.join("timestamp.pk8"))?)?,
+            &roots::role_keys(dir, "timestamp", &root.timestamp)?,
             &serialize_timestamp(&TimestampMetadata {
                 domain: app.domain.clone(),
                 channel: app.channel.clone(),
@@ -220,7 +265,7 @@ pub(crate) fn sign_manifest(
     let verified = verify_update(
         &config.bootstrap.into_trust_state(),
         Some(now),
-        &[],
+        &steps,
         timestamp.as_deref().map(str::as_bytes),
         targets.as_bytes(),
         &RingEd25519Verifier,
@@ -229,7 +274,7 @@ pub(crate) fn sign_manifest(
     .map_err(|e| e.error)?;
     verify_head(&verified, manifest.as_bytes(), &config.envelope)?;
     let update = serde_json::to_vec(&SignedUpdateMetadata {
-        root_chain: vec![],
+        root_chain,
         timestamp,
         targets,
         manifest,
@@ -238,11 +283,8 @@ pub(crate) fn sign_manifest(
         return Err("signed metadata exceeds the host limit".into());
     }
     // Reserve the sequence before exposing its signature, even if publication fails.
-    let mut next = tempfile::NamedTempFile::new_in(dir)?;
-    write!(next, "{seq}")?;
-    next.as_file().sync_all()?;
-    next.persist(sequence)?;
-    Ok(update)
+    replace(&sequence, seq.to_string().as_bytes())?;
+    Ok((update, roots.list().newest().0.clone()))
 }
 
 /// A build's host features describe the plan it built (LLP 1172.014 E2).
@@ -284,15 +326,16 @@ mod tests {
         fs::write(&config, CONFIG)?;
         keys(&dir, &config, 10000, true)?;
         let bootstrap = fs::read(dir.join("delivery.json"))?;
-        let (_, root) = parse_bootstrap(&bootstrap, 10000)?;
+        let (_, root) = DeliveryBootstrap::parse_for_launch(&bootstrap)?;
         assert!(matches!(root.freshness, FreshnessPolicy::SignedHead { .. }));
-        let bytes = sign_manifest(
+        let (bytes, _) = sign_manifest(
             &dir.join("release"),
             &bootstrap,
             MANIFEST.into(),
             1,
             "release-1",
             root.expires_at - 3600,
+            None,
         )?;
         let update: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
         let (_, targets) = parse_targets(update.targets.as_bytes())?;
@@ -349,7 +392,7 @@ mod tests {
         fs::remove_file(dir.join("root.pk8"))?;
         issue(&digest)?;
         let update = fs::read(path.with_file_name("update.json"))?;
-        let (app, _) = parse_bootstrap(&fs::read(&bootstrap)?, now)?;
+        let (app, _) = DeliveryBootstrap::parse_for_launch(&fs::read(&bootstrap)?)?;
         let config = app.into_host_config(
             temp.path().join("store"),
             temp.path().to_owned(),

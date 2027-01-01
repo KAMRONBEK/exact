@@ -62,6 +62,7 @@ Verbs:
   swift            Select Swift inputs for an app-owned session.
   build            Build an app.
   keys             Create root and release keys.
+  keys renew       Replace the root before it runs out.
   sign             Sign an update manifest offline.
   push             Check, stage or publish local updates.
   symbolicate      Resolve a release fault record offline against a sidecar symbol archive.
@@ -128,7 +129,7 @@ Run `exact --static-web build APP --out DIRECTORY` to publish a site. Add `--dev
 - [Requests, records and checkpoints](#requests-records-and-checkpoints): [`requests`](#requests), [`answer`](#answer), [`record`](#record), [`why`](#why), [`checkpoint`](#checkpoint), [`reopen`](#reopen), [`leases`](#leases), [`handles`](#handles)
 - [Studio scenarios](#studio-scenarios): [`studio declare`](#studio-declare), [`studio select`](#studio-select), [`studio deselect`](#studio-deselect), [`studio input`](#studio-input), [`studio edit`](#studio-edit), [`studio tick`](#studio-tick), [`studio show`](#studio-show)
 - [Test and verify](#test-and-verify): [`test`](#test), [`verify`](#verify)
-- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
+- [Build and release](#build-and-release): [`build`](#build), [`swift`](#swift), [`cache`](#cache), [`release`](#release), [`keys`](#keys), [`keys renew`](#keys-renew), [`sign`](#sign), [`push`](#push), [`symbolicate`](#symbolicate)
 
 ## Help and feedback
 
@@ -6013,6 +6014,58 @@ Its result, when it passes:
   },
   "required": [
     "bootstrap"
+  ],
+  "type": "object"
+}
+```
+
+### `keys renew`
+
+```text
+exact keys renew: Replace the root before it runs out.
+
+Usage: exact keys renew <delivery> --keys <string> [--new-root-key] [--new-release-keys] [--signed-head]
+
+Works offline. Installed apps follow with the next release.
+
+Hosts: none; it takes no host.
+Target: <delivery>, required. The app's delivery.json.
+Arguments:
+  --keys <string>  required. Folder with the root key.
+Flags:
+  --new-root-key      Replace the root key.
+  --new-release-keys  Replace the release keys.
+  --signed-head       Change to static hosting, up to 30 days.
+Global flags: --json, --strict, --help.
+Side effects: writes-files.
+Progress: none. Cancellation: per-file.
+Refusals: sign.refused, and the parser's.
+`exact explain <id>` explains a refusal.
+```
+
+Its result, when it passes:
+
+```json
+{
+  "additionalProperties": false,
+  "properties": {
+    "bootstrap": {
+      "type": "string"
+    },
+    "release_files": {
+      "items": {
+        "type": "string"
+      },
+      "type": "array"
+    },
+    "root_version": {
+      "type": "integer"
+    }
+  },
+  "required": [
+    "bootstrap",
+    "root_version",
+    "release_files"
   ],
   "type": "object"
 }

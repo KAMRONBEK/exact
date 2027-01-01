@@ -85,7 +85,7 @@ refusals = [
 # Raised by the hostless verify (LLP 1172.025 A8): one verb, `verify`, its page, its two
 # bounded arguments and its line in the list, inside the help-byte budget's reserve.
 [budget]
-verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
+verbs = 59 # Renew an update root (LLP 1172.014 E5).
 # +1428 buys scroll and clock: two input pages, arguments, named refusals and list entries.
 # +1000 reserves the provenance page and inspection fields.
 # +36 buys `requests` saying it lists app calls (LLP 1172.005 E20).
@@ -127,7 +127,9 @@ verbs = 58 # Export Swift inputs to a native host (LLP 1172.025 A4).
 # +63 lists the remaining installable providers and host coverage on `module`.
 # +706 covers Swift source selection and its SDK input (LLP 1172.025 A4).
 # +33 covers `--release` on `dev` (LLP 1177.022.000 D6).
-help_bytes = 52874
+# +775 covers `keys renew`: its page, its three changes of keys and policy, and its line in
+# the list (LLP 1172.014 E5).
+help_bytes = 53649
 
 [[flag]]
 name = "json"
@@ -181,7 +183,7 @@ verbs = ["test", "verify"]
 
 [[section]]
 title = "Build and release"
-verbs = ["build", "swift", "cache", "release", "keys", "sign", "push", "symbolicate"]
+verbs = ["build", "swift", "cache", "release", "keys", "keys renew", "sign", "push", "symbolicate"]
 
 [[operation]]
 verb = "help"
@@ -2753,6 +2755,27 @@ progress = "none"
 cancellation = "per-file"
 refusals = ["sign.refused"]
 output = '''{"type":"object","required":["bootstrap"],"properties":{"bootstrap":{"type":"string"}},"additionalProperties":false}'''
+
+[[operation]]
+verb = "keys renew"
+summary = "Replace the root before it runs out."
+description = "Works offline. Installed apps follow with the next release."
+handler = "crate::ops::signing::renew"
+flags = [
+  { name = "new-root-key", help = "Replace the root key." },
+  { name = "new-release-keys", help = "Replace the release keys." },
+  { name = "signed-head", help = "Change to static hosting, up to 30 days." },
+]
+hosts = []
+target = { name = "delivery", required = true, help = "The app's delivery.json." }
+args = [
+  { name = "keys", type = "string", required = true, help = "Folder with the root key." },
+]
+side_effects = ["writes-files"]
+progress = "none"
+cancellation = "per-file"
+refusals = ["sign.refused"]
+output = '''{"type":"object","required":["bootstrap","root_version","release_files"],"properties":{"bootstrap":{"type":"string"},"root_version":{"type":"integer"},"release_files":{"type":"array","items":{"type":"string"}}},"additionalProperties":false}'''
 
 [[operation]]
 verb = "sign"
