@@ -136,7 +136,7 @@
 "member-window-dev" = [294, 21319] # The script checks arguments in bytecode order and settles cancelled edits.
 "members-dev" = [19377] # The script checks arguments in bytecode order and settles cancelled edits.
 # The note editor settles cancelled composition and keeps ordered argument checks.
-"notes/404.html-dev" = [20505] # A failed write says whether the page was offline before it was sent.
+"notes/404.html-dev" = [20526] # A failed write says whether the page was offline before it was sent.
 # The note editor settles cancelled composition and keeps ordered argument checks.
 "notes/routes/1.html-dev" = [2310, 19870] # A failed write says whether the page was offline before it was sent.
 # The measured window spends its opening mark on the first route verb.

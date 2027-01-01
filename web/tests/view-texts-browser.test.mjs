@@ -102,8 +102,9 @@ afterAll(async () => {
   if (work) rmSync(work, { recursive: true, force: true });
 });
 
-/** Runs `check` on a page of each browser at once, against a server whose publication it can replace. */
-async function each(form, locale, check, { errors: expected = [], ...options } = {}) {
+/** Runs `check` on a page of each browser at once, against a server whose publication it can replace.
+ *  `handled` matches errors that a browser reports although the page has caught them. */
+async function each(form, locale, check, { errors: expected = [], handled, ...options } = {}) {
   await Promise.all(browsers.map(async (browser, i) => {
     let site = sites[form + ' now'];
     const asked = [], held = new Map(), refused = new Set();
@@ -122,7 +123,7 @@ async function each(form, locale, check, { errors: expected = [], ...options } =
     try {
       const page = await context.newPage(), errors = [];
       page.setDefaultTimeout(15000);
-      page.on('pageerror', error => errors.push(error.message));
+      page.on('pageerror', error => { if (!handled?.test(error.message)) errors.push(error.message); });
       // Records every text that a view has shown, also for a moment.
       await page.addInitScript(() => {
         window.seen = [];
@@ -256,7 +257,8 @@ for (const form of forms) {
       await visit(3);
       await line(page, 1).filter({ hasText: 'en new v3 1' }).waitFor();
       expect(await opened(page)).not.toBe(document);
-    });
+      // The old region is gone. WebKit compares the 404 page with the hash of the region.
+    }, { handled: /\/regions\/[\w-]{43}\.js due to access control checks\.$/ });
   }, 60000);
 
   test(`${form}: a file that does not arrive leaves the page usable`, () => each(form, 'de', async ({

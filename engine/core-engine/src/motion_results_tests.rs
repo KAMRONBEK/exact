@@ -345,6 +345,30 @@ fn playback_that_the_system_discards_still_runs_the_action() {
 }
 
 #[test]
+fn a_push_from_another_element_takes_over_no_motion_of_the_card() {
+    // The first line of the log pushes the card down. A new height starts a track of its own.
+    let timed = DECK.replace("translate 300ms", "height 300ms");
+    let grown = timed.replace("height=40", "height=(log == \"tick, \" ? 60 : 40)");
+    assert_ne!(timed, grown);
+    for (source, verdict) in [
+        (DECK, Verdict::Accepted),
+        (&timed, Verdict::Accepted),
+        (&grown, Verdict::Dropped),
+    ] {
+        for outcome in ["finished", "cancelled"] {
+            let mut screen = Screen::with(source);
+            screen.press("grade");
+            let ticket = screen.show(&["opacity"])[0].0;
+            screen.press("tick");
+            let card = screen.node("card");
+            let pushed = screen.engine.take_revision().unwrap().unwrap();
+            assert!(pushed.nodes.iter().any(|row| row.node == card));
+            assert_eq!(screen.answer(ticket, outcome), verdict, "{outcome}");
+        }
+    }
+}
+
+#[test]
 fn restart_session_discards_unfinished_motions() {
     let mut screen = Screen::open();
     screen.press("grade");

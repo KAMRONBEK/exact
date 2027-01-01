@@ -1,7 +1,7 @@
 //! Runs the action of `motion("id", then=action)` once the host reports that the element has
 //! finished the motion of that update (LLP 1172.012 E13).
 use super::*;
-use exact_scene::{Revision, Side};
+use exact_scene::{Node, Revision, Side, Snapshot};
 
 /// Where the update of a motion is.
 #[cfg(feature = "motion-results")]
@@ -18,6 +18,7 @@ pub(super) struct Motion {
     ticket: u32,
     node: u32,
     generation: u32,
+    height: f32,
     /// Until the host has asked with `take_awaited_motions`.
     #[cfg(feature = "motion-results")]
     awaited: Option<Update>,
@@ -44,14 +45,29 @@ impl exact_scene::Visit for Rewrites<'_> {
     }
 }
 
-fn changes(revision: &Revision, node: u32) -> bool {
+fn changes(scene: &Snapshot, revision: &Revision, motion: &Motion) -> bool {
+    let node = motion.node;
     let mut rows = Rewrites {
         revision,
         node,
-        found: revision.nodes.iter().any(|row| row.node == node),
+        found: revision
+            .nodes
+            .iter()
+            .any(|row| row.node == node && animates_box(scene, motion, row)),
     };
     exact_scene::each_side(&mut rows);
     rows.found
+}
+
+/// Whether a new box of the element starts a track of its own. Without a layout or height
+/// transition, content that pushes the element away leaves its motions alone.
+fn animates_box(scene: &Snapshot, motion: &Motion, row: &Node) -> bool {
+    const HEIGHT: u32 = 8;
+    const LAYOUT: u32 = 16;
+    let timed = scene
+        .row::<exact_scene::Transform>(motion.node)
+        .map_or(0, |(transform, _)| transform.transitions);
+    timed & LAYOUT != 0 || timed & HEIGHT != 0 && row.height != motion.height
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -127,6 +143,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(feature = "motion-results")]
                 awaited: Some(Update::Still),
                 generation: item.map_or(0, |item| item.node.generation),
+                height: item.map_or(0., |item| item.node.height),
                 exit: (node != 0 && item.is_none()).then(exit),
                 changed: 0,
             }
@@ -227,11 +244,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .iter_mut()
             .filter(|m| m.node != 0 && m.exit.is_none())
         {
-            let live = scene.item(motion.node).map(|item| item.node.generation);
-            let gone = live != Some(motion.generation);
-            if gone || changes(revision, motion.node) {
+            let live = scene.item(motion.node).map(|item| item.node);
+            let gone = live.map(|node| node.generation) != Some(motion.generation);
+            if gone || changes(scene, revision, motion) {
                 motion.changed = revision.header.revision;
             }
+            motion.height = live.map_or(0., |node| node.height);
             if gone {
                 motion.node = 0;
             }
