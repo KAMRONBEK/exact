@@ -644,8 +644,8 @@
         "ignores-removal"
       ],
       "infrastructure": false,
-      "find": "    if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }\n    removed.forEach { remove($0) }\n    adoptRecycledViews(recycled)\n",
-      "replace": "    if whole { for id in objectIDs where snapshot.node(id) == nil { remove(id) } }\n    if !seeded(\"ignores-removal\") { removed.forEach { remove($0) } }\n    adoptRecycledViews(recycled)\n"
+      "find": "    removed.forEach(retire)\n",
+      "replace": "    if !seeded(\"ignores-removal\") { removed.forEach(retire) }\n"
     },
     {
       "file": "ApplierApply.swift",

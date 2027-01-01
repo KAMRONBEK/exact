@@ -331,3 +331,27 @@ fn a_world_refuses_a_strip_at_check_and_build() {
         .unwrap();
     assert_eq!(refusal.message, failure.to_string());
 }
+
+#[test]
+fn only_apps_that_can_show_tab_lists_link_the_reuse_check() {
+    for (role, reloadable, expected) in [
+        (r#""group""#, false, false),
+        (r#""group""#, true, true),
+        (r#""tablist""#, false, true),
+        (r#"(on ? "group" : "tablist")"#, false, true),
+    ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  state on = false\n  view:\n    row role={role}\n"
+        ))
+        .unwrap();
+        let mut hooks = swift_hooks::SwiftHooks::default();
+        hooks.select_event_fields(&plan, reloadable);
+        let mut sources = vec![];
+        sources.applier_sources(&hooks, false);
+        assert_eq!(
+            sources.iter().any(|p| p.ends_with("TabReuse.swift")),
+            expected,
+            "{role}, reloadable={reloadable}"
+        );
+    }
+}

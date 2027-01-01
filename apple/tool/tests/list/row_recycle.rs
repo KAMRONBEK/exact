@@ -88,6 +88,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
     let cases = [
         ("", ""),
         ("pager", ""),
+        ("tablist", ""),
         ("no-recycle", ""),
         ("field-pair", ""),
         ("", "press"),
@@ -121,7 +122,7 @@ fn row_recycle_seed_wrapper_anchors_match_current_swift_sources() -> Result<()> 
             "xcrun.py anchor check failed for mode={mode:?} seed={seed:?}: {}",
             String::from_utf8_lossy(&output.stderr)
         );
-        if mode == "pager" {
+        if ["pager", "tablist"].contains(&mode) {
             continue;
         }
         let reports = fs::read_to_string(scratch.join("row-recycle-probe/Reports.swift"))
@@ -1009,7 +1010,9 @@ fn build_list_probe(mode: &str) -> Result<(tempfile::TempDir, Product)> {
     path.push(":");
     path.push(&search);
     let output = Command::new(env!("CARGO_BIN_EXE_exact-apple-tool"))
-        .args(["build", "simulator", "--app"])
+        .args(["build", "simulator"])
+        .args((mode == "tablist").then_some("core"))
+        .arg("--app")
         .arg(source)
         .env("PATH", path)
         .env("EXACT_ROW_RECYCLE_TOOL_PATH", search)
@@ -1146,5 +1149,45 @@ fn kana_move() -> Result<()> {
         );
     }
     device.delete()?;
+    Ok(())
+}
+
+#[test]
+#[ignore = "compares UIKit control identities across screen and list replacements"]
+fn tablist_reuse() -> Result<()> {
+    let (_scratch, product) = build_list_probe("tablist")?;
+    let mut device = Simulator::named(&format!("tablist-{}", std::process::id()))?;
+    device.install(&product)?;
+    let report = run_check(&mut device, &product, "tablist")?;
+    device.delete()?;
+    eprintln!("{report}");
+    assert!(report.get("failure").is_none(), "{report}");
+    for key in ["leaving", "entering", "pairedIn", "pairedOut"] {
+        assert_eq!(report[key], 0, "{report}");
+    }
+    for key in [
+        "retainedIn",
+        "retainedOut",
+        "textIn",
+        "textOut",
+        "pooledWrapper",
+    ] {
+        assert_eq!(report[key], false, "{report}");
+    }
+    for key in [
+        "focused",
+        "fieldOut",
+        "fieldIn",
+        "mounted",
+        "unnamed",
+        "newImage",
+        "flattened",
+    ] {
+        assert_eq!(report[key], true, "{report}");
+    }
+    assert!(report["plain"].as_u64().unwrap() >= 3);
+    assert_eq!(report["tabs"], report["plain"]);
+    assert_eq!(report["reusedTabs"], report["tabs"]);
+    assert_eq!(report["reused"], report["plain"]);
     Ok(())
 }

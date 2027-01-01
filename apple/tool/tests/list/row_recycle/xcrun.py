@@ -63,6 +63,10 @@ elif links_text.count(open_hook) == 1:
 else:
     sys.exit("Links.swift: expected one attachAcceptanceSuites declaration")
 
+if mode == "tablist":
+    args.append(str(fixtures / "TabChecks.swift"))
+    run_xcrun()
+
 if mode == "kana":
     slide = "    policy.finish(in: session, shift: shift)"
     discard = '    if CommandLine.arguments.contains("discard-origin") { return }\n' + slide
@@ -87,7 +91,7 @@ if mode == "pager":
     transfer = "  guard revision.header.whole == 0,"
     disable = '  if CommandLine.arguments.contains("--original") { return [] }\n'
     edit("PageReuse.swift", [(transfer, disable + transfer)])
-    guard = "    let recycle = prepareRowRecycle(snapshot, revision, removed)"
+    guard = "    let planned = prepareRowRecycle(snapshot, revision, removed)"
     fresh = "          view = returning ?? makeControlView(self, type) ?? type.init()"
     paint = "takePooledLayer() ?? CALayer()"
     edit("ApplierApply.swift", [

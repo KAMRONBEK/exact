@@ -17,6 +17,7 @@ impl SwiftHooks {
         self.press_activation =
             self.press_detail || selection::has_role(plan, &["option", "treeitem", "gridcell"]);
         self.key_target = reads("KeyboardEvent", "target");
+        self.tab_lists = reloadable || selection::may_have_role(plan, &["tablist"]);
         self.press_pointer = reads("MouseEvent", "pointerType");
         self.key_caps = reads("KeyboardEvent", caps);
         self.press_caps = reads("MouseEvent", caps);

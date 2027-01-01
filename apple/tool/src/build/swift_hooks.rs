@@ -683,6 +683,7 @@ pub(super) struct SwiftHooks {
     pub accessibility: bool,
     pub colour_scopes: bool,
     pub row_recycle: bool,
+    pub tab_lists: bool,
     pub moving_mounts: bool,
     pub ordered_materials: bool,
     pub recycled_glass_groups: bool,

@@ -14,16 +14,19 @@ extension SessionView {
     func paintChildren(_ id: UInt32, in snapshot: Snapshot) -> [UInt32] { snapshot.children(id) }
     private func finishMount(_: UInt32, ordering: Bool, framing: Bool) {}
   #endif
-  func remove(_ id: UInt32) {
+  func remove(_ id: UInt32, pool: Bool = true) {
     retireAccess(id)
-    removePresentation(id)
+    removePresentation(id, pool: pool)
   }
   func detachView(_ id: UInt32, _ view: UIView, pool: Bool = true) {
-    if !pool || chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
+    let reusable = pool && !insideTabList(snapshot, id)
+    if !reusable || chromeOwnsReadoutView(self, id, view) || !poolRemovedView(id, view) {
       view.removeFromSuperview()
     }
   }
-  private func removePresentation(_ id: UInt32, hold: (UIView) -> Bool = { _ in false }) {
+  private func removePresentation(
+    _ id: UInt32, pool: Bool = true, hold: (UIView) -> Bool = { _ in false }
+  ) {
     prepareExitMotionHook(self, id)
     #if IMAGES
       #if !(NAVIGATION || ALERTS)
@@ -69,7 +72,7 @@ extension SessionView {
       retireScrollInset(id, view, keepingDisplay: departing)
     #endif
     retireScrollEdgeHook(self, id, view, departing)
-    if let view, detach { detachView(id, view) }
+    if let view, detach { detachView(id, view, pool: pool) }
     if let view { retireHatch(self, view) }
     #if APPEARANCE
       groupedLines.retire(id, departing)
@@ -141,7 +144,8 @@ extension SessionView {
     #endif
   }
   func update(
-    _ id: UInt32, skipAccess: Bool = false, hold: (UIView) -> Bool = { _ in false },
+    _ id: UInt32, skipAccess: Bool = false, pool: Bool = true,
+    hold: (UIView) -> Bool = { _ in false },
     onViewSwap: () -> Void = {}
   ) {
     guard let snapshot = snapshot, let n = snapshot.node(id) else { return }
@@ -156,10 +160,10 @@ extension SessionView {
     applyViewlessHint(n, snapshot)
     switch presentationTier(n, snapshot) {
     case .nothing:
-      removePresentation(id, hold: hold)
+      removePresentation(id, pool: pool, hold: hold)
     case .layer:
       #if APPEARANCE
-        if views[id] != nil { removePresentation(id, hold: hold) }
+        if views[id] != nil { removePresentation(id, pool: pool, hold: hold) }
         let item = layers[id] ?? returningLayer(self, id) ?? takePooledLayer() ?? CALayer()
         suppressLayerActions(item)
         layers[id] = item
@@ -181,7 +185,7 @@ extension SessionView {
       #if ACCESSIBILITY
         type = separatorViewType(self, id, type)
         type = progressType(n) ?? type
-        if recreatesOnState(id) { remove(id) }
+        if recreatesOnState(id) { remove(id, pool: pool) }
       #endif
       type = keySurfaceType(self, n, type)
       #if TYPOGRAPHY
@@ -198,7 +202,7 @@ extension SessionView {
       if let held = views[id], Swift.type(of: held) != type || hatchBindingLost(self, id, held) {
         // A side row can change the view class without changing the node or its frame.
         onViewSwap()
-        remove(id)
+        remove(id, pool: pool)
       }
       #if APPEARANCE
         if layers[id] != nil && views[id] == nil { removePresentation(id) }
@@ -208,7 +212,7 @@ extension SessionView {
         view = held
       } else {
         let returning = returningView(self, id, type)
-        if returning == nil, let pooled = takePooledView(type) {
+        if returning == nil, !insideTabList(snapshot, id), let pooled = takePooledView(type) {
           (view, views[id], pooled.tag) = (pooled, pooled, Int(id))
           worked("created", id)
           if let identifier = testIdentifier(id) { view.accessibilityIdentifier = identifier }
@@ -636,3 +640,5 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 }
 
 @inline(__always) private func returningLayer(_: some UIView, _: UInt32) -> CALayer? { nil }
+
+@inline(__always) private func insideTabList<T>(_: T?, _: UInt32) -> Bool { false }

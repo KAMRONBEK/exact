@@ -1,0 +1,35 @@
+component App:
+  state covered = false
+  state named = true
+  state note = ""
+  state rows: number[] = range(10000)
+  action hide:
+    named = false
+  action flip:
+    covered = !covered
+    named = true
+  view:
+    column padding=48 gap=16:
+      if covered:
+        row:
+          button "Rice" press=flip appearance="none"
+          button "Tea" press=flip appearance="none"
+      else:
+        row role="tablist" aria-label="Sections":
+          button "One" role="tab" aria-selected=true press=flip appearance="none"
+          button "Two" role="tab" aria-selected=false press=flip appearance="none"
+      row role=(covered ? "group" : "tablist"):
+        column:
+          button "Fixed" press=flip appearance="none"
+          column width=96 height=24 overflow=(covered ? "visible" : "clip"):
+            text "Words"
+          image "assets/card.png" alt=(named ? "Card" : "") width=24 height=24
+          button (named ? "Hide" : "Hidden") press=hide appearance="none"
+          row role="group" aria-label="Notes" background-color="#eeeeee":
+            input bind=note aria-label="Note"
+      list virtualized=true height=96 estimated-item-height=32:
+        for n in rows key=n:
+          row height=32:
+            row role=(n >= 5000 ? "tablist" : "group"):
+              column:
+                button `Item ${n}` press=flip appearance="none"
