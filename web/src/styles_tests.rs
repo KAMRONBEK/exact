@@ -74,7 +74,7 @@ fn quoted(values: &[&str]) -> Vec<(String, String)> {
 }
 
 /// The representative values of a printer, as `(authored, reference CSS)`.
-fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
+pub(crate) fn values(id: StyleId, printer: Printer) -> Vec<(String, String)> {
     let pairs = |p: &[(&str, &str)]| {
         p.iter()
             .map(|(a, r)| (a.to_string(), r.to_string()))

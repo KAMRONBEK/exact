@@ -505,6 +505,14 @@ fn placement_extent(GridPlacement { start, end }: &GridPlacement) -> u32 {
     }
 }
 
+/// Both the compiler and a host projecting a compiled plan need these style grammars.
+pub fn link_style_grammars() {
+    exact_kernel_style::style::link_backdrop_filter();
+    exact_kernel_style::style::link_segments();
+    exact_kernel_style::style::link_wide_colors();
+    exact_kernel_style::timeline::link();
+}
+
 /// Only the kernel's row grammar is independent of the node's fonts and scope.
 #[derive(Default)]
 pub(crate) struct StyleValidationCache {
@@ -521,10 +529,7 @@ impl StyleValidationCache {
         web: bool,
     ) -> Result<(), StyleValueError> {
         let probe = self.probe.get_or_insert_with(|| {
-            exact_kernel_style::style::link_backdrop_filter();
-            exact_kernel_style::style::link_segments();
-            exact_kernel_style::style::link_wide_colors();
-            exact_kernel_style::timeline::link();
+            link_style_grammars();
             StyleProps::default()
         });
         match value {

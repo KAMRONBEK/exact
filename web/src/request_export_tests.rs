@@ -363,7 +363,9 @@ fn request_export_rollback_leaves_a_completed_sibling_loadable() {
         .unwrap()
         .archive(&census, &prepared.plan)
         .unwrap();
-    let pending = archive.stage(parent.path(), &digests).unwrap();
+    let pending = archive
+        .stage(parent.path(), &digests, &prepared.files)
+        .unwrap();
     let built = build_public(&second, None, &["lookup"]);
     assert_eq!(built.exit_code, 0, "{:?}", built.findings);
     let error = output::publish_with_measure(&first.out, prepared.files, crate::Measure::RawOnly)
@@ -624,4 +626,37 @@ fn request_markup_keeps_the_row_targets_of_the_published_script() {
     for name in ["entry", "anchor", "tip"] {
         assert_eq!(page.html.matches(&format!(r#"id="{name}@"#)).count(), 2);
     }
+}
+
+#[test]
+fn request_export_checks_the_staged_server_before_publishing() {
+    let app = app_of(MANIFEST, FIXTURE, &[("app.ts", APP)]);
+    let parent = tempfile::tempdir().unwrap();
+    let site = release_at(app.path(), parent.path().join("site"));
+    let mut census = Census::default();
+    census.offline = true;
+    census.prepare_requests = Some(Preparation::for_export(&["lookup"]));
+    let mut prepared = crate::prepare_recorded(&site, &mut census).unwrap();
+    let server = prepared
+        .server
+        .unwrap()
+        .archive(&census, &prepared.plan)
+        .unwrap();
+
+    // The file's digest will match. Only projecting the archived plan can catch this change.
+    let html = prepared.files.get_mut("routes/1.html").unwrap();
+    let original = std::str::from_utf8(html).unwrap();
+    *html = original.replacen("<main ", "<main hidden ", 1).into_bytes();
+    let error = output::publish_recorded(
+        &site.out,
+        prepared.files,
+        prepared.receipt,
+        &mut prepared.assets,
+        crate::Measure::RawOnly,
+        Some(server),
+    )
+    .err()
+    .expect("a mismatched document was published");
+    assert!(error.message.contains("routes/1.html"), "{error:?}");
+    assert_eq!(parent.path().read_dir().unwrap().count(), 0);
 }

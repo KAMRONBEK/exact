@@ -368,9 +368,10 @@ impl Archive {
     pub(crate) fn stage(
         mut self: Box<Self>,
         parent: &Path,
-        files: &BTreeMap<String, String>,
+        digests: &BTreeMap<String, String>,
+        files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<Staged, Box<Diagnostic>> {
-        self.files.clone_from(files);
+        self.files.clone_from(digests);
         let write = || -> io::Result<_> {
             let bytes = serde_json::to_vec(&self)?;
             // Each build owns its file until the site is published. Identical releases can overlap.
@@ -390,14 +391,33 @@ impl Archive {
                 sha256: digest(&bytes),
             })
         };
-        write().map_err(|e| {
+        let staged = write().map_err(|e| {
             diagnostic::refusal(
                 diagnostic::IO,
                 format!("Cannot write the private request server: {e}"),
                 "Choose a UTF-8 output path with a writable parent",
             )
-            .into()
-        })
+        })?;
+        let public = std::mem::take(&mut self.public);
+        drop(self);
+        // Reopen the private file before either part is published. The publisher already
+        // has the documents and every file's digest, including large media.
+        let verify = || {
+            let archive = read_archive(&staged.file, &staged.sha256)?;
+            if archive.files != *digests || archive.public != public {
+                return Err("The private request server lost files or public sources".into());
+            }
+            let config = Preparation {
+                public,
+                origin: None,
+                export: true,
+            };
+            restore(archive, files, config)
+        };
+        verify().map_err(|why| {
+            diagnostic::unsupported(why, "Serve the published page without --request-server")
+        })?;
+        Ok(staged)
     }
 }
 
@@ -436,6 +456,23 @@ fn load(
     sources: &[&str],
     origin: Option<String>,
 ) -> Result<Server, String> {
+    let mut archive = read_archive(private, sha256)?;
+    let public = names(sources);
+    if let Some(name) = public.difference(&archive.public).next() {
+        return Err(format!(
+            "The build did not allow {name}() as a public source. Remove it from the host's list."
+        ));
+    }
+    let files = publication(directory, std::mem::take(&mut archive.files))?;
+    let config = Preparation {
+        public,
+        origin,
+        export: false,
+    };
+    restore(archive, &files, config)
+}
+
+fn read_archive(private: &Path, sha256: &str) -> Result<Archive, String> {
     let bytes =
         fs::read(private).map_err(|e| format!("Cannot read the private request server: {e}"))?;
     if digest(&bytes) != sha256 {
@@ -451,13 +488,15 @@ fn load(
                 .into(),
         );
     }
-    let public = names(sources);
-    if let Some(name) = public.difference(&archive.public).next() {
-        return Err(format!(
-            "The build did not allow {name}() as a public source. Remove it from the host's list."
-        ));
-    }
-    let files = publication(directory, archive.files)?;
+    Ok(archive)
+}
+
+fn restore(
+    archive: Archive,
+    files: &BTreeMap<String, Vec<u8>>,
+    config: Preparation,
+) -> Result<Server, String> {
+    contract_lower::cx::link_style_grammars();
     let bytes = STANDARD
         .decode(archive.plan)
         .map_err(|_| "Invalid request plan encoding")?;
@@ -466,11 +505,7 @@ fn load(
     let mut plan = Plan::new(&raw);
     plan.router_cache = Some(&cache);
     let mut census = Census::default();
-    census.prepare_requests = Some(Box::new(Preparation {
-        public,
-        origin,
-        export: false,
-    }));
+    census.prepare_requests = Some(Box::new(config));
     census.title = archive.pages.title.clone();
     census.lang = archive.lang;
     census.edit_scheme = match archive.scheme.as_str() {
@@ -527,7 +562,7 @@ fn load(
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
     let server =
-        Server::from_pages(&plan, &census, archive.pages, &files, true).map_err(|d| d.message)?;
+        Server::from_pages(&plan, &census, archive.pages, files, true).map_err(|d| d.message)?;
     server.check_documents()?;
     Ok(server)
 }

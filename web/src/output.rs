@@ -801,7 +801,7 @@ pub(crate) fn publish_recorded(
     let digests = artifacts.iter().map(|a| a.revision.clone());
     let digests = names.iter().cloned().zip(digests).collect();
     let private = server
-        .map(|server| server.stage(parent, &digests))
+        .map(|server| server.stage(parent, &digests, &files))
         .transpose()?;
     let mut receipt = receipt
         .map(|r| r.stage(out, stage.path(), digests))

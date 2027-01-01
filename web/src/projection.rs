@@ -27,6 +27,8 @@ pub(crate) mod nodes;
 #[cfg(test)]
 #[path = "nodes_tests.rs"]
 mod nodes_tests;
+#[cfg(test)]
+pub(crate) use nodes_tests::view_value;
 #[path = "painted_reads.rs"]
 mod painted_reads;
 #[path = "props.rs"]
@@ -45,6 +47,8 @@ use cold_outlet::{pattern_key_is_stable, ColdOutlet};
 use element::{open, OpenElement};
 use emit::emit;
 use painted_reads::{mounted_live_style_choice, painted_viewport_reads};
+#[cfg(test)]
+pub(crate) use styles_tests::values as style_values;
 
 // The input keeps its place in the parent layout unless its form is itself a split pane.
 pub(crate) const SUBMIT_FORM_STYLE: &str = "display:contents";

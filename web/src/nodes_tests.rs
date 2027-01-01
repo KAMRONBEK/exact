@@ -160,6 +160,15 @@ fn projection(kind: N, property: Option<(P, &str)>, tag_name: &str) -> (String, 
     (page.html, live)
 }
 
+pub(crate) fn view_value(id: P) -> Option<String> {
+    let props::Disposition::Attribute(_, printer, target) = props::disposition(id) else {
+        return None;
+    };
+    target
+        .accepts("div", nodes::HTML)
+        .then(|| prop_values(printer, id).remove(0).0)
+}
+
 fn prop_values(printer: props::Printer, id: P) -> Vec<(String, String)> {
     if id == P::Scope {
         return ["row", "col"]

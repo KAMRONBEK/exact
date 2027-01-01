@@ -956,3 +956,6 @@ fn a_private_server_belongs_to_one_publication_and_can_only_narrow_its_sources()
 
 #[path = "request_export_tests.rs"]
 mod export;
+
+#[path = "request_properties_tests.rs"]
+mod properties;
