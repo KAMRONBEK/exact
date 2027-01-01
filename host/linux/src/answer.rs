@@ -139,6 +139,7 @@ impl Mailbox {
         test,
         feature = "app-code",
         feature = "data-actor",
+        feature = "script-worker",
         feature = "services"
     ))]
     pub(crate) fn wake(&self) {
