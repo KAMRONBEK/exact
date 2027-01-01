@@ -143,6 +143,89 @@ fn make_mock_transfers(
 }
 
 #[test]
+fn a_second_window_joins_a_running_download() {
+    let dir = tempfile::tempdir().unwrap();
+    let (send, receive) = mpsc::channel();
+    let cancelled = Arc::new(Mutex::new(Vec::new()));
+    let client = Arc::new(MockTransferHttp {
+        mode: Arc::new(Mutex::new(Box::new(move |_, _, cb| send.send(cb).unwrap()))),
+        cancelled: cancelled.clone(),
+    });
+    let app = crate::app_code::AppIdentity::new("test.download", false);
+    let first = app
+        .transfers
+        .window(
+            dir.path().into(),
+            "net.fetch https://first.test",
+            Arc::new(move || Ok(client.clone())),
+        )
+        .unwrap();
+    let download = |id: &str, host: &str| TransferSpec {
+        id: id.into(),
+        direction: TransferDirection::Download,
+        url: format!("https://{host}.test/note"),
+        method: HttpMethod::Get,
+        headers: Vec::new(),
+        file_path: dir.path().join(id).to_string_lossy().into_owned(),
+        user_initiated: None,
+    };
+    first.start(download("note", "first")).unwrap();
+    let finish = receive.try_recv().unwrap();
+    let second = app
+        .clone()
+        .transfers
+        .window(
+            dir.path().into(),
+            "net.fetch https://second.test",
+            Arc::new(|| panic!("restarted")),
+        )
+        .unwrap();
+    let state = || second.status("note").unwrap().unwrap().state;
+    assert_eq!(state(), TransferState::Running);
+    let listen = |backend: &DesktopTransferBackend| {
+        let (updates, received) = mpsc::channel();
+        backend.set_listener(Arc::new(move |event| {
+            updates.send(event.bytes_done).unwrap()
+        }));
+        received
+    };
+    let original = listen(&first);
+    let received = listen(&second);
+    finish(HopEvent::Head {
+        status: 200,
+        headers: vec![],
+    });
+    finish(HopEvent::Progress {
+        upload: false,
+        bytes_done: 2,
+        bytes_total: Some(4),
+    });
+    assert_eq!(original.try_recv().unwrap(), 2);
+    assert_eq!(received.try_recv().unwrap(), 2);
+    drop(first);
+    assert!(cancelled.lock().unwrap().is_empty());
+    finish(HopEvent::FileDone { bytes_written: 4 });
+    assert_eq!(state(), TransferState::Completed);
+    assert_eq!(received.try_recv().unwrap(), 4);
+    assert_eq!(original.try_recv(), Err(mpsc::TryRecvError::Disconnected));
+    assert!(second.start(download("blocked", "first")).is_err());
+    assert!(receive.try_recv().is_err());
+    second.start(download("next", "second")).unwrap();
+    let _pending = receive.try_recv().unwrap();
+    drop(second);
+    let count = cancelled.lock().unwrap().len();
+    assert_eq!(count, 1);
+    let reopened = app
+        .transfers
+        .window(dir.path().into(), "", Arc::new(|| panic!()))
+        .unwrap();
+    assert_eq!(
+        reopened.status("next").unwrap().unwrap().state,
+        TransferState::Failed
+    );
+}
+
+#[test]
 fn item_9_10_11_desktop_transfers_duplicate_forget_upload_reply_and_404() {
     let dir = std::env::temp_dir().join(format!(
         "exact-desk-tx-rep-{}-{}",

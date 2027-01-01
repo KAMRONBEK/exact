@@ -855,20 +855,12 @@ fn program_for(
         .iter()
         .map(|(name, hash, _)| (name, hash))
         .collect();
-    if !libraries.is_empty() {
-        lookup.push_str("fn library(name: &str) -> Result<std::path::PathBuf, String> {\n");
-        if portable {
-            lookup.push_str("match name {\n");
-            for (name, digest) in &libraries {
-                lookup.push_str(&format!(
-                    "{name:?} => exact_windows_app::modules::library(name, {digest:?}, include_bytes!({name:?})),\n"
-                ));
-            }
-            lookup.push_str("_ => Err(name.into()), }\n");
-        } else {
-            lookup.push_str("Ok(name.into())\n");
+    if portable {
+        for (i, (name, digest)) in libraries.iter().enumerate() {
+            lookup.push_str(&format!(
+                "    let library{i} = exact_windows_app::modules::shared_library(|| exact_windows_app::modules::library({name:?}, {digest:?}, include_bytes!({name:?})));\n"
+            ));
         }
-        lookup.push_str("}\n");
     }
     if let Some((digest, capture)) = surface {
         extra_args.push_str(&format!(", {digest:?}"));
@@ -964,14 +956,28 @@ fn program_for(
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
-        let argument = if name == "reminders" { activation } else { "" };
+        let argument = if let Some(i) = stage
+            .libraries
+            .iter()
+            .position(|(module, _)| module == name)
+        {
+            if portable {
+                format!("&library{i}()?")
+            } else {
+                format!("std::path::Path::new({:?})", stage.libraries[i].1.file())
+            }
+        } else if name == "reminders" {
+            activation.to_owned()
+        } else {
+            String::new()
+        };
         packages.push_str(&format!("{name}::package({argument})?, "));
     }
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
 {modules}
-{lookup}
 fn main() {{
+{lookup}
     use exact_windows_app::modules::{{main, Runner}};
     main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]), &{libraries:?}{extra_args});
 }}

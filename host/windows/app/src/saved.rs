@@ -32,6 +32,15 @@ pub struct Folder {
     _lock: fs::File,
 }
 
+// A concurrent fork can keep a duplicate descriptor until exec. Closing
+// our descriptor alone would leave the lock with the child in the meantime.
+#[cfg(unix)]
+impl Drop for Folder {
+    fn drop(&mut self) {
+        let _ = self._lock.unlock();
+    }
+}
+
 impl Folder {
     /// The result is empty while another process of this app has the folder.
     pub fn open(path: PathBuf) -> Result<Option<Self>, String> {

@@ -214,6 +214,10 @@ component Note(id: string):
 
 **Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share.
 
+If the app posts reminders, a click on a saved reminder goes to the oldest window still open. Try posting one from the first window, pressing **New window** and closing the first. The second window now receives the click. Under `exact dev`, a click belongs to the window that posted the reminder and does nothing once that window closes.
+
+Background file transfers from compiled app code belong to the app. Start a download, open a second window and look up the same transfer ID there. You can follow it to completion even if you close the first window.
+
 - Values with `persist`, the unfinished writes and the pictures kept on the computer belong to the app, so every window shares them.
 - Each window opens at the size and place where the person last closed one in its place: the first, the second and so on.
 - `exact test windows` drives one window. A test stops at the step that opens another and does not pass.

@@ -343,14 +343,44 @@ pub fn library(name: &str, digest: [u8; 32], bytes: &[u8]) -> Result<PathBuf, St
     Ok(path)
 }
 
+/// Resolve once per app. A worker can still load the library after its window closes.
+#[cfg(any(test, feature = "portable"))]
+pub fn shared_library(
+    open: impl Fn() -> Result<PathBuf, String>,
+) -> impl Fn() -> Result<PathBuf, String> {
+    let path = std::sync::OnceLock::new();
+    move || path.get_or_init(&open).clone()
+}
+
+#[test]
+fn a_hundred_windows_share_one_verified_provider_file() {
+    use sha2::{Digest, Sha256};
+    let root = tempfile::tempdir().unwrap();
+    let opened = std::cell::Cell::new(0);
+    let library = shared_library(|| {
+        let (path, _held) = unpack(
+            root.path(),
+            "meter.dll",
+            Sha256::digest(b"meter").into(),
+            b"meter",
+        )?;
+        opened.set(opened.get() + 1);
+        Ok(path)
+    });
+    let path = library().unwrap();
+    for _ in 1..100 {
+        assert_eq!(library().unwrap(), path);
+    }
+    assert_eq!(opened.get(), 1);
+}
+
 /// The entry of the program that the build generates.
 pub fn main(
     runner: Runner,
     identity: &'static str,
-    #[cfg(not(feature = "toast-activation"))] packages: fn() -> Result<Vec<Package>, String>,
-    #[cfg(feature = "toast-activation")] packages: fn(
-        reminders::Activation,
-    ) -> Result<Vec<Package>, String>,
+    #[cfg(not(feature = "toast-activation"))] packages: impl Fn() -> Result<Vec<Package>, String> + Sync,
+    #[cfg(feature = "toast-activation")] packages: impl Fn(reminders::Activation) -> Result<Vec<Package>, String>
+        + Sync,
     libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "portable")] embedded: &[u8],
     #[cfg(all(feature = "portable", feature = "app-code"))] app_code: &[u8],
@@ -458,7 +488,7 @@ pub fn main(
                 ),
                 windows
             )))]
-            let load = link(identity, packages, folder);
+            let load = link(identity, &packages, folder);
             load(app, plan, page)?;
             #[cfg(feature = "toast-activation")]
             {
