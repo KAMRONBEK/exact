@@ -23,6 +23,9 @@ pub fn package_hybrid_to(
     plan: Option<&Plan>,
     assets: Option<&Path>,
 ) -> Result<HybridSizes> {
+    if stage.is_some() {
+        crate::check_plain_app(app)?;
+    }
     package(stage, app, output, plan, assets, false)
 }
 

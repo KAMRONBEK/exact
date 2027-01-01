@@ -195,6 +195,49 @@ fn write_contract(app: &Path, source: &str) {
     fs::write(app.join("app.contract"), source).unwrap();
 }
 
+#[test]
+fn prebuilt_hosts_refuse_the_picture_cache_before_staging() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write_contract(
+        app,
+        r#"source thumb(token: string) -> Image
+  url "https://photos.example/thumb"
+  header "Authorization" "Bearer {token}"
+
+component App
+  state account = "one"
+  resource picture = thumb(account)
+  view
+    text account
+"#,
+    );
+    fs::write(app.join("app.json"), r#"{"app":{"id":"org.example.photos","name":"Photos"},"host":{"android":{"pictureCache":{"account":"account","sources":["thumb"]}}}}"#).unwrap();
+    let plan = contract::compile(&fs::read_to_string(app.join("app.contract")).unwrap()).unwrap();
+    assert_eq!(
+        exact_core_link::android_picture_cache(&plan, &app.join("app.json"))
+            .unwrap()
+            .as_deref(),
+        Some("account,thumb")
+    );
+    let output = app.join("signed.apk");
+    for error in [
+        android::compile(app, Some(app), false).err(),
+        android::compile(app, Some(app), true).err(),
+        crate::check_plain_app(app).err(),
+        package_hybrid_to(Some(app), app, &output, None, None).err(),
+    ] {
+        let error = error.expect("prebuilt host accepted pictureCache");
+        assert!(
+            error.contains("host.android.pictureCache")
+                && error.contains("macOS or Linux")
+                && error.contains("without --host-pack"),
+            "{error}"
+        );
+    }
+    assert!(!output.exists());
+}
+
 fn hello_plan(app: &Path, body: &str) -> Plan {
     write_app(app, body);
     android::compile(app, Some(app), false).unwrap()

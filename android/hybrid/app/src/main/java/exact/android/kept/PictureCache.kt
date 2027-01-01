@@ -62,6 +62,11 @@ internal class PictureCache(private val root: File, private val lock: Any) {
         return File(root, UUID.randomUUID().toString()).also { it.mkdirs() }
     }
 
+    private fun discard(file: File) {
+        File(file.parentFile, ".writer").delete()
+        file.delete()
+    }
+
     fun entry(source: String, url: String, refresh: Boolean): Entry? = synchronized(lock) {
         val id = account?.takeIf { it.isNotEmpty() } ?: return null
         val hash = MessageDigest.getInstance("SHA-256")
@@ -74,8 +79,7 @@ internal class PictureCache(private val root: File, private val lock: Any) {
         val file = File(directory(), name)
         if (refresh) {
             // Discard before sending, even if the replacement cannot be stored.
-            File(file.parentFile, ".writer").delete()
-            file.delete()
+            discard(file)
         }
         Entry(file, login)
     }
@@ -88,6 +92,24 @@ internal class PictureCache(private val root: File, private val lock: Any) {
             } catch (_: IOException) {
                 null
             }
+        }
+
+        fun retry(
+            tracker: PendingHttpTracker,
+            id: Long,
+            disk: Executor,
+            bytes: ByteArray,
+            download: () -> Unit,
+        ) {
+            // A released request also fails decoding. Its file may still be good.
+            if (!tracker.complete(id)) return
+            disk.execute {
+                // Another window may have replaced the file during decode.
+                synchronized(lock) {
+                    if (read()?.contentEquals(bytes) == true) discard(file)
+                }
+            }
+            download()
         }
 
         fun receive(
@@ -109,7 +131,10 @@ internal class PictureCache(private val root: File, private val lock: Any) {
                     if (key.equals("Cache-Control", true)) {
                         when (field.substringBefore('=').trim().lowercase()) {
                             "no-store", "no-cache" -> return
-                            "max-age" -> if (field.substringAfter('=').trim().trim('"').toLongOrNull() == 0L) return
+                            "max-age" -> {
+                                val age = field.substringAfter('=').trim().trim('"').toLongOrNull()
+                                if (age != null && age <= 0L) return
+                            }
                         }
                     }
                 }
@@ -151,20 +176,32 @@ open class PictureCacheActivity : FileInputActivity() {
     }
 }
 
-internal fun ExactActivity.dispatchPictureFrame(frame: ByteArray) {
+internal fun ExactActivity.dispatchPictureFrame(frame: ByteArray) =
+    dispatchPictureFrame(frame, httpCoordinator.tracker, { account ->
+        disk.execute { pictureFiles.observe(account) }
+    }) { request, source, refresh ->
+        if (source.isEmpty()) dispatchHttp(request) else dispatchKept(request, source, refresh)
+    }
+
+internal inline fun dispatchPictureFrame(
+    frame: ByteArray,
+    tracker: PendingHttpTracker,
+    observe: (String) -> Unit,
+    dispatch: (DecodedHttpRequest, String, Boolean) -> Unit,
+): Boolean {
     val buffer = ByteBuffer.wrap(frame).order(ByteOrder.LITTLE_ENDIAN)
-    fun text() = ByteArray(buffer.int).also { buffer.get(it) }.toString(Charsets.UTF_8)
+    val text = { ByteArray(buffer.int).also { buffer.get(it) }.toString(Charsets.UTF_8) }
     val account = text()
     val names = List(buffer.int) { text() to (buffer.get().toInt() != 0) }
     val requests = HttpTransport.decodeRequestsFrame(frame.copyOfRange(buffer.position(), frame.size))
     check(names.size == requests.size)
-    disk.execute { pictureFiles.observe(account) }
-    if (requests.isNotEmpty()) httpCoordinator.tracker.noteInitialHttp()
+    observe(account)
+    if (requests.isNotEmpty()) tracker.noteInitialHttp()
     requests.forEachIndexed { i, request ->
         val (source, refresh) = names[i]
-        if (source.isEmpty() || account.isEmpty()) dispatchHttp(request)
-        else dispatchKept(request, source, refresh)
+        dispatch(request, if (account.isEmpty()) "" else source, refresh)
     }
+    return requests.isNotEmpty()
 }
 
 private fun ExactActivity.dispatchKept(r: DecodedHttpRequest, source: String, refresh: Boolean) {
@@ -183,14 +220,14 @@ private fun ExactActivity.dispatchKept(r: DecodedHttpRequest, source: String, re
                 val read = sourcePictures.expect(r.id)
                 sendHttp(r, url, schedule, r.headers, entry?.receive(disk, read) ?: read, false)
             }
-            if (bytes == null) {
+            if (entry == null || bytes == null) {
                 download()
             } else {
                 tracker.register(r.id)
                 sourcePictures.expect(r.id)(HttpReply(200, emptyList(), bytes)) { answer ->
                     schedule {
                         if (!answer.ok) {
-                            if (tracker.complete(r.id)) download()
+                            entry.retry(tracker, r.id, disk, bytes, ::download)
                         } else if (httpCoordinator.deliverOnOwner(r.id, answer)) drainOwner()
                     }
                 }

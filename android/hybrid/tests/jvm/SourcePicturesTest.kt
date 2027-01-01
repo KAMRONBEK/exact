@@ -7,6 +7,8 @@ import exact.android.images.SourcePictures
 import java.awt.image.BufferedImage
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.nio.file.Files
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
@@ -145,6 +147,22 @@ internal object SourcePicturesTest {
         check(400L !in answers && files() == 0)
     }
 
+    private fun testPictureSettlement() {
+        val tracker = PendingHttpTracker()
+        val frame = ByteBuffer.allocate(64).order(ByteOrder.LITTLE_ENDIAN)
+        // One request without a kept source. A synchronous refusal leaves no pending call.
+        frame.putInt(0).putInt(1).putInt(0).put(0)
+        frame.putInt(1).putLong(1).putInt(0)
+        repeat(4) { frame.putInt(0) }
+        var refused = false
+        val sent = dispatchPictureFrame(frame.array().copyOf(frame.position()), tracker, {}) { _, _, _ ->
+            refused = true
+        }
+        check(refused && !tracker.isSettled(sent))
+        val idle = dispatchPictureFrame(ByteArray(12), tracker, {}) { _, _, _ -> error("idle frame") }
+        check(tracker.isSettled(idle))
+    }
+
     private fun testKeptPictures() {
         val folder = File(root, "pictures")
         fun open() = PictureCache(folder, root).apply { observe("one") }
@@ -152,6 +170,9 @@ internal object SourcePicturesTest {
         fun entry(source: String = "thumb", url: String = "url", refresh: Boolean = false) =
             checkNotNull(cache.entry(source, url, refresh))
         val ok = HttpReply(200, listOf("Vary" to "Accept-Encoding"), png)
+        entry().save(ok)
+        PictureCache(folder, root).observe("")
+        check(entry().read() == null)
         entry().save(ok)
         cache = open()
         check(entry().read()!!.contentEquals(png))
@@ -175,7 +196,7 @@ internal object SourcePicturesTest {
         pictures.takeReleased()
         check(entry(url = "late").read() == null && entry().read() == null)
         for (header in listOf("Cache-Control" to "private, No-Store", "cache-control" to "no-cache",
-            "Cache-Control" to "max-age = 0", "Vary" to "Authorization")) {
+            "Cache-Control" to "max-age = 0", "Cache-Control" to "max-age=-1", "Vary" to "Authorization")) {
             entry().save(ok)
             entry(refresh = true).save(HttpReply(200, listOf(header), png))
             check(entry().read() == null)
@@ -184,11 +205,31 @@ internal object SourcePicturesTest {
         check(entry().read() == null)
         entry().save(ok)
         folder.walk().single { it.isFile && !it.name.startsWith('.') }.writeBytes(png.copyOf(30))
-        val damaged = entry().read()!!
-        ask(503, entry(refresh = true))
-        reply(HttpReply(200, emptyList(), damaged))
+        val damaged = entry()
+        val bytes = damaged.read()!!
+        val tracker = PendingHttpTracker()
+        tracker.register(503)
+        pictures.expect(503)(HttpReply(200, emptyList(), bytes)) { answer ->
+            owner.add {
+                check(answer.failureKind == HTTP_FAIL_DECODE)
+                damaged.retry(tracker, 503, { it.run() }, bytes) { ask(503, damaged) }
+            }
+        }
         owner.next()
-        check(failures[503] == HTTP_FAIL_DECODE && entry().read() == null)
+        reply(HttpReply(503, emptyList(), null))
+        owner.next()
+        check(entry().read() == null)
+
+        // A cancellation or a replacement while the decoder ran must spare the new file.
+        entry().save(ok)
+        damaged.retry(tracker, 503, { it.run() }, png) { error("cancelled") }
+        tracker.register(504)
+        damaged.retry(tracker, 504, { it.run() }, bytes) {}
+        check(entry().read()!!.contentEquals(png))
+        ask(505, entry(refresh = true))
+        reply(HttpReply(200, emptyList(), bytes))
+        owner.next()
+        check(failures[505] == HTTP_FAIL_DECODE && entry().read() == null)
 
         val directory = folder.listFiles()!!.single()
         val oldest = File(directory, "old")
@@ -210,6 +251,7 @@ internal object SourcePicturesTest {
         store = ImageStore(context, context.assets, transport, { it }) { ui.add { store.drainReadyUrls(ArrayList()) } }
         store.pictures = pictures
         try {
+            testPictureSettlement()
             testKeptPictures()
             testTwoHundredThumbnails(store)
             testReplies()

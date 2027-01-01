@@ -975,10 +975,12 @@ fn compile_for(
             root.to_owned()
         }
     });
-    if pack.is_some() && !relink {
-        return Ok((plan, pack));
-    }
-    if pack.is_none() {
+    if pack.is_some() {
+        crate::check_plain_app(app)?;
+        if !relink {
+            return Ok((plan, pack));
+        }
+    } else {
         crate::check_contract_app(app)?;
     }
     if link::plan_uses_custom_fonts(&plan)

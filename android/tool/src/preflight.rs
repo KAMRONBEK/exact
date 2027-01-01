@@ -82,7 +82,11 @@ pub(crate) fn check_contract_app(app: &Path) -> Result<()> {
 /// An app that a prepared Android host can serve.
 pub fn check_plain_app(app: &Path) -> Result<()> {
     check_contract_app(app)?;
-    if (crate::hybrid_verify::app_config(app)?.get("event_streams")).is_some() {
+    let config = crate::hybrid_verify::app_config(app)?;
+    if config.pointer("/host/android/pictureCache").is_some() {
+        return Err("A prebuilt Android host has no store for host.android.pictureCache. Build the app from source on macOS or Linux in an Exact checkout without --host-pack.".into());
+    }
+    if config.get("event_streams").is_some() {
         return Err("An Android host pack has no reader for event_streams. Build the app with an Exact checkout and without --host-pack.".into());
     }
     Ok(())
