@@ -305,7 +305,7 @@ component App:
 
 A second call with another `source` moves the open panel there. To point at a part of the source, such as a word in a picture, add [`sourceRect`](../interactions.md#popovers). Without a `source` or a `position-anchor`, the panel opens in the middle of the window. `togglePopover` opens a closed panel and closes an open one. These commands also open a menu with `role="menu"`, but not the menu of an icon in the notification area.
 
-`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. iOS and Android refuse `toggle` on a popover. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
+`toggle` runs when the panel opens and when it closes, also after Escape or a press outside. It does not run when the panel moves. If focus is inside the panel when it closes, it returns to what had it before the panel opened.
 
 **Hear that a dialog opened.** A `dialog` runs `close` when it closes. Add `popover` and it also runs `toggle`, whether `showModal` or `showPopover` opens it. When a modal dialog closes, `close` runs first. If one action opens the dialog and closes it again, `toggle` does not run.
 

@@ -433,3 +433,47 @@ fn smart_typing_links_only_for_quotes_dashes_and_spaces() {
         assert_eq!(links.contains("applySmartTyping("), linked, "{attribute}");
     }
 }
+
+#[test]
+fn popover_toggle_links_for_listeners_and_resident_hosts() {
+    let emits = |hooks: SwiftHooks| {
+        let mut swift = String::new();
+        hooks.emit_host_hooks(&mut swift);
+        swift.contains("func reportPopover(")
+    };
+    for listener in ["", "toggle=changed"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state opened = false
+  action changed(e: ToggleEvent):
+    opened = e.newState == "open"
+  view:
+    column:
+      button "Show" popovertarget="panel"
+      column id="panel" popover="auto" {listener}:
+        text "Panel"
+"#
+        ))
+        .unwrap();
+        let mut hooks = SwiftHooks {
+            alerts: true,
+            ..SwiftHooks::default()
+        };
+        hooks.configure_window_hosts(&plan, false, false, false, false, false);
+        assert_eq!(emits(hooks), !listener.is_empty());
+        let host = crate::build::native_session::Host::default();
+        let host = host.alerts().scene_content().accessibility();
+        let host = host.appearance().native_hints().heading().button();
+        let embedded = host.emit(&plan).unwrap();
+        assert_eq!(
+            embedded.swift.contains("func reportPopover("),
+            !listener.is_empty()
+        );
+    }
+    for resident in [false, true] {
+        assert_eq!(
+            emits(SwiftHooks::without_a_plan(false, false, resident)),
+            resident
+        );
+    }
+}

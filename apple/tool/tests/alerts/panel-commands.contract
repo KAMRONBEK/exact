@@ -1,9 +1,13 @@
 component App:
   state events = "Ready"
+  state changes = "Toggles"
   action reset:
+    changes = "Toggles"
     events = "Opened"
   action record(name: string):
     events = `${events} ${name}`
+  action changed(e: ToggleEvent):
+    changes = `${changes} ${e.oldState}>${e.newState}`
   action shut:
     close("panel")
   action hide:
@@ -15,7 +19,8 @@ component App:
       button "Popover" press=reset popovertarget="panel" popovertargetaction="show" testId="Popover"
       button "Modal" press=reset commandfor="panel" command="show-modal" testId="Modal"
       text events testId="events"
-      dialog id="panel" testId="panel" popover="auto" cancel=record("cancel") close=record("close") aria-label="Panel" width="17rem" height=410 display="flex" flex-direction="column" gap=6 padding=12:
+      text changes font-size=12
+      dialog id="panel" testId="panel" popover="auto" toggle=changed cancel=record("cancel") close=record("close") aria-label="Panel" width="17rem" height=410 display="flex" flex-direction="column" gap=6 padding=12:
         button "Close" commandfor="panel" command="close" testId="Close"
         button "Request" commandfor="panel" command="request-close" testId="Request"
         button "Script" press=shut testId="Script"

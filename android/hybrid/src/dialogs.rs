@@ -211,13 +211,6 @@ impl DialogHostState {
         }
     }
 
-    /// The dialogs that hear `close` when `closed` leave the screen. Read it before the engine
-    /// learns of the new stack. HTML sends none for a popover.
-    fn hear_close(&self, closed: &[(u32, u32)]) -> Vec<(u32, u32)> {
-        let modal = closed.iter().filter(|&&(id, _)| !self.is_popover(id));
-        modal.copied().collect()
-    }
-
     /// True when any deferred declarative invoker is queued to open a dialog (`show-modal`,
     /// `show-popover`, or `toggle-popover` on a currently closed target).
     pub(crate) fn has_pending_open(&self) -> bool {
@@ -876,7 +869,34 @@ pub fn decode_dialog_tail_prefix(slice: &[u8]) -> Option<(DialogTail, usize)> {
     ))
 }
 
+type Transition = (u32, u32, NativeEvent, &'static str);
+
 impl crate::Session {
+    // Capture the kind before the stack forgets whether a panel was modal.
+    fn transitions(&self, closed: &[(u32, u32)], opened: Option<u32>) -> Vec<Transition> {
+        let mut events = Vec::new();
+        for &(id, generation) in closed {
+            if !self.dialogs.is_popover(id) {
+                events.push((id, generation, NativeEvent::Close, ""));
+            } else if self.hears_toggle(id) {
+                events.push((id, generation, NativeEvent::Toggle, "open,closed"));
+            }
+        }
+        if let Some(&(id, generation)) = self.dialogs.open.last() {
+            if opened == Some(id) && self.dialogs.is_popover(id) && self.hears_toggle(id) {
+                events.push((id, generation, NativeEvent::Toggle, "closed,open"));
+            }
+        }
+        events
+    }
+
+    fn hears_toggle(&self, _id: u32) -> bool {
+        #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
+        return self.engine.hears_popover_toggle(_id);
+        #[cfg(not(any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))))]
+        false
+    }
+
     #[cfg(all(exact_android_canvas, any(exact_canvas_pans, not(exact_core_product))))]
     pub(crate) fn invoker_changes_stack(&mut self, now_ms: u64) -> bool {
         let projected = matches!(
@@ -1037,14 +1057,16 @@ impl crate::Session {
                         cmd.action == DialogAction::Show,
                     ) {
                         changed = true;
-                        closed_targets.extend(self.hide_popovers_for(cmd.target, opener));
+                        let hidden = self.hide_popovers_for(cmd.target, opener);
+                        heard.extend(self.transitions(&hidden, Some(cmd.target)));
+                        closed_targets.extend(hidden);
                     }
                 }
                 DialogAction::Close | DialogAction::Hide => {
                     self.dialogs.closed_in_pending_turn.insert(cmd.target);
                     if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
                         changed = true;
-                        heard.extend(self.dialogs.hear_close(&closed));
+                        heard.extend(self.transitions(&closed, None));
                         closed_targets.extend(closed);
                     }
                 }
@@ -1053,13 +1075,15 @@ impl crate::Session {
                         self.dialogs.closed_in_pending_turn.insert(cmd.target);
                         if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
                             changed = true;
-                            heard.extend(self.dialogs.hear_close(&closed));
+                            heard.extend(self.transitions(&closed, None));
                             closed_targets.extend(closed);
                         }
                     } else if self.dialogs.open_dialog(&self.snapshot, cmd.target, true) {
                         self.dialogs.closed_in_pending_turn.remove(&cmd.target);
                         changed = true;
-                        closed_targets.extend(self.hide_popovers_for(cmd.target, opener));
+                        let hidden = self.hide_popovers_for(cmd.target, opener);
+                        heard.extend(self.transitions(&hidden, Some(cmd.target)));
+                        closed_targets.extend(hidden);
                     }
                 }
             }
@@ -1072,11 +1096,7 @@ impl crate::Session {
             self.dialogs.reopened.extend(again);
             self.sync_presented_dialogs_to_engine(&closed_targets);
             self.dialogs.pending_tail_sync = true;
-            let rev = self.snapshot.header.revision;
-            let now_ms = self.dialogs.last_now_ms;
-            for (id, gen) in heard {
-                self.deliver_dialog_close_event(rev, id, gen, now_ms);
-            }
+            self.deliver_transitions(heard, self.dialogs.last_now_ms);
         }
         changed
     }
@@ -1105,7 +1125,7 @@ impl crate::Session {
                     #[cfg(exact_popover_anchor)]
                     self.dialogs.openers.insert(item.target, item.opener);
                     let hidden = self.hide_popovers_for(item.target, item.opener.0);
-                    self.after_closing(&hidden, now_ms);
+                    self.after_transition(&hidden, Some(item.target), now_ms);
                 }
             } else if self
                 .dialogs
@@ -1120,27 +1140,24 @@ impl crate::Session {
         }
     }
 
-    pub(crate) fn deliver_dialog_close_event(
-        &mut self,
-        revision: u64,
-        id: u32,
-        gen: u32,
-        now_ms: u64,
-    ) {
-        if self
-            .snapshot
-            .item(id)
-            .is_some_and(|i| i.node.generation == gen)
-            && !self.snapshot.inert(id)
-        {
-            let _ = self.post_native_dialog_event(
-                exact_scene::Target::new(revision, id, gen),
-                NativeEvent::Close,
-                0,
-                "",
-                false,
-                now_ms,
-            );
+    fn deliver_transitions(&mut self, events: Vec<Transition>, now_ms: u64) {
+        let revision = self.snapshot.header.revision;
+        for (id, generation, kind, value) in events {
+            if self
+                .snapshot
+                .item(id)
+                .is_some_and(|i| i.node.generation == generation)
+                && !self.snapshot.inert(id)
+            {
+                self.post_native_dialog_event(
+                    exact_scene::Target::new(revision, id, generation),
+                    kind,
+                    0,
+                    value,
+                    false,
+                    now_ms,
+                );
+            }
         }
     }
 
@@ -1225,18 +1242,15 @@ impl crate::Session {
         let Some(closed) = self.dialogs.close_dialog(dialog_node) else {
             return false;
         };
-        self.after_closing(&closed, now_ms);
+        self.after_transition(&closed, None, now_ms);
         true
     }
 
-    fn after_closing(&mut self, closed: &[(u32, u32)], now_ms: u64) {
-        let heard = self.dialogs.hear_close(closed);
+    fn after_transition(&mut self, closed: &[(u32, u32)], opened: Option<u32>, now_ms: u64) {
+        let heard = self.transitions(closed, opened);
         self.sync_presented_dialogs_to_engine(closed);
         self.dialogs.pending_tail_sync = true;
-        let rev = self.snapshot.header.revision;
-        for (id, gen) in heard {
-            self.deliver_dialog_close_event(rev, id, gen, now_ms);
-        }
+        self.deliver_transitions(heard, now_ms);
     }
 
     /// Take away what [`DialogHostState::hidden_by`] says, once `target` is open.

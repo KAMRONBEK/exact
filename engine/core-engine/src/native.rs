@@ -225,6 +225,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.view.covered.clear();
     }
 
+    pub fn hears_popover_toggle(&self, node: u32) -> bool {
+        self.mounted_node(node).is_some_and(|(session, id)| {
+            session.handler(id, exact_plan::EventKind::Toggle).is_some()
+        })
+    }
+
     /// The mode that `popover` has now, as [`popover_mode`] counts it.
     pub fn popover_mode(&self, node: u32) -> u32 {
         let props = self.session.as_ref().and_then(|session| {

@@ -87,7 +87,7 @@ fn a_command_closes_only_what_it_can_have_opened() {
       button "Pop" popovertarget="d" popovertargetaction="show" testId="popover"
       button "Modal" commandfor="d" command="show-modal" testId="modal"
       text log testId="log"
-      dialog id="d" popover="auto" cancel=note("cancel") close=note("close") aria-label="Panel":
+      dialog id="d" popover="auto" toggle=note("toggle") cancel=note("cancel") close=note("close") aria-label="Panel":
         button "Close" commandfor="d" command="close" testId="close"
         button "Request" commandfor="d" command="request-close" testId="request-close"
         button "Script" press=shut testId="close()"
@@ -96,13 +96,13 @@ fn a_command_closes_only_what_it_can_have_opened() {
         button "Toggle" popovertarget="d" testId="toggle"
 "#;
     for (opening, command, open, log) in [
-        ("popover", "close", true, ""),
-        ("popover", "request-close", true, ""),
-        ("popover", "close()", true, ""),
-        ("popover", "hide-popover", false, ""),
-        ("popover", "hide", false, ""),
-        ("popover", "toggle", false, ""),
-        ("popover", "back", false, ""),
+        ("popover", "close", true, "toggle;"),
+        ("popover", "request-close", true, "toggle;"),
+        ("popover", "close()", true, "toggle;"),
+        ("popover", "hide-popover", false, "toggle;toggle;"),
+        ("popover", "hide", false, "toggle;toggle;"),
+        ("popover", "toggle", false, "toggle;toggle;"),
+        ("popover", "back", false, "toggle;toggle;"),
         ("modal", "close", false, "close;"),
         ("modal", "request-close", false, "cancel;close;"),
         ("modal", "close()", false, "close;"),
@@ -166,4 +166,103 @@ fn a_popover_command_closes_a_native_alert() {
         assert_ne!(tail.dialogs[0].kind, 3, "a native alert");
         assert_eq!(tail.open_stack.len(), open, "{presses:?}");
     }
+}
+
+#[test]
+fn toggle_reports_each_popover_transition_once() {
+    let (mut session, mut scene) = boot_popovers(
+        r#"component App:
+  state log = ""
+  state present = true
+  action changed(name: string, e: ToggleEvent):
+    log = `${log}${name}:${e.oldState}>${e.newState} `
+  action drop:
+    present = false
+  view:
+    main:
+      button "Show" testId="show" popovertarget="p" popovertargetaction="show"
+      button "Other" testId="other" popovertarget="q"
+      text log testId="log"
+      if present:
+        column id="p" popover="auto" toggle=changed("p"):
+          button "Hide" testId="hide" popovertarget="p" popovertargetaction="hide"
+          button "Remove" testId="drop" press=drop
+      column id="q" popover="auto" toggle=changed("q"):
+        text "Other panel"
+"#,
+    );
+    let mut expected = String::new();
+    for (now, (name, events)) in (1..).zip([
+        ("show", "p:closed>open "),
+        ("show", ""),
+        ("hide", "p:open>closed "),
+        ("show", "p:closed>open "),
+        ("other", "p:open>closed q:closed>open "),
+        ("back", "q:open>closed "),
+        ("show", "p:closed>open "),
+        ("outside", "p:open>closed "),
+        ("show", "p:closed>open "),
+        ("drop", ""),
+    ]) {
+        if matches!(name, "back" | "outside") {
+            let dialogs = scene.dialogs.as_ref().unwrap();
+            let row = dialogs
+                .dialogs
+                .iter()
+                .find(|row| dialogs.open_stack.contains(&row.node))
+                .unwrap();
+            if name == "outside" {
+                let outside = scene.any_by_test_id("log")[0];
+                assert!(session.dismiss_from_window(row.node, row.generation, outside, now));
+            } else {
+                assert!(session.dismiss_dialog(row.node, row.generation, true, now));
+            }
+            assert!(!session.dismiss_dialog(row.node, row.generation, true, now));
+        } else {
+            let node = scene.any_by_test_id(name)[0];
+            assert!(session.press(scene.revision, node, scene.nodes[&node].generation, now));
+        }
+        pump_all(&mut session, &mut scene);
+        expected.push_str(events);
+        assert_eq!(
+            scene.texts_under(scene.any_by_test_id("log")[0]).concat(),
+            expected,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn deferred_popover_open_can_unmount_the_next_target() {
+    let (mut session, mut scene) = boot_popovers(
+        r#"component App:
+  state log = ""
+  state present = true
+  action first(e: ToggleEvent):
+    present = false
+    log = log + e.newState
+  action second(e: ToggleEvent):
+    log = log + "stale"
+  view:
+    main:
+      button "Show" testId="show" popovertarget="p" popovertargetaction="show"
+      button "Other" testId="other" popovertarget="q"
+      text log testId="log"
+      column id="p" popover="auto" toggle=first:
+        text "First"
+      if present:
+        column id="q" popover="auto" toggle=second:
+          text "Other panel"
+"#,
+    );
+    for (now, name) in (0..).zip(["show", "other"]) {
+        let node = scene.any_by_test_id(name)[0];
+        assert!(session.press(scene.revision, node, scene.nodes[&node].generation, now));
+    }
+    pump_all(&mut session, &mut scene);
+    assert_eq!(
+        scene.texts_under(scene.any_by_test_id("log")[0]).concat(),
+        "open"
+    );
+    assert_eq!(scene.dialogs.as_ref().unwrap().open_stack.len(), 1);
 }

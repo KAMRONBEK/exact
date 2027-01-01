@@ -863,6 +863,9 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             if self.menu_commands {
                 out.push_str("@MainActor func dialogMenuChanged(_: DialogHost) { if usesShortcutMenu { UIMenuSystem.main.setNeedsRebuild() } }\n");
             }
+            if self.popover_toggle {
+                out.push_str(include_str!("../../../controls/PopoverToggle.swift"));
+            }
             out.push_str("extension DialogHost {\n");
             methods! { out, "@inline(__always) ";
                 self.alert_default, "installDefault(_ part: ExactSceneDialogPart, _ action: UIAlertAction, on alert: UIAlertController)" => "if part.preferred != 0 { alert.setDefault(action) }";

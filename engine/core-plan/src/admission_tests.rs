@@ -58,19 +58,27 @@ fn android_takes_a_cards_delete_and_no_authored_swipe_group() {
     }
 }
 
-/// LLP 1263.004 D14: Android, iOS and macOS report a row's swipe. Android reports nothing else as `toggle`.
+/// LLP 1263.004 D14: Android, iOS and macOS report a row's swipe.
 #[test]
 fn a_swipes_toggle_is_named_on_each_host_that_does_not_report_it() {
     use AdmissionHost::*;
     let row = "column delete=go toggle=changed:\n        text \"Card\"";
     let popover = "column id=\"menu\" popover=\"auto\" toggle=changed:\n        text \"Menu\"";
+    let menu = r#"column id="m" popover="auto" role="menu" toggle=changed:
+        button "Item" role="menuitem" press=go"#;
+    let alert = r#"dialog id="alert" role="alertdialog" aria-label="Question" popover="auto" toggle=changed:
+        button "OK" press=go commandfor="alert" command="close""#;
     for (view, host, refused) in [
+        (menu, UIKit, Some("handlers.toggle-target")),
+        (menu, AndroidCanvas, None),
+        (alert, UIKit, Some("handlers.toggle-target")),
+        (alert, AndroidCanvas, Some("handlers.toggle-target")),
         (row, AndroidCanvas, None),
         (row, UIKit, None),
         (row, AppKit, None),
         (row, Gtk, Some("handlers.event.toggle")),
-        (popover, AndroidCanvas, Some("handlers.toggle-target")),
-        (popover, UIKit, Some("handlers.toggle-target")),
+        (popover, AndroidCanvas, None),
+        (popover, UIKit, None),
         (popover, Gtk, Some("handlers.event.toggle")),
     ] {
         let source = format!(

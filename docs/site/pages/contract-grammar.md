@@ -2296,7 +2296,7 @@ To put text on the clipboard at another time, call `copyText` from any action.
 | --- | --- | --- | --- | --- |
 | `close`, `cancel` | `dialog` | | | All six |
 | `close` | `iframe` | | | macOS, Windows and Linux with a local document, `sandbox="allow-scripts"` and a `message` handler. Windows and Linux also with `navigate` in place of `message`. |
-| `toggle` | An element with `popover` | | `ToggleEvent` | Web, macOS, Windows, [Linux](platforms/linux.md#open-a-panel-from-an-action) |
+| `toggle` | An element with `popover` | | `ToggleEvent` | Web, iOS, macOS, Android, Windows, [Linux](platforms/linux.md#open-a-panel-from-an-action) |
 | `toggle` | A `details` with `open` | | `ToggleEvent` | All five, Windows |
 | `toggle` | An `input type="search"` in a [route's `header`](navigation.md#put-controls-beside-the-search-field) | | `ToggleEvent` | iOS |
 | `toggle` | A row or card [with `delete`](interactions.md#know-when-a-row-shows-delete) | | `ToggleEvent` | iOS, Android, macOS |

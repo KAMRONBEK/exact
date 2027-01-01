@@ -212,11 +212,27 @@ impl Handlers<'_> {
                 {
                     Some("handlers.selectionchange-target")
                 }
+                // Native alerts and UIKit pull-down menus bypass the panel presenter.
+                E::Toggle
+                    if (uikit || host == AndroidCanvas)
+                        && node_bindings(p, n).any(|b| b.is_prop(PropId::Popover)) =>
+                {
+                    let panel = node_bindings(p, n).all(|b| {
+                        !b.is_prop(PropId::AccessibilityRole)
+                            || crate::code::word_domain::<true>(p, &b, |role| {
+                                if uikit {
+                                    native_tables::uikit_panel_role(role)
+                                } else {
+                                    !native_tables::is_alertdialog_role(role)
+                                }
+                            })
+                    });
+                    (!panel).then_some("handlers.toggle-target")
+                }
                 #[cfg(not(exact_core_no_std))]
                 E::Toggle if host == AndroidCanvas && !presentation::has_swipe(p, n) => {
                     Some("handlers.toggle-target")
                 }
-                // UIKit reports the search of a header and a row's swipe, and no popover.
                 E::Toggle
                     if uikit && name != Some("TextInput") && !crate::swipes::has_swipe(p, n) =>
                 {

@@ -24,6 +24,7 @@ enum SceneNativeEvent: UInt32 {
   case activate = 1
   case close = 2
   case requestclose = 3
+  case toggle = 4
 }
 struct ExactSceneHeader {
   var session: UInt64 = 1
@@ -147,6 +148,8 @@ final class SessionView: UIView {
   var refusals: [String] = []
   var events: [(UInt32, SceneNativeEvent)] = []
   var closes: [ExactSceneTarget] = []
+  var applyingRevision = false
+  var toggles: [String] = []
   var allowRetired = false
   lazy var dialogues = DialogHost(self)
   func worked(_ kind: String, _ id: UInt32) {}
@@ -155,6 +158,10 @@ final class SessionView: UIView {
     _ input: NativeTarget, _ kind: SceneNativeEvent, request: UInt64 = 0, value: String = "",
     reportError: Bool = true
   ) -> Bool {
+    if kind == .toggle {
+      toggles.append(value)
+      if applyingRevision && reportError { refusals.append("busy") }
+    }
     if kind == .close { closes.append(input.target) }
     events.append((input.target.node, kind))
     return true
@@ -189,7 +196,6 @@ func usesOwnerKeyboard(_: SessionView) -> Bool { false }
 func watchOwnerEdge(_: UIView, changed: @escaping @MainActor () -> Void) {}
 
 extension SessionView {
-  var applyingRevision: Bool { false }
   func sessionError() -> String { "sample refused" }
   func submitControllerSample(
     _: UIViewController, _ content: UIView, _: UInt32, _: UInt32, _: UnsafeMutableRawPointer,
@@ -447,6 +453,30 @@ struct DialogsMain {
     check(host.dialogues.exposesLiveText(2), "a visible banner could not announce its text")
     host.dialogues.close(2)
     check(host.trace.isEmpty, "closing a banner moved VoiceOver")
+    check(host.toggles == ["closed,open", "open,closed"], "missing banner transitions")
+    host.dialogues.show(2, animated: false)
+    host.dialogues.close(2, timing: .afterPostedTurn)
+    let deferred = host.toggles.count == 3
+    host.dialogues.show(2, animated: false)
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    let reopened = host.toggles == ["closed,open", "open,closed", "closed,open", "closed,open"]
+    scene.inertNodes.insert(2)
+    host.dialogues.close(2)
+    scene.inertNodes.remove(2)
+    let skippedInert = host.toggles.last == "closed,open"
+    host.dialogues.show(2, animated: false)
+    host.applyingRevision = true
+    let panel = scene.dialogs.removeValue(forKey: 2)
+    host.dialogues.refresh(replaced: [])
+    host.applyingRevision = false
+    check(
+      deferred && reopened && skippedInert && host.toggles.count == 5 && host.refusals.isEmpty,
+      "deferred \(deferred), reopened \(reopened), inert \(skippedInert), events \(host.toggles), refusals \(host.refusals)"
+    )
+    scene.dialogs[2] = panel
+    host.dialogues.refresh(replaced: [])
     host.dialogues.returnFocus(nil)
     check(host.trace == [["close"]], "missed the request to return focus")
     host.dialogues.show(2, animated: false)

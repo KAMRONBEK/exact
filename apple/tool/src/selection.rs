@@ -778,6 +778,16 @@ pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
 
+/// Whether a popover of the plan handles `toggle`.
+pub(crate) fn popover_toggle(plan: &Plan) -> bool {
+    plan.nodes.iter().any(|node| {
+        node.handlers
+            .iter()
+            .any(|h| plan.handler(h).event == EventKind::Toggle)
+            && has_prop(plan, &node, PropId::Popover)
+    })
+}
+
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {
     plan.bindings
         .iter()

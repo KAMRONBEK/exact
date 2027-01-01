@@ -1427,6 +1427,39 @@ fn modal_popover() -> Result<()> {
 #[ignore = "checks the commands and events of a dialog opened two ways in UIKit"]
 fn panel_commands() -> Result<()> {
     let out = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let entry = out.path().join("app.contract");
+    // Only UIKit adapts a popover to a sheet in a compact window.
+    let source = concat!(
+        include_str!("alerts/panel-commands.contract"),
+        r#"        button "Show again" popovertarget="panel" popovertargetaction="show" testId="Show again"
+      button "Adaptive" press=reset popovertarget="adaptive"
+      column id="adaptive" popover="auto" navigationDetent="medium" toggle=changed width="100%" height="100%":
+        text "Panel content" height=44
+      button "Switch" press=reset popovertarget="switch"
+      dialog id="switch" popover="manual" background-color="white" toggle=changed aria-label="Switch panel":
+        button "To modal" press=switched
+        button "Done" commandfor="switch" command="close"
+      button "Lower" press=reset commandfor="lower" command="show-modal"
+      if there:
+        dialog id="lower" aria-label="Lower panel":
+          button "Upper" popovertarget="upper"
+      column id="upper" popover="auto" toggle=changed:
+        button "Remove lower" press=drop
+"#
+    )
+    .replacen(
+        "  view:\n",
+        r#"  state there = true
+  action drop:
+    there = false
+  action switched:
+    hidePopover("switch")
+    showModal("switch")
+  view:
+"#,
+        1,
+    );
+    fs::write(&entry, source)?;
     let product = build::build_app_core_from(
         Options {
             simulator: true,
@@ -1434,12 +1467,16 @@ fn panel_commands() -> Result<()> {
             reference: false,
         },
         "panel-commands",
-        &root().join("apple/tool/tests/alerts/panel-commands.contract"),
+        &entry,
     )?;
-    let device =
-        Simulator::named_for_automation(&format!("panel-commands-{}", std::process::id()))?;
-    device.install(&product)?;
     let test = include_str!("alerts/PanelCommands.swift").replace("BUNDLE_ID", &product.identifier);
-    observer::observe(&device.id, out.path(), &test, "Test Case")?;
+    for create in [Simulator::named_for_automation, Simulator::pad] {
+        let mut device = create(&format!("panel-commands-{}", std::process::id()))?;
+        let result = device
+            .install(&product)
+            .and_then(|_| observer::observe(&device.id, out.path(), &test, "Test Case"));
+        device.delete()?;
+        result?;
+    }
     Ok(())
 }

@@ -567,7 +567,10 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
     fs::write(dir.join("Ground.swift"), ground).unwrap();
     fs::write(
         dir.join("Harness.swift"),
-        include_str!("DialogsHarness.swift"),
+        concat!(
+            include_str!("DialogsHarness.swift"),
+            include_str!("../../controls/PopoverToggle.swift")
+        ),
     )
     .unwrap();
     let compile = |src: &str, update: &str, name: &str| {
@@ -670,7 +673,7 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         (
             "close",
             "host.nativeInput(target, .close)",
-            "host.nativeInput(held, .close)",
+            "host.nativeInput(held.shown, .close)",
             "a deferred close must use the presentation at delivery",
         ),
         (

@@ -610,7 +610,7 @@ component App:
 "#;
     assert!(toggles(search).is_empty(), "{:?}", toggles(search));
     let list = "      column popover=\"auto\" toggle=changed:\n        text \"Open\"\n";
-    assert!(toggles(list).contains_key("handlers.toggle-target"));
+    assert!(toggles(list).is_empty(), "{:?}", toggles(list));
     let apple_keys = [
         "command.showPopover",
         "command.togglePopover",

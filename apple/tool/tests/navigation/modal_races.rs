@@ -853,7 +853,7 @@ fn modal_and_dialog_animation_races_retention_and_back_guards() -> exact_apple_t
             ),
             (
                 "rebound",
-                "pendingPostedCloses[seq]?.removeAll { presented[$0.target.node] != nil }",
+                "pendingPostedCloses[seq]?.removeAll { presented[$0.shown.target.node] != nil }",
                 "reusing a node lost the original Close target",
             ),
         ] {
