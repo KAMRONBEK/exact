@@ -301,9 +301,9 @@ used	header.snapshot_refresh	25
 used	header.surface	161
 used	layout.image-paint-order	207
 used	layout.positioned-paint-order	142
-used	modules.request	3
+used	modules.request	4
 used	modules.send	3
-used	modules.substitute	3
+used	modules.substitute	4
 used	mutations.assigned	8
 used	mutations.mode.newest	58
 used	mutations.mode.parallel	4
@@ -394,7 +394,7 @@ used	opcode.Unit	1179
 used	opcode.Unwrap	1151
 used	pool.code	403997
 used	pool.data	997
-used	pool.strings	24183
+used	pool.strings	24185
 used	prop.accessibilityBusy	4
 used	prop.accessibilityChecked	36
 used	prop.accessibilityControls	29
@@ -753,7 +753,7 @@ used	table.icons	9
 used	table.kept_mutations	1
 used	table.list_maxima	268
 used	table.locales	3
-used	table.modules	35
+used	table.modules	36
 used	table.mutation_failures	5
 used	table.mutation_refreshes	27
 used	table.mutations	66
@@ -773,7 +773,7 @@ used	table.route_splits	1
 used	table.routes	249
 used	table.slots	740
 used	table.source_params	217
-used	table.sources	273
+used	table.sources	274
 used	table.stack_members	1303
 used	table.stacks	1297
 used	table.surface_args	31
