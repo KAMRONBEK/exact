@@ -691,12 +691,8 @@ pub extern "C" fn exact_world_close() {}
     fs::write(dir.join("local.c"), local)?;
     build("xcrun", &["clang", "-c", "local.c"])?;
     build("xcrun", &["ar", "rcs", "libworld.a", "local.o"])?;
-    let world = share(&archive)?;
-    let globals = xcrun(&["nm", "-gUm"], &[&world])?;
-    assert!(
-        globals.contains("weak external _rust_eh_personality"),
-        "{globals}"
-    );
+    let mac = world_target::macos_options(false, true, false);
+    let world = isolate_symbols(&archive, target, dir, &[], &[], header, mac.share_unwinder)?;
     fs::write(
         dir.join("sdk.cc"),
         r#"extern "C" int cpp() { try { throw 1; } catch (int n) { return n; } }"#,
@@ -729,6 +725,11 @@ int main(void) {
         ],
     )?;
     run(dir.join("host").to_str().unwrap(), &[])?;
+    let globals = xcrun(&["nm", "-gUm"], &[&world])?;
+    assert!(
+        globals.contains("weak external _rust_eh_personality"),
+        "{globals}"
+    );
     Ok(())
 }
 

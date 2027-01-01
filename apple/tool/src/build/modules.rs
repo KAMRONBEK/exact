@@ -36,7 +36,7 @@ pub use world::{
     check_worlds, default_world, link_swift_product, world_session_header, world_surface_selector,
     world_table_name,
 };
-pub use world_target::build_target_world_archive_with_options;
+pub use world_target::{build_macos_world_archive, build_target_world_archive_with_options};
 pub mod button_metrics;
 mod captured_inputs;
 pub use captured_inputs::{emit_installers, CapturedInputs, LinkSelection};
