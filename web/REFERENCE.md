@@ -223,6 +223,12 @@ returns `{ destroy, navigate, url }`. It accepts these options:
   other mounts of the same app.
 - `signal` is an `AbortSignal` that ends the mount.
 
+With `--fragment` or `--embed`, Back restores the app's own scroll boxes.
+The app saves and restores the window position only with `--embed --history document`
+and [`scroll document`](../docs/site/pages/navigation.md#going-back).
+A link to part of the page can still scroll its target into view. If a list grows
+with the page, a change in row height can move the window to keep the same row in view.
+
 An embedded app, or one built with `--fragment`, cannot call
 `openURL(url, target="_self")`, which would replace the page around it. Use
 `openURL(url)` or a link.

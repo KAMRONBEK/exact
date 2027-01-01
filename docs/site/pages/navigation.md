@@ -688,7 +688,9 @@ On the web, `scroll document` makes a screen's scroller the page itself: the win
 
 In a standalone web app, opening a screen with `navigationPresentation="modal"` over `scroll document` holds the window still. The modal is at most as high as the window and scrolls what does not fit. In an embedded app with `--history document`, the host can still scroll the window. When Close reveals the same `scroll document` page, the window stays where the reader last saw it. A wheel step during Back starts there too.
 
-Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox is visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. This applies to stacks without a split layout. If the inbox uses `scroll document`, Close keeps the window in place too.
+Open `/compose` directly in the example below. Because `compose` is a child of `inbox`, the inbox stays visible behind the modal. It takes no input, but a script can still scroll the list. With no earlier history entry to restore, Close keeps the list where the script left it. In a split view, both the detail and the list beside it keep their places if they stayed visible.
+
+To put this inbox in a longer page, build it with `--embed --history document`. The list has a fixed height and the app has no `scroll document`, so the app does not reset the window position when you open or close Compose. Back restores the list and leaves the window position to the host page and the browser.
 
 A list directly under the modal keeps its measured row heights and continues to fetch pictures just beyond the visible rows when the browser is idle. This works whether the list scrolls with the window or in its own box. In a hand-written stack, give the root and each page a `navigationKey`. Scroll down the inbox, open Compose, press Send and then close it. The new message appears at the end of the list and the same message stays in view.
 

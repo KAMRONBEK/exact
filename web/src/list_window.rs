@@ -1,5 +1,5 @@
 //! Plan facts shared by cold projection and the browser window.
-use crate::control_emission::{choose, optional, select};
+use crate::control_emission::{choose, optional, pick, select};
 use crate::events::{reach::EdgeMargin, Template};
 use crate::plan::{descendants, first_prop, first_style, literal_string, scalar_literal, Plan};
 use exact_core_engine::{DevStyleSnapshot, SsrCollection};
@@ -1194,25 +1194,38 @@ pub(crate) fn kept_ports(plan: &Plan, qualified_keys: bool) -> Option<(bool, boo
     Some(ports)
 }
 
+/// A measured list can follow the host window without owning its scroll position.
+pub(crate) fn route_capture(node: &str, boxes_only: bool) -> String {
+    let own = pick(boxes_only, "&&s.port===n");
+    format!(
+        "{{const s=windowLists.get(n),a=s?.leading;if(a!==void 0{own})s.heights.leading=a&&[key,...a];return {node};}}"
+    )
+}
+
 pub(crate) fn route_restore(
     runtime: &str,
-    keep_rows: bool,
-    document_window: bool,
+    (keep_rows, document_window): (bool, bool),
+    places_window: bool,
     split: bool,
 ) -> Result<String, String> {
     let entry_key = "/*native-pop{*/entry.key/*}else{*/key/*}native-pop*/";
     let wait_at = choose(split, "waitAt(path)", "waiting=true");
     let element_target = format!("if(next===undefined){wait_at};else y=next;");
     let restore_row = if document_window {
+        let page = optional(places_window, || {
+            format!("else if(top===recorded)top=windowRestore(list,{entry_key},top);")
+        });
         format!(
-            "const list=windowLists.get(node);if(list?.port===node){{const next=windowRestore(list,{entry_key},y);{element_target}}}else if(top===recorded)top=windowRestore(list,{entry_key},top);"
+            "const list=windowLists.get(node);if(list?.port===node){{const next=windowRestore(list,{entry_key},y);{element_target}}}{page}"
         )
     } else if keep_rows {
         format!("const next=windowRestore(windowLists.get(node),{entry_key},y);{element_target}")
     } else {
         String::new()
     };
-    let (before, after) = if document_window {
+    let (before, after) = if !places_window {
+        ("", "")
+    } else if document_window {
         let pending = if split {
             "if(top===undefined){top=recorded;waiting=outside=true;}"
         } else {

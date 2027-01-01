@@ -177,9 +177,9 @@ export function modalLiveRows({publish, published, test}) {
       expect(inert).toBe(true);
     }, [], {}, engine);
   }
-  const embedded = (title, engine, kind, app, check, path = '/') => {
+  const embedded = (title, engine, kind, app, check, path = '/', {history = 'document', viewport} = {}) => {
     test(`${title} in ${engine}`, async () => {
-      const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', 'document');
+      const {site} = publish(`modal-embed-${kind}-${engine}`, app, '--embed', '--history', history);
       const server = Bun.serve({hostname: '127.0.0.1', port: 0, fetch: request =>
         new URL(request.url).pathname === '/index.js' ? new Response(Bun.file(join(site, 'index.js')))
           : new Response('<!doctype html><body style="margin:0"><h1 style="margin:0;height:500px">Around</h1><div id="host"></div>',
@@ -187,7 +187,7 @@ export function modalLiveRows({publish, published, test}) {
       const browser = await suiteBrowser(engine);
       try {
         for (const shadow of [true, false]) {
-          const page = await browser.newPage();
+          const page = await browser.newPage({viewport});
           const errors = [];
           page.on('pageerror', error => errors.push(error.message));
           await page.goto(new URL(path, server.url).href);
@@ -209,6 +209,13 @@ export function modalLiveRows({publish, published, test}) {
 
   const guide = readFileSync(join(import.meta.dir, '../../../docs/site/pages/navigation.md'), 'utf8');
   const [, inbox] = guide.match(/```contract\n(routes nav:\n  inbox "\/":\n    compose .*?\n)```/s);
+  const split = inbox.replace('  inbox "/":\n    compose', `  folders "/" split width=240 minWidth=700:
+    inbox "/inbox":
+      compose`).replace('        if e.name == "inbox":', `        if e.name == "folders":
+          column navigationKey=\`\${e.id}\`:
+            scroll height=180 aria-label="Folders":
+              text "Folders" height=900 min-height=900
+        if e.name == "inbox":`);
   const nested = source('', null).replace('Feed\n  viewer', 'Feed:\n    viewer');
   const peers = nested.replace('text "Body"', `scroll height=40:
           text "Panel" height=100
@@ -248,7 +255,104 @@ export function modalLiveRows({publish, published, test}) {
     .replace('      button "Reprice"', `      scroll height=120 testId="box":
         text "End" height=2000
       button "Reprice"`);
+  const closeOverHost = async page => {
+    await page.evaluate(() => {
+      document.body.style.minHeight = '20000px';
+      scrollTo(0, 11920);
+    });
+    await settle(page);
+    await page.mouse.move(300, 300);
+    await page.mouse.wheel(0, 100);
+    await page.waitForFunction(() => scrollY === 12020, undefined, {timeout: 5000});
+    await press(page, 'Close');
+    expect(await page.evaluate(() => scrollY)).toBe(12020);
+  };
+  const closeSplit = async page => {
+    await settle(page);
+    const messages = page.locator('[aria-label=Messages]');
+    const position = () => messages.evaluate(node => [
+      node.getBoundingClientRect().left, !!node.closest('[inert]'), node.scrollTop,
+      node.getRootNode().querySelector('[aria-label=Folders]').scrollTop,
+    ]);
+    await messages.evaluate(node => node.scrollTop = 320);
+    await page.locator('[aria-label=Folders]').evaluate(node => node.scrollTop = 120);
+    await settle(page);
+    expect(await position()).toEqual([240, true, 320, 120]);
+    await press(page, 'Close');
+    expect(await position()).toEqual([240, false, 320, 120]);
+  };
   for (const engine of engines) {
+    published(`closing a modal at its own address keeps the split detail in place in ${engine}`,
+      `modal-split-${engine}`, split, '/compose', closeSplit, [], {}, engine);
+    embedded('closing a modal keeps the split detail in place', engine, 'split', split, closeSplit, '/compose');
+    for (const mode of ['modal', 'modal-on-compact']) {
+      const declared = split.replace('compose "/compose"', `compose "/compose" ${mode}`)
+        .replace(' navigationPresentation="modal"', '').replace('minWidth=700', 'minWidth=500');
+      const viewport = mode === 'modal-on-compact' ? {width: 560, height: 720} : undefined;
+      embedded(`closing a route-declared ${mode} keeps the split detail in place`, engine, `split-${mode}`,
+        declared, closeSplit, '/compose', {viewport});
+    }
+
+    embedded('closing a modal leaves the surrounding page in place', engine, 'host', inbox, closeOverHost, '/compose');
+    published(`closing a modal in a fragment leaves the surrounding page in place in ${engine}`,
+      `modal-fragment-${engine}`, inbox, null, async (page, mode, html) => {
+        await page.route('https://site.example/**', route => route.fulfill({contentType: 'text/html',
+          body: `<!doctype html><div id="mount">${html}</div>`}));
+        await page.goto('https://site.example/compose');
+        await closeOverHost(page);
+      }, ['--fragment', 'mount'], {}, engine);
+
+    for (const history of ['document', 'hash']) {
+      embedded(`a modal without scroll boxes leaves the surrounding page in place (${history})`, engine,
+        `no-box-${history}`, nested.replace('scroll document', 'view'), async page => {
+          await moveBehind(page);
+          await press(page, 'Close Viewer');
+          await uncovered(page);
+        }, history === 'hash' ? '/#/viewer' : '/viewer', {history});
+    }
+
+    embedded('a measured list that grows with the surrounding page leaves its window in place', engine, 'growing',
+      inbox.replace('height=400 estimated-item-height=40 overflow-y="auto"',
+        'display="block" max-height="none" estimated-item-height=50'), async page => {
+        await settle(page);
+        await page.evaluate(() => {
+          history.scrollRestoration = 'manual';
+          scrollTo(0, 5020);
+        });
+        await settle(page);
+        expect(await page.locator('[aria-setsize="400"]').count()).toBeGreaterThan(0);
+        await press(page, 'Compose');
+        expect(await page.evaluate(() => scrollY)).toBe(5020);
+        await page.evaluate(() => scrollTo(0, 12020));
+        await page.goBack();
+        await settle(page);
+        expect(await page.evaluate(() => scrollY)).toBe(12020);
+      });
+
+    embedded('Back restores the embedded box and leaves the surrounding page to its host', engine, 'host-back',
+      inbox, async page => {
+        await settle(page);
+        const messages = page.locator('[aria-label=Messages]');
+        await messages.evaluate(node => {
+          document.body.style.minHeight = '20000px';
+          history.scrollRestoration = 'manual';
+          scrollTo(0, 5020);
+          node.scrollTop = 320;
+        });
+        await settle(page);
+        await press(page, 'Compose');
+        const opened = await page.evaluate(() => scrollY);
+        await messages.evaluate(node => {
+          scrollTo(0, 12020);
+          node.scrollTop = 0;
+        });
+        await page.goBack();
+        await settle(page);
+        expect(await messages.evaluate(node => [!!node.closest('[inert]'), node.scrollTop])).toEqual([false, 320]);
+        expect([opened, await page.evaluate(() => scrollY)]).toEqual([5020, 12020]);
+        expect(await page.evaluate(() => navigation.currentEntry.getState().scroll)).not.toHaveProperty('window');
+      });
+
     published(`closing the top sheet without traverseTo keeps the first sheet in place in ${engine}`,
       `modal-sheets-${engine}`, sheets, '/', async page => {
         await page.evaluate(() => Object.defineProperty(navigation, 'traverseTo', {value: undefined}));
