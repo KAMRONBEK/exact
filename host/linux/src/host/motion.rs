@@ -631,7 +631,7 @@ impl Motion {
     }
 
     #[cfg(feature = "motion-ends")]
-    fn tracks(&self, key: u64) -> Vec<super::motion_ends::Track> {
+    fn tracks(&self, key: u64) -> super::motion_ends::Tracks {
         tracks(&self.engine, key, &SLOTS, self.lists.get(&key))
     }
 }

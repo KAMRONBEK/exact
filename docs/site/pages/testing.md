@@ -49,6 +49,28 @@ A step finds a node by its `testId`. Give each control and each value you check 
 
 Put `prefer` lines first to set preferences before the app opens, or between steps to change them while it runs. A reload keeps the latest preferences and viewport.
 
+In a hostless test, a `prefer`, `resize`, `rotate` or `fold` between steps also runs the `resize` action of each element whose size it changes. The next step sees the result. Here the top inset moves to the left edge:
+
+```contract
+component App:
+  state columns = 0
+  action sized(width: number, height: number):
+    columns = floor(width / 100)
+  view:
+    column width="100%" box-sizing="border-box" padding-left="env(safe-area-inset-left)":
+      column resize=sized width="100%":
+        text `${columns} columns` testId="columns"
+```
+
+```contract-test
+test "columns follow the safe area":
+  size 400x800
+  prefer safe-area "50 0 0 0"
+  expect text "columns" == "4 columns"
+  rotate landscapeLeft
+  expect text "columns" == "7 columns"
+```
+
 A page needs to mount before it can receive reserved regions. The headless runner applies `prefer reserved-regions.owner` just after opening the app or at the step where you set it. Replace `owner` with the test ID on the page that carries `navigationKey`. Use a Contract identifier or several separated by dots, such as `right-pane2` or `book.page_2`. Each part starts with an ASCII letter or underscore. Digits can follow, and a hyphen must precede a letter. Avoid reserved words. On `reload`, the runner restores samples for pages that mount again and drops the rest.
 
 Each step replaces that page’s whole list. Separate regions with commas. Give each a unique positive integer ID, `division` or `occlusion`, `active` or `inactive`, then x, y, width and height in page points. Origins can be negative. Optional margins follow in top, right, bottom, left order and default to zero. Use `empty` for a measured list with no regions and `absent` for no reading.
@@ -236,6 +258,7 @@ test "The panel takes input after its fade":
 - `ready` runs when the clock reaches the end of the longest motion that the action started on that element. That includes its entrance, its `-exact-exit-animation`, a layout change and a spring coming to rest. `clock +5000` stops there on the way, so a timer or another motion that `ready` starts also has its time.
 - If nothing plays, `ready` runs right after the step, and the test needs no `clock`. With `prefer prefers-reduced-motion reduce`, that is so for `--target ios`, `macos`, `android`, `linux` and `windows`. Web tests, and tests without `--target`, still wait, because a browser keeps the time of CSS transitions and keyframes.
 - If a later step turns the motion around, or removes the element, `ready` never runs.
+- If a later step gives the running animation a new duration, `ready` runs at its new end, or right after the step if that has passed.
 - `exact test web` runs in a browser, which plays CSS in its own time. `clock` does not end a motion there.
 
 ## Test a context menu

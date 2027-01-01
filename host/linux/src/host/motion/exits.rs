@@ -301,6 +301,7 @@ impl Motion {
                     continue;
                 }
                 if let (Some(ends), Some(before)) = (&mut self.ends, before) {
+                    ends.cut(key);
                     ends.change(
                         key,
                         before,

@@ -899,6 +899,67 @@ fn authored_pick_reopens_without_the_fixture_and_cannot_drive_a_live_session() {
 }
 
 #[test]
+fn a_step_that_changes_the_surroundings_runs_the_resize_handlers() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"type Media = { prefersReducedMotion: bool }
+component App:
+  resource v = exactViewport() as shape Media
+  state seen = ""
+  state runs = 0
+  action sized(width: number, height: number):
+    seen = `${width}x${height}`
+    runs = runs + 1
+  view:
+    column width="100%" box-sizing="border-box" padding-left="env(safe-area-inset-left)":
+      box resize=sized width="100%" height=(v.prefersReducedMotion ? "3rem" : "2rem")
+"#,
+    )
+    .unwrap();
+    let tests = r#"test "rotate after a safe area":
+  size 400x800
+  prefer safe-area "10 0 0 0"
+  expect state seen == "400x34"
+  rotate landscapeLeft
+  expect state seen == "790x34"
+  expect state runs == 2
+  rotate landscapeRight
+  expect state seen == "800x34"
+  expect state runs == 3
+test "resize after a safe area":
+  size 400x800
+  prefer safe-area "0 0 0 20"
+  expect state seen == "380x34"
+  resize 500x800
+  expect state seen == "480x34"
+  expect state runs == 2
+test "prefer":
+  size 400x800
+  prefer root-font-size "20px"
+  prefer visibility-state visible
+  expect state seen == "400x40"
+  prefer prefers-reduced-motion reduce
+  expect state seen == "400x60"
+  prefer pointer coarse
+  expect state runs == 2
+test "prefer between steps":
+  size 400x800
+  expect state seen == "400x34"
+  prefer root-font-size "20px"
+  expect state seen == "400x40"
+  prefer prefers-reduced-motion reduce
+  expect state seen == "400x60"
+  prefer pointer coarse
+  expect state runs == 3
+"#;
+    std::fs::write(dir.0.join("app.test.contract"), tests).unwrap();
+    let out = crate::cli::authored_test(&request(&dir.0, "app.test.contract"));
+    assert_eq!(out.findings, [], "{}", out.text);
+    assert!(out.text.contains("4 tests, 0 failed"), "{}", out.text);
+}
+
+#[test]
 fn seeded_rotation_commits_the_viewport_and_safe_edges_together() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(

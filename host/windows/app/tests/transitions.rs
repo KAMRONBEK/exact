@@ -2,6 +2,8 @@
 #![cfg(feature = "standard")]
 #[path = "transitions/clock.rs"]
 mod clock;
+#[path = "transitions/retimed.rs"]
+mod retimed;
 #[path = "transitions/returning.rs"]
 mod returning;
 mod support;

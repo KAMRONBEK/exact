@@ -648,10 +648,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if viewport_changed || published || self.session.is_none() || recorded.is_some() {
             #[cfg(exact_engine_development)]
             if DRAIN && !WITH_INSETS {
-                // The viewport sample itself is replayed between recorded turns.
-                let mut writes = Vec::new();
-                let verdict = self.present_authored(Verdict::Accepted, &mut writes);
-                let verdict = self.record_sequence(verdict, &mut writes);
+                let verdict = self.present_resize();
                 if verdict != Verdict::Accepted {
                     return (verdict, arrival);
                 }
@@ -675,9 +672,26 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .as_deref()
             .map_or(0., |b| b.env.keyboard_gap);
         let verdict = self.resize_placed(sample_in, gap);
+        #[cfg(exact_engine_development)]
+        if verdict == Verdict::Accepted {
+            let verdict = self.present_resize();
+            #[cfg(any(exact_orientationlock, feature = "development"))]
+            self.refresh_orientation();
+            return verdict;
+        }
+        // Reduced motion ends what plays, also when the page does not read it.
         #[cfg(all(exact_engine_development, exact_motion_results))]
         self.play_motions();
         verdict
+    }
+
+    /// Present what an authored test resized, as a turn does. The sample itself is replayed
+    /// between recorded turns, and its handlers run again then.
+    #[cfg(exact_engine_development)]
+    fn present_resize(&mut self) -> Verdict {
+        let mut writes = Vec::new();
+        let verdict = self.present_authored(Verdict::Accepted, &mut writes);
+        self.record_sequence(verdict, &mut writes)
     }
 
     /// A pane changes the page constraints without changing the window that

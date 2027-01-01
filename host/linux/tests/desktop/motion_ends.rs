@@ -293,6 +293,33 @@ fn an_action_waits_only_for_what_its_own_update_starts() {
     assert_eq!(live.ended(), 1);
 }
 
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn new_timing_moves_the_end_of_an_awaited_animation() {
+    let card = |first: &str, then: &str| {
+        let timing = format!(r#"(away ? (busy ? "{then}" : "{first}") : "none")"#);
+        moves(&format!("animation={timing}"))
+    };
+    // Its new end has passed.
+    let mut live = card("pulse 1s linear", "pulse 200ms linear");
+    live.press("go");
+    live.expect([(10., 0), (10.3, 0)]);
+    live.press("start");
+    live.expect([(10.31, 1), (20., 1)]);
+    // Another entry of the name does not hold the action back.
+    let mut live = card("pulse 1s linear", "pulse 2s linear, pulse 1s linear");
+    live.press("go");
+    live.expect([(10., 0), (10.3, 0)]);
+    live.press("start");
+    live.expect([(10.9, 0), (11.1, 1), (20., 1)]);
+    // The entry that the action awaited is gone.
+    let mut live = card("pulse 1s linear, pulse 200ms linear", "pulse 200ms linear");
+    live.press("go");
+    live.expect([(10., 0), (10.1, 0)]);
+    live.press("start");
+    live.expect([(10.3, 0), (20., 0)]);
+}
+
 /// The box around the card hides, and the card starts its own transition because of that.
 #[gtk4::test]
 #[ignore = "requires a GTK display"]

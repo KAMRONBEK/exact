@@ -1,40 +1,72 @@
 //! Tells the app when a motion that `motion("id", then=action)` awaits has ended (LLP 1172.012
 //! E13).
-use exact_motion::{engine::TransformTrack, transform::TransformList, Engine, Property, Value};
+use exact_motion::{
+    engine::TransformTrack, transform::TransformList, AnimationPlay, Engine, Property, Value,
+};
 
 /// Something that a box plays and that ends by itself.
 #[derive(Clone, PartialEq)]
 pub(crate) enum Track {
     Value(Property, Value),
     List(TransformList),
-    Animation(String),
+    /// Two entries of an `animation` can have one name. The place counts from the last of them, as
+    /// the engine pairs the entries of an old list with those of a new one. What goes back from
+    /// an exit has no name, and its place is that of its property.
+    Animation {
+        name: String,
+        exit: bool,
+        place: usize,
+    },
 }
 
-/// What the box plays now, without paused, endless and dragged animations.
+/// What a box plays, without paused, endless and dragged animations.
+#[derive(Default)]
+pub(crate) struct Tracks {
+    under_way: Vec<Track>,
+    /// An animation that has ended stays in the list of its box. New timing can also end it at
+    /// once.
+    over: Vec<Track>,
+}
+
+/// What the box plays now.
 pub(crate) fn tracks(
     engine: &Engine,
     key: u64,
     slots: &[Property],
     list: Option<&TransformTrack>,
-) -> Vec<Track> {
+) -> Tracks {
     let slots = slots.iter().filter(|&&slot| engine.is_active(key, slot));
     let values = slots.filter_map(|&slot| Some(Track::Value(slot, engine.target(key, slot)?)));
     let list = list.and_then(TransformTrack::underway).cloned();
-    let animations = plays(engine, key).map(|(name, _)| Track::Animation(name.to_owned()));
-    values
-        .chain(list.map(Track::List))
-        .chain(animations)
-        .collect()
+    let mut tracks = Tracks {
+        under_way: values.chain(list.map(Track::List)).collect(),
+        over: Vec::new(),
+    };
+    let now = engine.sample_time();
+    let all = engine.animation_plays(key);
+    for (at, play) in all.iter().enumerate().filter(|(_, play)| clocked(play)) {
+        let (name, exit) = (&play.animation.name, play.exits());
+        let place = if name.is_empty() {
+            let set = play.animation.keyframes.properties();
+            set.first().map_or(0, |&property| property as usize + 1)
+        } else {
+            let same = |p: &&AnimationPlay| p.animation.name == *name && p.exits() == exit;
+            all[at + 1..].iter().filter(same).count()
+        };
+        let name = name.clone();
+        let track = Track::Animation { name, exit, place };
+        if play.end_at(now) > now {
+            tracks.under_way.push(track);
+        } else {
+            tracks.over.push(track);
+        }
+    }
+    tracks
 }
 
-/// The names of the animations that a box still plays, each with its end.
-fn plays(engine: &Engine, key: u64) -> impl Iterator<Item = (&str, f64)> {
-    let now = engine.sample_time();
-    let plays = engine.animation_plays(key).iter();
-    let ends = plays
-        .filter(|play| play.hold.is_none())
-        .map(move |play| (play.animation.name.as_str(), play.end_at(now)));
-    ends.filter(move |(_, end)| end.is_finite() && *end > now)
+/// Whether an animation ends by itself.
+fn clocked(play: &AnimationPlay) -> bool {
+    play.hold.is_none() && play.animation.end_time().is_finite()
 }
 
 /// The end of a motion that an action awaits.
@@ -87,16 +119,15 @@ impl Ends {
     }
 
     /// A change of the box ended or started tracks.
-    pub fn change(&mut self, key: u64, before: Vec<Track>, after: Vec<Track>) {
+    pub fn change(&mut self, key: u64, before: Tracks, after: Tracks) {
         for started in self.started.iter_mut().filter(|s| s.key == key) {
-            started.cut |= started.left.iter().any(|track| !after.contains(track));
+            started.left.retain(|track| !before.over.contains(track));
+            let plays = |track| after.under_way.contains(track) || after.over.contains(track);
+            started.cut |= !started.left.iter().all(plays);
+            started.left.retain(|track| !after.over.contains(track));
         }
-        let mut left = after;
-        for track in before {
-            if let Some(at) = left.iter().position(|t| *t == track) {
-                left.remove(at);
-            }
-        }
+        let mut left = after.under_way;
+        left.retain(|track| !before.under_way.contains(track));
         if !left.is_empty() {
             self.started.push(Started {
                 key,
@@ -110,9 +141,9 @@ impl Ends {
 
     /// Forget the tracks that ended by themselves. `playing` gives those that a box still plays.
     #[cfg(feature = "motion-ends")]
-    pub fn retire(&mut self, playing: impl Fn(u64) -> Vec<Track>) {
+    pub fn retire(&mut self, playing: impl Fn(u64) -> Tracks) {
         for started in self.started.iter_mut().filter(|s| !s.left.is_empty()) {
-            let playing = playing(started.key);
+            let playing = playing(started.key).under_way;
             started.left.retain(|track| playing.contains(track));
         }
     }
@@ -131,10 +162,10 @@ impl Ends {
         !self.ended.is_empty() || started.any(over)
     }
 
-    /// The box is gone.
+    /// The box is gone, or it leaves. A motion that has ended by then is not cut.
     pub fn cut(&mut self, key: u64) {
         let gone = self.started.iter_mut().filter(|s| s.key == key);
-        gone.for_each(|started| started.cut = true);
+        gone.for_each(|started| started.cut |= !started.left.is_empty());
     }
 
     /// Every change of the frame is in.
@@ -168,13 +199,13 @@ impl Ends {
     }
 
     /// The answer for each motion that is over. `playing` gives the tracks of a box.
-    pub fn report(&mut self, playing: impl Fn(u64) -> Vec<Track>) -> Vec<Ended> {
+    pub fn report(&mut self, playing: impl Fn(u64) -> Tracks) -> Vec<Ended> {
         let mut started = std::mem::take(&mut self.started);
         // What starts between two frames belongs to no update, so no action awaits it.
         started.retain(|s| s.revision.is_some());
         started.retain_mut(|s| {
             if !s.cut && !s.left.is_empty() {
-                let playing = playing(s.key);
+                let playing = playing(s.key).under_way;
                 s.left.retain(|track| playing.contains(track));
             }
             let over = s.cut || s.left.is_empty();
@@ -199,7 +230,9 @@ impl Ends {
     /// When an animation ends. It can end after its last visible change.
     pub fn next(&self, engine: &Engine) -> Option<f64> {
         let waits = self.started.iter().filter(|s| !s.left.is_empty());
-        let ends = waits.flat_map(|s| plays(engine, s.key)).map(|(_, end)| end);
-        ends.reduce(f64::min)
+        let plays = waits.flat_map(|s| engine.animation_plays(s.key));
+        let now = engine.sample_time();
+        let ends = plays.filter(|play| clocked(play)).map(|p| p.end_at(now));
+        ends.filter(|end| *end > now).reduce(f64::min)
     }
 }

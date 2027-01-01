@@ -65,6 +65,11 @@ impl AnimationPlay {
         self.start + self.animation.end_time() + self.pending.map_or(0.0, |b| (now - b).max(0.0))
     }
 
+    /// Whether it is an exit of the element, beside what the element's `animation` plays.
+    pub fn exits(&self) -> bool {
+        self.turn == Turn::Exit
+    }
+
     fn live(&self, now: f64) -> bool {
         !self.at_end && self.hold.is_none() && self.local(now) <= self.animation.end_time()
     }

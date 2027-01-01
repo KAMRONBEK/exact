@@ -12,7 +12,7 @@ use gtk4::graphene::Point;
 use std::fmt::Write;
 use std::rc::Weak;
 
-use crate::host::motion_ends::{tracks, Ends, Track};
+use crate::host::motion_ends::{tracks, Ends, Tracks};
 
 #[cfg(feature = "uniform")]
 mod drawn;
@@ -644,9 +644,11 @@ struct State {
 }
 
 /// What the box plays now.
-fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Vec<Track> {
+fn played(engine: &Engine, boxes: &HashMap<u64, Moved>, key: u64) -> Tracks {
     let moved = boxes.get(&key);
-    moved.map_or_else(Vec::new, |m| tracks(engine, key, &SLOTS, m.list.as_ref()))
+    moved.map_or_else(Tracks::default, |m| {
+        tracks(engine, key, &SLOTS, m.list.as_ref())
+    })
 }
 
 impl State {
@@ -774,15 +776,15 @@ impl State {
     }
 
     /// What the box plays, if an action can await it.
-    fn tracks(&self, key: u64) -> Vec<Track> {
+    fn tracks(&self, key: u64) -> Tracks {
         match self.ends {
             Some(_) => played(&self.engine, &self.boxes, key),
-            None => Vec::new(),
+            None => Tracks::default(),
         }
     }
 
     /// Note what a change of the box started or took over.
-    fn changed(&mut self, key: u64, before: Vec<Track>) {
+    fn changed(&mut self, key: u64, before: Tracks) {
         let after = self.tracks(key);
         if let Some(ends) = &mut self.ends {
             ends.1.change(key, before, after);
@@ -1349,7 +1351,12 @@ impl Play for Rc<Player> {
         let target = key(target);
         let played = state.tracks(target);
         let back = state.back(target);
-        let State { engine, boxes, .. } = &mut *state;
+        let State {
+            engine,
+            boxes,
+            ends,
+            ..
+        } = &mut *state;
         let Some(moved) = boxes.get_mut(&target) else {
             return;
         };
@@ -1358,6 +1365,9 @@ impl Play for Rc<Player> {
         };
         if back.is_none() {
             let _ = engine.play_exit(target, &moved.exit);
+            if let Some(ends) = ends {
+                ends.1.cut(target);
+            }
         }
         // GTK measures a container up to the far corner of each child, so it counts for nothing
         // out there. `restack` puts the siblings that stay before it, so it is drawn over them.

@@ -472,6 +472,9 @@ fn orientation_resolves_after_resize_handlers_settle() {
     };
     assert_eq!(engine.resize(narrow), Verdict::Accepted);
     assert_eq!(engine.orientationlock().mask, 3);
+    let wide = exact_engine_api::ViewportSample::default();
+    assert_eq!(engine.resize_with_sample(wide), Verdict::Accepted);
+    assert_eq!(engine.orientationlock().mask, 12);
 }
 
 #[test]
