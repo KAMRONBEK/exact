@@ -667,7 +667,7 @@ fn check_node_features(
             id: "type-popover-command",
             span: site.map_or(Span::default(), |(_, span)| span),
             message: format!(
-                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, Windows and Linux, `showPopover("reading", source="sentence")`."#
+                r#"`showPopover` cannot use selectionStart and selectionEnd on {target}. Use `popovertarget="reading"` on a button or, on the web, Android, Windows and Linux, `showPopover("reading", source="sentence")`."#
             ),
         });
         error.file = site.map(|(file, _)| file.into());

@@ -128,6 +128,25 @@ pub fn panel_commands(
     )
 }
 
+/// Whether an action opens a popover at an element that it names. A call without a source ends
+/// with `none`, whatever its target is.
+pub fn names_popover_source(plan: &Plan) -> bool {
+    plan.actions.iter().any(|row| {
+        let mut none = false;
+        let mut code = exact_plan::bytecode::instructions_of(plan.code_at(row.body));
+        code.any(|ins| {
+            let Ok(ins) = ins else { return true };
+            let before = core::mem::replace(&mut none, ins.op == Opcode::None);
+            !before
+                && ins.op == Opcode::Command
+                && matches!(
+                    plan.str(StrId(ins.args[0] as u32)),
+                    "showPopover" | "togglePopover"
+                )
+        })
+    })
+}
+
 /// AppKit only needs to prove the identities of range anchors.
 #[cfg(not(exact_core_product))]
 pub fn range_sources(plan: &Plan) -> Option<alloc::vec::Vec<&str>> {

@@ -1209,7 +1209,7 @@ component App:
         text `About ${subject}` testId="about"
 ```
 
-Keep `popovertarget` on iOS, where a `source` needs a constant `id`, and on Android, where no action opens a popover.
+Keep `popovertarget` on iOS, where a `source` needs a constant `id`. On Android, use `popover="manual"` to keep the panel open while you tap another button. An outside tap dismisses an automatic panel before the button runs its action.
 
 Put `toggle` on the panel to hear when it opens or closes. This works on the web, iOS, macOS, Android, Windows and Linux. The action also runs when someone dismisses the panel by tapping outside or pressing Back on Android.
 
@@ -1257,9 +1257,29 @@ component App:
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 
-On Android, use `popovertarget` and `popovertargetaction` on a button. Android refuses `showPopover`, `hidePopover` and `togglePopover`.
+On the web, iOS, Android, macOS, [Windows](platforms/windows.md#open-a-menu-from-a-button) and [Linux](platforms/linux.md#open-a-panel-from-an-action), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
 
-On the web, iOS, macOS, [Windows](platforms/windows.md#open-a-menu-from-a-button) and [Linux](platforms/linux.md#open-a-panel-from-an-action), an action can open and close a popover too. `showPopover("details", source="details-button")` opens it beside the element with that `id`, and `hidePopover("details")` closes it. `togglePopover` opens a closed popover and closes an open one. On iOS, the `source` also needs a constant `id` outside any `for` or `if`.
+On Android, use `popover="manual"` to move an open panel between two buttons. With `popover="auto"`, tapping the second button outside the panel dismisses it before the action runs. Tap **Details**, then **Move**. The count stays at one until you close the panel.
+
+```contract
+component App:
+  state changes = 0
+  action show:
+    showPopover("details", source="first")
+  action move:
+    showPopover("details", source="second")
+  action hide:
+    hidePopover("details")
+  action changed:
+    changes = changes + 1
+  view:
+    column gap=16 padding=24:
+      button "Details" id="first" press=show
+      text `Changes: ${changes}` height=120
+      button "Move" id="second" press=move
+      column id="details" popover="manual" toggle=changed padding=8:
+        button "Hide" press=hide
+```
 
 On the web, iOS, macOS and Android, a `dialog` with `popover` can open two ways. If you open it with `showModal` or `command="show-modal"`, popover commands leave it open. If you open it as a popover, `close(id)`, `command="close"` and `command="request-close"` leave it open. Use `command="hide-popover"` or `popovertargetaction="hide"` to dismiss it. Dismissing a popover fires neither `cancel` nor `close`.
 
@@ -1320,7 +1340,7 @@ component App:
 - On iOS and macOS the field needs a unique constant `id` outside any `for`, and on iOS it must also be outside any `if`. Password and search fields, Markdown fields and fields with `atoms` are refused.
 - The arrow follows the first visible part of the range as the text scrolls or wraps. If the range becomes invalid or scrolls entirely out of view, the panel closes. It cannot open while the range is invalid or hidden. On Windows, a call with such a range leaves an open panel where it is.
 - `togglePopover` does not take the offsets.
-- The web, Android and Linux refuse the offsets. On the web and Linux, keep `source` and leave the offsets out. On Android, open the panel from a button with `popovertarget`.
+- The web, Android and Linux refuse the offsets. Keep `source` and leave the offsets out.
 
 **Appearance.** Without a `background`, `border` or `box-shadow` of its own, the panel gets the platform's look: the browser's default, a bubble with an arrow on iOS, an `NSPopover` on macOS, and a rounded panel on Android, Linux and Windows. Set your own to replace it. On iOS and iPadOS, a `manual` popover with a background stays where the layout puts it, which suits a banner. A banner cannot take `sourceRect`. Remove the background from the popover itself to give it an arrow.
 
@@ -1342,7 +1362,7 @@ Use one literal name starting with `--` on each side. The compiler checks that t
 
 On iOS, add `navigationDetent="auto"` to a named popover to let it open as a standard sheet in a compact window. For example, write `column id="word" popover="auto" position-area="inline-end" navigationDetent="auto":` for a definition. When the window widens, the same definition returns to its anchor. To choose the sheet heights, use `navigationDetent="medium large"`. For a palette that should stay a popover at every width, omit `navigationDetent` and anchor it to the whole element.
 
-**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android reads both words of `position-area`, which must be a literal. A panel with only a `position-anchor` opens below the box, and one with neither attribute in the middle of the screen. A menu with neither opens below its button. A `role="alertdialog"` popover is always there, as a system alert, and takes no `position-anchor`.
+**Position.** Use `position-area="inline-end"` to open a definition beside a word on the web, iPad and Mac. It prefers the right in a left-to-right layout and the left in a right-to-left layout. Use `position-area="right"` to keep the same preference in both. An Apple popover reads the [preferred side](contract-grammar.md#popover-position-area) each time it opens, so you can switch sides with `position-area=(right ? "right" : "left")`. If the panel won’t fit there, it tries the opposite side, then lets the system choose. On Mac the panel can extend beyond the window to the edge of the screen. A panel that adapts to a sheet in a compact window keeps its sheet placement. Android reads both words of `position-area`, which must be a literal. An explicit `source` takes precedence over `position-anchor`. With `position-area="none"` or no area, the panel opens below that source. Call `showPopover("details")` without a source to return to the declared anchor or, without one, to the middle of the screen. A menu with neither opens below its button. A `role="alertdialog"` popover is always there, as a system alert, and takes no `position-anchor`.
 
 On the web, use `position-try-fallbacks="flip-block, flip-inline"` to allow both flips. Native hosts refuse `position-try-fallbacks`. Apple popovers already try the opposite side automatically.
 

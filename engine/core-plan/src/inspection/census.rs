@@ -172,6 +172,12 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
                 // An unreachable write needs no host command.
                 _ if copy && (!writer || controls()) => {}
                 _ if copy => record("command.copyText", count),
+                ("showPopover" | "togglePopover", 3) if host.presenter() == AndroidCanvas => {
+                    record(&format!("command.{name}.sourceRect"), count)
+                }
+                ("showPopover", 4) if host.presenter() == AndroidCanvas => {
+                    record("command.showPopover.selectionStart", count)
+                }
                 ("setSelectionRange", 5) if matches!(host.presenter(), Gtk | AndroidCanvas) => {
                     record("command.setSelectionRange.affinity", count)
                 }

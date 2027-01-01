@@ -201,3 +201,15 @@ fn a_panel_with_overflow_scrolls_and_a_native_menu_stays_a_menu() {
         assert_eq!(popover.unwrap().node_type, kind as u8, "{panel}");
     }
 }
+
+#[test]
+fn android_popover_guidance_points_to_the_whole_source() {
+    for key in [
+        "command.showPopover.sourceRect",
+        "command.togglePopover.sourceRect",
+        "command.showPopover.selectionStart",
+    ] {
+        let hint = format_refusal_guidance(key).1.unwrap();
+        assert!(hint.contains("Android") && hint.contains("omit"), "{hint}");
+    }
+}

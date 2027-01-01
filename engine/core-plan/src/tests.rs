@@ -895,6 +895,9 @@ component App:
                         "handlers.event.resize"
                             | "handlers.event.toggle"
                             | "handlers.event.truncationchange"
+                            | "command.showPopover"
+                            | "command.togglePopover"
+                            | "command.hidePopover"
                     )
                 }
                 _ => false,
