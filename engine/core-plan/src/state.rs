@@ -307,7 +307,7 @@ pub struct Session<const DATA: bool = true, const SELECT: u32 = { u32::MAX }> {
     mounted: Sites,
     pending_views: Option<Box<geometry::PendingViews>>,
     #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
-    kept_mutations: kept_mutations::Local,
+    kept_mutations: Box<kept_mutations::Local>,
     journal: Vec<String>,
     now_ms: f64,
 }
