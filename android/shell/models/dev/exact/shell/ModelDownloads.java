@@ -18,6 +18,10 @@ public final class ModelDownloads implements AutoCloseable {
         void finish(boolean shown, String error);
     }
 
+    public interface ClipsReply {
+        void finish(String clips, String error);
+    }
+
     private static final int CHUNK = 32 << 10;
     private static final int LIMIT = 96 << 20;
     public static final String NOT_READY = "Wait for a world with model places to be ready.";
@@ -49,6 +53,12 @@ public final class ModelDownloads implements AutoCloseable {
     /** Supply a direct HTTPS URL or null to clear. Replies may run on any calling or worker thread. */
     public void send(String place, URL url, Reply reply) {
         if (reply == null) throw new IllegalArgumentException("Supply a model reply.");
+        sendWithClips(place, url, (clips, error) -> reply.finish(clips != null, error));
+    }
+
+    /** A load answers with the JSON array of [name, seconds] pairs, a clear with null. */
+    public void sendWithClips(String place, URL url, ClipsReply reply) {
+        if (reply == null) throw new IllegalArgumentException("Supply a model reply.");
         Request previous = null;
         String refusal = null;
         synchronized (active) {
@@ -70,8 +80,8 @@ public final class ModelDownloads implements AutoCloseable {
                 request.job = worker.schedule(request, 0, TimeUnit.SECONDS);
             }
         }
-        if (previous != null) previous.reply.finish(false, "Model request replaced.");
-        if (refusal != null) reply.finish(false, refusal);
+        if (previous != null) previous.reply.finish(null, "Model request replaced.");
+        if (refusal != null) reply.finish(null, refusal);
     }
 
     private boolean ready() {
@@ -93,18 +103,18 @@ public final class ModelDownloads implements AutoCloseable {
             expirations.shutdown();
             worker.shutdown();
         }
-        for (Request request : pending) request.reply.finish(false, CLOSED);
+        for (Request request : pending) request.reply.finish(null, CLOSED);
     }
 
     private final class Request implements Runnable {
         final String place;
         final URL url;
-        final Reply reply;
+        final ClipsReply reply;
         ScheduledFuture<?> job;
         ScheduledFuture<?> deadline;
         HttpURLConnection connection;
 
-        Request(String place, URL url, Reply reply) {
+        Request(String place, URL url, ClipsReply reply) {
             this.place = place;
             this.url = url;
             this.reply = reply;
@@ -129,12 +139,12 @@ public final class ModelDownloads implements AutoCloseable {
                 if (active.get(place) != this || deadline == null) return;
                 active.remove(place);
                 cancel();
-                expirations.execute(() -> reply.finish(false, "Model download exceeded 30 seconds."));
+                expirations.execute(() -> reply.finish(null, "Model download exceeded 30 seconds."));
             }
         }
 
         @Override public void run() {
-            boolean shown = false;
+            String clips = null;
             String error = null;
             try {
                 byte[] bytes = url == null ? null : download();
@@ -143,7 +153,7 @@ public final class ModelDownloads implements AutoCloseable {
                     if (deadline != null) deadline.cancel(false);
                     deadline = null;
                 }
-                shown = WorldModels.send(surface, place, bytes);
+                clips = WorldModels.sendWithClips(surface, place, bytes);
             } catch (Throwable failure) {
                 error = failure.getMessage();
                 if (error == null) error = "Could not load the model.";
@@ -153,7 +163,7 @@ public final class ModelDownloads implements AutoCloseable {
                 active.remove(place);
                 if (deadline != null) deadline.cancel(false);
             }
-            reply.finish(shown, error);
+            reply.finish(clips, error);
         }
 
         byte[] download() throws IOException {

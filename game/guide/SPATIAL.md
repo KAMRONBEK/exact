@@ -910,7 +910,7 @@ The loop that calls `step` needs the `Renderer`, so this is for a host that owns
 
 If you mount a native Rust `HostedWorld`, give it the `Uploads` returned by `session.reserve` before mounting it. Use the mount’s `notices.wake()` so a request can wake a resting world. Hand the returned handle to your upload worker. For example, call `let models = world.models(uploads, notices.wake())?;` once, then `let shown = models.load_model("stage", fox.bundle()?)?;` on the worker. To clear the preview, call `models.unload_model("stage")`.
 
-The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives.
+The worker can call `shown.recv()` for the result. Never wait on the frame or UI thread. One request can wait for the next frame. Once the frame thread takes it, another can replace it. The receiver reports a refusal or a boolean when the world encodes the picture, before the mount presents it. Closing the world disconnects outstanding receivers. The model survives hiding and device loss while the world lives. To list the animations, use `models.change_model("stage", Some(fox.bundle()?))?` and wait on the returned receiver. A load gives `Some(clips)` with one `(name, seconds)` pair per animation. A still model gives `Some(vec![])`. Pass `None` to clear the place and receive `None`.
 
 **A Rust app that mounts an Android world.** If you call `Registered::make`, reserve the places in its preparation callback. The [preview game](../fixtures/model-preview/src/lib.rs) uses the same `places` function on the web and on Android.
 
@@ -925,7 +925,7 @@ let models = worker.expect("a made world ran its preparation")?;
 
 Give the worker `models` once the mount is ready. The preview game reserves a rigid model. For a skinned model like Fox, use `animated_models` as above and return the animation state from the reservation. To load the converted file, call `let shown = models.read_model("stage", file, 96 << 20)?;` on the worker. This allows a file of up to 96 MiB. Dropping the world stops the stream before the next read. Set a timeout on the source so a read already in progress can finish.
 
-The [Android adapter check](../android/tests/models.rs) uses the preview’s own constructors. It loads a converted triangle into `stage`, waits for the frame that draws it and clears it. Run it from the repository root. The second command also exercises the Android worker channel.
+The [Android adapter check](../android/tests/models.rs) uses the [animated preview’s](../fixtures/model-preview/animated/src/lib.rs) constructors. It loads a triangle with three animations into `stage`, replaces it with a still triangle and clears the place. Run it from the repository root. The second command also exercises the Android worker channel.
 
 ```sh
 cargo test --manifest-path game/Cargo.toml -p exact-game-android --test models
@@ -955,7 +955,7 @@ component App:
         canvas surface=other() width="100%" height=220
 ```
 
-**Load a model from a Contract button on iOS, macOS or Android.** In the two-canvas example, change both packages in `app.json` to `exact-game-model-preview`. That game reserves a place called `stage` for a static model. Serve the bytes from `Converted::bundle()` at a direct HTTPS URL and replace the example address below.
+**Load a model from a Contract button on iOS, macOS or Android.** In the two-canvas example, change both packages in `app.json` to `exact-game-animated-preview`. The [preview](../fixtures/model-preview/animated/src/lib.rs) reserves a place called `stage` for an animated or still model. Serve the bytes from `Converted::bundle()` at a direct HTTPS URL and replace the example address below.
 
 ```contract
 component App:
@@ -981,6 +981,28 @@ Each canvas has its own places. You can reveal a mounted canvas and load a model
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
+**List the animations on Android.** Declare the mutation as `shape LoadedModel` to get the same flag as `shown` and the names and durations in seconds as `clips`, in file order. Each load replaces the list. A still model and a clear both give an empty list. A refused load leaves the previous picture and list in place. iOS and macOS answer only `shape bool` and `exact check` refuses `LoadedModel` there.
+
+```contract
+component App:
+  mutation model as shape LoadedModel
+  action preview(url: string):
+    send model = loadModel("other", "stage", url)
+  action clear:
+    send model = unloadModel("other", "stage")
+  view:
+    column:
+      canvas surface=world() width="100%" height=160
+      canvas surface=other() width="100%" height=160
+      button "Preview" press=preview("https://example.org/fox.model")
+      button "Clear" press=clear
+      if pending(model):
+        text "Loading…"
+      text match failure(model) { case some(why) => why.message, case none => (model?.shown ?? false) ? "Loaded" : "Empty" }
+      for clip in (model?.clips ?? []) key=clip.name:
+        text `${clip.name}, ${clip.duration.toFixed(2)} s`
+```
+
 For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
 
 - On iOS and macOS, enable the `models` feature of `exact-apple-world`. In `apple_world`, pass the reservation to `sides.install_models(&mut world, uploads)?` before calling `RenderedWorld::from_hosted`, as in the [preview constructor](../fixtures/model-preview/src/hosted.rs). The app supplies the download controller. A 60 Hz game can enable `glb` to accept a self-contained GLB at a direct HTTPS URL too.
@@ -1001,7 +1023,9 @@ class Preview {
 }
 ```
 
-Pass `null` to clear the place. The call waits for the display receipt for the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again.
+Use `WorldModels.sendWithClips(surface, "stage", bundle)` for the animations. It returns a JSON string of pairs such as `[["Walk",1.25],["Run",0.5]]`, or `"[]"` for a still model. Clearing the place returns Java `null`. The download controller's `sendWithClips` passes the same string and an error to its callback. Check the error first.
+
+For either call, pass `null` to clear the place. The boolean call waits for the display receipt for the change and returns `true` for a load or `false` for a clear. It throws `IllegalStateException` if the world closes or refuses the operation. Bound the download before reading it into memory. The bridge copies at most 96 MiB from Java. A hidden world may wait until it becomes visible again.
 
 For downloads, compile [ModelDownloads.java](../../android/shell/models/dev/exact/shell/ModelDownloads.java) alongside the bridge and give the app the Android `INTERNET` permission. Create one controller after `onReady`. A button can replace a preview with a converted bundle at a direct HTTPS URL.
 
@@ -1040,23 +1064,21 @@ For example, to preview a converted Fox file on the worker, open it with `let fi
 
 **An Apple host with a C canvas handle.** Include `exact_world_models.h` with the same `models` feature. On the canvas thread, call `exact_world_model_begin(canvas, (const uint8_t *)"stage", 5, 96 << 20)`. A null result means the world or its places are unavailable. Give the request to one worker. For each chunk of `fox.model`, call `exact_world_model_append(request, bytes, count)`. Stop reading if it returns false.
 
-Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
+Call `exact_world_model_finish(request, true, context, answer)` on the worker to submit the file or report the size error. It waits for the result and calls `answer` once. To get the animations too, call `exact_world_model_finish_with_clips(request, true, context, clip, answer)`. Before `answer`, the worker calls `clip(context, name, length, seconds)` for each animation in file order. Copy the UTF-8 name before the callback returns. To unload, begin a fresh request and finish with `false`. To discard a download before submission, stop reading and call `exact_world_model_cancel(request)` instead of finishing. Both operations consume the request.
 
 **A Swift host with a canvas handle.** Compile [WorldModels.swift](../../apple/world/swift/WorldModels.swift) with the models header in your bridging header. On the main actor, keep one instance for the lifetime of each canvas. With `models`, serve the file returned by `Converted::bundle()`.
 
 For a 60 Hz game, enable the `glb` feature of `exact-apple-world` to accept both bundles and self-contained GLBs. The C worker recognizes the `glTF` header and converts the file with `Budget::default()`, including embedded PNG, JPEG and KTX2 pictures. The default picture limit is 1,024 pixels per side. For another tick rate or budget, convert the file yourself and send the bundle. Animated uploads such as Fox need a place set up with `Solids::animated_models`.
 
-Once the canvas is ready, load a textured triangle and clear it after the first frame that shows it.
+Once the canvas is ready, use `sendWithClips` to read the animations of the model in the frame. A still model and a clear both give an empty array. The `shown` flag distinguishes them. Use `send` if you only need the flag.
 
 ```swift
 let models = WorldModels()
-let url = URL(string: "https://example.org/triangle.glb")!
-models.send(canvas, place: "stage", url: url) { shown, error in
+let url = URL(string: "https://example.org/fox.glb")!
+models.sendWithClips(canvas, place: "stage", url: url) { shown, clips, error in
   if let error { print(error) }
   if shown {
-    models.send(canvas, place: "stage", url: nil) { _, error in
-      if let error { print(error) }
-    }
+    for clip in clips { print(clip.name, clip.duration) }
   }
 }
 ```

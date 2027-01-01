@@ -32,7 +32,7 @@ fn motion_answers_reach_the_game_page() {
   state visible = false
   state mounted = true
   mutation answer as shape string
-  mutation preview as shape bool
+  mutation preview as shape LoadedModel
   mutation clear as shape bool
   action change:
     visible = !visible
@@ -54,7 +54,7 @@ fn motion_answers_reach_the_game_page() {
       button "Remove" press=remove testId="remove"
       button "Shake" press=ask testId="ask"
       button "Change" press=change testId="change"
-      text match failure(preview) { case some(why) => why.message, case none => (preview ?? false) ? "loaded" : "blank" }
+      text match failure(preview) { case some(why) => why.message, case none => "clips: " + (preview?.clips ?? []).map(c => `${c.name} ${c.duration}`).join(",") }
       text ((clear ?? true) ? "full" : "cleared")
       text (failed(answer) ? "failed" : answer ?? "waiting")
 "#;

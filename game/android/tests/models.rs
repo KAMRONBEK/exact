@@ -1,8 +1,8 @@
 //! Load and clear a place through the Android world constructor (LLP 1183.007 L6).
 use exact_game_android::Registered;
+use exact_game_animated_preview::{hosted_world, hosted_world_with_assets, places};
 use exact_game_host::{Format, Frame, FrameClock, HostTime, Made, ViewFacts, WallTime};
 use exact_game_hosted::{DeviceEvent, Models};
-use exact_game_model_preview::{hosted_world, hosted_world_with_assets, places};
 use exact_gpu_device::NoticeWake;
 use std::io::{self, Read};
 
@@ -80,13 +80,34 @@ fn the_registered_preview_answers_once_on_each_picture() {
         (port.worker().unwrap(), retry)
     };
     let mut time = 0;
-    for expected in [true, false] {
+    let moving = exact_game_glb::convert(
+        &files::moving_triangle(files::THREE),
+        "moving.glb",
+        60,
+        &Default::default(),
+    )
+    .unwrap()
+    .bundle()
+    .unwrap();
+    for (bytes, _animations) in [
+        (Some(&moving), files::THREE),
+        (Some(&triangle), &[]),
+        (None, &[]),
+    ] {
+        let expected = bytes.is_some();
         #[cfg(feature = "models")]
-        let reply = send("stage", expected.then(|| triangle.clone())).unwrap();
+        let clips = bytes.map(|_| {
+            _animations
+                .iter()
+                .map(|(name, seconds)| (name.to_string(), f64::from(*seconds)))
+                .collect()
+        });
+        #[cfg(feature = "models")]
+        let reply = send("stage", bytes.cloned()).unwrap();
         #[cfg(not(feature = "models"))]
-        let reply = if expected {
+        let reply = if let Some(file) = bytes {
             models
-                .read_model("stage", triangle.as_slice(), triangle.len())
+                .read_model("stage", file.as_slice(), file.len())
                 .unwrap()
         } else {
             models.unload_model("stage").unwrap()
@@ -162,6 +183,9 @@ fn the_registered_preview_answers_once_on_each_picture() {
                 Err(_) => panic!("closed before answering"),
                 Ok(result) => {
                     assert!(answer.picture.is_some());
+                    #[cfg(feature = "models")]
+                    assert_eq!(result, Ok(clips));
+                    #[cfg(not(feature = "models"))]
                     assert_eq!(result, Ok(expected));
                     break;
                 }

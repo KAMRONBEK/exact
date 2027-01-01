@@ -197,3 +197,48 @@ pub fn verdicts() -> u64 {
     }
     exact_game_core::data::fnv1a(&bytes)
 }
+
+/// Give the triangle one translation per clip, with lengths in seconds.
+pub fn moving_triangle(clips: &[(&str, f32)]) -> Vec<u8> {
+    let (json, mut bin) = split(&triangle("", ""));
+    let mut views = String::new();
+    let mut accessors = String::new();
+    let mut animations = Vec::new();
+    for (i, (name, seconds)) in clips.iter().enumerate() {
+        let input = 4 + i * 2;
+        let output = input + 1;
+        for (kind, values) in [
+            ("SCALAR", &[0., *seconds][..]),
+            ("VEC3", &[0., 0., 0., 1., 0., 0.][..]),
+        ] {
+            let offset = bin.len();
+            bin.extend(values.iter().flat_map(|n| n.to_le_bytes()));
+            views.push_str(&format!(
+                r#",{{"buffer":0,"byteOffset":{offset},"byteLength":{}}}"#,
+                bin.len() - offset
+            ));
+            let view = if kind == "SCALAR" { input } else { output };
+            accessors.push_str(&format!(
+                r#",{{"bufferView":{view},"componentType":5126,"count":2,"type":"{kind}"}}"#
+            ));
+        }
+        animations.push(format!(r#"{{"name":"{name}","samplers":[{{"input":{input},"output":{output}}}],"channels":[{{"sampler":0,"target":{{"node":0,"path":"translation"}}}}]}}"#));
+    }
+    let json = json
+        .replace(
+            "\"byteLength\":90",
+            &format!("\"byteLength\":{}", bin.len()),
+        )
+        .replace("\"byteLength\":6}]", &format!("\"byteLength\":6}}{views}]"))
+        .replace(
+            "\"type\":\"SCALAR\"}]",
+            &format!("\"type\":\"SCALAR\"}}{accessors}]"),
+        )
+        .replace(
+            "\"scene\":0",
+            &format!("\"scene\":0,\"animations\":[{}]", animations.join(",")),
+        );
+    glb(&json, bin)
+}
+
+pub const THREE: &[(&str, f32)] = &[("Left", 0.5), ("Look up ↑", 1.25), ("Right", 2.)];

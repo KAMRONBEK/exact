@@ -557,6 +557,7 @@ dependencies = [
  "ndk-sys",
  "nix",
  "rustix 1.1.6",
+ "serde_json",
 ]
 
 [[package]]
@@ -567,7 +568,9 @@ dependencies = [
  "exact-apple-world",
  "exact-game-2d",
  "exact-game-3d",
+ "exact-game-animated-preview",
  "exact-game-asset",
+ "exact-game-asset-bake",
  "exact-game-audio",
  "exact-game-audio-player",
  "exact-game-core",
@@ -645,6 +648,7 @@ version = "0.1.0"
 dependencies = [
  "exact-android-shell",
  "exact-game-2d",
+ "exact-game-animated-preview",
  "exact-game-asset-bake",
  "exact-game-audio",
  "exact-game-audio-player",
@@ -658,7 +662,6 @@ dependencies = [
  "exact-game-host",
  "exact-game-hosted",
  "exact-game-input",
- "exact-game-model-preview",
  "exact-game-mount",
  "exact-game-render-core",
  "exact-game-session",
@@ -703,12 +706,17 @@ dependencies = [
 name = "exact-game-animated-preview"
 version = "0.1.0"
 dependencies = [
+ "exact-apple-world",
  "exact-game-3d",
  "exact-game-asset",
+ "exact-game-bake",
  "exact-game-clips",
  "exact-game-core",
+ "exact-game-hosted",
  "exact-game-post",
+ "exact-game-session",
  "exact-game-web",
+ "exact-gpu-device",
 ]
 
 [[package]]

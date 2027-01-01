@@ -26,14 +26,18 @@ session_jni!(Java_exact_android_WorldModelNative_take(
 });
 
 session_jni!(Java_exact_android_WorldModelNative_answer(
-    env, session: &mut Session, id: JLong, shown: JBoolean, error: JString,
+    env, session: &mut Session, id: JLong, clips: JString, error: JString,
 ) -> (), fallback(()) {
     if let Some(send) = session.models.pending.remove(&id) {
-        let result = if error.is_null() {
-            Ok(shown != 0)
-        } else {
+        let result = if !error.is_null() {
             Err(read_jstring(env, error))
+        } else if clips.is_null() {
+            Ok(None)
+        } else {
+            serde_json::from_str(&read_jstring(env, clips))
+                .map(Some)
+                .map_err(|_| "The world returned invalid model animations.".to_owned())
         };
-        session.engine.answer_model(send, result);
+        session.engine.answer_model_with_clips(send, result);
     }
 });

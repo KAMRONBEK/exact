@@ -365,7 +365,10 @@ mod page {
         Box::into_raw(Box::new(ContractTold::new(s, publications)))
     }
 
+    // The embedded page attaches a listener, but this bridge only publishes
+    // HUD snapshots. Its schema has no outgoing events to subscribe to.
     exact_game_web::calls! {
+        messages_attach(_s, _told: &mut ContractTold) -> u32 = 0;
         bridge_omit(s, told: &mut ContractTold) -> u32 = told.omit(s);
         bridge_holding(s) -> u32 = exact_game_web::bridge_holding(s);
         bridge_history(s, told: &mut ContractTold) -> u64 = told.history(s);

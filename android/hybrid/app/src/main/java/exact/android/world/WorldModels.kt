@@ -10,7 +10,7 @@ internal const val WORLD_MODELS = true
 
 private object WorldModelNative {
     @JvmStatic external fun take(session: Long): Array<String>?
-    @JvmStatic external fun answer(session: Long, id: Long, shown: Boolean, error: String?)
+    @JvmStatic external fun answer(session: Long, id: Long, clips: String?, error: String?)
 }
 
 internal open class ModelMount {
@@ -31,7 +31,7 @@ internal fun drainModels(session: Long, root: FrameLayout?, find: (Int, Int) -> 
     while (true) {
         val fields = WorldModelNative.take(session) ?: break
         val id = fields[0].toLong()
-        val reply = ModelDownloads.Reply { shown, error ->
+        val reply = ModelDownloads.ClipsReply { clips, error ->
             activity.owner.execute {
                 if (activity.sessionHandle == session) {
                     val failure = when (error) {
@@ -39,14 +39,14 @@ internal fun drainModels(session: Long, root: FrameLayout?, find: (Int, Int) -> 
                         ModelDownloads.NOT_READY -> "the game is not ready"
                         else -> error
                     }
-                    WorldModelNative.answer(session, id, shown, failure)
+                    WorldModelNative.answer(session, id, clips, failure)
                     activity.drainOwner()
                 }
             }
         }
         if (fields.size < 4) {
             // The engine supplies the failure for a missing or expired target.
-            reply.finish(false, null)
+            reply.finish(null, null)
             continue
         }
         // The owner drains sends before it posts the scene that can reveal their canvas.
@@ -55,16 +55,16 @@ internal fun drainModels(session: Long, root: FrameLayout?, find: (Int, Int) -> 
         waiting.add(OwnerSettleWaiter(activity.lastIssuedFlightSeq, followUpAllowed = false) {
             val controller = find(fields[1].toInt(), fields[2].toInt())
             if (controller == null) {
-                reply.finish(false, "Show the game canvas before loading or clearing a model.")
+                reply.finish(null, "Show the game canvas before loading or clearing a model.")
                 return@OwnerSettleWaiter
             }
             val url = try {
                 fields.getOrNull(4)?.let { URL(it) }
             } catch (_: MalformedURLException) {
-                reply.finish(false, "Supply an HTTPS model URL.")
+                reply.finish(null, "Supply an HTTPS model URL.")
                 return@OwnerSettleWaiter
             }
-            controller.send(fields[3], url, reply)
+            controller.sendWithClips(fields[3], url, reply)
         })
     }
 }

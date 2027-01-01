@@ -47,7 +47,7 @@ exact-game-asset-bake.workspace = true
 exact-game-audio = { path = "../audio" }
 exact-game-audio-player = { path = "../player" }
 exact-game-glb.workspace = true
-exact-game-model-preview = { path = "../fixtures/model-preview" }
+exact-game-animated-preview = { path = "../fixtures/model-preview/animated" }
 exact-game-render-core.workspace = true
 exact-game-sound = { path = "../sound" }
 exact-game-web.workspace = true

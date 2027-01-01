@@ -1,5 +1,10 @@
 import Foundation
 
+struct WorldModelClip: Equatable, Sendable {
+  let name: String
+  let duration: Double
+}
+
 /// One per canvas. Close before releasing the canvas handle.
 @MainActor final class WorldModels {
   static let placeLimit = 2
@@ -27,21 +32,28 @@ import Foundation
   }
 
   func send(_ canvas: OpaquePointer, place: String, url: URL?, answer: @escaping Answer) {
-    guard !closed else { return answer(false, "The canvas is closed.") }
+    sendWithClips(canvas, place: place, url: url) { shown, _, error in answer(shown, error) }
+  }
+
+  func sendWithClips(
+    _ canvas: OpaquePointer, place: String, url: URL?,
+    answer: @escaping (Bool, [WorldModelClip], String?) -> Void
+  ) {
+    guard !closed else { return answer(false, [], "The canvas is closed.") }
     if let url, !Self.accepts(url) {
-      return answer(false, "Use an HTTPS address for the model.")
+      return answer(false, [], "Use an HTTPS address for the model.")
     }
     guard active[place] != nil || active.count < Self.placeLimit else {
-      return answer(false, "Wait for a model request to finish before starting another place.")
+      return answer(false, [], "Wait for a model request to finish before starting another place.")
     }
     let handle = Array(place.utf8).withUnsafeBufferPointer {
       exact_world_model_begin(canvas, $0.baseAddress, $0.count, 96 << 20)
     }
-    guard let handle else { return answer(false, "The world is not ready for models.") }
+    guard let handle else { return answer(false, [], "The world is not ready for models.") }
     let request = ModelDownload(handle: handle, queue: submissions) {
-      [weak self] request, shown, error in
+      [weak self] request, shown, clips, error in
       if self?.active[place] === request { self?.active[place] = nil }
-      answer(shown, error)
+      answer(shown, clips, error)
     }
     let previous = active.updateValue(request, forKey: place)
     request.start(url, configuration: configuration)
@@ -65,16 +77,26 @@ private final class ModelStream: @unchecked Sendable {
     if let handle { exact_world_model_cancel(handle) }
   }
 
-  func finish(_ load: Bool) -> (Bool, String?) {
-    var result: (Bool, String?) = (false, nil)
+  typealias Reply = (shown: Bool, clips: [WorldModelClip], error: String?)
+
+  func finish(_ load: Bool) -> Reply {
+    var result: Reply = (false, [], nil)
     withUnsafeMutablePointer(to: &result) { pointer in
-      exact_world_model_finish(handle!, load, UInt(bitPattern: pointer)) {
-        context, shown, bytes, count in
-        let error = bytes.map {
-          String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self)
-        }
-        UnsafeMutablePointer<(Bool, String?)>(bitPattern: context)!.pointee = (shown, error)
-      }
+      exact_world_model_finish_with_clips(
+        handle!, load, UInt(bitPattern: pointer),
+        { context, bytes, count, duration in
+          let name = String(
+            decoding: UnsafeBufferPointer(start: bytes, count: count), as: UTF8.self)
+          UnsafeMutablePointer<Reply>(bitPattern: context)!.pointee.clips.append(
+            WorldModelClip(name: name, duration: duration))
+        },
+        { context, shown, bytes, count in
+          let pointer = UnsafeMutablePointer<Reply>(bitPattern: context)!
+          pointer.pointee.shown = shown
+          pointer.pointee.error = bytes.map {
+            String(decoding: UnsafeBufferPointer(start: $0, count: count), as: UTF8.self)
+          }
+        })
     }
     handle = nil
     return result
@@ -82,14 +104,14 @@ private final class ModelStream: @unchecked Sendable {
 }
 
 @MainActor private final class ModelDownload: NSObject, @preconcurrency URLSessionDataDelegate {
-  private var complete: ((ModelDownload, Bool, String?) -> Void)?
+  private var complete: ((ModelDownload, Bool, [WorldModelClip], String?) -> Void)?
   private var stream: ModelStream?
   private var task: URLSessionDataTask?
   private let queue: DispatchQueue
 
   init(
     handle: OpaquePointer, queue: DispatchQueue,
-    complete: @escaping (ModelDownload, Bool, String?) -> Void
+    complete: @escaping (ModelDownload, Bool, [WorldModelClip], String?) -> Void
   ) {
     stream = ModelStream(handle)
     self.queue = queue
@@ -109,11 +131,11 @@ private final class ModelStream: @unchecked Sendable {
     reply(false, reason)
   }
 
-  private func reply(_ shown: Bool, _ error: String?) {
+  private func reply(_ shown: Bool, _ error: String?, clips: [WorldModelClip] = []) {
     let callback = complete
     complete = nil
     stream = nil
-    callback?(self, shown, error)
+    callback?(self, shown, clips, error)
   }
 
   private func submit(_ load: Bool) {
@@ -121,8 +143,8 @@ private final class ModelStream: @unchecked Sendable {
     // later submissions wait for its frame, even if its answer is obsolete.
     queue.async { [weak self, weak stream] in
       guard let stream else { return }
-      let (shown, error) = stream.finish(load)
-      DispatchQueue.main.async { [weak self] in self?.reply(shown, error) }
+      let (shown, clips, error) = stream.finish(load)
+      DispatchQueue.main.async { [weak self] in self?.reply(shown, error, clips: clips) }
     }
   }
 

@@ -2,7 +2,15 @@ import { test } from 'bun:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { publication } from '../plain.mjs';
-import { bridgeImports, bridgePublication, bridgeSchema, countsTowardRuntimeBudget, embedSource, runtimeCeilings as ceiling } from '../build.mjs';
+import { assertContentExports, bridgeImports, bridgePublication, bridgeSchema, countsTowardRuntimeBudget, embedSource, runtimeCeilings as ceiling } from '../build.mjs';
+
+test('an embedded bridge can attach the app’s message listener at startup', () => {
+  const publications = ['bridge_new', 'bridge_history'];
+  assertContentExports({}, publications);
+  assertContentExports({ embed: {} }, []);
+  assertContentExports({ embed: {} }, [...publications, 'messages_attach']);
+  assert.throws(() => assertContentExports({ embed: {} }, publications), /messages_attach.*exact_game_web::export_messages!\(\)/);
+});
 
 test('a bridge needs the exports from the bridge schema even with no actions', () => {
   const schema = 'export const publications = {}, messagesIn = {}, messagesOut = {}, bridgeWire = {};';

@@ -7,11 +7,12 @@ license.workspace = true
 
 # The canvas that an app's own `Surface` draws (LLP 1009).
 [features]
-models = []
+models = ["dep:serde_json"]
 surface-ime = ["surfaces", "exact-gpu-surface/edits"]
 surfaces = ["dep:exact-gpu-surface"]
 
 [dependencies]
+serde_json = { version = "1", optional = true }
 arc-swap = "1"
 exact-gpu-surface = { path = "../../gpu/surface", optional = true }
 

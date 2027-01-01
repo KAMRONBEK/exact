@@ -114,19 +114,26 @@ public class ExactWorldSurface {
                 .unwrap()
                 .take()
                 .unwrap()
-                .send(Ok(true))
+                .send(Ok(Some(vec![])))
                 .unwrap(),
             "clear" if pending.lock().unwrap().is_some() => return Err("frame pending".into()),
             "clear" => (),
             _ => {
                 if place == "stage" {
-                    answer.send(Ok(bundle.is_some())).unwrap();
+                    let loaded = bundle.as_ref().map(|_| {
+                        vec![
+                            ("Left".into(), 0.5),
+                            ("Look up ↑".into(), 1.25),
+                            ("Right".into(), 2.),
+                        ]
+                    });
+                    answer.send(Ok(loaded)).unwrap();
                 }
                 tx.send((place.to_owned(), bundle)).unwrap();
                 return Ok(reply);
             }
         }
-        answer.send(Ok(false)).unwrap();
+        answer.send(Ok(None)).unwrap();
         Ok(reply)
     }));
     vm.attach_current_thread_for_scope(|env| -> jni::errors::Result<()> {

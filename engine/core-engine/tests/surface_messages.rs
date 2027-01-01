@@ -996,3 +996,46 @@ fn model_sends_follow_the_shown_canvas() {
     assert_eq!(engine.answer_model(clear, Ok(false)), Verdict::Accepted);
     assert_eq!(read(&mut engine), "full");
 }
+
+#[test]
+fn model_replies_keep_the_clips_of_the_last_successful_load() {
+    let source = r#"component App:
+  mutation model as shape LoadedModel
+  action open:
+    send model = loadModel("world", "stage", "https://example.org/fox.model")
+  action clear:
+    send model = unloadModel("world", "stage")
+  view:
+    column:
+      canvas surface=world() width=80 height=48
+      button "Open" press=open testId="open"
+      button "Clear" press=clear testId="clear"
+      text match model { case some(m) => `${m.shown} ${m.clips.map(c => c.name).join(",")} ${m.clips.map(c => c.duration).join(",")}`, case none => "waiting" } testId="answer"
+"#;
+    let mut engine = boot_plan(contract::compile(source).unwrap());
+    let mut change = |button, result, expected| {
+        tap(&mut engine, button);
+        let send = engine.pop_model_send().unwrap();
+        assert_eq!(
+            engine.answer_model_with_clips(send, result),
+            Verdict::Accepted
+        );
+        present(&mut engine);
+        let node = node(&mut engine, "answer");
+        let Ok(Answered::Texts(texts)) = engine.sync(Question::Text { node }) else {
+            panic!("missing clip list");
+        };
+        assert_eq!(texts.join(""), expected);
+    };
+    let three = vec![
+        ("Left".into(), 0.5),
+        ("Look up ↑".into(), 1.25),
+        ("Right".into(), 2.),
+    ];
+    let shown = "true Left,Look up ↑,Right 0.5,1.25,2";
+    change("open", Ok(Some(three)), shown);
+    change("open", Err("too large".into()), shown);
+    change("open", Ok(Some(vec![("Down".into(), 3.)])), "true Down 3");
+    change("open", Ok(Some(vec![])), "true  ");
+    change("clear", Ok(None), "false  ");
+}

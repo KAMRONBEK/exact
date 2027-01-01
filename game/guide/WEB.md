@@ -425,9 +425,8 @@ component App:
 
 The list comes with the answer that says the model is drawn, in the order of the
 file. It is empty for a model with no animations and after `unloadModel`. A load
-that is refused leaves the old model in place, and its list too. Only the web
-answers with the list. For Android, keep a mutation of `shape bool` and choose
-between the two by the `platform` field of `exactPage()`.
+that is refused leaves the old model in place, and its list too. [Android](SPATIAL.md#load-an-upload-into-a-running-renderer)
+returns the same list for a converted bundle at a direct HTTPS URL.
 
 The game plays the one that the app names. The [animated
 preview](../fixtures/model-preview/animated/src/lib.rs) is a whole game for this
@@ -689,8 +688,10 @@ lists the names the page can press and release. Pass `&[]` for none. Keyboard
 bindings stay in `page.mjs`.
 
 For each message the page sends, add `.message_in(TOPIC)` before `.print`. For
-each event it receives, add `.message_out(TOPIC)` and call
-`exact_game_web::export_messages!()` in the game. Declare a topic with
+each event it receives, add `.message_out(TOPIC)`. For an embedded bridge or
+a page that receives events, put `exact_game_web::export_messages!()` beside
+`exact_game_web::export_bridge!()`. An embedding app attaches its listener at
+startup even when the game declares no outgoing events. Declare a topic with
 `Publication::<Payload>::named("topic")`. The
 [counter example](../fixtures/bridge/examples/schema.rs) uses both.
 

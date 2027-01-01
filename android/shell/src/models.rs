@@ -1,7 +1,8 @@
 //! One worker channel per mounted Android preview.
 use std::sync::{mpsc::Receiver, Arc, Mutex};
 
-pub type Reply = Receiver<Result<bool, String>>;
+/// None clears the place. Some lists the loaded model's animations in seconds.
+pub type Reply = Receiver<Result<Option<Vec<(String, f64)>>, String>>;
 pub type Worker = Arc<dyn Fn(&str, Option<Vec<u8>>) -> Result<Reply, String> + Send + Sync>;
 
 #[derive(Clone, Default)]

@@ -118,7 +118,8 @@ fn a_host_without_uploads_refuses_each_send_that_can_run_there() {
         assert!(refused(&guarded, host).is_empty(), "{host}");
     }
     let listed = |app: &str| app.replace("shape bool", "shape LoadedModel");
-    for host in ["android", "ios", "macos"] {
+    assert!(refused(&listed(APP), "android").is_empty());
+    for host in ["ios", "macos"] {
         let errors = refused(&listed(APP), host);
         let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
         assert_eq!(lines, [6, 8], "{host}: {errors:?}");

@@ -36,6 +36,14 @@ void exact_world_model_cancel(ExactWorldModel *request);
 void exact_world_model_finish(ExactWorldModel *request, bool load,
                               uintptr_t context, ExactWorldModelAnswer answer);
 
+/* As above, reporting each animation in file order before answer. The UTF-8
+   name is borrowed during clip. A clear or refusal calls only answer. */
+typedef void (*ExactWorldModelClip)(uintptr_t context, const uint8_t *name,
+                                    size_t name_len, double seconds);
+void exact_world_model_finish_with_clips(ExactWorldModel *request, bool load,
+                                         uintptr_t context, ExactWorldModelClip clip,
+                                         ExactWorldModelAnswer answer);
+
 #ifdef __cplusplus
 }
 #endif

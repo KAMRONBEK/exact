@@ -78,11 +78,7 @@ pub fn publish_models(
 ) -> impl Fn() {
     let pending = models.clone();
     port.publish(std::sync::Arc::new(move |place, bundle| {
-        match bundle {
-            Some(bytes) => models.load_model(place, bytes),
-            None => models.unload_model(place),
-        }
-        .map_err(|why| why.0)
+        models.change_model(place, bundle).map_err(|why| why.0)
     }));
     move || pending.retry_draw()
 }

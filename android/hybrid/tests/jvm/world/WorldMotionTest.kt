@@ -62,7 +62,7 @@ object WorldMotionTest {
                     val delta = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
                     revision = delta.long
                     check(Native.acknowledgeDelta(session, Native.inFlightSeq(session), revision, delta.int))
-                    append(String(bytes, Charsets.ISO_8859_1))
+                    append(String(bytes, Charsets.UTF_8))
                 }
             }
             val host = ExactWorldHost()
@@ -117,7 +117,7 @@ object WorldMotionTest {
                 val first = root.views.single { it.game.canvas == "world" }.game
                 check(first.request == "front null" && target.request == "stage https://example.org/test.model")
                 check(activity.replies == 0)
-                first.reply!!.finish(false, null)
+                first.reply!!.finish(null, null)
                 check("cleared" in drain())
                 node.shownWidth = 1f
                 check(root.viewTreeObserver.draw())
@@ -128,19 +128,37 @@ object WorldMotionTest {
                 check(activity.replies == 1 && target.reply != null) { "opacity cancelled an accepted load" }
                 node.alpha = 1f
                 check(root.viewTreeObserver.draw())
-                target.reply!!.finish(true, null)
-                check("loaded" in drain())
-                change()
-                check(target.reply == null) { "a send reached a canvas hidden in the same turn" }
-                check("Show the game canvas" in drain())
-                check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
-                first.reply!!.finish(false, null)
-                drain()
-                change()
-                check(target.reply != null) { "a send missed the canvas revealed in the same turn" }
+                target.reply!!.finish("""[["Left",0.5],["Look up ↑",1.25],["Right",2.0]]""", null)
+                check("Left 0.5,Look up ↑ 1.25,Right 2" in drain())
+                fun replace() {
+                    change()
+                    check(target.reply == null) { "a send reached a canvas hidden in the same turn" }
+                    check("Show the game canvas" in drain())
+                    check(root.viewTreeObserver.draw() && other.visibility == android.view.View.INVISIBLE)
+                    first.reply!!.finish(null, null)
+                    drain()
+                    change()
+                    check(target.reply != null) { "a send missed the canvas revealed in the same turn" }
+                }
+                for ((clips, failure, text) in listOf(
+                    Triple(null, "Too large", "Too large"),
+                    Triple("""[["Down",3.0]]""", null, "clips: Down 3"),
+                    // Seven ticks at 60 Hz round to a different double with a lossy JSON reader.
+                    Triple("""[["Step",0.11666666666666667]]""", null, "clips: Step 0.11666666666666667"),
+                    Triple("[]", null, "clips: "),
+                )) {
+                    replace()
+                    first.reply!!.finish(null, null)
+                    drain()
+                    target.reply!!.finish(clips, failure)
+                    val result = drain()
+                    check(text in result && "Look up" !in result) { "Expected $text in $result" }
+                }
+                replace()
+                val replies = activity.replies
                 host.show(rows.array().copyOf(25))
-                check("the canvas left the page" in drain() && activity.replies == 5)
-                first.reply!!.finish(false, null)
+                check("the canvas left the page" in drain() && activity.replies == replies + 1)
+                first.reply!!.finish(null, null)
                 drain()
                 check(Native.press(session, revision, args[8].toInt(), args[9].toInt(), 3))
                 drain()

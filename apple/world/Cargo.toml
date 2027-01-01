@@ -42,9 +42,11 @@ dispatch2 = "0.3.1"
 objc2-quartz-core = { version = "0.3.2", default-features = false, features = ["CALayer", "CAMetalLayer"] }
 
 [dev-dependencies]
+exact-game-asset-bake.workspace = true
 exact-game-3d = { path = "../../game/3d" }
 exact-game-asset = { path = "../../game/asset" }
 exact-game-glb = { path = "../../game/glb" }
+exact-game-animated-preview = { path = "../../game/fixtures/model-preview/animated" }
 exact-game-model-preview = { path = "../../game/fixtures/model-preview" }
 exact-game-post = { path = "../../game/post" }
 exact-apple-world = { path = ".", features = ["fixture", "capture", "editor", "glb"] }

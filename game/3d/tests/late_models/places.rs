@@ -249,10 +249,9 @@ fn native_world_steps_uploads_and_restores_before_drawing() {
         .reserve(|renderer| {
             let assets = ModelAssets::new(Shelf::default(), &catalogue(None, &[]).unwrap())?
                 .reserve(room())?;
-            let mut solids = Solids::new();
-            solids.models(assets.clone());
+            let (solids, animation) = Solids::new().animated_models(assets, 1, 64).unwrap();
             renderer.add(solids);
-            Ok(assets)
+            Ok(animation)
         })
         .unwrap();
     session.layer_bound(BOUND).unwrap();
@@ -349,6 +348,50 @@ fn native_world_steps_uploads_and_restores_before_drawing() {
     let empty = models.unload_model(LEFT).unwrap();
     assert_eq!(lit(&draw(&mut world, &mut gpu).1.unwrap()), 0);
     assert_eq!(empty.try_recv().unwrap(), Ok(false));
+    let mut change = |bytes| {
+        let reply = models.change_model(LEFT, bytes).unwrap();
+        for _ in 0..50 {
+            let (_, picture) = draw(&mut world, &mut gpu);
+            if let Ok(result) = reply.try_recv() {
+                if result.is_err() {
+                    world.state(Event::Hide, WallTime(12)).unwrap();
+                    world.state(Event::Show, WallTime(13)).unwrap();
+                    return (result, draw(&mut world, &mut gpu).1.unwrap());
+                }
+                return (result, picture.unwrap());
+            }
+        }
+        panic!("missing model reply")
+    };
+    let moving = |clips: &[(&str, f32)]| {
+        let bytes = models::moving_triangle(clips);
+        convert(&bytes, LEFT, 60, &Budget::default())
+            .unwrap()
+            .bundle()
+            .unwrap()
+    };
+    let (answer, picture) = change(Some(moving(models::THREE)));
+    assert_eq!(
+        answer,
+        Ok(Some(vec![
+            ("Left".into(), 0.5),
+            ("Look up ↑".into(), 1.25),
+            ("Right".into(), 2.)
+        ]))
+    );
+    assert_ne!(lit(&picture), 0);
+    let (bad, kept) = change(Some(vec![0]));
+    assert!(bad.unwrap_err().starts_with("E0533:"));
+    same(&picture, &kept, "the model after a refused replacement");
+    assert_eq!(
+        change(Some(moving(&[("Down", 3.)]))).0,
+        Ok(Some(vec![("Down".into(), 3.)]))
+    );
+    assert_eq!(
+        change(Some(plain(LEFT).bundle().unwrap())).0,
+        Ok(Some(vec![]))
+    );
+    assert_eq!(change(None).0, Ok(None));
     let pending = load(plain(LEFT));
     drop(world);
     assert!(matches!(

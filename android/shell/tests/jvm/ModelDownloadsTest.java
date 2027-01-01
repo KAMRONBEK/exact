@@ -202,11 +202,11 @@ final class ModelDownloadsTest {
         try {
             requests.send("stage", first.address(), (shown, error) -> replaced.add("first " + error));
             await(first.started);
-            requests.send("stage", new Transfer(new byte[]{0, -1, 1}).address(),
-                    (shown, error) -> replies.add("load " + shown + " " + error));
+            requests.sendWithClips("stage", new Transfer(new byte[]{0, -1, 1}).address(),
+                    (clips, error) -> replies.add("load " + clips + " " + error));
             await(first.stopped);
             expect(replaced, "first Model request replaced.");
-            expect(replies, "load true null");
+            expect(replies, "load [[\"Left\",0.5],[\"Look up ↑\",1.25],[\"Right\",2.0]] null");
             requests.send("stage", null, (shown, error) -> replies.add("clear " + shown + " " + error));
             expect(replies, "clear false null");
             if (!replaced.isEmpty()) throw new AssertionError("duplicate reply");

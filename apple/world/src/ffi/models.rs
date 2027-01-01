@@ -59,22 +59,23 @@ pub unsafe extern "C" fn exact_world_model_cancel(request: *mut ExactWorldModel)
 }
 
 impl ExactWorldModel {
-    fn submit(self, load: bool) -> Result<bool, String> {
+    fn submit(self, load: bool) -> Result<Option<Vec<(String, f64)>>, String> {
         let bytes = self.bytes.ok_or_else(|| {
             format!(
                 "the model exceeds {} bytes; load a smaller bundle",
                 self.limit
             )
         })?;
-        let reply = if load {
+        let bundle = if load {
             #[cfg(feature = "glb")]
             let bytes = model_bundle(bytes)?;
-            self.models.load_model(&self.place, bytes)
+            Some(bytes)
         } else {
-            self.models.unload_model(&self.place)
-        }
-        .map_err(|why| why.0)?;
-        reply
+            None
+        };
+        self.models
+            .change_model(&self.place, bundle)
+            .map_err(|why| why.0)?
             .recv()
             .map_err(|_| "the world closed before drawing the model".to_owned())?
     }
@@ -103,9 +104,52 @@ pub unsafe extern "C" fn exact_world_model_finish(
     context: usize,
     answer: extern "C" fn(usize, bool, *const u8, usize),
 ) {
-    let request = unsafe { Box::from_raw(request) };
+    finish(
+        *unsafe { Box::from_raw(request) },
+        load,
+        context,
+        None,
+        answer,
+    );
+}
+
+type Clip = extern "C" fn(usize, *const u8, usize, f64);
+
+/// # Safety
+/// As for exact_world_model_finish. Each clip name is borrowed only during the call.
+#[no_mangle]
+pub unsafe extern "C" fn exact_world_model_finish_with_clips(
+    request: *mut ExactWorldModel,
+    load: bool,
+    context: usize,
+    clip: Clip,
+    answer: extern "C" fn(usize, bool, *const u8, usize),
+) {
+    finish(
+        *unsafe { Box::from_raw(request) },
+        load,
+        context,
+        Some(clip),
+        answer,
+    );
+}
+
+fn finish(
+    request: ExactWorldModel,
+    load: bool,
+    context: usize,
+    clip: Option<Clip>,
+    answer: extern "C" fn(usize, bool, *const u8, usize),
+) {
     match request.submit(load) {
-        Ok(shown) => answer(context, shown, ptr::null(), 0),
+        Ok(clips) => {
+            if let (Some(clip), Some(list)) = (clip, &clips) {
+                for (name, seconds) in list {
+                    clip(context, name.as_ptr(), name.len(), *seconds);
+                }
+            }
+            answer(context, clips.is_some(), ptr::null(), 0);
+        }
         Err(why) => answer(context, false, why.as_ptr(), why.len()),
     }
 }

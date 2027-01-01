@@ -32,9 +32,11 @@ unsafe extern "system" fn submit<'local>(
             None
         } else {
             if bytes.len(env)? > 96 << 20 {
-                return Ok(env
-                    .new_string("Load a model bundle of at most 96 MiB.")?
-                    .into_raw());
+                env.throw_new(
+                    jni_str!("java/lang/IllegalStateException"),
+                    jni_str!("Load a model bundle of at most 96 MiB."),
+                )?;
+                return Ok(std::ptr::null_mut());
             }
             Some(env.convert_byte_array(&bytes)?)
         };
@@ -43,13 +45,20 @@ unsafe extern "system" fn submit<'local>(
                 .recv()
                 .unwrap_or_else(|_| Err("The world closed. Reopen the preview.".into()))
         });
-        match answer {
-            Ok(shown) if shown != bytes.is_null() => Ok(std::ptr::null_mut()),
-            Ok(_) => Ok(env
-                .new_string("The world answered a different model operation.")?
-                .into_raw()),
-            Err(why) => Ok(env.new_string(why)?.into_raw()),
-        }
+        let error = match answer {
+            Ok(None) if bytes.is_null() => return Ok(std::ptr::null_mut()),
+            Ok(Some(clips)) if !bytes.is_null() => {
+                let json = serde_json::to_string(&clips).expect("strings and seconds");
+                return Ok(env.new_string(json)?.into_raw());
+            }
+            Ok(_) => "The world answered a different model operation.".to_owned(),
+            Err(why) => why,
+        };
+        env.throw_new(
+            jni_str!("java/lang/IllegalStateException"),
+            jni::strings::JNIString::from(error),
+        )?;
+        Ok(std::ptr::null_mut())
     })
     .resolve::<ThrowRuntimeExAndDefault>()
 }

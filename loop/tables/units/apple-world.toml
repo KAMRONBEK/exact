@@ -2,7 +2,7 @@ check = "env RUSTFLAGS='--cfg=exact_game_two_contacts --cfg=exact_world_snapshot
 
 gate = false
 hourly_seconds = 10
-paths = ["apple/surface", "apple/world", "apps/surface-meter", "apps/surface-terminal", "game/fixtures/model-preview", "game/hosted/src/models.rs", "game/os-text", "game/surface", "game/core/src/input", "game/mount/src/channel.rs", "game/session/src/devices.rs", "game/web/tests/shake-samples.txt", "toolchain/surfaces"]
+paths = ["apple/surface", "apple/world", "apps/surface-meter", "apps/surface-terminal", "game/asset-bake/tests/models", "game/fixtures/model-preview", "game/hosted/src/models.rs", "game/os-text", "game/surface", "game/core/src/input", "game/mount/src/channel.rs", "game/session/src/devices.rs", "game/web/tests/shake-samples.txt", "toolchain/surfaces"]
 
 reason = "The iOS UIKit World Host link unit boots a world on a dedicated frame thread, coalesces exactSurface records, forwards simultaneous contacts and ordered focus cancellation and FIFO postMessage commands, and refuses oversized records. An app's own surface is mounted, gets its canvas's arguments and sends messages in order, and Metal draws it before and after a lost device. Core Text draws its glyphs in the system's monospaced font and in the fonts that the app declares."
 builds = "Compiles exact-apple-world, exact-game-os-text, exact-game-surface, meter-view and terminal-view in the game workspace."

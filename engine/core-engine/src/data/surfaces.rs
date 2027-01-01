@@ -86,8 +86,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .then_some((node, generation))
     }
 
-    /// A replacement with the same name cannot answer for the earlier canvas.
     pub fn answer_model(&mut self, send: Box<ModelSend>, answer: Result<bool, String>) -> Verdict {
+        self.answer_model_with_clips(send, answer.map(|shown| shown.then(Vec::new)))
+    }
+
+    /// None clears the place. A still model has an empty list of animations.
+    /// A replacement canvas cannot answer for the earlier mount.
+    pub fn answer_model_with_clips(
+        &mut self,
+        send: Box<ModelSend>,
+        answer: Result<Option<Vec<(String, f64)>>, String>,
+    ) -> Verdict {
         let result = match send.name.as_deref() {
             None => Err(CallFailure::new(
                 CallFailureKind::BadArguments,
@@ -107,7 +116,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(CallFailure::new(CallFailureKind::Unavailable, message))
             }
             Some(_) => answer
-                .map(|shown| Value::Bool(shown).to_bytes())
+                .map(|clips| {
+                    let shown = Value::Bool(clips.is_some());
+                    let ty = self
+                        .session
+                        .as_ref()
+                        .and_then(|s| s.call_type(send.capability.record));
+                    if !ty.is_some_and(|ty| {
+                        self.plan.str(self.plan.type_(ty).name) == exact_plan::LOADED_MODEL
+                    }) {
+                        return shown.to_bytes();
+                    }
+                    let clips = clips
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|(name, duration)| {
+                            Value::record(vec![Value::from(name), Value::Number(duration)])
+                        });
+                    Value::record(vec![shown, Value::list(clips.collect())]).to_bytes()
+                })
                 .map_err(|why| CallFailure::new(CallFailureKind::Unavailable, why)),
         };
         self.deliver(&send.capability, Reply::Called(result))

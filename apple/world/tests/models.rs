@@ -3,6 +3,8 @@ use exact_apple_world::{AppleWindow, RenderedWorld, Sides, WorldRow, WorldSessio
 use exact_game_3d::{LateModels, ModelAssets, Solids};
 use exact_game_asset::{catalogue, Shelf};
 use exact_game_core::{data, Identity, ViewId};
+#[path = "../../../game/asset-bake/tests/models/mod.rs"]
+mod files;
 #[path = "support/triangle.rs"]
 mod triangle;
 use exact_game_host::ViewFacts;
@@ -151,6 +153,21 @@ fn canvas_worker_owns_each_stream_and_answer() {
             Err(String::from_utf8(bytes.to_vec()).unwrap())
         });
     }
+    #[derive(Default)]
+    struct List {
+        clips: Vec<(String, f64)>,
+        answers: Vec<Result<bool, String>>,
+    }
+    extern "C" fn clip(context: usize, name: *const u8, len: usize, seconds: f64) {
+        let list = unsafe { &mut *(context as *mut List) };
+        let name = unsafe { std::slice::from_raw_parts(name, len) };
+        list.clips
+            .push((String::from_utf8(name.to_vec()).unwrap(), seconds));
+    }
+    extern "C" fn listed(context: usize, shown: bool, error: *const u8, len: usize) {
+        let list = unsafe { &mut *(context as *mut List) };
+        answer(&mut list.answers as *mut _ as usize, shown, error, len);
+    }
     let (signal, events) = std::sync::mpsc::channel::<()>();
     let triangle = bundle(false);
     // The mount owns signal until release. Each finish borrows results synchronously.
@@ -159,7 +176,7 @@ fn canvas_worker_owns_each_stream_and_answer() {
             &[WorldRow {
                 surface: "preview",
                 saves: false,
-                make: exact_game_model_preview::apple_world,
+                make: exact_game_animated_preview::apple_world,
             }],
             Some("preview"),
             None,
@@ -207,6 +224,46 @@ fn canvas_worker_owns_each_stream_and_answer() {
             ));
         }
         exact_world_model_finish(upload, true, context, answer);
+        let change = |bytes: Option<Vec<u8>>| {
+            let mut list = List::default();
+            let request = begin(bytes.as_ref().map_or(0, Vec::len));
+            if let Some(bytes) = &bytes {
+                assert!(exact_world_model_append(
+                    request,
+                    bytes.as_ptr(),
+                    bytes.len()
+                ));
+            }
+            exact_world_model_finish_with_clips(
+                request,
+                bytes.is_some(),
+                &mut list as *mut _ as usize,
+                clip,
+                listed,
+            );
+            assert_eq!(list.answers.len(), 1);
+            (list.answers.pop().unwrap(), list.clips)
+        };
+        let moving = change(Some(files::moving_triangle(files::THREE)));
+        assert_eq!(
+            moving,
+            (
+                Ok(true),
+                vec![
+                    ("Left".into(), 0.5),
+                    ("Look up ↑".into(), 1.25),
+                    ("Right".into(), 2.)
+                ]
+            )
+        );
+        let (failed, clips) = change(Some(vec![0]));
+        assert!(failed.unwrap_err().starts_with("E0533:") && clips.is_empty());
+        assert_eq!(
+            change(Some(files::moving_triangle(&[("Down", 3.)]))),
+            (Ok(true), vec![("Down".into(), 3.)])
+        );
+        assert_eq!(change(Some(raw)), (Ok(true), vec![]));
+        assert_eq!(change(None), (Ok(false), vec![]));
         let bad = begin(8);
         assert!(exact_world_model_append(bad, triangle.as_ptr(), 8));
         exact_world_model_finish(bad, true, context, answer);

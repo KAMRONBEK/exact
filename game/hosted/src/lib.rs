@@ -5,7 +5,7 @@
 
 mod envelope;
 mod models;
-pub use models::{ModelPictures, Models};
+pub use models::{ModelPictures, ModelReply, Models};
 #[cfg(feature = "dev-observer")]
 mod observer;
 mod publications;
@@ -985,7 +985,9 @@ impl World<DeviceEvent> for HostedWorld {
             .is_some_and(FrameOverlay::wants_continuous_frames);
         let session = &mut self.session;
         let mut models = self.hooks.as_mut().and_then(|hooks| hooks.models.as_mut());
-        self.owed |= models.as_mut().is_some_and(|driver| driver.step(session));
+        self.owed |= models
+            .as_mut()
+            .is_some_and(|driver| driver.step(session, self.hz.get()));
         let wants = overlay_wants || session.wants_frame(VIEW).map_err(frame_refusal)?;
         if self.owed || wants {
             #[cfg(not(target_arch = "wasm32"))]

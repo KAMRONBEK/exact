@@ -10,7 +10,7 @@ import android.widget.FrameLayout
 
 class ExactWorldSurface(activity: Activity, game: String, val canvas: String, val listener: Listener) {
     var request = ""
-    var reply: ModelDownloads.Reply? = null
+    var reply: ModelDownloads.ClipsReply? = null
     var full = false
     val events = mutableListOf<String>()
     var sensor: Boolean? = if (canvas == "world") false else null
@@ -54,14 +54,14 @@ class ModelDownloads(private val game: ExactWorldSurface) {
         const val CLOSED = "closed preview"
         const val NOT_READY = "not ready"
     }
-    fun interface Reply { fun finish(shown: Boolean, error: String?) }
-    fun send(place: String, url: java.net.URL?, reply: Reply) {
+    fun interface ClipsReply { fun finish(clips: String?, error: String?) }
+    fun sendWithClips(place: String, url: java.net.URL?, reply: ClipsReply) {
         check(game.reply == null)
         game.request = "$place $url"
-        game.reply = Reply { shown, error ->
+        game.reply = ClipsReply { clips, error ->
             game.reply = null
-            reply.finish(shown, error)
+            reply.finish(clips, error)
         }
     }
-    fun close() { game.reply?.finish(false, CLOSED) }
+    fun close() { game.reply?.finish(null, CLOSED) }
 }

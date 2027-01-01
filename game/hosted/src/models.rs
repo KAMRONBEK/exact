@@ -31,11 +31,35 @@ impl<R: Read> Read for MountedReader<'_, R> {
     }
 }
 
+/// A successful load returns each animation's name and duration in seconds.
+/// An empty list is a still model. Only an unload returns None.
+pub type ModelReply = Receiver<ModelResult>;
+type ModelClips = Vec<(String, f64)>;
+type ModelResult = Result<Option<ModelClips>, String>;
+
+enum Reply {
+    Shown(Sender<Result<bool, String>>),
+    Clips(Sender<ModelResult>),
+}
+
 // An answer follows the request from the inbox through every upload frame.
 // Dropping it also covers a full inbox and a world that closes mid-upload.
 struct Answer {
-    reply: Sender<Result<bool, String>>,
+    reply: Reply,
     status: Arc<Status>,
+}
+
+impl Answer {
+    fn finish(self, result: ModelResult) {
+        match &self.reply {
+            Reply::Shown(tx) => {
+                let _ = tx.send(result.map(|clips| clips.is_some()));
+            }
+            Reply::Clips(tx) => {
+                let _ = tx.send(result);
+            }
+        }
+    }
 }
 
 impl Drop for Answer {
@@ -104,23 +128,34 @@ impl Models {
         place: &str,
         bundle: Vec<u8>,
     ) -> Result<Receiver<Result<bool, String>>, Refusal> {
-        self.post(place, Some(bundle))
+        self.post(place, Some(bundle), Reply::Shown)
     }
 
     /// The receiver gives false after encoding the empty place.
     pub fn unload_model(&self, place: &str) -> Result<Receiver<Result<bool, String>>, Refusal> {
-        self.post(place, None)
+        self.post(place, None, Reply::Shown)
     }
 
-    fn post(
+    /// Load a bundle or clear the place with None. The list belongs to the
+    /// picture that answers this request, even when presentation is delayed.
+    pub fn change_model(
         &self,
         place: &str,
         bundle: Option<Vec<u8>>,
-    ) -> Result<Receiver<Result<bool, String>>, Refusal> {
+    ) -> Result<ModelReply, Refusal> {
+        self.post(place, bundle, Reply::Clips)
+    }
+
+    fn post<T>(
+        &self,
+        place: &str,
+        bundle: Option<Vec<u8>>,
+        wrap: fn(Sender<Result<T, String>>) -> Reply,
+    ) -> Result<Receiver<Result<T, String>>, Refusal> {
         let (reply, receive) = mpsc::channel();
         self.status.pending.fetch_add(1, Ordering::SeqCst);
         let answer = Answer {
-            reply,
+            reply: wrap(reply),
             status: self.status.clone(),
         };
         let request = Request {
@@ -139,18 +174,27 @@ impl Models {
     }
 }
 
+#[derive(Default)]
+struct Drawn {
+    loaded: Option<(Answer, ModelClips)>,
+    emptied: Option<Answer>,
+}
+
+impl Drawn {
+    fn finish(self) {
+        if let Some((answer, clips)) = self.loaded {
+            answer.finish(Ok(Some(clips)));
+        }
+        if let Some(answer) = self.emptied {
+            answer.finish(Ok(None));
+        }
+    }
+}
+
 struct PendingPicture {
     began: HostTime,
     queued: u8,
-    replies: [Option<Answer>; 2],
-}
-
-fn finish(replies: [Option<Answer>; 2]) {
-    for (reply, shown) in replies.into_iter().zip([true, false]) {
-        if let Some(answer) = reply {
-            let _ = answer.reply.send(Ok(shown));
-        }
-    }
+    replies: Drawn,
 }
 
 /// The frame host and one world share the replies for the picture being drawn.
@@ -177,7 +221,7 @@ impl ModelPictures {
             change.queued += 1;
             return;
         }
-        finish(pending.take().unwrap().replies);
+        pending.take().unwrap().replies.finish();
     }
 }
 
@@ -220,8 +264,7 @@ impl HostedWorld {
             uploads,
             requests,
             loads: VecDeque::new(),
-            loaded: None,
-            emptied: None,
+            drawn: Drawn::default(),
             generation: 0,
         }));
         Ok(Models { send, wake, status })
@@ -232,7 +275,7 @@ impl HostedWorld {
 pub(super) trait ModelFrames {
     fn restore(&mut self, session: &mut Session, generation: u32)
         -> Result<Option<Frame>, Refusal>;
-    fn step(&mut self, session: &mut Session) -> bool;
+    fn step(&mut self, session: &mut Session, hz: u32) -> bool;
     fn drawn(&mut self, began: HostTime) -> bool;
 }
 
@@ -242,8 +285,7 @@ struct Driver {
     uploads: Uploads,
     requests: Receiver<Request>,
     loads: VecDeque<Answer>,
-    loaded: Option<Answer>,
-    emptied: Option<Answer>,
+    drawn: Drawn,
     generation: u32,
 }
 
@@ -271,7 +313,7 @@ impl ModelFrames for Driver {
         Ok(None)
     }
 
-    fn step(&mut self, session: &mut Session) -> bool {
+    fn step(&mut self, session: &mut Session, hz: u32) -> bool {
         if self.waiting_for_picture() {
             return true;
         }
@@ -289,30 +331,43 @@ impl ModelFrames for Driver {
             };
             match result {
                 Err(why) => {
-                    let _ = answer.reply.send(Err(why.into()));
+                    answer.finish(Err(why.into()));
                 }
                 Ok(()) if bundle.is_some() => self.loads.push_back(answer),
-                Ok(()) => self.emptied = Some(answer),
+                Ok(()) => self.drawn.emptied = Some(answer),
             }
         }
         if self.uploads.loading() {
             match session.step_model(&mut self.uploads) {
                 Ok(None) => (),
-                Ok(Some(_)) => self.loaded = self.loads.pop_front(),
+                Ok(Some(clips)) => {
+                    let answer = self.loads.pop_front().expect("one answer per load");
+                    let clips = match answer.reply {
+                        Reply::Shown(_) => Vec::new(),
+                        Reply::Clips(_) => {
+                            let hz = f64::from(hz);
+                            clips
+                                .into_iter()
+                                .map(|(name, ticks)| (name, f64::from(ticks) / hz))
+                                .collect()
+                        }
+                    };
+                    self.drawn.loaded = Some((answer, clips));
+                }
                 Err(why) => {
                     let answer = self.loads.pop_front().expect("one answer per load");
-                    let _ = answer.reply.send(Err(why.into()));
+                    answer.finish(Err(why.into()));
                 }
             }
             return true;
         }
-        self.emptied.is_some()
+        self.drawn.emptied.is_some()
     }
 
     fn drawn(&mut self, began: HostTime) -> bool {
-        let replies = [self.loaded.take(), self.emptied.take()];
+        let replies = std::mem::take(&mut self.drawn);
         if let Some(pictures) = &self.pictures {
-            if replies.iter().any(Option::is_some) {
+            if replies.loaded.is_some() || replies.emptied.is_some() {
                 *pictures.pending() = Some(PendingPicture {
                     began,
                     queued: 0,
@@ -320,7 +375,7 @@ impl ModelFrames for Driver {
                 });
             }
         } else {
-            finish(replies);
+            replies.finish();
         }
         self.uploads.loading() || self.waiting_for_picture()
     }

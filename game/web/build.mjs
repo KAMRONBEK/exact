@@ -421,6 +421,7 @@ export const bridgeSchema = ({ publications = {}, messagesIn = {}, messagesOut =
   ...(models ? { models } : {}),
 });
 export function assertContentExports(game, exports, development) {
+  assert(!game.embed || !exports.includes('bridge_new') || exports.includes('messages_attach'), 'the embedded page exports bridge_new without messages_attach; fix: add exact_game_web::export_messages!() beside exact_game_web::export_bridge!()');
   assert.equal(exports.includes('presentation'), !!game.presentation, `${game.name} presentation loader and export disagree; fix: pair presentation in page.mjs with presentation = prepare in export!`);
   assert(game.assets || !exports.includes('pictures_facts'),
     `${game.name} exports pictures but its page has no assets directory; fix: set assets in page.mjs to the directory holding the asset manifest`);
@@ -550,7 +551,6 @@ export function assertOutputDirectory(dist, tree, home, hasGit) {
   assert(!containsTree && dist !== home && dirname(dist) !== dist && !hasGit, `protected delivery directory ${dist}; fix: choose a dedicated page output directory outside these protected locations`);
 }
 
-// LLP 1183.011 B10 adds 12 retirement lines. B9 adds 7 for typed refusals and 14 for capacity signals.
 export const runtimeCeilings = {
   host: 488 + 2 + 5 + 17 + 2 + 2 + 1 + 2 + 3 + 19 + 8 + 12 + 7 + 14 + 10 + 10 + 73 + 9 + 10,
   shipped: 402 + 175 + 45 + 236 + 21 + 35 + 3 + 86 + 215 + 1 + 6 + 1 + 28 + 27 + 14 + 9 + 7 + 3 + 6 + 2 + 49 + 24 + 2 + 68 + 20 + 30 + 17 + 3 + 6 + 72 + 2 + 256 + 19 + 12 + 4 + 73 + 8 + 1 + 12 + 7 + 14 + 28 + 10 + 86 + 78 + 73 + 10,
