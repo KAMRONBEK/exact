@@ -284,7 +284,10 @@ impl GridFrame {
         let fill = lanes.is_none() && fit.fills();
         let stands = lanes.is_none_or(|lanes| lanes.stand_in_height(geometry.basis[1], inner))
             && !rows.round_again();
-        let proof = geometry.height_proof(inner, fill, self.measured_block && stands);
+        let proof = match geometry.height_proof(inner, fill, self.measured_block && stands) {
+            HeightProof::Measured if self.repeat_columns => HeightProof::MeasuredBefore,
+            proof => proof,
+        };
         let style = ctx.tree.style(ctx.node);
         let size = physical_size(geometry.writing, self.logical_size());
         let reverse = Self::scroll_axes(style);

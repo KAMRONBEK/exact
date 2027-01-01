@@ -149,6 +149,9 @@ pub enum ColumnBreak {
 pub enum HeightProof {
     Definite,
     Measured,
+    /// As `Measured`, by a grid that sized its columns again after its rows. It is as high as the
+    /// rows were before, and can have stretched them to that.
+    MeasuredBefore,
     #[default]
     Unproved,
 }

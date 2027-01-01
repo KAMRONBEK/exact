@@ -133,7 +133,7 @@ pub(super) fn try_patch_prev_grid(
             && f.children.len() == kids.len()
             && f.out_of_flow.is_empty()
             && f.scroll.is_none()
-            && f.proof != HeightProof::Unproved
+            && matches!(f.proof, HeightProof::Definite | HeightProof::Measured)
             && f.overflow == border_box(f.size);
         (
             (stands.then_some(f.key.0), f.key.1),

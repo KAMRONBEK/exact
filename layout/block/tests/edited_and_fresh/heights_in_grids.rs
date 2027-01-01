@@ -495,3 +495,30 @@ fn an_edit_in_a_flexible_column_shows_at_a_height_that_follows_the_row() {
         assert_fresh(tree, &edits);
     }
 }
+
+/// An image with a percentage height is as wide as its source until its row is sized, and then makes
+/// its column narrower. The grid keeps the height of the rows before, and they are stretched to it.
+/// The heights are those of Chromium.
+#[test]
+fn an_edit_beside_rows_stretched_to_an_earlier_height_sizes_all_of_them() {
+    let image = |size: [LengthValue; 2], source| {
+        let mut s = sized(size[0], size[1]);
+        s.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(s, source, vec![])
+    };
+    let wide = |source| image([FULL, LengthValue::Auto], source);
+    let mut around = style(Display::Grid);
+    around.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+    let by_row = image([LengthValue::Auto, HALF], images::loaded(8, 7));
+    let by_column = image([HALF, LengthValue::Auto], 0).0;
+    let sources = [(6, 5), (11, 10), (10, 5)].map(|(w, h)| wide(images::loaded(w, h)));
+    let items = [vec![by_row], sources.to_vec()].concat();
+    let tree = node(page(160.), vec![node(around, items)]);
+    let edits = [Edit::Style(2, by_column)];
+    assert_fresh(tree.clone(), &edits);
+    let heights = turns(&in_width(300), &tree, &edits, Lay::Edited).0;
+    let heights = heights.iter().map(|boxes| boxes[1].2.height.to_f64());
+    assert_eq!(heights.collect::<Vec<_>>(), [110., 75.125]);
+}
