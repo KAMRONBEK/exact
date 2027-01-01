@@ -257,6 +257,9 @@ impl<'a> Lowerer<'a> {
             let mut inner = popover;
             match node {
                 Node::Element { tag, attrs, .. } => {
+                    if let Some(row) = crate::system_spacing::declaration(attrs) {
+                        frames.push(vec![row.clone()]);
+                    }
                     inner = is_popover(attrs);
                     self.size_context(writer.unwrap_or(self.root), tag, attrs, frames)?;
                 }
@@ -401,6 +404,9 @@ impl<'a> Lowerer<'a> {
             match node {
                 Node::Children { .. } => places.push(flatten(frames)),
                 Node::Element { tag, attrs, .. } => {
+                    if let Some(row) = crate::system_spacing::declaration(attrs) {
+                        frames.push(vec![row.clone()]);
+                    }
                     self.size_context(writer, tag, attrs, frames)?
                 }
                 Node::WithStyle { attrs, .. } => frames.push(attrs.clone()),

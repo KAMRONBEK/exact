@@ -774,6 +774,7 @@ fn lint_components(
                                 && !(tag == "button" && a.name == crate::menu_rows::INDICATOR)
                                 && a.name != crate::row_look::ROW_LOOK
                                 && a.name != crate::grouped::CARD_INSET
+                                && a.name != crate::system_spacing::DEFAULT_GAP
                                 && !native::leftover(tag, a)
                                 && !native::declared(cx, tag, a)
                                 && !names.imported.contains(&a.name.as_str())

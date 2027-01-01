@@ -209,6 +209,12 @@ pub struct CompileAttr {
 /// Attributes that affect expansion or the compiler's default sheet.
 pub const COMPILE_ATTRS: &[CompileAttr] = &[
     CompileAttr {
+        name: crate::system_spacing::DEFAULT_GAP,
+        accepts: r#"the literal "-exact-system" or 0"#,
+        only: "a container",
+        note: "Set the default gap for this and nested rows and columns. Zero restores the usual defaults. An explicit gap overrides the default on that stack alone.",
+    },
+    CompileAttr {
         name: "fetch",
         accepts: "an async operation from a local package with its last argument omitted, as in fetch=illustration(book)",
         only: r#"an `iframe` with sandbox="" on macOS"#,

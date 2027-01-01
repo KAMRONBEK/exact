@@ -4,7 +4,7 @@ use exact_kernel_style::{ControlSize, NodeType};
 
 pub(crate) const SIZE: &str = "-exact-control-size";
 
-fn container(tag: &str) -> bool {
+pub(crate) fn container(tag: &str) -> bool {
     crate::tags::tag(tag).is_some_and(|t| {
         matches!(
             t.node_type,

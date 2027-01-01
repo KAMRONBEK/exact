@@ -49,6 +49,7 @@ fn system_gaps_allow_wrapping_rows_and_single_line_columns() {
         r#"column gap=(wide ? "-exact-system" : 4)"#,
         r#"view display="flex" flex-direction="column" gap="-exact-system""#,
         r#"column gap=" -exact-system ""#,
+        r#"column -exact-default-gap=" -exact-system ""#,
         "column class=Apart",
     ] {
         let plan = compile(&app(boxes)).unwrap_or_else(|e| panic!("{boxes}: {e}"));
@@ -257,4 +258,293 @@ fn inline_web_resolves_shared_spacing() {
             .encode()
     };
     assert!(build(&path) == build(&numeric));
+}
+
+#[test]
+fn stack_defaults_cross_components_and_stop_at_a_reset() {
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::StyleId;
+    let source = r#"style Joined:
+  gap=0
+component App:
+  state saved = false
+  action cancel:
+    saved = false
+  action save:
+    saved = true
+  view:
+    column:
+      column DEFAULT:
+        Heading()
+        row AUTO:
+          button "Cancel" press=cancel
+          button "Save" press=save
+        column gap=0:
+          row class=Joined
+          row column-gap=3
+          row AUTO
+        row role="radiogroup" aria-label="Choice":
+          button "One" role="radio" aria-checked=saved press=save
+          button "Two" role="radio" aria-checked=(!saved) press=cancel
+        row role="tablist":
+          button "First" role="tab" aria-selected=saved press=save
+          button "Second" role="tab" aria-selected=(!saved) press=cancel
+        view RESET:
+          row
+        row AUTO
+      row
+
+component Heading:
+  view:
+    column AUTO:
+      text "Account" font="-exact-headline"
+      text "Visible to other members" font="-exact-caption1"
+"#;
+    let implicit = source
+        .replace(" DEFAULT", r#" -exact-default-gap="-exact-system""#)
+        .replace(" RESET", " -exact-default-gap=0")
+        .replace(" AUTO", "");
+    let explicit = source
+        .replace(" DEFAULT", " AUTO")
+        .replace(" RESET", "")
+        .replace(" AUTO", r#" gap="-exact-system""#);
+    let files = crate::diagnostics::App::new();
+    let inherited = files.write("implicit.contract", &implicit);
+    let written = files.write("written.contract", &explicit);
+    for target in ["ios", "macos", "web", "android", "linux", "windows"] {
+        let build = |path: &std::path::Path| {
+            let contract::PortCompiled::Ordinary(mut plan, _) =
+                compile_path_ported_for_target(path, target)
+                    .unwrap_or_else(|e| panic!("{target}: {e:?}"))
+            else {
+                panic!()
+            };
+            // The default supplies the same bindings, marked as implied.
+            for row in plan.bindings.to_mut() {
+                if row.is_style(StyleId::RowGap) || row.is_style(StyleId::ColumnGap) {
+                    row.written = false;
+                }
+            }
+            plan.encode()
+        };
+        assert!(build(&written) == build(&inherited), "{target}");
+    }
+}
+
+#[test]
+fn stack_default_requires_a_literal_and_checks_the_inherited_gap() {
+    for (boxes, remedy) in [
+        ("view -exact-default-gap=size", "-exact-default-gap=0"),
+        (
+            r#"column -exact-default-gap="-exact-system" flex-wrap="wrap""#,
+            r#"flex-wrap="nowrap""#,
+        ),
+    ] {
+        let error = compile(&app(boxes)).err().unwrap();
+        assert!(error.message.contains(remedy), "{error}");
+    }
+}
+
+fn spaced_nodes(source: &str) -> Vec<usize> {
+    use exact_core_plan::BindingKey;
+    use exact_kernel_style::StyleId;
+    let plan = compile(source).unwrap_or_else(|e| panic!("{e}"));
+    plan.nodes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, node)| {
+            node.bindings
+                .iter()
+                .any(|id| {
+                    let b = plan.binding(id);
+                    b.is_style(StyleId::RowGap) && b.direct_text(&plan) == Some("-exact-system")
+                })
+                .then_some(i)
+        })
+        .collect()
+}
+
+#[test]
+fn keyed_stack_takes_the_callers_default() {
+    let source = r#"component App:
+  state selected = "account"
+  view:
+    view -exact-default-gap="-exact-system":
+      Heading() key=selected
+      view -exact-default-gap=0:
+        Heading() key="other"
+
+component Heading:
+  state count = 0
+  view:
+    column:
+      text "Account"
+      text `Members: ${count}`
+"#;
+    assert_eq!(spaced_nodes(source), [2]);
+}
+
+#[test]
+fn keyed_container_passes_its_default_to_the_fill() {
+    let source = r#"component App:
+  state selected = "account"
+  view:
+    column:
+      Group() key=selected:
+        column:
+          text "Account"
+          text "Members"
+
+component Group:
+  slot
+  state count = 0
+  view:
+    view -exact-default-gap="-exact-system":
+      children
+"#;
+    assert_eq!(spaced_nodes(source), [1]);
+}
+
+#[test]
+fn repeated_unkeyed_calls_pass_the_default_to_their_fills() {
+    let source = r#"component App:
+  view:
+    column:
+      Group():
+        column:
+          text "Account"
+          text "Members"
+      Group():
+        row:
+          text "A"
+          text "B"
+component Group:
+  slot
+  view:
+    view -exact-default-gap="-exact-system":
+      children
+"#;
+    assert_eq!(spaced_nodes(source), [2, 6]);
+}
+
+#[test]
+fn a_type_error_does_not_make_the_default_gap_unknown() {
+    let src = r#"component App:
+  state n = 1 + "a"
+  view:
+    column -exact-default-gap="-exact-system"
+"#;
+    let report = contract::check_path_source(std::path::Path::new("app.contract"), src);
+    let ids: Vec<_> = report
+        .diagnostics
+        .iter()
+        .map(|d| d.error.id.as_str())
+        .collect();
+    assert_eq!(ids, ["type-operand"]);
+}
+
+#[test]
+fn leaf_elements_refuse_a_stack_default() {
+    for leaf in [
+        r#"text "One""#,
+        "hr",
+        r#"image "https://example.com/a.png" alt="""#,
+    ] {
+        let src = format!("component App:\n  view:\n    {leaf} -exact-default-gap=0\n");
+        let error = compile(&src).unwrap_err();
+        assert!(error.message.contains("container"), "{error}");
+    }
+}
+
+#[test]
+fn generated_stacks_keep_their_spacing() {
+    let files = crate::diagnostics::App::new();
+    for (target, body) in [
+        (
+            "ios",
+            r#"details open=wide toggle=changed:
+        summary "More"
+        text "A"
+        text "B""#,
+        ),
+        (
+            "ios",
+            r#"list listStyle="inset-grouped" height=300:
+        section background-color="transparent":
+          text "A"
+          text "B""#,
+        ),
+        (
+            "ios",
+            r#"list listStyle="inset-grouped" height=300:
+        section:
+          dl:
+            dt:
+              text "Name"
+            dd:
+              text "Account""#,
+        ),
+        (
+            "ios",
+            r#"button "Ask" commandfor="ask" command="show-modal"
+      dialog id="ask" role="alertdialog" aria-label="Remove?":
+        text "Gone forever."
+        button "Remove" press=remove commandfor="ask" command="close"
+        button "Cancel" commandfor="ask" command="close""#,
+        ),
+        (
+            "web",
+            r#"button "Sort" popovertarget="ways"
+      view id="ways" popover="auto" role="menu":
+        button role="menuitemcheckbox" aria-checked=wide popovertarget="ways" popovertargetaction="hide":
+          text "By name"
+          text "Ascending""#,
+        ),
+    ] {
+        let build = |default: &str| {
+            let src = format!("component App:\n  state wide = false\n  action changed(e: ToggleEvent):\n    wide = e.newState == \"open\"\n  action remove:\n    wide = false\n  view:\n    view{default}:\n      {body}\n");
+            let path = files.write("wrapper.contract", &src);
+            let contract::PortCompiled::Ordinary(plan, _) =
+                compile_path_ported_for_target(&path, target)
+                    .unwrap_or_else(|e| panic!("{body}: {e:?}"))
+            else {
+                panic!()
+            };
+            plan.encode()
+        };
+        assert!(
+            build("") == build(r#" -exact-default-gap="-exact-system""#),
+            "{body}"
+        );
+    }
+}
+
+#[test]
+fn inherited_gap_points_to_the_stack() {
+    for style in [r#"flex-wrap="wrap""#, r#"display="block""#] {
+        let src = format!("component App:\n  view:\n    view -exact-default-gap=\"-exact-system\":\n      column {style}\n");
+        assert_eq!(compile(&src).err().unwrap().span.line, 4);
+    }
+}
+
+#[test]
+fn control_faces_can_set_the_stack_default() {
+    for face in [
+        "button press=toggle",
+        r#"link href="/""#,
+        "details open=wide toggle=changed:\n      summary",
+    ] {
+        let src = format!("component App:\n  state wide = false\n  action toggle:\n    wide = !wide\n  action changed(e: ToggleEvent):\n    wide = !wide\n  view:\n    {face} -exact-default-gap=\"-exact-system\":\n        row:\n          text \"One\"\n          text \"Two\"\n");
+        assert_eq!(spaced_nodes(&src).len(), 1, "{face}");
+    }
+}
+
+#[test]
+fn a_conditional_control_group_keeps_its_spacing() {
+    for role in ["radiogroup", "tablist"] {
+        let src = app(&format!(
+            r#"row role=(wide ? "{role}" : "group") -exact-default-gap="-exact-system""#
+        ));
+        assert!(spaced_nodes(&src).is_empty());
+    }
 }

@@ -1440,6 +1440,26 @@ component App:
 
 Use the same attributes in a shared view or style. On the web, Android, Linux and Windows, the compiler gives `-exact-system` the fixed values `gap=8` and `padding=16`. The gap also applies between wrapped rows. You can use the word on either axis with `row-gap` or `column-gap`.
 
+Set `-exact-default-gap="-exact-system"` on a container to give it and its descendants system spacing wherever a `row` or `column` omits the gap. This includes stacks inside components and adds no padding. A `button`, `link` or `summary` can also set the default for stacks inside it.
+
+```contract
+component App:
+  view:
+    column -exact-default-gap="-exact-system":
+      Heading()
+      row gap=0:
+        text "First"
+        text "Second"
+
+component Heading:
+  view:
+    column:
+      text "Account" font="-exact-headline"
+      text "Visible to other members" font="-exact-caption1"
+```
+
+Here the title and caption get system spacing. The two labels in the row touch. A `gap`, `row-gap` or `column-gap` on a stack, including one from a class, overrides the default for that stack alone. To stop the default for a whole subtree, set `-exact-default-gap=0` on its container. Controls keep their internal spacing. If a stack’s role can be `radiogroup` or `tablist`, the compiler leaves its gap alone even when the role is conditional.
+
 On iOS and macOS, the distance in a column depends on the two boxes that meet. It follows the size of the text next to it, also when the reader changes the text size:
 
 | Above | Below | iPhone, default text size | Mac, Retina display |

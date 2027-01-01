@@ -156,10 +156,14 @@ impl Lowerer<'_> {
             (None, None, None, None);
         let (mut sheet, mut unmarked) = (Vec::new(), None);
         let mut grouped_heading = false;
+        let mut wrapper = false;
         if attrs
             .iter()
             .any(|a| a.name.starts_with(grouped::MARK) || a.name.starts_with('$'))
         {
+            wrapper = attrs
+                .iter()
+                .any(|a| a.name == crate::system_spacing::WRAPPER);
             grouped_heading = attrs.iter().any(|a| a.name == grouped::HEADING);
             if grouped_heading {
                 // The section supplies the font even when the title is a heading.
@@ -730,6 +734,8 @@ impl Lowerer<'_> {
         crate::scroll_zoom::check(tag, expanded, children, *span)?;
         crate::image_fade::check(tag, positional.first(), expanded)?;
         controls::check_zero_size(tag, expanded, children, *span)?;
+        let defaults = self.stack_default(tag, *span, wrapper, expanded, &mut carried)?;
+        let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);
         let spaced = crate::system_spacing::lower(tag, expanded, self.cx.shortcut_platform, site)?;
         let expanded = spaced.as_deref().unwrap_or(expanded);

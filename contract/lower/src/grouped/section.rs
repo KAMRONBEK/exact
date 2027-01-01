@@ -465,6 +465,9 @@ pub(super) fn section(
     if !cardless {
         group.push(m("row-gap", "separator-gap", span));
     }
+    if cardless {
+        group.push(crate::system_spacing::wrapper(span));
+    }
     group.push(s("overflow", "hidden", span));
     // The card casts the shadow; the section also contains its header and footer.
     if !shadows.is_empty() {

@@ -216,6 +216,7 @@ pub(crate) fn split(attrs: &[Attr]) -> (Vec<Attr>, Option<Vec<Attr>>) {
                 SEPARATED,
                 actions::ACTION_MARK,
                 pair::PAIR,
+                crate::system_spacing::WRAPPER,
             ]
             .contains(&a.name.as_str())
             {
