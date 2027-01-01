@@ -4,6 +4,7 @@
 pub mod http;
 mod reads;
 pub mod sockets;
+mod streams;
 mod timers;
 pub use reads::ActorRead;
 use reads::Reader;
@@ -121,6 +122,8 @@ pub struct IbexActorRuntime {
     /// The pulls that `replies` have waited for.
     pulls: usize,
     reads: Vec<(ActorTicket, ActorRead)>,
+    /// The call that the last turn ran for, and its last request before it first waited.
+    own: (u64, u64),
     diagnostics: Diagnostics,
     allowed_origins: BTreeSet<Origin>,
     timers: Rc<RefCell<Timers>>,
@@ -160,6 +163,7 @@ impl IbexActorRuntime {
             replies: Vec::new(),
             pulls: 0,
             reads: Vec::new(),
+            own: (0, 0),
             diagnostics: Diagnostics::default(),
             allowed_origins: normalized_origins,
             timers: Rc::default(),
@@ -477,6 +481,12 @@ impl IbexActorRuntime {
         // Once a ticket is issued, even a trap is delivered through take_replies.
         let _ = self.guarded(|a| {
             let realm = a.realm.as_mut().unwrap();
+            let call = match input {
+                Input::Start(..) => a.last_ticket,
+                Input::Read(i) => realm.pending[i].ticket.id,
+                _ => 0,
+            };
+            a.own = (call, 0);
             let host = realm.local.as_ref().unwrap();
             let engine = a.engine.as_mut().unwrap();
             if !matches!(input, Input::Start(..)) {
@@ -488,6 +498,7 @@ impl IbexActorRuntime {
                 instance: &a.instance,
                 diagnostics: &mut a.diagnostics,
                 secrets: realm.secrets.as_deref(),
+                own: Some((host, &mut a.own.1)),
             };
             let base = realm.exports + 1;
             if let Input::Start(source, args, sig) = input {
@@ -683,6 +694,7 @@ impl IbexActorRuntime {
                     instance,
                     diagnostics: &mut a.diagnostics,
                     secrets: None,
+                    own: None,
                 };
                 let bytes = turn
                     .invoke(exports, export, ArgsInput::Values(args), signature)
@@ -744,6 +756,7 @@ struct Turn<'a> {
     instance: &'a ActorInstance,
     diagnostics: &'a mut Diagnostics,
     secrets: Option<&'a dyn Watch>,
+    own: Option<(&'a RefCell<Host>, &'a mut u64)>,
 }
 
 impl Turn<'_> {
@@ -791,6 +804,7 @@ impl Turn<'_> {
         }?;
         let saved = params.start;
         let value = Host::invoke(self.vm, self.config, exports, source, params);
+        self.waits();
         self.vm.pop_roots(saved);
         let root = value.map(|v| self.vm.push_root(v));
         self.drain(root).inspect_err(|_| self.vm.pop_roots(saved))

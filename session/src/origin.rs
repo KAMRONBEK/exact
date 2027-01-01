@@ -303,6 +303,10 @@ impl PreparedCollection {
         self.compiled.plan.plan()
     }
 
+    pub(super) fn source_map(&self) -> &contract::SourceMap {
+        &self.compiled.map
+    }
+
     fn has_app_sources(&self) -> bool {
         exact_core_plan::has_app_sources(self.compiled.plan.plan())
     }

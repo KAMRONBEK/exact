@@ -131,8 +131,34 @@ impl Lease {
         self.0.epoch == epoch && self.current()
     }
 
+    /// Two requests with one lease have one realm, which numbers its streams.
+    #[cfg(feature = "script-streams")]
+    pub fn same(&self, other: &Self) -> bool {
+        self.1 == other.1 && Arc::ptr_eq(&self.0.generation, &other.0.generation)
+    }
+
     pub fn current(&self) -> bool {
         self.0.generation.load(Ordering::Acquire) == self.1
+    }
+}
+
+/// What a request of the actor lasts for.
+#[derive(Clone)]
+pub(crate) struct Owner {
+    pub lease: Lease,
+    /// The calls that can have opened the stream. Shared promises can outlive their callers, so
+    /// another request names none.
+    #[cfg(feature = "script-streams")]
+    readers: Vec<Ticket>,
+}
+
+impl Owner {
+    pub fn live(&self, engine: &crate::CoreEngine, _stream: bool) -> bool {
+        #[cfg(feature = "script-streams")]
+        if _stream && !self.readers.iter().any(|cap| engine.accepts_reply(cap)) {
+            return false;
+        }
+        self.lease.live(engine.navigation_epoch())
     }
 }
 
@@ -266,7 +292,7 @@ impl Actor {
     }
 
     pub fn timer(&mut self, dispatch: &Sender<Dispatch>) -> (Answers, bool) {
-        self.turn(dispatch, IbexActorRuntime::run_timer)
+        self.turn(None, dispatch, IbexActorRuntime::run_timer)
     }
 
     pub fn socket(
@@ -281,7 +307,7 @@ impl Actor {
         if matches!(event, SocketEvent::Closed { .. } | SocketEvent::Failed(_)) {
             self.sockets.open.remove(&id);
         }
-        let answers = self.turn(dispatch, |vm| vm.hear_socket(id, event));
+        let answers = self.turn(None, dispatch, |vm| vm.hear_socket(id, event));
         #[cfg(any(exact_app_socket, test))]
         if let Some(Connection::Open(socket)) = self.sockets.open.get(&id).filter(|_| read) {
             socket.read();
@@ -289,9 +315,10 @@ impl Actor {
         answers
     }
 
-    /// Run a turn that no call asked for, unless navigation has retired the actor.
+    /// Timers and sockets use the last caller. Each iterator has its own caller.
     fn turn(
         &mut self,
+        reader: Option<Ticket>,
         dispatch: &Sender<Dispatch>,
         run: impl FnOnce(&mut IbexActorRuntime) -> Option<ActorInstance>,
     ) -> (Answers, bool) {
@@ -300,7 +327,7 @@ impl Actor {
             return (self.answers(), false);
         };
         match run(&mut self.vm) {
-            Some(token) => self.drain(token, cap, &lease, dispatch),
+            Some(token) => self.drain(token, reader.unwrap_or(cap), &lease, dispatch),
             None => (vec![], false),
         }
     }
@@ -334,11 +361,23 @@ impl Actor {
     ) -> (Answers, bool) {
         let mut dispatched = false;
         for (op, request) in self.vm.take_requests() {
+            #[cfg(feature = "script-streams")]
+            let readers: Vec<_> = (self.vm.stream_callers(&op).iter())
+                .filter_map(|call| Some(self.calls.get(&call.id)?.1.clone()))
+                .collect();
+            #[cfg(feature = "script-streams")]
+            let cap = readers.first().unwrap_or(&cap);
+            let capability = cap.clone();
+            let owner = Owner {
+                lease: lease.clone(),
+                #[cfg(feature = "script-streams")]
+                readers,
+            };
             if dispatch
                 .send(Dispatch {
-                    capability: cap.clone(),
+                    capability,
                     request,
-                    actor: Some((op, lease.clone())),
+                    actor: Some((op, owner)),
                 })
                 .is_err()
             {
@@ -537,14 +576,14 @@ impl Actor {
         cancel: bool,
         dispatch: &Sender<Dispatch>,
     ) -> (Answers, bool) {
-        if self
+        let Some((_, cap, _)) = self
             .calls
             .get(&ticket.id)
-            .is_none_or(|(issued, _, _)| issued != &ticket)
-        {
+            .filter(|(issued, _, _)| issued == &ticket)
+        else {
             return (vec![], false);
-        }
-        let (mut answers, dispatched) = self.turn(dispatch, |vm| {
+        };
+        let (mut answers, dispatched) = self.turn(Some(cap.clone()), dispatch, |vm| {
             vm.resume_read(&ticket, cancel);
             Some(ticket.instance.clone())
         });

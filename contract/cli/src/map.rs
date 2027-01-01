@@ -420,10 +420,16 @@ impl SourceMap {
     }
 
     /// Declare which resources can take an async iterator when `app.ts` reads a module stream.
-    /// A session actor declares its own readers.
-    pub fn declare_stream_reads(&self, plan: &exact_plan::Plan, text: &mut String) {
+    /// A session actor declares its own readers. `beside_actor` says that the host also shows
+    /// each value of a function outside the actor.
+    pub fn declare_stream_reads(
+        &self,
+        plan: &exact_plan::Plan,
+        text: &mut String,
+        beside_actor: bool,
+    ) {
         let actor = (self.admitted_manifest()).is_some_and(|(m, _)| !m.data_actor().is_empty());
-        if self.imports_module_stream() && !actor {
+        if self.imports_module_stream() && (beside_actor || !actor) {
             crate::typescript::declare_stream_reads(plan, text);
         }
     }

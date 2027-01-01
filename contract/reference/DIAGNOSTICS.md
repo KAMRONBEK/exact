@@ -10572,7 +10572,7 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 
 ```text
 To call `…` from `…` on Android, use Contract or remove dataActor from app.json.
-To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without dataActor or collections.
+To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`
 `…` is a source of `…`: a resource reads it, `resource r = …(…) as shape …`

@@ -85,6 +85,9 @@ impl Turn<'_> {
             self.vm.mark_promise_rejection_observed(answer);
             Ok(())
         });
+        if method == "next" {
+            self.waits();
+        }
         self.drain(result)
     }
 

@@ -39,12 +39,21 @@ enum LiveOwner<C> {
     },
 }
 
+#[cfg(feature = "script-streams")]
+struct Reader {
+    id: u64,
+    // The provider can finish while the script is still handling a sample.
+    end: Option<ModuleResult>,
+    #[cfg(feature = "data-actor")]
+    actor: Option<crate::mac_calls::actor::Owner>,
+}
+
 struct Live<C> {
     owner: LiveOwner<C>,
     shape: Shape,
     sequence: u64,
     #[cfg(feature = "script-streams")]
-    reader: Option<u64>,
+    reader: Option<Box<Reader>>,
     stream: bool,
 }
 
@@ -234,14 +243,14 @@ pub(crate) struct Completion {
     #[cfg(feature = "script-streams")]
     pub(crate) id: u64,
     #[cfg(feature = "data-actor")]
-    pub(crate) actor: Option<crate::mac_calls::actor::Lease>,
+    pub(crate) actor: Option<crate::mac_calls::actor::Owner>,
     pub(crate) send: Finish,
 }
 
-fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>) -> bool {
+fn live(engine: &CoreEngine, cap: &Ticket, _finish: Option<&Completion>, _stream: bool) -> bool {
     #[cfg(feature = "data-actor")]
-    if let Some(lease) = _finish.and_then(|f| f.actor.as_ref()) {
-        return lease.live(engine.navigation_epoch());
+    if let Some(owner) = _finish.and_then(|f| f.actor.as_ref()) {
+        return owner.live(engine, _stream);
     }
     engine.accepts_reply(cap)
 }
@@ -325,15 +334,32 @@ impl Notice {
     }
 }
 
-fn live_owner(engine: &CoreEngine, owner: &LiveOwner<Ticket>) -> bool {
-    match owner {
-        LiveOwner::Engine {
-            capability,
-            complete,
-        } => live(engine, capability, complete.as_ref()),
-        #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
-        LiveOwner::CompiledCall { alive, .. } | LiveOwner::CompiledSub { alive, .. } => {
-            alive.load(std::sync::atomic::Ordering::Acquire)
+impl Live<Ticket> {
+    fn ended(&self) -> bool {
+        #[cfg(feature = "script-streams")]
+        if let Some(reader) = &self.reader {
+            return reader.end.is_some();
+        }
+        false
+    }
+
+    fn live(&self, engine: &CoreEngine) -> bool {
+        match &self.owner {
+            LiveOwner::Engine {
+                capability,
+                complete,
+            } => {
+                #[cfg(all(feature = "script-streams", feature = "data-actor"))]
+                // Between pulls there is no pending completion to carry the owner.
+                if let Some(owner) = self.reader.as_ref().and_then(|r| r.actor.as_ref()) {
+                    return owner.live(engine, true);
+                }
+                live(engine, capability, complete.as_ref(), self.stream)
+            }
+            #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+            LiveOwner::CompiledCall { alive, .. } | LiveOwner::CompiledSub { alive, .. } => {
+                alive.load(std::sync::atomic::Ordering::Acquire)
+            }
         }
     }
 }
@@ -396,7 +422,7 @@ impl Pending<Ticket> {
     pub fn accepts(&self, engine: &CoreEngine, ticket: u64) -> bool {
         self.live
             .get(&ticket)
-            .is_some_and(|request| live_owner(engine, &request.owner))
+            .is_some_and(|request| !request.ended() && request.live(engine))
     }
 
     pub fn issuer<'a>(&self, engine: &'a CoreEngine, ticket: u64) -> Option<&'a str> {
@@ -453,13 +479,7 @@ impl Pending<Ticket> {
         let mut changes = Vec::new();
         // Taking the calls can replace the call of a shared stream.
         let calls = engine.take_module_calls(activated);
-        self.live.retain(|ticket, request| {
-            let live = live_owner(engine, &request.owner);
-            if !live {
-                changes.push(Notice::Cancel(*ticket));
-            }
-            live
-        });
+        self.cancel_left(engine, &mut changes);
         let mut ready: Vec<(_, _, _, Option<Completion>, _, _)> = Vec::new();
         for (call, activated, origin) in calls {
             let plan = engine.plan();
@@ -514,7 +534,7 @@ impl Pending<Ticket> {
         }
         let mut rejections = vec![];
         for (capability, row, bytes, complete, gesture, origin) in ready {
-            if !live(engine, &capability, complete.as_ref()) {
+            if !live(engine, &capability, complete.as_ref(), row.live) {
                 if let Some(finish) = complete {
                     (finish.send)(None);
                 }
@@ -541,7 +561,16 @@ impl Pending<Ticket> {
             self.next += 1;
             let id = self.next;
             #[cfg(feature = "script-streams")]
-            let reader = complete.as_ref().filter(|_| row.live).map(|c| c.id);
+            let reader = complete.as_ref().filter(|_| row.live).map(|c| {
+                Box::new(Reader {
+                    id: c.id,
+                    end: None,
+                    #[cfg(feature = "data-actor")]
+                    actor: c.actor.clone(),
+                })
+            });
+            #[cfg(feature = "script-streams")]
+            let pull = reader.is_some();
             self.live.insert(
                 id,
                 Live {
@@ -566,7 +595,7 @@ impl Pending<Ticket> {
                 args,
             });
             #[cfg(feature = "script-streams")]
-            if reader.is_some() {
+            if pull {
                 changes.push(Notice::Pull(id));
             }
         }
@@ -719,6 +748,17 @@ impl Pending<Ticket> {
         changes
     }
 
+    /// End the work whose caller is gone.
+    fn cancel_left(&mut self, engine: &CoreEngine, changes: &mut Vec<Notice>) {
+        self.live.retain(|ticket, request| {
+            let live = request.live(engine);
+            if !live && !request.ended() {
+                changes.push(Notice::Cancel(*ticket));
+            }
+            live
+        });
+    }
+
     #[cfg(feature = "script-streams")]
     fn control(
         &mut self,
@@ -732,11 +772,16 @@ impl Pending<Ticket> {
             request,
             complete,
         } = nested;
-        if !engine.accepts_reply(&capability) {
+        if !live(engine, &capability, Some(&complete), false) {
             return (complete.send)(None);
         }
         if request.operation == YIELD {
             let sequence = request.id;
+            if sequence == 0 {
+                engine.finish_actor_read(&capability);
+                // The function can return before the provider ends.
+                return self.cancel_left(engine, changes);
+            }
             let accepted = (sequence != 1
                 || engine.open_actor_read(&capability) == Verdict::Accepted)
                 && Value::from_bytes(&request.args).is_ok_and(|value| {
@@ -745,23 +790,34 @@ impl Pending<Ticket> {
             let pull = accepted && engine.accepts_reply(&capability);
             return (complete.send)(pull.then(|| Ok(Vec::new())));
         }
-        // A stream number belongs to one invocation. Two readers can both start at one.
+        #[cfg(feature = "data-actor")]
+        let owner = complete.actor.as_ref().map(|owner| &owner.lease);
         let Ok(Value::Number(opened)) = Value::from_bytes(&request.args) else {
             return (complete.send)(None);
         };
-        let Some((id, pending)) =
+        let Some((id, pending, reader)) =
             self.live
                 .iter_mut()
                 .find_map(|(&id, entry)| match &mut entry.owner {
                     LiveOwner::Engine {
                         capability: cap,
                         complete,
-                    } if entry.reader == Some(opened as u64)
-                        && cap.ticket() == capability.ticket() =>
-                    {
-                        Some((id, complete))
+                    } => {
+                        let reader = entry.reader.as_mut()?;
+                        // An actor numbers the streams of all its calls. Any other call
+                        // numbers its own, so two readers can both start at one.
+                        let same = cap.ticket() == capability.ticket();
+                        #[cfg(feature = "data-actor")]
+                        let same = match (&reader.actor, owner) {
+                            (Some(a), Some(b)) => a.lease.same(b),
+                            (None, None) => same,
+                            _ => false,
+                        };
+                        let found = same && reader.id == opened as u64;
+                        found.then_some((id, complete, reader))
                     }
-                    _ => None,
+                    #[cfg(all(exact_app_library, any(test, exact_app_packages)))]
+                    LiveOwner::CompiledCall { .. } | LiveOwner::CompiledSub { .. } => None,
                 })
         else {
             if request.operation != CLOSE {
@@ -771,13 +827,20 @@ impl Pending<Ticket> {
         };
         match request.operation.as_str() {
             NEXT if pending.is_none() => {
-                *pending = Some(complete);
-                changes.push(Notice::Pull(id));
+                if let Some(end) = reader.end.take() {
+                    self.live.remove(&id);
+                    (complete.send)(Some(end));
+                } else {
+                    *pending = Some(complete);
+                    changes.push(Notice::Pull(id));
+                }
             }
             CLOSE => {
                 pending.take();
+                if reader.end.is_none() {
+                    changes.push(Notice::Cancel(id));
+                }
                 self.live.remove(&id);
-                changes.push(Notice::Cancel(id));
             }
             _ => (complete.send)(None),
         }
@@ -785,6 +848,8 @@ impl Pending<Ticket> {
 
     pub fn publish(&mut self, engine: &mut CoreEngine, ticket: u64, body: &[u8]) -> Verdict {
         let_or_return!(Some(request) = self.live.get_mut(&ticket) => Verdict::Dropped);
+        #[cfg(feature = "script-streams")]
+        return_if!(request.reader.is_some() && !request.live(engine) => Verdict::Dropped);
         match &mut request.owner {
             LiveOwner::Engine {
                 capability,
@@ -792,7 +857,6 @@ impl Pending<Ticket> {
             } => {
                 #[cfg(feature = "script-streams")]
                 if request.reader.is_some() {
-                    return_if!(!engine.accepts_reply(capability) => Verdict::Dropped);
                     let_or_return!(Some(finish) = complete.take() => Verdict::Dropped);
                     let value = decode_sample(&request.shape, body)
                         .map(|value| Value::list(vec![value]).to_bytes())
@@ -836,17 +900,24 @@ impl Pending<Ticket> {
         ticket: u64,
         result: Result<impl AsRef<[u8]>, CallFailure>,
     ) -> Verdict {
-        let_or_return!(Some(mut request) = self.live.remove(&ticket) => Verdict::Dropped);
-        return_if!(!live_owner(engine, &request.owner) => Verdict::Dropped);
+        use std::collections::btree_map::Entry;
+        let_or_return!(Entry::Occupied(entry) = self.live.entry(ticket) => Verdict::Dropped);
+        return_if!(entry.get().ended() => Verdict::Dropped);
+        let mut request = entry.remove();
+        return_if!(!request.live(engine) => Verdict::Dropped);
         match &mut request.owner {
             LiveOwner::Engine {
                 capability,
                 complete,
             } => {
                 #[cfg(feature = "script-streams")]
-                if request.reader.is_some() {
+                if let Some(reader) = &mut request.reader {
+                    let end = result.map(|_| Value::list(vec![]).to_bytes());
                     if let Some(finish) = complete.take() {
-                        (finish.send)(Some(result.map(|_| Value::list(vec![]).to_bytes())));
+                        (finish.send)(Some(end));
+                    } else {
+                        reader.end = Some(end);
+                        self.live.insert(ticket, request);
                     }
                     return Verdict::Idle;
                 }

@@ -1,7 +1,9 @@
 //! The session actor of `app.ts` (LLP 1192 D1) in a test. It keeps its module between calls, on
 //! the thread that also runs the other functions, so one of those keeps it waiting as on a
-//! device. A request belongs to the actor and outlives the call that made it.
-use super::{open, thrown, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Transport};
+//! device. A stream follows its reader. A one-shot request can outlive the call that made it.
+use super::{
+    open, thrown, Ask, Faults, HttpRequest, HttpTransport, Local, Reply, Step, Streams, Transport,
+};
 use exact_js_api::{EngineConfig, ExecutionMode};
 use exact_js_ibex::actor::http::{Fetch, FetchReply};
 use exact_js_ibex::actor::sockets::{SocketEvent, SocketRequest};
@@ -22,6 +24,10 @@ pub(super) enum Input {
     Fetched(FetchReply),
     /// Answer an operation of a module.
     Operation(ActorOperation, LocalRequest),
+    Sample(
+        ActorOperation,
+        Result<Vec<u8>, exact_engine_api::CallFailure>,
+    ),
     /// Run the first timer that is due.
     Timer,
     /// Hear what the server of a socket did.
@@ -39,6 +45,8 @@ pub(super) struct Turn {
     /// The calls that ended in this turn, and what they threw. Their answers can come later.
     pub settled: Vec<(u64, Option<String>)>,
     pub fetches: Vec<Fetch>,
+    /// What it asks of streams, and the calls that can have opened a new one.
+    pub asks: Vec<(ActorOperation, Ask, Vec<u64>)>,
     pub operations: Vec<(ActorOperation, LocalRequest)>,
     pub sockets: Vec<(u64, SocketRequest)>,
     /// Errors that belong to no call.
@@ -71,7 +79,7 @@ impl Actor {
         &mut self,
         app: &IbexAppCarrier,
         (now_ms, input): (f64, Input),
-        local: Option<&Local>,
+        (streams, local): (&Streams, Option<&Local>),
     ) -> Turn {
         let mut turn = Turn::default();
         self.vm.drive_timers(now_ms);
@@ -98,13 +106,23 @@ impl Actor {
                 let answer = local.expect("the plan declares each operation")(request);
                 self.vm.complete_reply(&operation, answer);
             }
+            Input::Sample(op, reply) => self.vm.complete_reply(&op, reply),
             Input::Timer => drop(self.vm.run_timer()),
             Input::Socket(id, event) => drop(self.vm.hear_socket(id, event)),
             Input::Reset => self.vm.retire(),
         }
         turn.timer = self.vm.next_timer_ms().map(|wait| now_ms + wait);
         turn.sockets = self.vm.take_sockets();
-        turn.operations = self.vm.take_requests();
+        for (op, request) in self.vm.take_requests() {
+            if let Some(ask) = Ask::from_request(&request, streams) {
+                let calls = self.vm.stream_callers(&op).into_iter();
+                let keys = calls.filter_map(|call| self.calls.get(&call.id).copied());
+                let keys = keys.collect();
+                turn.asks.push((op, ask, keys));
+            } else {
+                turn.operations.push((op, request));
+            }
+        }
         turn.fetches = std::iter::from_fn(|| self.vm.take_fetch()).collect();
         turn.ended = self.vm.instance() != instance;
         for (ticket, read) in self.vm.take_reads() {

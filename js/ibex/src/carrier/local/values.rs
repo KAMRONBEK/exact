@@ -34,6 +34,11 @@ impl LocalCall {
         Some((self.values, value))
     }
 
+    /// Whether the host already took at least one value from this iterator.
+    pub fn has_yielded(&self) -> bool {
+        self.values != 0
+    }
+
     /// Ask for the next value, once the host has shown the last one.
     pub fn pull(&mut self) {
         if self.running.is_none() {

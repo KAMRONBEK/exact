@@ -78,15 +78,32 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
             assert_eq!(refusal(&app, host), None, "{host}");
         }
     }
+    app.write(
+        "app.contract",
+        "component App:\n  resource value = go() as shape number else empty()\n  view:\n    text `${value}`\n",
+    );
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
-    for host in ["ios", "macos", "android"] {
+    let error = refusal(&app, "android").expect("android");
+    assert!(
+        error.contains("`frames`") && error.contains("remove dataActor"),
+        "{error}"
+    );
+    for host in ["ios", "macos"] {
+        assert_eq!(refusal(&app, host), None, "{host}");
+    }
+    app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
+        "packages": ["local/lens"]}));
+    app.write(
+        "app.contract",
+        "type Note = { id: string }\ncollection notes: Note key id origin:\n  order (id)\ncomponent App:\n  view:\n    text \"Hello\"\n",
+    );
+    for host in ["ios", "macos"] {
         let error = refusal(&app, host).expect(host);
-        let fix = match host {
-            "android" => "remove dataActor",
-            _ => "without dataActor",
-        };
-        assert!(error.contains("`frames`") && error.contains(fix), "{error}");
+        assert!(
+            error.contains("`frames`") && error.contains("without collections"),
+            "{error}"
+        );
     }
     app.write(
         "app.ts",

@@ -600,7 +600,10 @@ impl Case {
                 }
                 plan
             }
-            AppPlan::Collection(app) => app.plan(),
+            AppPlan::Collection(app) => {
+                table.prepare_streams(app.plan(), app.source_map())?;
+                app.plan()
+            }
         };
         let zone = self.clock.as_ref().map_or("UTC", |(_, name)| name.as_str());
         table.time_zone = Some(Arc::new(

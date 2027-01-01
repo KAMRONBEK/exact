@@ -4,12 +4,12 @@ use super::{
     worker_session,
 };
 use exact_apple_session::{
-    app_modules::{exact_app_modules_publish, exact_app_modules_reply},
+    app_modules::{exact_app_modules_live, exact_app_modules_publish, exact_app_modules_reply},
     mac_calls::{
         exact_mac_calls_close, exact_mac_calls_idle, exact_mac_calls_pump, exact_mac_calls_start,
     },
 };
-use exact_engine_api::Acknowledgement;
+use exact_engine_api::{Acknowledgement, Engine};
 use exact_plan::{builder::PlanBuilder, TypeKind};
 use std::{ffi::c_void, ptr::null_mut, sync::mpsc, time::Duration};
 
@@ -28,7 +28,9 @@ const CODE: &str = r#"
     export async function* read(times) {
         const stream = __exact_turn_host("@stream local/workspace#frames", "{}");
         while (true) {
-            yield times * await wait();
+            const value = await wait();
+            if (value === undefined) return;
+            yield times * value;
             __exact_turn_host("@next", stream);
         }
     }
@@ -130,6 +132,21 @@ impl Drop for Page {
 
 #[test]
 fn one_module_sample_per_pull_and_one_page_update_per_yield() {
+    read(false, false);
+}
+
+#[test]
+fn an_end_does_not_repeat_the_last_yield() {
+    read(true, false);
+}
+
+#[test]
+fn a_provider_can_end_between_reads() {
+    read(true, true);
+    read(false, true);
+}
+
+fn read(success: bool, early: bool) {
     let mut page = Page::open(
         r#"
 component App:
@@ -148,16 +165,34 @@ component App:
     for n in 1..=3 {
         assert!(page.publish(id, n));
         assert!(!page.publish(id, n), "no second value before the next pull");
+        if early && n == 3 {
+            unsafe {
+                let session = raw(&mut page.session);
+                exact_app_modules_reply(session, id, success, null_mut(), 0);
+                assert!(!exact_app_modules_live(session, id));
+                // A late reply cannot replace the result waiting for the next pull.
+                exact_app_modules_reply(session, id, !success, null_mut(), 0);
+            }
+        }
         assert!(page.pump().is_empty());
         page.show(&format!("Read {}", 2 * n));
-        assert_eq!(page.pump(), [(id, vec![])]);
+        if early && n == 3 {
+            assert!(page.pump().is_empty());
+        } else {
+            assert_eq!(page.pump(), [(id, vec![])]);
+        }
         assert!(page.idle(), "a subscription must not block a save");
     }
-    unsafe {
-        exact_app_modules_reply(raw(&mut page.session), id, false, null_mut(), 0);
+    let turns = page.session.engine().unwrap().next_turn_index();
+    if !early {
+        unsafe { exact_app_modules_reply(raw(&mut page.session), id, success, null_mut(), 0) };
     }
     assert!(page.pump().is_empty());
-    page.show("disconnected");
+    if success {
+        assert_eq!(page.session.engine().unwrap().next_turn_index(), turns);
+    } else {
+        page.show("disconnected");
+    }
     assert!(page.idle());
 }
 

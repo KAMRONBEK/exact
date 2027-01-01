@@ -380,7 +380,7 @@ pub(crate) fn prepare_with_direct(
     if local {
         use exact_js_ts_build::{bundle_local_esm, BuildMode, BuildRequest};
         let mut contract_dts = contract::typescript(plan)?;
-        map.declare_stream_reads(plan, &mut contract_dts);
+        map.declare_stream_reads(plan, &mut contract_dts, false);
         let req = BuildRequest {
             app_dir: root,
             entry_file: super::MODULE,

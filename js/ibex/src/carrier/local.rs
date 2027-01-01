@@ -36,6 +36,7 @@ pub struct LocalRequest {
     pub args: Vec<u8>,
 }
 
+mod streams;
 mod values;
 
 /// The operation that asks for the next value of a stream.

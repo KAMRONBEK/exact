@@ -625,7 +625,7 @@ pub(super) fn compile_script_with_direct(
         return Err("Linux app.ts needs declared app sources".into());
     }
     let mut declarations = contract::typescript_exporting(plan, None, native)?;
-    map.declare_stream_reads(plan, &mut declarations);
+    map.declare_stream_reads(plan, &mut declarations, false);
     let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
     compile(
         map.compiled_app_root(),

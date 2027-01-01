@@ -275,7 +275,7 @@ fn seeded_data_actor_replacement_retires_calls_on_reload_update_and_rollback() {
         .unwrap();
         if let Some(nested) = late.take() {
             let nested: crate::app_modules::Nested<Ticket> = nested;
-            assert!(!nested.complete.actor.as_ref().unwrap().current());
+            assert!(!nested.complete.actor.as_ref().unwrap().lease.current());
             (nested.complete.send)(Some(Ok(Value::Number(10.).to_bytes())));
         }
         let send = |calls| {
@@ -858,6 +858,8 @@ fn a_waiting_worker_runs_the_timers_of_its_actor() {
 }
 
 mod sockets;
+#[cfg(feature = "script-streams")]
+mod streams;
 
 fn actor_worker(plan: &[u8], bytes: Vec<u8>) -> (Session, Worker, mpsc::Receiver<bool>) {
     let engine = crate::core_engine(plan, 1, Box::new(Fixed), crate::DEFAULT_VIEWPORT).unwrap();

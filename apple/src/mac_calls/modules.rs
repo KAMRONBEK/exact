@@ -6,13 +6,13 @@ use exact_js_ibex::LocalCall;
 use std::{collections::BTreeMap, sync::mpsc};
 
 #[cfg(feature = "data-actor")]
-use super::actor::{Actor, Lease};
+use super::actor::{Actor, Lease, Owner};
 #[cfg(feature = "data-actor")]
 use exact_js_ibex::actor::ActorOperation;
 
 pub(super) struct Dispatch {
     #[cfg(feature = "data-actor")]
-    pub(super) actor: Option<(ActorOperation, Lease)>,
+    pub(super) actor: Option<(ActorOperation, Owner)>,
     pub(super) capability: Ticket,
     pub(super) request: exact_js_ibex::LocalRequest,
 }
@@ -32,9 +32,11 @@ impl Dispatch {
         #[cfg(feature = "script-streams")]
         let pull = self.request.operation == crate::app_modules::YIELD;
         #[cfg(feature = "data-actor")]
-        let actor = self
-            .actor
-            .map(|(op, lease)| (op, lease, self.capability.clone()));
+        let (op, owner) = self.actor.unzip();
+        #[cfg(feature = "data-actor")]
+        let actor = op
+            .zip(owner.as_ref())
+            .map(|(op, owner)| (op, owner.lease.clone(), self.capability.clone()));
         Nested {
             capability: self.capability,
             request: self.request,
@@ -42,7 +44,7 @@ impl Dispatch {
                 #[cfg(feature = "script-streams")]
                 id,
                 #[cfg(feature = "data-actor")]
-                actor: actor.as_ref().map(|(_, lease, _)| lease.clone()),
+                actor: owner,
                 send: Box::new(move |result| {
                     let _ = worker.send(Request::Complete(Completion {
                         ticket,
@@ -146,6 +148,11 @@ impl Jobs {
 
     fn resume(&mut self, capability: Ticket, mut job: LocalCall, answers: &mut Answers) {
         if let Some(reply) = job.take_reply() {
+            #[cfg(feature = "script-streams")]
+            if job.has_yielded() && matches!(reply, super::Reply::Called(Ok(_))) {
+                self.publish(capability, 0, Vec::new());
+                return;
+            }
             answers.push((capability, reply));
             return;
         }
@@ -166,18 +173,24 @@ impl Jobs {
         }
         #[cfg(feature = "script-streams")]
         if let Some((sequence, value)) = job.take_value() {
-            let _ = self.dispatch.send(Dispatch {
-                #[cfg(feature = "data-actor")]
-                actor: None,
-                capability: capability.clone(),
-                request: exact_js_ibex::LocalRequest {
-                    id: sequence,
-                    package: String::new(),
-                    operation: crate::app_modules::YIELD.into(),
-                    args: value,
-                },
-            });
+            self.publish(capability.clone(), sequence, value);
         }
         self.live.insert(ticket, (capability, job));
+    }
+
+    /// Sequence zero ends a nonempty iterator without publishing the last value again.
+    #[cfg(feature = "script-streams")]
+    fn publish(&self, capability: Ticket, sequence: u64, value: Vec<u8>) {
+        let _ = self.dispatch.send(Dispatch {
+            #[cfg(feature = "data-actor")]
+            actor: None,
+            capability,
+            request: exact_js_ibex::LocalRequest {
+                id: sequence,
+                package: String::new(),
+                operation: crate::app_modules::YIELD.into(),
+                args: value,
+            },
+        });
     }
 }
