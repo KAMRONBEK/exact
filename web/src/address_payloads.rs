@@ -6,6 +6,7 @@ use crate::{
     plan::Plan,
     projection::props,
 };
+use exact_core_plan::Mounts;
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::{EventKind, HandlersRow, NodesId, NodesRow};
 use std::{borrow::Cow, collections::BTreeMap};
@@ -35,12 +36,16 @@ pub(super) fn has_credential_events(plan: &exact_plan::Plan) -> bool {
     handlers.any(|h| carries_text(h.event) && parameter(plan, &h, 0).is_some())
 }
 
+fn mounted(mounts: &Mounts, target: NodesId) -> Vec<NodesId> {
+    mounts.ancestors_until(Some(target), None, None, |_, _, _| false)
+}
+
 fn receivers<'p>(
     plan: &'p Plan<'_>,
-    target: NodesId,
+    sites: impl IntoIterator<Item = NodesId> + 'p,
     takes: impl Fn(EventKind) -> bool + Copy + 'p,
 ) -> impl Iterator<Item = (NodesId, Cow<'p, HandlersRow>)> + 'p {
-    ancestry(plan, Some(target)).flat_map(move |site| {
+    sites.into_iter().flat_map(move |site| {
         plan.node(site)
             .handlers
             .iter()
@@ -56,12 +61,16 @@ pub(super) fn control(node: &NodesRow) -> bool {
     )
 }
 
-pub(super) fn seeds(plan: &Plan, fields: Vec<usize>) -> Vec<(usize, Vec<Parameter>)> {
+pub(super) fn seeds(
+    plan: &Plan,
+    mounts: &Mounts,
+    fields: Vec<usize>,
+) -> Vec<(usize, Vec<Parameter>)> {
     use EventKind::*;
     let mut seeds = Vec::new();
     for site in fields {
         let target = NodesId(site as u32);
-        let parameters: Vec<_> = receivers(plan, target, carries_text)
+        let parameters: Vec<_> = receivers(plan, mounted(mounts, target), carries_text)
             // The second record can carry the key or the full field value.
             .flat_map(|(_, handler)| {
                 let detail = (events::keyboard(handler.event)
@@ -92,6 +101,7 @@ fn shown_properties(carried: Carried, kind: Option<&str>) -> &'static [PropId] {
 }
 
 fn shown(
+    mounts: &Mounts,
     graph: &mut Graph,
     plan: &Plan,
     target: NodesId,
@@ -99,38 +109,34 @@ fn shown(
     options: &[NodesId],
 ) -> Result<(), String> {
     let kind = props::direct(plan, target.0 as usize, PropId::Type);
-    for event in [
-        EventKind::Input,
-        EventKind::Change,
-        EventKind::Compositionstart,
-        EventKind::Compositionend,
-    ] {
-        let Disposition::Lowered(row) = events::disposition(event) else {
+    use EventKind::*;
+    for (site, handler) in receivers(plan, mounted(mounts, target), |event| {
+        matches!(event, Input | Change | Compositionstart | Compositionend)
+    }) {
+        let Disposition::Lowered(row) = events::disposition(handler.event) else {
             continue;
         };
-        for (site, handler) in receivers(plan, target, move |kind| kind == event) {
-            let Some(primary) = parameter(plan, &handler, 0) else {
-                continue;
-            };
-            let row = if site == target && node.node_type == NodeType::Control as u8 {
-                events::on_control(row, kind.unwrap_or_default())
-            } else {
-                row
-            };
-            if let Some(detail) = parameter(plan, &handler, 1) {
-                let start = graph.actions[primary.0].params;
-                graph.edge(start + primary.1, start + detail.1);
-                for property in [PropId::Value, PropId::Checked] {
-                    connect(graph, plan, target, property, detail)?;
-                }
+        let Some(primary) = parameter(plan, &handler, 0) else {
+            continue;
+        };
+        let row = if site == target && node.node_type == NodeType::Control as u8 {
+            events::on_control(row, kind.unwrap_or_default())
+        } else {
+            row
+        };
+        if let Some(detail) = parameter(plan, &handler, 1) {
+            let start = graph.actions[primary.0].params;
+            graph.edge(start + primary.1, start + detail.1);
+            for property in [PropId::Value, PropId::Checked] {
+                connect(graph, plan, target, property, detail)?;
             }
-            for &property in shown_properties(row.carried, kind) {
-                connect(graph, plan, target, property, primary)?;
-            }
-            for &option in options {
-                if !connect(graph, plan, option, PropId::Value, primary)? {
-                    connect(graph, plan, option, PropId::Text, primary)?;
-                }
+        }
+        for &property in shown_properties(row.carried, kind) {
+            connect(graph, plan, target, property, primary)?;
+        }
+        for &option in options {
+            if !connect(graph, plan, option, PropId::Value, primary)? {
+                connect(graph, plan, option, PropId::Text, primary)?;
             }
         }
     }
@@ -154,7 +160,7 @@ fn connect(
     Ok(true)
 }
 
-pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
+pub(super) fn attach(graph: &mut Graph, plan: &Plan, mounts: &Mounts) -> Result<(), String> {
     let mut options = BTreeMap::<NodesId, Vec<NodesId>>::new();
     let mut navigation = Vec::new();
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -207,6 +213,7 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
         let target = NodesId(site as u32);
         if control(&node) {
             shown(
+                mounts,
                 graph,
                 plan,
                 target,
@@ -215,7 +222,9 @@ pub(super) fn attach(graph: &mut Graph, plan: &Plan) -> Result<(), String> {
             )?;
         }
         if !navigation.is_empty() && props::has_prop(plan, site, PropId::Href) {
-            let mut owners = receivers(plan, target, |kind| kind == EventKind::Navigate);
+            let mut owners = receivers(plan, ancestry(plan, Some(target)), |kind| {
+                kind == EventKind::Navigate
+            });
             // An unowned link uses the first live navigation handler.
             let parameters = owners.next().map_or(navigation.clone(), |(_, owner)| {
                 parameter(plan, &owner, 0).into_iter().collect()

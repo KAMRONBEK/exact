@@ -6,7 +6,7 @@ use crate::{
 };
 use exact_kernel_style::{NodeType, PropId};
 use exact_plan::bytecode::instructions;
-use exact_plan::{Code, NodesRow, Opcode, RegionKind, Stdlib, StrId};
+use exact_plan::{ActionsId, Code, NodesRow, Opcode, RegionKind, Stdlib, StrId};
 use std::{
     cell::OnceCell,
     collections::{BTreeMap, BTreeSet},
@@ -104,13 +104,16 @@ pub(crate) fn addresses(raw: &exact_plan::Plan) -> Result<Vec<(usize, Sink)>, St
         return Ok(Vec::new());
     }
     let plan = probe.get_or_init(|| Plan::new(raw));
-    let fields = address_payloads::seeds(plan, sites);
+    let mut index = Default::default();
+    let mounts = exact_core_plan::Mounts::new(raw, &mut index);
+    let fields = address_payloads::seeds(plan, &mounts, sites);
     if fields.is_empty() {
         return Ok(Vec::new());
     }
     let mut graph = Graph::new(plan)?;
+    graph.follow_fills(plan);
     graph.walk(plan)?;
-    address_payloads::attach(&mut graph, plan)?;
+    address_payloads::attach(&mut graph, plan, &mounts)?;
     let mut leaks = BTreeSet::new();
     for (site, origins) in fields {
         let seeds: Vec<_> = origins
@@ -140,6 +143,8 @@ struct Graph {
     outer_arms: Vec<usize>,
     scopes: Vec<usize>,
     actions: Vec<Action>,
+    // Each action parameter and the value prop vertices passed to it directly.
+    forwarded: BTreeMap<usize, BTreeSet<usize>>,
     // Set to follow the results of arithmetic in place of text.
     numbers: Option<finite_writes::Numbers>,
 }
@@ -189,6 +194,7 @@ impl Graph {
             outer_arms: Vec::new(),
             scopes: (arms..clean).collect(),
             actions,
+            forwarded: BTreeMap::new(),
             numbers: None,
         };
         graph.outer_arms = plan
@@ -202,24 +208,19 @@ impl Graph {
         Ok(graph)
     }
 
-    fn walk(&mut self, plan: &Plan) -> Result<(), String> {
-        for (id, slot) in plan.slots.iter().enumerate() {
-            let value = self.code(plan, slot.init, 0, self.scope(slot.owner), None)?;
-            // A page starts from finite numbers.
-            if self.numbers.is_none() || slot.owner.is_some() {
-                self.edge(value, id);
-            }
-        }
-        for (id, action) in plan.actions.iter().enumerate() {
-            let params = self.actions[id].params;
-            self.code(plan, action.body, params, self.clean, Some(id))?;
-        }
-        for site in &plan.component_uses {
+    fn bind_components(&mut self, plan: &Plan) -> Result<(), String> {
+        let forwarded = std::mem::take(&mut self.forwarded);
+        let mut inputs = BTreeMap::new();
+        for (id, site) in plan.component_uses.iter().enumerate() {
             let def = plan.component_def(site.def);
             let scope = self.scope(plan.caller_arm(site));
             for (arg, prop) in site.args.iter().zip(def.props.iter()) {
                 let value = self.code(plan, plan.arg(arg).expr, 0, scope, None)?;
-                self.edge(value, self.derives + prop.0 as usize);
+                let prop = self.derives + prop.0 as usize;
+                self.edge(value, prop);
+                if !forwarded.is_empty() {
+                    inputs.insert((id as u32, prop), value);
+                }
             }
         }
         for frame in &plan.component_use_frames {
@@ -242,8 +243,27 @@ impl Graph {
                 {
                     let site = Site::Passed(id.0, i);
                     self.argument(plan, (binding.target, i), site, value);
+                    for prop in forwarded.get(&value).into_iter().flatten() {
+                        let input = inputs.get(&(frame.use_id.0, *prop)).unwrap_or(prop);
+                        self.argument(plan, (binding.target, i), site, *input);
+                    }
                 }
             }
+        }
+        Ok(())
+    }
+
+    fn walk(&mut self, plan: &Plan) -> Result<(), String> {
+        for (id, slot) in plan.slots.iter().enumerate() {
+            let value = self.code(plan, slot.init, 0, self.scope(slot.owner), None)?;
+            // A page starts from finite numbers.
+            if self.numbers.is_none() || slot.owner.is_some() {
+                self.edge(value, id);
+            }
+        }
+        for (id, action) in plan.actions.iter().enumerate() {
+            let params = self.actions[id].params;
+            self.code(plan, action.body, params, self.clean, Some(id))?;
         }
         for (id, derive) in plan.derives.iter().enumerate() {
             let value = self.code(plan, derive.body, 0, self.scope(derive.owner), None)?;
@@ -283,7 +303,9 @@ impl Graph {
                 for (i, arg) in handler.args.iter().enumerate() {
                     let code = plan.arg(arg).expr;
                     let value = self.code(plan, code, 0, scope, None)?;
-                    self.argument(plan, (handler.action, i), Site::Argument(code), value);
+                    if !self.defer_prop(plan, handler.action, i, value) {
+                        self.argument(plan, (handler.action, i), Site::Argument(code), value);
+                    }
                 }
                 for (depth, target) in self.actions[handler.action.0 as usize].captures.clone() {
                     self.edge(self.frame_at(scope, depth), target);
@@ -296,7 +318,23 @@ impl Graph {
                 }
             }
         }
-        Ok(())
+        self.bind_components(plan)
+    }
+
+    // A direct edge between the two placeholders would send every caller's
+    // value to every caller's action. Defer this edge until we know the use.
+    fn defer_prop(&mut self, plan: &Plan, action: ActionsId, index: usize, value: usize) -> bool {
+        if self.numbers.is_some() || !(self.derives..self.arms).contains(&value) {
+            return false;
+        }
+        let prop = plan.component_prop((value - self.derives) as u32);
+        let target = plan.component_action_prop(action);
+        if !matches!((prop, target), (Some((a, _)), Some((b, _))) if a == b) {
+            return false;
+        }
+        let param = self.actions[action.0 as usize].params + index;
+        self.forwarded.entry(param).or_default().insert(value);
+        true
     }
 
     fn resource_address(
@@ -451,7 +489,9 @@ impl Graph {
                         return Err(shape());
                     }
                     for (i, &arg) in args.iter().enumerate() {
-                        self.edge(arg, self.actions[id].params + i);
+                        if !self.defer_prop(plan, ActionsId(id as u32), i, arg) {
+                            self.edge(arg, self.actions[id].params + i);
+                        }
                     }
                 }
                 O::Command => {

@@ -223,9 +223,14 @@ component App
 
 #[test]
 fn action_props_carry_field_values_to_the_bound_parameter() {
-    let plan = contract::compile_at_tier(
-        r#"component App:
+    let findings = |source: &str| {
+        let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(plan.component_defs.len(), 1);
+        addresses(&plan).unwrap().len()
+    };
+    let source = r#"component App:
   state draft = ""
+  state path = "home"
   action edit(value: string):
     draft = value
   action visit(prefix: string, value: string):
@@ -233,19 +238,26 @@ fn action_props_carry_field_values_to_the_bound_parameter() {
   view:
     column:
       input type="password" input=edit aria-label="Password"
-      Link(value=draft, follow=visit("https://a.example/"))
-      Link(value=draft, follow=visit("https://b.example/"))
+      Link(value=draft, follow=edit)
+      Link(value=path, follow=visit("https://b.example/"))
 component Link(value: string, follow: action(string)):
   action submit:
     follow(value)
   view:
     button "Visit" press=submit
-"#,
-        contract::ComponentTier::Frames,
-    )
-    .unwrap();
-    assert_eq!(plan.component_defs.len(), 1);
-    assert_eq!(addresses(&plan).unwrap().len(), 1);
+"#;
+    assert_eq!(findings(source), 0);
+    let exposed = source.replace("value=path", "value=draft");
+    assert_eq!(findings(&exposed), 1);
+    let both = exposed.replace("follow=edit", r#"follow=visit("https://a.example/")"#);
+    assert_eq!(findings(&both), 1);
+    let direct = source
+        .replace("  action submit:\n    follow(value)\n", "")
+        .replace("press=submit", "press=follow(value)");
+    assert_eq!(findings(&direct), 0);
+    assert_eq!(findings(&direct.replace("value=path", "value=draft")), 1);
+    let computed = source.replace("follow(value)", r#"follow("item-" + value)"#);
+    assert_eq!(findings(&computed), 1);
 }
 
 #[test]
@@ -383,4 +395,90 @@ component Secret:
     // Without a page of its own, the password can return from either picker.
     let stack = "      for e in stack(nav) key=e.id:\n        if e.name == \"edit\":\n          Editor()\n        else:\n          Secret()\n";
     assert_eq!(leaks(&[("      outlet\n", stack)]), [1, 1]);
+}
+
+#[test]
+fn a_button_in_supplied_children_gets_its_callers_row() {
+    let source = r#"component App:
+  state secret = ""
+  action edit(value: string):
+    secret = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      input type="password" input=edit aria-label="Password"
+      Link(value=secret, follow=edit)
+      for item in [secret] key=item:
+        Panel():
+          Link(value=item, follow=visit)
+      Panel():
+        text "Ready"
+
+component Panel:
+  slot
+  view:
+    column:
+      children
+
+component Link(value: string, follow: action(string)):
+  view:
+    button "Go" press=follow(value)
+"#;
+    for (rows, expected) in [("[secret]", 1), (r#"["home"]"#, 0)] {
+        let app = source.replace("[secret]", rows);
+        let plan = contract::compile_at_tier(&app, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(plan.component_uses.len(), 4);
+        assert_eq!(addresses(&plan).unwrap().len(), expected, "{rows}");
+    }
+}
+
+#[test]
+fn a_password_change_bubbles_out_of_its_slot_to_the_callers_handler() {
+    let source = r#"component App:
+  state secret = ""
+  state path = "home"
+  action edit(value: string):
+    secret = value
+  action changePath(value: string):
+    path = value
+  action visit(value: string):
+    openURL("https://a.example/" + value)
+  view:
+    column:
+      column change=changePath:
+        Panel():
+          input type="password" input=edit aria-label="Password"
+      column change=edit:
+        Panel():
+          text "Ready"
+      Link(value=secret, follow=edit)
+      Link(value=path, follow=visit)
+
+component Panel:
+  slot
+  view:
+    column:
+      children
+
+component Link(value: string, follow: action(string)):
+  view:
+    button "Go" press=follow(value)
+"#;
+    let findings = |source: &str| {
+        let plan = contract::compile_at_tier(source, contract::ComponentTier::Frames).unwrap();
+        addresses(&plan).unwrap().len()
+    };
+    assert_eq!(findings(source), 1);
+    let sibling = source.replace("change=edit", "change=changePath").replacen(
+        "change=changePath",
+        "change=edit",
+        1,
+    );
+    assert_eq!(findings(&sibling), 0);
+    let mirror = sibling.replace(
+        r#"text "Ready""#,
+        r#"input value=secret readonly=false aria-label="Copy""#,
+    );
+    assert_eq!(findings(&mirror), 1);
 }
