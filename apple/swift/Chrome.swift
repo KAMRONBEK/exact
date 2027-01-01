@@ -611,11 +611,16 @@ extension SessionView {
     return stringBytes { exact_snapshot_side_text(s.raw, table.rawValue, UInt64(id), $0) }
   }
   func chromeTitle(_ id: UInt32) -> String { chromeSideText(.chrome, id) }
+  var chromeCoversWindow: Bool {
+    #if VIEWPORT
+      return viewportCover
+    #else
+      return false
+    #endif
+  }
   func chromeRect(_ entry: ExactSceneEntry) -> CGRect {
     guard let c = controllers[entry.visit] else { return bounds }
-    #if VIEWPORT
-      if viewportCover { return c.view.bounds }
-    #endif
+    if chromeCoversWindow { return c.view.bounds }
     return chrome(entry.node)?.mode == 2 ? c.view.bounds : c.view.safeAreaLayoutGuide.layoutFrame
   }
   var nativeContentRect: CGRect? {
