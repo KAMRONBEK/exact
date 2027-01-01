@@ -851,6 +851,29 @@ fn seeded_only_macos_grants_a_local_mcp_listener() {
 
 #[cfg(test)]
 #[test]
+fn a_host_without_a_picture_store_refuses_its_setting() {
+    for host in [
+        "web", "linux", "windows", "ios", "macos", "android", "tvos", "watchos",
+    ] {
+        let manifest = serde_json::json!({
+            "app": {"id": "org.sample", "name": "Sample"},
+            "host": { (host): { "pictureCache": {"account": "userId", "sources": ["thumb"]} } }
+        });
+        let mut errors = Vec::new();
+        let path = std::path::Path::new("app.json");
+        check(&manifest, &mut Issues::new(path, &mut errors));
+        if ["web", "linux", "windows"].contains(&host) {
+            assert!(errors.is_empty(), "{host}: {errors:?}");
+            continue;
+        }
+        assert_eq!(errors.len(), 1, "{host}: {errors:?}");
+        assert_eq!(errors[0].pointer, format!("/host/{host}/pictureCache"));
+        assert!(errors[0].remedy.contains("host.web"), "{host}: {errors:?}");
+    }
+}
+
+#[cfg(test)]
+#[test]
 fn one_of_narrows_by_kind_for_field_level_auth_diagnostics() {
     let manifest = serde_json::json!({
         "name": "Account",

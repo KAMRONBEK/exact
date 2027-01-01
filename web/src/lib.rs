@@ -80,6 +80,7 @@ mod height_drag;
 pub(crate) mod image_decoder;
 pub(crate) mod image_fade;
 mod img_dims;
+mod kept_pictures;
 mod keyframes;
 mod known_values;
 pub(crate) mod leaf_updates;
@@ -422,6 +423,8 @@ fn prepare_inner(
     plan.facts.development = options.development;
     census.app_id = manifest["app"]["id"].as_str().map(str::to_owned);
     plan.facts.app_id = census.app_id.clone();
+    plan.facts.kept_pictures =
+        kept_pictures::read(manifest, &plan).map_err(input_error(kept_pictures::FIX))?;
     output::check_declared_paths(&plan, manifest)?;
     routes::codec::read_options(&mut plan, manifest)
         .map_err(input_error("Check web route options in app.json"))?;

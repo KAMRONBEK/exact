@@ -1731,12 +1731,13 @@ component App:
 - A page's script can read every header it sends, so `{secret:…}` is refused on the web, as in any source. If your site signs in with a cookie, a plain `image` with an address on your site already sends it.
 - The source takes no `pointer`, `graphql`, `live`, `next` or `socket` line. A `send` or a `keep` resource cannot use it.
 
-**Reuse pictures after a restart or a token change.** In a Linux or Windows app, add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
+**Ask once for each picture.** A web, Linux or Windows app can keep its pictures, so that a row that scrolls back, a restart and a new token need no request. Add this to `app.json`. A Windows app can also have [code of its own, writes and streams](platforms/windows.md#keep-pictures-that-need-a-token). Give the app its own `app.id`. Each setting applies only to the host that names it. Other hosts keep their usual behavior.
 
 ```json
 {
   "app": { "id": "org.example.photos", "name": "Photos" },
   "host": {
+    "web": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "linux": { "pictureCache": { "account": "userId", "sources": ["thumb"] } },
     "windows": { "pictureCache": { "account": "userId", "sources": ["thumb"] } }
   }
@@ -1745,9 +1746,14 @@ component App:
 
 - Set `account` to the name of a string state on the root component. Supply the signed-in account's stable, unique ID at launch. The example uses `"one"`. An empty ID clears all saved pictures, even at launch. On sign-out clear the ID, the token and the list together, as in `leave`.
 - List only sources that answer `Image` and send the token in `Authorization` as above. A fixed `Accept` is the only other header allowed. Use a new URL when a picture changes. The key includes the account, source name and full URL. It leaves out the bearer header.
-- Use this only for pictures the account may read offline. The app saves the encoded files without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
-- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest files go first. Development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
-- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check linux` or `exact check windows` to check the window and sources.
+- Use this only for pictures the account may read offline. The app saves the encoded pictures without encryption. A hit needs no server check. A `refresh` discards the saved copy and asks again. The app skips replies marked `no-store`, `no-cache` or `max-age=0`, and those that vary on anything except `Accept-Encoding`.
+- The app keeps up to 4,096 pictures or 128 MiB across accounts, whichever comes first. The oldest pictures go first.
+- On Linux and Windows, development and installed apps have separate stores. On Linux only the first open copy of the app uses the store. Another copy asks the server for its pictures, and signing out in either copy empties the store.
+- On the web, tabs with the same origin and `app.id` share the [browser's store](https://developer.mozilla.org/en-US/docs/Web/API/CacheStorage), including development and release builds. Signing out in one tab empties it. Serve the page over HTTPS. `localhost` works too. The browser needs [Web Locks](https://developer.mozilla.org/en-US/docs/Web/API/Web_Locks_API) to save pictures.
+- On the web a page that starts with an empty ID also clears the pictures. If your app learns the ID only after it starts, declare the state with `persist`, as in `state userId = "" persist`.
+- A browser can delete what a site stores, for example when the disk is full. Safari does so for a site that [nobody has used in seven days of browsing](https://webkit.org/blog/10218/full-third-party-cookie-blocking-and-more/), and a private window there forgets the pictures on a reload. The page then asks the server again.
+- On the web a reply may also vary on `Origin`. A page reads the `Vary` of another origin only if the server names it in `Access-Control-Expose-Headers`.
+- On Linux the app can also send with POST and use `contextmenu`, `transition`, `openURL` and `exactViewport()`. [Install the presenters](platforms/linux.md#keep-pictures-between-launches) with the store. On Windows, see [which apps need the picture cache runner](platforms/windows.md#keep-pictures-that-need-a-token). Run `exact check web`, `exact check linux` or `exact check windows` to check the sources and the window.
 - In a Linux app with an [account partition](sign-in.md), leave out `account`, as in `"pictureCache": { "sources": ["thumb"] }`, and send `{secret:…}` in each source. The app keeps the pictures of the account that signed in and shows them without a connection too. Signing out deletes them.
 
 [Answer a picture](testing.md#answer-a-picture) shows how a test gives the reply.

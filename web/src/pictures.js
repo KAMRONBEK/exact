@@ -13,7 +13,7 @@ function dropPictures(){
       try{
         signal.throwIfAborted();
         const src=reply.picture,{width,height}=await r._pictures.size(src,entry.request.url,signal);
-        reply={status:reply.status,picture:src,body:JSON.stringify({src,width,height})};
+        reply={status:reply.status,/*kept{*/response:reply.response,/*}else{*//*}kept*/picture:src,body:JSON.stringify({src,width,height})};
       }catch(error){
         if(signal.aborted||error?.kind==='Refused')reply.kind='Refused';
         reply.message=String(error?.message??error);
@@ -21,7 +21,8 @@ function dropPictures(){
     }
   }/*}else{*//*}decoder*/
   if(reply.picture)pictures.add(reply.picture);
-  complete(capability,reply);
+  /*kept{*/const result=/*}else{*//*}kept*/complete(capability,reply);
   dropPictures();
+  /*kept{*/if(result==='Accepted'&&pictures.has(reply.picture))reply.response?.keep?.();/*}else{*//*}kept*/
 }
 /*embed{*/routeEmbedAc.signal.addEventListener('abort',dropPictures);/*}else{*//*}embed*/

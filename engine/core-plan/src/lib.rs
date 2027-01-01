@@ -20,6 +20,8 @@ mod catalog;
 pub mod clipboard_identity;
 pub mod native_tables;
 #[cfg(not(exact_core_no_std))]
+pub mod picture_cache;
+#[cfg(not(exact_core_no_std))]
 pub mod presentation;
 pub mod remote;
 #[cfg(not(exact_core_no_std))]

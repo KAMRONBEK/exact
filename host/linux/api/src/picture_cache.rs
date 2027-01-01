@@ -1,6 +1,7 @@
 //! Which declared pictures an app keeps between launches (LLP 1162.003 D3).
 use super::{presenter, App, Provider};
-use exact_plan::{Plan, TypeKind};
+use exact_core_plan::picture_cache;
+use exact_plan::Plan;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
@@ -20,39 +21,7 @@ impl PictureCache {
     }
 
     pub fn check(&self, plan: &Plan) -> Result<(), String> {
-        if !plan.slots.iter().any(|slot| {
-            slot.owner.is_none()
-                && plan.str(slot.name) == self.account
-                && plan.type_(slot.ty).kind == TypeKind::String
-        }) {
-            return Err(format!("Set pictureCache.account to a string state of the root component. Clear it on sign-out. No such state is named `{}`.", self.account));
-        }
-        for (source, fetch) in self.fetches(plan)? {
-            let headers = plan.fetch_parts(fetch.headers);
-            let mut bearer = false;
-            for (key, value) in headers {
-                if key.eq_ignore_ascii_case("accept") && !value.contains('{') {
-                    continue;
-                }
-                let parameter = value
-                    .strip_prefix("Bearer {")
-                    .and_then(|v| v.strip_suffix('}'));
-                bearer = !bearer
-                    && key.eq_ignore_ascii_case("authorization")
-                    && parameter.is_some_and(|name| {
-                        !name.is_empty()
-                            && !name.contains(['{', '}', ':'])
-                            && !plan.str(fetch.url).contains(&format!("{{{name}}}"))
-                    });
-                if !bearer {
-                    break;
-                }
-            }
-            if !bearer {
-                return Err(format!("In `{source}`, pass the token only in `header \"Authorization\" \"Bearer {{token}}\"`. pictureCache also allows a fixed Accept header."));
-            }
-        }
-        Ok(())
+        picture_cache::check(plan, &self.account, &self.sources).map(drop)
     }
 
     /// [`Self::check`] for a window that signs in. [`account::Account::plan`] has read the headers.
@@ -61,29 +30,13 @@ impl PictureCache {
         if !self.account.is_empty() {
             return Err("Remove pictureCache.account. An app with `auth` keeps the pictures of the account that signs in.".into());
         }
-        for (source, fetch) in self.fetches(plan)? {
+        for (source, fetch) in picture_cache::sources(plan, &self.sources)? {
             let mut headers = plan.fetch_parts(fetch.headers);
             if !headers.any(|(_, value)| value.contains("{secret:")) {
                 return Err(format!("In `{source}`, send auth.secret in `Authorization`, or remove it from pictureCache.sources."));
             }
         }
         Ok(())
-    }
-
-    fn fetches<'a>(
-        &'a self,
-        plan: &'a Plan,
-    ) -> Result<Vec<(&'a str, &'a exact_plan::FetchesRow)>, String> {
-        if self.sources.is_empty() {
-            return Err(
-                "List the sources to keep in pictureCache.sources, or remove pictureCache.".into(),
-            );
-        }
-        let named = self.sources.iter().map(|source| {
-            let fetch = plan.fetch_named(source).filter(|f| plan.answers_picture(f));
-            fetch.map(|fetch| (source.as_str(), fetch)).ok_or_else(|| format!("Remove `{source}` from pictureCache.sources. It needs a declared source that answers Image."))
-        });
-        named.collect()
     }
 }
 

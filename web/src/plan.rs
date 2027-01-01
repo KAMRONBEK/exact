@@ -420,6 +420,8 @@ pub(crate) struct Facts {
     pub(crate) finite_writes: NumberChecks,
     pub(crate) effects: Rc<RefCell<HashMap<exact_plan::Code, crate::derive::Effects>>>,
     pub(crate) app_id: Option<String>,
+    /// The `host.web.pictureCache` of the app.
+    pub(crate) kept_pictures: Option<Arc<crate::kept_pictures::KeptPictures>>,
     pub(crate) commands: OnceCell<crate::commands::Selection>,
     pub(crate) controlled: OnceCell<bool>,
     pub(crate) direct_form: OnceCell<bool>,
@@ -562,6 +564,7 @@ impl Facts {
             tab_keys,
             route_options,
             app_id,
+            kept_pictures,
             tx_split,
             release_single_session,
             asset_dims,
@@ -584,6 +587,7 @@ impl Facts {
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
         target.app_id.clone_from(&self.app_id);
+        target.kept_pictures.clone_from(&self.kept_pictures);
         target.dead_length_arms.clone_from(&self.dead_length_arms);
         #[cfg(test)]
         if self.publication_work.rebuild_view_index {

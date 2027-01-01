@@ -272,15 +272,21 @@ pub(crate) fn document(
     );
     let unsent = (!plan.mutations.is_empty()).then_some(!crate::admission::auth::declared(&draft));
     let send = if eager {
-        let response = response_body(RESPONSE, true, keep_headers, plan.has_pictures(), unsent)?;
+        let kept = plan.facts.kept_pictures.is_some();
+        let pictures = [plan.has_pictures(), kept];
+        let response = response_body(RESPONSE, true, keep_headers, pictures, unsent)?;
         let response = crate::live_reads::tagged(plan, response);
         format!(
-            "{}return fetch(request.url,options){response};",
-            proof_capture(unsent)
+            "{}return {}{response};",
+            proof_capture(unsent),
+            fetched(kept)
         )
     } else {
         // Observe a rejection until adoption. Unclaimed requests never read the body.
-        "const reply=fetch(request.url,options);reply.catch(()=>{});return reply;".into()
+        format!(
+            "const reply={};reply.catch(()=>{{}});return reply;",
+            fetched(plan.facts.kept_pictures.is_some())
+        )
     };
     let transport =
         format!("function fetchRequest(request,controller,forced,referrer){{{options}{send}}}");
@@ -561,6 +567,8 @@ pub(crate) struct Transport<'a> {
     pub timeouts: bool,
     /// Whether a source answers an `Image`.
     pub pictures: bool,
+    /// Whether the page keeps some of them.
+    pub kept: bool,
     /// The resources whose reads leave while their view's script loads (`split_reads`).
     pub split_reads: &'a [usize],
 }
@@ -1101,7 +1109,7 @@ pub(crate) fn wire_transport(
             RESPONSE,
             normalized,
             keep_headers,
-            transport.pictures,
+            [transport.pictures, transport.kept],
             unsent,
         )?
     };
@@ -1125,7 +1133,7 @@ pub(crate) fn wire_transport(
                 transport.bare,
                 transport.development,
             );
-            format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}{before}fetch(request.url,options){response};}}")
+            format!("function sendRequest(entry,referrer){{const {{capability,request,forced=false}}=entry,controller=entry.controller=new AbortController();{options}{before}{}{response};}}", fetched(transport.kept))
         };
         startup_carrier(&sender, launch, transport)
     } else {
@@ -1143,7 +1151,7 @@ pub(crate) fn wire_transport(
                 transport.bare,
                 transport.development,
             );
-            format!("{options}fetch(request.url,options)")
+            format!("{options}{}", fetched(transport.kept))
         };
         format!("function carry(capability,request,controller,forced){{/*split-reads.early*/{before}{send}{response};}}")
     };
@@ -1286,11 +1294,21 @@ fn proof_capture(unsent: Option<bool>) -> &'static str {
     }
 }
 
+/// The call that sends a request. A page that keeps pictures looks for a kept one first.
+fn fetched(kept: bool) -> &'static str {
+    if kept {
+        "(request.ask?.(options)??fetch(request.url,options))"
+    } else {
+        "fetch(request.url,options)"
+    }
+}
+
+/// `pictures` says whether a source answers one, and whether the page keeps any.
 fn response_body(
     template: &str,
     normalized: bool,
     keep_headers: bool,
-    pictures: bool,
+    [pictures, kept]: [bool; 2],
     unsent: Option<bool>,
 ) -> Result<String, String> {
     for (marker, count) in [
@@ -1313,6 +1331,9 @@ fn response_body(
     let mut body = super::select_template(&body, "reply", !normalized);
     // Booleans hold the pre-fetch proof; zero records received headers.
     body.patch("/*request.received*/", pick(unsent.is_some(), "u=0;"))?;
+    if kept {
+        crate::kept_pictures::carry(&mut body)?;
+    }
     if unsent == Some(true) {
         body = body.replace("'Network'", "u&&'Unsent'||'Network'");
     }

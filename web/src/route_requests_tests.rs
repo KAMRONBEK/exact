@@ -34,7 +34,7 @@ fn seeded_route_request_templates_refuse_missing_and_duplicate_hooks() {
     ] {
         for seed in ["".to_owned(), anchor.repeat(2)] {
             let seeded = template.replacen(anchor, &seed, 1);
-            assert!(response_body(&seeded, true, false, false, None).is_err());
+            assert!(response_body(&seeded, true, false, [false; 2], None).is_err());
         }
     }
     let template = include_str!("route-request-launch.js");

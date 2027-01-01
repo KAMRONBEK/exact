@@ -2103,6 +2103,23 @@
                 }
               ]
             },
+            "pictureCache": {
+              "description": "Keep the pictures that declared sources answer, for the account that a root state names.",
+              "type": "object",
+              "required": ["account", "sources"],
+              "additionalProperties": false,
+              "properties": {
+                "account": {
+                  "type": "string",
+                  "x-hint": "Name the string state of the root component that holds the signed-in account's ID."
+                },
+                "sources": {
+                  "type": "array",
+                  "minItems": 1,
+                  "items": { "type": "string" }
+                }
+              }
+            },
             "cspReportOnly": {
               "not": {},
               "x-hint": "Use host.web.csp, where the web build takes a list of origins per directive."
@@ -2257,6 +2274,7 @@
             },
             "assets": { "$ref": "#/properties/assets", "x-ios-impact": "stamp-payload" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile", "x-ios-impact": "metadata-only" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere", "x-ios-impact": "metadata-only" },
             "keychainGroups": {
               "description": "Additional Keychain access groups for the iOS app and its extensions, in order after each bundle's own group.",
               "type": "array",
@@ -2447,6 +2465,7 @@
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "assets": { "$ref": "#/properties/assets" },
             "launch": { "$ref": "#/properties/launch" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere" },
             "mcpHttp": {
               "description": "Let the native store serve local MCP clients over HTTP at this URL.",
               "type": "string",
@@ -2534,6 +2553,7 @@
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
             "assets": { "$ref": "#/properties/assets" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" },
             "applicationId": {
               "type": "string",
@@ -2809,6 +2829,7 @@
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
           },
           "x-ios-impact": "metadata-only"
@@ -2822,6 +2843,7 @@
             "extendedVirtualAddressing": { "$ref": "#/$defs/memoryOutsideIos" },
             "increasedMemoryLimit": { "$ref": "#/$defs/memoryOutsideIos" },
             "mailClient": { "$ref": "#/$defs/mailClientOutsideIos" },
+            "pictureCache": { "$ref": "#/$defs/pictureCacheElsewhere" },
             "mcpHttp": { "$ref": "#/$defs/mcpHttpOnMobile" }
           },
           "x-ios-impact": "metadata-only"
@@ -3427,6 +3449,10 @@
     "mcpHttpOnDesktop": {
       "not": {},
       "x-hint": "Remove mcpHttp from this host. Only a macOS app with a native store can serve local MCP clients over HTTP, with host.macos.mcpHttp. Here a Rust program of your own can serve an McpSession over stdio."
+    },
+    "pictureCacheElsewhere": {
+      "not": {},
+      "x-hint": "Remove pictureCache here. Only host.web, host.linux and host.windows keep pictures. This platform asks the server again for a picture that comes back."
     },
     "mcpHttpOnMobile": {
       "not": {},
