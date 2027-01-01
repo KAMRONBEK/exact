@@ -484,8 +484,14 @@ pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
 /// starts a new draft without replacing the commit.
 pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
     let mut choices = BTreeSet::new();
-    // Choices in a changing branch need the same answer at activation.
-    // Unconditional choices still work when the browser rejects the answer.
+    // The route name is known even on the published fallback. Every enclosing
+    // arm must be a route guard for the choice to be independent of the answer.
+    let route_only = std::cell::LazyCell::new(|| {
+        let guards: BTreeSet<_> = crate::regions::route_guard_regions(plan)
+            .into_iter()
+            .collect();
+        plan.arms_where(|_, region| guards.contains(&region.0))
+    });
     let mut conditional = BTreeSet::new();
     let mut fields = BTreeSet::new();
     for (site, node) in plan.nodes.iter().enumerate() {
@@ -501,7 +507,9 @@ pub(crate) fn recorder(plan: &Plan, cold: ColdControls) -> String {
                     choices.insert(site);
                 } else if cold.picked.is_some_and(|p| p.request) {
                     choices.insert(site);
-                    conditional.insert(site);
+                    if !node.arm.is_some_and(|arm| route_only[arm.0 as usize]) {
+                        conditional.insert(site);
+                    }
                 }
             }
             2 if cold.mounted_reader => {

@@ -9,8 +9,8 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 
 const root = resolve(import.meta.dir, '../..'), same = html => html;
 const TEXT = 'a</script><!--<script>\u2028b & "c" \\ d', LONG = 'long '.repeat(110000);
-const paused = kind => ['controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
-let pause, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
+const paused = kind => ['shell-forms', 'controls', 'lazy-controls', 'shared-edits', 'stored'].includes(kind);
+let pause, stream, work, api, site, asked = [], left = 3, held = [], name = 'Lamp 7', kind = 'component', served = 'answered', edit = same;
 const listen = async handler => {
   const server = createServer(handler);
   await new Promise(done => server.listen(0, '127.0.0.1', done));
@@ -42,12 +42,16 @@ beforeAll(async () => {
     const policy = policies[published];
     assert.ok(policy, kind + ' needs a recorded policy for ' + published);
     response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', 'content-security-policy': policy});
-    const html = read(file);
+    const html = read(served === 'fallback' ? join(kind, published) : file);
     if (!paused(kind)) return void response.end(html);
-    const cut = html.indexOf('<script type="application/json" data-exact-answers');
-    assert.ok(cut >= 0, 'expected the answer block before activation');
+    const cut = served === 'fallback' ? html.indexOf('<script', html.indexOf('<main')) : html.indexOf('<script type="application/json" data-exact-answers');
+    assert.ok(cut >= 0, 'expected a script after the controls');
     pause.then(() => response.end(html.slice(cut)));
-    response.write(html.slice(0, cut));
+    if (!stream) return void response.write(html.slice(0, cut));
+    const start = html.lastIndexOf('<input', html.indexOf('aria-label="Later"'));
+    assert.ok(start > 0 && start < cut);
+    stream.then(() => response.write(html.slice(start, cut)));
+    response.write(html.slice(0, start));
   });
 }, 600000);
 afterAll(() => {
@@ -56,10 +60,11 @@ afterAll(() => {
   if (work) rmSync(work, {recursive: true, force: true});
 });
 
-async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, address = '/products/7'} = {}) {
+async function visit(check, {scripts = true, session = 'component', page: document = 'answered', seed = same, chunk, address = '/products/7'} = {}) {
   const context = await (await suiteBrowser(process.env.EXACT_REQUEST_ADOPTION_BROWSER ?? 'chromium')).newContext({javaScriptEnabled: scripts});
   const {promise, resolve: resume} = Promise.withResolvers();
   pause = promise;
+  stream = chunk?.promise;
   [kind, served, edit, asked, name] = [session, document, seed, [], 'Lamp 7'];
   try {
     const page = await context.newPage(), errors = [];
@@ -84,6 +89,7 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     if (paused(session)) await checkPolicy();
     assert.deepEqual(errors, []);
   } finally {
+    chunk?.resolve();
     resume();
     await context.close();
   }
@@ -131,6 +137,96 @@ test('a deferred script keeps an edit on a field added by the answer', () => vis
   await reads('draft', 'ab/');
 }, {session: 'lazy-controls'}));
 
+test('a press before the next field arrives reads its initial value', () => {
+  const chunk = Promise.withResolvers();
+  return visit(async (page, reads, resume) => {
+    await page.getByRole('button', {name: 'Snapshot'}).press('Space');
+    chunk.resolve();
+    await page.getByLabel('Later').fill('edited');
+    resume();
+    await page.waitForLoadState('networkidle');
+    assert.equal(await page.getByTestId('sent').textContent(), 'initial');
+    assert.equal(await page.getByLabel('Later').inputValue(), 'edited');
+  }, {session: 'shell-forms', chunk});
+}, 30000);
+
+test('early login submits each field once even when focus moves', () => visit(async (page, reads, resume) => {
+  await page.locator('form>button[hidden][type=submit]').waitFor({state: 'attached'});
+  await page.getByLabel('Name', {exact: true}).press('Enter');
+  await page.getByLabel('Password').press('Enter');
+  await page.getByLabel('Message').focus();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'NP');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit skips a field disabled by an earlier press', () => visit(async (page, reads, resume) => {
+  await page.getByRole('button', {name: 'Lock'}).press('Space');
+  const field = page.getByLabel('Message');
+  await field.press('Enter');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.ok(await field.isDisabled());
+  assert.equal(await page.getByTestId('sent').textContent(), '');
+}, {session: 'shell-forms'}), 30000);
+
+test('early submit warns when the command needs a more recent press', () => visit(async (page, reads, resume) => {
+  const warnings = [];
+  page.on('console', message => {
+    if (message.type() === 'warning' && message.text().includes('needs a more recent press')) warnings.push(message.text());
+  });
+  const field = page.getByLabel('Copy');
+  await field.press('Enter');
+  await page.getByLabel('Mixed').press('Enter');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'userActivation', {value: {isActive: false}});
+    navigator.clipboard.writeText = async () => { window.copied = true; };
+  });
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('sent').textContent(), 'N');
+  assert.equal(warnings.length, 1);
+  assert.equal(await page.evaluate(() => !!window.copied), false);
+}, {session: 'shell-forms'}), 30000);
+
+test('a refused shell URL releases the early submit listener', () => visit(async (page, reads, resume) => {
+  const field = await page.getByLabel('Message').elementHandle();
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(JSON.parse(await page.locator('body').textContent()).reason, 'Utf8');
+  assert.ok(await field.evaluate(input => {
+    const form = document.body.appendChild(input.parentElement);
+    return form.dispatchEvent(new Event('submit', {bubbles: true, cancelable: true}));
+  }));
+}, {session: 'shell-forms', address: '/products/%FF'}), 30000);
+
+for (const gesture of ['Keep', 'Enter']) test(gesture + ' before the shared boot keeps the draft without navigating', () => visit(async (page, reads, resume) => {
+  const field = page.getByLabel('Draft');
+  await field.fill('ab');
+  // WebKit can defer animation frames until the parser resumes. Space activates the button now.
+  if (gesture === 'Keep') await page.getByRole('button', {name: 'Keep'}).press('Space');
+  else {
+    await page.evaluate(() => window.addEventListener('submit', e => window.submission = e, {capture: true, once: true}));
+    await field.press('Enter');
+    assert.equal(await page.evaluate(() => window.submission?.defaultPrevented), true);
+  }
+  await field.fill('cd');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
+}, {session: 'shared-edits'}), 30000);
+
+test('the published fallback keeps a route choice but skips a resource choice', () => visit(async (page, reads, resume) => {
+  await page.getByLabel('Here').press('Space');
+  await page.getByLabel('Child').press('Space');
+  await page.getByLabel('Available').press('Space');
+  resume();
+  await page.waitForLoadState('networkidle');
+  assert.equal(await page.getByTestId('here').textContent(), 'Here true');
+  assert.equal(await page.getByTestId('child').textContent(), 'Child true');
+  assert.equal(await page.getByTestId('available').textContent(), 'Available false');
+}, {session: 'controls', page: 'fallback'}), 30000);
+
 test('a press waiting for a shared script reads the draft at the press', () => visit(async (page, reads, resume) => {
   const loading = Promise.withResolvers(), start = Promise.withResolvers();
   await page.route('**/regions/**', async route => {
@@ -145,12 +241,14 @@ test('a press waiting for a shared script reads the draft at the press', () => v
     await field.fill('ab');
     await page.getByText('Keep', {exact: true}).click();
     await field.fill('cd');
+    await field.press('Enter');
+    await field.fill('ef');
   } finally {
     start.resolve();
   }
   await page.waitForLoadState('networkidle');
-  assert.equal(await page.getByTestId('draft').textContent(), 'cd/ab');
-}, {session: 'shared-edits'}));
+  assert.equal(await page.getByTestId('draft').textContent(), 'ef/abcd');
+}, {session: 'shared-edits'}), 30000);
 
 test('a reload ignores text restored without an edit in an answer-added field', () => visit(async (page, reads, resume) => {
   resume();

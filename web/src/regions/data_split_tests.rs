@@ -362,22 +362,29 @@ fn site(temp: &tempfile::TempDir) -> PathBuf {
 
 #[test]
 fn boot_samples_only_opening_field_types() {
-    let boot = |markup| {
-        let drawings = super::Pressed::default();
-        super::boot(
+    let recorder = |markup, click| {
+        let mut cold = super::ColdControls::default();
+        cold.module_controls.click = click;
+        let (recorder, boot) = super::boot(
             "runtime",
             &[("home", "home")],
             Default::default(),
-            drawings,
             Default::default(),
+            cold,
             markup,
             false,
             None,
-        )
+        );
+        assert!(!boot.contains("addEventListener('click'"));
+        recorder
     };
-    assert!(!boot(b"<p>text</p>").contains("querySelectorAll"));
-    assert!(boot(b"<input><input>").contains("querySelectorAll('input:not([type=file])')"));
-    assert!(boot(b"<textarea></textarea><select>").contains("querySelectorAll('select,textarea')"));
+    assert!(recorder(b"<input>", false).is_empty());
+    assert!(!recorder(b"<p>text</p>", true).contains("querySelectorAll"));
+    assert!(
+        recorder(b"<input><input>", true).contains("querySelectorAll('input:not([type=file])')")
+    );
+    assert!(recorder(b"<textarea></textarea><select>", true)
+        .contains("querySelectorAll('select,textarea')"));
 }
 
 /// Each app's documents share authenticated modules, and each route whose view is worth a
@@ -414,8 +421,10 @@ fn routed_data_apps_share_authenticated_modules() {
             }
             for (file, fields) in [("404.html", false), ("routes/1.html", true)] {
                 let html = std::fs::read_to_string(site(&temp).join(file)).unwrap();
-                let boot = inline_scripts(&html).last().unwrap().1;
-                assert_eq!(boot.contains("querySelectorAll"), fields, "{file}");
+                let samples = inline_scripts(&html).iter().any(|(_, body)| {
+                    body.contains("d.values=") && body.contains("querySelectorAll")
+                });
+                assert_eq!(samples, fields, "{file}");
             }
         }
         assert!(

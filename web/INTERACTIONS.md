@@ -129,6 +129,25 @@ A release page can show its buttons before its script has arrived. If the page i
 
 Such a page also keeps the choices made in a `select`, a checkbox, a switch, or a range, colour, date or time field with an `input` or `change` action. Once the script has run, each `input` and `change` action of a control runs once with its last choice, before the next press, and in the order in which the controls and the text fields were last used. A choice that the browser restores after a reload or a return by Back runs nothing. A choice in a loop, an `if`, a `match` or a component is not kept if a loop, key or condition of the app depends on more than the state that the page shows. The exceptions for whole pages named above also apply, except that a command in another action does not matter.
 
+On a page that loads shared route modules, Exact starts recording before the first control appears. Give the field and the button the same action so Enter and a click both save the draft. Enter stays on the page. If you type `ab`, press Keep or Enter, then type `cd` while the modules load, the saved text is `ab` and the field shows `abcd`.
+
+```contract
+component App:
+  state draft = ""
+  state kept = ""
+  action edit(value: string):
+    draft = value
+  action keep:
+    kept = draft
+  view:
+    column:
+      input aria-label="Draft" value=draft input=edit submit=keep
+      button "Keep" press=keep
+      text kept
+```
+
+On a published fallback for a request route, a checkbox directly under `if top(nav).name == "product"` keeps its choice even when a separate branch reads a resource. A choice inside a branch that depends on the answer waits for the browser to accept that answer. The same applies when a shared component or slot hides which branch supplied the choice.
+
 Some release pages fetch their script from `regions/` on first interaction. Others use `<script defer>`, which four or more pages can share. These pages keep `submit` events and button presses even when the page is outside admission. A page with a shared script records presses from the first control, while the rest of the markup is still arriving.
 
 These pages also keep clicks on widgets such as `text "Apple" role="option" press=pick` and on marks such as `text "▸" aria-hidden=true press=open`. Give the same action to a named control because screen readers skip the mark. Exact skips clicks inside links when recording presses.

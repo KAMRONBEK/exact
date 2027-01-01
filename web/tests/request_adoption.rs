@@ -257,6 +257,44 @@ fn split() -> String {
     )
 }
 
+fn forms() -> String {
+    let actions = r#"  state sent = ""
+  state draft = "initial"
+  action edit(value: string):
+    draft = value
+  action saveDraft:
+    sent = sent + draft
+  state locked = false
+  action lock:
+    locked = true
+  action sendName:
+    sent = sent + "N"
+  action signIn:
+    sent = sent + "P"
+  action copy:
+    copyText("copied")
+  action follow"#;
+    let fields = r#"        input autocomplete="username" aria-label="Name" submit=sendName
+        input type="password" autocomplete="current-password" aria-label="Password" submit=signIn
+        button "Lock" press=lock
+        input aria-label="Message" disabled=locked submit=sendName
+        input aria-label="Copy" submit=copy
+        input aria-label="Mixed" press=copy submit=sendName
+        button "Snapshot" press=saveDraft
+        input aria-label="Later" value=draft input=edit
+        text sent testId="sent"
+        link href="/""#;
+    replace(
+        &client(&split()),
+        &[
+            ("        text \"Offer 0\"", "        text device.pointer"),
+            ("component App:", "type Device = { pointer: string }\ncomponent App:\n  resource device = exactViewport() as shape Device"),
+            ("  action follow", actions),
+            (r#"        link href="/""#, fields),
+        ],
+    )
+}
+
 fn drafts(source: &str, persist: &str) -> String {
     let state = format!(
         r#"  state draft = ""{persist}
@@ -287,6 +325,9 @@ fn controls() -> String {
   action count:
     presses = presses + 1
   state always = false
+  state here = false
+  action chooseHere(value: bool):
+    here = value
   state available = false
   action toggle(value: bool):
     always = value
@@ -322,9 +363,12 @@ fn controls() -> String {
           image "/missing.png" loading="eager" alt="Missing" error=fail
           image "/picture.svg" loading="eager" alt="Picture" load=loaded
           text `${draft} ${checked} ${choice} ${failures} ${loads}` testId="result"
+        input type="checkbox" checked=here change=chooseHere aria-label="Here"
+        text `Here ${here}` testId="here"
         if item.name != "Hidden":
           input type="checkbox" checked=available change=mark aria-label="Available"
           text `Available ${available}` testId="available"
+        Child()
         SaveButton()"#;
     let tail = r#"          text "Product 7"
       button "Count" press=count
@@ -335,7 +379,21 @@ fn controls() -> String {
         FIXTURE,
         &[
             ("  action again", state),
+            ("      if open:", r#"      if top(nav).name == "product":"#),
             ("        SaveButton()", view),
+            (
+                "component SaveButton():",
+                r#"component Child():
+  state picked = false
+  action pick(value: bool):
+    picked = value
+  view:
+    column:
+      input type="checkbox" checked=picked change=pick aria-label="Child"
+      text `Child ${picked}` testId="child"
+
+component SaveButton():"#,
+            ),
             ("          text \"Product 7\"", tail),
         ],
     )
@@ -471,7 +529,13 @@ fn publish_request_adoption() {
         ),
         ("root", root_state()),
         ("controls", controls()),
-        ("shared-edits", drafts(&mutation(FIXTURE), "")),
+        (
+            "shared-edits",
+            drafts(&mutation(FIXTURE), "")
+                .replace("input=edit", "input=edit submit=keep")
+                .replace("kept = draft", "kept = kept + draft")
+                .replace(r#"button press=see testId="see":"#, "column:"),
+        ),
         ("stored", drafts(FIXTURE, " persist")),
         ("guarded", guarded_list()),
         ("lazy", lazy()),
@@ -500,6 +564,7 @@ fn publish_request_adoption() {
         ("hero", hero()),
         ("shell", client(FIXTURE)),
         ("shell-split", client(&split())),
+        ("shell-forms", forms()),
         ("shell-paged", client(&paged())),
         ("shell-live", client(&live())),
         ("shell-guarded", client(&guarded_list())),
@@ -516,6 +581,9 @@ fn publish_request_adoption() {
         let mut manifest: serde_json::Value =
             serde_json::from_str(include_str!("request-adoption/app.json")).unwrap();
         manifest["host"]["web"]["csp"] = json!({"connect-src":[origin]});
+        if name == "shell-forms" {
+            manifest["grants"] = json!(["clipboard.write"]);
+        }
         if name == "markdown" {
             manifest["web_live_markdown"] = json!(true);
         }
@@ -538,6 +606,7 @@ fn publish_request_adoption() {
                 | "shared-edits"
                 | "split"
                 | "shell-split"
+                | "shell-forms"
                 | "shell-guarded-split"
         );
         let built = if files {
@@ -560,6 +629,13 @@ fn publish_request_adoption() {
             request::prepare(&app).unwrap_or_else(|errors| panic!("{errors:?}"))
         };
         assert_eq!(site.join("regions").is_dir(), files, "{name}");
+        if name == "shared-edits" {
+            let home = fs::read_to_string(site.join("index.html")).unwrap();
+            assert!(
+                !home.contains("d.held=[]"),
+                "the list has no press or submit"
+            );
+        }
         for (page, value, left_out) in [
             ("answered", "Lamp 7", 0),
             ("text", TEXT, 0),
@@ -571,7 +647,7 @@ fn publish_request_adoption() {
             ("linked", "Lamp 7", 0),
             ("bare", "Lamp 7", 0),
         ] {
-            if name == "scroll" && page != "answered" {
+            if matches!(name, "scroll" | "shell-forms") && page != "answered" {
                 continue;
             }
             let url = match page {

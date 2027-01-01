@@ -272,6 +272,8 @@ pub(crate) fn cold_doors(
             "s.replaceWith('');}</script>",
         ));
         html.insert_str(0, &owned(&script));
+    } else if root.is_none() && !login.is_empty() {
+        html.insert_str(0, &format!("{RECORDER}{login}{focus}s.remove()}}</script>"));
     } else if retain_focus || !login.is_empty() {
         if let Some(root) = root {
             let root = escape_inline_script(&root);

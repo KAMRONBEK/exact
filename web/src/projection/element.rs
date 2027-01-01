@@ -240,6 +240,10 @@ pub(super) fn open(
         && !(page.disabled_fieldset && matches!(tag, "input" | "textarea" | "select" | "button"));
     page.media
         .hear(plan, (site.0 as usize, &authored), Some(node.props), census);
+    page.cold.module_controls.include(tag.as_bytes());
+    if enabled && *live {
+        page.cold.module_controls.observe(plan, &authored);
+    }
     let (kind, persisted) = early_controls(
         plan,
         page,
@@ -1048,6 +1052,7 @@ pub(super) fn request_inputs(
             continue;
         }
         page.media.hear(plan, (site, &node), None, census);
+        page.cold.module_controls.observe(plan, &node);
         if !matches!(
             NodeType::from_wire(node.node_type),
             Some(NodeType::TextInput | NodeType::Control)
@@ -1056,7 +1061,7 @@ pub(super) fn request_inputs(
         }
         if let Ok((tag, _)) = nodes::plan_element(plan, &node) {
             let input_type = props::literal(plan, site, PropId::Type);
-            page.cold.request_fields.include(tag.as_bytes());
+            page.cold.module_controls.include(tag.as_bytes());
             early_controls(
                 plan,
                 page,
