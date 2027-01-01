@@ -187,7 +187,7 @@ extension AccessibilityChecks {
         }
       }
       // The delegate may first report the end of an already active edit.
-      if let field = host.views.values.first(where: { $0 is UITextField }) as? TextInputView {
+      if let field = control("Search") as? TextInputView {
         host.textInputFocus(field, focused: false)
         MainActor.assumeIsolated { settleFocusLoss(host) }
       }
@@ -213,7 +213,7 @@ extension AccessibilityChecks {
       press("Next")
     case 7:
       expect("Next")
-      if host.gridCommands != nil || !individualStop("Next") {
+      if host.controlCommands != nil || !individualStop("Next") {
         failures.append("The toolbar with a key action lost its own Tab order")
       }
       let toolbar = scene.all.first { scene.role($0) == .toolbar && scene.name($0) == "Actions" }
@@ -268,10 +268,12 @@ extension AccessibilityChecks {
         failures.append("Unexpected pane focus events: \(visits ?? "none")")
       }
       expect("Remain")
-      if !individualStop("Remain", beside: "Skip") || host.gridCommands != nil {
+      if !individualStop("Remain", beside: "Skip")
+        || Set(host.controlCommands?.compactMap(\.input) ?? []) != [" ", "\r"]
+      {
         failures.append("Kept the Tab stop after the toolbar became a group")
       }
-      guard let field = host.views.values.first(where: { $0 is UITextField }) as? TextInputView,
+      guard let field = control("Search") as? TextInputView,
         let box = host.views.values.compactMap({ $0 as? KeyBox }).first(where: {
           $0.canBecomeFirstResponder
         }),
@@ -377,7 +379,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputHome, "1", .control)
       move(UIKeyCommand.inputEnd, "6", .control)
       move(UIKeyCommand.inputUpArrow, "3")
-      press("3")
+      press("3", key: "\r")
     case 11:
       expect("6")
       expectLeft("5", of: "4")
@@ -386,8 +388,31 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputLeftArrow, "5")
       move(UIKeyCommand.inputRightArrow, "4")
       move(UIKeyCommand.inputEnd, "6")
-      if !focus("Today") || host.gridCommands != nil || !individualStop("Today") {
+      if !focus("Today") || host.controlCommands != nil || !individualStop("Today") {
         failures.append("The app's grid lost its own keys or Tab order")
+      }
+      // The simulator has no camera. Model an available scanner and count its button events.
+      for name in ["Scan word", "Scan note"] {
+        guard let button = control(name), button.allControlEvents.contains(.touchUpInside) else {
+          failures.append("Missing \(name) action")
+          continue
+        }
+        button.isEnabled = true
+        button.isUserInteractionEnabled = true
+        guard focus(name) else {
+          failures.append("Could not focus \(name)")
+          continue
+        }
+        var presses = 0
+        button.addAction(UIAction { _ in presses += 1 }, for: .touchUpInside)
+        for key in [" ", "\r"] {
+          let before = presses
+          send(key)
+          if presses != before + 1 {
+            failures.append(
+              "\(name) received \(presses - before) presses for \(key.debugDescription)")
+          }
+        }
       }
       for name in ["Visit", "Action"] where !focus(name) {
         failures.append("Could not focus \(name)")
@@ -461,7 +486,7 @@ extension AccessibilityChecks {
         }
       } else {
         guard
-          let home = host.gridCommands?.first(where: {
+          let home = host.controlCommands?.first(where: {
             $0.input == UIKeyCommand.inputHome && $0.modifierFlags.isEmpty
           })
         else {
@@ -550,7 +575,7 @@ extension AccessibilityChecks {
       send(" ")
       paint("Apply", [0, 255, 0])
       control("Apply")?.removeTarget(nil, action: nil, for: .allEvents)
-      if host.gridCommands?.contains(where: { $0.input == " " || $0.input == "\r" }) == true {
+      if host.controlCommands?.contains(where: { $0.input == " " || $0.input == "\r" }) == true {
         failures.append("A button without a target took the activation keys")
       }
       move(UIKeyCommand.inputRightArrow, "Mark")
@@ -593,7 +618,7 @@ extension AccessibilityChecks {
       priority("Peer", "Nested")
       if #available(iOS 26, *) {
         for input in [" ", "\r"] {
-          if host.gridCommands?.first(where: { $0.input == input })?.repeatBehavior
+          if host.controlCommands?.first(where: { $0.input == input })?.repeatBehavior
             != .nonRepeatable
           {
             failures.append("Choice command can repeat for \(input.debugDescription)")
@@ -642,7 +667,7 @@ extension AccessibilityChecks {
         failures.append("Missing combobox result count")
       }
       for name in ["Apple", "Child", "Other"] {
-        if !focus(name) || !individualStop(name) || host.gridCommands != nil {
+        if !focus(name) || !individualStop(name) || host.controlCommands != nil {
           failures.append("Grouped \(name)")
         }
       }

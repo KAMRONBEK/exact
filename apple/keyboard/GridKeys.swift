@@ -197,12 +197,11 @@ struct GroupChanges {
 }
 
 extension SessionView {
-  override var keyCommands: [UIKeyCommand]? { gridCommands ?? super.keyCommands }
-
-  var gridCommands: [UIKeyCommand]? {
-    guard let scene = snapshot, let stop = focusedControl(scene),
-      let group = focusGrid(self, scene, stop.id)
-    else { return nil }
+  func keysForControl(_ scene: Snapshot, _ stop: FocusStop) -> [UIKeyCommand] {
+    guard let root = scene.keyGroupOwner(stop.id) else { return activationKeys(scene, stop) }
+    // A group with its own listener keeps both navigation and activation.
+    guard views[stop.id]?.focusGroupIdentifier?.hasPrefix("exact.") == true else { return [] }
+    let role = scene.role(root)
     let arrows = [
       UIKeyCommand.inputLeftArrow, UIKeyCommand.inputRightArrow,
       UIKeyCommand.inputUpArrow, UIKeyCommand.inputDownArrow,
@@ -212,19 +211,19 @@ extension SessionView {
       let key = UIKeyCommand(input: input, modifierFlags: modifiers, action: #selector(moveGrid))
       key.wantsPriorityOverSystemBehavior = true
       key.allowsAutomaticMirroring = false
-      if #available(iOS 26, *), scene.role(group.id).choiceGroup, input == " " || input == "\r" {
+      if #available(iOS 26, *), role.choiceGroup, input == " " || input == "\r" {
         key.repeatBehavior = .nonRepeatable
       }
       return key
     }
-    var inputs = arrows + ends
-    if scene.role(group.id).choiceGroup
-      || scene.role(group.id).pageToolbar && focusView(stop, scene)?.canActivateToolbarItem == true
-    {
-      inputs += [" ", "\r"]
+    var keys = (arrows + ends).map { command($0, []) }
+    if role.choiceGroup {
+      keys += [" ", "\r"].map { command($0, []) }
+    } else {
+      if role == .grid { keys += ends.map { command($0, .control) } }
+      keys += activationKeys(scene, stop)
     }
-    let keys = inputs.map { command($0, []) }
-    return group.grid ? keys + ends.map { command($0, .control) } : keys
+    return keys
   }
 
   @objc func moveGrid(_ key: UIKeyCommand) {
@@ -250,11 +249,6 @@ extension SessionView {
     case UIKeyCommand.inputEnd:
       next = key.modifierFlags == .control ? group.stops.last : at.after.last
     case _ where scene.role(group.id).pageToolbar:
-      if key.input == " " || key.input == "\r" {
-        showKeyboardLook(self)
-        focusView(stop, scene)?.activateToolbarItem()
-        return
-      }
       next = group.toolbarArrow(scene, key.input, at, runsLeft)
     case UIKeyCommand.inputLeftArrow: next = (runsLeft() ? at.after : at.before).first
     case UIKeyCommand.inputRightArrow: next = (runsLeft() ? at.before : at.after).first

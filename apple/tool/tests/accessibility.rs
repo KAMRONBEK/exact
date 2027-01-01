@@ -1375,6 +1375,27 @@ fn sidebar_sections_keep_the_selected_deck() -> Result<()> {
 }
 
 #[test]
+#[ignore = "sends hardware keys to focused controls in a release app on an iPad simulator"]
+fn focused_button_keys_on_ipad() -> Result<()> {
+    let product = build::build_app_core_from(
+        Options {
+            simulator: true,
+            development: false,
+            reference: false,
+        },
+        "button-keys",
+        &root().join("apple/tool/tests/accessibility/button-keys.contract"),
+    )?;
+    let mut device = Simulator::pad("f3-ipad-space-activates-button")?;
+    inline_observer::install(&device.id, &product.bundle)?;
+    let test =
+        include_str!("accessibility/ButtonKeys.swift").replace("BUNDLE_ID", &product.identifier);
+    let out = tempfile::tempdir()?;
+    inline_observer::observe(&device.id, out.path(), &test, "ButtonKeys")?;
+    device.delete()
+}
+
+#[test]
 #[ignore = "reads UIKit keyboard focus on a dedicated iPad simulator"]
 fn keyboard_focus_on_ipad() -> Result<()> {
     let app = "keyboard-focus";

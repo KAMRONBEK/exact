@@ -27,6 +27,8 @@ component App:
 component Home(visitId: string):
   state tools: string[4] = ["Bold", "Italic", "Underline", "Code"]
   state locked = false
+  state word = ""
+  state note = ""
   state checked = false
   state sound = false
   state day = 1
@@ -81,6 +83,12 @@ component Home(visitId: string):
         for tool in tools key=tool:
           column:
             button tool disabled=(locked && tool == "Code") press=drop(tool)
+      row:
+        input id="word" bind=word aria-label="Word" width=100 height=40
+        button "Scan word" commandfor="word" command="capture-text-from-camera"
+        row role="toolbar" aria-label="Scanner":
+          input id="note" bind=note aria-label="Note" width=100 height=40
+          button "Scan note" commandfor="note" command="capture-text-from-camera"
       row role="toolbar" aria-label="Options" keydown=hear gap=20:
         if start == 0:
           input id="check" type="checkbox" bind=checked aria-label="Check"

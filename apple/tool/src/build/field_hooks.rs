@@ -139,9 +139,9 @@ impl SwiftHooks {
         self.selection_actions = (self.field || !canvas) && enabled(selection::selection_actions);
         self.keyboard_actions = self.field && enabled(selection::keyboard_actions);
         let actions = self.selection_actions || self.keyboard_actions;
-        let scan = self.field && enabled(selection::scan_text);
-        sources.swift(scan, "keyboard/ScanText");
-        sources.swift(actions || scan, "scene/ActionButtons");
+        self.scan_text = self.field && enabled(selection::scan_text);
+        sources.swift(self.scan_text, "keyboard/ScanText");
+        sources.swift(actions || self.scan_text, "scene/ActionButtons");
         sources.swift(actions && config.text_ranges, "selection/PressRange");
         sources.swift(self.keyboard_actions, "keyboard/KeyboardActions");
         sources.swift(
@@ -502,7 +502,11 @@ fn scan_text_links_only_the_camera_recipient_and_field_binding() {
         .join("\n");
     for (source, enabled) in [(scan, true), (plain.as_str(), false)] {
         let plan = contract::compile(source).unwrap();
-        let (_, sources, _) = field_sources(&plan, false, false);
+        let (_, mut sources, mut hooks) = field_sources(&plan, false, false);
+        hooks.select_event_fields(&plan, false);
+        let mut links = String::new();
+        hooks.link_control_focus(&mut sources, &mut String::new(), &mut links);
+        assert_eq!(links.contains("editorAction("), enabled);
         let linked = |name: &str| sources.iter().any(|p| p.ends_with(name));
         assert_eq!(linked("ScanText.swift"), enabled);
         assert_eq!(linked("ActionButtons.swift"), enabled);

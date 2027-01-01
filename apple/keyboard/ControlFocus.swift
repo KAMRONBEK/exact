@@ -30,7 +30,72 @@ extension ControlEnvironment {
   }
 }
 
+@MainActor private func opensButtonMenu<T>(_: T) -> Bool { false }
+@MainActor private func showKeyboardLook<T>(_: T) {}
+
+extension UIControl {
+  fileprivate func canActivate(_ scene: Snapshot, _ id: UInt32) -> Bool {
+    if showsMenuAsPrimaryAction { return true }
+    guard let node = scene.node(id),
+      !allControlEvents.isDisjoint(with: [
+        .touchUpInside, self is UISwitch ? .valueChanged : .primaryActionTriggered,
+      ])
+    else { return false }
+    switch SceneKind(rawValue: node.kind) {
+    case .button, .pressable:
+      return node.flags & SceneFlag.fieldInput != 0 || scene.hasControlDestination(id)
+    default: return true
+    }
+  }
+
+  fileprivate func activateFromKeyboard() {
+    if opensButtonMenu(self) { return }
+    if showsMenuAsPrimaryAction {
+      if #available(iOS 17.4, *) {
+        performPrimaryAction()
+      } else {
+        _ = accessibilityActivate()
+      }
+    } else if let toggle = self as? UISwitch {
+      toggle.setOn(!toggle.isOn, animated: true)
+      toggle.sendActions(for: .valueChanged)
+      toggle.sendActions(for: .touchUpInside)
+    } else {
+      sendActions(
+        for: allControlEvents.contains(.primaryActionTriggered)
+          ? .primaryActionTriggered : .touchUpInside)
+    }
+  }
+}
+
 extension SessionView: ControlEnvironment {
+  override var keyCommands: [UIKeyCommand]? { controlCommands ?? super.keyCommands }
+
+  var controlCommands: [UIKeyCommand]? {
+    guard let scene = snapshot, let stop = focusedControl(scene) else { return nil }
+    let keys = keysForControl(scene, stop)
+    return keys.isEmpty ? nil : keys
+  }
+
+  func activationKeys(_ scene: Snapshot, _ stop: FocusStop) -> [UIKeyCommand] {
+    guard let control = focusView(stop, scene), control.canActivate(scene, stop.id) else {
+      return []
+    }
+    return [" ", "\r"].map { input in
+      let key = UIKeyCommand(input: input, modifierFlags: [], action: #selector(activateControl))
+      key.wantsPriorityOverSystemBehavior = true
+      return key
+    }
+  }
+
+  @objc func activateControl(_ key: UIKeyCommand) {
+    guard let scene = snapshot, let stop = focusedControl(scene),
+      let control = focusView(stop, scene), control.canActivate(scene, stop.id)
+    else { return }
+    showKeyboardLook(self)
+    control.activateFromKeyboard()
+  }
+
   override var preferredFocusEnvironments: [any UIFocusEnvironment] {
     preferredControl ?? super.preferredFocusEnvironments
   }

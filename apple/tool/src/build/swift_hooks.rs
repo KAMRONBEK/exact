@@ -528,6 +528,7 @@ pub(super) struct SwiftHooks {
     /// Buttons join the menu of selected text.
     pub selection_actions: bool,
     pub keyboard_actions: bool,
+    pub scan_text: bool,
     pub field_decorations: bool,
     /// A field with a `paste` handler. `paste_html` also reads the HTML of the paste.
     pub paste: bool,

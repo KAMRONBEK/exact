@@ -1,0 +1,30 @@
+routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state log = "Pressed"
+  state shortcuts = false
+  action record(name: string):
+    log = log + name
+  action follow(url: string):
+    log = log + url
+  action hear(key: string):
+    if key == "k":
+      shortcuts = true
+    if key == "p" || key == "r" || key == "l" || key == "d" || key == "e" || key == "x":
+      focus(key)
+  view:
+    main keydown=hear navigate=follow navigationKey=`${top(nav).id}` width="100%" height="100%":
+      column padding=60 gap=16:
+        text log testId="status"
+        button "Plain" id="p" press=record("P")
+        button "Disabled" id="x" disabled=true press=record("X")
+        list height=96:
+          for item in ["Row"] key=item:
+            button item id="r" press=record("R") min-height=48
+        link "Detail" id="l" href="/detail"
+        button "Drawn" id="d" appearance="none" min-height=48 background-color="-exact-fill" press=record("D")
+        button "Empty" id="e"
+        if shortcuts:
+          button "Fallback" aria-keyshortcuts="Space Enter" press=record("S")

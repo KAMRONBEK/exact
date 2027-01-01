@@ -4,36 +4,6 @@ extension SceneRole {
   var pageToolbar: Bool { self == .toolbar }
 }
 
-@MainActor private func opensButtonMenu<T>(_: T) -> Bool { false }
-
-extension UIControl {
-  var canActivateToolbarItem: Bool {
-    showsMenuAsPrimaryAction
-      || !allControlEvents.isDisjoint(with: [
-        .touchUpInside, self is UISwitch ? .valueChanged : .primaryActionTriggered,
-      ])
-  }
-
-  func activateToolbarItem() {
-    if opensButtonMenu(self) { return }
-    if showsMenuAsPrimaryAction {
-      if #available(iOS 17.4, *) {
-        performPrimaryAction()
-      } else {
-        _ = accessibilityActivate()
-      }
-    } else if let toggle = self as? UISwitch {
-      toggle.setOn(!toggle.isOn, animated: true)
-      toggle.sendActions(for: .valueChanged)
-      toggle.sendActions(for: .touchUpInside)
-    } else {
-      sendActions(
-        for: allControlEvents.contains(.primaryActionTriggered)
-          ? .primaryActionTriggered : .touchUpInside)
-    }
-  }
-}
-
 extension FocusGroup {
   func toolbarArrow(_ scene: Snapshot, _ key: String?, _ at: Around, _ runsLeft: () -> Bool)
     -> FocusStop?
