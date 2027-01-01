@@ -93,6 +93,7 @@ pub(super) fn run_lines(
     let mut held_events = emit::Held::default();
     let mut midi_facts = Vec::<&MidiStep>::new();
     let mut layouts = layout::Layouts::default();
+    let mut server = request::Server::default();
     let mut jars = BTreeMap::<&str, cookies::Jar>::new();
     for step in steps {
         {
@@ -122,7 +123,11 @@ pub(super) fn run_lines(
             } => {
                 let persona =
                     (persona.as_deref()).map(|name| (name, jars.entry(name).or_default()));
-                request::send(method, path, body.as_deref(), persona, *status)
+                server
+                    .address(app.path)
+                    .and_then(|addr| {
+                        request::send(addr, method, path, body.as_deref(), persona, *status)
+                    })
                     .map_err(|why| format!("{span}: request {method}: {why}"))?;
             }
             Step::Reload { .. } => {

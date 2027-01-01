@@ -40,7 +40,10 @@ pub(super) fn run(
         && (target(step).is_some()
             || matches!(
                 step,
-                Step::Back { .. } | Step::Burst { .. } | Step::Capture { .. }
+                Step::Back { .. }
+                    | Step::CallTool { .. }
+                    | Step::Burst { .. }
+                    | Step::Capture { .. }
             ))
     {
         take_requests(client, faults)?;

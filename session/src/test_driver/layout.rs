@@ -113,7 +113,7 @@ impl<E: Clone + From<String>> Layouts<E> {
             ),
             StateComparison::AtLeast => (actual + within >= expected, ">="),
             StateComparison::AtMost => (actual - within <= expected, "<="),
-            StateComparison::In => {
+            StateComparison::In | StateComparison::NotEqual => {
                 return Err(E::from("layout requires a numeric comparison".into()))
             }
         };

@@ -221,6 +221,48 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         Some(heard.find(|e| self.plan.str(e.declared) == event)?.action)
     }
 
+    pub(super) fn tool(&self, name: &str) -> Option<&exact_plan::ToolsRow> {
+        self.plan
+            .tools
+            .iter()
+            .find(|t| self.plan.str(t.name) == name)
+    }
+
+    pub(crate) fn authored_tool(
+        &mut self,
+        name: &str,
+        arguments: &[u8],
+        writes: &mut Vec<Write>,
+    ) -> Verdict {
+        let Some(tool) = self.tool(name).filter(|_| self.authored_test()) else {
+            return Verdict::AppRefused;
+        };
+        let Some(root) = self.view.sites.roots.first().copied() else {
+            return Verdict::AppRefused;
+        };
+        let Ok(Value::List(args)) = Value::from_bytes(arguments) else {
+            return Verdict::AppRefused;
+        };
+        let action = tool.action;
+        let params = self.plan.action(action).params;
+        if args.len() != params.len as usize
+            || args
+                .iter()
+                .zip(params.iter())
+                .any(|(v, p)| !v.conforms(&self.plan, self.plan.param(p).ty))
+        {
+            return Verdict::AppRefused;
+        }
+        let available = tool.available;
+        let sample = self.prepare_input(None);
+        let session = self.session.as_mut().expect("mounted app");
+        if available.is_some_and(|id| session.derive(id) != Some(&Value::Bool(true))) {
+            return Verdict::Dropped;
+        }
+        let result = session.authored_tool_at(action, &args, sample);
+        self.finish_input(root, EventKind::Message, Some(action), result, writes)
+    }
+
     /// The person did not cause it, so its action runs as a timer's does.
     pub(crate) fn authored_module_event(
         &mut self,

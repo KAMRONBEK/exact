@@ -521,9 +521,10 @@ test "on device" on ios
     let (targeted, _) = run("exact test --target ios --json", files);
     let row = &targeted.result["tests"][2];
     assert_eq!(row["platform"], "ios");
-    assert_eq!(row["unknown"], tests[2]["unknown"]);
-    assert_eq!(row["inputs"], tests[2]["inputs"]);
-    assert!(row["checkpoint"].is_null());
+    assert!(row["checkpoint"].is_string());
+
+    let (other, _) = run("exact test --target macos --json", files);
+    assert_eq!(other.result["tests"][2]["unknown"], tests[2]["unknown"]);
 
     let (help, _) = run("exact explain verify.incomplete", &[]);
     let rule = help.result["entries"][0]["rule"].as_str().unwrap();

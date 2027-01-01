@@ -614,6 +614,13 @@ fn dropping(
 
 fn unknown_flag(grammar: &Grammar, op: &OpSpec, line: &CommandLine, at: usize) -> Diagnostic {
     let word = &line.argv[at];
+    if op.verb == "test" && word == "--chrome" {
+        return refusal(
+            ids::CLI_UNKNOWN_FLAG,
+            "Hostless tests have no window chrome. Remove `--chrome platform` and run `exact test --target macos` to test the Mac app logic.".into(),
+            line.token(at),
+        ).fix(help_fix(Some(op.verb)));
+    }
     let flags = grammar.flag_names(Some(op));
     let d = refusal(
         ids::CLI_UNKNOWN_FLAG,

@@ -577,6 +577,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::View(sent) => self.authored_view_event(sent, writes),
             #[cfg(exact_engine_development)]
+            Event::Tool { name, arguments } => self.authored_tool(name, arguments, writes),
+            #[cfg(exact_engine_development)]
             Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
@@ -587,6 +589,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             | Event::Touch(_)
             | Event::Capture(_)
             | Event::View(_)
+            | Event::Tool { .. }
             | Event::Module { .. } => Verdict::AppRefused,
             #[cfg(not(any(feature = "motion-results", exact_core_product, exact_core_no_std)))]
             Event::MotionEnd { .. } => Verdict::AppRefused,

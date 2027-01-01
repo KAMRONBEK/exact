@@ -346,6 +346,7 @@ record_variants! {
         AnswerEvents { resource, events, span },
         AnswerSocket { prefix, answer, span }, ExpectSocket { prefix, check, span },
         Capture { id, path, clip, width, height, error, message, span },
+        CallTool { name, arguments, failed, returns, span },
         AnswerCall { source, body, span },
         DeferSend { slot, span }, ReleaseSend { slot, span },
         Emit { target, event, payload, held, refused, span }, ReleaseEmit { name, refused, span },
@@ -662,6 +663,7 @@ impl Step {
             | Step::AnswerFetch { span, .. }
             | Step::FailFetch { span, .. }
             | Step::Capture { span, .. }
+            | Step::CallTool { span, .. }
             | Step::AnswerCall { span, .. }
             | Step::FailCall { span, .. }
             | Step::FailSecret { span, .. }

@@ -115,7 +115,7 @@ fn committed(browser: &mut dyn Browser, step: &Step) -> Result<(), Problem> {
         (Some(name), Ok(plan)) => Some(source_named(plan, &name).to_owned()),
         (source, _) => source,
     };
-    if let TestComparison::SameAs(other) = &comparison {
+    if let TestComparison::SameAs(other) | TestComparison::DifferentFrom(other) = &comparison {
         names.push(root(other));
     }
     let question = json!({"committed":{"names":names,"source":source}});

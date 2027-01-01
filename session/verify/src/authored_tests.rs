@@ -413,3 +413,42 @@ fn a_later_unmodeled_input_keeps_an_earlier_replayed_failure() {
         }
     }
 }
+
+#[test]
+fn a_wrong_tool_outcome_replays_as_false() {
+    let dir = crate::replay::Dir(crate::replay::fresh().unwrap());
+    std::fs::write(
+        dir.0.join("app.contract"),
+        r#"component App:
+  state room = ""
+  tool joinRoom writes "Join" = join
+    returns room
+    fails when room == ""
+    available when room == ""
+  action join(name: string):
+    room = name
+  view:
+    text room
+"#,
+    )
+    .unwrap();
+    let tests = contract::tests(
+        r#"test "return":
+  call tool "joinRoom" with {"name":"Tea"} returns "Coffee"
+test "failure":
+  call tool "joinRoom" with {"name":""}
+test "success":
+  call tool "joinRoom" with {"name":"Tea"} expect failure
+test "unavailable":
+  call tool "joinRoom" with {"name":"Tea"}
+  call tool "joinRoom" with {"name":"Bread"} expect failure
+"#,
+    )
+    .unwrap();
+    let carrier = exact_session::built_carrier();
+    let app = super::TestApp::new(&dir.0, &carrier);
+    for test in tests {
+        let claim = super::check(&test, app, false, &super::Journal::default()).0;
+        assert!(matches!(claim.outcome(), super::Outcome::False { .. }), "{claim}");
+    }
+}

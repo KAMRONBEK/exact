@@ -98,7 +98,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `tap "id" drag 0 -80` | Drags one finger 80 points up. Without a host it runs the pointer actions of the node and the elements around it, or scrolls a `scroll`, a `list` or a box by its `overflow`. A diagonal drag moves each axis that scrolls and stops each at its end. The step needs a host if a finger in the middle of the box would do more, as with `refresh`, `pan` or `scroll-snap-type`, or would not scroll it, as with `overflow="hidden"`, `touch-action` or an element that covers it. |
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `tap "card" contextmenu` | Right-clicks the middle of the element, runs the closest `contextmenu` action and opens the closest `contextPopover`. Add `at 30 20` for a place in the element, or `keyboard` for the menu key. See [Test a context menu](#test-a-context-menu). |
-| `type "id" "text"` | Sets a field's text or gives a control a value. Add `expect refusal` to check that the app rejects the edit. |
+| `type "id" "text"` | Sets a field's text or gives a control a value. The first string is a test ID. To open the app at a route, start the test with `at "/rooms"`. Add `expect refusal` to check that the app rejects the edit. |
 | `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
@@ -113,7 +113,9 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state count == 2` | Checks a state, derive or resource. `>=` and `<=` also work. |
+| `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
+| `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
+| `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |
 | `expect sound has "assets/kick.wav" at 0 gain 0.8`, `expect sound missing "assets/kick.wav"` | Checks that the app played or scheduled a declared sound, or did not. [More clauses](../../@main/contract/reference/docs/contract-grammar.md#check-a-sound) read its end, rate and pan. Only a hostless test runs this step. |
 | `answer events "message" with [at 100 {"text":"Hi"}]` | Supplies [events on a subscription](#answer-a-stream) at offsets in milliseconds. |
@@ -597,10 +599,28 @@ test "Sign-in fails":
 
 ## Set up a test server
 
-Run a disposable test server on loopback. Set `EXACT_TEST_SERVER` to its
-origin, such as `http://127.0.0.1:9090`, in the environment of `exact test`.
-The `request` step sends JSON directly to that server. It accepts 2xx
-responses unless you give an exact status.
+For a fresh server in each test, add `"commands": {"server":["bun","server.js"]}` to `app.json`. On the first `request`, `exact test` runs the program with those arguments in the app directory. It keeps the server through `reload` and stops it when the test ends, even on failure.
+
+Run the listener itself in the foreground. If a shell script sets it up, end the script with `exec bun server.js` so the listener replaces the shell. Exact stops the process it starts and, on Unix, the other processes in its group. A detached server can outlive the test. Exact discards the server’s standard error.
+
+Bind a numeric loopback address on port zero so the system picks a free port. Within ten seconds, print the HTTP origin with its port as the first line of standard output. Save this example as `server.js`.
+
+```js
+const titles = new Set()
+const server = Bun.serve({
+  hostname: "127.0.0.1",
+  port: 0,
+  async fetch(request) {
+    const { title } = await request.json()
+    if (titles.has(title)) return new Response(null, { status: 409 })
+    titles.add(title)
+    return new Response(null, { status: 201 })
+  }
+})
+console.log(server.url.origin)
+```
+
+To use a server you already run, set `EXACT_TEST_SERVER` to its origin, such as `http://127.0.0.1:9090`. This skips `commands.server`. Only `request` sends JSON directly to that server. It accepts 2xx responses unless you give an exact status. Use `answer fetch` for the app's own requests.
 
 ```contract-test
 test "The server refuses a duplicate":
@@ -1260,7 +1280,7 @@ An overlay covers the rectangle around the displays. Windows assigns the window 
 
 The test build replaces `local/screen-capture` for the whole case. Each capture returns fresh files, primary first, under the usual [screen capture grants](platforms/windows.md#take-a-picture-of-every-display). Release or the next capture closes them. Without an answer the call fails. The test never reads your desktop.
 
-For a test that also runs without a window, use the declared name `captureScreens`, omit `on windows` and use steps both drivers support. Both forms of the answer work with `exact test --target windows`. That command supplies the snapshot data without drawing the images.
+For a test that also runs without a window, use the declared name `captureScreens` and steps both drivers support. Both forms of the answer work with `exact test --target windows`. That command supplies the snapshot data without drawing the images.
 
 Use a plain `tap` to press the center of a visible element by `testId`, including a Rust canvas. Check the text the window presented after the tap. For example, in the meter app, run this test.
 
@@ -1412,7 +1432,7 @@ The platforms are those of [`by platform`](styles.md#give-a-platform-its-own-sty
 
 For `ios`, `macos` and `android`, a call that opens a system screen fails unless the action of an input step, such as `tap`, sends it. A call that a reply or a timer sends fails with `Presentation needs a foreground user action`, as it does in the app.
 
-The run still has no host. No simulator or device starts, and a test marked `on ios` stays `unknown`. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs that test in UIKit if it uses only the steps listed there.
+A test marked `on macos` runs with `exact test --target macos` if every step can run without a window. Plain `exact test`, a different target or a step that needs a real host leaves that test `unknown`. Omit `--chrome platform` because there is no window to style. On a Mac with Xcode, [`exact test ios`](#run-a-file-on-the-iphone-simulator) runs tests marked `on ios` in UIKit if they use only the steps listed there.
 
 `exact open` and `exact verify` take the same option, for one platform:
 
@@ -1538,7 +1558,7 @@ The app’s HTTP requests stay in the page until the test answers them. After th
 
 For a screenshot comparison, pick a target that survives the action. Keep the caret and changing controls outside the crop. A crop that overlaps a visible password field gives `unknown`. Check the content before the action and its effect afterwards so that two blank frames or a missed submission cannot pass unnoticed. Start with an exact match. If two renderers smooth edges differently, allow a share of the pixels to differ, such as `matches typed except 28%`. The failure reports the share that differs. Choose a limit between that of the aligned drawing and that of the drawing moved by one pixel, and verify that each move still fails.
 
-Every other step makes the whole case `unknown`. This includes `mediasession`, `midi`, `expect sound`, `emit`, also in a `burst`, a drag that reads `tree`, `layout`, `state`, `logs` or `screenshot` in `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
+Every other step makes the whole case `unknown`. This includes `mediasession`, `midi`, `expect sound`, `call tool`, `emit`, also in a `burst`, a drag that reads `tree`, `layout`, `state`, `logs` or `screenshot` in `during`, `expect drag`, authorization, stored secrets, changes to preferences after launch, device and keyboard changes, `clock +5 real`, `clock until`, `clock held`, close, saving screenshots to files, MIDI, performance measurements and all other assertions. A test limited to other hosts is also `unknown`. Exact checks the whole case before opening a browser for it. The first unsupported step appears with its file, line and column in `verify.incomplete`. Failed and unknown cases both give exit status 1.
 
 After the file runs, Exact closes the browser and server and removes the private directory even when a step fails. Each browser exchange has a 30-second limit. A test that times out or loses its browser is `unknown`, and the next test starts another browser on the same publication. A timeout during launch, presentation, input, observation or cleanup gives `unknown` and a `verify.incomplete` finding naming the stage. Publication runs separately. Ctrl-C during publication takes effect when publication finishes.
 

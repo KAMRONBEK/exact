@@ -45,6 +45,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         path: &str,
         expected: &api::TestValue,
     ) -> Result<String, String> {
+        if matches!(expected, api::TestValue::List(_)) {
+            self.require_test()?;
+            crate::test_value::wait_list(self.engine.read_engine(), path, expected)?;
+            return Ok(crate::test_value::describe(expected));
+        }
         let actual = self.read_test_value(path)?;
         let seen = crate::test_value::describe(&actual);
         if actual == *expected {

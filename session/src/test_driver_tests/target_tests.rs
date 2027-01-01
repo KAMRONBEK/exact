@@ -704,3 +704,28 @@ test "reply":
     // A browser lets a page open one for a moment after the press.
     assert_eq!(failed(&on(&dir, None, &["web"])), Vec::<String>::new());
 }
+
+#[test]
+fn a_tool_is_checked_only_on_a_target_that_runs_the_case() {
+    let tests = r#"test "mac" on macos:
+  call tool "macOnly" with {}
+test "shared":
+  expect text "impl" == "shared"
+"#;
+    let dir = app(tests, &[]);
+    for targets in [&[][..], &["web"]] {
+        let out = on(&dir, None, targets);
+        assert!(
+            out.text.ends_with("2 tests, 0 failed, 1 unknown"),
+            "{:?}",
+            out.findings
+        );
+        let rows = &out.result["tests"];
+        assert!(rows[0]["unknown"].as_str().unwrap().contains("macos"));
+        assert!(!rows[1]["inputs"].as_array().unwrap().is_empty());
+    }
+    let out = on(&dir, None, &["macos"]);
+    assert!(out.findings[0]
+        .message
+        .contains("no declared tool \"macOnly\""));
+}

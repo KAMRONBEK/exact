@@ -926,13 +926,17 @@ def main : IO Unit := do
 
 #[test]
 fn state_literals_match_the_observed_list_and_option_shape() {
-    let source = r#"component App:
+    let source = r#"type Room = { name: string }
+component App:
+  state room = Room(name="Tea")
+  derive selected = some(room)
   state ids = ["a", "b"]
   state count: number? = some(-2)
   state plain = -2
   view:
     text "Test"
 test "values":
+  expect state room.name != "Bread"
   expect state ids == ["a", "b"]
   expect state count in none some(-2)
   expect state count in some(1) -2
@@ -941,6 +945,9 @@ test "values":
 "#;
     for (expect, passes) in [
         ("", true),
+        ("  expect state room != \"Tea\"\n", false),
+        ("  expect state selected != \"Tea\"\n", false),
+        ("  expect state room.name != \"Tea\"\n", false),
         ("  expect state plain == some(-2)\n", false),
         ("  expect state ids == [\"b\", \"a\"]\n", false),
         ("  expect state count == some(2)\n", false),

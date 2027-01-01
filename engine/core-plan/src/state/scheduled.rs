@@ -4,6 +4,41 @@ use super::*;
 use exact_core::SmallSort;
 use exact_core_data::{Capability, Due};
 
+// A live send has a positive sequence. Zero marks a test tool as the origin
+// of its sends and of any sends their reply handlers make.
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+const TOOL_ROOT: u64 = 0;
+
+#[cfg(not(any(exact_core_product, exact_core_no_std)))]
+impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
+    pub fn authored_tool_at(
+        &mut self,
+        id: ActionsId,
+        params: &[Value],
+        now: Option<f64>,
+    ) -> Result<Vec<SlotsId>, ActionError> {
+        let before = self.send_count();
+        let commands = self.commands().len();
+        let result = self.module_event_at(id, params, now);
+        self.skip_tool_commands(commands);
+        if self.send_count() != before {
+            book(self).inherit_wake(TOOL_ROOT, before);
+        }
+        result
+    }
+
+    fn skip_tool_commands(&mut self, before: usize) {
+        if let Some(state) = self.state.as_mut() {
+            state
+                .commands
+                .extract_if(before.., |(name, _)| {
+                    exact_plan::TOOL_SKIPS.contains(&name.as_str())
+                })
+                .for_each(drop);
+        }
+    }
+}
+
 fn book<const DATA: bool, const SELECT: u32>(
     session: &mut Session<DATA, SELECT>,
 ) -> &mut dyn exact_core_data::Book {
@@ -52,7 +87,13 @@ pub(super) fn step<const DATA: bool, const SELECT: u32>(
             let key = key.filter(|_| session.plan.action(id).params.len == 2);
             #[cfg(exact_send_keys)]
             let arg: Vec<_> = arg.into_iter().chain(key).collect();
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            let commands = (root == TOOL_ROOT).then(|| session.commands().len());
             let result = session.invoke(id, arg.as_slice(), context, |_, _| Ok(()));
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            if let Some(before) = commands {
+                session.skip_tool_commands(before);
+            }
             if matches!(
                 result,
                 Err(ActionError::Core(

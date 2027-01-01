@@ -405,7 +405,7 @@ fn run_on(
     for (name, file) in files {
         let ran = file.and_then(|file| {
             let ran = hosted.as_mut().and_then(Iterator::next);
-            let needs_host = |test| test_driver::host_requirement_at(test).is_some();
+            let needs_host = |test| test_driver::host_requirement_at(test, platform).is_some();
             let build = match ran.is_some() || file.tests.iter().all(needs_host) {
                 true => None,
                 false => builds.of(&request.cwd, &file, &mut findings)?,
@@ -509,7 +509,7 @@ fn report(
             if let Some((span, why)) = &mut result.unknown {
                 *why = format!("{name}:{span}: {why}");
             }
-        } else if let Some(reason) = test_driver::host_requirement_at(test) {
+        } else if let Some(reason) = test_driver::host_requirement_at(test, platform) {
             result.unknown = Some(reason);
         } else if let Some((carrying, suite)) = hostless {
             let cases = test_driver::TestApp {

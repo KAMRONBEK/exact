@@ -291,3 +291,46 @@ fn path_invalid_even_when_absent_fails_before_time_moves() {
         assert!(errors[0].contains(reason), "{path}: {errors:?}");
     }
 }
+
+#[test]
+fn a_list_wait_compares_every_element_and_inequality_needs_a_value() {
+    let out = run_fixture(
+        "component App:\n  state rooms = [\"Tea\", \"Bread\"]\n  state title = \"Tea\"\n  view:\n    text title\n",
+        r#"test "same list"
+  expect state rooms != ["Tea", "Bread"]
+test "same path"
+  expect state rooms.0 != state title
+test "absent"
+  expect state rooms.2 != "Tea"
+test "wait"
+  clock until state rooms == ["Tea", "Toast"] within 1
+test "different"
+  expect state rooms.1 != state title
+  expect state rooms != ["Tea", "Toast"]
+"#,
+    );
+    assert_eq!(out.text, "5 tests, 4 failed", "{:?}", out.findings);
+    let rows = failures(&out);
+    for (i, why) in ["!=", "!=", "outside list", "index 1"].iter().enumerate() {
+        assert!(rows[i].1[0].contains(why), "{rows:?}");
+    }
+}
+
+#[test]
+fn a_list_wait_reads_each_optional_as_its_json_value() {
+    let out = run_fixture(
+        r#"component App:
+  state items = [some("a"), none]
+  view:
+    text "Items"
+"#,
+        r#"test "optionals":
+  clock until state items.0 == "a" within 100
+  clock until state items == ["a", null] within 100
+test "none has no value":
+  clock until state items == ["a", "b"] within 1
+"#,
+    );
+    assert_eq!(out.text, "2 tests, 1 failed", "{:?}", out.findings);
+    assert!(out.findings[0].message.contains("index 1"));
+}

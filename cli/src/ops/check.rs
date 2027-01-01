@@ -589,6 +589,7 @@ fn test_steps(
         && (text.contains("burst")
             || text.contains("fail")
             || text.contains("capture")
+            || (text.contains("call") && text.contains("tool"))
             || (text.contains("socket") && text.contains("convex"))
             || (text.contains("drag") && text.contains("release")));
     if !host_step && !text.contains("stored") {
