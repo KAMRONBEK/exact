@@ -60,6 +60,227 @@ const clickQuietly = name => new Promise(done => {
   requestAnimationFrame(() => requestAnimationFrame(done));
 });
 
+const settled = page => page.evaluate(() => new Promise(done =>
+  requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(done)))));
+
+describe('an autofocus field that an action mounts takes the focus', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-mounted-field-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    const source = `routes nav:
+  home "/"
+component App:
+  state open = false
+  state edited = 0
+  state other = false
+  state flipped = false
+  state search = ""
+  action toggle:
+    open = !open
+  action choose:
+    open = true
+    focus("other")
+  action edit(row: number):
+    edited = row
+  action check(on: bool):
+    other = on
+  action find(text: string):
+    search = text
+  action flip:
+    flipped = !flipped
+  view:
+    column:
+      button "Toggle" press=toggle
+      button "Choose" press=choose
+      button "Other" id="other"
+      input aria-label="Kept" autofocus=open
+      if open:
+        input aria-label="Disabled" autofocus=true disabled=true
+        column display="none":
+          input aria-label="Hidden" autofocus=true
+        input aria-label="Name" autofocus=true
+        input aria-label="Second" autofocus=true
+      for row in (flipped ? [3, 2, 1] : [1, 2, 3]) key=row:
+        row:
+          if edited == row:
+            input aria-label=\`Row \${row}\` autofocus=true
+          else:
+            button \`Edit \${row}\` press=edit(row)
+      input type="checkbox" aria-label="Else" checked=other change=check
+      if other:
+        input aria-label="Reason" autofocus=true
+      input aria-label="Search" value=search input=find
+      if search != "":
+        input aria-label="Filter" autofocus=true
+      button "Flip" press=flip
+      text "Words"
+`;
+    sites = [false, true].map(dev => publishLiteral(dir, dev ? 'dev' : 'release', source, cli, dev));
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const press = name => page.getByRole('button', {name, exact: true}).click();
+        const quietly = name => page.evaluate(clickQuietly, name);
+        await open('/');
+        for (const visit of ['first', 'second']) {
+          await press('Toggle');
+          expect(await focused(), `${visit} mount, past the kept field and those that cannot take it`).toBe('Name');
+          await press('Toggle');
+        }
+        for (const row of [1, 2]) {
+          await press(`Edit ${row}`);
+          expect(await focused()).toBe(`Row ${row}`);
+        }
+        await page.getByLabel('Else').press('Space');
+        expect(await focused(), 'a checkbox gives it up').toBe('Reason');
+
+        await page.getByLabel('Search').pressSequentially('ab');
+        expect(await page.getByLabel('Filter').isVisible()).toBe(true);
+        expect(await focused(), 'a field that the person types in').toBe('Search');
+        await press('Choose');
+        expect(await page.getByLabel('Name').isVisible()).toBe(true);
+        expect(await focused(), 'a target that the action names').toBe('Other');
+
+        await quietly('Toggle');
+        await quietly('Toggle');
+        expect(await page.getByLabel('Name').isVisible()).toBe(true);
+        expect(await focused(), 'a control that the person did not use for this').toBe('Other');
+        await page.getByText('Words').click();
+        await quietly('Flip');
+        expect(await focused(), 'a field that only moves').toBe('body');
+        await quietly('Toggle');
+        await quietly('Toggle');
+        expect(await focused(), 'nothing had the focus').toBe('Name');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 60000);
+});
+
+describe('an autofocus field that mounts beside a dialog, a list or a route takes the focus', () => {
+  let dir, sites;
+  beforeAll(() => {
+    dir = mkdtempSync(join(tmpdir(), 'exact-mounted-field-'));
+    const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
+    const source = `keyframes out:
+  to opacity=0
+routes nav:
+  home "/"
+  later "/later"
+component App:
+  state open = false
+  state more = false
+  action rename:
+    open = true
+  action act:
+    open = true
+    close("plain")
+  action name:
+    open = true
+    close("plain")
+    focus("other")
+  action done:
+    open = false
+  action extra:
+    more = !more
+  action later:
+    nav = push(nav, "/later")
+  view:
+    column navigationKey=\`\${top(nav).id}\`:
+      for visit in stack(nav) key=visit.id:
+        column navigationKey=\`\${visit.id}\`:
+          if visit.name == "home":
+            button "Ask" commandfor="plain" command="show-modal"
+            dialog id="plain" aria-label="Plain":
+              button "Rename" press=rename commandfor="plain" command="close"
+              button "Act" press=act
+              button "Direct" press=name
+              button "Keep" press=rename
+              button "Cancel" commandfor="plain" command="close"
+            button "Fade" commandfor="fades" command="show-modal"
+            dialog id="fades" aria-label="Fades" -exact-exit-animation="out 40ms linear both":
+              button "Leave" press=rename commandfor="fades" command="close"
+            button "Warn" commandfor="warns" command="show-modal"
+            dialog id="warns" aria-label="Warns" cancel=rename:
+              button "Stay"
+            button "Done" press=done
+            button "Other" id="other"
+            button "Later" press=later
+            if open:
+              input aria-label="Name" autofocus=true
+            list virtualized=true height=300 estimated-item-height=40 aria-label="Rows":
+              for i in range(400) key=i:
+                row height=40:
+                  if i == 30:
+                    input aria-label="Cell" autofocus=true
+                  else:
+                    text \`Row \${i}\`
+          else:
+            h1 "Later"
+            button "More" press=extra
+            input aria-label="Title" autofocus=true
+            if more:
+              input aria-label="Extra" autofocus=true
+`;
+    sites = [[false, false], [false, true], [true, false]].map(([shell, dev]) =>
+      publishLiteral(dir, `${shell}-${dev}`, source, cli, dev, {client_shell: shell}));
+  }, 120000);
+  afterAll(() => { if (dir) rmSync(dir, {recursive: true, force: true}); });
+
+  for (const engine of ['chromium', 'firefox', 'webkit']) test(engine, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const site of sites) await inBrowser(browser, site, 'precommit', async ({page, open, errors}) => {
+        const focused = () => page.evaluate(focusedName);
+        const reaches = name => page.waitForFunction(({source, name}) => (0, eval)(`(${source})`)() === name,
+          {source: focusedName.toString(), name}, {timeout: 5000});
+        const press = name => page.getByRole('button', {name, exact: true}).click();
+        await open('/');
+        for (const [opener, closer] of [['Ask', 'Rename'], ['Ask', 'Act'], ['Ask', 'Rename'], ['Fade', 'Leave']]) {
+          await press(opener);
+          await press(closer);
+          await reaches('Name');
+          await press('Done');
+        }
+        await press('Warn');
+        await page.keyboard.press('Escape');
+        await reaches('Name');
+        await press('Done');
+        await press('Ask');
+        await press('Direct');
+        expect(await focused(), 'a target that the action names').toBe('Other');
+        await press('Done');
+        await press('Ask');
+        await press('Keep');
+        expect(await focused(), 'a dialog that stays open').toBe('Keep');
+        await press('Cancel');
+        await settled(page);
+        expect(await focused(), 'the dialog closes later').toBe('Ask');
+
+        await press('Done');
+        const cell = page.getByLabel('Cell');
+        expect(await cell.count()).toBe(0);
+        await page.getByLabel('Rows').evaluate(list => { list.scrollTop = 1200; });
+        await cell.waitFor();
+        await settled(page);
+        expect(await focused(), 'a row that scrolls into view').toBe('Done');
+
+        await press('Later');
+        await reaches('Title');
+        await press('More');
+        expect(await focused(), 'a press on the later page').toBe('Extra');
+        expect(errors).toEqual([]);
+      });
+    } finally { await browser.close(); }
+  }, 120000);
+});
+
 describe('an autofocus field that replaces the heading of its page takes the focus', () => {
   let dir, site, shared;
   beforeAll(() => {
