@@ -445,6 +445,8 @@ impl CoreLayoutDriver {
             Some(r) => state.owners.insert(id, r).is_none(),
             None => state.owners.remove(&id).is_some(),
         };
+        // The layers in the page are published from its place, which changes with the controller.
+        self.refixed |= changed_space;
         if let Some(meta) = self
             .nodes
             .find(&slot_key(id))

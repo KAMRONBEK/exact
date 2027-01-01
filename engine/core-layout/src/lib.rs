@@ -127,8 +127,9 @@ pub struct CoreLayoutDriver {
     /// Recheck these boxes even without a solver receipt. A new leaf can move
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
-    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes. It can stay where
-    /// it is in the layout and still be published elsewhere (`moved_right`).
+    /// Whether a box has begun or ceased to be fixed or to contain fixed boxes, or a controller has
+    /// come or gone. Boxes can stay where they are in the layout and still be published elsewhere
+    /// (`moved_right`, `dom_offset`).
     refixed: bool,
     /// The list of roots a flush lays out, empty between flushes.
     root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,
