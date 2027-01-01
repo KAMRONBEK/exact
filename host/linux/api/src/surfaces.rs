@@ -1,4 +1,5 @@
-//! The canvases of a GTK window that an app's own Rust types draw (LLP 1009).
+//! The canvases of a GTK window that an app's own Rust types and games draw (LLP 1009,
+//! LLP 1231.000 D11).
 use super::{App, Plan};
 use exact_plan::EventKind;
 use exact_schema::{NodeType, StyleId};
@@ -6,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, fs, path::Path};
 
-/// The library beside the app that holds the types and their shaders.
+/// The library beside the app that holds the types, the games and their shaders.
 pub const FILE: &str = "surface.so";
 
 /// Ends the protocol of a presenter that links app surfaces.
@@ -14,7 +15,7 @@ pub const PART: &str = "+surface";
 pub const REPAIR: &str =
     "This presenter was built without app surfaces. Install it again with the `surfaces` Cargo feature.";
 
-pub const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game. Leave the canvas out of the Linux entry.";
+pub const REFUSAL: &str = "This Linux window has no app surface. An app has none with an account, live activities, build facts, signed updates, server regions or a game that Exact provides. Leave the canvas out of the Linux entry.";
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -31,11 +32,15 @@ fn digest(file: &Path) -> Result<String, String> {
 
 impl Surfaces {
     /// The names in `app.json`, or none for an entry that leaves each canvas out. The build reads
-    /// what each names.
+    /// what each names. A game that the toolchain provides has a window of its own.
     pub(super) fn declared(manifest: &serde_json::Value, plan: &Plan) -> Option<Self> {
-        let rows = manifest.get("surfaces")?.as_object()?;
-        (!rows.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
-            names: rows.keys().cloned().collect(),
+        let own = matches!(super::world::provided(manifest), Ok(None));
+        let tables = [Some("surfaces"), own.then_some("worlds")];
+        let tables = tables.into_iter().flatten();
+        let rows = tables.filter_map(|table| manifest.get(table)?.as_object());
+        let names: BTreeSet<_> = rows.flat_map(|rows| rows.keys().cloned()).collect();
+        (!names.is_empty() && !plan.surfaces.is_empty()).then(|| Self {
+            names,
             sha256: String::new(),
         })
     }
@@ -73,7 +78,7 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
             return Err(if p.surfaces.is_empty() {
                 "exactSurface() reads what a canvas of the app publishes, and the Linux entry has no canvas. Add the canvas, or leave exactSurface() out."
             } else {
-                "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\" in app.json."
+                "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\", or its game under \"worlds\", in app.json."
             }
             .into());
         }
@@ -113,7 +118,7 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
         let name = p.str(p.surface(id).name);
         if !surfaces.names.contains(name) {
             return Err(format!(
-                "surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json."
+                "surface {name:?} has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json."
             ));
         }
         let mut styles = node.bindings.iter().map(|id| p.binding(id));

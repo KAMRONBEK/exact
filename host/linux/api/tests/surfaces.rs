@@ -37,7 +37,7 @@ fn seeded_a_canvas_needs_a_row_of_its_name() {
     assert!(app.surfaces.unwrap().names.contains("meter"));
     let refused = check(root.path(), METER, &view("log")).unwrap_err();
     let wanted =
-        "surface \"log\" has no drawer. Name its Rust type under \"surfaces\" in app.json.";
+        "surface \"log\" has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json.";
     assert_eq!(refused, wanted);
     // No row at all leaves the refusal that a canvas had.
     let refused = check(root.path(), "", &view("meter")).unwrap_err();
@@ -139,7 +139,7 @@ component App:
     };
     let refused = describe(source, "").unwrap_err();
     assert!(
-        refused.contains("under \"surfaces\" in app.json"),
+        refused.contains("under \"surfaces\", or its game"),
         "{refused}"
     );
     let refused = describe(source, r#","surfaces":{"log":"meter::Log"}"#).unwrap_err();
@@ -205,6 +205,39 @@ component App:
     let why = game("world()", " -exact-animation-start-time=500").unwrap_err();
     assert!(why.contains("-exact-animation-start-time"), "{why}");
     assert_eq!(game("world(seed=7)", "").unwrap_err(), "surface \"world\" is a game, which takes no arguments. Write surface=world(), and send each value with postMessage(text, \"world\").");
+}
+
+/// A game that Exact provides has a window of its own. Every other one is drawn by the library
+/// beside the app, on a canvas of any name.
+#[cfg(feature = "surfaces")]
+#[test]
+fn seeded_an_app_brings_its_own_games() {
+    let root = tempfile::tempdir().unwrap();
+    let canvas = |name: &str| format!("canvas surface={name}() width=100 height=40");
+    let own = r#","worlds":{"world":"my-game"},"surfaces":{"meter":"meter::Meter"}"#;
+    let app = check(root.path(), own, &canvas("world")).unwrap();
+    assert!(app.world.is_none());
+    let names = app.surfaces.unwrap().names;
+    assert_eq!(names.iter().collect::<Vec<_>>(), ["meter", "world"]);
+    check(
+        root.path(),
+        r#","worlds":{"arena":"chronobounce"}"#,
+        &canvas("arena"),
+    )
+    .unwrap();
+    let refused = check(root.path(), own, &canvas("arena")).unwrap_err();
+    assert!(
+        refused.contains("or its game under \"worlds\""),
+        "{refused}"
+    );
+    for worlds in [r#"["my-game"]"#, r#"{"world":123}"#, r#"{"arena":" "}"#] {
+        let worlds = format!(r#","worlds":{worlds}"#);
+        let refused = check(root.path(), &worlds, r#"text "Hello""#).unwrap_err();
+        assert!(refused.contains("worlds must name"), "{refused}");
+    }
+    let provided = r#","worlds":{"world":"chronobounce"}"#;
+    let refused = check(root.path(), provided, &canvas("arena"));
+    assert!(refused.is_err());
 }
 
 /// `app.json` serves every host, and the Linux entry can leave the canvas out.

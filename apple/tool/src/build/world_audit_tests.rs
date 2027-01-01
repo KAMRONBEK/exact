@@ -310,7 +310,7 @@ fn seeded_pre_embed_verifier_failure_refuses_build_before_include_bytes() {
     .unwrap_err()
     .to_string();
     assert!(
-        err.contains("pre-embed Metal shader verification failed"),
+        err.contains("pre-embed shader verification failed"),
         "{err}"
     );
     assert!(err.contains("world-0.shaders"), "{err}");

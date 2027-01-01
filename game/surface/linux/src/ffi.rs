@@ -4,8 +4,7 @@
 //!
 //! A failure or a panic ends the surface and not the app: later calls do nothing, and the
 //! reason waits at [`exact_linux_surface_take_v1`].
-use super::{Again, Canvas, Make, Mounted, Report};
-use exact_gpu_device::NoticeWake;
+use super::{Again, Canvas, Make, Report};
 use exact_gpu_surface::{
     Edit, Input, Key, Link, Modifiers, Phase, Pinch, Pointer, PointerKind, Wheel,
 };
@@ -14,11 +13,16 @@ use std::ffi::c_void;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::Arc;
 
-/// One surface of an app: its name in `app.json`, its type and its shaders.
+/// One surface or game of an app: its name in `app.json`, what draws it and its shaders.
 pub struct Row {
     name: &'static str,
-    make: Make,
-    shaders: &'static [u8],
+    pub(super) kind: Kind,
+    pub(super) shaders: &'static [u8],
+}
+pub(super) enum Kind {
+    Surface(Make),
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    Game(crate::games::Game),
 }
 impl Row {
     /// # Safety
@@ -27,15 +31,29 @@ impl Row {
     pub const unsafe fn new(name: &'static str, make: Make, shaders: &'static [u8]) -> Self {
         Self {
             name,
-            make,
+            kind: Kind::Surface(make),
+            shaders,
+        }
+    }
+    /// The shaders are empty for a game that draws with none.
+    ///
+    /// # Safety
+    /// `exact-game-bake` wrote and verified `shaders` for Vulkan, and nothing has changed them
+    /// since. The driver trusts them.
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    pub const unsafe fn game(
+        name: &'static str,
+        game: crate::games::Game,
+        shaders: &'static [u8],
+    ) -> Self {
+        Self {
+            name,
+            kind: Kind::Game(game),
             shaders,
         }
     }
     pub(super) fn name(&self) -> &'static str {
         self.name
-    }
-    pub(super) fn make(&self, wake: NoticeWake, link: Link) -> Mounted {
-        (self.make)(self.name, self.shaders, wake, link)
     }
     /// Registers the manifest that the row's own bundle ends with.
     pub(super) fn register(&self, gpu: &mut VulkanDevice, manifest: &[u8]) -> Result<(), String> {
@@ -43,7 +61,7 @@ impl Row {
             return Err("The shaders are not those of this surface. Build the app again.".into());
         }
         let shaders = exact_gpu_manifest::decode_vulkan_manifest(manifest)?;
-        // SAFETY: `new` promises that they are baked and validated.
+        // SAFETY: `new` and `game` promise that they are baked and validated.
         unsafe { gpu.register_shaders(shaders) }
     }
 }

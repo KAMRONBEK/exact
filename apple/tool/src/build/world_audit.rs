@@ -100,7 +100,10 @@ pub(super) fn asset_bundle_filename(index: usize) -> String {
     format!("world-{index}.assets")
 }
 
-pub(super) fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
+pub(in crate::build) fn read_world_manifest(
+    crate_dir: &Path,
+    package: &str,
+) -> Result<toml::Value> {
     let manifest_path = crate_dir.join("Cargo.toml");
     let file = manifest_path.display();
     let text = fs::read_to_string(&manifest_path)
@@ -109,7 +112,10 @@ pub(super) fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<tom
         .map_err(|e| format!("cannot parse world manifest {file} for {package}: {e}").into())
 }
 
-pub(super) fn world_setting<'a>(doc: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
+pub(in crate::build) fn world_setting<'a>(
+    doc: &'a toml::Value,
+    key: &str,
+) -> Option<&'a toml::Value> {
     doc.get("package")?
         .get("metadata")?
         .get("exact")?
@@ -506,7 +512,7 @@ pub(super) fn require_verifier_success(
 ) -> Result<()> {
     return_if!(ok => Ok(()));
     Err(format!(
-        "pre-embed Metal shader verification failed for {package} ({bake_target}) at {}",
+        "pre-embed shader verification failed for {package} ({bake_target}) at {}",
         dest.display()
     )
     .into())

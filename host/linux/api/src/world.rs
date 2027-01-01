@@ -1,5 +1,6 @@
-//! A Linux world is a toolchain choice. A HUD can read its record and send
-//! the commands in its versioned description (LLP 1231.000 D14).
+//! The games that the toolchain provides. A HUD can read a game's record and send
+//! the commands in its versioned description (LLP 1231.000 D14). The app's own games
+//! are [`crate::surfaces`].
 use super::*;
 use exact_plan::{
     bytecode, ActionsId, ArgsId, ComponentUsesId, ComponentUsesRow, Opcode, TypeKind, TypesId,
@@ -54,19 +55,21 @@ impl World {
     }
 }
 
-pub(super) fn binding(manifest: &Value) -> Result<Option<World>, String> {
+/// The provided game that `worlds` names alone, as "world". The build makes any other from its
+/// package.
+pub fn provided(manifest: &Value) -> Result<Option<World>, String> {
     let Some(worlds) = manifest.get("worlds") else {
         return Ok(None);
     };
-    if !worlds
+    let named = |game: &Value| game.as_str().is_some_and(|name| !name.trim().is_empty());
+    let worlds = worlds
         .as_object()
-        .is_some_and(|m| m.len() == 1 && m.contains_key("world"))
-    {
-        return Err("declare exactly one Linux game surface named world".into());
-    }
-    serde_json::from_value(worlds["world"].clone())
-        .map(Some)
-        .map_err(|_| "the installed Linux toolchain does not provide this world".into())
+        .filter(|worlds| worlds.values().all(named))
+        .ok_or(
+            "worlds must name a game's package for each canvas, as in {\"arena\": \"my-game\"}",
+        )?;
+    let world = worlds.get("world").filter(|_| worlds.len() == 1);
+    Ok(world.and_then(|name| serde_json::from_value(name.clone()).ok()))
 }
 
 #[derive(Deserialize)]

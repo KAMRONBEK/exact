@@ -8,6 +8,11 @@ use exact_game_core::*;
 use exact_game_render_core::Place;
 use exact_game_web::{Renderer, WebGame};
 
+#[cfg(not(target_arch = "wasm32"))]
+mod hosted;
+#[cfg(not(target_arch = "wasm32"))]
+pub use hosted::{hosted_world, hosted_world_for};
+
 /// The game's identity, which a save carries and a load checks: change `logic` when
 /// a change to the rules makes an older save mean something else.
 pub const IDENTITY: Identity = Identity {
@@ -84,6 +89,9 @@ impl Game for TheGame {
         let player = input.player(Player(0));
         let moving = |action| i32::from(player.held(action) || player.pressed(action));
         let direction = moving("right") - moving("left");
+        // The game's own page sends no words.
+        #[cfg(not(target_arch = "wasm32"))]
+        let direction = direction + hosted::told(input);
         let mut markers = world.query::<&Marker>();
         let found = markers
             .iter()

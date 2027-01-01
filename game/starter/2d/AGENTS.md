@@ -2,7 +2,8 @@
 
 A game on the Exact game engine, in a directory of its own. `src/lib.rs` is the game (state, tick,
 what is seen), `src/main.rs` its window, `page.mjs` and `web/index.html` its page, and
-`tests/game.rs` its hostless test and the drive its proof runs.
+`tests/game.rs` its hostless test and the drive its proof runs. `src/hosted.rs` shows it on a canvas
+of an app, whose build bakes its shaders with `examples/bake_shaders.rs`.
 
 ## Commands
 

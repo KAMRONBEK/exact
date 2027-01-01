@@ -207,7 +207,8 @@ shell, because that one uses a software driver. The build writes your crate and 
 holds it already.
 
 The app draws with Vulkan 1.3 in a GTK window. An app with an account, live activities, build facts,
-signed updates, server regions or a game cannot have such a canvas on Linux. An app with a
+signed updates, server regions or a [game that the toolchain provides](../../../../game/trials/linux/README.md)
+cannot have such a canvas on Linux. One with [its own game](../../../../game/GUIDE.md#in-an-app-on-linux) can. An app with a
 [device collection](../../../../docs/site/pages/data.md#check-which-hosts-run-it) can. `exact dev linux`
 builds the crate too, and starts the app again after an edit to it.
 
@@ -383,7 +384,7 @@ For `canvas surface=term(focused=true)`, declare `Arg::boolean("focused")` in `A
 The `canvas` of a game under `worlds` takes no arguments. Write `surface=garden()` and send each value
 with `postMessage(text, "garden")`, which the game reads as a command. On the web, a game that
 [`web_worlds` mounts](../../../../web/AUTHORING.md#mount-a-built-game) takes literal arguments as its start
-options. If the app also runs on iOS, macOS or Android, put that `canvas` under
+options. If the app also runs on iOS, macOS, Android or Linux, put that `canvas` under
 `if page.platform == "web":` and one without arguments in the `else:`.
 
 `cx.send` never waits for the app. Up to 64 messages and 64 KiB can wait together; `send` answers

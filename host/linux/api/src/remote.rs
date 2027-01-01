@@ -185,7 +185,9 @@ pub(crate) fn window_sources(
         if name == exact_plan::FRAMES || name == "exactTime" && clock(app, plan) {
             ids.insert(id);
         }
-        if name == "exactSurface" && app.surfaces.is_some() {
+        // The build refuses a request to a game that Linux can reach and the game cannot answer.
+        let game = name == "exactSurface" || exact_plan::GAME_SENDS.contains(&name);
+        if game && app.surfaces.is_some() {
             ids.insert(id);
         }
     }

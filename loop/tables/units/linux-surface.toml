@@ -1,11 +1,12 @@
-check = "cargo test --manifest-path game/Cargo.toml -p exact-linux-surface -- --include-ignored"
+check = "cargo test --manifest-path game/Cargo.toml -p exact-linux-surface --features games -- --include-ignored"
 
-builds = "Builds the library of an app's surfaces in the game workspace and bakes its test shaders to SPIR-V."
+builds = "Builds the library of an app's surfaces in the game workspace and bakes the shaders of its tests and of two games to SPIR-V."
+exclusive = ["build-directory"]
 
 gate = false
 platform = "linux"
 hourly_seconds = 10
-paths = ["game/surface", "gpu/surface", "gpu/bake", "gpu/vulkan"]
+paths = ["game/surface", "game/hosted", "game/session", "game/starter/2d", "gpu/surface", "gpu/bake", "gpu/vulkan"]
 requires = ["pkg-config --exists pangocairo", "fc-list | grep -q NotoColorEmoji", "vulkaninfo --summary | grep -E 'deviceType *= PHYSICAL_DEVICE_TYPE_(CPU|INTEGRATED_GPU|DISCRETE_GPU)'", '''"${EXACT_SPIRV_VAL:-spirv-val}" --version | grep -q '^SPIRV-Tools v2025[.]1 '''']
 
-reason = "The library that a Linux window loads draws an app's own surface at the size of its canvas when something asks, passes its messages in order and ends it with a reason. Its glyphs come from Pango."
+reason = "The library that a Linux window loads draws an app's own surface at the size of its canvas when something asks, passes its messages in order and ends it with a reason. Its glyphs come from Pango. A game of the app draws, hears its page and keys, answers, and stands still while it is hidden."

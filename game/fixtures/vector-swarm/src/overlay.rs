@@ -1132,6 +1132,10 @@ impl FrameOverlay for SwarmOverlay {
         self.encode_frame(sim, picture, pixels, generation, format, frame)
     }
 
+    fn host_continues(&mut self) {
+        self.readback.get_or_insert_default();
+    }
+
     fn continue_frame(&mut self, generation: u32, frame: &mut Frame) -> Result<bool, Refusal> {
         let Some(readback) = &mut self.readback else {
             return Ok(false);

@@ -976,6 +976,44 @@ pub fn window() -> Options<GuideGame> {
 
 To time the same route, run `--seconds 20 --input FILE` in a window or add `--offscreen`. Use a start without a persistent store and a script of device events only. The script replaces physical input. Each event reaches its tick even when one frame spans several ticks. Allow time to run past the last event. To check the final simulation hash, repeat with `--held --input FILE --ticks N --hash`, using the reported tick for `N` and the printed `--size` and `--scale`. Keep the window size fixed because pointer positions are in pixels. For display pacing, use a Metal window on a Mac with the game's shader bundle supplied through `Start::shaders`. Read `between confirmed frames, ms` for intervals on the display clock. A frame that never appeared lengthens the interval around it, because the previous picture stayed on the screen. The report leaves out an interval if a turn in it had nothing to draw, or if the game was suspended or its window hidden during it, even between turns. If no interval remains, the report prints `display pacing unavailable` and the reason.
 
+### In an app on Linux
+
+A Linux app can show your game on a `canvas`, with Contract text and buttons around or inside it. In the directory that [`game new my-game`](#a-new-game) makes, write this `app.json`:
+
+```json
+{
+  "app": { "id": "org.example.mygame", "name": "My Game" },
+  "host": { "linux": {} },
+  "worlds": { "arena": "my-game" }
+}
+```
+
+Each name under `worlds` is the `surface` of a `canvas`, and its value is the game's package. An app in a directory of its own gives the package in its `Cargo.toml` as a `path` dependency. Write this `app.contract` beside `app.json`:
+
+```contract
+type Marker = { at: number }
+
+component App:
+  resource marker = exactSurface("arena") as shape Marker
+  action left:
+    postMessage("left", "arena")
+  action right:
+    postMessage("right", "arena")
+  view:
+    column padding=16 gap=12:
+      canvas surface=arena() width=480 height=270 aria-label="Arena"
+      text `The marker is at ${marker.at}`
+      row gap=8:
+        button "Left" press=left
+        button "Right" press=right
+```
+
+Install [the presenters with the `surfaces` feature, and `spirv-val`](../contract/reference/docs/recipes/gpu-module.md#build-for-linux). Then `exact dev linux` opens the app and builds the game again after each save, and `exact build linux` writes `app` with the game beside it in `surface.so`. Keep the two files together, because the app refuses the `surface.so` of another build.
+
+`src/hosted.rs` connects the game to the app. `hosted_world` makes the game, `with_posts` turns the text of a `postMessage` into an input of the next tick, and `with_record` gives `exactSurface` a JSON object when it changed. The build runs `examples/bake_shaders.rs` for the game's shaders. To show a game without these two files, such as one made with `--starter 3d`, copy them from a new 2D game with the lines of its `Cargo.toml` that they need: `renderer = "baked"` under `[package.metadata.exact.world]`, the dependencies on `exact-game-hosted`, `exact-game-session` and `exact-gpu-device`, and the development dependency on `exact-game-bake`. Then change the messages and the record to those of your game.
+
+The canvas hears the mouse, and the keys while it has the focus. A game whose bindings name the wheel, such as `WheelDown`, takes the turns over its canvas. The game stands still while the canvas is hidden, and draws nothing when nothing changes. Up to four canvases run at a time. On Linux a game in an app has no sound, cannot capture the pointer for `PointerMotion`, starts anew on each launch, and cannot use `loadModel`, `unloadModel` or `requestPermission`.
+
 ### Android below API 33
 
 Apps with a game under `worlds` default to API 33 and ARM64. Set `host.android.minSdkVersion` in `app.json` to an integer from 30 (Android 11) through 36 supported by your NDK. For a direct APK on 32-bit Arm, [select `armeabi-v7a`](../contract/reference/APP-JSON.md#identity-and-install). Both ABIs default to Vulkan 1.1. A direct APK can [include OpenGL ES 3.1 as a fallback](../contract/reference/APP-JSON.md#identity-and-install) with `host.android.glesFallback`. Play builds require ARM64 and Vulkan 1.1. The standalone [`game.apk`](guide/CRATES.md) requires ARM64 and API 33.

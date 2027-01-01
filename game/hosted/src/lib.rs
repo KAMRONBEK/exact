@@ -116,6 +116,10 @@ pub trait FrameOverlay {
         Ok(false)
     }
 
+    /// Says that the host calls [`Self::continue_frame`] until it answers `false` before it shows a
+    /// picture, so the overlay may take several submissions for one.
+    fn host_continues(&mut self) {}
+
     /// Forward host replies for this live mount so the overlay can retire in-flight
     /// flight slots or track readbacks.
     fn on_replies(&mut self, _replies: &[Reply]) {}
@@ -392,6 +396,13 @@ impl HostedWorld {
         self.sound_sink = Some(Box::new(sink));
     }
 
+    /// Tells the overlay that this host calls [`Self::continue_overlay`] for each picture.
+    pub fn continues_overlays(&mut self) {
+        if let Some(overlay) = self.frame_overlay.as_mut() {
+            overlay.host_continues();
+        }
+    }
+
     /// A readback host finishes a split overlay before it samples the picture.
     /// Feed the previous submission's completion to `replies` first. The clock,
     /// simulation and public record advance only in `frame`.
@@ -587,6 +598,15 @@ impl HostedWorld {
                     released,
                 } if matches!(pad, Pad::Joined(_) | Pad::Left) || (focused && !released) => {
                     session.host_pad(*index, *pad).map_err(session_refusal)?;
+                }
+                // A wheel turns what is below the pointer, which need not have the focus.
+                Message::Device {
+                    event: DeviceEvent::Wheel(lines),
+                    released: false,
+                } => {
+                    session
+                        .canvas_wheel(*lines, [1.0; 2])
+                        .map_err(session_refusal)?;
                 }
                 Message::Device {
                     event,

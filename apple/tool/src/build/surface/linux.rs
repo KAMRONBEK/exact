@@ -1,12 +1,13 @@
-//! The library that a Linux or Windows window loads for an app's surfaces (LLP 1231.000 D11). Its crate
-//! links the same rows as the world table of an Apple app.
-use super::super::world::{linked, Linked};
+//! The library that a Linux or Windows window loads for an app's surfaces, and a Linux window for its
+//! games too (LLP 1231.000 D11). Its crate links the same rows as the world table of an Apple app.
+use super::super::world::world_audit::{read_world_manifest, world_setting};
+use super::super::world::{bake_worlds, linked, Linked};
 use super::*;
 
 const PACKAGE: &str = "exact-surface-library";
 
-/// Bakes the shaders of the app's surfaces and links their crates under `out`. Answers the
-/// library, and the files of those crates that it was built from.
+/// Bakes the shaders of the app's surfaces and games and links their crates under `out`. Answers
+/// the library, and the files of those crates that it was built from.
 pub fn library(
     root: &Path,
     app_dir: &Path,
@@ -21,7 +22,20 @@ pub fn library(
         patches,
         lock,
     } = linked(root, app_dir, rows)?;
-    let host = path_dependency(&engine.join("game/surface/linux"));
+    let games: Vec<_> = rows
+        .iter()
+        .filter(|(_, row)| drawer(row).is_none())
+        .collect();
+    // The library and a game share the type of a hosted world.
+    let linked = games
+        .iter()
+        .find_map(|(name, _)| engine_of(root, &dirs[*name], "exact-game-hosted", "game/hosted"));
+    let engine = linked.unwrap_or(engine);
+    let mut host = path_dependency(&engine.join("game/surface/linux"));
+    if !games.is_empty() {
+        let fields = host.as_table_mut().expect("a table");
+        fields.insert("features".into(), vec!["games"].into());
+    }
     dependencies.insert("exact-linux-surface".into(), host);
     let mut manifest = toml::toml! {
         [workspace]
@@ -46,14 +60,38 @@ pub fn library(
     if !patches.is_empty() {
         manifest.insert("patch".into(), patches.into());
     }
-    let mut table = String::from("exact_linux_surface::surface_table! {\n");
-    for (index, (name, path)) in rows.iter().enumerate() {
-        let file = shader_file(index);
-        writeln!(table, "    {name:?} => {path} => include_bytes!({file:?}),").unwrap();
-    }
-    table.push_str("}\n");
     fs::create_dir_all(out)?;
     let out = &out.canonicalize()?;
+    cargo(root)?;
+    let pinned = || cargo(root).expect("the toolchain was just read");
+    let (shaders, assets, _) = bake_worlds(root, rows, &dirs, ("vulkan", &pinned), out)?;
+    let mut table = String::from("exact_linux_surface::surface_table! {\n");
+    for (index, (name, path)) in rows.iter().enumerate() {
+        if drawer(path).is_some() {
+            let file = shader_file(index);
+            writeln!(table, "    {name:?} => {path} => include_bytes!({file:?}),").unwrap();
+        }
+    }
+    if !games.is_empty() {
+        table.push_str("    games:\n");
+    }
+    for (name, package) in &games {
+        let (shaders, assets) = (shaders.get(*name), assets.get(*name));
+        let manifest = read_world_manifest(&dirs[*name], package)?;
+        let capable = world_setting(&manifest, "capabilities").and_then(toml::Value::as_bool);
+        let krate = crate_name(package).ok_or_else(|| {
+            format!("worlds.{name} names {package}, which no Rust crate can have")
+        })?;
+        let bytes = |file: &String| format!("include_bytes!({file:?})");
+        let with_assets = match assets.is_some() || capable == Some(true) {
+            true => format!("Some({krate}::hosted_world_with_assets)"),
+            false => "None".into(),
+        };
+        let assets = assets.map_or("None".into(), |file| format!("Some({})", bytes(file)));
+        let shaders = shaders.map_or("&[]".into(), bytes);
+        writeln!(table, "    {name:?} => exact_linux_surface::games::Game {{ hosted: {krate}::hosted_world, hosted_with_assets: {with_assets}, assets: {assets} }} => {shaders},").unwrap();
+    }
+    table.push_str("}\n");
     let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
     fs::write(out.join("Cargo.toml"), written)?;
     fs::write(out.join("lib.rs"), table)?;
@@ -93,6 +131,10 @@ pub fn library(
         .ok_or_else(|| Failure::Internal("Cargo reported no library of the surfaces".into()))?;
     let inputs = fs::read_to_string(library.with_extension("d"))?;
     let inputs = sources(&inputs).filter(|file| !file.starts_with(out));
+    let bakers = games
+        .iter()
+        .map(|(name, _)| dirs[*name].join("examples/bake_shaders.rs"));
+    let inputs = inputs.chain(bakers.filter(|file| file.is_file()));
     Ok((library, inputs.collect()))
 }
 
