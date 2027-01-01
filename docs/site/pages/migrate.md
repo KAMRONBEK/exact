@@ -317,13 +317,14 @@ export async function statusCode(): Promise<number> {
   const token = await read("chat.session")
   if (!token) return 401
   const response = await fetch("https://chat.example.com/me", {
+    exactTimeout: 5000,
     headers: { Authorization: "Bearer " + token }
   })
   return response.status
 }
 ```
 
-The local collection cannot fill a Contract `{secret:chat.session}` header. Omit `exactTimeout` from `exact:http` options. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
+The actor gives the request five seconds, including redirects. If time runs out, the promise rejects with `kind` set to `"Timeout"`. The local collection cannot fill a Contract `{secret:chat.session}` header. On the web, use an [`auth.web` cookie session](sign-in.md#sign-in-on-the-web) and let the same-origin backend add the bearer.
 
 | Exact 2 feature | What to use in Exact 3 |
 | --- | --- |

@@ -994,3 +994,90 @@ fn account_readers_follow_their_window_and_login() {
         assert!(shows!(c, 0.));
     }
 }
+
+#[test]
+fn actor_deadline_cancels_a_buffered_account_request() {
+    let (_world, mut host) = client(
+        "macos",
+        r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+export function change(): number { return 42 }
+export async function visit(draft: string): Promise<number> {
+  if (!draft) return 0
+  try {
+    return (await fetch("http://127.0.0.1:PORT/api/me", {exactTimeout: 500})).status
+  } catch (e) { return (e as {kind:string}).kind === "Timeout" ? 1 : 2 }
+}
+"#,
+    );
+    host.sign_in(ACCOUNTS[0]);
+    let (request, done) = hold(&mut host, "timeout");
+    wait_value(&mut host, 1.);
+    assert!(host.carrier.cancels().contains(&request.id));
+    done(response(Vec::new(), Vec::new()));
+    host.settle();
+    assert_eq!(host.engine().resource("visits"), Some(&Value::Number(1.)));
+}
+
+#[test]
+fn actor_deadline_frees_a_slot_while_the_call_waits_for_another_reply() {
+    let (_world, mut host) = client(
+        "macos",
+        r#"
+import { fetch } from "exact:http"
+export const grants = "net.fetch http://127.0.0.1:PORT"
+const url = "http://127.0.0.1:PORT/api/me"
+export async function visit(draft: string): Promise<number> {
+  if (!draft) return 0
+  const other = fetch(url, {})
+  try {
+    await fetch(url + "?timed", {exactTimeout: 500})
+    return 2
+  } catch (e) {
+    if ((e as {kind:string}).kind !== "Timeout") return 3
+    return (await other).status
+  }
+}
+export async function change(): Promise<number> {
+  const pending = []
+  while (pending.length < 7) {
+    try { pending.push(fetch(url, {})) }
+    catch { await new Promise<void>(resolve => setTimeout(resolve, 1)) }
+  }
+  return (await pending[6]).status
+}
+"#,
+    );
+    host.sign_in(ACCOUNTS[0]);
+    hold_requests(&mut host, "timeout", 2);
+    let timed = host
+        .carrier
+        .held
+        .lock()
+        .unwrap()
+        .iter()
+        .find(|(request, _)| request.url.ends_with("?timed"))
+        .unwrap()
+        .0
+        .id;
+    let until = Instant::now() + Duration::from_secs(5);
+    loop {
+        let seen = host.signal.count();
+        host.origin.pump();
+        if host.carrier.cancels().contains(&timed) {
+            break;
+        }
+        host.signal.after(seen, until);
+        assert!(
+            host.signal.count() > seen,
+            "deadline did not wake the account host"
+        );
+    }
+    assert_eq!(host.carrier.held(), 1);
+    post(host.engine(), "write", None);
+    wait_held(&mut host, 8);
+    host.carrier.release();
+    wait_value(&mut host, 200.);
+    host.settle();
+}

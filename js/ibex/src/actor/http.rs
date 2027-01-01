@@ -21,8 +21,9 @@ use ibex_vm::Vm;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::{
     mpsc::{sync_channel, SyncSender},
-    Arc, Mutex,
+    Arc, Mutex, Weak,
 };
+use std::time::{Duration, Instant};
 
 /// The requests that one actor can have out.
 const LIMIT: usize = 8;
@@ -37,19 +38,36 @@ type SendRequest =
 
 enum Event {
     Complete(ResultBytes),
+    Timeout(Weak<()>),
     Head(HttpResponse, SyncSender<u64>, Owner),
     Chunk(u64, Result<Vec<u8>, CarrierError>),
 }
 
 /// The numbers name the promise that the reply settles.
 pub struct FetchReply(ActorInstance, usize, Event);
-pub struct Fetch(ActorInstance, usize, SendRequest);
+
+impl FetchReply {
+    pub fn timed_out(&self) -> bool {
+        matches!(self.2, Event::Timeout(_))
+    }
+}
+
+struct Slot {
+    number: u8,
+    timed: bool,
+}
+
+pub struct Fetch(ActorInstance, Slot, SendRequest);
 
 impl Fetch {
+    pub fn has_deadline(&self) -> bool {
+        self.1.timed
+    }
+
     pub fn send(self, transport: Arc<dyn HttpTransport>) -> FetchReply {
         let mut reply = None;
         (self.2)(transport, None, &mut |event| reply = Some(event));
-        FetchReply(self.0, self.1, reply.unwrap())
+        FetchReply(self.0, self.1.number.into(), reply.unwrap())
     }
 
     /// Keep the transport on this thread. Only an explicit pull may start a body read.
@@ -60,9 +78,66 @@ impl Fetch {
         mut post: impl FnMut(FetchReply),
     ) {
         (self.2)(transport, Some(owner), &mut |event| {
-            post(FetchReply(self.0.clone(), self.1, event))
+            post(FetchReply(self.0.clone(), self.1.number.into(), event))
         });
     }
+}
+
+fn request_deadline(vm: &mut Vm, options: Value, stream: bool) -> Result<Option<Instant>, Value> {
+    let atom = vm.roots.atoms.intern("exactTimeout");
+    let value = ibex_vm::object::get_prop_result(vm, options, atom, None)?;
+    if value.is_undefined() {
+        return Ok(None);
+    }
+    if stream {
+        return Err(vm.make_type_error("Use exact:http for exactTimeout"));
+    }
+    let Some(ms) = value
+        .as_f64()
+        .filter(|n| n.fract() == 0. && (1.0..=30_000.).contains(n))
+    else {
+        return Err(vm.make_type_error(
+            "exactTimeout must be a whole number of milliseconds from 1 through 30000",
+        ));
+    };
+    Ok(Some(Instant::now() + Duration::from_millis(ms as u64)))
+}
+
+// One owner covers the entire redirect chain. Only this receiver can post a
+// completion, even if the last hop races cancellation or ignores it.
+fn timed_fetch(
+    deadline: Instant,
+    owner: Owner,
+    post: &mut dyn FnMut(Event),
+    fetch: impl FnOnce() -> ResultBytes + Send,
+) {
+    if Instant::now() >= deadline {
+        return post(Event::Timeout(Weak::new()));
+    }
+    let running = Arc::new(());
+    let cleanup = Arc::downgrade(&running);
+    let (tx, rx) = sync_channel(1);
+    std::thread::scope(|scope| {
+        let worker = std::thread::Builder::new()
+            .name("exact.actor.deadline".into())
+            .spawn_scoped(scope, move || {
+                let _running = running;
+                let result = fetch();
+                let _ = tx.send((Instant::now(), result));
+            });
+        if let Err(error) = worker {
+            return post(Event::Complete(Err(CarrierError::Transport(
+                error.to_string(),
+            ))));
+        }
+        match rx.recv_timeout(deadline.saturating_duration_since(Instant::now())) {
+            Ok((finished, reply)) if finished < deadline => post(Event::Complete(reply)),
+            _ => {
+                owner.retain(|_| false);
+                post(Event::Timeout(cleanup));
+            }
+        }
+    });
 }
 
 fn serve(mut response: AdmittedResponse<'_>, owner: Owner, post: &mut dyn FnMut(Event)) {
@@ -93,12 +168,22 @@ pub(super) struct Exchanges {
     roots: Option<usize>,
     /// What each request that is out uploads, by the number of its promise.
     out: BTreeMap<usize, Option<Arc<Progress>>>,
-    requests: VecDeque<(usize, SendRequest)>,
+    // DNS can outlive a rejected promise. Count its worker until it exits.
+    retiring: Vec<Weak<()>>,
+    requests: VecDeque<(Slot, SendRequest)>,
     readers: BTreeMap<u64, Reader>,
     next_id: u64,
 }
 
 impl Exchanges {
+    fn free_slot(&mut self) -> Option<usize> {
+        self.retiring.retain(|worker| worker.strong_count() != 0);
+        if self.out.len() + self.retiring.len() >= LIMIT {
+            return None;
+        }
+        (0..LIMIT).find(|slot| !self.out.contains_key(slot))
+    }
+
     pub(super) fn open(&mut self, vm: &mut Vm) {
         self.roots = Some(vm.push_root(Value::UNDEFINED));
         for _ in 1..2 * LIMIT {
@@ -151,6 +236,14 @@ impl Exchanges {
 
     fn settle(&mut self, vm: &mut Vm, number: usize, event: Event) {
         let result = match event {
+            Event::Timeout(cleanup) => {
+                self.retiring.push(cleanup);
+                self.out.remove(&number);
+                vm.alloc_str("Timeout")
+                    .map_err(|_| vm.make_range_error("out of memory"))
+                    .and_then(|kind| wrap_frozen_binding(vm, &[("kind", Value::from_string(kind))]))
+                    .and_then(Err)
+            }
             Event::Complete(reply) => {
                 self.out.remove(&number);
                 match reply.and_then(|(response, written)| Ok((fitting(vm, response)?, written))) {
@@ -290,20 +383,28 @@ impl CapabilityResolver for Resolver {
                         ));
                     };
                     let stream = args.get(2) == Some(&Value::TRUE);
-                    let replies = if stream {
-                        Err("exact:fetch cannot write exactBodyTo. Use exact:http")
-                    } else {
-                        replies
-                    };
                     // Getters may themselves call fetch. Read all fields before claiming a number.
-                    let (method, headers, body, to) =
-                        http_options(vm, *options, Ok(upload::read), replies)?;
+                    let (deadline, options) = {
+                        let mut scope = vm.root_scope();
+                        let options = scope.root(*options);
+                        let vm = scope.vm();
+                        let deadline = request_deadline(vm, vm.root_at(options.index()), stream)?;
+                        let replies = if stream {
+                            Err("exact:fetch cannot write exactBodyTo. Use exact:http")
+                        } else if deadline.is_some() {
+                            Err("Omit exactTimeout when using exactBodyTo")
+                        } else {
+                            replies
+                        };
+                        let options = vm.root_at(options.index());
+                        (deadline, http_options(vm, options, Ok(upload::read), replies, true)?)
+                    };
+                    let (method, headers, body, to) = options;
                     let mut exchanges = exchanges.lock().unwrap();
                     let Some(roots) = exchanges.roots else {
                         return Err(vm.make_type_error("Call fetch inside the actor source"));
                     };
-                    let free = |number: &usize| !exchanges.out.contains_key(number);
-                    let Some(number) = (0..LIMIT).find(free) else {
+                    let Some(number) = exchanges.free_slot() else {
                         return Err(vm.make_type_error(&format!(
                             "dataActor has {LIMIT} requests out. Await one before starting another"
                         )));
@@ -323,9 +424,16 @@ impl CapabilityResolver for Resolver {
                     let send: SendRequest = Box::new(move |transport, owner, post| {
                         let http = ExactHttpCarrier::new(session, transport);
                         if !stream {
-                            return post(Event::Complete(
-                                http.fetch_to(&package, &url, &method, headers, body, limit, to),
-                            ));
+                            let fetch = move || {
+                                http.fetch_to(&package, &url, &method, headers, body, limit, to)
+                            };
+                            // Scripted replies advance only when the test driver answers.
+                            return match (deadline, owner) {
+                                (Some(deadline), Some(owner)) => {
+                                    timed_fetch(deadline, owner, post, fetch)
+                                }
+                                _ => post(Event::Complete(fetch())),
+                            };
                         }
                         let Some(owner) = owner else {
                             let why = "Run exact:fetch in a Linux app, a standalone Android app or a standalone Apple development app";
@@ -341,7 +449,11 @@ impl CapabilityResolver for Resolver {
                         };
                         serve(response, owner, post);
                     });
-                    exchanges.requests.push_back((number, send));
+                    let slot = Slot {
+                        number: number.try_into().unwrap(),
+                        timed: deadline.is_some(),
+                    };
+                    exchanges.requests.push_back((slot, send));
                     Ok(promise)
                 }),
             )
@@ -403,8 +515,8 @@ impl IbexActorRuntime {
     /// The oldest request that the host has not sent yet.
     pub fn take_fetch(&self) -> Option<Fetch> {
         let http = self.realm.as_ref()?.http.as_ref()?;
-        let (number, send) = http.lock().unwrap().requests.pop_front()?;
-        Some(Fetch(self.instance(), number, send))
+        let (slot, send) = http.lock().unwrap().requests.pop_front()?;
+        Some(Fetch(self.instance(), slot, send))
     }
 
     pub fn complete_fetch(&mut self, reply: FetchReply) {
