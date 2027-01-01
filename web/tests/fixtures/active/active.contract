@@ -1,5 +1,5 @@
 component Active:
   action tap:
-    focus()
+    hideWindow()
   view:
     button "Go" press=tap

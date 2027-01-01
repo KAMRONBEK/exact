@@ -3,7 +3,7 @@ source answer() -> number:
 component App:
   resource value = answer() as shape number else empty()
   action run:
-    focus()
+    hideWindow()
     relaunch()
   view:
     column:

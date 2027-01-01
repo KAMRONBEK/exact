@@ -254,12 +254,12 @@ fn handler_refusal_names_command_range_and_fix_and_preserves_output() {
     assert_eq!(result.verdict, Verdict::Findings);
     let d = &result.findings[0];
     assert_eq!(d.id, "web.static-required", "{d:?}");
-    assert!(d.message.contains("Command focus"), "{d:?}");
+    assert!(d.message.contains("Command hideWindow"), "{d:?}");
     assert_eq!(d.actual.as_deref(), Some("handler:0"));
     let range = d.range.as_ref().unwrap();
     assert!(range.file.ends_with("active.contract"));
     let imported = std::fs::read_to_string(app.join("active.contract")).unwrap();
-    assert_eq!(&imported[range.start..range.end], "focus");
+    assert_eq!(&imported[range.start..range.end], "hideWindow");
     assert!(!d.fixes.is_empty());
     assert!(!request.out.exists());
     let repaired = temp.path().join("app");

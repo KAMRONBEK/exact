@@ -116,7 +116,8 @@ plan	web-fixture/package-call	app	3	3	completion.modules=1 modules.send=1 send.m
 plan	web-fixture/pages	app	0	0
 plan	web-fixture/products	app	0	0
 plan	web-fixture/reach	app	0	0
-plan	web-fixture/refusals	app	1	1	command.relaunch=1
+default	plan	web-fixture/refusals	app	2	2	command.hideWindow=1 command.relaunch=1
+appkit	plan	web-fixture/refusals	app	1	1	command.relaunch=1
 plan	web-fixture/requests	app	0	0
 plan	web-fixture/requests	branches.contract	0	0
 plan	web-fixture/requests	joined-handler-index.contract	0	0
@@ -207,8 +208,9 @@ used	command.close	3
 used	command.copyText	7
 used	command.deliveryActivate	1
 used	command.fastSeek	6
-used	command.focus	171
+used	command.focus	170
 used	command.haptic	3
+used	command.hideWindow	1
 used	command.openURL	1
 used	command.openWindow	1
 used	command.postMessage	10
@@ -813,6 +815,7 @@ default	missing	handlers.event.durationchange	1	2
 default	missing	handlers.event.ended	1	2
 default	missing	handlers.event.ratechange	1	2
 default	missing	handlers.event.timeupdate	1	2
+default	missing	command.hideWindow	1	1
 default	missing	command.openURL	1	1
 missing	command.relaunch	1	1
 default	missing	command.showPopover	1	1

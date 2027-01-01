@@ -15,6 +15,7 @@ final class Listener {
   var buffer = Data()
   var automation = false
   func argument(_ key: String) -> String? { key == "--host-socket" && !automation ? nil : key }
+  func previewRequest(_: Listener, _: Data) -> [String: Any]? { nil }
   func act(_ bytes: Data) { answers.append(bytes == Data([42])) }
   func request(_ bytes: [UInt8]) {
     pipe.fileHandleForWriting.write(Data(bytes))
