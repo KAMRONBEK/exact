@@ -172,7 +172,9 @@ fn a_development_shell_splits_its_views_and_keeps_whole_languages() {
     let views = &built.result["regions"]["templates"];
     assert!(views["v1"].is_string(), "{views}");
 
-    let german = request.app.join("strings/de.json");
+    // The session names its inputs by their real paths, as the watcher does.
+    let app = request.app.canonicalize().unwrap();
+    let german = app.join("strings/de.json");
     let words = fs::read_to_string(&german).unwrap();
     fs::write(&german, words.replace("DE v1 0 ", "NEU v1 0 ")).unwrap();
     let edited = temp.path().join("edited");

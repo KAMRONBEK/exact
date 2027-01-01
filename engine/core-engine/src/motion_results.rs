@@ -18,6 +18,7 @@ pub(super) struct Motion {
     ticket: u32,
     node: u32,
     generation: u32,
+    #[cfg(exact_native)]
     height: f32,
     /// Until the host has asked with `take_awaited_motions`.
     #[cfg(feature = "motion-results")]
@@ -61,6 +62,7 @@ fn changes(scene: &Snapshot, revision: &Revision, motion: &Motion) -> bool {
 
 /// Whether a new box of the element starts a track of its own. Without a layout or height
 /// transition, content that pushes the element away leaves its motions alone.
+#[cfg(exact_native)]
 fn animates_box(scene: &Snapshot, motion: &Motion, row: &Node) -> bool {
     const HEIGHT: u32 = 8;
     const LAYOUT: u32 = 16;
@@ -68,6 +70,12 @@ fn animates_box(scene: &Snapshot, motion: &Motion, row: &Node) -> bool {
         .row::<exact_scene::Transform>(motion.node)
         .map_or(0, |(transform, _)| transform.transitions);
     timed & LAYOUT != 0 || timed & HEIGHT != 0 && row.height != motion.height
+}
+
+/// The other hosts refuse layout transitions, and `note_moving_edits` sees a new height.
+#[cfg(not(exact_native))]
+fn animates_box(_: &Snapshot, _: &Motion, _: &Node) -> bool {
+    false
 }
 
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
@@ -143,6 +151,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 #[cfg(feature = "motion-results")]
                 awaited: Some(Update::Still),
                 generation: item.map_or(0, |item| item.node.generation),
+                #[cfg(exact_native)]
                 height: item.map_or(0., |item| item.node.height),
                 exit: (node != 0 && item.is_none()).then(exit),
                 changed: 0,
@@ -246,10 +255,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             let live = scene.item(motion.node).map(|item| item.node);
             let gone = live.map(|node| node.generation) != Some(motion.generation);
-            if gone || changes(scene, revision, motion) {
+            if gone || changes(&scene, revision, motion) {
                 motion.changed = revision.header.revision;
             }
-            motion.height = live.map_or(0., |node| node.height);
+            #[cfg(exact_native)]
+            {
+                motion.height = live.map_or(0., |node| node.height);
+            }
             if gone {
                 motion.node = 0;
             }

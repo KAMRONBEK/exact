@@ -392,9 +392,13 @@ fn image_api_from(
         for line in implementation.lines() {
             if let Some(declaration) = line.strip_prefix("pub unsafe extern \"C\" fn ") {
                 let name = declaration.split('(').next().unwrap();
-                let count = source.matches(&format!("{name}(")).count();
+                // `host_hooks` adds the optional choice declarations.
+                let count = [source, selection::CHOICE_HEADER]
+                    .iter()
+                    .map(|header| header.matches(&format!("{name}(")).count())
+                    .sum::<usize>();
                 reject_if!(count != 1 =>
-                    "image export {name} has {count} declarations; restore exactly one in Session.h");
+                    "image export {name} has {count} declarations; restore exactly one in Session.h or CHOICE_HEADER");
             }
         }
     }

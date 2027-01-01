@@ -963,7 +963,8 @@ fn reader_cases(root: &std::path::Path) -> Vec<serde_json::Value> {
         ("deferred-store-check", "v + v"),
     ] {
         let store = if name == "deferred-store-check" {
-            "    n = 1 / (v == \"a\" ? 1 : 0)"
+            // A store inside a branch waits in `$stores`.
+            "    if v != \"\"\n      n = 1 / (v == \"a\" ? 1 : 0)"
         } else {
             "    n = 2"
         };
