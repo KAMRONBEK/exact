@@ -476,3 +476,106 @@ published('a saved strip position waits for the page and keeps its vertical offs
     await page.getByTestId('shelf').evaluate(node => { node.scrollTop = 36; });
     expect(await restore('Within')).toEqual(['arrived', 4567, 36, 0]);
   });
+
+for (const height of [0, 300]) {
+  published(`saved offsets with every row mounted, height ${height || 'auto'}`, `saved-${height}`,
+    `component App:
+  state h = 100
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    result = ""
+    scrollIntoView("rows", 40, behavior="instant", then=done)
+  action glide:
+    result = ""
+    scrollIntoView("rows", 60, offset=0, behavior="smooth", then=done)
+  action restore(key: number, by: number):
+    result = ""
+    scrollIntoView("rows", key, offset=by, behavior="instant", then=done)
+  view:
+    column width=390:
+      button "Jump" press=jump
+      button "Glide" press=glide
+      button "Zero" press=restore(40, 0)
+      button "Within" press=restore(40, 7)
+      button "Beyond" press=restore(40, 300)
+      button "End" press=restore(79, 0)
+      text result height=24 testId="result"
+      list id="rows" testId="rows" virtualized=true ${height ? 'height=300' : 'display="block" max-height="none"'} estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5 testId=\`row-\${i}\`
+`, '/', async page => {
+      for (const visit of ['open', 'reload', 'back']) {
+        if (visit === 'reload') await page.reload();
+        if (visit === 'back') {
+          await page.goto('about:blank');
+          await page.goBack();
+        }
+        if (!height) await page.evaluate(visit => {
+          document.documentElement.style.scrollPaddingTop = '20px';
+          // Body overflow applies to the viewport.
+          if (visit === 'reload') document.body.style.cssText = 'height:300px;overflow:hidden';
+          if (visit === 'back') {
+            // A static wrapper cannot scroll an absolutely positioned list.
+            const style = document.head.appendChild(document.createElement('style'));
+            style.textContent = `
+              :has(> #rows) { position: static !important; display: block !important; height: 40px; overflow: auto }
+              #rows { position: absolute !important; top: 200px }`;
+          }
+        }, visit);
+        expect(await page.locator('[data-testid^="row-"]').count()).toBe(80);
+        await page.getByRole('button', {name: 'Jump'}).evaluate(button => button.click());
+        await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+        expect(height ? await place(page, 40) : await page.getByTestId('row-40').evaluate(row =>
+          row.getBoundingClientRect().top)).toBe(25);
+        for (const [name, offset] of [['Zero', 0], ['Within', 7], ['Beyond', 300], ['End', null]]) {
+          await page.getByRole('button', {name}).evaluate(button => button.click());
+          await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+          const [position, edge, limit] = await page.evaluate(height => {
+            const list = document.querySelector('#rows');
+            const port = height ? list : document.scrollingElement;
+            const top = list.getBoundingClientRect().top;
+            const row = document.querySelector('[data-testid=row-40]');
+            return [height ? list.scrollTop : -top, row.getBoundingClientRect().top - (height ? top : 0),
+              port.scrollHeight - port.clientHeight - port.scrollTop];
+          }, height);
+          if (offset === null) expect(limit, visit).toBe(0);
+          else expect([position, edge], visit + name).toEqual([40 * 106 + offset, 6 - offset]);
+          expect(await page.getByTestId('result').textContent()).toBe('arrived');
+        }
+      }
+      if (!height) {
+        for (const nested of [true, false]) {
+          await page.reload();
+          await page.evaluate(nested => {
+            if (nested) {
+              // Visible overflow adds to scrollHeight but only the enclosing box can move the row.
+              const style = document.head.appendChild(document.createElement('style'));
+              style.textContent = `
+                button { height: 24px }
+                #rows { height: 300px !important; overflow: visible !important }
+                :has(> #rows) { display: block !important; height: 300px; overflow: auto; border: 5px solid; margin-top: 80px }`;
+            } else {
+              document.documentElement.style.overflow = 'clip visible';
+              document.body.style.cssText = 'height:300px;overflow:auto';
+            }
+          }, nested);
+          await page.getByRole('button', {name: 'Within'}).evaluate(button => button.click());
+          await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+          expect(await page.getByTestId('row-40').evaluate((row, nested) => {
+            const port = nested ? document.querySelector('#rows').parentElement : document.body;
+            return row.getBoundingClientRect().top - port.getBoundingClientRect().top - port.clientTop;
+          }, nested)).toBe(-1);
+          expect(await page.getByTestId('result').textContent()).toBe('arrived');
+        }
+        await page.reload();
+        await page.getByRole('button', {name: 'Glide'}).evaluate(button => {
+          button.click();
+          document.querySelector('[data-testid=row-60]').remove();
+        });
+        await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+        expect(await page.getByTestId('result').textContent()).toBe('removed');
+      }
+    });
+}

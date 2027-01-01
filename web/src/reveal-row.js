@@ -10,27 +10,48 @@ function seek([id,item,block,inline,behavior,,offset],key){
     const asked={block:block??'start',inline:inline??'nearest',behavior:behavior??'auto'};
     if(!state){
       let target=node.dataset.exactList==='true'&&[...node.children].find(child=>match(child.dataset.k));
-      if(!target)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;/*offset{*/
-      let saved;
+      if(!target)return/*development{*/ console.warn(`scrollIntoView: ${id} has no row ${expected}. Pass the id of a virtualized list and the key of one of its rows.`)/*}else{*//*}development*/;
+      /*results{*//*offset{*/const row=target;/*}else{*//*}offset*//*}else{*//*}results*//*offset{*/
+      let saved,page;
       if(offset!=null){
         const style=getComputedStyle(node);
         const across=style.display==='flex'&&style.flexDirection==='row',rtl=across&&style.direction==='rtl';
-        const max=across?node.scrollWidth-node.clientWidth:node.scrollHeight-node.clientHeight;
+        // When the list grows with the page, the row's place belongs to the enclosing scrollport.
+        let scroller=node;
+        const scrolls=(box,style)=>box.scrollHeight>box.clientHeight&&/auto|scroll|hidden/.test(style.overflowY);
+        if(!across&&!scrolls(node,style)){
+          scroller=null;
+          const parent=p=>p.assignedSlot??p.parentElement??p.getRootNode().host;
+          let {position}=style;
+          for(let p=parent(node);p&&position!=='fixed';p=parent(p)){
+            const outer=getComputedStyle(p),root=p===document.scrollingElement;
+            if(position==='absolute'&&outer.position==='static'&&!root)continue;
+            position=outer.position;
+            if(!root&&p===document.body&&getComputedStyle(document.documentElement).overflow==='visible')continue;
+            if(root||scrolls(p,outer)){
+              scroller=p;
+              break;
+            }
+          }
+        }
+        const max=across?node.scrollWidth-node.clientWidth:scroller&&scroller.scrollHeight-scroller.clientHeight;
         if(max>0){
           // With every row mounted there is no index. Measure from the outer margin.
-          const own=getComputedStyle(target),port=node.getBoundingClientRect(),box=target.getBoundingClientRect();
-          const from=across?node.scrollLeft+box.left-port.left-node.clientLeft:node.scrollTop+box.top-port.top-node.clientTop;
+          const own=getComputedStyle(target),box=target.getBoundingClientRect();
+          page=scroller!==node&&scroller===document.scrollingElement;
+          const port=scroller.getBoundingClientRect();
+          const from=across?node.scrollLeft+box.left-port.left-node.clientLeft:
+            scroller.scrollTop+box.top-(page?0:port.top+scroller.clientTop);
           const margin=parseFloat(across?rtl?own.marginRight:own.marginLeft:own.marginTop)||0;
           const to=Math.max(0,Math.min(max,(rtl?node.clientWidth-from-box.width:from)-margin+offset));
           saved=across?{left:rtl?-to:to}:{top:to};
-          // Reveal the list to its ancestors without first scrolling it to the row's alignment.
-          target=node;
+          target=scroller;
         }
       }
       /*}else{*//*}offset*//*results{*/
-      beginReveal(()=>revealAims(target,asked.block,asked.inline/*offset{*/,saved/*}else{*//*}offset*/));/*}else{*//*}results*/
-      target.scrollIntoView(asked);
-      /*offset{*/if(saved)node.scrollTo({...saved,behavior:asked.behavior});/*}else{*//*}offset*/
+      beginReveal(()=>/*offset{*/saved&&!revealShown(row)?null:/*}else{*//*}offset*/revealAims(target,asked.block,asked.inline/*offset{*/,saved/*}else{*//*}offset*/));/*}else{*//*}results*/
+      /*offset{*/if(!page)/*}else{*//*}offset*/target.scrollIntoView(asked);
+      /*offset{*/if(saved)target.scrollTo({...saved,behavior:asked.behavior});/*}else{*//*}offset*/
       return;
     }
     const i=state.next.findIndex(row=>match(row.key));

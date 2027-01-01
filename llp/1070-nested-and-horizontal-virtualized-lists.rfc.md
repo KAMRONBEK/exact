@@ -92,9 +92,11 @@ gave. Scroll padding, scroll margins and surrounding scrollers count as for
 any element. With an offset it scrolls the strip to the saved position and
 calls `scrollIntoView` on the strip itself. This moves the scrollers around
 the strip without aligning the card a second time. The completion action waits
-for all of them (LLP 1070.000). A list with its own scrollport that mounts
-every item uses the same rule, measuring the item's outer margin in place of
-an index.
+for all of them (LLP 1070.000). A list that mounts every item measures
+the item's outer margin in place of an index. If a vertical list grows with
+the page, the offset counts from that margin in the enclosing scrollport.
+Clamp the result to its scroll range. An omitted offset still uses the
+browser's alignment, including scroll padding and scroll margin.
 
 ## H4. The gap belongs to the index
 

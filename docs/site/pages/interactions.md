@@ -2008,7 +2008,21 @@ test "A keyed jump keeps the left edge clear":
 
 For a fixed distance, replace the percentage padding with `scroll-padding-left=20`. **Jump** then leaves 25 points clear, including in `exact test`. For the same space above a row in a vertical list, use `block="start"`, `scroll-padding-top=20` on the list and `scroll-margin-top=5` on the row. You can also use a percentage like `scroll-padding-top="10%"` to reserve a tenth of the visible height.
 
-On the web, if a vertical list builds every row and scrolls with the page, a jump to a key ignores `offset`. Give the list its own scrolling area with a height such as `height=300` to restore a saved position.
+In a vertical list, the same offset counts down from the top of the row’s space. On the web, use `display="block" max-height="none"` to scroll the page. Use `height=300` instead to scroll inside the list on any host. In either case, **Restore** moves 7 points into row 40. With a 6-point top margin, the first point of the row is above the visible area. If the saved position is past the end of the scroll range, the list stops at the end.
+
+```contract
+component App:
+  state h = 100
+  action restore:
+    scrollIntoView("rows", 40, offset=7, behavior="instant")
+  view:
+    column width=390:
+      button "Restore" press=restore
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=106:
+        for i in range(80) key=i:
+          view height=h margin-top=6:
+            text `Row ${i}`
+```
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 

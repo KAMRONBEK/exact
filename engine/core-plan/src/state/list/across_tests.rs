@@ -606,3 +606,41 @@ fn a_strip_distinguishes_a_start_reveal_from_a_saved_position() {
         assert_eq!(run(1, &[Value::Number(7.)]), start + 7.);
     }
 }
+
+#[test]
+fn vertical_saved_offsets_count_from_the_row_margin() {
+    for (height, range) in [
+        (r#"display="block" max-height="none""#, 0.),
+        ("height=300", 80. * 106. - 300.),
+    ] {
+        let mut s = boot_reveal(&format!(
+            r#"component App:
+  state h = 100
+  action restore(key: number, by: number):
+    scrollIntoView("rows", key, offset=by, behavior="instant")
+  view:
+    column width=390:
+      list id="rows" testId="rows" virtualized=true {height} estimated-item-height=106 scroll-padding-top=20:
+        for i in range(80) key=i:
+          view height=h margin-top=6 scroll-margin-top=5
+"#
+        ));
+        let id = s.target("rows").unwrap();
+        for (key, by) in [(40., 0.), (40., 7.), (40., 300.), (79., 0.)] {
+            s.action(
+                exact_plan::ActionsId(0),
+                &[Value::Number(key), Value::Number(by)],
+            )
+            .unwrap();
+            s.place_authored_lists().unwrap();
+            let (at, limit) = s.window_position(id).unwrap();
+            // Only the web page scrolls an unbounded list. The engine still
+            // maps the saved key to its full position before the host clamps it.
+            let (saved, within) = s.reading_row(id, key * 106.).unwrap();
+            assert_eq!(within, 0.);
+            let raw = s.reading_offset(id, &(saved, by)).unwrap();
+            assert_eq!(raw, key * 106. + by);
+            assert_eq!((at, limit), (raw.min(range), range), "{height} {key} {by}");
+        }
+    }
+}
