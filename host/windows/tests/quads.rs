@@ -868,3 +868,53 @@ fn seeded_translated_leaf_uses_a_small_layer_and_keeps_every_pixel() {
         }
     }
 }
+
+#[cfg(all(windows, feature = "uniform"))]
+#[test]
+fn seeded_composed_scroll_keeps_every_target_but_visits_only_visible_rows() {
+    use exact_windows::{Display, Program};
+
+    let plan = contract::compile_native(r##"component App:
+  state picked = -1
+  action pick(n: number):
+    picked = n
+  view:
+    list listStyle="none" scrollbar-width="none" width="100%" height="100%":
+      for n in range(120) key=n:
+        button press=pick(n) width="100%" appearance="none" height=48 flex-shrink=0 background-color=(n == picked ? "#ee4411" : "#eeeeee"):
+          text `Row ${n}`
+"##).unwrap();
+    let program = Program::admit(plan, "/").unwrap().with_directwrite();
+    for (size, dpi) in [((240, 192), 96), ((360, 288), 144)] {
+        let mut window = Display::open(&program, size, dpi, || {}).unwrap();
+        let show = |frame, _| Ok(frame);
+        window.dispatch(Input::Expose, show).unwrap();
+        let original = window.host.presented().unwrap().controls.clone();
+        assert_eq!(original.len(), 120);
+        for (by, offset) in [(2400., 2400), (-72., 2328)] {
+            window.dispatch(Input::Wheel(40, 40, by), show).unwrap();
+            let page = window.host.presented().unwrap();
+            assert_eq!(page.scrollers[0].offset, offset as f32);
+            assert_eq!(page.controls.len(), original.len());
+            for (before, after) in original.iter().zip(&page.controls) {
+                let mut expected = *before;
+                expected.rect.y -= offset;
+                assert_eq!(*after, expected);
+            }
+            // At most five rows, each with one label, and the port itself.
+            assert!(page.visited <= 11, "visited {}", page.visited);
+        }
+        let chosen = original[49].node;
+        window.dispatch(Input::Down(40, 48), show).unwrap();
+        window.dispatch(Input::Up(40, 48), show).unwrap();
+        let scene = window.host.snapshot();
+        assert_eq!(
+            scene
+                .row::<exact_scene::Paint>(chosen)
+                .unwrap()
+                .0
+                .background_light,
+            0xee4411ff
+        );
+    }
+}

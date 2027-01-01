@@ -21,6 +21,21 @@ impl ScrollRows {
     pub fn read(
         scene: &Snapshot,
         port: u32,
+        text: impl FnMut(&Node, f32) -> Option<Range<i32>>,
+    ) -> Option<Self> {
+        Self::scan(scene, port, false, text)
+    }
+
+    /// The compositor draws the labels from the scene. The presenter needs
+    /// their boxes for overlap, but does not copy their pixels on scroll.
+    pub fn composed(scene: &Snapshot, port: u32) -> Option<Self> {
+        Self::scan(scene, port, true, |_, _| None)
+    }
+
+    fn scan(
+        scene: &Snapshot,
+        port: u32,
+        composed: bool,
         mut text: impl FnMut(&Node, f32) -> Option<Range<i32>>,
     ) -> Option<Self> {
         let root = scene.item(port)?;
@@ -36,7 +51,7 @@ impl ScrollRows {
         let mut bands = Vec::with_capacity(root.children.len());
         let mut bottom = i32::MIN;
         for &id in &root.children {
-            let band = bounds(scene, id, root.node.x, top, &mut text)?;
+            let band = bounds(scene, id, root.node.x, top, composed, &mut text)?;
             bottom = bottom.max(band.end);
             bands.push(band.start..bottom);
         }
@@ -65,12 +80,23 @@ fn bounds(
     id: u32,
     x: f32,
     y: i32,
+    composed: bool,
     text: &mut impl FnMut(&Node, f32) -> Option<Range<i32>>,
 ) -> Option<Range<i32>> {
     let item = scene.item(id)?;
     let node = &item.node;
     if node.flags & (flag::EDITABLE | flag::SCROLLS) != 0 || scene.row::<ClipRect>(id).is_some() {
         return None;
+    }
+    // A centred label can start halfway down a pixel. Round outwards, leaving
+    // every input target subject to the whole-pixel rule below.
+    if composed && node.kind == Kind::Text as u32 {
+        if node.flags != 0 || !item.children.is_empty() {
+            return None;
+        }
+        let top = integral(node.y.floor())?;
+        let bottom = integral(node.y.ceil())? + integral(node.height.ceil())?;
+        return Some(y + top..y + bottom);
     }
     let x = x + node.x;
     let y = integral((y + integral(node.y)?) as f32)?;
@@ -85,7 +111,7 @@ fn bounds(
         Kind::Button => (),
         Kind::Box | Kind::Pressable => {
             for &child in &item.children {
-                let ink = bounds(scene, child, x, y, text)?;
+                let ink = bounds(scene, child, x, y, composed, text)?;
                 extent.start = extent.start.min(ink.start);
                 extent.end = extent.end.max(ink.end);
             }

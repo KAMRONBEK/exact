@@ -286,7 +286,7 @@ pub struct Painted {
 struct RowRun {
     revision: u64,
     palette: Palette,
-    bitmap: bool,
+    target: RowTarget,
     rows: ScrollRows,
     /// The control list of an earlier frame, kept for its allocation.
     spare: Mutex<Vec<Control>>,
@@ -374,17 +374,26 @@ impl Painted {
     }
 }
 
-pub(crate) fn paint_static<const HARDWARE: bool>(
+/// A static page whose presenter keeps the controls of rows outside the clip.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn paint_rows<const HARDWARE: bool>(
     view: &View<'_>,
     sampling: crate::frame::Sampling,
     navigation: &Navigation,
     palette: Palette,
     pixels: Vec<u32>,
+    native: &mut impl Native,
     quads: Option<&mut Vec<Quad>>,
     previous: Option<&Painted>,
 ) -> Painted {
-    let bitmap = quads.is_none();
-    let eligible = (HARDWARE || bitmap)
+    let target = if native.composes() {
+        RowTarget::Composed
+    } else if quads.is_none() {
+        RowTarget::Bitmap
+    } else {
+        RowTarget::Quads
+    };
+    let eligible = (HARDWARE || target != RowTarget::Quads)
         && view.pictures.is_empty()
         && view.menus.is_none_or(|m| m.layers().next().is_none())
         && view.focus.is_none()
@@ -395,14 +404,17 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
     #[cfg(feature = "custom-sidebar")]
     let eligible =
         eligible && (view.sidebar_host.is_none() || view.companion.custom_sidebar().is_none());
+    #[cfg(feature = "places")]
+    let eligible = eligible && (target != RowTarget::Composed || !view.places);
+    let bounds = Rect::new(0, 0, view.size.0 as i32, view.size.1 as i32);
     let reuse = previous.filter(|old| {
         eligible
             && old.rows.as_ref().is_some_and(|run| {
                 run.revision == view.companion.revision
                     && run.palette == palette
-                    && run.bitmap == bitmap
+                    && run.target == target
             })
-            && (old.frame.width, old.frame.height) == view.size
+            && old.frame.bounds() == native.grid().rect(bounds)
             && old.scrollers.len() == 1
     });
     let mut painted = paint_with::<HARDWARE>(
@@ -412,7 +424,7 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         palette,
         None,
         pixels,
-        &mut |_, _, _| false,
+        native,
         quads,
         &|_| Effect::default(),
         #[cfg(feature = "motion-ends")]
@@ -442,13 +454,31 @@ pub(crate) fn paint_static<const HARDWARE: bool>(
         }) {
             return painted;
         }
+        // A compositor draws the text from the retained scene. A floating box can
+        // still cover another row or take input when its own row is offscreen.
+        if target == RowTarget::Composed {
+            #[cfg(feature = "toggles")]
+            if !painted.labels.is_empty() {
+                return painted;
+            }
+            if !navigation.fixed.is_empty()
+                || view.companion.nodes.values().any(|meta| {
+                    meta.sticky || meta.href.is_some() || meta.text_decoration_line != 0
+                })
+            {
+                return painted;
+            }
+        }
         let port = painted.scrollers[0].node;
-        let bounds = |n: &exact_scene::Node, _| extent::bounds(view, n);
-        painted.rows = ScrollRows::read(view.snapshot, port, bounds).map(|rows| {
+        let rows = match target {
+            RowTarget::Composed => ScrollRows::composed(view.snapshot, port),
+            _ => ScrollRows::read(view.snapshot, port, |node, _| extent::bounds(view, node)),
+        };
+        painted.rows = rows.map(|rows| {
             Arc::new(RowRun {
                 revision: view.companion.revision,
                 palette,
-                bitmap,
+                target,
                 rows,
                 spare: Mutex::default(),
             })

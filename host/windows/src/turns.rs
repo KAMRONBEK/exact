@@ -755,13 +755,21 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 labels.ground.begin(spare);
                 #[cfg(feature = "forms")]
                 forms.paint_fields(host, &mut labels.fields);
-                let mut painted = host.stage_presented_layers::<HARDWARE>(
-                    pixels,
-                    labels,
-                    Some(&mut commands),
-                    &effect,
-                    player,
-                );
+                let paint =
+                    |pixels, labels: &mut crate::labels::Labels, commands: &mut Vec<Quad>| {
+                        #[cfg(feature = "uniform")]
+                        if plain && labels.composes() {
+                            return host.stage_composed_rows::<HARDWARE>(pixels, labels, commands);
+                        }
+                        host.stage_presented_layers::<HARDWARE>(
+                            pixels,
+                            labels,
+                            Some(commands),
+                            &effect,
+                            player,
+                        )
+                    };
+                let mut painted = paint(pixels, labels, &mut commands);
                 labels.ground.end(&mut painted.frame);
                 #[cfg(all(windows, feature = "uniform"))]
                 if let Some(uniform) = &mut labels.uniform {

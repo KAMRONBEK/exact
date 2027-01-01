@@ -198,6 +198,34 @@ impl Painted {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RowTarget {
+    Bitmap,
+    Quads,
+    Composed,
+}
+
+pub(crate) fn paint_static<const HARDWARE: bool>(
+    view: &View<'_>,
+    sampling: crate::frame::Sampling,
+    navigation: &Navigation,
+    palette: Palette,
+    pixels: Vec<u32>,
+    quads: Option<&mut Vec<Quad>>,
+    previous: Option<&Painted>,
+) -> Painted {
+    paint_rows::<HARDWARE>(
+        view,
+        sampling,
+        navigation,
+        palette,
+        pixels,
+        &mut |_, _, _| false,
+        quads,
+        previous,
+    )
+}
+
 pub(crate) fn paint_with<const HARDWARE: bool>(
     view: &View<'_>,
     sampling: crate::frame::Sampling,

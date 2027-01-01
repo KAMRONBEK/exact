@@ -22,6 +22,33 @@ fn furthest(scene: &Snapshot, node: u32, across: bool) -> Option<f32> {
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
+    /// Stage an unanimated page whose compositor draws its labels from the scene.
+    #[cfg(feature = "drawn-elsewhere")]
+    pub fn stage_composed_rows<const HARDWARE: bool>(
+        &self,
+        pixels: Vec<u32>,
+        native: &mut impl crate::paint::Native,
+        commands: &mut Vec<crate::paint::Quad>,
+    ) -> Painted {
+        // Index the opening page for its first scroll. An edit invalidates the old
+        // geometry, and a page that keeps changing may never scroll again.
+        if self.presented.is_some() && self.unshown.is_some() {
+            return self.stage_native_layers::<HARDWARE>(pixels, native, Some(commands), |_| {
+                Effect::default()
+            });
+        }
+        crate::paint::paint_rows::<HARDWARE>(
+            &self.view(),
+            self.sampling,
+            &self.navigation,
+            self.palette(),
+            pixels,
+            native,
+            Some(commands),
+            self.presented.as_ref(),
+        )
+    }
+
     /// GTK keeps the live offset and reports only travel the engine observes.
     pub fn scroll_quiet_interval(&self, node: u32) -> Option<(f64, f64)> {
         self.engine.scroll_quiet_interval(node)
