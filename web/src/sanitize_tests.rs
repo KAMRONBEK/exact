@@ -404,7 +404,7 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
                     let style_const = in_style
                         && matches!(
                             (file_name, name),
-                            ("output.rs", "DOCUMENT_BASE_CSS") | ("uniform.rs", "CSS")
+                            ("output.rs", "DOCUMENT_BASE_CSS") | ("uniform.rs", "css")
                         );
                     let route_launch_js = in_script
                         && file_name == "route_requests.rs"
