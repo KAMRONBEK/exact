@@ -283,7 +283,7 @@ preview "Empty"(setup="words/empty"):
     #[test]
     #[ignore = "opens two Swift previews on the Simulator named by EXACT_SIM"]
     fn ios_preview_stores_survive_edits_and_reset_independently() {
-        use super::super::{pid_alive, IosRunner};
+        use super::super::{pid_alive, InputWatch, IosRunner};
         use std::time::{Duration, Instant};
 
         let app = tempfile::tempdir().unwrap();
@@ -385,7 +385,7 @@ func threeWords(_ folder: URL) throws {
         let launched = three.launched_pid.unwrap();
         let settings =
             r#", width=320, height=400, scheme="dark", text-scale=1.5, reduced-motion=true"#;
-        let save = |path: &str| [root.join(path)].into_iter().collect();
+        let save = |path: &str| InputWatch::saving(root, path);
         let check = |runner: &IosRunner| {
             let dir = runner.listener.as_ref().expect("setup preview listener");
             let display = super::super::ios::preview(dir.path(), &serde_json::json!(true)).unwrap();
@@ -418,7 +418,7 @@ func threeWords(_ folder: URL) throws {
         }
         let mut edit = |options: &str| {
             write("words.contract", &source.replace(settings, options));
-            three.reload(Some(&save("words.contract"))).unwrap();
+            three.reload(Some(&mut save("words.contract"))).unwrap();
             check(&three)
         };
         assert_eq!(edit(&settings.replace("320", "300"))["width"], 300);
@@ -440,11 +440,11 @@ func threeWords(_ folder: URL) throws {
         // display change must now reopen the preview with the same data.
         fs::remove_file(&socket).unwrap();
         fs::write(&socket, "").unwrap();
-        three.reload(Some(&save("words.contract"))).unwrap();
+        three.reload(Some(&mut save("words.contract"))).unwrap();
         assert_eq!(three.launched_pid, Some(launched));
         fs::remove_file(original.join("seen")).unwrap();
         write("words.contract", &source.replace("320", "300"));
-        three.reload(Some(&save("words.contract"))).unwrap();
+        three.reload(Some(&mut save("words.contract"))).unwrap();
         assert_ne!(three.launched_pid, Some(launched));
         assert_eq!(seen(&three, "2 two,three"), original);
         fs::remove_file(original.join("seen")).unwrap();
@@ -452,7 +452,7 @@ func threeWords(_ folder: URL) throws {
             "words.contract",
             &source.replace("text value", "text value padding=8"),
         );
-        three.reload(Some(&save("words.contract"))).unwrap();
+        three.reload(Some(&mut save("words.contract"))).unwrap();
         assert_eq!(seen(&three, "2 two,three"), original);
         let pid = three.launched_pid.unwrap();
         write(file, "import Foundation\nfunc threeWords(_ folder: URL) throws {\n  throw NSError(domain: \"seed failed\", code: 1)\n}\n");
@@ -465,7 +465,7 @@ func threeWords(_ folder: URL) throws {
         let error = three.reload(None).unwrap_err().to_string();
         assert!(error.contains("threeWords.swift:2:"), "{error}");
         write(file, fixture);
-        three.reload(Some(&save(file))).unwrap();
+        three.reload(Some(&mut save(file))).unwrap();
         assert_eq!(three.launched_pid, Some(pid));
         three.reload(None).unwrap();
         let reset = seen(&three, "3 one,two,three");
@@ -666,11 +666,11 @@ func threeWords(_ folder: URL) throws {
                             .map_err(|e| e.to_string())?;
                         ios.stamp_and_launch(host).map_err(|e| e.to_string())?;
                     } else {
-                        let changes = [root.join("app.contract")].into_iter().collect();
+                        let mut changes = InputWatch::saving(root, "app.contract");
                         if matches!(step, InterruptedSave) {
                             let sim = ios.active_sim.clone().unwrap();
                             ios.active_sim.as_mut().unwrap().udid = "missing-simulator".into();
-                            let error = ios.reload(Some(&changes)).unwrap_err().to_string();
+                            let error = ios.reload(Some(&mut changes)).unwrap_err().to_string();
                             ios.active_sim = Some(sim);
                             assert!(error.contains("missing-simulator"), "{error}");
                             let generations = fs::read_dir(&ios.run_root)
@@ -687,7 +687,7 @@ func threeWords(_ folder: URL) throws {
                                 .to_owned();
                             assert_eq!(generations, [live], "{error}");
                         }
-                        ios.reload((!reset).then_some(&changes))
+                        ios.reload((!reset).then_some(&mut changes))
                             .map_err(|e| e.to_string())?;
                     }
                     Ok((

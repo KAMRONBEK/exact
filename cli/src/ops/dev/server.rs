@@ -1,7 +1,7 @@
 //! Local HTTP dev server with run-unique generations, `routes.json` resolution,
 //! and response-only reload injection so `exact-static-web` stays untouched (LLP 1199 D4).
 
-use super::runs;
+use super::{runs, watch::InputWatch};
 use exact_op::Verdict;
 use rustix::event::{poll, PollFd, PollFlags};
 use std::{
@@ -117,6 +117,8 @@ pub struct BuildOutcome {
     pub warnings: Vec<String>,
     /// The site and its warnings are what the last build reported.
     pub repeated: bool,
+    /// A newer save replaced this build before it was published.
+    pub superseded: bool,
 }
 
 pub struct DevServer {
@@ -134,7 +136,7 @@ pub struct DevServer {
     warnings: Vec<String>,
     /// The last `app.rs` compile error kept off screen while a working build stayed up.
     last_app_code_error: Option<String>,
-    /// The last build, if it matched the shown one. The next build links its assets from here.
+    /// The last build that passed, if it was not published.
     unshown: Option<PathBuf>,
     workers: Vec<(Wake, JoinHandle<()>)>,
     /// The port of the preview origin, which stays the same once a page has needed it.
@@ -274,24 +276,34 @@ impl DevServer {
     }
 
     /// Build again and reload every open page.
+    #[cfg(test)]
     pub fn rebuild(&mut self) -> BuildOutcome {
-        self.publish(true, None)
+        self.publish(true, None, || false)
     }
 
     /// Build again, and reload the open pages only if the site changed. A change to a file that
     /// the site does not use leaves them, and what is typed in them, as they are.
     pub fn refresh(&mut self) -> BuildOutcome {
-        self.publish(false, None)
+        self.publish(false, None, || false)
     }
 
-    pub fn refresh_inputs(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> BuildOutcome {
-        let only = changed
+    /// Refresh after a save, or rebuild if a person asked for it. The site stays as it is if a
+    /// newer save has replaced this one.
+    pub fn refresh_inputs(&mut self, inputs: &mut InputWatch) -> BuildOutcome {
+        let only = inputs
+            .changed()
             .filter(|paths| paths.len() == 1)
-            .and_then(|paths| paths.first());
-        self.publish(false, only.map(PathBuf::as_path))
+            .and_then(|paths| paths.first().cloned());
+        let asked = inputs.changed().is_none();
+        self.publish(asked, only.as_deref(), || inputs.superseded())
     }
 
-    fn publish(&mut self, force: bool, changed: Option<&Path>) -> BuildOutcome {
+    fn publish(
+        &mut self,
+        force: bool,
+        changed: Option<&Path>,
+        superseded: impl FnOnce() -> bool,
+    ) -> BuildOutcome {
         self.generation += 1;
         let gen = self.generation;
         let started = SystemTime::now();
@@ -353,25 +365,6 @@ impl DevServer {
                     envelope.text,
                 )
             };
-        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
-        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
-            let _ = fs::remove_dir_all(&out);
-            if !warnings.is_empty() {
-                summary = warnings.join("\n\n");
-                warnings.clear();
-            }
-            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
-            self.last_app_code_error = Some(summary.clone());
-            return BuildOutcome {
-                source_paths,
-                passed: false,
-                revision: active.revision.clone(),
-                summary,
-                warnings,
-                repeated,
-            };
-        }
-        self.last_app_code_error = None;
         let ios_candidate = self
             .ios_compiler
             .as_deref_mut()
@@ -392,6 +385,45 @@ impl DevServer {
                             || prev.sites != candidate.sites
                     })
             });
+        // A translation is written in a few milliseconds and reloads no page, so it never waits.
+        if translation.is_none() && superseded() {
+            // The next translation edit would start from this build instead of the published one.
+            self.session.forget_translation();
+            if passed {
+                self.keep_unshown(Some(out));
+            } else {
+                let _ = fs::remove_dir_all(&out);
+            }
+            return BuildOutcome {
+                source_paths,
+                passed,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated: true,
+                superseded: true,
+            };
+        }
+        // An error in `app.rs` leaves the running web app untouched (LLP 1279 D2).
+        if app_code_error && !active.retained.is_empty() && active.error_html.is_none() {
+            let _ = fs::remove_dir_all(&out);
+            if !warnings.is_empty() {
+                summary = warnings.join("\n\n");
+                warnings.clear();
+            }
+            let repeated = !force && self.last_app_code_error.as_deref() == Some(summary.as_str());
+            self.last_app_code_error = Some(summary.clone());
+            return BuildOutcome {
+                source_paths,
+                passed: false,
+                revision: active.revision.clone(),
+                summary,
+                warnings,
+                repeated,
+                superseded: false,
+            };
+        }
+        self.last_app_code_error = None;
         let mut next = ActiveState {
             translation,
             retained: active.retained.clone(),
@@ -425,9 +457,7 @@ impl DevServer {
         self.warnings.clone_from(&warnings);
         // A refused build leaves the assets of the last good one in use.
         if passed {
-            let unshown = (!publish_web).then(|| out.clone());
-            let old = std::mem::replace(&mut self.unshown, unshown);
-            let _ = old.map(fs::remove_dir_all);
+            self.keep_unshown((!publish_web).then(|| out.clone()));
         }
         if !publish_web {
             revision.clone_from(&active.revision);
@@ -472,7 +502,14 @@ impl DevServer {
             summary,
             warnings,
             repeated,
+            superseded: false,
         }
+    }
+
+    /// The assets of the next build are links to the last one, so that stays until then.
+    fn keep_unshown(&mut self, out: Option<PathBuf>) {
+        let old = std::mem::replace(&mut self.unshown, out);
+        let _ = old.map(fs::remove_dir_all);
     }
 
     pub fn shutdown(&mut self) {

@@ -111,6 +111,9 @@ fn listed(name: &str) -> bool {
     !matches!(name, "target" | "node_modules") && !name.starts_with('.') && !name.ends_with(".log")
 }
 
+/// How long saves can hold back what was built, from the first build that they replaced.
+const HOLD: Duration = Duration::from_secs(2);
+
 type Stamp = (u64, Option<SystemTime>, (u64, u64));
 
 /// Leave room for filesystems that round timestamps to two seconds.
@@ -118,6 +121,9 @@ const TIME_STEP: Duration = Duration::from_secs(2);
 
 /// The largest input whose contents are compared, in bytes. Every look reads them again.
 const FRESH_SIZE: u64 = 1 << 20;
+
+/// The same for an input that did not change lately, which is read once.
+const SETTLED_SIZE: u64 = 1 << 16;
 
 #[derive(Default, PartialEq, Eq)]
 struct Snapshot {
@@ -149,7 +155,13 @@ pub struct InputWatch {
     /// The last capture began before the build read any inputs.
     captured: SystemTime,
     fresh: Fresh,
+    /// The contents of the other inputs up to [`SETTLED_SIZE`], read again when the stamp changes.
+    settled: BTreeMap<PathBuf, (Stamp, Option<u64>)>,
     changed: Option<BTreeSet<PathBuf>>,
+    /// Whether something that the last build made was not shown, because of a newer save.
+    skipped: bool,
+    /// When the first of the builds in a row that were not shown ended.
+    held: Option<SystemTime>,
 }
 
 /// The contents of the inputs up to [`FRESH_SIZE`] that changed shortly before a capture. A second
@@ -230,7 +242,10 @@ impl InputWatch {
                 since: captured,
                 files: Vec::new(),
             },
+            settled: BTreeMap::new(),
             changed: None,
+            skipped: false,
+            held: None,
         };
         watch.remember();
         watch
@@ -246,10 +261,47 @@ impl InputWatch {
             .chain([&self.surface_path])
     }
 
-    /// The inputs that the running build has to look at again. `None` means all of them, because a
-    /// person asked for the build.
+    /// The inputs that the running build has to look at again, also those of the builds before it
+    /// that were not shown. `None` means all of them, because a person asked for the build.
     pub fn changed(&self) -> Option<&BTreeSet<PathBuf>> {
         self.changed.as_ref()
+    }
+
+    /// Whether a save has replaced what the running build read. Ask just before showing what it
+    /// made, and show nothing if so. The save stays pending, and [`Self::rebuild`] builds it next.
+    /// A build that a person asked for is always shown, and so is one after [`HOLD`].
+    pub fn superseded(&mut self) -> bool {
+        let over = |since: SystemTime| since.elapsed().map_or(true, |held| held >= HOLD);
+        if self.changed.is_none() || self.held.is_some_and(over) {
+            return false;
+        }
+        // An input that this build found has no earlier stamp to compare.
+        self.scratch.capture_into(
+            &self.root,
+            &self.surface_path,
+            self.seen.imports.iter().map(|(path, _)| path),
+            self.data_dir.as_deref(),
+        );
+        // A file that was written again with the same contents replaces nothing.
+        let known = |path: &PathBuf| {
+            let mut fresh = self.fresh.files.iter();
+            let fresh = fresh.find(|(file, _)| file == path).map(|(_, known)| known);
+            let known = fresh.or_else(|| self.settled.get(path).map(|(_, known)| known));
+            known.is_some_and(|known| known.is_some() && digest(path) == *known)
+        };
+        let newer = !self.differing().iter().all(known);
+        if newer {
+            self.skipped = true;
+            self.held.get_or_insert_with(SystemTime::now);
+        }
+        newer
+    }
+
+    #[cfg(all(test, target_os = "macos"))]
+    pub(super) fn saving(app: &Path, path: &str) -> Self {
+        let mut watch = Self::new(app);
+        watch.changed = Some([app.join(path)].into());
+        watch
     }
 
     /// The inputs that are not as the last build found them.
@@ -287,20 +339,30 @@ impl InputWatch {
         paths
     }
 
-    /// Keep the contents of each input whose stamp a later save could repeat.
+    /// Keep the contents of the inputs. A later save could repeat the stamp of a recent one.
     fn remember(&mut self) {
         let since = self.captured;
-        let recent = |path: &&PathBuf| {
-            fs::metadata(path).is_ok_and(|meta| {
-                let at = changed(&meta).or_else(|| meta.modified().ok());
-                meta.is_file()
-                    && meta.len() <= FRESH_SIZE
-                    && at.is_none_or(|at| at + TIME_STEP > since)
-            })
-        };
-        let files = self.stamped().filter(recent);
-        let files = files.map(|path| (path.clone(), digest(path))).collect();
+        let mut before = std::mem::take(&mut self.settled);
+        let (mut files, mut settled) = (Vec::new(), BTreeMap::new());
+        for path in self.stamped() {
+            let Ok(meta) = fs::metadata(path) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() > FRESH_SIZE {
+                continue;
+            }
+            let at = changed(&meta).or_else(|| meta.modified().ok());
+            if at.is_none_or(|at| at + TIME_STEP > since) {
+                files.push((path.clone(), digest(path)));
+            } else if meta.len() <= SETTLED_SIZE {
+                let now = stamp(path, meta, true);
+                let same = before.remove(path).filter(|(then, _)| *then == now);
+                let known = same.unwrap_or_else(|| (now, digest(path)));
+                settled.insert(path.clone(), known);
+            }
+        }
         self.fresh = Fresh { since, files };
+        self.settled = settled;
     }
 
     /// Whether the inputs that changed shortly before the last build still have their contents.
@@ -450,6 +512,7 @@ impl InputWatch {
                 self.data_dir.as_deref(),
             );
             if !manual
+                && !self.skipped
                 && self.scratch == self.seen
                 && self
                     .ts_imports
@@ -463,7 +526,13 @@ impl InputWatch {
             {
                 return;
             }
-            self.changed = (!manual).then(|| self.differing());
+            let mut changed = (!manual).then(|| self.differing());
+            if !std::mem::take(&mut self.skipped) {
+                self.held = None;
+            } else if let (Some(changed), Some(skipped)) = (&mut changed, self.changed.take()) {
+                changed.extend(skipped);
+            }
+            self.changed = changed;
             if self.ts_imports.is_some() {
                 self.watch_typescript();
             }
@@ -647,5 +716,7 @@ fn walk(dir: &Path, entries: &mut Vec<(PathBuf, Stamp)>, data_dir: Option<&Path>
 
 #[cfg(test)]
 mod publisher_tests;
+#[cfg(test)]
+mod superseded_tests;
 #[cfg(test)]
 mod tests;

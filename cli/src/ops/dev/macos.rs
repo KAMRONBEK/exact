@@ -130,7 +130,7 @@ impl MacosRunner {
             }
         }
         // Invalidate the shortcut before a full build in case a native edit fails.
-        self.preview_key = None;
+        let open_preview = self.preview_key.take();
         eprintln!("exact dev (macOS): stamping and launching native AppKit host...");
         let next_gen = self.generation + 1;
         let mut paths = Vec::new();
@@ -150,6 +150,11 @@ impl MacosRunner {
         );
         inputs.observe(SourceTarget::Macos, paths, product.is_ok());
         let (mut product, preview) = product?;
+        if self.is_running() && inputs.superseded() {
+            self.preview_key = open_preview;
+            Self::prune_generation_bundle(&self.cache_dir, &product.bundle);
+            return Ok(());
+        }
         let candidate = preview::prepare(
             &self.app,
             preview.as_ref().and_then(|p| p.launch.setup()),
@@ -241,6 +246,9 @@ impl MacosRunner {
         }
         // Keep native dependencies observed by the last full build.
         inputs.observe(SourceTarget::Macos, paths, false);
+        if inputs.superseded() {
+            return Some(Ok(()));
+        }
         Some(update_preview(dir.path(), &edit))
     }
 
@@ -297,6 +305,9 @@ impl MacosRunner {
         inputs.observe(SourceTarget::Macos, built.files, false);
         if let Some(state) = self.code.as_mut() {
             state.files = files;
+        }
+        if inputs.superseded() {
+            return Some(Ok(()));
         }
         if new_code == prev_code {
             eprintln!("exact dev (macOS): nothing in the app changed, so it keeps running");
@@ -480,5 +491,67 @@ impl Drop for MacosRunner {
         if let (Some(_), Some(bundle)) = (&self.preview, &self.current_bundle) {
             Self::prune_generation_bundle(&self.cache_dir, bundle);
         }
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::io::{BufRead, BufReader};
+    use std::os::unix::net::UnixListener;
+
+    /// Seed: without the question before the update, the open preview gets the first save.
+    #[test]
+    fn seeded_a_newer_save_keeps_the_open_preview() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path().canonicalize().unwrap();
+        let manifest = r#"{"app":{"id":"org.example.row","name":"Row"}}"#;
+        fs::write(app.join("app.json"), manifest).unwrap();
+        let entry = app.join("app.contract");
+        let save = |width: u32| {
+            let text = format!(
+                "component App:\n  view:\n    text \"Row\"\n\npreview \"Row\"(width={width}, height=80):\n  App()\n"
+            );
+            fs::write(&entry, text).unwrap();
+        };
+        save(100);
+        let mut session = contract::CompileSession::new();
+        let compiled = session.compile_dev_preview(&entry, "macos", "Row").unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) = compiled else {
+            panic!("expected one plan");
+        };
+
+        let listener = make_listener(true).unwrap();
+        let shown = listener.as_ref().unwrap().path().join("preview.json");
+        let socket = UnixListener::bind(listener_socket(&listener).unwrap()).unwrap();
+        std::thread::spawn(move || {
+            for mut client in socket.incoming().flatten() {
+                let _ = BufReader::new(&client).read_line(&mut String::new());
+                let _ = client.write_all(b"{\"applied\":true}\n");
+            }
+        });
+        let mut mac = MacosRunner::new(app.clone());
+        mac.preview = Some("Row".into());
+        mac.preview_key = Some(Box::new(PreviewKey {
+            now: None,
+            plan: exact_toolchain::digest(&plan.encode()),
+            setup: None,
+        }));
+        mac.listener = listener;
+        mac.child = Some(Command::new("sleep").arg("60").spawn().unwrap());
+
+        let mut inputs = InputWatch::new(&app);
+        save(200);
+        let mut updated = Vec::new();
+        inputs.rebuild(false, |inputs| {
+            if updated.is_empty() {
+                save(300);
+            }
+            let result = mac.reload_preview(inputs);
+            result.expect("an edit of the preview alone").unwrap();
+            updated.push(shown.is_file());
+        });
+        assert_eq!(updated, [false, true]);
+        assert!(fs::read_to_string(&shown).unwrap().contains("300"));
     }
 }

@@ -317,27 +317,34 @@ pub fn run(request: &Request) -> Outcome {
             last_poll = Instant::now();
             let mut scan = last_poll;
             inputs.rebuild(manual, |inputs| {
+                // A save during the build that a person asked for starts another, which is a save's.
+                let manual = inputs.changed().is_none();
                 // A log of this output can be one of the watched files.
                 if interactive || server.is_none() {
                     eprintln!("exact dev: rebuilding...");
                 }
                 if let Some(s) = server.as_mut() {
-                    let built = if manual { s.rebuild() } else { s.refresh_inputs(inputs.changed()) };
+                    let built = s.refresh_inputs(inputs);
+                    let superseded = built.superseded;
                     report_build(inputs, built);
+                    // The other hosts would build the same old sources.
+                    if superseded {
+                        return;
+                    }
                 }
                 if ios.active_sim.is_some() || phone.is_some() {
                     ios::observe(inputs, &ios);
                 }
                 if let Some(phone) = &mut phone {
                     ios.generation += 1;
-                    if let Err(error) = phone.reload(request, manual) {
+                    if let Err(error) = phone.reload(request, inputs) {
                         eprintln!("exact dev (iPhone): {error} Press r or restart the command to rebuild.");
                     }
                 }
                 if manual && ios.store.is_none() {
                     ios.running = None;
                 }
-                if let Err(err) = ios.reload(inputs.changed()) {
+                if let Err(err) = ios.reload(Some(inputs)) {
                     report_ios_error(request, err);
                 }
                 inputs.observe(SourceTarget::Ios, ios.code_files.clone(), false);
@@ -721,7 +728,8 @@ impl IosRunner {
         Ok(Some(host))
     }
 
-    fn reload(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> exact_apple_tool::Result<()> {
+    /// Without `inputs`, a person asked for the build.
+    fn reload(&mut self, mut inputs: Option<&mut InputWatch>) -> exact_apple_tool::Result<()> {
         if self.active_sim.is_none() {
             return Ok(());
         }
@@ -733,7 +741,7 @@ impl IosRunner {
         {
             return Ok(());
         }
-        if let Some(result) = self.reload_app_code(changed) {
+        if let Some(result) = self.reload_app_code(inputs.as_deref_mut()) {
             return result;
         }
         let host = self.preflight(io::stderr());
@@ -741,19 +749,23 @@ impl IosRunner {
             self.installed = None;
         }
         let host = host?;
+        let changed = inputs.as_deref().and_then(InputWatch::changed);
         let reset = self.store.is_some() && changed.is_none();
-        self.stamp(Some(host), self.running.is_some(), reset)
+        let saved = inputs.filter(|_| self.running.is_some());
+        self.stamp(Some(host), saved, self.running.is_some(), reset)
     }
 
     /// Compiles `app.rs` alone if nothing else changed, puts the library into the installed app
     /// and starts that again at its page. `None` means that the app needs a whole build.
     fn reload_app_code(
         &mut self,
-        changed: Option<&BTreeSet<PathBuf>>,
+        inputs: Option<&mut InputWatch>,
     ) -> Option<exact_apple_tool::Result<()>> {
+        let inputs = inputs?;
+        let changed = inputs.changed()?;
         let (sim, installed) = (self.active_sim.clone()?, self.installed.as_ref()?);
-        let only_code = changed?.iter().all(|path| self.code_files.contains(path));
-        if !only_code || changed?.is_empty() || app_code::file(&self.app).is_none() {
+        let only_code = changed.iter().all(|path| self.code_files.contains(path));
+        if !only_code || changed.is_empty() || app_code::file(&self.app).is_none() {
             return None;
         }
         self.launched_pid.filter(|pid| pid_alive(*pid))?;
@@ -775,6 +787,10 @@ impl IosRunner {
             Err(why) => return refused(why),
         };
         let code = exact_toolchain::digest(&fs::read(&built.library).ok()?);
+        if inputs.superseded() {
+            self.code_files = built.files;
+            return Some(Ok(()));
+        }
         let same = code == installed.code;
         let (container, identifier) = (installed.container.clone(), installed.identifier.clone());
         // Without a full success below, the next build is a whole one.
@@ -821,12 +837,13 @@ impl IosRunner {
     }
 
     fn stamp_and_launch(&mut self, host: Option<InteractiveHost>) -> exact_apple_tool::Result<()> {
-        self.stamp(host, false, false)
+        self.stamp(host, None, false, false)
     }
 
     fn stamp(
         &mut self,
         host: Option<InteractiveHost>,
+        saved: Option<&mut InputWatch>,
         saving: bool,
         reset: bool,
     ) -> exact_apple_tool::Result<()> {
@@ -865,6 +882,9 @@ impl IosRunner {
                 (built.bundle, built.identifier, None, built.setup)
             }
         };
+        if saved.is_some_and(InputWatch::superseded) {
+            return Ok(());
+        }
         let mut candidate = preview::prepare(
             &self.app,
             setup.as_ref().map(|(name, _)| name.as_str()),

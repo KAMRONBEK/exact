@@ -112,6 +112,11 @@ impl DevSession {
         Some((tag, paths))
     }
 
+    /// Call this when the last build is not published. The next edit then needs a whole build.
+    pub fn forget_translation(&mut self) {
+        self.cache.site.translation = None;
+    }
+
     #[cfg(test)]
     pub(crate) fn publication_work(&self) -> (usize, usize) {
         (self.cache.site.compilations, self.cache.site.projections)

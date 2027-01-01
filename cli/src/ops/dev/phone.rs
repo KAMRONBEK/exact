@@ -214,8 +214,11 @@ impl Phone {
         Ok(phone)
     }
 
-    fn save(&self, request: &Request) -> Result<()> {
+    fn save(&self, request: &Request, superseded: impl FnOnce() -> bool) -> Result<()> {
         let next = self.build.stamp(request, &self.pair, false)?;
+        if superseded() {
+            return Ok(());
+        }
         if self.first.cohort.executable_sha256 != next.cohort.executable_sha256
             || self.first.classification.entitlements != next.classification.entitlements
             || ios::resources(&self.first.bundle_path)? != ios::resources(&next.bundle_path)?
@@ -230,12 +233,12 @@ impl Phone {
         Ok(())
     }
 
-    pub(super) fn reload(&mut self, request: &Request, manual: bool) -> Result<()> {
-        if manual {
+    pub(super) fn reload(&mut self, request: &Request, inputs: &mut InputWatch) -> Result<()> {
+        if inputs.changed().is_none() {
             *self = Self::launch(request)?;
             Ok(())
         } else {
-            self.save(request)
+            self.save(request, || inputs.superseded())
         }
     }
 }
