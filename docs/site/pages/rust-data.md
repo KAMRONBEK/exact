@@ -9,12 +9,12 @@ There are two forms, and an app uses one of them:
 | Rust runs | Once, before you build | Each time the app asks |
 | Arguments | Known when you build | Any value, such as a page number |
 | Web | Yes | Beside `app.ts`, in [trusted browser sources](../../@main/web/DATA.md#send-the-parts-from-rust) |
-| iOS | Yes, from a clone | Yes, from a clone |
+| iOS | No | Yes, from a clone |
 | Linux | Yes | Yes |
 | macOS | No | Yes, from a clone |
 | Android | No | Yes, from a clone on macOS or Linux |
 | Windows | No | Yes, from a clone on Windows |
-| `exact test` | Yes | Yes |
+| `exact test` | No | Yes |
 | [Mutations](#change-the-data-from-an-action) | No | Yes, except on Apple Watch |
 
 On iOS, macOS, Android, Linux, Windows and the web, a resource, a mutation or `app.ts` can call Rust, and the crates it uses, through [a module of the app](../../@main/modules/AUTHORING.md#write-a-provider-in-rust). `app.ts` has [limits on Linux and Windows](typescript.md#wait-for-a-promise). On Linux, an app with such a module can use live queries and no fixed answers.
@@ -113,23 +113,18 @@ cargo build --locked -p exact-web-bake
 export EXACT_WEB_BAKE="$PWD/target/debug/exact-web-bake"
 ```
 
-Save this test as `app.test.contract` beside `app.contract` to check the first saved title.
-
-```contract-test
-test "a saved article":
-  clock settle
-  expect text "article-1" == "Field notes"
-```
-
-In the app directory, save the answers, run the test and build the site.
+In the app directory, save the answers and build the site.
 
 ```sh
 "$EXACT_WEB_BAKE" snapshot . > answers.json && mv answers.json rust/answers.json
-exact test
 exact --static-web build . --out dist
 ```
 
-Commit `rust/answers.json`. Run the tool again after you change the crate, its name, or the name, arguments or types of a query. An Exact update can also need fresh answers. A change to the views alone does not. iOS and Linux read the saved file, and stop with `Rust snapshot failed` when it is missing or no longer matches. `exact test` uses the file when there is one, and otherwise runs the crate. The web always runs the crate, so it needs the tool.
+Commit `rust/answers.json`. Run the tool again after you change the crate, its name, or the name, arguments or types of a query. An Exact update can also need fresh answers. A change to the views alone does not.
+
+Linux reads the saved file, and stops with `Rust snapshot failed` when it is missing or no longer matches. The web always runs the crate, so it needs the tool. `exact test web` builds the site first, so it needs the tool too.
+
+iOS, macOS, Android and Windows apps, and `exact test` without a host, do not answer from the saved file or from this crate. To answer from Rust there, use [`app.rs`](rust.md) or [live queries](#live-queries).
 
 ### Limits
 

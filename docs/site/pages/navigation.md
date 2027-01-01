@@ -1306,7 +1306,7 @@ component Article:
 - `navigationSplit="collapsed"`, with which a page hides its own column, does not change `paneHidden`. The list is on screen only while neither hides it.
 - Only the first column can hide. On macOS, the main window and each named window remember the View menu choice for each split across launches. If your app calls `hidePane` or `showPane`, it must save that choice itself to keep it across launches. A window without a name starts with the list shown, as does each window on iPadOS.
 - The component in `empty` can ask `paneHidden(nav, "library")` and call `showPane`. It reads `nav` but cannot assign it.
-- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. Every iOS build refuses them in an app that draws a canvas or declares `surfaces` or `worlds`.
+- On iOS, run `exact dev ios` with a CLI built from an Exact checkout, which [links the whole app](platforms/ios.md#link-the-whole-app-from-a-checkout), or build [a standalone `core` app](platforms/ios.md#build-the-app). The `exact dev ios` of an installed toolchain and stamped `exact build ios` builds refuse the three calls. `exact check ios` refuses them in an app that uses a collection, draws a canvas from its `data/` crate or declares `worlds`.
 - Android, Linux, Windows and the web refuse the three calls (`route-split-target`).
 
 A covered or hidden page keeps its timers and requests running. To pause one of them, use [`visitVisible()`](contract.md#pause-while-a-page-is-covered).

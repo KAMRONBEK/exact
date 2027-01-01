@@ -1766,7 +1766,7 @@ preview "List · Dark, large text" (width=320, height=640, scheme="dark", text-s
 
 An action prop you leave out, such as `clear` here, does nothing. The options go in parentheses after the name.
 
-To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window, and `now` has no effect.
+To open one preview in a development window, run `exact dev ios --preview "List · Empty"` for the [iOS Simulator](platforms/ios.md#run-the-app-in-the-simulator) or `exact dev macos --preview "List · Empty"` for [macOS](platforms/macos.md#run-the-app). There, a size, color scheme, text scale or motion option that you leave out follows the window. Set `now` to fix the date for `exactTime()` and `time`, or leave it out to use the live clock.
 
 The defaults below apply to `contract previews --verify`:
 

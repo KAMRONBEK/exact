@@ -101,7 +101,7 @@ You can also build the Simulator app from the root of the clone.
 cargo run --locked -p exact-apple-tool -- build simulator --app ../my-app/app.contract core
 ```
 
-No build accepts a hatch with Swift in an app that uses a collection, draws a canvas or declares `surfaces` or `worlds`.
+No iOS build accepts a hatch with Swift in an app that uses a collection, draws a canvas from its `data/` crate or declares `worlds`.
 
 [Run the app in the Simulator](platforms/ios.md#run-the-app-in-the-simulator) covers the clone and its tools. `exact test` still runs the app's tests, without the Swift.
 

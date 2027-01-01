@@ -8423,9 +8423,9 @@ call. For live registration, enable push on the app identifier and sign
 with a matching profile.
 
 The app must select the module: mount its view, call one of its operations or
-add `"link": ["local/<slug>"]` to `app.json`. Omit collections, Canvas drawers
-in `data/`, `surfaces`, `worlds` and `@exact/shader` canvases. With any of
-them, `exact check ios` refuses the requirement of a selected module.
+add `"link": ["local/<slug>"]` to `app.json`. Omit collections, `worlds` and
+Canvas drawers in `data/`. With any of them, `exact check ios` refuses the
+requirement of a selected module.
 
 Prebuilt hosts, other platforms and Rust providers cannot use this callback.
 If the app also ships on another platform, [use the module on iOS
@@ -9473,8 +9473,8 @@ an operation from a previous process. The receiving activity, scene or
 window owns the navigation.
 
 For **Spotlight results** in a standalone iOS or macOS app without
-collections (and on iOS, without Canvas drawers in `data/`, `surfaces`
-or `worlds`), let one Swift provider map the selected item to a route.
+collections (and on iOS, without `worlds` or Canvas drawers in `data/`),
+let one Swift provider map the selected item to a route.
 Add `requires app.spotlight` to its `module.contract` and include
 `"app.spotlight"` in the app's `grants`. Only one module in the app can
 require this grant.

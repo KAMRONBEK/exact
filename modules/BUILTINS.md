@@ -862,8 +862,10 @@ On these hosts, `exact check` refuses a literal path that
 no grant covers or that contains `%`, `\` or an empty, `.` or `..` part. Exact checks computed
 paths when the action runs. It refuses missing files and symbolic links, and logs the refusal.
 
-On iOS and macOS, use a standalone app without a Rust world or surface, and on iOS
-without a Canvas drawer. Quick Look reads a private copy and Exact removes it on close.
+On iOS, use a standalone app without a collection, `worlds` or a Canvas drawer
+in `data/`. On macOS, use a standalone app without a collection, `surfaces`,
+`worlds` or a [shader canvas](../contract/reference/docs/recipes/gpu-shader.md).
+Quick Look reads a private copy and Exact removes it on close.
 The file can be under `app:/data/`, `app:/cache/` or `app:/tmp/`. On iOS the preview
 opens over the page or sheet.
 
@@ -1130,8 +1132,9 @@ its request.
 
 On iOS and macOS, `exact check` refuses `wakelock` if the app declares an
 origin collection or has a nonempty `worlds` object in `app.json`. On macOS,
-it also refuses `wakelock` beside `surfaces`. On iOS, it refuses `wakelock` if
-the app has both a `canvas` element and a `data/Cargo.toml` file.
+it also refuses `wakelock` beside `surfaces` or a
+[shader canvas](../contract/reference/docs/recipes/gpu-shader.md). On iOS, it
+refuses `wakelock` if the app draws a canvas from its `data/` crate.
 
 ## Keep a screen out of screenshots
 
