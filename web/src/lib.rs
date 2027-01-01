@@ -621,7 +621,7 @@ fn prepare_inner(
         .map_err(input_error(motion::WASM_FIX))?;
     plan.facts.motion = census.motion.clone();
     media::Media::init(manifest, &mut plan, census);
-    texts::assets(&plan, &mut assets);
+    texts::assets(&plan, census, &mut assets);
     editable_inputs.retain(|name| !external_inputs.contains_key(provenance::key(name).as_ref()));
     inputs.extend(external_inputs);
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();

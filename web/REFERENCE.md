@@ -390,20 +390,30 @@ setting in `app.json`, the first page waits for the build.
 
 ### Edit a translation while the page runs
 
-To try a translation edit, run `exact dev web` in the [texts
-example](../apps/web-fixture/texts) with German (`de`) first in the browser.
-Press **Mehr** once. In `strings/de.json`, change `"add":"Mehr"` to
-`"add":"Weiter"` and save. The button changes to **Weiter** and the count
-stays at **2 Dinge**.
+Run `exact dev web` in the [texts example](../apps/web-fixture/texts) with
+English first in the browser. Press **Add** once. In `strings/en.json`,
+change `"{n} items"` to `"{n} results"` and save. The label changes from
+**2 items** to **2 results**. The page keeps its count and any text you
+typed.
 
-A page showing English skips the download. The development server can reuse
-the page for a wording change that keeps the same placeholders and needs no
-change to shared strings or generated code. Pages that keep separate copies of
-list rows or individual text nodes reload on save. Changing the base table,
-adding or removing a language, or changing a plural rule runs the full build.
-The same applies if a route selects its language with `lang=`, a module
-imports a translation table or a message could affect the generated code,
-styles or assets. Use `exact check web` to check the whole app.
+With German (`de`) first, press **Mehr** once. In `strings/de.json`, change
+`"add":"Mehr"` to `"add":"Weiter"` and save. The button changes to **Weiter**
+and the count stays at **2 Dinge**. A page showing English skips this
+download.
+
+For an app with translations, `exact dev web` serves one file per language,
+including the base language. A page also takes edits to its base language
+because it supplies missing translations. You can reword a plural form if
+you keep the same placeholders and rules for choosing the form.
+
+Adding or removing a key or language, changing a placeholder or changing
+a plural rule runs the full build. So does an edit that affects shared
+strings, generated code, styles or assets, or a table that a module imports.
+A wording change to an unused message leaves the open page alone.
+Pages that keep separate copies of list rows, text nodes or hidden views
+reload on save. So do pages that deliver field edits on leaving a route.
+Routes that select a language with `lang=` rebuild their documents. Use
+`exact check web` to check the whole app.
 
 ### Preview through a reverse proxy
 
@@ -784,7 +794,7 @@ action, another route's view or a derive that stays. One that computes a
 number, such as `count * 2`, also stays, because every update checks that its
 result is finite. State always stays.
 
-With two or more languages and at least 4 KB of base texts, the
+In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
 start. An app that keeps one script, and a page that a server renders, keep the

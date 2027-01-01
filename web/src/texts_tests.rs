@@ -25,7 +25,15 @@ fn publish(request: &crate::Build) -> String {
 fn unused_tables_leave_the_page_byte_identical() {
     let (_temp, mut request) =
         crate::regressions_tests::fixture("component App:\n  view:\n    text \"Hello\"\n");
+    request.development = true;
+    let plain = publish(&request);
+    request.out = request.out.with_file_name("preview");
+    let result = crate::DevSession::default().build_observed(&request).0;
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert!(!request.out.join("exact-texts").exists());
+    assert!(plain == fs::read_to_string(request.out.join("index.html")).unwrap());
     request.development = false;
+    request.out = request.out.with_file_name("release");
     let plain = publish(&request);
     install_tables(&request.app);
     request.out = request.out.with_file_name("with-tables");
@@ -705,7 +713,7 @@ fn translation_edit_matches_a_full_dev_publication() {
 fn compare_fresh(request: &mut crate::Build) {
     let edited = request.out.clone();
     request.out = edited.with_extension("fresh");
-    let result = crate::build_unmeasured(request);
+    let result = crate::DevSession::default().build_observed(request).0;
     assert_eq!(result.exit_code, 0, "{:?}", result.findings);
     fn files(dir: &std::path::Path) -> std::collections::BTreeMap<std::path::PathBuf, Vec<u8>> {
         let mut all = std::collections::BTreeMap::new();
@@ -731,6 +739,31 @@ fn compare_fresh(request: &mut crate::Build) {
         assert!(actual[&name] == bytes, "{} differs", name.display());
     }
     request.out = edited;
+}
+
+#[test]
+fn translation_edit_requires_the_same_plural_choice_and_arguments() {
+    let message = ".input {$n :number} .match $n one {{One row}} * {{{n} rows}}";
+    let reworded = message.replace("row", "result");
+    assert_eq!(
+        contract_lower::message_edits("rows", "en", message, &reworded).unwrap(),
+        [
+            ("rows\u{1f}one".into(), "One row", "One result"),
+            ("rows".into(), "{n} rows", "{n} results"),
+        ]
+    );
+    for edited in [
+        message.replace("one", "2"),
+        message.replace("{n}", "{name}"),
+        message.replace(".input {$n :number} ", ""),
+        message.replace("$n", "$count"),
+        message.replace("*", ""),
+    ] {
+        assert!(
+            contract_lower::message_edits("rows", "en", message, &edited).is_none(),
+            "{edited}"
+        );
+    }
 }
 
 #[test]

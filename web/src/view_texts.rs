@@ -20,7 +20,7 @@ pub(crate) const START: &str = "";
 /// Where the script of a page has its texts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
-    /// The base table is in the script, and each other language has one file.
+    /// One table per language. The script embeds the base table unless the preview fetches it.
     Whole,
     /// The boot loads the texts before the activation. The data split chooses between this and
     /// `Whole` once it knows which documents it splits (`parts`).

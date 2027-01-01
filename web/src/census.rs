@@ -321,6 +321,7 @@ impl Census {
             deferred_route_hrefs,
             route_launch,
             development,
+            dev_previews,
             session_selection,
             prepare_requests,
             title,

@@ -129,6 +129,7 @@ mod overflow;
 mod pages;
 pub mod params;
 mod plurals;
+pub use plurals::message_edits;
 mod popover_surface;
 mod region_nodes;
 mod repeats;

@@ -174,12 +174,38 @@ fn a_development_shell_splits_its_views_and_keeps_whole_languages() {
 
     // The session names its inputs by their real paths, as the watcher does.
     let app = request.app.canonicalize().unwrap();
+    let english = app.join("strings/en.json");
+    let words = fs::read_to_string(&english).unwrap();
+    let file = "exact-texts/en.json";
+    assert!(fs::read_to_string(request.out.join(file))
+        .unwrap()
+        .contains("EN v1 0 "));
+    let runtime = built.result["regions"]["continuation"].as_str().unwrap();
+    let runtime = runtime.trim_start_matches('/');
+    let script = fs::read_to_string(request.out.join(runtime)).unwrap();
+    assert!(!script.contains("EN v1 0 "));
+    fs::write(&english, words.replace("EN v1 0 ", "Updated v1 0 ")).unwrap();
+    let changed = temp.path().join("changed");
+    let (tag, _) = session
+        .publish_translation(&request.out, &changed, &english)
+        .unwrap();
+    assert_eq!(tag, "en");
+    assert!(fs::read_to_string(changed.join(file))
+        .unwrap()
+        .contains("Updated v1 0 "));
+    assert_eq!(session.publication_work(), (1, 1));
+    assert!(fs::read_to_string(changed.join(runtime)).unwrap() == script);
+    request.out = temp.path().join("fresh");
+    let (fresh, _) = crate::DevSession::default().build_observed(&request);
+    assert_eq!(fresh.exit_code, 0, "{:?}", fresh.findings);
+    assert_eq!(fresh.result["regions"], built.result["regions"]);
+    assert!(fs::read_to_string(request.out.join(runtime)).unwrap() == script);
     let german = app.join("strings/de.json");
     let words = fs::read_to_string(&german).unwrap();
     fs::write(&german, words.replace("DE v1 0 ", "NEU v1 0 ")).unwrap();
     let edited = temp.path().join("edited");
     let (tag, _) = session
-        .publish_translation(&request.out, &edited, &german)
+        .publish_translation(&changed, &edited, &german)
         .expect("the word needs no other file");
     assert_eq!(tag, "de");
     let table = fs::read_to_string(edited.join("exact-texts/de.json")).unwrap();

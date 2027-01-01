@@ -376,26 +376,30 @@ impl DevServer {
                 !self.release
                     && active.error_html.is_none()
                     && self.last_unpublished_error.is_none()
-                    && self.warnings.is_empty()
             })
             .and_then(|path| {
-                self.session
-                    .publish_translation(active.retained.last()?, &out, path)
+                let old = active.retained.last()?;
+                let (tag, paths) = self.session.publish_translation(old, &out, path)?;
+                let file = format!("exact-texts/{tag}.json");
+                let same =
+                    same_file::is_same_file(old.join(&file), out.join(&file)).unwrap_or(false);
+                let (translation, summary) = if same {
+                    // Keep the previous notification for a page that has yet to take it.
+                    revision.clone_from(&active.revision);
+                    (active.translation.clone(), "Updated provenance.json".into())
+                } else {
+                    let change = Some(Box::new((active.revision.clone(), tag)));
+                    (change, format!("Updated {file}"))
+                };
+                Some((paths, translation, summary))
             });
         let (translation, source_paths, passed, keep_page, mut warnings, mut summary) =
-            if let Some((tag, paths)) = edit {
-                let summary = format!("Updated exact-texts/{tag}.json");
+            if let Some((paths, translation, summary)) = edit {
                 // A page that has shown the new words can still take a view that is saved later.
                 policies = active.policies.clone();
                 views = active.views.as_ref().map(|views| views.at(&revision));
-                (
-                    Some(Box::new((active.revision.clone(), tag))),
-                    paths,
-                    true,
-                    false,
-                    Vec::new(),
-                    summary,
-                )
+                let warnings = self.warnings.clone();
+                (translation, paths, true, false, warnings, summary)
             } else {
                 let (mut envelope, source_paths) =
                     self.session.build_observed(&exact_static_web::Build {
@@ -418,6 +422,10 @@ impl DevServer {
                 }
                 let mut warnings: Vec<_> =
                     envelope.findings.iter().map(exact_diag::render).collect();
+                // Wording edits keep the compiler's warnings. Other findings need a fresh build.
+                if !warnings.is_empty() {
+                    self.session.forget_translation();
+                }
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
