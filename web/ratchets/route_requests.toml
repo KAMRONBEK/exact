@@ -23,14 +23,15 @@
 # The writer links only the parts the field can reach and activation attaches the held field's release
 # listeners: -124 raw on each document, -22 Brotli, and +13 Brotli on the route shell.
 # Focus kept while Back is pending adds 144 raw bytes to a development document: +31 Brotli over the old limit here.
+# A refused replace reports an address that starts with two slashes: +62 Brotli.
 [route_requests.controls.development]
-"filler-2/index.html" = [67250, 18043]
-"filler-3/index.html" = [67250, 18043]
-"filler-4/index.html" = [67250, 18043]
-"filler-5/index.html" = [67250, 18043]
-"filler-6/index.html" = [67250, 18043]
-"filler-7/index.html" = [67250, 18043]
-"index.html" = [67250, 18043]
+"filler-2/index.html" = [67250, 18105]
+"filler-3/index.html" = [67250, 18105]
+"filler-4/index.html" = [67250, 18105]
+"filler-5/index.html" = [67250, 18105]
+"filler-6/index.html" = [67250, 18105]
+"filler-7/index.html" = [67250, 18105]
+"index.html" = [67250, 18105]
 "routes/1.html" = [70920, 18969]
 
 [route_requests.legacy.development]
