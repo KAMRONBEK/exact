@@ -459,6 +459,23 @@ fn a_text_that_shrinks_has_lines_of_glyphs_at_the_size_that_fits() {
         })
         .unwrap();
     assert_eq!(lines(&session, slot), before);
+
+    // The box around it can be a popover for a part of the turn.
+    let space = Constraints::default();
+    let site = text_site([]);
+    let around = session
+        .turn(|t| t.layout_node("", Some(root), LayoutKind::Container, space, site))
+        .unwrap();
+    let slot = label(&mut session, around, "Monday", []);
+    session
+        .turn(|t| {
+            t.popover_present(around, true)?;
+            t.set_style_value(slot, property, Some(StyleOperand::Value(value)))?;
+            t.set_style_value(slot, property, None)?;
+            t.popover_present(around, false)
+        })
+        .unwrap();
+    assert_eq!(lines(&session, slot), before);
 }
 
 /// A text can lose its trim or the room between its lines in the edit that lets it shrink.
