@@ -770,10 +770,9 @@ fn growing_boxes_inside_each_other_are_laid_out_at_the_height_left_to_them() {
     );
 }
 
-/// Whether a box reads its height takes a search of the boxes in it. A resize asks that of
-/// the same boxes as the one before, and keeps what it found.
-#[test]
-fn a_resize_keeps_which_boxes_read_their_height() {
+/// A page whose column `[1]` holds a percentage height that does not read the column's, and a
+/// box `[2]` of 40 by 16 pixels. `[0]` is the root.
+fn page_with_a_percentage() -> (LayoutSession, [NodeKey; 3]) {
     let mut inner = sized([LengthValue::Px(20.), LengthValue::Percent(1.)]);
     inner.position = Position::Absolute;
     let root_style = BoxStyle {
@@ -787,31 +786,74 @@ fn a_resize_keeps_which_boxes_read_their_height() {
     };
     let outer = tree.insert(Some(root), rigid(FlexDirection::Column));
     let holder = tree.insert(Some(outer), holder);
-    tree.insert(Some(holder), sized([40., 16.].map(LengthValue::Px)));
+    let fixed = tree.insert(Some(holder), sized([40., 16.].map(LengthValue::Px)));
     tree.insert(Some(holder), inner);
     let mut registry = SolverRegistry::new(exact_layout_block::block_factory_with_measured_leaves);
     registry.flex = flex_factory;
-    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
-    let mut known = vec![];
-    for width in [300., 310.] {
-        job.begin_txn();
-        let mut style = job.tree().style(root).clone();
-        style.size[0] = LengthValue::Px(width);
-        job.txn_set_style(root, style);
-        let slices = LayoutCheckpoints::default();
-        let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
-        let mut task = job.txn_revalidate_roots(&roots, &slices);
-        slices
-            .run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))
-            .unwrap();
-        drop(task);
-        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let job = LayoutReleases::default().into_job(1, 1, tree, registry);
+    (job, [root, outer, fixed])
+}
+
+/// The charges of a turn that gives `node` another size on `axis`.
+fn given(job: &mut LayoutSession, root: NodeKey, node: NodeKey, axis: usize, size: f32) -> u32 {
+    job.begin_txn();
+    let mut style = job.tree().style(node).clone();
+    style.size[axis] = LengthValue::Px(size);
+    job.txn_set_style(node, style);
+    let slices = LayoutCheckpoints::default();
+    let roots = [(root, ConstraintSpace::default(), Solver::Flex)];
+    let mut budget = Budget::new(u32::MAX);
+    let mut task = job.txn_revalidate_roots(&roots, &slices);
+    slices
+        .run_to_completion(task.as_mut(), &mut budget)
+        .unwrap();
+    drop(task);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    u32::MAX - budget.remaining
+}
+
+/// Whether a box reads its height takes a search of the boxes in it. A first layout asks that
+/// about once of each. The layout after it keeps the answer for the turns that follow.
+#[test]
+fn a_first_layout_does_not_keep_which_boxes_read_their_height() {
+    let (mut job, [root, outer, _]) = page_with_a_percentage();
+    let known = |job: &LayoutSession| {
         let gen = job.tree().natural_gen().unwrap();
-        known.push([4, 5].map(|slot| job.arena().natural_flag(outer, gen, slot)));
-        // Its host has shown the page. A resize before that asks as a first layout does.
+        [4, 5].map(|slot| job.arena().natural_flag(outer, gen, slot))
+    };
+    given(&mut job, root, root, 0, 300.);
+    assert_eq!(known(&job), [None, None]);
+    job.settle();
+    assert_eq!(known(&job), [None, Some(false)]);
+}
+
+/// Checks that a turn that gives the box at `node` of the page another size takes the kept answer.
+/// A wrong one has it lay the column out twice; a development build searches again and refuses it.
+fn takes_the_kept_answer(node: usize, axis: usize, size: f32) {
+    let work = |wrong: bool| {
+        let (mut job, keys) = page_with_a_percentage();
+        let [root, outer, _] = keys;
+        given(&mut job, root, root, 0, 300.);
         job.settle();
-    }
-    assert_eq!(known, [[None, None], [None, Some(false)]]);
+        if wrong {
+            let gen = job.tree().natural_gen().unwrap();
+            job.arena().set_natural_flag(outer, gen, 5, true);
+        }
+        given(&mut job, root, keys[node], axis, size)
+    };
+    assert!(work(true) > work(false));
+}
+
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "the answer kept of"))]
+fn a_resize_takes_what_is_known_of_heights() {
+    takes_the_kept_answer(0, 0, 310.);
+}
+
+#[test]
+#[cfg_attr(debug_assertions, should_panic(expected = "the answer kept of"))]
+fn an_edit_takes_what_is_known_of_heights() {
+    takes_the_kept_answer(2, 1, 18.);
 }
 
 /// The only item of a column as tall as its content has that height at `100%` too, so the
