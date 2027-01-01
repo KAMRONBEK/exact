@@ -1,5 +1,6 @@
 //! The app's machine and each window's ordinary transport and reply turns.
 use super::*;
+use exact_core_plan::kept_mutations::Intent;
 use exact_kept::{Call as KeptCall, Effect, End, Input, Machine, Outcome, Record, State};
 use exact_kept_store::{
     driver::{Answer, Change, Driver},
@@ -8,6 +9,7 @@ use exact_kept_store::{
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
+mod hold;
 #[cfg(exact_engine_development)]
 mod verification;
 #[cfg(exact_engine_development)]
@@ -470,7 +472,7 @@ pub(crate) struct Local {
     release_observer: Option<Box<dyn Fn(&Work<Capability>)>>,
 }
 struct Queued {
-    intent: exact_core_plan::kept_mutations::Intent,
+    intent: Intent,
     since: i64,
     owner: String,
 }
@@ -628,11 +630,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 owner,
             });
         }
+        let waits;
         let (events, operations, changed) = {
             let mut guard = app.kept_mutations.0.lock().unwrap();
-            let runtime = guard.get_or_insert_with(|| {
-                Runtime::new(|| Ok(Box::new(exact_kept_store::Unavailable)), &app)
-            });
+            let runtime = guard.get_or_insert_with(|| Runtime::without_store(&app));
             if runtime.auth_epoch != epoch {
                 runtime.auth_epoch = epoch;
                 for owners in runtime.window_owners.values_mut() {
@@ -658,10 +659,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     )
                 });
             }
+            waits = !runtime.launched && !runtime.load_failed;
             let queued = core::mem::take(&mut self.kept_mutations.intents);
-            self.apply_kept_intents(runtime, queued, window, now);
+            if waits {
+                self.hold_kept_intents(queued);
+            } else {
+                self.apply_kept_intents(runtime, queued, window, now);
+            }
             runtime.set_window(window, owners.clone(), now);
-            if self.kept_mutations.seen == Some(runtime.revision)
+            if !waits
+                && self.kept_mutations.seen == Some(runtime.revision)
                 && runtime.events.get(&window).is_none_or(Vec::is_empty)
                 && self
                     .kept_mutations
@@ -908,7 +915,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.kept_mutations.input_writes.is_none() && (acted || changed != revision) {
             self.kept_mutations.adopted = true;
         }
-        if !self.kept_mutations.intents.is_empty()
+        if !waits && !self.kept_mutations.intents.is_empty()
             || (started && self.kept_mutations.input_writes.is_none())
         {
             app.wake_window(window);
@@ -940,7 +947,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             owner,
         } in queued
         {
-            use exact_core_plan::kept_mutations::Intent;
             let index = match &intent {
                 Intent::Send { index, .. } | Intent::Forget(index) => *index,
             };
@@ -1141,7 +1147,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let pending = records
                 .iter()
                 .any(|(_, s)| !matches!(s, State::Done | State::Failed | State::Lost));
+            let waits = (self.kept_mutations.intents.iter()).any(|q| q.sends(index, &owner));
             pending_updates.push(((name.to_owned(), owner), pending));
+            // A waiting send is pending for the app, but it is no operation that refuses a send.
+            let pending = pending || waits;
             if session
                 .mutation_snapshot(name)
                 .is_some_and(|(v, _)| v != Value::Bool(pending))
