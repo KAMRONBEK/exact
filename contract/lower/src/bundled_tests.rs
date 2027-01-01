@@ -137,3 +137,65 @@ component App:
     .unwrap();
     assert_eq!(super::image_svg_paths(&file), ["assets/home.svg"]);
 }
+
+#[test]
+fn image_paths_in_top_level_declarations() {
+    for (declaration, source) in [
+        (
+            r#"fn at(x: string, y: string) -> string = "assets/work.svg""#,
+            r#"at("a", "b")"#,
+        ),
+        (r#"fn mark() -> string = "assets/work.svg""#, "mark()"),
+        (r#"data mark: string = "assets/work.svg""#, "mark"),
+    ] {
+        let file = contract_syntax::parse(&format!(
+            "{declaration}\ncomponent App:\n  view:\n    image {source} alt=\"\"\n"
+        ))
+        .unwrap();
+        let images = super::SvgImages::collect(&file);
+        assert_eq!(images.paths, ["assets/work.svg"], "{source}");
+        assert!(
+            !images.direct(std::path::Path::new("assets/work.svg")),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn function_results_keep_file_data_and_caller_arguments_in_scope() {
+    let file = contract_syntax::parse(
+        r#"data home: string = "assets/home.svg"
+fn selectMark(active: bool, mark: string) -> string = active ? mark : home
+component App:
+  state home = "assets/work.svg"
+  view:
+    column:
+      image selectMark(true, home) alt=""
+      image selectMark(false, "assets/other.svg") alt="""#,
+    )
+    .unwrap();
+    assert_eq!(
+        super::image_svg_paths(&file),
+        ["assets/work.svg", "assets/home.svg", "assets/other.svg"]
+    );
+}
+
+#[test]
+fn shared_and_recursive_image_helpers_visit_each_result_once() {
+    for declarations in [
+        r#"fn leaf() -> string = "assets/work.svg"
+fn pair(b: bool) -> string = b ? leaf() : leaf()
+fn root(b: bool) -> string = b ? pair(b) : pair(b)"#,
+        r#"fn root(b: bool) -> string = b ? root(b) : (b ? root(b) : "assets/work.svg")"#,
+    ] {
+        let file = contract_syntax::parse(&format!(
+            "{declarations}\ncomponent App:\n  view:\n    image root(true) alt=\"\"\n"
+        ))
+        .unwrap();
+        let mut paths = vec![];
+        super::Scope::collect(&file, &file.components[0], &mut |expr, _| {
+            paths.extend(super::literal(expr));
+        });
+        assert_eq!(paths, ["assets/work.svg"]);
+    }
+}

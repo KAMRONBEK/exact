@@ -775,7 +775,14 @@ impl Loader<'_, '_> {
             bodies
         });
         for &(unit, index) in &reached {
-            for node in Node::walk(&self.units[unit].file.components[index].view) {
+            let file = &self.units[unit].file;
+            let component = &file.components[index];
+            if primary && target == Some("android") {
+                contract_lower::visit_image_sources(file, component, |path, span| {
+                    check_android_image(path, span, &mut self.edge_errors);
+                });
+            }
+            for node in Node::walk(&component.view) {
                 let Node::Element {
                     tag,
                     positional,
@@ -803,7 +810,6 @@ impl Loader<'_, '_> {
                     continue;
                 };
                 match target {
-                    Some("android") => check_android_image(src, &mut self.edge_errors),
                     Some("ios")
                         if refused_image_data_url(unit, src, imports.as_ref(), |name| {
                             functions.get(name).copied()

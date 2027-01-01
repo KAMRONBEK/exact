@@ -209,7 +209,8 @@ fn pictures_in_native_menus() {
     .unwrap();
     std::fs::write(
         app.path().join("app.contract"),
-        r#"component App:
+        r#"fn mark() -> string = "assets/mark.svg"
+component App:
   state source = "assets/mark.png"
   action choose(value: string):
     source = value
@@ -217,7 +218,7 @@ fn pictures_in_native_menus() {
     column:
       button "Symbol" press=choose("symbol:star") testId="symbol"
       button "PNG" press=choose("assets/mark.png") testId="png"
-      button "SVG" press=choose("svg") testId="svg"
+      button "SVG" press=choose(mark()) testId="svg"
       button "Missing" press=choose("assets/missing.png") testId="missing"
       button "Network" press=choose("https://example.invalid/mark.png") testId="network"
       button "Choices" -exact-menu="status" popovertarget="marks" testId="choices"
@@ -226,7 +227,7 @@ fn pictures_in_native_menus() {
       button "Hold" contextPopover="marks"
       column id="marks" role="menu" popover="auto" testId="marks":
         button press=choose("assets/mark.png") popovertarget="marks" popovertargetaction="hide":
-          image (source == "svg" ? "assets/mark.svg" : source) alt="Mark"
+          image source alt="Mark"
           text "Choose"
 "#,
     )

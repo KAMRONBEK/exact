@@ -618,11 +618,13 @@ On iOS and macOS, put one image before the label. Use a symbol such as `image "s
 
 Use a fixed path under `assets/` or choose between fixed paths, as in `image (work ? "assets/work.png" : "assets/home.png")`. A fixed path shows the same picture in light and dark appearances.
 
-An action can pass a complete SVG path to an image through state. Put `work.svg` in `assets/`. Choosing **Work** replaces the star above the button with the account mark. The Apple build prepares the picture even when the only place you write the path is the call to `pick`.
+Put `home.svg` and `work.svg` in `assets/`. Choosing **Work** changes the account picture. The iOS and macOS builds prepare both pictures from complete paths in an inline `data` declaration and a function. You can also pass a path directly to `pick`. On Android, use a PNG or draw an inline `svg`.
 
 ```contract
+data home: string = "assets/home.svg"
+fn work() -> string = "assets/work.svg"
 component App:
-  state picked = "symbol:star"
+  state picked = home
   action pick(path: string):
     picked = path
   view:
@@ -630,7 +632,7 @@ component App:
       image picked width=20 height=20 alt="Selected account"
       button "Choose account" popovertarget="accounts" aria-haspopup="menu"
       column id="accounts" popover="auto" role="menu":
-        button press=pick("assets/work.svg") popovertarget="accounts" popovertargetaction="hide":
+        button press=pick(work()) popovertarget="accounts" popovertargetaction="hide":
           text "Work"
 ```
 

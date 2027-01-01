@@ -791,7 +791,8 @@ impl crate::File {
         Some(self.bind_data(default.clone(), None))
     }
 
-    pub(crate) fn shadows_data(&self, c: &Component, name: &str) -> bool {
+    /// Whether a component member or visible route slot hides file data of this name.
+    pub fn shadows_data(&self, c: &Component, name: &str) -> bool {
         crate::members::declared(c).any(|(n, ..)| n == name)
             || self.routes.as_ref().is_some_and(|routes| {
                 let root = self

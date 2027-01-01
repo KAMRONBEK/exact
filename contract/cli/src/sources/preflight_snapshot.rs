@@ -90,34 +90,19 @@ fn watch_source(manifest: &Manifest) -> Option<String> {
     manifest.watch().ok().flatten().map(|watch| watch.source)
 }
 
-// Follow possible source values only. A path in a condition need not be an image.
-fn check_android_image(src: &Expr, errors: &mut Vec<CompileError>) {
-    match src {
-        Expr::Str(path, span)
-            if path.trim_start_matches("./").starts_with("assets/")
-                && Path::new(path)
-                    .extension()
-                    .is_some_and(|ext| ext.eq_ignore_ascii_case("svg")) =>
-        {
-            errors.push(super::name_error(
-                "android-svg-image",
-                format!(
-                    "Android cannot load `{path}` as an image. Use an inline `svg` or a PNG asset."
-                ),
-                *span,
-            ));
-        }
-        Expr::Ternary(_, yes, no, _)
-        | Expr::Match {
-            some: yes,
-            none: no,
-            ..
-        } => {
-            check_android_image(yes, errors);
-            check_android_image(no, errors);
-        }
-        Expr::Let { body, .. } => check_android_image(body, errors),
-        _ => {}
+fn check_android_image(path: &str, span: Span, errors: &mut Vec<CompileError>) {
+    if path.trim_start_matches("./").starts_with("assets/")
+        && Path::new(path)
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("svg"))
+    {
+        errors.push(super::name_error(
+            "android-svg-image",
+            format!(
+                "Android cannot load `{path}` as an image. Use an inline `svg` or a PNG asset."
+            ),
+            span,
+        ));
     }
 }
 

@@ -936,6 +936,49 @@ fn local_view_ignores_unrelated_dependencies_in_parent_and_app_package_json() {
 }
 
 #[test]
+fn android_image_prop_shadows_file_data() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "app.contract",
+        r#"data icon: string = "assets/unused.svg"
+component App:
+  view:
+    Badge(icon="assets/ok.png")
+component Badge(icon: string):
+  view:
+    image icon alt=""
+"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
+fn android_image_helpers_cannot_capture_component_state() {
+    let app = App::new();
+    app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
+    app.write(
+        "icons.contract",
+        r#"data badge: string = "assets/badge.png""#,
+    );
+    app.write(
+        "app.contract",
+        r#"use badge from "./icons.contract"
+fn icon() -> string = badge
+component App:
+  state badge = "assets/unused.svg"
+  view:
+    image icon() alt=""
+"#,
+    );
+    for command in [PREFLIGHT, BUILD] {
+        app.run(&[command, &["--target", "android"]].concat(), 0);
+    }
+}
+
+#[test]
 fn android_points_to_bundled_svg_images_before_packaging() {
     let app = App::new();
     app.manifest(&json!({"app":{"id":"example.images","name":"Images"}}));
@@ -945,19 +988,39 @@ component App:
     Logo()
 "#;
     app.write("app.contract", source);
-    let logo = r#"component Logo:
+    let logo = r#"data home: string = "assets/home.svg"
+fn at(x: string, y: string) -> string = "assets/badge.svg"
+component Logo:
+  state picked = ""
+  action pick():
+    picked = "assets/work.svg"
   state active = false
   view:
     column:
+      Badge()
+      image home alt=""
+      image at("a", "b") alt=""
+      image picked alt=""
+      button "Work" press=pick
       image "assets/logo.svg" alt="" width=48 height=48
       image (active ? "./assets/one.SVG" : "assets/two.svg") alt="" width=48 height=48
+component Badge:
+  view:
+    image home alt=""
 "#;
     app.write("logo.contract", logo);
     let android = ["--target", "android"];
     for command in [PREFLIGHT, BUILD] {
         let errors = app.run(&[command, &android].concat(), 1);
-        assert_eq!(errors.len(), 3, "{errors:?}");
-        for path in ["assets/logo.svg", "./assets/one.SVG", "assets/two.svg"] {
+        assert_eq!(errors.len(), 6, "{errors:?}");
+        for path in [
+            "assets/home.svg",
+            "assets/badge.svg",
+            "assets/work.svg",
+            "assets/logo.svg",
+            "./assets/one.SVG",
+            "assets/two.svg",
+        ] {
             assert!(
                 errors.iter().any(|error| {
                     error["file"]
