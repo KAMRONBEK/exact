@@ -62,6 +62,26 @@ impl<
             })
     }
 
+    #[cfg(any(feature = "shortcut-menu", feature = "context-popovers"))]
+    pub(super) fn context_binding(&self, node: u32, anchor: [i32; 4]) -> Option<Binding> {
+        let scene = &self.snapshot;
+        let covered = |id| self.navigation.covered(scene, id);
+        self.companion.context_binding(scene, node, anchor, covered)
+    }
+
+    /// Open the context menu that was asked for, unless the action renamed it or took it or its
+    /// opener away.
+    #[cfg(any(feature = "shortcut-menu", feature = "context-popovers"))]
+    pub(super) fn open_context(&mut self, asked: &Binding) -> bool {
+        let shown = (asked.anchor).and_then(|at| self.context_binding(asked.opener.node, at));
+        let Some(menu) = shown.filter(|menu| menu.same_menu(asked)) else {
+            return false;
+        };
+        self.menus.replace_context(&menu);
+        self.activate_menu(menu);
+        true
+    }
+
     pub(super) fn activate_menu(&mut self, binding: Binding) {
         #[cfg(feature = "popover-commands")]
         if let Some(depth) = self.menus.stack.iter().position(|b| b.root == binding.root) {
@@ -426,7 +446,7 @@ impl<
     #[cfg(feature = "status-item")]
     fn toggles(&self, open: &Binding, node: u32) -> bool {
         let Some(command) = open.command else {
-            return node == open.opener.node;
+            return open.from_button(node);
         };
         let pressed = |(by, _)| by == node && self.mount(by) == command.by;
         command.by.is_some_and(pressed)
@@ -467,14 +487,14 @@ impl<
     pub fn unfolds(&self, node: u32) -> Option<bool> {
         let popover = self.companion.node(node)?.popover.as_ref()?;
         let opens = popover.target.is_some() && !popover.hide && self.engine.windows_forms();
-        opens.then(|| self.menus.stack.iter().any(|b| b.opener.node == node))
+        opens.then(|| self.menus.stack.iter().any(|b| b.from_button(node)))
     }
 
     /// Close the menu of this button, if it is open.
     #[cfg(feature = "status-item")]
     pub fn fold(&mut self, node: u32) {
         let mut open = self.menus.stack.iter();
-        if let Some(depth) = open.position(|b| b.opener.node == node) {
+        if let Some(depth) = open.position(|b| b.from_button(node)) {
             self.dismiss_menu(depth);
         }
     }

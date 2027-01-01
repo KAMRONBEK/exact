@@ -1,0 +1,48 @@
+component App:
+  state log = ""
+  state name = "menu"
+  state here = true
+  action note(what: string):
+    log = `${log}${what} `
+  action keep:
+    preventDefault()
+    log = `${log}keep `
+  action rename:
+    log = `${log}rename `
+    name = "other"
+  action leave:
+    log = `${log}leave `
+    here = false
+  action told(e: ToggleEvent):
+    log = `${log}${e.newState} `
+  action clear:
+    log = ""
+  view:
+    column width=400 height=400 align-items="start":
+      column id="card" testId="card" width=200 height=120 contextmenu=note("card") contextPopover="menu":
+        button "Go" testId="go" width=100 height=40 press=note("press")
+        button "Off" testId="off" width=100 height=40 disabled=true press=note("press") contextPopover="other"
+        button "Panel" testId="opener" width=100 height=40 popovertarget="panel"
+        column id="panel" testId="panel" popover="auto" width=100 height=80:
+          box testId="inside" width=100 height=40
+          box testId="within" width=100 height=40 contextPopover="menu"
+      box testId="kept" width=200 height=20 contextmenu=keep contextPopover="menu"
+      row testId="outer" width=200 height=40 contextPopover="menu":
+        box testId="bare" width=60 height=40
+        box testId="empty" width=60 height=40 contextPopover=""
+        box testId="action" width=60 height=40 contextmenu=note("action")
+      box testId="renames" width=200 height=20 contextmenu=rename contextPopover=name
+      scroll testId="scroller" width=200 height=60:
+        column height=300:
+          button "Deep" testId="deep" width=100 height=40 press=note("deep") contextPopover="menu"
+      if here:
+        box testId="leaves" width=200 height=20 contextmenu=leave contextPopover="menu"
+      button "Clear" testId="clear" width=100 height=20 press=clear
+      text log testId="log"
+      column id="menu" popover="auto" role="menu" toggle=told:
+        button "Save" testId="save" press=note("save") popovertarget="menu" popovertargetaction="hide"
+        button "More" popovertarget="more"
+        column id="more" popover="auto" role="menu":
+          button "Copy" testId="copy" press=note("copy")
+      column id="other" popover="auto" role="menu" toggle=told:
+        button "Other"

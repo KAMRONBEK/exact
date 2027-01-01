@@ -17,6 +17,7 @@ pub(super) const MENU: &[PropId] = {
         Popover,
         AccessibilityHasPopup,
         PositionAnchor,
+        ContextPopover,
     ]
 };
 
@@ -25,11 +26,11 @@ pub(super) const MENU: &[PropId] = {
 pub(super) struct Menus<'a> {
     /// Those that icons in the notification area open.
     icons: BTreeSet<&'a str>,
-    /// Those that buttons in the page and actions open.
+    /// Those that buttons in the page, secondary clicks and actions open.
     page: BTreeSet<&'a str>,
     /// A menu row names this submenu.
     submenus: BTreeSet<&'a str>,
-    /// A button in the page or an action computes the name, as each row of a list does.
+    /// An opener in the page or an action computes the name, as each row of a list does.
     computed: bool,
     /// The menus and panels that buttons on the page and actions can open.
     roots: BTreeSet<NodesId>,
@@ -78,6 +79,14 @@ impl<'a> Menus<'a> {
     pub(super) fn read(plan: &'a Plan) -> Self {
         let mut menus = Self::default();
         for node in plan.nodes.iter() {
+            if bound(plan, &node, PropId::ContextPopover) {
+                match literal(plan, &node, PropId::ContextPopover) {
+                    // An empty name opens nothing.
+                    Some("") => {}
+                    Some(id) => drop(menus.page.insert(id)),
+                    None => menus.computed = true,
+                }
+            }
             let names = bound(plan, &node, PropId::Popovertarget);
             if !names || hides(plan, &node) {
                 continue;
@@ -140,10 +149,10 @@ impl<'a> Menus<'a> {
     }
 
     /// The same for the popovers of the page alone.
-    fn on_page(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
+    fn on_page(&self, plan: &Plan, id: Option<&str>, system: bool) -> bool {
         let mut roots = self.roots.iter().map(|&root| plan.node(root));
         roots.any(|root| {
-            (!submenu || menu(plan, &root))
+            (!system || menu(plan, &root))
                 && match literal(plan, &root, PropId::Id) {
                     Some(own) => id.is_none_or(|id| id == own),
                     None => bound(plan, &root, PropId::Id),
@@ -230,6 +239,19 @@ impl Report<'_> {
                 _ if panel && !submenu && !menus.icon(plan, node) && opens => None,
                 _ => Some(POPOVER),
             }
+        } else if has(PropId::ContextPopover) {
+            let id = text(PropId::ContextPopover);
+            let field = node.node_type == NodeType::TextInput as u8
+                && !exact_core_plan::color_input(plan, node);
+            let run = node.node_type == NodeType::Text as u8
+                && around(plan, node).any(|n| n.node_type == NodeType::Text as u8);
+            let closed = |n: &NodesRow| menu(plan, n) || hint(plan, n, &self.hints);
+            if field || run || icon || closed(node) || around(plan, node).any(|n| closed(&n)) {
+                Some(CONTEXT_PLACE)
+            } else {
+                // An empty name opens nothing, also not the menu of an element around this one.
+                (id != Some("") && !menus.on_page(plan, id, true)).then_some(CONTEXT)
+            }
         } else if has(PropId::PositionAnchor) {
             match tip {
                 true => Some(HINT_ANCHOR),
@@ -280,6 +302,12 @@ const TITLE: &str =
 
 const POPOVER: &str =
     "On Windows, give a panel an `id` and `popover=\"auto\"` or `popover=\"manual\"` and name it in a button's `popovertarget` or in `showPopover`. A system menu needs `popover=\"auto\"` and `role=\"menu\"`. To close one, use `popovertargetaction=\"hide\"`.";
+
+const CONTEXT: &str =
+    "On Windows, give `contextPopover` the `id` of an element with `popover=\"auto\"` and `role=\"menu\"`. It does not open a panel or the menu of an icon in the notification area.";
+
+const CONTEXT_PLACE: &str =
+    "Windows opens no `contextPopover` on a text field, which has a menu of its own, on a `text` inside another `text`, on or in a hint or a system menu, or on an icon in the notification area. Put it on the element around the field or the outer `text`.";
 
 const TARGET: &str =
     "On Windows, give `showPopover`, `togglePopover` and `hidePopover` the `id` of an element with `popover=\"auto\"` or `popover=\"manual\"`. They do not act on the menu of an icon in the notification area.";

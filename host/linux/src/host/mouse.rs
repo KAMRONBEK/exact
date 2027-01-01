@@ -349,7 +349,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     #[cfg(feature = "windows-cursor")]
     pub fn takes_pointer(&self, node: u32) -> bool {
         let hears = self.handlers(node);
-        hears.any() || hears.menu
+        hears.any() || hears.asks()
     }
 
     pub(super) fn handlers(&self, node: u32) -> PointerHandlers {

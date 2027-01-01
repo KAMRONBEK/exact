@@ -1,6 +1,6 @@
 //! Resolve a flat shortcut menu in the opener's visit or the window (LLP 1197 D1).
 use super::*;
-use exact_core_engine::terminal_menus::{Binding, Occurrence};
+use exact_core_engine::terminal_menus::Occurrence;
 use exact_engine_api::MenuRequest;
 
 #[derive(Clone, PartialEq)]
@@ -80,12 +80,6 @@ impl<
         })
     }
 
-    fn context_binding(&self, node: u32, anchor: [i32; 4]) -> Option<Binding> {
-        let scene = &self.snapshot;
-        let covered = |id| self.navigation.covered(scene, id);
-        self.companion.context_binding(scene, node, anchor, covered)
-    }
-
     /// Ask for the context menu of `hit` in a window that draws the menu itself.
     /// The menu opens at its anchor unless the action calls `preventDefault()`. Returns
     /// whether the window can offer its own menu instead: `hit` names none, and the action
@@ -104,11 +98,7 @@ impl<
                 return Ok(false);
             }
         }
-        // The action can rename the opener or take the menu away.
-        let shown = owner.and_then(|n| self.context_binding(n, ask.anchor));
-        if let Some(menu) = shown.filter(|menu| asked.as_ref().is_some_and(|a| a.same_menu(menu))) {
-            self.menus.replace_context(&menu);
-            self.activate_menu(menu);
+        if asked.is_some_and(|menu| self.open_context(&menu)) {
             #[cfg(feature = "popover-commands")]
             self.settle_popovers()?;
         }

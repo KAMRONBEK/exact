@@ -40,9 +40,9 @@ impl Shown {
 }
 
 impl<C: Sources> Display<C> {
-    /// The menu to show at its button, or at the box that it names while that shows, or in the
-    /// middle of the window when an action named no source. None when it has only lines, or when
-    /// neither shows, as with a button that is scrolled away.
+    /// The menu to show where a context menu was asked for, or at its button, or at the box that
+    /// it names while that shows, or in the middle of the window when an action named no source.
+    /// None when it has only lines, or when neither shows, as with a button that is scrolled away.
     pub fn popover(&self) -> Option<Shown> {
         let host = &self.host;
         let menu = host.opened_menu()?;
@@ -56,6 +56,13 @@ impl<C: Sources> Display<C> {
         };
         let button = host.menu_button().and_then(|n| find(&frame.controls, n));
         let button = button.map_or(Rect::default(), |b| grid.rect(b.rect.intersect(b.clip)));
+        // A pointer has no extent, and the menu of a key leaves the focused element uncovered.
+        if let Some([x, y, w, h]) = menu.binding.anchor {
+            let at = Rect { x, y, w, h };
+            let beside = (!at.is_empty()).then(|| grid.rect(at));
+            let shown = place(menu, grid.rect(at), button);
+            return Some(Shown { beside, ..shown });
+        }
         if host.centres_menu() {
             let (w, h) = self.view.shown;
             let (across, down) = ((w as i32 / 2, Edge::Middle), (h as i32 / 2, Edge::Middle));

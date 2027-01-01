@@ -172,7 +172,11 @@ fn flags(shown: &Shown) -> TRACK_POPUP_MENU_FLAGS {
     } else {
         TPM_VERTICAL
     };
-    across | down | turn | if rtl { TPM_LAYOUTRTL } else { 0 }
+    let either = match shown.menu.binding.anchor {
+        Some(_) => TPM_RIGHTBUTTON,
+        None => TPM_LEFTBUTTON,
+    };
+    across | down | turn | either | if rtl { TPM_LAYOUTRTL } else { 0 }
 }
 
 /// Windows leaves the press that closed a menu in the queue. On the button of the menu it would

@@ -256,6 +256,8 @@ list-seek = ["exact-core-engine/display-list-seek"]
 shortcut-menu = ["exact-core-engine/shortcut-menu"]
 # `contextmenu`, `contextPopover` and popover panels in a GTK window.
 context-menus = ["desktop", "shortcut-menu", "exact-engine-origin?/context-input", "exact-linux-api/context-menus"]
+# `contextPopover` in a window that shows its menus in those of the system (LLP 1271.005 D13).
+context-popovers = ["pointer-events", "status-item", "exact-core-engine/shortcut-menu"]
 status-item = []
 # `showPopover`, `hidePopover` and `togglePopover` in an action, and `toggle` on a popover.
 popover-actions = []

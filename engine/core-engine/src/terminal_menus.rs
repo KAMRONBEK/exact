@@ -682,6 +682,11 @@ impl Binding {
         (self.opener, self.root) == (other.opener, other.root)
     }
 
+    /// Whether `node` opened it, and not a secondary click on `node`.
+    pub fn from_button(&self, node: u32) -> bool {
+        self.opener.node == node && self.anchor.is_none()
+    }
+
     /// The node and the generation that take the focus back when this popover closes with it.
     pub fn returns(&self) -> Option<(u32, u32)> {
         match self.command {

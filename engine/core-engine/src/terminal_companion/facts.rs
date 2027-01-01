@@ -363,6 +363,9 @@ pub struct PointerHandlers {
     pub crosses: bool,
     /// It has a `contextmenu` action.
     pub menu: bool,
+    /// It has a `contextPopover`, which an empty name also sets.
+    #[cfg(feature = "shortcut-menu")]
+    pub opens: bool,
     /// It handles `pan`, which no condition has turned off.
     pub pan: bool,
     /// The directions of [`exact_core_plan::presentation::open_pans`], from which a drag of a
@@ -379,6 +382,14 @@ impl PointerHandlers {
 
     pub fn any(self) -> bool {
         self.listens() || self.pan
+    }
+
+    /// Whether a secondary click on it runs an action or opens a menu.
+    pub fn asks(self) -> bool {
+        #[cfg(feature = "shortcut-menu")]
+        return self.menu || self.opens;
+        #[cfg(not(feature = "shortcut-menu"))]
+        self.menu
     }
 
     /// Whether it handles one of the four pointer events.
@@ -906,6 +917,7 @@ pub(super) fn carried_metadata(
     #[cfg(feature = "shortcut-menu")]
     {
         meta.context_popover = text(columns, PropId::ContextPopover);
+        meta.pointer.opens = meta.context_popover.is_some();
         meta.auto_menu = row.properties.has_role_token("menu")
             && text(columns, PropId::Popover).as_deref() == Some("auto");
     }

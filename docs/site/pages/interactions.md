@@ -686,8 +686,8 @@ component App:
 ```
 
 - iOS also draws a native menu in a routed navigation bar (`header` `row role="group"` inside a `navigationKey`).
-- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux and Android draw it on elements, and iOS draws it on `row`, `column`, `box` and `link` elements and on [tabs](#open-a-menu-from-a-tab). On iOS and macOS, a [list with `bind`](#long-and-grouped-lists) can name the menu without a `contextmenu` action when a button in the menu takes a `ListActionEvent`: that button acts on the selected rows, or on the pressed row alone if it is not selected. On macOS a Control-click opens it as a right click does. On Linux a held finger, the Menu key and Shift+F10 open it too. The keys open it for the element that has the keyboard focus or the closest one around it. On Windows, [draw the menu yourself](#open-a-menu-at-the-pointer).
-- A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS and Linux a right click opens the menu.
+- A long-press menu is the same column, named by `contextPopover` on the element, with a `contextmenu` action. The web, macOS, Linux, Windows and Android draw it on elements, and iOS draws it on `row`, `column`, `box` and `link` elements and on [tabs](#open-a-menu-from-a-tab). On iOS and macOS, a [list with `bind`](#long-and-grouped-lists) can name the menu without a `contextmenu` action when a button in the menu takes a `ListActionEvent`: that button acts on the selected rows, or on the pressed row alone if it is not selected. On macOS a Control-click opens it as a right click does. On Linux and Windows a held finger, the Menu key and Shift+F10 open it too. The keys open it for the element that has the keyboard focus or the closest one around it.
+- A button can act on a tap and open a menu on a hold. Keep its `press` action and name the menu in `contextPopover`, without `contextmenu`: `button "Back" press=previous contextPopover="history"`. On iOS this works in a routed `header` and in the page, and on Android wherever the button is. On the web, macOS, Linux and Windows a right click opens the menu.
 - Write `modal` on a route to open a [sheet](navigation.md#sheets) on the web, iOS, macOS and Android. `contract vocab modal` shows one.
 
 ### Preview a link above its iOS menu
@@ -733,7 +733,7 @@ component WordPreview:
 - Open the menu only from routed `link` elements in the page that have `contextmenu` and `contextPopover`. `exact check ios` refuses the preview if a button also opens the menu.
 - Give the preview button a `press` action and no `popovertarget`. The menu also needs at least one ordinary row, such as **Open** here.
 - Put only text in the preview, directly or in boxes and components. It appears in the system's body font without your styles. Move other actions into ordinary rows.
-- Keep the `if page.platform == "ios":` in an app that also runs elsewhere. It [leaves the button out of other builds](contract.md#use-another-file-on-one-platform). The web and Linux refuse `contextPreview`, and macOS and Android accept it but show no preview. Windows refuses `contextPopover` itself.
+- Keep the `if page.platform == "ios":` in an app that also runs elsewhere. It [leaves the button out of other builds](contract.md#use-another-file-on-one-platform). The web, Linux and Windows refuse `contextPreview`, and macOS and Android accept it but show no preview.
 - iOS refuses a preview button under an `if` that reads the app's state.
 
 ### Open a menu from a tab
@@ -967,7 +967,7 @@ On iOS, a long press on selectable text opens the text selection menu. Keep `use
 
 On Android, a long press runs the closest `contextmenu` action, with the same numbers as on iOS, and opens the closest menu at the finger. It does not press a button under the finger. A scroll that begins first ends it. A right click does the same without the wait. Selectable text and an element with a `long-press(…)` gesture keep their own long press, and there only a right click opens the menu. TalkBack offers the long press under **Actions**, with the menu's `aria-label` as its name. A menu opened from TalkBack stands at the middle of the element. The Menu key and Shift+F10 open nothing, because buttons and rows cannot hold the keyboard focus on Android.
 
-On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action. A disabled element leaves the click to the one around it. A click on a text field inside the element runs nothing, as on Linux. `exact check windows` refuses `contextPopover`.
+On Windows, a right click, a held finger, the Menu key and Shift+F10 run the closest `contextmenu` action and open the closest menu that `contextPopover` names. A disabled element leaves the click to the one around it. A click on a text field inside the element runs nothing, as on Linux. [Open a menu from a button](platforms/windows.md#open-a-menu-from-a-button) also shows a menu that opens with a right click.
 
 ### Open a menu at the pointer
 

@@ -839,6 +839,7 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     let commands = [
         PropId::MenuPlacement,
         PropId::Popovertarget,
+        PropId::ContextPopover,
         PropId::Popover,
         PropId::AccessibilityKeyShortcuts,
         PropId::Interestfor,

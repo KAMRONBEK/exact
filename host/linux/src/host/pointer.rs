@@ -7,6 +7,11 @@ use crate::keys::{Held, Keys};
 #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
 use crate::paint::Corner;
 use crate::paint::Target;
+#[cfg(any(
+    feature = "context-popovers",
+    all(feature = "pointer-events", not(feature = "shortcut-menu"))
+))]
+use exact_core_engine::PointerHandlers;
 #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
 use exact_engine_api::MenuRequest;
 use exact_engine_api::{Engine, Event, MouseRelease, PointerType, Verdict};
@@ -173,20 +178,18 @@ impl<
             }
         };
         let target = target.filter(|&n| !self.inert(n));
-        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
-        let target = target.and_then(|n| {
-            let mut around = std::iter::successors(Some(n), |&n| self.snapshot.parent(n));
-            around.find(|&n| self.enabled(n) && self.handlers(n).menu)
-        });
-        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
-        let target = target.filter(|&n| {
-            let asked = match at {
-                Some([(x, y), _]) => self.hit(x, y),
-                None => self.focus,
+        #[cfg(feature = "context-popovers")]
+        let menu = {
+            let anchor = match (at, focus) {
+                (Some([(x, y), _]), _) => [x.floor() as i32, y.floor() as i32, 0, 0],
+                (None, Some((_, r))) => [r.x, r.y, r.w, r.h],
+                (None, None) => [0; 4],
             };
-            // A field inside the element keeps its own menu.
-            !asked.is_some_and(|f| self.editable(f) && self.inside(f, n))
-        });
+            let owner = self.asked(target, at, |p| p.opens);
+            owner.and_then(|n| self.context_binding(n, anchor))
+        };
+        #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
+        let target = self.asked(target, at, |p| p.menu);
         #[cfg(feature = "shortcut-menu")]
         let (target, opener) = {
             self.shortcut = None;
@@ -196,6 +199,10 @@ impl<
             let owner = menu.and_then(|n| self.shortcut_owner(n));
             (action, owner.zip(target))
         };
+        #[cfg(feature = "context-popovers")]
+        {
+            self.prevented = false;
+        }
         if let Some((node, (x, y))) = target.zip(client) {
             let border = self.corner_of(node).map(|corner| corner.offset(x, y));
             let mut at = keys.release([x, y], border, 1);
@@ -214,14 +221,48 @@ impl<
         if let Some((owner, asked)) = opener.filter(|_| !self.prevented) {
             self.shortcut = self.read_shortcut(owner, asked).map(std::sync::Arc::new);
         }
+        #[cfg(feature = "context-popovers")]
+        if let Some(menu) = menu.filter(|_| !self.prevented) {
+            self.open_context(&menu);
+        }
         Ok(())
+    }
+
+    /// The closest element from `target` outward that passes `hears`, unless the click is on a
+    /// field inside it, which keeps its own menu.
+    #[cfg(any(
+        feature = "context-popovers",
+        all(feature = "pointer-events", not(feature = "shortcut-menu"))
+    ))]
+    fn asked(
+        &self,
+        target: Option<u32>,
+        at: Option<[(f32, f32); 2]>,
+        hears: fn(PointerHandlers) -> bool,
+    ) -> Option<u32> {
+        let mut around = std::iter::successors(target, |&n| self.snapshot.parent(n));
+        let found =
+            around.find(|&n| self.enabled(n) && !self.inert(n) && hears(self.handlers(n)))?;
+        let on = match at {
+            Some([(x, y), _]) => self.hit(x, y),
+            None => self.focus,
+        };
+        let field = on.is_some_and(|f| self.editable(f) && self.inside(f, found));
+        (!field).then_some(found)
     }
 
     /// What a secondary press at a point is on.
     #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
     fn menu_hit(&self, (x, y): (f32, f32)) -> Option<u32> {
         #[cfg(all(feature = "pointer-events", not(feature = "shortcut-menu")))]
-        return self.pointer_target(x, y, |p| p.menu).map(|(node, _)| node);
+        return {
+            let on = self.pointer_target(x, y, PointerHandlers::asks);
+            let on = on.map(|(node, _)| node);
+            // A panel can stand outside the box of the element that it is in.
+            let control = self.hit(x, y);
+            let control = control.filter(|&c| on.is_none_or(|n| self.inside(c, n)));
+            control.or(on)
+        };
         #[cfg(feature = "shortcut-menu")]
         self.hit(x, y)
     }

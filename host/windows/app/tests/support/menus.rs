@@ -200,3 +200,73 @@ fn a_panel_field_takes_text_and_escape_returns_to_the_button() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
 }
+
+/// Windows makes `WM_CONTEXTMENU` from the right button, the Menu key and Shift+F10.
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn seeded_a_secondary_click_opens_the_named_menu_at_the_pointer() -> Result<()> {
+    const PAGE: &str = r#"component App:
+  state saves = 0
+  state asks = 0
+  action save:
+    saves = saves + 1
+  action ask:
+    asks = asks + 1
+  view:
+    column padding=20 align-items="start":
+      button "Report" press=ask contextmenu=ask contextPopover="actions" width=200 height=60
+      column id="actions" popover="auto" role="menu":
+        button "Save" press=save
+      text `${asks} ${saves}`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        let window = Window::open(desktop, program)?;
+        let app = window.hwnd;
+        let button = until("Report", || window.find("Report"));
+        button.SetFocus()?;
+        until("Report has focus", || {
+            let focus = button.CurrentHasKeyboardFocus().ok()?;
+            focus.as_bool().then_some(())
+        });
+        let ask = |at: isize| {
+            PostMessageW(
+                Some(app),
+                WM_CONTEXTMENU,
+                WPARAM(app.0 as usize),
+                LPARAM(at),
+            )
+        };
+        let gone = || until("no menu", || open(&window).is_none().then_some(()));
+        let corner = |menu| {
+            let mut place = RECT::default();
+            GetWindowRect(menu, &mut place).map(|()| (place.left, place.top))
+        };
+        let shown = area(&window, "Report");
+
+        // The menu stands at the pointer, and Escape runs nothing.
+        let (x, y) = (shown.left + 40, shown.top + 10);
+        ask((y as isize) << 16 | (x as isize & 0xffff))?;
+        let menu = until("the menu at the pointer", || open(&window));
+        assert_eq!(taskbar::rows(menu), ["Save"]);
+        let (left, top) = corner(menu)?;
+        assert!(
+            (left - x).abs() < 20 && (top - y).abs() < 20,
+            "{left} {top}"
+        );
+        key(menu, (0x1b, 0x01))?;
+        gone();
+        window.shows("1 0");
+
+        // A key opens it below the button, and the arrow and Enter choose its row.
+        ask(-1)?;
+        let menu = until("the menu of a key", || open(&window));
+        assert!(corner(menu)?.1 >= shown.bottom - 4);
+        key(menu, (0x28, 0x50))?;
+        key(menu, (0x0d, 0x1c))?;
+        gone();
+        window.shows("2 1");
+        assert!(button.CurrentHasKeyboardFocus()?.as_bool());
+        window.close()
+    }
+    packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), PAGE, check)
+}
