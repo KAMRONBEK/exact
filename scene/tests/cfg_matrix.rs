@@ -369,6 +369,7 @@ fn fixed_products_refuse_unlinked_readers() {
         OUT_OF_FLOW,
         DIALOG_ROWS,
         LAYOUT_READS,
+        PANE_QUERIES,
         KEYFRAME_WIRE,
     ] {
         selection = selection.replace(marker, "");

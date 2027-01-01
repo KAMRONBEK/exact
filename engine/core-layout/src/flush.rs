@@ -307,6 +307,7 @@ impl CoreLayoutDriver {
     ) -> Result<DriverStats, CoreFault> {
         unmounted!(self, "flush");
         self.poll_releases();
+        #[cfg(exact_pane_queries)]
         self.refresh_queries(slices).await?;
         self.refresh_tables()?;
         system_spacing! { self.space_columns(text, slices).await?; }

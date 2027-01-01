@@ -4,6 +4,7 @@
 mod product;
 
 fn main() {
+    product::marked("exact_pane_queries", product::code_links::PANE_QUERIES);
     product::marked("exact_native_slots", product::code_links::NATIVE_SLOTS);
     // A table part selects the grid solver even without an explicit display.
     product::marked("exact_grid_solver", "grid: true");

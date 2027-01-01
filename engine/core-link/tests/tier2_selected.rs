@@ -1443,3 +1443,36 @@ fn only_a_box_that_chooses_links_the_choice() {
         assert_eq!(links.contains(marker), chooses, "{links}");
     }
 }
+
+#[test]
+fn pane_queries_follow_controller_lengths_and_replacement_plans() {
+    use exact_core_link::{emit_uikit, emit_uikit_development, enable_plan_updates};
+    use exact_plan::code_links::PANE_QUERIES as MARKER;
+    // The compiler adds readable row insets only for iOS.
+    let dir = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("pane-queries");
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("app.contract");
+    for (view, selected) in [
+        ("view width=10", false),
+        (r#"view width="calc(10vw + 3px)""#, false),
+        (r#"row width="calc(50cqw + 8px)""#, true),
+        (r#"view width="var(--exact-bar-inset-start)""#, true),
+        (r#"view height="min(50%, 180px)""#, true),
+        ("list listStyle=\"inset-grouped\":\n      section:\n        row:\n          text \"A\"", true),
+        ("list listStyle=\"plain readable\":\n      section:\n        row:\n          text \"A\"", true),
+    ] {
+        let source = format!("component App:\n  view:\n    {view}\n");
+        std::fs::write(&path, source).unwrap();
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&path, "ios").unwrap()
+        else {
+            panic!("expected an ordinary view");
+        };
+        let mut links = emit_uikit(&plan, false, true, true, true).unwrap();
+        assert_eq!(links.contains(MARKER), selected, "{view}");
+        enable_plan_updates(&mut links);
+        assert_eq!(links.matches(MARKER).count(), 1, "{view}");
+        let development = emit_uikit_development(&plan, false, true, true, true).unwrap();
+        assert!(development.contains(MARKER), "{view}");
+    }
+}

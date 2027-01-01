@@ -370,9 +370,12 @@ component App:
 
 The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`
 builds the sample and a control with empty boxes in place of its images.
-Both use keyed rows. Neither declares routes or calls a compiled component,
-so the link maps must omit the tab stack dependency check and component entry.
-A build that accepts replacement plans keeps both readers. Run the comparison
+Both use keyed rows and load data without an account. Their link maps must
+omit account setup, the tab stack dependency check, component entry and
+pane queries. To see what selects a pane query, change the row's
+`width=280` to `width="calc(50cqw + 8px)"` and rebuild. The width now
+depends on the nearest pane. Builds that accept replacement plans keep the
+pane, tab and component readers. Run the comparison on the original source
 from the repository root and read the stripped bytes by crate in
 `target/image-size/products.json`.
 

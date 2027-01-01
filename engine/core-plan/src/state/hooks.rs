@@ -189,7 +189,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .as_mut()?
             .data
             .as_mut()
-            .map(|d| d.enable_accounts(false))
+            .map(|d| d.enable_accounts(false).to_owned())
     }
 
     /// Return the 32-hex-digit account header seal when account mode is active.

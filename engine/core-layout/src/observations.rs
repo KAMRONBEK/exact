@@ -155,6 +155,7 @@ impl Observations {
     }
 
     // Ask the host for the guide of each list here, and of no other.
+    #[cfg(exact_pane_queries)]
     fn read_guides(&mut self, lists: BTreeMap<SlotId, [i32; 2]>) {
         self.views.retain(|slot, view| {
             view.reads_guide = lists.contains_key(slot);
@@ -171,6 +172,7 @@ impl Observations {
 impl CoreLayoutDriver {
     /// The list whose readable width this node keeps to. The scroll of a row's swipe moves sideways
     /// alone, so the row looks past it.
+    #[cfg(exact_pane_queries)]
     fn readable_list<'a>(&'a self, mut node: &'a NodeMeta) -> Option<SlotId> {
         if !node.style.reads_list_margins() {
             return None;
@@ -226,6 +228,7 @@ impl CoreLayoutDriver {
     }
 
     // A header projected into the native bar is absent from the content hierarchy.
+    #[cfg(exact_pane_queries)]
     fn first_content_child(&self, node: &NodeMeta) -> bool {
         let tree = self.job.tree();
         match node.key.and_then(|key| tree.child_index(key)) {
@@ -240,6 +243,7 @@ impl CoreLayoutDriver {
         }
     }
 
+    #[cfg(exact_pane_queries)]
     fn compact_padding(node: &NodeMeta) -> bool {
         matches!(
             node.style.padding[0],
@@ -249,6 +253,7 @@ impl CoreLayoutDriver {
 
     // Pane constraints are fixed before layout. A fitted axis reads the
     // next fixed ancestor, even through an intervening scroll view.
+    #[cfg(exact_pane_queries)]
     pub(super) async fn refresh_queries(
         &mut self,
         slices: &LayoutCheckpoints,
@@ -443,7 +448,8 @@ impl CoreLayoutDriver {
             state.containers.remove(&id);
         }
         // An unchanged height expression can acquire a new percentage basis.
-        if owner.is_some_and(|o| o.minimum_margins.is_some())
+        if cfg!(exact_pane_queries)
+            && owner.is_some_and(|o| o.minimum_margins.is_some())
             && self
                 .nodes
                 .find(&slot_key(id))
@@ -969,48 +975,60 @@ impl CoreLayoutDriver {
                 }
             }
         }
-        let mut margins = Vec::new();
-        for (&port, &old) in &state.card_ports {
-            slices.charge().await;
-            let mut next = [0; 2];
-            if let (Some((owner, x, _)), _) = self.allocation(state, port, &mut cache, slices).await
-            {
-                if let (Some([left, right]), Some(floor)) =
-                    (owner.minimum_margins, owner.grouped_card_floor)
+        #[cfg(exact_pane_queries)]
+        let margins = {
+            let mut margins = Vec::new();
+            for (&port, &old) in &state.card_ports {
+                slices.charge().await;
+                let mut next = [0; 2];
+                if let (Some((owner, x, _)), _) =
+                    self.allocation(state, port, &mut cache, slices).await
                 {
-                    let width = self.nodes.find(&slot_key(port)).unwrap().size.width.raw();
-                    let end = i64::from(owner.size.width) - x - i64::from(width);
-                    let credit =
-                        |gap: i64, side: i32| gap.clamp(0, i64::from((side - floor).max(0))) as i32;
-                    next = [credit(x, left), credit(end, right)];
+                    if let (Some([left, right]), Some(floor)) =
+                        (owner.minimum_margins, owner.grouped_card_floor)
+                    {
+                        let width = self.nodes.find(&slot_key(port)).unwrap().size.width.raw();
+                        let end = i64::from(owner.size.width) - x - i64::from(width);
+                        let credit = |gap: i64, side: i32| {
+                            gap.clamp(0, i64::from((side - floor).max(0))) as i32
+                        };
+                        next = [credit(x, left), credit(end, right)];
+                    }
+                }
+                if old != next && pass < LAST_STEPS {
+                    margins.push((port, next));
                 }
             }
-            if old != next && pass < LAST_STEPS {
-                margins.push((port, next));
-            }
-        }
+            margins
+        };
         drop(cache);
-        // The list can clear a side itself, as its padding does beside a display's cutout.
-        let mut readable = Vec::new();
-        for (&list, &old) in &state.readable_lists {
-            slices.charge().await;
-            let guide = state.views.get(&list).and_then(|v| v.guide);
-            let ([_, r, _, l], [_, right, _, left]) = (
-                guide.unwrap_or_default(),
-                self.settled_padding(list).map(|p| p.0).unwrap_or_default(),
-            );
-            let next = [(l - left).max(0), (r - right).max(0)];
-            if old != next && pass < LAST_STEPS {
-                readable.push((list, next));
+        #[cfg(not(exact_pane_queries))]
+        let mut dirty = false;
+        #[cfg(exact_pane_queries)]
+        let mut dirty = {
+            // The list can clear a side itself, as its padding does beside a display's cutout.
+            let mut readable = Vec::new();
+            for (&list, &old) in &state.readable_lists {
+                slices.charge().await;
+                let guide = state.views.get(&list).and_then(|v| v.guide);
+                let ([_, r, _, l], [_, right, _, left]) = (
+                    guide.unwrap_or_default(),
+                    self.settled_padding(list).map(|p| p.0).unwrap_or_default(),
+                );
+                let next = [(l - left).max(0), (r - right).max(0)];
+                if old != next && pass < LAST_STEPS {
+                    readable.push((list, next));
+                }
             }
-        }
-        let mut dirty = !margins.is_empty() || !readable.is_empty();
-        if dirty {
-            let state = Rc::make_mut(self.observations.as_mut().unwrap());
-            state.card_ports.extend(margins);
-            state.readable_lists.extend(readable);
-            self.refresh_queries(slices).await?;
-        }
+            let dirty = !margins.is_empty() || !readable.is_empty();
+            if dirty {
+                let state = Rc::make_mut(self.observations.as_mut().unwrap());
+                state.card_ports.extend(margins);
+                state.readable_lists.extend(readable);
+                self.refresh_queries(slices).await?;
+            }
+            dirty
+        };
         #[cfg(exact_view_that_fits)]
         {
             dirty |= pass < MEASURED_PASSES && self.hold_insets(&mut changed, pass == 1)?;

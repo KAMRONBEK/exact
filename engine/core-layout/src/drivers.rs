@@ -154,6 +154,27 @@ fn fixed_reader_layout_edits() {
         assert_eq!(aside, Err(missing));
     }
     driver.set_aside(id, false).unwrap();
+    if !cfg!(exact_pane_queries) {
+        use exact_core::style_ir::StyleValue;
+        for inset in [
+            StyleValue::ControllerPadding(64, 0),
+            StyleValue::ReadableInset(64),
+        ] {
+            let mut style = ComputedStyle::default();
+            style.padding[1] = inset;
+            assert_eq!(
+                driver.mount(
+                    SlotId::initial(2),
+                    Some(id),
+                    LayoutKind::Container,
+                    &style,
+                    "",
+                    None
+                ),
+                Err(CoreFault::MalformedStyle)
+            );
+        }
+    }
 }
 
 #[test]

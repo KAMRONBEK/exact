@@ -145,7 +145,27 @@ impl<'a> ResourceRows<'a> {
     }
 }
 
+/// Borrow the partition without putting seal generation in every source book's vtable.
+#[cfg(not(exact_core_no_std))]
+pub struct AccountSlot<'a>(&'a mut Option<Box<AccountState>>);
+
 impl dyn Book {
+    #[cfg(not(exact_core_no_std))]
+    pub fn enable_accounts(&mut self, activity: bool) -> &str {
+        let slot = self.account_slot().0;
+        // A partition keeps its cache. An activity reopens on every login change.
+        let account = match slot {
+            Some(account) => {
+                if account.activity {
+                    **account = AccountState::fresh(true);
+                }
+                account
+            }
+            None => slot.insert(Box::new(AccountState::fresh(activity))),
+        };
+        &account.seal
+    }
+
     pub fn declaration(&self, index: usize) -> usize {
         self.resources()
             .owners
@@ -555,16 +575,8 @@ book! {
     }
 
     #[cfg(not(exact_core_no_std))]
-    fn enable_accounts(&mut self, activity: bool) -> String {
-        // A partition owns its cache. An activity reopens on every login change.
-        if let Some(acc) = self.account.as_deref_mut() {
-            if acc.activity {
-                *acc = AccountState::fresh(true);
-            }
-            return acc.seal.clone();
-        }
-        let account = self.account.insert(Box::new(AccountState::fresh(activity)));
-        account.seal.clone()
+    fn account_slot(&mut self) -> AccountSlot<'_> {
+        AccountSlot(&mut self.account)
     }
 
     #[cfg(not(exact_core_no_std))]

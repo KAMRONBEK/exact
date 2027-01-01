@@ -151,7 +151,7 @@ impl crate::Links {
             ("send" | "completion", "startActivity" | "updateActivity" | "endActivity") => facts,
             ("resource" | "completion", "exactAccount")
             | ("send" | "completion", "exactSignIn" | "exactSignOut") => {
-                data.accounts || data.public_account
+                data.accounts.is_some() || data.public_account
             }
             _ => false,
         }

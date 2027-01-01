@@ -42,6 +42,8 @@ pub(super) struct Heard<'a> {
 }
 
 impl Handlers<'_> {
+    // Fold the fixed presenter into the event checks at their only call site.
+    #[cfg_attr(all(exact_core_product, target_os = "ios"), inline(always))]
     pub(super) fn inspect<'c, const SELECT: u32>(
         &self,
         heard: &Heard<'_>,

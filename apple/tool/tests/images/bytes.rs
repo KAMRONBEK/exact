@@ -55,6 +55,8 @@ fn check_image_symbols(name: &str, module: &str, map: &[u8], selected: bool) -> 
         failures.push(format!("{name}: linked the image-in-control hit override"));
     }
     for root in [
+        "enable_accounts",
+        "refresh_queries",
         "finds_tab",
         "enter_component",
         "PositionedBox",
@@ -142,6 +144,12 @@ fn feature_bytes_follow_the_image_plan() -> Result<()> {
                         name == "images",
                     )
                 });
+                // UIKit accepts hover records. Only other presenters need this refusal.
+                let hover = b"handlers.hover-event";
+                let executable = fs::read(&product.executable).unwrap();
+                if executable.windows(hover.len()).any(|s| s == hover) {
+                    errors.push(format!("{name} linked another host's hover check"));
+                }
                 for result in [result, ratchets::check_product(name, &product)] {
                     if let Err(error) = result {
                         errors.push(error.to_string());
@@ -224,6 +232,8 @@ fn unused_image_symbols_are_refused_in_the_live_map() {
     check_image_symbols("images", "ExactHello", selected.as_bytes(), true).unwrap();
     for root in [
         "_exact_clock_shown_native",
+        "__Renable_accounts",
+        "__Rrefresh_queries",
         "__RNativeViewData",
         "__Rapply_text_transform",
     ] {

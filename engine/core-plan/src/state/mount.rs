@@ -403,9 +403,9 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
         }
     }
     #[cfg(not(exact_core_no_std))]
-    if let (true, Some(link), Some(data)) = (DATA, links.data, state.data.as_mut()) {
-        if link.accounts {
-            let _ = data.enable_accounts(link.public_account);
+    if let (true, Some(link), Some(data)) = (DATA, links.data, state.data.as_deref_mut()) {
+        if let Some(enable) = link.accounts {
+            enable(data, link.public_account);
         }
     }
     let guard_res = match state.routing() {

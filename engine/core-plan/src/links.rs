@@ -25,7 +25,7 @@ pub struct SourceLinks {
     pub(crate) terminal_surface: Option<exact_core_data::terminal_surface::Project>,
     pub(crate) host_facts: Option<exact_core_data::host_facts::Project>,
     page: bool,
-    pub(crate) accounts: bool,
+    pub(crate) accounts: Option<fn(&mut dyn exact_core_data::Book, bool) -> &str>,
     pub(crate) public_account: bool,
     pub(crate) members: Members,
     pub(crate) visit_inputs: Option<state::visits::Reader>,
@@ -128,9 +128,10 @@ impl SourceLinks {
 
     /// Select account partition sources (`exactAccount`, `exactSignIn`, `exactSignOut`)
     /// and sealed credential header handles.
+    #[cfg(not(exact_core_no_std))]
     pub const fn with_accounts(&self) -> Self {
         Self {
-            accounts: true,
+            accounts: Some(<dyn exact_core_data::Book>::enable_accounts),
             ..*self
         }
     }
@@ -206,7 +207,7 @@ pub const READS: &SourceLinks = &SourceLinks {
     terminal_surface: None,
     host_facts: None,
     page: false,
-    accounts: false,
+    accounts: None,
     public_account: false,
     members: Members::None,
     visit_inputs: None,

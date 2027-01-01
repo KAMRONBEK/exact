@@ -153,6 +153,9 @@ impl CoreLayoutDriver {
         horizontal: bool,
         mounted: impl FnOnce([i32; 3]) -> i32,
     ) -> Result<LengthValue, CoreFault> {
+        if !cfg!(exact_pane_queries) {
+            return self.box_length(value, true, LengthValue::Px(0.));
+        }
         let (fallback, inset) = match value {
             StyleValue::ControllerMargin(x) => (x, 0),
             StyleValue::ControllerPadding(x, y) => (x, y),
@@ -393,7 +396,7 @@ impl CoreLayoutDriver {
         }
         // A percentage inside min(), max() or calc() has the same basis as
         // a plain percentage on a route, even when the outlet fills the window.
-        if style.height.math_input().is_some() {
+        if cfg!(exact_pane_queries) && style.height.math_input().is_some() {
             if let Some(available) = self.math_slot.and_then(|(slot, _)| {
                 let state = self.observations.as_ref()?;
                 state.owners.get(&slot)?.minimum_margins?;

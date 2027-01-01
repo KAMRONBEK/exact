@@ -314,3 +314,39 @@ fn only_resources_of_one_component_that_call_one_function_share() {
         "  state n = 3\n  resource three = load(n) as shape number\n"
     ));
 }
+
+#[test]
+fn account_links_choose_when_a_seal_changes() {
+    let plan = contract::compile(
+        r#"type Account = { state: string }
+component App:
+  resource login = exactAccount() as shape Account
+  view:
+    text login.state
+"#,
+    )
+    .unwrap();
+    let open = |data| {
+        let links = crate::Links {
+            data: Some(data),
+            ..crate::DYNAMIC
+        };
+        boot_selected(&plan, 7, Constraints::new(20480, 40960), "/", 0., links)
+    };
+    assert!(open(crate::SOURCES).is_err());
+    let public = open(&const { crate::SOURCES.with_public_account() }).unwrap();
+    assert!(public.account_seal().is_none());
+    for (data, activity) in [
+        (&const { crate::SOURCES.with_accounts() }, false),
+        (
+            &const { crate::SOURCES.with_public_account().with_accounts() },
+            true,
+        ),
+    ] {
+        let mut session = open(data).unwrap();
+        let seal = session.account_seal().unwrap().to_owned();
+        let next = session.enable_accounts().unwrap();
+        assert_eq!(seal != next, activity);
+        assert_eq!(session.account_seal(), Some(next.as_str()));
+    }
+}

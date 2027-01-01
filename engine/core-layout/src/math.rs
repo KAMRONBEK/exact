@@ -966,6 +966,9 @@ impl CoreLayoutDriver {
         });
         let sources = read.get();
         if sources.container {
+            if !cfg!(exact_pane_queries) {
+                return Err(CoreFault::InvalidPlan);
+            }
             let slot = slot.ok_or(CoreFault::InvalidPlan)?;
             self.observe_query(slot);
         }
