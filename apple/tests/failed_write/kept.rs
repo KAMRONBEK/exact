@@ -493,12 +493,14 @@ fn ends_in(phone: &dyn Phone, dir: &Path, mode: &str) {
         "storage" => start(&link.origin, &["--kept-press", "--kept-unwritable"]),
         _ => start(&link.origin, &["--kept-press"]),
     };
-    let folder: Value = until("UIKit folder attributes", || {
-        serde_json::from_slice(&fs::read(phone.read("Documents/kept-folder")?).ok()?).ok()
+    // The folder exists for a moment before it is out of backups and protected.
+    let folder = until("a protected folder that is out of backups", || {
+        let folder = fs::read(phone.read("Documents/kept-folder")?).ok()?;
+        let folder: Value = serde_json::from_slice(&folder).ok()?;
+        let prepared = folder["excluded"] == true && folder["protection"] == phone.protection();
+        prepared.then_some(folder)
     });
-    assert_eq!(folder["excluded"], true, "{folder}");
     assert_eq!(folder["mode"], 0o700, "{folder}");
-    assert_eq!(folder["protection"], phone.protection(), "{folder}");
     let (_, operations) = (folder["path"].as_str().unwrap())
         .rsplit_once("/Library/")
         .unwrap();

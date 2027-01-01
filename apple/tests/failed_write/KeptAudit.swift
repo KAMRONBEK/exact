@@ -11,6 +11,8 @@ import UIKit
   weak var view: SessionView?
   var pressed = false
   var previous = ""
+  var attributes = Data()
+  /// The folder is prepared: it is out of backups, and its attributes no longer change.
   var inspected = false
   let fill = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .global())
   init(_ view: SessionView) {
@@ -46,7 +48,6 @@ import UIKit
         let excluded = try? folder.resourceValues(forKeys: [.isExcludedFromBackupKey])
           .isExcludedFromBackup
       {
-        inspected = true
         let record: [String: Any] = [
           "path": folder.path, "excluded": excluded,
           "protection": attrs[.protectionKey] as? String ?? "",
@@ -54,7 +55,10 @@ import UIKit
         ]
         let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
           .appendingPathComponent("kept-folder")
-        try! JSONSerialization.data(withJSONObject: record).write(to: file, options: .atomic)
+        let data = try! JSONSerialization.data(withJSONObject: record, options: .sortedKeys)
+        inspected = excluded && data == attributes
+        attributes = data
+        try! data.write(to: file, options: .atomic)
       }
     }
     if text != previous {

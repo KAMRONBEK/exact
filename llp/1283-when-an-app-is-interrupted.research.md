@@ -37,7 +37,7 @@ This document collects what standards, platforms, research and working code say,
 | The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android. A kept mutation goes on after a relaunch. `exact verify` ends the app at each of its steps, and other tests kill real processes | An outbox for the writes of a collection (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | — |
 | Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
 | Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account. A kept mutation waits for its owner to return | Waiting writes are counted for the person before sign-out (LLP 1209.000 D1) | — |
-| Low memory | Image caches shrink on a warning. `exitReasons` reports the kill. A test on a physical iPad takes memory until the system ends the app, and finds one order after the relaunch | Memory readings from phones in use (LLP 1172.006 E13) | The same on a phone with little memory, and a scheduled run |
+| Low memory | Image caches shrink on a warning. `exitReasons` reports the kill. A test on an iPhone SE (3rd generation) and an iPad takes memory until the system ends the app, and finds one order after the relaunch | Memory readings from phones in use (LLP 1172.006 E13) | The same on an Android phone, and a scheduled run |
 
 Two facts in the code matter most:
 
@@ -286,7 +286,7 @@ Steps 1, 2 and 4 to 6 are built as LLP 1283.000 describes, and step 3 in part:
 2. **Map host failures to `Unsent` only with proof**, using the table above. A mutation reports `unknown` whenever a host cannot tell. Each later step depends on this.
 3. **Keep `persist` state through an update.** Named reads and the plan comparison cover compatible record changes. Migrations remain unbuilt.
 4. **Give the author a word for the durable operation** of LLP 1172.000 E13. With `keep`, the author declares the write, how long to go on sending it, and the request that settles it. Exact makes the id, saves the record, sends, settles it after a relaunch, and exposes the states that the app shows.
-5. **Interrupt each step in `exact verify`**, and end real processes too. Tests do so on an Android emulator, an iOS simulator, a Mac and Windows. One also runs by hand on a physical iPad, where the system ends the app for its memory. None has run on a phone with little memory.
+5. **Interrupt each step in `exact verify`**, and end real processes too. Tests do so on an Android emulator, an iOS simulator, a Mac and Windows. One also runs by hand on an iPhone SE (3rd generation) and an iPad, where the system ends the app for its memory. None has run on an Android phone.
 6. **Join the evidence.** One id leads from the person's screen to the attempts and the server's record, and the app can send it with `exitReasons` ([Send an order once](../docs/site/pages/orders.md#follow-one-order)).
 
 The record of step 4 has these fields:
