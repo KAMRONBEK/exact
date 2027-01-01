@@ -1852,6 +1852,16 @@ It runs your tests and 20 random walks of up to 40 events, and prints each prope
 
 In `app.test.contract`, `exact verify` checks `only writes`, `writes none` and `expect <expr>` lines. It can prove write limits from the source alone. A property with `never refuses`, `expect state` or `command` is `not proven` unless another line is false or `unknown`. Run `contract verify` to check those forms. `exact verify` also checks [properties written inside a component](../../@main/contract/reference/docs/contract-grammar.md#properties). `exact test` does not check properties.
 
+You can check a write limit and a result in one property. For a counter that starts at 1 and subtracts 1 on each press of Less, put this rule in `app.test.contract`.
+
+```contract-test
+after "dec" "nonzero":
+  only writes n
+  expect n * n >= 1
+```
+
+Run `exact verify` in the app directory. It proves the write limit from the source and checks the expression on the walk. The first press leaves `n = 0`, so the receipt reports `false` and shows the input that reproduced it. If the walk finds no failure and the write limit remains unproved, the property is `unknown`.
+
 Some walks start from other stored values of each `persist` state, so a property must hold for any value the store could give back. For the counter above, `always "the count is at least one"` is false: one walk starts with a stored count of -1. Without `persist` on `count`, it holds.
 
 ## Check values when the app compiles

@@ -1241,3 +1241,64 @@ always "no lines":
         );
     }
 }
+
+#[test]
+fn after_lines_agree_together_and_apart() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  state n = 1
+  action dec:
+    n = n - 1
+  view:
+    column:
+      text `${n}`
+      button "Less" press=dec testId="less"
+"#,
+    )
+    .unwrap();
+    // A replayed failure decides a conjunction even if another line is unresolved.
+    let walked = "expect n * n >= 0";
+    let lines = [
+        ("only writes n", "held"),
+        ("expect n * n >= 1", "false"),
+        (walked, "held"),
+        ("writes none", "unknown"),
+        ("expect floor(n) == n", "unknown"),
+        ("expect n == old(n) - 1", "held"),
+        ("command focus \"less\"", "not-proven"),
+        ("expect state n == old - 1", "not-proven"),
+    ];
+    let order = ["held", "not-proven", "unknown", "false"];
+    let rank = |v: &str| order.iter().position(|&x| x == v).unwrap();
+    let mut rules = String::new();
+    let mut expected = Vec::new();
+    for (i, (line, verdict)) in lines.iter().enumerate() {
+        rules.push_str(&format!("after \"dec\" \"single {i}\":\n  {line}\n"));
+        expected.push((*verdict, *line == walked));
+        for (j, (other, second)) in lines.iter().enumerate() {
+            if i != j {
+                rules.push_str(&format!("after \"dec\" \"pair {i} {j}\":\n  {line}\n  {other}\n"));
+                let want = order[rank(verdict).max(rank(second))];
+                expected.push((want, *line == walked || *other == walked));
+            }
+        }
+    }
+    std::fs::write(app.join("app.test.contract"), &rules).unwrap();
+    let r = receipt(app, &Options { depth: 2, ..Options::default() });
+    assert_eq!(r.properties().len(), expected.len(), "{r}");
+    for (claim, (want, uses_walk)) in r.properties().iter().zip(expected) {
+        assert_eq!(claim.verdict(), want, "{claim:?}");
+        if want == "held" && uses_walk {
+            assert!(matches!(
+                claim.outcome(),
+                Outcome::Held { evidence: Evidence::Tested(_) | Evidence::Exhaustive(_) }
+            ));
+        }
+        if want == "false" {
+            assert!(claim.detail().contains("n=0"), "{claim:?}");
+        }
+    }
+}

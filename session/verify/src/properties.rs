@@ -158,16 +158,47 @@ fn check_one(
         CertVerdict::Unknown { reason, .. } if all_frame => {
             unknown(prop, reason, "static write-frame property could not be certified")
         }
-        CertVerdict::Unknown { reason, .. } => {
-            let exprs: Vec<_> = expressions(prop).collect();
-            if exprs.len() != prop.lines.len() {
-                return unknown(
-                    prop,
-                    reason,
-                    "property requires static certification or unsupported form",
-                );
+        // A failed joint certificate says nothing about the remaining lines.
+        // Keep looking past unresolved lines for a replayable counterexample.
+        CertVerdict::Unknown { .. } if prop.lines.len() > 1 => {
+            let mut unresolved = None;
+            let mut evidence = Evidence::Checked(Validation::linear_cert());
+            let mut assumptions = BTreeSet::new();
+            for line in &prop.lines {
+                let single = PropertyDecl {
+                    lines: vec![line.clone()],
+                    name: prop.name.clone(),
+                    kind: prop.kind.clone(),
+                    span: prop.span,
+                };
+                let claim = check_one(file, expanded, comp, &single, footprints, walk, replay);
+                match claim.outcome() {
+                    Outcome::False { .. } => return claim,
+                    Outcome::Unknown { .. } | Outcome::NotProven { .. } => {
+                        unresolved.get_or_insert(claim);
+                    }
+                    Outcome::Held { evidence: line_evidence } => {
+                        assumptions.extend(claim.assumes().iter().cloned());
+                        if !matches!(line_evidence, Evidence::Checked(_)) {
+                            evidence = line_evidence.clone();
+                        }
+                    }
+                }
             }
-            eval_over_walk(expanded, comp, prop, &exprs, footprints, walk, replay, &reason)
+            unresolved.unwrap_or_else(|| {
+                Claim::authored(
+                    prop.name.clone(),
+                    Outcome::Held { evidence },
+                    format!("all {} lines held when checked separately", prop.lines.len()),
+                )
+                .assuming(&Vec::from_iter(assumptions))
+            })
+        }
+        CertVerdict::Unknown { reason, .. } => {
+            let PropertyForm::Expr(expr) = &prop.lines[0].form else {
+                return unknown(prop, reason, "unsupported property form");
+            };
+            eval_over_walk(expanded, comp, prop, expr, footprints, walk, replay, &reason)
         }
     }
 }
@@ -197,7 +228,7 @@ fn eval_over_walk(
     expanded: &Expanded,
     comp: &Component,
     prop: &PropertyDecl,
-    exprs: &[&Expr],
+    expr: &Expr,
     footprints: &contract_analyze::ProgramFootprints,
     walk: &Walk,
     replay: Replay,
@@ -273,57 +304,55 @@ fn eval_over_walk(
     {
         let cur = slot_env(scope, &state.writes);
         let old = arrival.map(|a| slot_env(scope, &walk.states[a.parent].writes));
-        for expr in exprs {
-            match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
-                Ok(Val::Bool(true)) => {}
-                Ok(Val::Bool(false)) => {
-                    let (path, key) = if let Some(a) = arrival {
-                        let mut path = walk.states[a.parent].path.clone();
-                        path.push(a.input.clone());
-                        (path, a.key)
-                    } else {
-                        (state.path.clone(), state.observed.key)
-                    };
-                    let counterexample =
-                        Counterexample { inputs: path.iter().map(Input::to_string).collect() };
-                    let detail = format!(
-                        "property violated at `{}` (state values: {})",
-                        crate::facts::joined(&path),
-                        format_env(&cur)
-                    );
-                    return match replay(&path, false)
-                        .and_then(|r| counterexample.replayed(key, r.key, r.checkpoint, r.inputs))
-                    {
-                        Ok(replayed) => Claim::authored(
-                            prop.name.clone(),
-                            Outcome::False {
-                                evidence: Evidence::of(walk.walked.clone()),
-                                counterexample: replayed,
-                            },
-                            detail,
-                        )
-                        .assuming(&assumes),
-                        Err(why) => {
-                            unknown(prop, format!("a counterexample that replays ({why})"), &detail)
-                        }
-                    };
-                }
-                Ok(other) => {
-                    return unknown(
-                        prop,
-                        format!("boolean property expression (evaluated to {other:?})"),
-                        "property did not evaluate to a boolean",
+        match eval_expr(expr, comp, &cur, old.as_ref(), 0) {
+            Ok(Val::Bool(true)) => {}
+            Ok(Val::Bool(false)) => {
+                let (path, key) = if let Some(a) = arrival {
+                    let mut path = walk.states[a.parent].path.clone();
+                    path.push(a.input.clone());
+                    (path, a.key)
+                } else {
+                    (state.path.clone(), state.observed.key)
+                };
+                let counterexample =
+                    Counterexample { inputs: path.iter().map(Input::to_string).collect() };
+                let detail = format!(
+                    "property violated at `{}` (state values: {})",
+                    crate::facts::joined(&path),
+                    format_env(&cur)
+                );
+                return match replay(&path, false)
+                    .and_then(|r| counterexample.replayed(key, r.key, r.checkpoint, r.inputs))
+                {
+                    Ok(replayed) => Claim::authored(
+                        prop.name.clone(),
+                        Outcome::False {
+                            evidence: Evidence::of(walk.walked.clone()),
+                            counterexample: replayed,
+                        },
+                        detail,
                     )
-                }
-                Err(why) => {
-                    return unknown(
-                        prop,
-                        format!(
-                            "evaluate property expression ({why}); static certifier: {cert_reason}"
-                        ),
-                        "property expression could not be evaluated on walk state",
-                    )
-                }
+                    .assuming(&assumes),
+                    Err(why) => {
+                        unknown(prop, format!("a counterexample that replays ({why})"), &detail)
+                    }
+                };
+            }
+            Ok(other) => {
+                return unknown(
+                    prop,
+                    format!("boolean property expression (evaluated to {other:?})"),
+                    "property did not evaluate to a boolean",
+                )
+            }
+            Err(why) => {
+                return unknown(
+                    prop,
+                    format!(
+                        "evaluate property expression ({why}); static certifier: {cert_reason}"
+                    ),
+                    "property expression could not be evaluated on walk state",
+                )
             }
         }
     }
