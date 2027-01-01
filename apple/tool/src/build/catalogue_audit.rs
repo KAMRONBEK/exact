@@ -157,7 +157,7 @@ pub(super) fn check_build_environment(data: &str) -> Result<()> {
             .strip_prefix("cargo:rerun-if-env-changed=")
             .or_else(|| line.strip_prefix("cargo::rerun-if-env-changed="))
         {
-            reject_if!(!super::declared_build_environment(variable) =>
+            reject_if!(!super::build_environment(variable.as_ref()) =>
                 "build script observes undeclared environment variable {variable}");
         }
     }

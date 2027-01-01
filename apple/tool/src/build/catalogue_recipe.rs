@@ -47,7 +47,7 @@ pub(super) fn target(simulator: bool) -> &'static str {
     }
 }
 
-pub(super) fn declared_build_environment(name: &str) -> bool {
+fn declared_build_environment(name: &str) -> bool {
     // The build-script output records for the catalogue's Cargo units.
     matches!(
         name,

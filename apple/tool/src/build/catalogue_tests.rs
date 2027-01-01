@@ -727,6 +727,9 @@ fn catalogue_cargo_records_reject_an_undeclared_environment_input() {
         "EXACT_CORE_LINKS",
         "EXACT_ORIGIN_CODE",
         "LIBM_BUILD_VERBOSE",
+        // The key of an archive holds what Cargo derives these from.
+        "CARGO_CFG_RUSTIX_USE_EXPERIMENTAL_ASM",
+        "CARGO_FEATURE_USE_LIBC",
     ] {
         audit::check_build_environment(&format!("cargo:rerun-if-env-changed={name}")).unwrap();
     }
