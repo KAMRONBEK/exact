@@ -61,6 +61,7 @@ pub const HOST_SOURCES: &[&str] = &[
     "ViewRecycling.swift",
     "Text.swift",
     "IdentifiedView.swift",
+    "AccessibilityRoles.swift",
     "Borders.swift",
     "Controls.swift",
     "Input.swift",

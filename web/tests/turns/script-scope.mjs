@@ -3,7 +3,7 @@ import { parseAst } from 'rolldown/parseAst';
 const globals = new Set(`
   Array Boolean Date Error Infinity JSON Map Math NaN Number Object Promise Proxy RangeError
   Reflect RegExp Set String Symbol TypeError URL URLSearchParams WeakMap WeakSet undefined
-  AbortController AbortSignal BigInt Blob BroadcastChannel CSS CustomEvent DOMException Element Event
+  AbortController AbortSignal BigInt Blob BroadcastChannel CSS Comment CustomEvent DOMException Element Event
   FormData Headers HTMLElement HTMLInputElement IntersectionObserver Intl MessageChannel
   MutationObserver Node Request ResizeObserver ShadowRoot TextDecoder TextEncoder Uint32Array
   addEventListener cancelAnimationFrame clearTimeout console crypto document fetch

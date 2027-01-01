@@ -611,6 +611,7 @@ fn appkit_hot_path_layer_placement_keys_and_scroll_extent_parity() {
             include_str!("../swift/PageZoom.swift"),
             include_str!("../swift/NoAccessSets.swift"),
             include_str!("../swift/IdentifiedView.swift"),
+            include_str!("../swift/AccessibilityRoles.swift"),
             include_str!("../swift/Borders.swift"),
             include_str!("../swift/Controls.swift"),
             include_str!("../swift/Segments.swift"),

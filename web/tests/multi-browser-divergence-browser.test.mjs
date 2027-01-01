@@ -92,26 +92,15 @@ component App:
 
 function mutatePublicationHtml(html, seed, mode) {
   const isChromeExpr = '/\\b(?:Headless)?Chrome\\//.test(navigator.userAgent)';
-  if (seed === 'android-platform-divergence') {
-    return replaceOnce(html, 'function routeCapture(){',
-      `function routeCapture(){if(/\\bAndroid\\b/.test(navigator.userAgent)&&${isChromeExpr})return;`,
-      `${seed} (${mode})`);
-  }
-  if (seed === SEED_NAME) {
-    return replaceOnce(
-      html,
-      'function routeCapture(){',
-      `function routeCapture(){if(${isChromeExpr})return;`,
-      `${seed} (${mode})`,
-    );
-  }
-  if (seed === 'peer-platform-divergence') {
-    return replaceOnce(
-      html,
-      'function routeCapture(){',
-      `function routeCapture(){if(!${isChromeExpr})return;`,
-      `${seed} (${mode})`,
-    );
+  const skipped = {
+    'android-platform-divergence': `/\\bAndroid\\b/.test(navigator.userAgent)&&${isChromeExpr}`,
+    [SEED_NAME]: isChromeExpr,
+    'peer-platform-divergence': `!${isChromeExpr}`,
+  }[seed];
+  if (skipped) {
+    // A page that adopts its first visit takes the event of a navigation here.
+    const capture = html.match(/function routeCapture\(\w*\)\{/)?.[0] ?? 'function routeCapture(';
+    return replaceOnce(html, capture, `${capture}if(${skipped})return;`, `${seed} (${mode})`);
   }
   if (seed === 'chrome-geometry-divergence') {
     const patch = `<script>if(${isChromeExpr}){const s=document.createElement('style');s.textContent='[data-testid="card-b"]{height:72px!important}';document.head.append(s);}</script></head>`;
