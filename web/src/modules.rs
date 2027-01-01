@@ -109,6 +109,8 @@ pub(crate) struct Modules {
     pub(crate) app_sources: bool,
     /// The trusted provider was bundled from app.ts.
     pub(crate) bundled_app_ts: bool,
+    /// Names supplied by the Rust module alongside the exports of `app.ts`.
+    pub(crate) rust_sources: Box<[String]>,
     pub(crate) file_picker: bool,
     pub(crate) file_input: bool,
     /// An action can share files, and the app has a module to supply them.
@@ -561,8 +563,12 @@ impl Modules {
                     let _ = (watched.borrow_mut())(path);
                 };
                 let package = manifest["rust"]["module"]["package"].as_str();
+                let rust_sources = &mut modules.rust_sources;
                 let mut rust = package.map(|package| {
-                    |names: &[String]| rust_module::build(app, package, plan, names, observe)
+                    move |names: &[String]| {
+                        *rust_sources = names.into();
+                        rust_module::build(app, package, plan, names, observe)
+                    }
                 });
                 let factory = if account {
                     Some(Factory::Login)

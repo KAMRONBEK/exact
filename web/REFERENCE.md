@@ -903,7 +903,7 @@ fetches none of those answers again until a `refresh`.
 - An interactive page with a paginated resource holds its first page, and the browser asks for the next one when the list needs it. A `live` resource shows its answer, and the browser asks again a second later. If the reply had an `ETag`, that request sends it. In an app with `web_routes.client_shell`, a route with `render=request` starts from the shell's document, with its own markup.
 - The browser preloads up to two images that the rendered page shows with `fetchpriority="high"`. Their sources can come from the answers.
 - Serve the published files of the same build beside interactive documents. `None` also means that the app reads neither HTTP nor `app.ts`, so the published page is complete.
-- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses an app with account data, package operations, or sources in [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web` even when the page does not display them, and `render_compiled` also one with `app.ts` reads, persisted state, timers, viewport or clock reads.
+- Documents from `render_compiled` contain no activation script. If a page with a script can open the route without loading a document, they carry about 100 bytes for Back after a reload. Use ordinary links. A view with button handlers needs `render_interactive`. A guard that reads persisted state or an account runs in the browser. The renderer refuses account data and reads from [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. A document without scripts also refuses package operations, `app.ts` reads, persisted state, timers, viewport and clock reads.
 - `render_interactive` cannot know the reader's window, time zone or stored state. The document shows their first values, as a `render=build` page does, and the browser settles them. It also fetches a resource whose arguments, `for` list or `when` read `exactViewport()`, `exactTime()` or `exactPage()`. `answer.left_out` names it if the first view asks for it.
 - Handle an unavailable answer on the page you send with `failed(first) ? "Unavailable" : first.value` to keep the page status. For details, match `failure(first)` and read its `code` and `reason` fields. If only a covered page or an unselected tab handles the failure, the server returns 502.
 
@@ -936,6 +936,20 @@ let answer = request::render_public(&server, url, limits, fetch, |ask| {
 - A guard can read a source that you name, such as `when allowed` with `resource allowed = access() as shape bool else empty()`. Your resolver then decides the page before the server reads anything else, and `false` gives the guard's redirect. If you do not name the source, the published page is served (`None`), and the browser asks its guard.
 - For a source with `pages`, the resolver answers the first page. The browser calls `app.ts` for the later ones, so both must give the same cursors.
 - Preparation refuses a source of `dataActor`, a function that can return an iterator, and any source of an app with [compiled app code](../docs/site/pages/compiled-app-code.md) (such as `app.rs`) or `modules/web`. If `app.ts` imports a stream of the app's own module, declare the function `async`.
+
+With `"modules": ["app-sources"]`, the host can still answer `lookup` when the browser gets it from `app.ts`. An entry in `modules/web` takes precedence. Keep package operations on routes where the browser can run them. For example, use the [notifications import](../modules/packages/notifications/tests/request/app.contract) and [manifest](../modules/packages/notifications/tests/request/app.json) with these declarations in the [public read fixture](tests/request-public/app.contract).
+
+```text
+  derive open = route.name == "detail"
+  resource item = lookup(route.params.id) when open as shape Detail else empty()
+  resource status = notificationStatus() when !open as shape NotificationStatus else empty()
+```
+
+Name only `lookup` in `prepare_public`. On `/details/7`, the document shows the host's answer and the empty status. The browser asks for notification status when the visitor returns to the list. A read whose gate depends on a private source stays in the browser too. A package read with an open gate refuses the page, whatever its arguments depend on.
+
+The page beneath the requested one reads its resources too. Give a package read in its component a gate on the route, such as `when top(nav).name == "list"`. Buttons and other actions can use package operations anywhere, because the server runs no action.
+
+If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. If an answer of your resolver opens the gate, the refusal follows that answer. Other routes still render. Log the refusal and serve the published shell or your own error page. Keep the diagnostic out of the response.
 
 ### URL snapshots
 

@@ -358,6 +358,13 @@ fn decide(gate: &Term, own: Option<&[u16]>, name: &str) -> (Term, Option<Value>)
     (gate, value)
 }
 
+/// Whether `gate` is true at every address of `route`.
+pub(crate) fn holds(plan: &Plan, gate: &Term, route: usize) -> bool {
+    let own = own_params(plan.route_table(), route);
+    let name = plan.str(plan.routes[route].name);
+    decide(gate, Some(&own), name).1 == Some(Value::Bool(true))
+}
+
 /// `t` at a URL whose route holds the parameters `own`: each is a nonempty path segment there,
 /// so a test of one against "" is false, and the router makes every other parameter "".
 fn on_route(t: &Term, own: &[u16]) -> Term {

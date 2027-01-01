@@ -26,13 +26,16 @@ pub(crate) fn has_data(plan: &Plan) -> bool {
     resources.any(|row| !crate::resource::sources::platform(plan, row))
 }
 
-/// Whether a function of `app.ts` answers `resource`, so that the browser can ask it. An app with
-/// `app.rs` or `modules/web` does not say which of them holds a source.
+/// The trusted loader can serve either the bundle of `app.ts` or an entry in `modules/web`.
 pub(crate) fn app_read(plan: &Plan, resource: &ResourcesRow) -> bool {
     let module = &plan.facts.app_module;
+    let providers = &plan.facts.modules;
+    let name = plan.str(resource.source);
+    let bundled = providers.bundled_app_ts && !providers.rust_sources.iter().any(|s| s == name);
     crate::app_data::esm::resource(plan, resource)
-        && plan.module_named(plan.str(resource.source)).is_none()
-        && !(module.has_owned_sources() || module.links_wasm())
+        && plan.module_named(name).is_none()
+        && !module.links_wasm()
+        && (!module.has_owned_sources() || bundled)
 }
 
 /// Why the client could not start from the answers of this app's resources.

@@ -2,8 +2,9 @@
 use super::{app_read, Call, CallFailure, Capability, Instant, Json, Plan, Reply};
 use exact_engine_api::CallFailureKind;
 use exact_js_value::{from_json_text, mended, project_json, to_json, PlanShapes, Shape};
+use exact_plan::launch_set::{Launch, LaunchSet};
 use exact_plan::{bytecode::js_number, SourcesRow, Value};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One read of a source that [`prepare_public`](super::prepare_public) names.
 pub struct Ask<'a> {
@@ -24,7 +25,7 @@ pub(super) struct Asked {
     pub capability: Capability,
     pub target: String,
     pub key: String,
-    source: String,
+    pub(super) source: String,
     args: Vec<Json>,
 }
 
@@ -151,4 +152,36 @@ pub(super) fn check(plan: &Plan, public: &BTreeSet<String>) -> Result<(), String
         }
     }
     Ok(())
+}
+
+/// The reads of package operations, each with its source and its gate at launch. A guard can
+/// redirect before the read, so an app with guards leaves every gate to the request engine.
+pub(super) fn package_reads(plan: &exact_plan::Plan) -> Vec<(&str, Launch)> {
+    if plan.modules.is_empty() || !plan.route_guards.is_empty() {
+        return Vec::new();
+    }
+    let gates = LaunchSet::<String>::derive(plan).refused.into_iter();
+    let mut gates: BTreeMap<_, _> = gates.map(|(name, _, gate)| (name, gate)).collect();
+    let reads = plan.resources.iter().filter_map(|row| {
+        let source = plan.str(row.source);
+        plan.module_named(source)?;
+        let gate = gates.remove(plan.str(row.name))??;
+        (row.each.is_empty() && row.initial.len == 0).then_some((source, gate))
+    });
+    reads.collect()
+}
+
+/// Why no document can be rendered for `route`: it asks for a package operation at every address.
+pub(super) fn required_package(
+    plan: &Plan,
+    reads: &[(&str, Launch)],
+    route: usize,
+) -> Option<String> {
+    let mut reads = reads.iter();
+    let (source, _) = reads.find(|(_, gate)| crate::routes::requests::holds(plan, gate, route))?;
+    Some(package_refusal(source, plan.str(plan.routes[route].name)))
+}
+
+pub(super) fn package_refusal(source: &str, route: &str) -> String {
+    format!("{route} needs {source}(). Only the browser can run this package operation. Serve the published shell for this route.")
 }

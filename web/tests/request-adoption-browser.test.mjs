@@ -40,7 +40,7 @@ beforeAll(async () => {
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (!file) return void response.writeHead(404).end();
     const read = name => edit(readFileSync(join(work, name), 'utf8'));
@@ -268,6 +268,17 @@ test('a page keeps the answer of its host, and only a refresh or another visit c
   await page.locator('[data-testid="open"]').click();
   await reads('title', 'Browser 7');
 }, details), 30000);
+
+test('a mixed page keeps the public answer and reads notification status on the list', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Host 7');
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page));
+  await page.locator('[data-testid="again"]').click();
+  await reads('title', 'Browser 7');
+  await page.locator('[data-testid="back"]').click();
+  const permission = await page.evaluate(() => globalThis.Notification?.permission);
+  await reads('permission', permission === 'default' ? 'prompt' : permission ?? 'denied');
+}, {...details, session: 'public-mixed'}), 30000);
 
 test('a failed read of the host stays failed until a refresh', () => visit(async (page, reads) => {
   await page.locator('[data-testid="save"]').click();

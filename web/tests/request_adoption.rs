@@ -579,6 +579,15 @@ fn publish_public_sources() {
     );
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
+    let mixed = include_str!("../../modules/packages/notifications/tests/request/app.json")
+        .replacen('{', r#"{"modules":["app-sources"],"#, 1);
+    let package = include_str!("../../modules/packages/notifications/tests/request/app.contract");
+    let import = package.lines().next().unwrap();
+    let notifications = replace(source, &[
+        ("routes nav:", &format!("{import}\n\nroutes nav:")),
+        ("  action again:", "  resource status = notificationStatus() when !open as shape NotificationStatus else empty()\n  action again:"),
+        ("        link href=\"/details/7\"", "        text status.state testId=\"permission\"\n        link href=\"/details/7\""),
+    ]);
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
     let shared = manifest.replacen(
         '{',
@@ -587,6 +596,13 @@ fn publish_public_sources() {
     );
     for (name, source, app_ts, manifest, public) in [
         ("public", source, app, manifest, &["lookup"][..]),
+        (
+            "public-mixed",
+            &notifications,
+            "export {lookup} from './detail';",
+            &mixed,
+            &["lookup"],
+        ),
         ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
         ("public-part", &keyed, app, manifest, &["lookup"]),
         ("public-paged", &paged, pages, manifest, &[]),
@@ -638,6 +654,9 @@ fn publish_public_sources() {
     ] {
         let app = temp.path().join(name);
         fs::create_dir_all(app.join("modules/link/web")).unwrap();
+        if name == "public-mixed" {
+            fs::write(app.join("detail.ts"), include_str!("request-public/app.ts")).unwrap();
+        }
         for (file, text) in [
             ("app.contract", source),
             ("app.ts", app_ts),

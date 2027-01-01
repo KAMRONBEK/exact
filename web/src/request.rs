@@ -205,6 +205,7 @@ impl Server {
         let public = census.prepare_requests.clone().unwrap_or_default();
         public::check(plan, &public).map_err(projection::unsupported)?;
         let recipe = Recipe::new(plan, census, shared, files, &public);
+        let packages = public::package_reads(plan);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
         // The one document of a client shell has the markup of its root page.
@@ -233,7 +234,12 @@ impl Server {
                         )
                     };
                     let row = match policy(plan, &routes, &sample, Some(&public)) {
-                        policy @ Policy::Render(..) => shell(policy),
+                        policy @ Policy::Render(..) => {
+                            match public::required_package(plan, &packages, i) {
+                                Some(why) => Some((Policy::Refuse(why), None)),
+                                None => shell(policy),
+                            }
+                        }
                         policy => Some((policy, None)),
                     };
                     interactive.extend(row.map(|row| (i, row)));
@@ -446,8 +452,8 @@ fn browser_source(plan: &exact_plan::Plan, resource: &exact_plan::ResourcesRow) 
 }
 
 /// Whether the browser asks for a resource: a source of `app.ts` that is not `public`, or one whose
-/// request depends on such a source or on the window or the clock of the reader. A guard cannot read
-/// such a resource: its resources take no argument.
+/// request depends on such a source, on a package operation, or on the window or the clock of the
+/// reader. A guard cannot read such a resource: its resources take no argument.
 fn needs_browser(
     plan: &Plan,
     resource: &exact_plan::ResourcesRow,
@@ -460,11 +466,19 @@ fn needs_browser(
     if (plan.fetch_named(plan.str(resource.source))).is_some_and(|f| plan.answers_picture(f)) {
         return true;
     }
-    let codes = crate::active::resource_inputs(plan, resource).collect();
+    let codes = if plan.module_named(plan.str(resource.source)).is_some() {
+        // An open gate needs the operation now, whatever its arguments are.
+        let asks = resource.gate.iter().chain(resource.each.iter());
+        asks.map(|id| plan.arg(id).expr).collect()
+    } else {
+        crate::active::resource_inputs(plan, resource).collect()
+    };
     plan.any_instruction(codes, |read| {
         crate::active::reads_resource(read.op) && {
             let row = &plan.resources[read.args[0] as usize];
-            crate::resource::sources::platform(plan, row) || private(row)
+            crate::resource::sources::platform(plan, row)
+                || plan.module_named(plan.str(row.source)).is_some()
+                || private(row)
         }
     })
 }
@@ -556,7 +570,9 @@ fn policy(
     }
     for resource in &plan.resources {
         let settles = interactive
-            && (crate::resource::sources::platform(plan, resource) || app_read(plan, resource));
+            && (crate::resource::sources::platform(plan, resource)
+                || app_read(plan, resource)
+                || plan.module_named(plan.str(resource.source)).is_some());
         if browser_source(plan, resource) && !settles {
             return Policy::Refuse(format!(
                 "Serve the published shell for {}()",
@@ -665,6 +681,18 @@ fn settle<R: Read>(
         }
         if work.is_empty() {
             return Ok(());
+        }
+        // A guard may have redirected or closed a deferred gate. Check the surviving
+        // calls before sending any part of this wave to the host.
+        for request in &work {
+            if let Request::Ask(asked) = request {
+                if engine.plan().module_named(&asked.source).is_some() {
+                    return Err(Answer::refused(public::package_refusal(
+                        &asked.source,
+                        canonical,
+                    )));
+                }
+            }
         }
         let replies = budget.wave(engine, &work, fetch)?;
         if let Some(answers) = answers {

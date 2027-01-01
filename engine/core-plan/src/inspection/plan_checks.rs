@@ -14,7 +14,21 @@ pub(super) fn support<const DATA: bool, const SELECT: u32, const DOCUMENT: bool>
     let control_host = controls().then_some(host);
     for (key, &n) in &a.used {
         // The page draws a dial's colours. Its value is a slot and a derive here.
-        if DOCUMENT && key == "table.dials" {
+        // The document graph evaluates the gates of package reads and runs no action of a
+        // reader. The renderer refuses any package call that the engine releases, before it
+        // asks the host (LLP 1153.004 §8).
+        let in_browser = |key: &str| match key.strip_prefix("command.") {
+            Some(name) => p.module_named(name).is_some(),
+            None => matches!(
+                key,
+                "table.dials"
+                    | "modules.send"
+                    | "send.modules"
+                    | "resource.modules"
+                    | "completion.modules"
+            ),
+        };
+        if DOCUMENT && in_browser(key) {
             continue;
         }
         if (duplicate_layout && key == "style-binding.duplicate-computed")
