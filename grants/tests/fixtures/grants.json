@@ -121,24 +121,7 @@
       ["wss://a.example.com:8443", false]
     ]
   },
-  {
-    "spec": "net.websocket wss://*.example.com:0",
-    "ok": true,
-    "websocket": [
-      ["wss://a.example.com:0/socket?q=1", true],
-      ["wss://A.B.Example.COM:0/socket", true],
-      ["wss://example.com:0", false],
-      ["wss://evilexample.com:0", false],
-      ["wss://a.evilexample.com:0", false],
-      ["wss://a.example.com.evil.com:0", false],
-      ["ws://a.example.com:0", false],
-      ["wss://a.example.com:1", false],
-      ["https://a.example.com:0", false]
-    ],
-    "fetch": [
-      ["wss://a.example.com:0", false]
-    ]
-  },
+  {"spec": "net.websocket wss://*.example.com:0", "ok": false},
   {"spec": "net.websocket wss://*.com", "ok": false},
   {"spec": "net.websocket wss://a.*.example.com", "ok": false},
   {"spec": "net.websocket wss://*.*.example.com", "ok": false},
@@ -191,24 +174,7 @@
       ["ws://a.example.com:8443", false]
     ]
   },
-  {
-    "spec": "net.websocket ws://*.example.com:0",
-    "ok": true,
-    "websocket": [
-      ["ws://a.example.com:0/socket?q=1", true],
-      ["ws://A.B.Example.COM:0/socket", true],
-      ["ws://example.com:0", false],
-      ["ws://evilexample.com:0", false],
-      ["ws://a.evilexample.com:0", false],
-      ["ws://a.example.com.evil.com:0", false],
-      ["wss://a.example.com:0", false],
-      ["ws://a.example.com:1", false],
-      ["https://a.example.com:0", false]
-    ],
-    "fetch": [
-      ["ws://a.example.com:0", false]
-    ]
-  },
+  {"spec": "net.websocket ws://*.example.com:0", "ok": false},
   {"spec": "net.websocket ws://*.com", "ok": false},
   {"spec": "net.websocket ws://a.*.example.com", "ok": false},
   {"spec": "net.websocket ws://*.*.example.com", "ok": false},
