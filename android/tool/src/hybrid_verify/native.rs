@@ -1,6 +1,6 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
-use super::{delivery, elf, game, native_views, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
+use super::{delivery, elf, game, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
 use crate::{native_views::library, Result};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -36,6 +36,7 @@ pub(crate) const PLATFORM: [&str; 23] = [
     "libz.so",
 ];
 
+#[cfg(test)]
 pub(super) fn check(
     found: &BTreeMap<&str, &[u8]>,
     receipt: Option<&[u8]>,
@@ -50,12 +51,7 @@ pub(super) fn check_with_extra(
     extra: Option<&BTreeMap<String, String>>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
-    let mut approved = native_views::packaged(receipt, false)?;
-    if let Some(more) = extra {
-        for (k, v) in more {
-            approved.insert(k.clone(), v.clone());
-        }
-    }
+    let mut approved = super::library_files(receipt, false, extra)?;
     for (name, data) in found {
         let digest = approved.remove(*name);
         reject_if!(digest != Some(format!("{:x}", Sha256::digest(data))) =>
@@ -79,6 +75,7 @@ pub(super) fn check_with_extra(
 pub(super) fn check_stage(
     stage: &Path,
     receipt: Option<&[u8]>,
+    extra: Option<&BTreeMap<String, String>>,
     needed: impl Fn(&str, &[u8]) -> Result<String>,
 ) -> Result<()> {
     let lib_root = stage.join("lib");
@@ -118,7 +115,7 @@ pub(super) fn check_stage(
         .iter()
         .map(|(name, data)| (name.as_str(), data.as_slice()))
         .collect();
-    check(&found, receipt, needed)
+    check_with_extra(&found, receipt, extra, needed)
 }
 
 #[cfg(test)]

@@ -379,7 +379,21 @@ python3 -B toolchain/mobile_worker.py android /path/to/sync \
 
 To try the example ID locally, add `--rehearsal`. You cannot submit a rehearsal to Google Play.
 
-Use a direct APK if a Kotlin dependency adds files in `assets/`, native libraries in `jni/` or service descriptors in `META-INF/services/`. The Play export does not support these contributions from Kotlin dependencies.
+The Play bundle also carries library assets, JNI libraries and service descriptors. For example, set `code.kotlin.dependencies` to this list in `app.json` and run the rehearsal above after `exact check android` updates the lock file.
+
+```json
+[
+  "com.jakewharton.threetenabp:threetenabp:1.4.8",
+  "pl.droidsonroids.gif:android-gif-drawable:1.2.29",
+  "org.slf4j:slf4j-simple:2.0.16"
+]
+```
+
+In `base.zip`, look for `assets/org/threeten/bp/TZDB.dat`, `lib/arm64-v8a/libpl_droidsonroids_gif.so` and `root/META-INF/services/org.slf4j.spi.SLF4JServiceProvider`. Two libraries can supply the same asset or native library only if the names match exactly, including case, and the bytes match. A service provider registered by both a module and a Kotlin dependency appears once.
+
+Play builds accept JNI libraries from Kotlin dependencies only for `arm64-v8a`. If a dependency ships native code, keep the default `host.android.abis` value of `["arm64-v8a"]`.
+
+Within one AAR, keep all providers for a service in one descriptor. If `classes.jar` and a JAR under `libs/` both declare the same service, only the last descriptor extracted survives.
 
 - **Manifest merging and your own `AndroidManifest.xml`:** Place an `AndroidManifest.xml` beside `app.kt` whenever an SDK needs a `<meta-data>` key, extra permissions, `<queries>`, `<application>` attributes (such as `android:networkSecurityConfig` or `android:largeHeap`), components, or Android manifest merger `tools:` rules (`tools:node="remove"`, `tools:node="replace"`, `tools:node="merge"`, `tools:replace`, `tools:remove`). It works with or without Maven dependencies, merges last with higher priority than AAR manifests and Exact's base manifest, and expands `${applicationId}` plus any values in `code.kotlin.manifestPlaceholders` (or `code.kotlin.android.manifestPlaceholders`), where values are literal strings or `{"env": "VAR"}` build-time environment lookups. AAR manifest merging is order-independent, merges standard root elements and `<application>` attributes, enforces `<uses-sdk android:maxSdkVersion>`, compares components against Exact's base manifest and modules so none is declared twice, keeps `activity-alias` targets across R8, and refuses unknown root elements, unresolved `${placeholder}` references, or conflicting attributes naming the packages.
 - **Compiler plugins:** `code.kotlin.plugins` accepts bundled zero-cost compiler plugins shipped with `kotlinc` (`serialization`, `parcelize`, `allopen`, `noarg`, `sam-with-receiver`, `atomicfu`, `power-assert`). KSP is not included because it requires a separate annotation-processing compiler pass and runtime toolchain.

@@ -9,13 +9,19 @@ from pathlib import Path
 import plistlib
 import re
 import shutil
-import stat
 import struct
 import subprocess
 import sys
 import tempfile
 from xml.etree import ElementTree as XML
 from zipfile import BadZipFile, ZipFile, ZIP_DEFLATED
+
+# The CLI embeds mobile_archive before this script so plans need no temporary files.
+if __name__ != "__main__" or sys.argv[0] != "-":
+    if __name__ == "__main__" and sys.flags.isolated:
+        # The handoff invokes this file with -I, which omits the script directory.
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+    from mobile_archive import KOTLIN, SERVICES, archive_libraries, check, is_host_asset, members
 
 BUNDLETOOL = "a099cfa1543f55593bc2ed16a70a7c67fe54b1747bb7301f37fdfd6d91028e29"
 LIB = "lib/arm64-v8a/libexact_android.so"
@@ -24,7 +30,6 @@ UPDATES = "lib/arm64-v8a/libexact_delivery.so"
 SURFACE = "lib/arm64-v8a/libexact_surface.so"
 WIDGET = "lib/arm64-v8a/libexact_widget.so"
 ANDROID_ABIS = ("arm64-v8a", "armeabi-v7a")
-SERVICES = "root/META-INF/services/"
 MODULE = r"lib/(arm64-v8a|armeabi-v7a)/(libexact_module_[a-z0-9_]+)\.so"
 ANDROID = "{http://schemas.android.com/apk/res/android}"
 DOMAINS = "com.apple.developer.associated-domains"
@@ -52,11 +57,6 @@ IOS_IDENTIFIER = r"[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+"
 EXPRESSION_RECORD = "linked-expressions.json"
 
 
-def check(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
 def require(name):
     value = os.environ.get(name)
     check(value, f"Set {name} in the publisher environment.")
@@ -67,7 +67,12 @@ def run(*args, binary=False, env=None):
     result = subprocess.run(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                             stdin=subprocess.DEVNULL, env=env)
     # Tool output may contain provisioning information. Keep it out of receipts.
-    check(result.returncode == 0, f"{Path(args[0]).name} {args[1]} failed ({result.returncode})")
+    if result.returncode:
+        tool = Path(args[0]).name
+        message = f"{tool} {args[1]} failed ({result.returncode})"
+        if tool == "aapt2" and args[1] == "link":
+            message += "\n" + result.stderr.decode(errors="replace").strip()
+        raise ValueError(message)
     return result.stdout if binary else result.stdout.decode()
 
 
@@ -226,20 +231,6 @@ def verify(root, approval):
         reject_extra_files(files.keys() - record["files"].keys())
         raise ValueError("worker contents changed")
     return record
-
-
-def members(path):
-    names = set()
-    with ZipFile(path) as z:
-        for entry in z.infolist():
-            name = entry.filename
-            mode = stat.S_IFMT(entry.external_attr >> 16)
-            check(name not in names and "\\" not in name and ":" not in name
-                  and all(p not in ("", ".", "..") for p in name.removesuffix("/").split("/"))
-                  and mode in (0, stat.S_IFREG, stat.S_IFDIR), "unsafe or duplicate archive member")
-            names.add(name)
-        check(z.testzip() is None, "broken archive")
-    return names
 
 
 def fresh_output(out):
@@ -411,16 +402,6 @@ def android_debug_files(root, libraries, files):
     return result
 
 
-def archive_libraries(base, names):
-    """The digest of each native library and asset that comes from an Android archive."""
-    if "assets/ExactKeep.json" not in names:
-        return {}
-    with ZipFile(base) as z:
-        receipt = json.loads(z.read("assets/ExactKeep.json"))
-    return {name if name.startswith("assets/") else "lib/arm64-v8a/" + name: sha
-            for name, sha in dict(*receipt[3:]).items()}
-
-
 def android_input(root, world, drawn):
     base = root / "base.zip"
     names = members(base)
@@ -437,14 +418,15 @@ def android_input(root, world, drawn):
         required.add("assets/launch.exls")
     if "updates" in libraries:
         required.update({"assets/delivery.json", "assets/delivery-assets.json"})
-    if "assets/ExactKeep.json" in names or any(n.startswith(SERVICES) for n in names):
+    if "assets/ExactKeep.json" in names or (KOTLIN not in names and any(n.startswith(SERVICES) for n in names)):
         required.add("assets/ExactModules.json")
     missing = required - names
     check(not missing, f"base module lacks {', '.join(sorted(missing))}")
     archives = archive_libraries(base, names)
     for name in names - required - archives.keys():
         if name.startswith("assets/"):
-            check(name != "assets/world.name" and not name.endswith((".shaders", ".assets")),
+            check(is_host_asset(name), f"unexpected base module entry {name}")
+            check(name.lower() != "assets/world.name" and not name.lower().endswith((".shaders", ".assets")),
                   f"unexpected world file {name}")
         else:
             check(name.startswith("res/") or re.fullmatch(r"dex/classes[0-9]+\.dex", name)

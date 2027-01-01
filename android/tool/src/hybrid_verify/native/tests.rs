@@ -95,14 +95,34 @@ fn seeded_a_play_stage_holds_the_same_libraries() {
         std::fs::write(dir.join(format!("libexact_{host}.so")), "host").unwrap();
     }
     let needed = |_: &str, _: &[u8]| Ok(String::new());
-    check_stage(tmp.path(), None, needed).unwrap();
+    check_stage(tmp.path(), None, None, needed).unwrap();
     let data = elf(16384);
     std::fs::write(dir.join("librender.so"), &data).unwrap();
-    assert!(check_stage(tmp.path(), None, needed).is_err());
-    check_stage(
-        tmp.path(),
-        Some(&receipt(&[("librender.so", &data)])),
-        needed,
-    )
-    .unwrap();
+    assert!(check_stage(tmp.path(), None, None, needed).is_err());
+    let module = receipt(&[("librender.so", &data)]);
+    let mut kotlin = crate::native_views::packaged(Some(&module), false).unwrap();
+    check_stage(tmp.path(), None, Some(&kotlin), needed).unwrap();
+    kotlin.insert("librender.so".into(), "other".into());
+    assert!(check_stage(tmp.path(), Some(&module), Some(&kotlin), needed).is_err());
+    check_stage(tmp.path(), Some(&module), None, needed).unwrap();
+}
+
+#[test]
+fn apk_rejects_case_conflicts_between_library_receipts() {
+    let data = elf(16384);
+    let files = BTreeMap::from([("librender.so", &data[..]), ("libRender.so", &data[..])]);
+    let module = receipt(&[("librender.so", &data)]);
+    let kotlin = BTreeMap::from([(
+        "libRender.so".into(),
+        format!("{:x}", sha2::Sha256::digest(&data)),
+    )]);
+    let error = super::check_with_extra(&files, Some(&module), Some(&kotlin), |_, _| {
+        Ok(String::new())
+    })
+    .unwrap_err();
+    assert!(error.contains("case"), "{error}");
+
+    let modules = receipt(&[("librender.so", &data), ("libRender.so", &data)]);
+    let error = check(&files, Some(&modules), |_, _| Ok(String::new())).unwrap_err();
+    assert!(error.contains("case"), "{error}");
 }

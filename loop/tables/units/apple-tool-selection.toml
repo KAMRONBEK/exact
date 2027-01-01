@@ -45,6 +45,7 @@ paths = [
     "modules/packages/translation",
     "scene/tables/scene.json",
     "toolchain/device",
+    "toolchain/mobile_archive.py",
     "toolchain/mobile_release.py",
 ]
 

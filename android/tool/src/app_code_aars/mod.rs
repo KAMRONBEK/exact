@@ -3,7 +3,7 @@
 //! Merges AAR `AndroidManifest.xml`, `res/`, `assets/`, `META-INF/services/`, `jni/<abi>/*.so`,
 //! and R8 keep rules; deduplicates classes across Exact's Android modules, `kotlin-stdlib`, and
 //! app Kotlin dependencies (higher Maven version wins); and writes `assets/ExactKotlinAars.json`
-//! for fail-closed verification in `verify-hybrid`.
+//! for APK and Play verification.
 
 use crate::hybrid_verify::{
     assets::is_host_asset, component_tree, manifest::library_background_tree,
@@ -26,11 +26,17 @@ mod verify_receipt;
 use manifest::merge_manifests;
 use manifest::{looks_like_class_name, merge_manifests_with_author, MergedManifest};
 pub(crate) use verify_receipt::{
-    parse_and_verify_resources, verify_cleartext_and_network, verify_components_and_services,
+    parse_and_verify_resources, parse_receipt, subtract_services, verify_cleartext_and_network,
+    verify_components_and_services,
 };
 
-/// Signed-in-APK verification receipt for Kotlin AAR contributions.
-/// Only accepted by `verify-hybrid` when compiled `app.kt` code is present (P9).
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
+enum ServiceOrder {
+    #[serde(rename = "module-first")]
+    ModuleFirst,
+}
+
+/// Only apps with compiled `app.kt` code may carry this receipt (P9).
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct KotlinAarsReceipt {
@@ -42,8 +48,12 @@ pub(crate) struct KotlinAarsReceipt {
     pub(crate) natives: BTreeMap<String, String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub(crate) services: BTreeMap<String, Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    service_order: Option<ServiceOrder>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) components: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) module_components: Option<[u8; 32]>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) custom_network_security_config: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -356,6 +366,16 @@ pub fn merge_kotlin_aars(args: &MergeArgs<'_>) -> Result<()> {
     // 9. Emit `assets/ExactKotlinAars.json` ONLY when Kotlin AARs actually contributed APK entries
     //    or manifest components (zero bytes when unused, P9).
     if !receipt.is_empty() {
+        // The publisher has the merged manifest. The DEX marker covers the modules alone.
+        let digest = args.nv_src.join("component-digest");
+        if digest.is_file() {
+            receipt.module_components = Some(
+                fs::read(&digest)
+                    .map_err(|e| format!("{}: {e}", digest.display()))?
+                    .try_into()
+                    .map_err(|_| "Invalid Android component digest")?,
+            );
+        }
         let bytes = serde_json::to_vec(&receipt).map_err(|e| e.to_string())?;
         let dest = args.stage.join(RECEIPT_ASSET);
         if let Some(parent) = dest.parent() {
@@ -446,6 +466,12 @@ fn merge_assets(
     Ok(())
 }
 
+fn service_lines(text: &str) -> impl Iterator<Item = &str> {
+    text.lines()
+        .map(|line| line.split_once('#').map_or(line, |(name, _)| name).trim())
+        .filter(|line| !line.is_empty())
+}
+
 fn merge_services(
     artifacts: &[DepArtifact],
     nv_src: &Path,
@@ -474,11 +500,7 @@ fn merge_services(
                 continue;
             }
             let text = fs::read_to_string(&p).map_err(|e| format!("{}: {e}", p.display()))?;
-            for raw_line in text.lines() {
-                let line = raw_line.split('#').next().unwrap_or("").trim();
-                if line.is_empty() {
-                    continue;
-                }
+            for line in service_lines(&text) {
                 if looks_like_class_name(line) {
                     merged
                         .entry(service.to_owned())
@@ -493,29 +515,36 @@ fn merge_services(
     }
     let svc_dir = out_dir.join("META-INF/services");
     fs::create_dir_all(&svc_dir).map_err(|e| format!("{}: {e}", svc_dir.display()))?;
-    for (service, impls) in merged {
-        let list: Vec<String> = impls.into_iter().collect();
+    for (service, mut additions) in merged {
         keep_rules.push_str(&format!("-keep class {service} {{ *; }}\n"));
-        for imp in &list {
+        for imp in &additions {
             keep_rules.push_str(&format!("-keep class {imp} {{ *; }}\n"));
         }
         let dest = svc_dir.join(&service);
         let nv_existing = nv_src.join("META-INF/services").join(&service);
-        let mut combined: BTreeSet<String> = list.iter().cloned().collect();
+        // The module marker hashes providers in registration order. Record only the additions
+        // so verification can recover that order even when both libraries register a provider.
+        let mut written = Vec::new();
         if nv_existing.is_file() {
-            if let Ok(prev) = fs::read_to_string(&nv_existing) {
-                for raw_line in prev.lines() {
-                    let line = raw_line.split('#').next().unwrap_or("").trim();
-                    if !line.is_empty() {
-                        combined.insert(line.to_owned());
-                    }
+            let prev = fs::read_to_string(&nv_existing)
+                .map_err(|e| format!("{}: {e}", nv_existing.display()))?;
+            let mut seen = BTreeSet::new();
+            for name in service_lines(&prev) {
+                if seen.insert(name) {
+                    additions.remove(name);
+                    written.push(name.to_owned());
                 }
             }
         }
-        let written: Vec<String> = combined.into_iter().collect();
+        written.extend(additions.iter().cloned());
         fs::write(&dest, format!("{}\n", written.join("\n")))
             .map_err(|e| format!("{}: {e}", dest.display()))?;
-        receipt.services.insert(service, list);
+        if !additions.is_empty() {
+            receipt.service_order = Some(ServiceOrder::ModuleFirst);
+            receipt
+                .services
+                .insert(service, additions.into_iter().collect());
+        }
     }
     Ok(())
 }
@@ -533,6 +562,20 @@ fn merge_jni(
         .collect();
     let mut seen: BTreeMap<(String, String), (String, String)> = BTreeMap::new();
     for art in artifacts {
+        let names = |abi: &str| -> BTreeSet<&str> {
+            let libs = art.jni_libs.get(abi).into_iter().flatten();
+            libs.filter_map(|lib| Path::new(lib).file_name()?.to_str())
+                .collect()
+        };
+        let all: BTreeSet<_> = wanted_abis.iter().flat_map(|abi| names(abi)).collect();
+        for abi in &wanted_abis {
+            if let Some(library) = all.difference(&names(abi)).next() {
+                bail!(
+                    "{} has no {library} for {abi}, so loading it would fail on such a device. Leave {abi} out of `host.android.abis`, or choose a version with this library.",
+                    art.coordinate
+                );
+            }
+        }
         for abi in &wanted_abis {
             let Some(libs) = art.jni_libs.get(*abi) else {
                 continue;

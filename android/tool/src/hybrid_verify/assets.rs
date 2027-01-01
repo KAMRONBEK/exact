@@ -99,26 +99,13 @@ pub(crate) fn check_media(item: &verify::Entry, [video, audio, font]: &mut [u64;
 
 /// `found` has each asset that the host does not have itself. Only an asset with a name in the
 /// receipt is read.
-pub(super) fn check<T>(
-    found: BTreeMap<&str, T>,
-    receipt: Option<&[u8]>,
-    read: impl Fn(T, &mut Sha256) -> Result<()>,
-) -> Result<()> {
-    check_with_extra(found, receipt, None, read)
-}
-
 pub(super) fn check_with_extra<T>(
     found: BTreeMap<&str, T>,
     receipt: Option<&[u8]>,
     extra: Option<&BTreeMap<String, String>>,
     read: impl Fn(T, &mut Sha256) -> Result<()>,
 ) -> Result<()> {
-    let mut selected = native_views::packaged(receipt, true)?;
-    if let Some(more) = extra {
-        for (k, v) in more {
-            selected.insert(k.clone(), v.clone());
-        }
-    }
+    let mut selected = super::library_files(receipt, true, extra)?;
     for (name, asset) in found {
         let mut hash = Sha256::new();
         let digest = selected.remove(name);
@@ -135,7 +122,11 @@ pub(super) fn check_with_extra<T>(
 }
 
 /// Check the same in the staged directory that a Play build takes.
-pub(super) fn check_stage(stage: &Path, receipt: Option<&[u8]>) -> Result<()> {
+pub(super) fn check_stage(
+    stage: &Path,
+    receipt: Option<&[u8]>,
+    extra: Option<&BTreeMap<String, String>>,
+) -> Result<()> {
     let mut files = BTreeMap::new();
     for (name, path) in crate::delivery::files(&stage.join("assets"))? {
         let name = format!("assets/{name}");
@@ -144,7 +135,7 @@ pub(super) fn check_stage(stage: &Path, receipt: Option<&[u8]>) -> Result<()> {
         }
     }
     let found = files.iter().map(|(name, path)| (&**name, path)).collect();
-    check(found, receipt, |path, hash| {
+    check_with_extra(found, receipt, extra, |path, hash| {
         hash.update(fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?);
         Ok(())
     })

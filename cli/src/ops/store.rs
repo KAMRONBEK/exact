@@ -9,6 +9,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 const HANDOFF: &str = include_str!("../../../toolchain/expo_handoff.py");
+const ARCHIVE: &str = include_str!("../../../toolchain/mobile_archive.py");
 const PUBLISHER: &str = include_str!("../../../toolchain/mobile_release.py");
 
 /// Why a store package cannot be made for the chosen variant.
@@ -147,13 +148,11 @@ pub(super) fn export(
     let output = (|| -> std::io::Result<_> {
         let mut cmd = Command::new("python3");
         cmd.current_dir(&request.cwd).args(["-I", "-B"]);
-        // Load only the two shipped modules, even when the app has files of the same name.
+        // Load only the shipped modules, even when the app has files of the same name.
         let scripts;
-        // The publisher is longer than a Windows command line, so Python reads it from stdin.
-        let mut script = PUBLISHER;
         if eas.is_some() {
-            script = "";
             scripts = tempfile::tempdir()?;
+            std::fs::write(scripts.path().join("mobile_archive.py"), ARCHIVE)?;
             std::fs::write(scripts.path().join("mobile_release.py"), PUBLISHER)?;
             std::fs::write(scripts.path().join("expo_handoff.py"), HANDOFF)?;
             cmd.arg("-c").arg("import sys; sys.path.insert(0, sys.argv.pop(1)); import expo_handoff; expo_handoff.cli()")
@@ -178,11 +177,13 @@ pub(super) fn export(
         }
         let piped = Stdio::piped;
         let mut child = cmd.stdin(piped()).stdout(piped()).stderr(piped()).spawn()?;
-        // A Python that exits early reports its own reason on stderr.
-        let _ = child
-            .stdin
-            .take()
-            .map(|mut to| to.write_all(script.as_bytes()));
+        // A plan must leave the app untouched even if its temporary directory is in the app.
+        // Python reads both files from stdin and reports an early exit on stderr.
+        if let (None, Some(mut to)) = (eas, child.stdin.take()) {
+            let _ = to
+                .write_all(ARCHIVE.as_bytes())
+                .and_then(|()| to.write_all(PUBLISHER.as_bytes()));
+        }
         child.wait_with_output()
     })();
     let output = match output {

@@ -69,6 +69,11 @@ pub(crate) fn parse_receipt(
         "{RECEIPT_ASSET} present on APK without compiled app.kt (violates P9)");
     let parsed: KotlinAarsReceipt =
         serde_json::from_slice(bytes).map_err(|e| format!("{RECEIPT_ASSET}: {e}"))?;
+    reject_if!(parsed.is_empty() => "Empty {RECEIPT_ASSET}. Rebuild the app.");
+    reject_if!(!parsed.services.is_empty() && parsed.service_order.is_none() =>
+        "Rebuild the APK with this version of Exact to record module-first service order in {RECEIPT_ASSET}.");
+    reject_if!(parsed.service_order.is_some() && parsed.services.is_empty() =>
+        "Unexpected service order without providers in {RECEIPT_ASSET}. Rebuild the app.");
     Ok(Some(parsed))
 }
 
@@ -110,76 +115,50 @@ pub(crate) fn verify_components_and_services(
         );
     };
 
-    // Every META-INF/services entry (both provider and service) must exist in DEX.
-    for (svc, impls) in services {
-        if !dex_classes.contains(svc) {
-            bail!("Missing service class {svc} in Android DEX.");
-        }
-        for imp in impls {
-            if !dex_classes.contains(imp) {
-                bail!("Missing service class {imp} in Android DEX.");
-            }
-        }
-    }
-
-    // Subtract services accounted for by `ExactKotlinAars.json`, checking exact match on each.
     let mut remaining_services = services.clone();
-    for (svc, expected_impls) in &kaars.services {
-        let Some(found) = remaining_services.get_mut(svc) else {
-            bail!(
-                "Missing service descriptor META-INF/services/{svc} expected by {RECEIPT_ASSET}."
-            );
-        };
-        for imp in expected_impls {
-            let Some(pos) = found.iter().position(|x| x == imp) else {
-                bail!("META-INF/services/{svc} is missing provider {imp} expected by {RECEIPT_ASSET}.");
-            };
-            found.remove(pos);
-        }
-        if found.is_empty() {
-            remaining_services.remove(svc);
-        }
-    }
+    subtract_services(dex_classes, &mut remaining_services, kaars)?;
 
-    // Verify merged manifest components digest when `ExactKotlinAars.json` records one.
-    let pass_components = if let Some(expected_hex) = &kaars.components {
+    let module_components = if let Some(expected_hex) = &kaars.components {
         let got = components.map(|h| hex(&h));
-        if got.as_deref() != Some(expected_hex.as_str()) {
-            bail!(
-                "Android manifest components disagree with {RECEIPT_ASSET} (expected {expected_hex}, got {:?}).",
-                got
-            );
-        }
-        None
+        reject_if!(got.as_ref() != Some(expected_hex) =>
+            "Android manifest components disagree with {RECEIPT_ASSET} (expected {expected_hex}, got {got:?}).");
+        kaars.module_components
     } else {
+        reject_if!(kaars.module_components.is_some() && kaars.module_components != components =>
+            "Android module components disagree with {RECEIPT_ASSET}. Rebuild the app.");
         components
     };
 
-    if modules.is_some() {
-        // When both Exact modules and Kotlin AARs are present and Kotlin AARs modified components
-        // or resources, ExactKotlinAars.json already verified the merged resources & components;
-        // still verify any remaining Exact-module services and ExactKeep.json required classes.
-        if kaars.components.is_none() && kaars.resources.is_none() && kaars.services.is_empty() {
-            return crate::native_views::check_release_class(
-                dex_classes,
-                modules,
-                resource_inventory,
-                notice_digest,
-                pass_components,
-                &remaining_services,
-                keep,
-            );
-        }
-        return Ok(());
-    }
-
     crate::native_views::check_release_class(
         dex_classes,
-        None,
+        modules,
         resource_inventory,
         notice_digest,
-        pass_components,
+        module_components,
         &remaining_services,
         keep,
     )
+}
+
+pub(crate) fn subtract_services(
+    dex_classes: &HashSet<String>,
+    services: &mut crate::native_views::Services,
+    kaars: &KotlinAarsReceipt,
+) -> Result<()> {
+    for name in services.keys().chain(services.values().flatten()) {
+        reject_if!(!dex_classes.contains(name) => "Missing service class {name} in Android DEX.");
+    }
+    for (service, additions) in &kaars.services {
+        let Some(found) = services.get_mut(service) else {
+            bail!("Missing service descriptor META-INF/services/{service} expected by {RECEIPT_ASSET}.");
+        };
+        reject_if!(additions.is_empty() || !found.ends_with(additions)
+            || found.iter().collect::<HashSet<_>>().len() != found.len() =>
+            "META-INF/services/{service} disagrees with {RECEIPT_ASSET}.");
+        found.truncate(found.len() - additions.len());
+        if found.is_empty() {
+            services.remove(service);
+        }
+    }
+    Ok(())
 }

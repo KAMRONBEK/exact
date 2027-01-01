@@ -15,6 +15,7 @@ paths = [
     "apps/live-video/modules",
     "cli/tests/build_ios/development.py",
     "toolchain/device",
+    "toolchain/mobile_archive.py",
     "toolchain/mobile_release.py",
     "toolchain/surfaces",
 ]
