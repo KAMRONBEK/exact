@@ -1525,6 +1525,14 @@ Hello is built on each engine by one recipe as an arm64 macOS release example (d
 
 ### C9.2. Work that follows what a turn changed
 
+When a window awaits an update, an enclosing keyed region can append
+rows if every old key stays at its index. Visit earlier windows before
+rendering the first new row so the first refusal stays in document
+order. An unchanged row keeps its slots. Appending two rows to three
+while the window grows from 64 to 65 items renders two outer rows
+and visits the window once. A removal, move or insertion between rows
+still requires a whole render while a window waits.
+
 A region that reads a whole record or its sole field subscribes to the
 record’s cell. Changing a second record of that type leaves the first
 record’s readers alone. For a wider resource record, a direct field
