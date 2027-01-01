@@ -523,3 +523,104 @@ fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
     };
     assert_eq!([shown(PAGE), shown(2)], [vec![Some(APART)], vec![None]]);
 }
+
+#[test]
+fn a_view_casts_the_shadow_of_what_scrolls_in_it() {
+    use exact_scene::{
+        Acknowledgement, BoxShadow, Item, Node, Paint, Producer, Side, Tables,
+        shadow::{ShadowLayer, encode_base64_wire},
+    };
+    const SIDE: u32 = 20;
+    let layer = ShadowLayer {
+        offset_y: 6.,
+        blur: 4.,
+        drop: true,
+        light_rgba: 0x0000_0080,
+        dark_rgba: 0xffff_ffff,
+        ..Default::default()
+    };
+    let wire = encode_base64_wire(&[layer]).unwrap();
+    // Box 2 has a shadow and a scroller, and so has box 4, whose scroller has a ground of its own.
+    let scene = |casts: bool| {
+        let mut scene = Tables::default();
+        scene.roots.push(1);
+        for (node, children) in [
+            (1, vec![2, 4]),
+            (2, vec![3]),
+            (3, vec![]),
+            (4, vec![5]),
+            (5, vec![]),
+        ] {
+            let node = Node {
+                node,
+                generation: 1,
+                width: SIDE as f32,
+                height: SIDE as f32,
+                flags: if matches!(node, 3 | 5) {
+                    flag::SCROLLS
+                } else {
+                    0
+                },
+                ..Default::default()
+            };
+            scene.items.push(Item { node, children });
+        }
+        for node in [3, 5] {
+            let row = ClipRect {
+                node,
+                ..Default::default()
+            };
+            ClipRect::of_mut(&mut scene.sides).insert(node.into(), (row, Default::default()));
+        }
+        for node in [2, 4].into_iter().filter(|_| casts) {
+            let row = BoxShadow {
+                node,
+                ..Default::default()
+            };
+            BoxShadow::of_mut(&mut scene.sides).insert(node.into(), (row, wire.clone()));
+        }
+        let ground = Paint {
+            node: 5,
+            background_light: 0xffff_ffff,
+            background_dark: 0xffff_ffff,
+            ..Default::default()
+        };
+        Paint::of_mut(&mut scene.sides).insert(5, (ground, String::new()));
+        scene
+    };
+    let mut view = View::open(CALayer::new()).unwrap();
+    let mut from = Producer::new(1, 1).unwrap();
+    view.apply(&from.next(scene(true)).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(view.apart(), [2]);
+    let whole = CALayer::new();
+    view.part(2, Some([CALayer::new(), whole.clone()]), true);
+    let size = Size {
+        width: SIDE,
+        height: SIDE,
+    };
+    let space = crate::display::srgb();
+    let shown = |view: &mut View, scheme| {
+        view.refresh(2, size, 1., scheme, None, &space);
+        let (read, _) = view.surfaces[&2].read.as_ref().unwrap();
+        assert!(read.display.iter().all(|drawing| drawing.faded.is_none()));
+        whole.shadowOpacity()
+    };
+    assert_eq!(shown(&mut view, Scheme::Light), 128. / 255.);
+    assert_eq!(
+        (whole.shadowOffset().height, whole.shadowRadius()),
+        (6., 4.)
+    );
+    assert_eq!(shown(&mut view, Scheme::Dark), 1.);
+    let seen = Acknowledgement {
+        session: 1,
+        generation: 1,
+        revision: 1,
+    };
+    from.acknowledge(&seen).unwrap();
+    view.apply(&from.next(scene(false)).unwrap().unwrap())
+        .unwrap();
+    assert!(view.apart().is_empty());
+    view.part(2, None, false);
+    assert_eq!(whole.shadowOpacity(), 0.);
+}

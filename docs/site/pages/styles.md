@@ -550,7 +550,7 @@ macOS draws one `text-shadow` on a standalone `text` with visible overflow. `exa
 - **On a `text` with any `overflow` other than `visible`.** Keep the overflow visible.
 - **On a `text` whose digits roll with `-exact-content-transition`.** Remove one of the two.
 
-macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). In their other apps and in a terminal, set the text on a contrasting `background-color`.
+macOS refuses `drop-shadow()`. Use `text-shadow` on a label or `box-shadow` on a box. Windows and Linux draw both shadows in an app with the [uniform renderer](platforms/windows.md#before-you-ship). There, what scrolls inside the element is not in its `drop-shadow()`. In their other apps and in a terminal, set the text on a contrasting `background-color`.
 
 iOS draws one of these shadows for each element:
 

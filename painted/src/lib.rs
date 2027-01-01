@@ -297,6 +297,8 @@ pub struct Part<'a> {
     /// stay in their place on the page. The page around such a part has its shadow, because UIKit's view
     /// cuts off what is outside of the box. None where no view shows a material.
     pub materials: Option<&'a [u32]>,
+    /// Whether that view casts the `drop-shadow()` of its top.
+    pub casts: bool,
     /// Whether the pages of a navigation in `apart` are under all else in their outlet but what a negative
     /// `z-index` puts behind it. UIKit's view of a navigation is, and covers the whole outlet.
     pub pages_under: bool,
@@ -638,7 +640,7 @@ impl Accum<'_> {
                 paint
             }
         };
-        if !casts.is_empty() {
+        if !casts.is_empty() && !(self.part.casts && self.part.top == Some(node)) {
             self.casts.insert(node, casts);
         }
         let faded = self.faded(s, node, within);
@@ -985,6 +987,12 @@ pub fn gradient_layers(row: &exact_scene::LinearGradient) -> Vec<Gradient> {
         let bottom = gradient(form(0), line, ramps);
         std::iter::once(bottom).chain(above).collect()
     }
+}
+
+/// The `drop-shadow()`s of a node.
+#[cfg(exact_native)]
+pub fn casts(s: &Snapshot, node: u32) -> Vec<Cast> {
+    decor(s, node).1
 }
 
 /// What a node has beside its colours, and the shadows of all that it shows.

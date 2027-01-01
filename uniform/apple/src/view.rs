@@ -32,6 +32,7 @@ use std::{
 };
 
 mod ahead;
+mod caster;
 mod still;
 #[cfg(test)]
 pub(crate) mod tests;
@@ -85,8 +86,9 @@ struct Surface {
     read: Option<(Read, Scheme)>,
     tiles: Tiles,
     layers: Layers,
-    /// The layer of the view that has the node.
+    /// The layer of the view that has the node, and whether it casts the node's shadow.
     whole: Retained<CALayer>,
+    casts: bool,
     /// Where the corner of the part's top is in its layer, in points. None is where the scene has it.
     corner: Option<[f32; 2]>,
     /// Whether the scene changed since `read`, and how the page of it was lowered. None when that
@@ -183,6 +185,8 @@ pub struct View {
     apart: Vec<u32>,
     /// Those that scroll.
     scroll_nodes: Vec<u32>,
+    /// Those whose view casts the shadow of what scrolls in them.
+    casters: Vec<u32>,
     /// What parts that ended drew with, for the next parts.
     spare: Vec<Tiles>,
     /// The same, while the GPU still draws their last frames.
@@ -218,6 +222,7 @@ impl Surface {
             tiles,
             layers: Layers::new(root),
             whole,
+            casts: false,
             corner: None,
             changed: true,
             lowered: None,
@@ -469,7 +474,7 @@ fn scroll_nodes(scene: &Snapshot) -> Vec<u32> {
 }
 
 /// The nodes that [`View::apart`] gives.
-fn apart(scene: &Snapshot) -> Vec<u32> {
+fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
     let moved = scene.rows::<Transform>().values().map(|(row, _)| row);
     let moved = moved.filter(|row| !exact_painted::stays(row));
     let animated = scene.rows::<KeyframeAnim>().values();
@@ -484,6 +489,7 @@ fn apart(scene: &Snapshot) -> Vec<u32> {
             around.nth(row.target_depth as usize).filter(|_| moves)
         });
     let mut nodes: Vec<u32> = moved.map(|row| row.node).collect();
+    nodes.extend(casters);
     nodes.extend(animated.map(|(row, _)| row.node));
     nodes.extend(dragged);
     nodes.extend(scene.rows::<Material>().values().map(|(row, _)| row.node));
@@ -561,6 +567,7 @@ impl View {
             far: HashSet::new(),
             apart: vec![],
             scroll_nodes: vec![],
+            casters: vec![],
             spare: vec![],
             closing: vec![],
             scrollers: HashMap::new(),
@@ -589,6 +596,7 @@ impl View {
         if let Some(mut closed) = self.surfaces.remove(&top) {
             was_apart = true;
             closed.layers.clear();
+            closed.cast(&self.scene, None, Scheme::Light);
             self.closing.push((closed.layers, closed.tiles));
             self.end_closed();
         }
@@ -608,7 +616,8 @@ impl View {
     }
 
     /// The nodes to be drawn in their own views, in order: those that the platform moves, animates or
-    /// continues into the safe area, and those with a `backgroundMaterial`, which their view has.
+    /// continues into the safe area, those with a `backgroundMaterial`, which their view has, and those whose
+    /// view casts the shadow of what scrolls in them.
     pub fn apart(&self) -> &[u32] {
         &self.apart
     }
@@ -678,8 +687,9 @@ impl View {
         })?;
         self.looks = looks(&self.scene, &self.system);
         self.lines = lines(&self.scene, &self.system);
-        self.apart = apart(&self.scene);
         self.scroll_nodes = scroll_nodes(&self.scene);
+        self.casters = caster::casters(&self.scene, &self.scroll_nodes);
+        self.apart = apart(&self.scene, &self.casters);
         // The host says nothing more of an element that is gone, and another can get its number.
         let (mut states, mut elements) = (std::mem::take(&mut self.states), elements.into_iter());
         states.retain(|it| elements.next() == Some(self.element(it.1)));
@@ -1223,6 +1233,7 @@ impl View {
             let part = Part {
                 top: (top != PAGE).then_some(top),
                 apart: &apart,
+                casts: surface.layers.moves && self.casters.contains(&top),
                 pages_under: cfg!(target_os = "ios"),
                 varied: &varied,
                 materials: Some(&materials),
@@ -1263,6 +1274,8 @@ impl View {
                 refused.into_iter().for_each(|why| self.say(why));
                 page
             });
+            let caster = (surface.layers.moves && self.casters.contains(&top)).then_some(top);
+            surface.cast(&self.scene, caster, scheme);
             surface.lowered = Some((scheme, scale));
             surface.shown = Some(scheme);
             surface.moves = self.vectors.course.get_mut().moves();
