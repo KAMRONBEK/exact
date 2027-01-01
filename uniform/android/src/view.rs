@@ -1142,18 +1142,20 @@ impl View {
         self.leave();
     }
 
-    /// Lets go of all that is kept for what left the scene, as it does not come back, and of the pictures of the rest of
-    /// what ended that are too many. The latest keeps its own first.
+    /// Lets go of the tiles of what left the scene, and of the pictures of all that ended that are too many. The latest
+    /// keeps its own first. What left does not come back, but the next page is often the one before, which shows the
+    /// same pictures, and [`Self::begin`] gives it that surface.
     fn leave(&mut self) {
         let mut frame = ends(std::iter::empty());
-        let mut spare = self.spare;
+        let (mut spare, mut left) = (self.spare, self.spare / SPARE);
         for (node, surface) in self.ended.iter_mut().rev() {
-            if self.scene.item(*node).is_some() {
-                spare -= surface.tiles.keep(spare, &mut frame);
+            let room = if self.scene.item(*node).is_some() {
+                &mut spare
             } else {
                 self.gpu.clear(surface);
-                surface.tiles.keep(0, &mut frame);
-            }
+                &mut left
+            };
+            *room -= surface.tiles.keep(*room, &mut frame);
         }
         if !frame.commands.is_empty() {
             self.gpu.give(frame, vec![]);
