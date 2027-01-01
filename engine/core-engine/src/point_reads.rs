@@ -14,7 +14,7 @@ use std::rc::Rc;
 pub(super) const DRAWS_POSES: bool = cfg!(feature = "placed-boxes");
 
 /// Whether an element is a dialog, and whether it is a popover.
-fn top_layer(row: &TextNode) -> [bool; 2] {
+pub(super) fn top_layer(row: &TextNode) -> [bool; 2] {
     let tag = row.properties.string(StringProperty::SemanticTag);
     let popover = carried::owned_text(&row.properties, PropId::Popover);
     [tag.is_some_and(|tag| tag == "dialog"), popover.is_some()]

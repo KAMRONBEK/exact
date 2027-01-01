@@ -521,6 +521,7 @@ fn seeded_pointer_events_need_the_standard_program() {
     let runner = |events: &str| admit(&page(events), &App::default()).unwrap();
     assert_eq!(runner(""), Runner::Plain);
     for event in [
+        "pointerdowncapture",
         "pointerdown",
         "pointermove",
         "pointerup",

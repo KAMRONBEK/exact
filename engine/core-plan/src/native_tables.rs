@@ -790,6 +790,8 @@ impl NativeTables {
             | "handlers.event.pointerup"
             | "handlers.event.pointercancel" => self.pointer_events,
             #[cfg(feature = "pointer-events")]
+            "handlers.event.pointerdowncapture" => crate::DOWN_CAPTURE && self.pointer_events,
+            #[cfg(feature = "pointer-events")]
             "handlers.event.pan" | "handlers.event.pancancel" => {
                 self.pointer_events && self.windows_display == Some(true)
             }

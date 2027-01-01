@@ -1390,7 +1390,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                 }
                 #[cfg(feature = "commands")]
                 Action::Contact(t, contact)
-                    if contact.edge.ends() && ends(*t)
+                    if contact.edge.reaches_all() && ends(*t)
                         || live(*t)
                             && (surface.view.snapshot.item(t.node))
                                 .is_some_and(|i| i.node.flags & flag::DISABLED == 0) => {}

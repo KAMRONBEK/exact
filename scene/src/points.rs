@@ -242,6 +242,17 @@ impl Points {
         Some(corner.origin)
     }
 
+    /// A point of the border box of `from`, in that of `to`.
+    pub fn across(&self, from: u32, [x, y]: [f64; 2], to: u32) -> Option<[f64; 2]> {
+        let placement = |node| {
+            let area = self.0.iter().find(|area| area.node == node)?;
+            Some(area.placement)
+        };
+        let mut corner = placement(from)?;
+        corner.shift(x, y);
+        Some(placement(to)?.within(corner.origin))
+    }
+
     /// The `id` at or around the first box under the point.
     pub fn front(&self, point: [f64; 2]) -> Option<&str> {
         let first = *self.under(point).last()?;

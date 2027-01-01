@@ -211,6 +211,17 @@ pub(super) fn hears_pointer(meta: &exact_core_engine::TerminalNodeMeta) -> bool 
     }
 }
 
+/// Whether an element hears a press before the elements in it.
+pub(super) fn captures(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
+    #[cfg(feature = "commands")]
+    return meta.pointer.captures;
+    #[cfg(not(feature = "commands"))]
+    {
+        let _ = meta;
+        false
+    }
+}
+
 /// Whether the `hover` action of an element takes a `PointerEvent`.
 pub(super) fn crosses(meta: &exact_core_engine::TerminalNodeMeta) -> bool {
     #[cfg(feature = "commands")]

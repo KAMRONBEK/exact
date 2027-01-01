@@ -26,7 +26,7 @@ pub(super) const TURN_REFUSAL: &str = "A Linux app with `host.linux.drawing` doe
 
 pub(super) const BEFORE_UNLOAD_REFUSAL: &str = "This Linux window does not send `beforeunload`. An app has none with a collection, an account, reminders, live activities, live updates, server regions or a game. Remove the handler from its Linux entry.";
 
-pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
+pub(super) const POINTER_REFUSAL: &str = "This Linux window sends no pointer events. An app has none with a Rust drawing, live activities, signed updates, server regions or a game. Remove `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup` and `pointercancel` from its Linux entry, and `e: PointerEvent` from an action of `hover`. Use `press` for a tap.";
 
 /// Whether an app hears a pointer event, or takes its record on `hover`.
 pub(super) fn takes_pointers(plan: &Plan) -> bool {
@@ -35,9 +35,16 @@ pub(super) fn takes_pointers(plan: &Plan) -> bool {
 
 /// Whether an element handles a pointer event.
 pub(super) fn hears_pointer(plan: &Plan, node: &exact_plan::NodesRow) -> bool {
-    use exact_plan::EventKind::{Pointercancel, Pointerdown, Pointermove, Pointerup};
+    use exact_plan::EventKind::{
+        Pointercancel, Pointerdown, Pointerdowncapture, Pointermove, Pointerup,
+    };
     let mut events = node.handlers.iter().map(|id| plan.handler(id).event);
-    events.any(|e| matches!(e, Pointerdown | Pointermove | Pointerup | Pointercancel))
+    events.any(|e| {
+        matches!(
+            e,
+            Pointerdown | Pointerdowncapture | Pointermove | Pointerup | Pointercancel
+        )
+    })
 }
 
 pub(super) const SELECTION_REFUSAL: &str = "This Linux window reports no selection and cannot clear one. An app cannot do either with a Rust drawing, live activities, signed updates, server regions or a game. Remove `selectionchange` and `removeAllRanges` from its Linux entry. The person can still select and copy the text.";

@@ -361,6 +361,8 @@ pub struct PointerHandlers {
     #[cfg(feature = "windows-cursor")]
     pub cursor: exact_schema::Cursor,
     pub down: bool,
+    /// It hears a press before the elements in it do, and holds none.
+    pub captures: bool,
     pub moves: bool,
     pub up: bool,
     pub cancel: bool,
@@ -389,6 +391,11 @@ impl PointerHandlers {
 
     pub fn any(self) -> bool {
         self.listens() || self.pan
+    }
+
+    /// Whether a press on it is not for a control under it.
+    pub fn takes_press(self) -> bool {
+        self.any() || self.captures
     }
 
     /// Whether a secondary click on it runs an action or opens a menu.

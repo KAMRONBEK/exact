@@ -489,6 +489,10 @@ pub(super) fn project<const MOTION: bool>(
                     .then(|| nearest(layers::hears_pointer))
                     .flatten()
                     .and_then(|t| Some((t, companion.node(t.node)?.pointer))),
+                #[cfg(feature = "commands")]
+                captures: path
+                    .clone()
+                    .any(|id| companion.node(id).is_some_and(|m| m.pointer.captures)),
                 #[cfg(feature = "context-menus")]
                 context: nearest(layers::asks_context),
                 hovers: path
@@ -839,6 +843,7 @@ pub(super) fn project<const MOTION: bool>(
                     && !meta.has_hover
                     && !meta.has_press
                     && !layers::hears_pointer(&meta)
+                    && !layers::captures(&meta)
                     && !layers::asks_context(&meta)
                     && around.is_none()
                     && !bound

@@ -258,12 +258,16 @@ impl Drag {
 
 /// The innermost widget of a window under an event.
 pub(super) fn hit(widget: &Widget, event: &gdk::Event) -> Option<Widget> {
+    pick(widget, event, gtk4::PickFlags::DEFAULT)
+}
+
+pub(super) fn pick(widget: &Widget, event: &gdk::Event, flags: gtk4::PickFlags) -> Option<Widget> {
     // Pick where GTK routed the event. Converting to the scaled child's
     // coordinates first can round a point on its edge outside the child.
     let native = widget.native()?;
     let (dx, dy) = native.surface_transform();
     let (x, y) = event.position()?;
-    native.pick(x - dx, y - dy, gtk4::PickFlags::DEFAULT)
+    native.pick(x - dx, y - dy, flags)
 }
 
 /// Whether a widget is a control that keeps its own press.

@@ -132,6 +132,12 @@ impl ContactEdge {
     pub fn ends(self) -> bool {
         matches!(self, Self::Up | Self::Cancel)
     }
+
+    /// Whether a disabled or an inert element can name it. A press also ends on an element that
+    /// the app disabled or covered since.
+    pub fn reaches_all(self) -> bool {
+        self.ends() || self == Self::Early
+    }
 }
 
 impl MouseRelease {
@@ -221,6 +227,9 @@ pub enum ContactEdge {
     Up,
     /// The system or the app ended the press.
     Cancel,
+    /// A press anywhere in the window, before the element that holds it hears its `Down`. The
+    /// contact names any element near it, which can be disabled.
+    Early,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

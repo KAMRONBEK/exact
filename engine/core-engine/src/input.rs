@@ -6,6 +6,14 @@ use exact_scene::{NativeDecision, Observed};
 #[cfg(all(exact_native, exact_access_focus))]
 mod access_focus;
 pub(crate) mod delivery;
+#[cfg(all(
+    not(exact_core_no_std),
+    any(
+        feature = "pointer-events",
+        all(exact_pointer_capture, any(exact_host_appkit, exact_pointer_events))
+    )
+))]
+pub(crate) mod down_route;
 pub(crate) mod fields;
 #[cfg(any(
     all(exact_native, exact_android_frames),
@@ -389,9 +397,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if let Event::Field { action, .. } = input {
             // Receiving a crossing, a size, a secondary click or a control action need not grant a press.
             use exact_engine_api::{ControlEdit, FieldAction};
-            // A press also ends on an element that the app disabled or covered since.
             #[cfg(feature = "contact-input")]
-            let ends = matches!(action, FieldAction::Contact(c) if c.edge.ends());
+            let ends = matches!(action, FieldAction::Contact(c) if c.edge.reaches_all());
             #[cfg(not(feature = "contact-input"))]
             let ends = false;
             // Nobody gives this input, so an inert or a disabled element hears it too.

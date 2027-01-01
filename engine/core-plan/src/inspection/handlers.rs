@@ -147,7 +147,11 @@ impl Handlers<'_> {
                 }
                 // GTK sends the pointer to a button and not to what the button shows.
                 #[cfg(any(not(exact_core_product), target_os = "linux"))]
-                E::Pointerdown | E::Pointermove | E::Pointerup | E::Pointercancel
+                E::Pointerdown
+                | E::Pointerdowncapture
+                | E::Pointermove
+                | E::Pointerup
+                | E::Pointercancel
                     if host == AdmissionHost::Gtk && runs::in_button(mounts, n) =>
                 {
                     Some("handlers.pointer-target")

@@ -633,6 +633,10 @@ pub(super) struct Measured {
     /// The last element that heard a press, and what was under it, for an app that reads the target.
     #[cfg(feature = "contact-input")]
     pub(super) pressed: Option<(u32, Option<SlotId>)>,
+    /// What was under the press that the capture listeners heard before its holder, and where in
+    /// the window it was.
+    #[cfg(feature = "contact-input")]
+    pub(super) heard: Option<(SlotId, [f32; 2])>,
 }
 
 #[cfg(exact_native)]

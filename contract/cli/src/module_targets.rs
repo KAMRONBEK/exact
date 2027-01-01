@@ -300,16 +300,12 @@ pub(crate) fn event_target_refusal(
     target: &str,
     map: Option<&SourceMap>,
 ) -> Option<CompileError> {
-    use exact_plan::EventKind::{ExactDetentChange, Pointerdowncapture};
+    use exact_plan::EventKind::ExactDetentChange;
     let event = plan
         .handlers
         .iter()
         .map(|h| h.event)
-        .find(|event| match event {
-            ExactDetentChange => target != "ios",
-            Pointerdowncapture => !matches!(target, "web" | "ios" | "macos" | "android"),
-            _ => false,
-        })?;
+        .find(|event| *event == ExactDetentChange && target != "ios")?;
     let span = map
         .and_then(|map| map.parts().0.binding_spans.as_ref())
         .and_then(|spans| {
@@ -319,15 +315,6 @@ pub(crate) fn event_target_refusal(
                 .find_map(|(&(_, kind), &span)| (kind == event as u32).then_some(span))
         })
         .unwrap_or_default();
-    if event == Pointerdowncapture {
-        return Some(name_error(
-            "lower-attr-tag",
-            format!(
-                "`{target}` does not send `pointerdowncapture`. Handle `pointerdown` on the child."
-            ),
-            span,
-        ));
-    }
     Some(name_error("route-detent-target", format!("Remove -exact-detent-change on {target} and display the requested stop or use responsive layout."), span))
 }
 

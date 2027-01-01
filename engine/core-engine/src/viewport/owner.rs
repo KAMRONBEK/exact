@@ -254,7 +254,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         exact_core_plan::POINT_READS
             && (keys.any(|key| used.contains_key(*key))
-                || cfg!(feature = "pointer-events") && target("PointerEvent")
+                || cfg!(feature = "pointer-events")
+                    && (target("PointerEvent")
+                        || exact_core_plan::DOWN_CAPTURE && self.plan.captures_down())
                 || cfg!(not(any(exact_native, exact_core_product))) && target("MouseEvent"))
     }
 

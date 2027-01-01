@@ -11,6 +11,7 @@ fn windows_admits_stopping_presses_and_keys_but_not_pointer_events() {
         for (binding, parameter) in [
             ("press", ""),
             ("keydown", "(key: string)"),
+            ("pointerdowncapture", "(e: PointerEvent)"),
             ("pointerdown", "(e: PointerEvent)"),
         ] {
             let p = plan(&format!(
@@ -27,7 +28,7 @@ fn windows_admits_stopping_presses_and_keys_but_not_pointer_events() {
                 let why = refused(&p);
                 assert!(why.contains("stopPropagation"), "{runner:?}: {why}");
             } else {
-                let expected = if binding == "keydown" {
+                let expected = if binding != "press" {
                     Runner::Standard
                 } else {
                     runner

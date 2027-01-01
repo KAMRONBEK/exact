@@ -680,7 +680,7 @@ impl<
                     && p.covers(x, y)
                     && frame.shows(Target::Pointer(i), x, y)
                     && !self.inside(p.node, node)
-                    && self.handlers(p.node).any()
+                    && self.handlers(p.node).takes_press()
             })
         });
         hit.map(|(at, _)| frame.controls[at].node)

@@ -7,6 +7,7 @@ gate = true
 package = "exact-linux"
 paths = [
   "contract/reference/docs/recipes/combobox.md",
+  "apple/tool/tests/gestures/down-capture",
   "apple/tool/tests/navigation/visit_picker.contract",
   "host/linux",
   "fonts/exeter/Exeter-Regular.ttf",

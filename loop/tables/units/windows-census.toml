@@ -7,6 +7,7 @@ gate = true
 package = "exact-windows-app"
 paths = [
   "contract/reference/docs/recipes/combobox.md",
+    "apple/tool/tests/gestures/down-capture",
     "cli/src/ops/windows/display_fixture.rs",
     "markdown/tests/commands/cases.rs",
     "host/windows",

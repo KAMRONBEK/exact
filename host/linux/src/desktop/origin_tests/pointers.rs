@@ -242,6 +242,60 @@ fn seeded_collection_elements_hear_the_pointer() {
 
 #[cfg(feature = "commands")]
 #[test]
+fn seeded_collection_containers_hear_a_press_first() {
+    use exact_engine_api::{Contact, ContactEdge, MouseRelease, PointerType};
+    let saved = saved_by_controls(
+        r#"  state trace = ""
+  action first:
+    trace = "1"
+  action second(e: PointerEvent):
+    trace = trace + "2"
+    if e.target == "stop":
+      stopPropagation()
+  action keep(e: PointerEvent):
+    write notes.add(Note(title=`${trace} ${e.target}`, updatedAt=1))"#,
+        r#"column pointerdowncapture=first:
+          column pointerdowncapture=second:
+            button "Off" id="off" disabled=true pointerdown=keep
+            button "On" id="on" pointerdown=keep
+            button "Stop" id="stop" pointerdown=keep"#,
+        |list, input| {
+            let [off, on, stop] = ["Off", "On", "Stop"].map(|name| target(list, name).unwrap());
+            let replaced = Target {
+                generation: on.generation + 1,
+                ..on
+            };
+            for (t, edge) in [
+                (off, ContactEdge::Early),
+                (off, ContactEdge::Down),
+                (stop, ContactEdge::Early),
+                (stop, ContactEdge::Down),
+                (replaced, ContactEdge::Early),
+                (on, ContactEdge::Early),
+                (on, ContactEdge::Down),
+            ] {
+                let contact = Contact {
+                    edge,
+                    at: MouseRelease {
+                        client: [8., 8.],
+                        border: Some([4., 4.]),
+                        modifiers: 0,
+                        detail: 1,
+                    },
+                    pointer: PointerType::Mouse,
+                    pressure: 0.5,
+                    moved: [0.; 2],
+                    aim: Some([4., 4.]),
+                };
+                input.send(Action::Contact(t, Box::new(contact))).unwrap();
+            }
+        },
+    );
+    assert_eq!(saved, ["12 off", "12 on"]);
+}
+
+#[cfg(feature = "commands")]
+#[test]
 fn seeded_collection_select_reads_the_formats_of_the_shown_field() {
     let saved = saved_by_controls(
         r#"  action keep(s: MarkdownSelection):
