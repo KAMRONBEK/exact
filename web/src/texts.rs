@@ -210,9 +210,9 @@ pub(crate) fn assets(plan: &Plan, assets: &mut BTreeMap<String, Vec<u8>>) {
     }
 }
 
-/// How the script of a page starts to ask for the one file of a language.
-pub(crate) fn ask_whole() -> String {
-    format!("fetch('/{DIR}/'")
+/// How a script starts to ask for the one file of a language, below the address `root`.
+pub(crate) fn ask_whole(root: &str) -> String {
+    format!("fetch('{root}{DIR}/'")
 }
 
 fn messages(plan: &Plan, form: Form, js: &mut String) {
@@ -446,7 +446,7 @@ pub(crate) fn runtime(plan: &Plan, census: &Census) -> Result<String, String> {
                 "const p=$texts[l]??={ask}+l+'.json').then(res=>{{if(!res.ok)throw Error(res.status);return res.json();}})",
                 ".catch(error=>console.error('Exact texts did not load',l,error));",
                 "const table=await p;if($texts[l]!==p||!($texts[l]=table))return;}}"
-            ), ask = ask_whole()));
+            ), ask = ask_whole(crate::embed_build::root(plan))));
         }
         js.push_str(&match form {
             Form::Whole => whole,
@@ -494,7 +494,7 @@ async function refreshTexts(event){{
     if(l===$wanted)await $textsSelect();
     return;
   }}
-  const request=fetch('/exact-texts/'+l+'.json',{{cache:'no-store'}});
+  const request={ask}+l+'.json',{{cache:'no-store'}});
   refreshing.set(l,request);
   try{{
     const response=await request;
@@ -515,7 +515,7 @@ async function refreshTexts(event){{
 }}
 addEventListener('exact-texts',refreshTexts);
 r.addEventListener('exact-retire',()=>removeEventListener('exact-texts',refreshTexts),{{once:true}});
-"#));
+"#, ask = ask_whole(crate::embed_build::root(plan))));
     }
     js.push_str(FIRST_SELECT);
     js.push_str(concat!(

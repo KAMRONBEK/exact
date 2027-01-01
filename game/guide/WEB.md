@@ -70,6 +70,7 @@ goes to the console. These options belong to the page:
 | `onError(reason)` | Receives a failure after the game has started |
 | `onPublish(name, value)`, `onMessage(name, value)` | Receive the game's publications and messages on a [bridge page](#describe-the-hud-to-the-page) |
 | `keyTarget` | The element whose keys the game hears, on a bridge or device page |
+| `startWorker(url)` | On a page with `embed`, starts a worker of the game and returns it. Use it when the game’s files are on another origin, where `new Worker(url)` fails |
 | `touch(contact)` | Maps [touch contacts](#add-touch-controls) to controls |
 | `onPointerLockLost(reason)` | Runs when a page with captured look loses the pointer |
 

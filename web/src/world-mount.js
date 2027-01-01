@@ -46,13 +46,13 @@ function gameStatus(name,pending,error){
   const controller=state.wait=new AbortController(), signal=controller.signal;
   let delay=250;
   while(true){
-    const response=await fetch(url,{signal,cache:'no-store',mode:'same-origin',redirect:'error'});
+    const response=await fetch(url,{signal,cache:'no-store',mode:/*beside{*/'cors'/*}else{*/'same-origin'/*}beside*/,redirect:'error'});
     if(!response.ok)throw Error('Game availability returned HTTP '+response.status);
     const address=await response.json();
     if(address!==null){
       if(typeof address!=='string'||!/^[a-f0-9]{64}$/.test(address))throw Error('Invalid game content address');
       signal.throwIfAborted();
-      return import(new URL('../'+address+'/embed.mjs',location.origin+url).href);
+      return import(new URL('../'+address+'/embed.mjs',response.url).href);
     }
     await new Promise((resolve,reject)=>{
       signal.throwIfAborted();
@@ -63,6 +63,9 @@ function gameStatus(name,pending,error){
     delay=Math.min(2000,delay*2);
   }
 }/*}else{*//*}late*/
+/*beside{*/function gameForget(state){
+  for(const address of state.starts?.splice(0)??[])URL.revokeObjectURL(address);
+}/*}else{*//*}beside*/
 function gameOpen(id,name){
   if(gameHandles.has(id))return;
   const canvas=worldMounted.get(id);
@@ -99,6 +102,11 @@ function gameOpen(id,name){
         ...JSON.parse(canvas.dataset.worldOptions||'{}'),
         /*scale{*/...(sentScale===undefined?{}:{renderScale:sentScale}),/*}else{*//*}scale*/
         keyTarget:wrapper,
+        /*beside{*/...(new URL(gameBundles.get(name),document.baseURI).origin===self.origin?{}:{startWorker(url){
+          const start=URL.createObjectURL(new Blob(['import '+JSON.stringify(url)],{type:'text/javascript'}));
+          (state.starts??=[]).push(start);
+          return new Worker(start,{type:'module'});
+        }}),/*}else{*//*}beside*/
         onRecord(record,sequence){
           if(!current()||sequence<=state.sequence)return;
           let problem;
@@ -127,7 +135,7 @@ function gameOpen(id,name){
         },
         onError:report,onRefused:report
       });
-      if(!current()){handle.close();return;}
+      if(!current()){/*beside{*/gameForget(state);/*}else{*//*}beside*/handle.close();return;}
       state.handle=handle;
       /*values{*/if(canvas._gameValues)handle.values(canvas._gameValues);/*}else{*//*}values*/
       if(await handle.ready&&current()){
@@ -174,6 +182,7 @@ function gameOpen(id,name){
         /*metrics{*/if(current())state.sizeObserver=gameObserveSize(canvas,name,current);/*}else{*//*}metrics*/
       }
     }catch(error){
+      /*beside{*/gameForget(state);/*}else{*//*}beside*/
       if(!current())return;
       wrapper.inert=inert;
       if(!error?.reported)report(error);
@@ -188,6 +197,7 @@ function gameClose(id){
   /*metrics{*/state.sizeObserver?.disconnect();/*}else{*//*}metrics*/
   /*shortcuts{*/state.releaseShortcuts?.();/*}else{*//*}shortcuts*/
   state.handle?.close();
+  /*beside{*/gameForget(state);/*}else{*//*}beside*/
   /*ask{*/state.leave?.('the canvas left the page');/*}else{*//*}ask*/
   /*models{*/state.models?.forEach(turn=>turn.abort());/*}else{*//*}models*/
   queueMicrotask(()=>{

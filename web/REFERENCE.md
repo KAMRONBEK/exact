@@ -225,8 +225,10 @@ An embedded app, or one built with `--fragment`, cannot call
 `openURL(url)` or a link.
 
 The app loads its own files from the folder of `index.js`: the pictures, videos,
-sounds, icons and fonts of `assets/`, its app code, and its modules with their
-WebAssembly, workers and
+sounds, icons and fonts of `assets/`, the [texts](../docs/site/pages/contract.md#translated-text)
+of each language in `exact-texts/`, the shaders and
+[games](AUTHORING.md#mount-a-built-game) in `worlds/`, its app code, and its modules
+with their WebAssembly, workers and
 [picture decoders](../modules/AUTHORING.md#decode-pictures-on-the-web). That can be
 another folder than the page's, such as one for each version, or another origin:
 
@@ -243,12 +245,22 @@ In this example, `image "assets/hero.png"` loads from
 as `https://photos.example/hero.png`, stays as it is, and a path such as
 `/photos/hero.png` starts at the root of the page's origin. Copy the whole output
 folder, and keep `index.js` in it. If a bundler puts `index.js` into a script in
-another folder, copy the other files there. A game in `worlds` loads from the root
-of the page's origin, or from below its [`url_prefix`](AUTHORING.md).
+another folder, copy the other files there. An embedded app ignores the
+[`url_prefix`](AUTHORING.md#mount-a-built-game) of a game.
 
 Another origin has to send `Access-Control-Allow-Origin` with these files. A
 module that starts a worker with `new Worker` needs one that the page's own origin
 serves, because browsers refuse a worker script from another origin.
+
+A [game](AUTHORING.md#mount-a-built-game) on another origin than the page gets a
+function `startWorker(url)` in the options of its `mount`, which starts a worker from
+there. A built game calls it. If a build is older than this option, build the game
+again. An `embed.mjs` of your own starts its worker like this:
+
+```js
+const url = new URL("./worker.mjs", import.meta.url).href;
+const worker = options.startWorker?.(url) ?? new Worker(url, { type: "module" });
+```
 
 An embedded app declares its [fonts](../docs/site/pages/styles.md#bundled-fonts) as any
 other app does:
@@ -289,8 +301,12 @@ img-src https://cdn.example
 `mount()` writes `<style>` elements and `style` attributes, which need
 `'unsafe-inline'`. Without `font-src` the text falls back to the next family. Add
 `media-src` for videos and sounds, `connect-src` for the addresses that the app
-reads, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
-such as one with a `gesture`.
+reads and the origin of `index.js` if the app has several languages, a shader or a
+game, and `'wasm-unsafe-eval'` in `script-src` for an app that loads WebAssembly,
+such as one with a `gesture` or a game with sound. On another origin than the page,
+every game needs `'wasm-unsafe-eval'` and `worker-src blob: https://cdn.example`,
+because its worker has the policy of the page. If the game loads a `.glb` file that
+a person chooses, add `blob:` to `connect-src`.
 
 A click on a link to a path of the app first dispatches `exact-navigate` on
 `host`, with the path in `detail.url`. Call `preventDefault()` on that event to

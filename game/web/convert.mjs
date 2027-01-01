@@ -3,12 +3,12 @@ const BYTES = GLB_BYTES, SECONDS = GLB_SECONDS;
 
 /** Converts a GLB and hands the file to `send`, unless `turn` or `session` aborts first. Each has a
  * worker of its own, which ends with it: a module keeps the most memory it has held. */
-export async function convert(glb, turn, session, send) {
+export async function convert(glb, turn, session, send, startWorker) {
   const end = AbortSignal.any([turn, session]);
   const why = () => Error(turn.aborted ? 'another load or an unload took this place before the model was on the device' : 'session closed; fix: open a new game');
   if (end.aborted) throw why();
   if (glb.byteLength > BYTES) throw Error(`the file has ${glb.byteLength} bytes, and this page takes ${BYTES}; fix: choose a smaller file, or raise \`file_bytes\` under \`glb\` in page.mjs`);
-  const worker = new Worker(new URL('./convert-worker.mjs', import.meta.url), { type: 'module' });
+  const url = new URL('./convert-worker.mjs', import.meta.url).href, worker = startWorker ? startWorker(url) : new Worker(url, { type: 'module' });
   const { promise, resolve, reject } = Promise.withResolvers();
   let timer;
   end.addEventListener('abort', () => reject(why()));

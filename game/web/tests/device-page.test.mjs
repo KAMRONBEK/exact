@@ -140,6 +140,13 @@ const cases = {
     const page = await devicePage({ mutate, keyTarget: () => element('section') });
     assert.equal(page.sent.find(m => m.type === 'start').options.keyTarget, undefined);
   },
+  // The page of an embedded game can start its worker, which then gets no function among its options.
+  async startWorker(mutate) {
+    const started = [];
+    const page = await devicePage({ mutate, devices: false, bridge: true, startWorker: (Worker, url) => { started.push(url); return new Worker(url); } });
+    assert.deepEqual(started, ['https://example.test/worker.mjs']);
+    assert(page.sent.some(m => m.type === 'start'));
+  },
   async typing(mutate) {
     const page = await devicePage({ devices: false, keys: { KeyD: 'act' }, bridge: true, mutate });
     page.clear();
@@ -203,6 +210,7 @@ const seeds = {
   emptyPointerType: ["listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || ''; });", "listen(canvas, 'pointerdown', e => { pressedBy = e.pointerType || 'mouse'; });"],
   oneContact: [' : contacts.size && !contacts.has(e.pointerId)) return;\n', ' : false) return;\n'],
   keyTarget: ['const { onError: _, keyTarget: __, ...workerOptions } = options;', 'const { onError: _, ...workerOptions } = options;'],
+  startWorker: [' delete workerOptions.startWorker;', ''],
   typing: ['if (BRIDGE && outside(event))', 'if (false)'],
   editor: ["'focusin'", "'ignored'"],
   control: ["    if (ours(event)) event.preventDefault();\n    if (!down) return releaseKey(", "    if (!event.ctrlKey) event.preventDefault();\n    if (!down) return releaseKey("],

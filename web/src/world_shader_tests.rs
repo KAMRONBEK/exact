@@ -17,7 +17,13 @@ fn finding(args: &str, wgsl: &str) -> Option<exact_diag::Diagnostic> {
 
 fn build(contract: &str, wgsl: &str) -> Option<exact_diag::Diagnostic> {
     let temp = tempfile::tempdir().unwrap();
-    let app = temp.path().join("app");
+    let built = crate::build(&options(temp.path(), contract, wgsl));
+    built.findings.into_iter().next()
+}
+
+/// Write an app with the shader and return how to build it.
+fn options(temp: &std::path::Path, contract: &str, wgsl: &str) -> Build {
+    let app = temp.join("app");
     fs::create_dir_all(app.join("assets")).unwrap();
     fs::write(app.join("assets/fog.wgsl"), wgsl).unwrap();
     fs::write(
@@ -30,13 +36,26 @@ fn build(contract: &str, wgsl: &str) -> Option<exact_diag::Diagnostic> {
         format!("use shader, ShaderState from \"{PACKAGE_ID}\"\n{contract}"),
     )
     .unwrap();
-    let built = crate::build(&Build {
+    Build {
         app,
-        out: temp.path().join("out"),
+        out: temp.join("out"),
         development: false,
         fragment: None,
-    });
-    built.findings.into_iter().next()
+    }
+}
+
+#[test]
+fn an_embedded_shader_loads_from_the_folder_of_its_module() {
+    let temp = tempfile::tempdir().unwrap();
+    let contract = "component App:\n  view:\n    column:\n      canvas surface=shader(src=\"assets/fog.wgsl\", level=1, tint=[1, 1, 1]) height=80\n";
+    let options = options(temp.path(), contract, FOG);
+    let built = crate::build_embed(&options, &Default::default());
+    assert!(built.findings.is_empty(), "{:?}", built.findings);
+    let script = fs::read_to_string(options.out.join("index.js")).unwrap();
+    // The runtime, and the shader's source in the markup and in the live view.
+    assert_eq!(script.matches("worlds/").count(), 3);
+    assert_eq!(script.matches("__BESIDE+\"worlds/").count(), 3);
+    assert!(!script.contains("startWorker"), "a shader starts no worker");
 }
 
 #[test]

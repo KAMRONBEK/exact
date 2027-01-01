@@ -40,10 +40,7 @@ fn listed_game_files_share_an_address_and_remain_inside_the_bundle() {
     };
     manifest(&["embed.mjs", "chunks/game.mjs", "bridge.json"]);
     let (url, inputs, assets) = stage().unwrap();
-    let prefix = url
-        .trim_start_matches('/')
-        .strip_suffix("embed.mjs")
-        .unwrap();
+    let prefix = url.strip_suffix("embed.mjs").unwrap();
     assert_eq!(assets.len(), 3);
     assert_eq!(assets[&format!("{prefix}chunks/game.mjs")], b"first");
     assert!(inputs.contains_key("preview/bridge.json"));
@@ -59,11 +56,11 @@ fn listed_game_files_share_an_address_and_remain_inside_the_bundle() {
     };
     let (marker, pending) = late().unwrap();
     assert_eq!(pending.len(), 1);
-    assert_eq!(pending[&marker[1..]], b"null");
+    assert_eq!(pending[&marker], b"null");
     fs::write(dir.join("chunks/game.mjs"), b"ready").unwrap();
     let (ready, assets) = late().unwrap();
-    let digest: String = serde_json::from_slice(&assets[&marker[1..]]).unwrap();
-    assert_eq!(ready, format!("/worlds/{digest}/embed.mjs"));
+    let digest: String = serde_json::from_slice(&assets[&marker]).unwrap();
+    assert_eq!(ready, format!("worlds/{digest}/embed.mjs"));
     manifest(&["absent", "embed.mjs", "../app.json"]);
     assert!(late().unwrap_err().contains("../app.json"));
     manifest(&["embed.mjs", "../app.json"]);

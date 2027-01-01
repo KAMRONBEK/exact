@@ -8,6 +8,8 @@ type Files = BTreeMap<String, Vec<u8>>;
 
 #[derive(Debug, Clone)]
 pub(super) struct Delivery {
+    /// The file `embed.mjs`, or for a late bundle the one that will name it. The address of the
+    /// publication comes before it.
     pub(super) url: String,
     pub(super) messages: BTreeMap<String, serde_json::Value>,
     /// Whether it lists `worker.mjs`, which a built game starts. A late one lists it before it is there.
@@ -175,14 +177,14 @@ pub(super) fn publish(
         let key = crate::witness::canonical_artifact_digest(&declaration);
         let marker = format!("worlds/ready/{key}.json");
         assets.insert(marker.clone(), serde_json::to_vec(&address).unwrap());
-        url = format!("/{marker}");
+        url = marker;
     }
     if let Some(address) = address {
         let prefix = format!("worlds/{address}");
         for (name, bytes) in files {
             assets.insert(format!("{prefix}/{name}"), bytes);
         }
-        url = format!("/{prefix}/embed.mjs");
+        url = format!("{prefix}/embed.mjs");
     }
     inputs.insert(format!("{dir}/bridge.json"), manifest);
     Ok(Delivery {

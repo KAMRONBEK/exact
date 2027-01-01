@@ -60,6 +60,7 @@ pub(super) fn init(
     assets: &mut Files,
     static_only: bool,
 ) -> Result<(), Box<exact_diag::Diagnostic>> {
+    let root = crate::embed_build::root(plan);
     let mut worlds = std::mem::take(&mut plan.facts.worlds);
     for (site, node) in plan.nodes.iter().enumerate() {
         let Some(id) = node.surface else { continue };
@@ -91,7 +92,7 @@ pub(super) fn init(
                 let runtime = RUNTIME.iter().chain(&RING);
                 let runtime =
                     runtime.map(|(name, text)| ((*name).to_owned(), text.as_bytes().to_vec()));
-                publish("embed.mjs", runtime.collect(), assets)
+                publish(root, "embed.mjs", runtime.collect(), assets)
             },
             messages: BTreeMap::new(),
             worker: false,
@@ -105,12 +106,12 @@ pub(super) fn init(
 }
 
 /// The address of the file `first`, in a directory named by the contents of them all.
-pub(super) fn publish(first: &str, files: Files, assets: &mut Files) -> String {
+pub(super) fn publish(root: &str, first: &str, files: Files, assets: &mut Files) -> String {
     let digest = crate::witness::canonical_artifact_digest(&files);
     for (name, bytes) in files {
         assets.insert(format!("worlds/{digest}/{name}"), bytes);
     }
-    format!("/worlds/{digest}/{first}")
+    format!("{root}worlds/{digest}/{first}")
 }
 
 /// One canvas's options, and its computed arguments.
@@ -136,7 +137,7 @@ fn options(
         .collect();
     let wgsl = wgsl.into_bytes();
     let options = json!({
-        "wgsl": publish("shader.wgsl", [("shader.wgsl".into(), wgsl.clone())].into(), assets), "entry": shader.entry,
+        "wgsl": publish(crate::embed_build::root(plan), "shader.wgsl", [("shader.wgsl".into(), wgsl.clone())].into(), assets), "entry": shader.entry,
         "size": shader.size, "members": members, "values": values, "alphaMode": alpha,
         "live": live.iter().map(|(name, _)| name).collect::<Vec<_>>(),
     });

@@ -679,10 +679,16 @@ function __faces(doc,signal){{\n\
         "window",
     );
     // The names of anchors are those of the whole tree, so the mount is a scope as a row is one.
-    let anchors = crate::control_emission::pick(
-        crate::css_sheet::named_positions(plan),
-        "container.dataset.exactAnchorRow='';container.style.anchorScope='all';",
-    );
+    let positions = crate::css_sheet::named_positions(plan);
+    let anchors = [
+        (positions, "container.dataset.exactAnchorRow='';"),
+        (
+            positions || crate::css_sheet::names_anchors(plan),
+            "container.style.anchorScope='all';",
+        ),
+    ];
+    let anchors = anchors.map(|(used, script)| crate::control_emission::pick(used, script));
+    let anchors = anchors.concat();
     let native = crate::routes::NATIVE_LINK;
     let external = crate::routes::external_guard(plan, "a");
     // The host can stand in a frame, so `document` and `window` are its own in the whole mount.

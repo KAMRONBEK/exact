@@ -136,6 +136,7 @@ impl Worlds {
                 if row["input_outcomes"] == true {
                     plan.facts.worlds.input_outcomes.insert(name.clone());
                 }
+                let mut root = crate::embed_build::root(plan).to_owned();
                 if let Some(path) = row["url_prefix"].as_str() {
                     let prefix = bundle::url_prefix(path).map_err(|why| {
                         crate::diagnostic::refusal(
@@ -144,8 +145,12 @@ impl Worlds {
                             format!("Set web_worlds.{name}.url_prefix to / or a path such as /games/vfx/"),
                         )
                     })?;
-                    bundle.delivery.url.insert_str(0, prefix);
+                    // An embedded app is served from wherever its module is.
+                    if !plan.facts.route_options.embedded {
+                        root.insert_str(0, prefix);
+                    }
                 }
+                bundle.delivery.url.insert_str(0, &root);
                 if !bundle.options.is_empty() {
                     plan.facts
                         .worlds
@@ -507,7 +512,14 @@ pub(crate) fn runtime(plan: &Plan, development: bool) -> String {
             plan.str(row.source) == exact_plan_analysis::canvas_performance::SOURCE
                 && resource(plan, &row)
         });
-        let mount = select_template(include_str!("world-mount.js"), "metrics", metrics);
+        // The page around an embedded app can be on another origin. A browser starts no worker from
+        // there, but a worker of the page can import one. WebKit can read the address of that worker
+        // after its constructor returns, so it stays until the game fails or closes. A shader
+        // has no worker.
+        let beside =
+            plan.facts.route_options.embedded && bundles.keys().any(|name| !shader::is(name));
+        let mount = select_template(include_str!("world-mount.js"), "beside", beside);
+        let mount = select_template(&mount, "metrics", metrics);
         let mount = select_template(&mount, "scale", plan.facts.worlds.has_live_scale());
         let mount = select_template(&mount, "values", plan.facts.worlds.has_live_values());
         let mount = select_template(

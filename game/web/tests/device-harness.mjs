@@ -46,7 +46,7 @@ export const element = (tag, parent) => target({ parent, tag, isContentEditable:
  * A device page's host (or with `devices` false a keys page's), built as `game/web/pages.mjs` builds one, with `mutate` applied to its source (a seed). The worker
  * boundary checks that posted messages can be cloned. Cases can connect the compiled worker or use a reply double.
  */
-export async function devicePage({ keys, touch, virtual = false, now, actions = ['act'], startText = '{}', pointerLock = false, multiTouch = false, wheel = pointerLock, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true, gamepad = false, shake = false, away, browser = {} } = {}) {
+export async function devicePage({ keys, touch, virtual = false, now, actions = ['act'], startText = '{}', pointerLock = false, multiTouch = false, wheel = pointerLock, bridge = false, mutate = source => source, keyTarget, connect, held = true, ratio = 1, devices = true, gamepad = false, shake = false, away, startWorker, browser = {} } = {}) {
   const built = { './host.mjs': sources.host, './worker.mjs': sources.worker };
   pageSeams(built, devices ? { name: 'devices', devices, multiTouch, pointerLock, wheel, gamepad, shake, away, touch: virtual, startText } : { name: 'keys', multiTouch, keys, startText: '{}' });
   const win = target(browser), doc = target({ hidden: false, querySelector: () => null }), sent = [], errors = [];
@@ -67,11 +67,11 @@ export async function devicePage({ keys, touch, virtual = false, now, actions = 
     }
     terminate() { this.terminated = true; }
   }
-  const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, GAMEPAD: gamepad, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance: browser.performance ?? performance, actions,
+  const env = { ...flags, messagesIn:{topic:"U8"}, encodedSize:() => 1, encode:() => [1], BRIDGE: bridge, EMBED: !!startWorker, GAMEPAD: gamepad, Worker, window: win, document: doc, navigator: {}, devicePixelRatio: ratio, performance: browser.performance ?? performance, actions,
     record: (type, data) => ({ type, ...data }), console: { error() {} }, ResizeObserver: class { observe() {} disconnect() {} }, matchMedia: () => target() };
   if (now) env.performance = { timeOrigin: performance.timeOrigin, now };
   const open = compile(mutate(built['./host.mjs']), env, 'open');
-  const game = await open(canvas, { held, onError: error => errors.push(error), ...(touch ? {touch} : {}), ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}) });
+  const game = await open(canvas, { held, onError: error => errors.push(error), ...(touch ? {touch} : {}), ...(pointerLock ? {onPointerLockLost: why => { pauses++; reason = why; }} : {}), ...(keyTarget ? { keyTarget: keyTarget(canvas) } : {}), ...(startWorker ? { startWorker: url => startWorker(Worker, url) } : {}) });
   await turns();
   const events = () => sent.filter(m => m.type === 'device').map(({event:{world: _, ...event}}) => event);
   return { game, canvas, win, doc, worker, reason: () => reason, sent, errors, events, pauses: () => pauses, grants: () => grants, clear: () => { sent.length = 0; } };

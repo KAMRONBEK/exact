@@ -2,6 +2,7 @@
 //!
 //! CSS declares each paint as a custom highlight, and the page's script moves the ranges.
 
+use crate::control_emission::choose;
 use crate::events::Template;
 use crate::plan::Plan;
 use crate::projection::{props, styles};
@@ -129,5 +130,17 @@ pub(crate) fn emit(plan: &Plan, js: &mut String) {
         });
         let script = script.replace("/*layers*/", include_str!("decoration_layers.js"));
         js.push_str(&select_template(&script, "labels", labels));
+        if plan.facts.route_options.embedded {
+            // The page around the app keeps its highlights after the mount has ended. WebKit can
+            // return a fresh Range wrapper without `field`.
+            let marks = choose(
+                labels,
+                "for(const [mark,[,highlight]] of paintedRanges)highlight.delete(mark);",
+                "for(const [name,marks] of CSS.highlights??[])if(name.startsWith('exact-'))for(const mark of marks)if(r.contains(mark.field??mark.startContainer))marks.delete(mark);",
+            );
+            js.push_str(&format!(
+                "r.addEventListener('exact-retire',()=>{{{marks}}});"
+            ));
+        }
     }
 }

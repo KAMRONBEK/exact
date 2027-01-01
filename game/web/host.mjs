@@ -9,7 +9,7 @@ export async function open(canvas, options = {}) {
   const scaled = checkScale(options.maxPixelRatio === undefined ? Infinity : options.maxPixelRatio, options.renderScale === undefined ? 1 : options.renderScale);
   const url = new URL('./worker.mjs', import.meta.url).href, early = document.querySelector('script[data-worker]');
   let worker = early?.worker; if (early) { early.end?.(); delete early.worker; }
-  if (worker?.url !== url) { worker?.terminate(); worker = new Worker(url, { type: 'module' }); }
+  if (worker?.url !== url) { worker?.terminate(); worker = (EMBED && options.startWorker?.(url)) || new Worker(url, { type: 'module' }); }
   const pending = new Map(), held = new Set(), contacts = new Map(), abort = new AbortController();
   const buttons = BRIDGE && new Set();
   const sends = BRIDGE && new Map();
@@ -136,7 +136,7 @@ export async function open(canvas, options = {}) {
   delete workerOptions.maxPixelRatio; delete workerOptions.renderScale;
   if (BRIDGE) { delete workerOptions.onPublish; delete workerOptions.onMessage; delete workerOptions.keyTarget; workerOptions.bridge = [!!(options.onPublish || (EMBED && options.onPacket)), !!options.onMessage, !!(EMBED && options.onPacket)]; }
   else if (EMBED) delete workerOptions.onMessage;
-  if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; }
+  if (EMBED) { delete workerOptions.onPacket; delete workerOptions.signal; delete workerOptions.keyTarget; delete workerOptions.startWorker; }
   workerOptions.origin = performance.timeOrigin;
   /* PAGE_STORE_OPTIONS */
   const starting = new Promise(start => { facts = size(); const offscreen = canvas.transferControlToOffscreen(); start(request('start', { canvas: offscreen, facts, options: workerOptions }, [offscreen])); });
@@ -225,7 +225,7 @@ export async function open(canvas, options = {}) {
         if (GLB && String.fromCharCode(...file.subarray(0, 8)) !== 'EXASBND1') {
           const turn = new AbortController();
           turns.set(place, turn);
-          return import('./convert.mjs').then(m => m.convert(file.buffer, turn.signal, abort.signal, send));
+          return import('./convert.mjs').then(m => m.convert(file.buffer, turn.signal, abort.signal, send, EMBED && options.startWorker));
         }
         return send(file.buffer);
       },

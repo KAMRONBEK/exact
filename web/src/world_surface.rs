@@ -154,7 +154,7 @@ impl super::Worlds {
         let colors = sites.iter().any(|(_, id, ..)| coloured(plan, *id));
         let embed = select_template(EMBED, "colors", colors);
         files.insert("embed.mjs".into(), embed.into_bytes());
-        let url = shader::publish("embed.mjs", files, assets);
+        let url = shader::publish(crate::embed_build::root(plan), "embed.mjs", files, assets);
         let fonts = fonts(plan);
         for (site, id, name, row) in sites {
             let types = map.surface_signature(id).unwrap_or_default();

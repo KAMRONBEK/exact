@@ -1,6 +1,6 @@
 /** The files and names of apps that stand in a page, or in a frame of it, that is not theirs. */
 import {afterAll, beforeAll, expect, test} from 'bun:test';
-import {mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {dirname, join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
@@ -190,13 +190,87 @@ component App:
         for i in range(100) key=i:
           text \`Row \${i}\` height=50
 `;
+// The name of each language, a game and marks without state. Each app is published into both folders.
+const spoken = `component App:
+  view:
+    column:
+      text t("hello") testId="hello"
+      text t("only") testId="only"
+`;
+const played = `type Hud = {
+  hits: number,
+}
+component App:
+  resource hud = exactSurface("world") as shape Hud
+  view:
+    column:
+      canvas surface=world() width=80 height=80 testId="canvas"
+      text hud.hits.toString() testId="hits"
+`;
+// The worker draws, and answers each press of the page with another colour and a count.
+const game = {
+  'game/embed.mjs': `export function mount(canvas, {startWorker, keyTarget, onRecord, onMessage, onError, onRefused, ...options}) {
+  const url = new URL('./worker.mjs', import.meta.url).href;
+  const worker = startWorker?.(url) ?? new Worker(url, {type: 'module'});
+  const ready = new Promise(done => {
+    worker.onmessage = ({data}) => { onRecord({hits: data}, data + 1); done(true); };
+  });
+  worker.onerror = event => onError(event.message || 'the worker did not start');
+  keyTarget.addEventListener('pointerdown', () => worker.postMessage('hit'));
+  const offscreen = canvas.transferControlToOffscreen();
+  worker.postMessage({canvas: offscreen, options}, [offscreen]);
+  return {ready, close() { worker.terminate(); }};
+}`,
+  'game/worker.mjs': `import {colours} from './colours.mjs';
+let canvas, context, hits = 0;
+onmessage = ({data}) => {
+  if (data === 'hit') hits++; else canvas = data.canvas;
+  canvas.width = canvas.height = 80;
+  // Firefox refuses to answer for a context that it has made.
+  context ??= canvas.getContext('2d');
+  context.fillStyle = colours[hits % 2];
+  context.fillRect(0, 0, 80, 80);
+  postMessage(hits);
+};`,
+  'game/colours.mjs': `export const colours = ['#ff0000', '#0000ff'];`,
+};
+// The page says what happens to the app between the two workers that this game starts.
+const leaving = `export function mount(canvas, {startWorker}) {
+  const start = () => startWorker(new URL('./worker.mjs', import.meta.url).href);
+  const workers = [start()];
+  amid();
+  workers.push(start());
+  return {ready: Promise.resolve(true), close() { for (const worker of workers) worker.terminate(); }};
+}`;
+const marked = `decoration mention color="#ff00ff" background-color="#ff00ff"
+
+component App:
+  view:
+    text "MMMMMM" font-size=30 width=120 testId="marked" decorations=TextDecorations(value="MMMMMM", spans=[TextDecorationSpan(name="mention", start=0, end=6)])
+`;
+// The weight of these marks makes the field an editor, whose ranges stand in the page's own text.
+const written = `decoration strong font-weight=700 color="#ff00ff" background-color="#ff00ff"
+
+component App:
+  state note = "MMMMMM"
+  action typed(value: string):
+    note = value
+  view:
+    column:
+      textarea value=note input=typed aria-label="Note" font-size=30 width=200 height=50 testId="written" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name="strong", start=0, end=6)])
+`;
+// The page has an anchor of this name too, and places a box by it.
+const anchored = `component App:
+  view:
+    button "App" anchor-name="--menu" width=100 height=30 testId="own"
+`;
 const MONO = 'fonts/exchequer-mono/ExchequerMono-Regular.ttf';
 // The second folder has every character that HTML or CSS could read as its own.
 const FIRST = '/apps/files/v1/', SECOND = "/apps/it's (v2)&copy/";
 const engine = process.env.EXACT_WINDOW_BROWSER ?? 'chromium';
 // Two versions of one app, and another app.
 const versions = [['one', 'First', 0.2, 'red'], ['two', 'Second', 0.9, 'blue'], ['other', 'Third', 0.5, 'lime', true]];
-let root, browser, sites, brands, names;
+let root, browser, sites, brands, names, parts;
 beforeAll(async () => {
   root = mkdtempSync(join(tmpdir(), 'exact-embed-files-'));
   browser = await suiteBrowser(engine);
@@ -210,11 +284,30 @@ beforeAll(async () => {
   for (const history of ['hash', 'document']) names[`/${history}/`] = app(history, history, addressed, '--history', history);
   names['/windowed/'] = app('windowed', 'windowed', windowed, '--history', 'document');
   for (const [name, ...parts] of versions) names[`/${name}/`] = app(name, name === 'other' ? 'other' : 'shop', named(...parts));
+  const manifest = (name, more) => JSON.stringify({app: {name, id: `org.example.${name}`}, ...more});
+  const bundle = more => ({'game/bridge.json': JSON.stringify({files: ['bridge.json', ...Object.keys(game).map(file => file.slice(5))]}),
+    ...game, 'app.contract': played, 'app.json': manifest('played', {web_worlds: {world: {dir: 'game', ...more}}})});
+  parts = {
+    spoken: publish('spoken', {'app.json': manifest('spoken'), 'app.contract': spoken,
+      'strings/en.json': '{"hello":"Hello","only":"Only English"}', 'strings/de.json': '{"hello":"Guten Tag"}'}),
+    // The folder of `index.js` already says where the game is.
+    played: publish('played', bundle({url_prefix: '/games/vfx'})),
+    // A build from before `startWorker` sends its worker every option that it does not know.
+    older: publish('older', {...bundle(), 'game/embed.mjs': game['game/embed.mjs'].replace('startWorker, ', '').replace('startWorker?.(url) ?? ', '')}),
+    leaving: publish('leaving', {...bundle(), 'game/embed.mjs': leaving}),
+    late: publish('late', {...bundle({wait_for_bundle: true}), 'game/colours.mjs': undefined}),
+    marked: app('marked', 'marked', marked),
+    written: app('written', 'written', written),
+    anchored: app('anchored', 'anchored', anchored),
+  };
+  // The page opens with the first build, which waits for a file of the game that the second one has.
+  cpSync(join(publish('ready', bundle({wait_for_bundle: true})), 'worlds'), join(parts.late, 'worlds'), {recursive: true});
 }, 120_000);
 /** Builds the embedded app `name` from its files, and returns the folder of its output. */
 function publish(name, sources, flags = []) {
   const app = join(root, name), site = join(root, name + '-site');
   for (const [file, bytes] of Object.entries(sources)) {
+    if (bytes === undefined) continue;
     mkdirSync(dirname(join(app, file)), {recursive: true});
     writeFileSync(join(app, file), bytes);
   }
@@ -254,8 +347,8 @@ async function pixel(page, item) {
   }, shot);
 }
 
-async function open(server) {
-  const page = await browser.newPage(), errors = [];
+async function open(server, options) {
+  const page = await browser.newPage(options), errors = [];
   page.setDefaultTimeout(10_000);
   page.on('pageerror', error => errors.push(error.message));
   await page.route('https://photos.example/**', route => route.fulfill({contentType: 'image/svg+xml', body: square('lime')}));
@@ -631,3 +724,98 @@ test('an app in a frame uses the window of the frame', () => beside(async page =
   await page.emulateMedia({reducedMotion: 'reduce'});
   await app.getByText('ended 0', {exact: true}).waitFor();
 }), 60_000);
+
+/** Mounts the app of `parts` twice, in the page or a `frame` of it, and runs `use` with both places. Its folder is on another origin or the page's `own`. */
+async function elsewhere(name, shadow, use, {own, frame, before, ...options} = {}) {
+  const asked = [], stray = [], store = serve({[SECOND]: parts[name]}, asked), host = own ? store : serve({}, stray);
+  const opened = await open(host, options);
+  try {
+    if (before) await opened.page.evaluate(before);
+    await opened.page.evaluate(async ([address, shadow, frame]) => {
+      const {mount} = await import(address), places = document.querySelectorAll('main');
+      if (frame) document.body.appendChild(document.createElement('iframe')).contentDocument.body.append(...places);
+      window.apps = [...places].map(place => mount(place, {shadow}));
+    }, [new URL(encodeURI(SECOND) + 'index.js', store.url).href, shadow, frame]);
+    const tree = frame ? opened.page.frameLocator('iframe') : opened.page;
+    await use({...opened, places: [0, 1].map(i => tree.locator('main').nth(i))});
+    expect([...asked, ...stray].filter(path => !path.startsWith(SECOND) && path !== '/favicon.ico')).toEqual([]);
+    expect(opened.errors).toEqual([]);
+  } finally {
+    await opened.page.context().close();
+    store.stop(true);
+    host.stop(true);
+  }
+}
+
+test.each([true, false])('an app speaks the language of its reader from another origin, shadow root: %p', shadow =>
+  elsewhere('spoken', shadow, async ({places}) => {
+    for (const place of places) {
+      await place.getByText('Guten Tag', {exact: true}).waitFor();
+      expect(await place.getByTestId('only').textContent()).toBe('Only English');
+      expect(await place.getByTestId('hello').evaluate(node => node.closest('[lang]').lang)).toBe('de');
+    }
+  }, {locale: 'de-AT'}), 60_000);
+
+test.each([['played', false, false], ['played', false, true], ['late', false, false], ['played', true, false], ['older', true, false]])('a game draws and takes input: %s, on the origin of the page: %p, in a frame: %p', (name, own, frame) =>
+  elsewhere(name, true, async ({page, places, shows}) => {
+    for (const [i, place] of places.entries()) {
+      await shows(place.getByTestId('canvas'), '255,0,0');
+      await place.getByTestId('canvas').click();
+      await place.getByText('1', {exact: true}).waitFor();
+      await shows(place.getByTestId('canvas'), '0,0,255');
+      await page.evaluate(i => apps[i].destroy(), i);
+    }
+  }, {own, frame}), 60_000);
+
+test.each(['leaves the page', 'throws', 'ends later'])('a game from another origin keeps no address of a worker: its mount %s', how =>
+  elsewhere('leaving', true, async ({page}) => {
+    const addresses = () => page.evaluate(() => [made.length, made.filter(address => !gone.has(address)).length]);
+    await page.waitForFunction(count => made.length === count, how === 'ends later' ? 4 : 2);
+    if (how === 'ends later') await page.evaluate(() => apps.forEach(app => app.destroy()));
+    // The app handles the end of `mount` in the same turn or the next ones.
+    await until(async () => (await addresses())[1] === 0, 'addresses').catch(() => {});
+    expect((await addresses())[1]).toBe(0);
+  }, {before: `(() => {
+    window.made = [];
+    window.gone = new Set();
+    const {createObjectURL, revokeObjectURL} = URL;
+    URL.createObjectURL = part => { const address = createObjectURL.call(URL, part); made.push(address); return address; };
+    URL.revokeObjectURL = address => { gone.add(address); revokeObjectURL.call(URL, address); };
+    window.amid = ${{'leaves the page': '() => apps.forEach(app => app.destroy())', throws: "() => { throw Error('no game'); }", 'ends later': '() => {}'}[how]};
+  })()`}), 60_000);
+
+test.each([['marked', true], ['marked', false], ['written', true], ['written', false]])('the decorations of an app show, and leave with it: %s, shadow root: %p', (name, shadow) =>
+  elsewhere(name, shadow, async ({page, places, shows}) => {
+    for (const place of places) await shows(place.getByTestId(name), '255,0,255');
+    // WebKit forgets what a script wrote on a range that only the registry holds.
+    await page.requestGC();
+    // The marks of one mount end with it, and the other mount keeps its own.
+    const marks = () => page.evaluate(() => [...CSS.highlights].reduce((sum, [name, highlight]) => name === 'found' ? sum : sum + highlight.size, 0));
+    // The page marks text of the app too, under a name of its own.
+    await places[0].getByTestId(name).evaluate(node => {
+      const range = document.createRange();
+      range.selectNodeContents(node.parentNode);
+      CSS.highlights.set('found', new Highlight(range));
+    });
+    const both = await marks();
+    expect(both).toBeGreaterThan(0);
+    await page.evaluate(() => apps[0].destroy());
+    expect(await marks()).toBe(both / 2);
+    await shows(places[1].getByTestId(name), '255,0,255');
+    await page.evaluate(() => apps[1].destroy());
+    expect(await marks()).toBe(0);
+    expect(await page.evaluate(() => CSS.highlights.get('found').size)).toBe(1);
+  }), 60_000);
+
+test.each([true, false])('an app keeps the name of an anchor that it places nothing by, shadow root: %p', shadow =>
+  elsewhere('anchored', shadow, async ({page, places}) => {
+    await page.evaluate(() => {
+      const button = Object.assign(document.createElement('button'), {textContent: 'Page', style: 'position:absolute;left:400px;top:300px;width:50px;height:20px;anchor-name:--menu'});
+      const menu = Object.assign(document.createElement('div'), {id: 'menu', style: 'position:absolute;position-anchor:--menu;left:anchor(left);top:anchor(bottom);width:10px;height:10px'});
+      document.body.prepend(button);
+      document.body.append(menu);
+    });
+    await places[0].getByTestId('own').waitFor();
+    const {left, top} = await box(page.locator('#menu'));
+    expect([left, top]).toEqual([400, 320]);
+  }), 60_000);
