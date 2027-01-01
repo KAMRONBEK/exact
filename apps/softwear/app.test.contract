@@ -41,3 +41,134 @@ test "A missing product offers a way back to the catalog":
 test "An unknown route offers a way home":
   at "/nothing/here"
   expect tree has "notfound-home"
+
+test "A refused order shows the sold-out message and keeps the bag":
+  stored bag ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  at "/checkout"
+  answer fetch "http://localhost:4399/api/stock/check" method POST with 200 [{ "key": "challenger-eco-fleece-hoodie|Eco True Navy|S", "count": 20 }]
+  answer fetch "http://localhost:4399/api/orders" method POST with 422 { "ok": false, "error": "Challenger Eco-Fleece Hoodie in S just sold out." }
+  tap "demo-details"
+  tap "place-order"
+  clock data
+  expect text "co-error" == "Challenger Eco-Fleece Hoodie in S just sold out."
+  expect state bagItems == ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  expect state submissions == []
+
+test "A reloaded checkout removes only the submitted quantity":
+  stored bag ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  at "/checkout"
+  answer fetch "http://localhost:4399/api/stock/check" method POST with 200 [{ "key": "challenger-eco-fleece-hoodie|Eco True Navy|S", "count": 20 }]
+  answer fetch "http://localhost:4399/api/orders" method POST with 201 { "id": "SW-10001" }
+  fail fetch "http://localhost:4399/api/account"
+  fail fetch "http://localhost:4399/api/orders?"
+  fail fetch "http://localhost:4399/api/orders/SW-10001"
+  defer fetch "http://localhost:4399/api/orders" method POST
+  tap "demo-details"
+  tap "place-order"
+  clock data
+  tap "nav-bag"
+  tap "qty-more-0"
+  tap "qty-more-0"
+  reload
+  clock data
+  expect state bagItems == ["challenger-eco-fleece-hoodie|Eco True Navy|S|2"]
+  expect state submissions == []
+  expect state member == "shopper@example.com"
+
+test "An unsent checkout waits and cancellation survives a reload":
+  stored bag ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  at "/checkout"
+  answer fetch "http://localhost:4399/api/stock/check" method POST with 200 [{ "key": "challenger-eco-fleece-hoodie|Eco True Navy|S", "count": 20 }]
+  fail fetch "http://localhost:4399/api/orders" as unsent times 1
+  tap "demo-details"
+  tap "place-order"
+  clock data
+  expect text "co-operation" == "Saved. Waiting for a connection."
+  expect disabled "place-order"
+  expect tree has "co-operation-id"
+  tap "cancel-order"
+  reload
+  clock +6000
+  clock data
+  expect state bagItems == ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  expect state submissions.0.email == "shopper@example.com"
+  expect state submissions.0.bag.0.qty == 1
+  expect tree missing "co-operation"
+  expect fetch "http://localhost:4399/api/orders" method POST times == 1
+  fail fetch "http://localhost:4399/api/account"
+  fail fetch "http://localhost:4399/api/orders?"
+  fail fetch "http://localhost:4399/api/orders/SW-10001"
+  answer fetch "http://localhost:4399/api/orders" method POST with 201 { "id": "SW-10001" }
+  tap "demo-details"
+  tap "place-order"
+  clock data
+  expect state bagItems == []
+  expect state submissions == []
+  expect fetch "http://localhost:4399/api/orders" method POST times == 2
+
+test "Only the submitting member receives a late order":
+  stored bag ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  stored member "one@example.com"
+  at "/checkout"
+  answer fetch "http://localhost:4399/api/stock/check" method POST with 200 [{ "key": "challenger-eco-fleece-hoodie|Eco True Navy|S", "count": 20 }]
+  answer fetch "http://localhost:4399/api/orders" method POST with 201 { "id": "SW-10001" }
+  fail fetch "http://localhost:4399/api/account"
+  fail fetch "http://localhost:4399/api/orders?"
+  fail fetch "http://localhost:4399/api/orders/SW-"
+  defer fetch "http://localhost:4399/api/orders" method POST
+  tap "demo-details"
+  tap "place-order"
+  clock data
+  tap "nav-account"
+  tap "signout"
+  answer fetch "http://localhost:4399/api/signin" method POST with 200 { "ok": true, "error": "", "email": "two@example.com", "name": "Two", "code": "TWO", "memberSince": "", "subscribed": false }
+  type "signin-email" "two@example.com"
+  tap "signin"
+  tap "nav-bag"
+  tap "checkout"
+  tap "demo-details"
+  answer fetch "http://localhost:4399/api/orders" method POST with 201 { "id": "SW-10002" }
+  tap "place-order"
+  clock data
+  tap "nav-bag"
+  tap "qty-more-0"
+  tap "nav-account"
+  release fetch "http://localhost:4399/api/orders" method POST times 1
+  clock data
+  expect state member == "two@example.com"
+  expect tree missing "order-title"
+  expect state orderId == ""
+  expect state bagItems == ["challenger-eco-fleece-hoodie|Eco True Navy|S|2"]
+  tap "signout"
+  answer fetch "http://localhost:4399/api/signin" method POST with 200 { "ok": true, "error": "", "email": "one@example.com", "name": "One", "code": "ONE", "memberSince": "", "subscribed": false }
+  type "signin-email" "one@example.com"
+  tap "signin"
+  clock data
+  expect state member == "one@example.com"
+  expect state bagItems == ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  tap "nav-account"
+  tap "signout"
+  answer fetch "http://localhost:4399/api/signin" method POST with 200 { "ok": true, "error": "", "email": "two@example.com", "name": "Two", "code": "TWO", "memberSince": "", "subscribed": false }
+  type "signin-email" "two@example.com"
+  tap "signin"
+  release fetch "http://localhost:4399/api/orders" method POST
+  clock data
+  expect state member == "two@example.com"
+  expect state bagItems == ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  expect state submissions == []
+
+
+test "A lost order keeps its reference and prevents another purchase":
+  stored bag ["challenger-eco-fleece-hoodie|Eco True Navy|S|1"]
+  at "/checkout"
+  answer fetch "http://localhost:4399/api/stock/check" method POST with 200 [{ "key": "challenger-eco-fleece-hoodie|Eco True Navy|S", "count": 20 }]
+  fail fetch "http://localhost:4399/api/orders" as timeout times 1
+  tap "demo-details"
+  tap "place-order"
+  clock data
+  clock +2592000001
+  clock data
+  expect tree has "co-operation"
+  expect tree has "co-operation-id"
+  expect disabled "place-order"
+  expect state placeError == ""

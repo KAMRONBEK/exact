@@ -10,14 +10,14 @@ afterEach(async () => {
   await api.close();
 });
 
-async function request(path: string, body?: unknown, method = 'POST') {
+async function request(path: string, body?: unknown, method = 'POST', operation = Bun.randomUUIDv7()) {
   const response = await fetch(
     api.origin + path,
     body === undefined
       ? {}
       : {
           method,
-          headers: { 'content-type': 'application/json' },
+          headers: { 'content-type': 'application/json', 'idempotency-key': operation },
           body: JSON.stringify(body),
         },
   );
@@ -41,16 +41,16 @@ test('orders aggregate inventory across colours and refuse without consuming oth
   expect(await stock(p.slug, '2XL')).toBe(3);
   const lines = p.colors.slice(0, 2).map((c) => `${p.slug}|${c.name}|2XL|3`);
   expect((await request('/orders', checkout([`${p.slug}|${p.colors[0]!.name}|S|1`, ...lines]))).status).toBe(
-    409,
+    422,
   );
   expect(await stock(p.slug, '2XL')).toBe(3);
   expect(await stock(p.slug, 'S')).toBe(30);
-  expect((await request('/orders', checkout([lines[0], lines[0]]))).status).toBe(409);
+  expect((await request('/orders', checkout([lines[0], lines[0]]))).status).toBe(422);
   expect(await stock(p.slug, '2XL')).toBe(3);
   const exact = [`${p.slug}|${p.colors[0]!.name}|2XL|1`, `${p.slug}|${p.colors[1]!.name}|2XL|2`];
   expect((await request('/orders', checkout(exact))).status).toBe(201);
   expect(await stock(p.slug, '2XL')).toBe(0);
-  expect((await request('/orders', checkout(exact))).status).toBe(409);
+  expect((await request('/orders', checkout(exact))).status).toBe(422);
 });
 
 test('competing orders cannot both consume the last units', async () => {
@@ -59,7 +59,7 @@ test('competing orders cannot both consume the last units', async () => {
   expect(await stock(slug, 'S')).toBe(3);
   const body = checkout([`${slug}|${p.colors[0]!.name}|S|3`]);
   const results = await Promise.all([request('/orders', body), request('/orders', body)]);
-  expect(results.map((r) => r.status).sort()).toEqual([201, 409]);
+  expect(results.map((r) => r.status).sort()).toEqual([201, 422]);
   expect(await stock(slug, 'S')).toBe(0);
 });
 
@@ -124,9 +124,9 @@ test('a checkout rejects unknown codes and unsupported variants before taking st
   const p = CATALOG[0]!;
   const line = [p.slug, p.colors[0]!.name, 'S', 1].join('|');
   const remaining = await stock(p.slug, 'S');
-  expect((await request('/orders', checkout([line], 'NOTACODE'))).status).toBe(400);
+  expect((await request('/orders', checkout([line], 'NOTACODE'))).status).toBe(422);
   for (const invalid of [line + '|100', line.replace('|S|', '|XXXS|'), line.replace('|S|1', '|S|11')]) {
-    expect((await request('/orders', checkout([invalid]))).status).toBe(400);
+    expect((await request('/orders', checkout([invalid]))).status).toBe(422);
   }
   expect(await stock(p.slug, 'S')).toBe(remaining);
   expect((await request('/orders?email=review@example.com')).body).toEqual([]);
@@ -141,4 +141,50 @@ test('joining again keeps the welcome code and the account shows the subscriptio
   expect(again.body.code).toBe(first.body.code);
   expect((await request('/promo/' + first.body.code)).body.pct).toBe(15);
   expect((await request('/signin', addr)).body.subscribed).toBe(true);
+});
+
+const tee = CATALOG.find((p) => p.slug === 'go-to-tee')!;
+const tees = (qty: number) => checkout([`${tee.slug}|${tee.colors[0]!.name}|S|${qty}`]);
+const order = (operation: string, qty = 1) => request('/orders', tees(qty), 'POST', operation);
+const close = (operation: string) => request(`/orders/${operation}/close`, {});
+
+test('repeats of an order get its first answer and take stock once', async () => {
+  const id = Bun.randomUUIDv7();
+  const [first, second] = await Promise.all([order(id), order(id)]);
+  expect(first).toEqual(second);
+  expect(first.status).toBe(201);
+  expect(await order(id)).toEqual(first);
+  expect(await close(id)).toEqual({ status: 200, body: first.body });
+  expect(await stock(tee.slug, 'S')).toBe(2);
+});
+
+test('a refused order stays refused when there is stock for a repeat', async () => {
+  const id = Bun.randomUUIDv7();
+  const refused = await order(id, 4);
+  expect(refused.status).toBe(422);
+  expect(await order(id, 1)).toEqual(refused);
+  expect(await close(id)).toEqual({ status: 200, body: null });
+  expect(await stock(tee.slug, 'S')).toBe(3);
+});
+
+test('an order that arrives after it was closed is not placed', async () => {
+  const id = Bun.randomUUIDv7();
+  expect(await close(id)).toEqual({ status: 200, body: null });
+  expect((await order(id)).status).toBe(410);
+  expect(await close(id)).toEqual({ status: 200, body: null });
+  expect(await stock(tee.slug, 'S')).toBe(3);
+});
+
+test('an id without a time, or older than the store remembers, places and settles nothing', async () => {
+  const day = 24 * 60 * 60 * 1000;
+  for (const [id, status] of [
+    ['', 400],
+    [crypto.randomUUID(), 400],
+    [Bun.randomUUIDv7('hex', Date.now() - 31 * day), 409],
+  ] as const) {
+    expect((await order(id)).status).toBe(status);
+    if (id) expect((await close(id)).status).toBe(status);
+  }
+  expect((await order(Bun.randomUUIDv7('hex', Date.now() - 29 * day))).status).toBe(201);
+  expect(await stock(tee.slug, 'S')).toBe(2);
 });

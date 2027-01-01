@@ -30,6 +30,9 @@ export function startStore(port = 0, database = ':memory:', site?: string) {
     'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY, email TEXT NOT NULL, at TEXT NOT NULL, body TEXT NOT NULL)',
   );
   db.run(
+    'CREATE TABLE IF NOT EXISTS operations (id TEXT PRIMARY KEY, until INTEGER NOT NULL, status INTEGER NOT NULL, body TEXT NOT NULL)',
+  );
+  db.run(
     'CREATE TABLE IF NOT EXISTS restock (email TEXT NOT NULL, slug TEXT NOT NULL, at TEXT NOT NULL, PRIMARY KEY (email, slug))',
   );
 
@@ -75,6 +78,34 @@ export function startStore(port = 0, database = ':memory:', site?: string) {
   };
   const email = (v: unknown) => (typeof v === 'string' && EMAIL.test(v.trim()) ? v.trim().toLowerCase() : '');
   const now = () => new Date().toISOString();
+
+  // An app repeats an order with the same id until it has an answer. The id is a UUID of version 7,
+  // which begins with its time in milliseconds.
+  const REMEMBER = 30 * 24 * 60 * 60 * 1000;
+  const UUID7 = /^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+  type Reply = { status: number; body: unknown };
+  /** Does the work of an id once, in the transaction that stores its answer. A repeat gets that answer. */
+  const once = db.transaction((id: string, work: () => Reply): Reply => {
+    if (!UUID7.test(id)) return { status: 400, body: { error: 'Send an operation id.' } };
+    const started = parseInt(id.slice(0, 8) + id.slice(9, 13), 16);
+    const at = Date.now();
+    db.query('DELETE FROM operations WHERE until <= ?').run(at);
+    const first = db.query('SELECT status, body FROM operations WHERE id = ?').get(id) as {
+      status: number;
+      body: string;
+    } | null;
+    if (first) return { status: first.status, body: JSON.parse(first.body) };
+    // It may have been done and forgotten, so the answer proves nothing. An app reads 409 that way.
+    if (started + REMEMBER <= at) return { status: 409, body: { error: 'This order is too old to repeat.' } };
+    const reply = work();
+    db.query('INSERT INTO operations (id, until, status, body) VALUES (?, ?, ?, ?)').run(
+      id,
+      Math.max(at, started) + REMEMBER,
+      reply.status,
+      JSON.stringify(reply.body),
+    );
+    return reply;
+  });
 
   type Line = { slug: string; name: string; color: string; size: string; qty: number; priceCents: number };
   type Order = {
@@ -155,6 +186,86 @@ export function startStore(port = 0, database = ':memory:', site?: string) {
       });
     }
     return out;
+  }
+
+  // 409 would mean that the order is still being placed, so a refusal is 422.
+  const refuse = (error: string): Reply => ({ status: 422, body: { ok: false, error, id: '' } });
+  function placeOrder(body: Record<string, unknown>): Reply {
+    const addr = email(body.email);
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const address = typeof body.address === 'string' ? body.address.trim() : '';
+    const city = typeof body.city === 'string' ? body.city.trim() : '';
+    const zip = typeof body.zip === 'string' ? body.zip.trim() : '';
+    const shipping = body.shipping === 'express' ? 'express' : 'standard';
+    const promo = typeof body.promo === 'string' ? body.promo.trim().toUpperCase() : '';
+    if (!addr) return refuse('Enter an email address for the receipt.');
+    if (!name || !address || !city || !zip)
+      return refuse('Fill in the name and address the order ships to.');
+    const lines = parseLines(body.lines);
+    if (typeof lines === 'string') return refuse(lines);
+    const pct = promo ? pctOf(promo) : 0;
+    if (promo && pct === 0) return refuse(`${promo} isn't a code we know.`);
+    // Colours share the stock row for a style and size. Check the combined demand,
+    // including repeated lines, in the transaction that consumes it.
+    const demand = new Map<string, Line>();
+    for (const l of lines) {
+      const key = `${l.slug}|${l.size}`,
+        previous = demand.get(key);
+      demand.set(key, { ...l, qty: (previous?.qty ?? 0) + l.qty });
+    }
+    const subtotalCents = lines.reduce((sum, l) => sum + l.priceCents * l.qty, 0);
+    const discountCents = Math.round((subtotalCents * pct) / 100);
+    const shippingCents =
+      shipping === 'express'
+        ? EXPRESS
+        : subtotalCents - discountCents >= FREE_SHIPPING_FROM
+          ? 0
+          : STANDARD;
+    for (const l of demand.values()) {
+      const left =
+        (
+          db.query('SELECT count FROM stock WHERE slug = ? AND size = ?').get(l.slug, l.size) as {
+            count: number;
+          } | null
+        )?.count ?? 0;
+      if (left < l.qty)
+        return refuse(
+          left <= 0
+            ? `${l.name} in ${l.size} just sold out.`
+            : `Only ${left} left of ${l.name} in ${l.size}.`,
+        );
+    }
+    const id = `SW-${String(10000 + (db.query('SELECT count(*) AS n FROM orders').get() as { n: number }).n + 1)}`;
+    const order: Order = {
+      found: true,
+      id,
+      email: addr,
+      name,
+      placedAt: now(),
+      status: 'confirmed',
+      shipping,
+      subtotalCents,
+      discountCents,
+      shippingCents,
+      totalCents: subtotalCents - discountCents + shippingCents,
+      lines,
+    };
+    for (const l of demand.values())
+      db.query('UPDATE stock SET count = count - ? WHERE slug = ? AND size = ?').run(l.qty, l.slug, l.size);
+    db.query('INSERT INTO orders (id, email, at, body) VALUES (?, ?, ?, ?)').run(
+      id,
+      addr,
+      order.placedAt,
+      JSON.stringify(order),
+    );
+    if (!account(addr))
+      db.query('INSERT INTO accounts (email, name, code, since) VALUES (?, ?, ?, ?)').run(
+        addr,
+        name,
+        personalCode(addr),
+        now(),
+      );
+    return { status: 201, body: { ok: true, error: '', id } };
   }
 
   const server = Bun.serve({
@@ -305,97 +416,19 @@ export function startStore(port = 0, database = ':memory:', site?: string) {
         POST: async (req) => {
           const body = await readBody(req);
           if (!body) return send({ error: 'Send a JSON object.' }, 400);
-          const addr = email(body.email);
-          const name = typeof body.name === 'string' ? body.name.trim() : '';
-          const address = typeof body.address === 'string' ? body.address.trim() : '';
-          const city = typeof body.city === 'string' ? body.city.trim() : '';
-          const zip = typeof body.zip === 'string' ? body.zip.trim() : '';
-          const shipping = body.shipping === 'express' ? 'express' : 'standard';
-          const promo = typeof body.promo === 'string' ? body.promo.trim().toUpperCase() : '';
-          if (!addr)
-            return send({ ok: false, error: 'Enter an email address for the receipt.', id: '' }, 400);
-          if (!name || !address || !city || !zip)
-            return send(
-              { ok: false, error: 'Fill in the name and address the order ships to.', id: '' },
-              400,
-            );
-          const lines = parseLines(body.lines);
-          if (typeof lines === 'string') return send({ ok: false, error: lines, id: '' }, 400);
-          const pct = promo ? pctOf(promo) : 0;
-          if (promo && pct === 0)
-            return send({ ok: false, error: `${promo} isn't a code we know.`, id: '' }, 400);
-          // Colours share the stock row for a style and size. Check the combined demand,
-          // including repeated lines, while holding the same transaction that consumes it.
-          const demand = new Map<string, Line>();
-          for (const l of lines) {
-            const key = `${l.slug}|${l.size}`,
-              previous = demand.get(key);
-            demand.set(key, { ...l, qty: (previous?.qty ?? 0) + l.qty });
-          }
-          const subtotalCents = lines.reduce((sum, l) => sum + l.priceCents * l.qty, 0);
-          const discountCents = Math.round((subtotalCents * pct) / 100);
-          const shippingCents =
-            shipping === 'express'
-              ? EXPRESS
-              : subtotalCents - discountCents >= FREE_SHIPPING_FROM
-                ? 0
-                : STANDARD;
-          const place = db.transaction(() => {
-            for (const l of demand.values()) {
-              const left =
-                (
-                  db.query('SELECT count FROM stock WHERE slug = ? AND size = ?').get(l.slug, l.size) as {
-                    count: number;
-                  } | null
-                )?.count ?? 0;
-              if (left < l.qty)
-                return {
-                  ok: false,
-                  error:
-                    left <= 0
-                      ? `${l.name} in ${l.size} just sold out.`
-                      : `Only ${left} left of ${l.name} in ${l.size}.`,
-                  id: '',
-                };
-            }
-            const id = `SW-${String(10000 + (db.query('SELECT count(*) AS n FROM orders').get() as { n: number }).n + 1)}`;
-            const order: Order = {
-              found: true,
-              id,
-              email: addr,
-              name,
-              placedAt: now(),
-              status: 'confirmed',
-              shipping,
-              subtotalCents,
-              discountCents,
-              shippingCents,
-              totalCents: subtotalCents - discountCents + shippingCents,
-              lines,
-            };
-            for (const l of demand.values())
-              db.query('UPDATE stock SET count = count - ? WHERE slug = ? AND size = ?').run(
-                l.qty,
-                l.slug,
-                l.size,
-              );
-            db.query('INSERT INTO orders (id, email, at, body) VALUES (?, ?, ?, ?)').run(
-              id,
-              addr,
-              order.placedAt,
-              JSON.stringify(order),
-            );
-            if (!account(addr))
-              db.query('INSERT INTO accounts (email, name, code, since) VALUES (?, ?, ?, ?)').run(
-                addr,
-                name,
-                personalCode(addr),
-                now(),
-              );
-            return { ok: true, error: '', id };
-          });
-          const result = place.immediate();
-          return send(result, result.ok ? 201 : 409);
+          const { status, body: answer } = once.immediate(req.headers.get('idempotency-key') ?? '', () =>
+            placeOrder(body),
+          );
+          return send(answer, status);
+        },
+      },
+      // Settles an order for good: its result, or `null`, after which it is never placed.
+      '/api/orders/:id/close': {
+        POST: (req) => {
+          const closed = () => ({ status: 410, body: { error: 'This order was closed.' } });
+          const { status, body } = once.immediate(req.params.id, closed);
+          if (status === 400 || status === 409) return send(body, status);
+          return send(status === 201 ? body : null);
         },
       },
       '/api/orders/:id': {

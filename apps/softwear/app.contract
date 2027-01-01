@@ -6,6 +6,8 @@ use {
   Account,
   Order,
   Placed,
+  Submission,
+  Basket,
   Promo,
   LineStock,
   Notified,
@@ -123,7 +125,10 @@ api store:
     get "/api/orders/{id}"
   source checkout(email: string, name: string, address: string, city: string, zip: string, shipping: string, lines: string[], promo: string) -> Placed:
     post "/api/orders"
+    header "Idempotency-Key" "{operation}"
     body json
+  source closeOrder() -> Placed?:
+    post "/api/orders/{operation}/close"
 
 fn why(problem: Failure?) -> string = match problem {
   case some(f) => f.reason == "" ? "We couldn’t reach the store. Please try again." : f.reason,
@@ -131,9 +136,10 @@ fn why(problem: Failure?) -> string = match problem {
 }
 
 component App:
+  // The first basket edit imports the earlier saved bag.
   state bag: string[50] = [] persist
   state saved: string[46] = [] persist
-  state member = ""
+  state member = "" persist
   state promo = "" persist
   state scheme = "system" persist
   state pickedColor = ""
@@ -152,10 +158,7 @@ component App:
   state coCity = ""
   state coZip = ""
   state coShip = "standard" persist
-  state submittedBag: BagLine[50] = []
-  state submittedEmail = ""
-  state submittedMember = ""
-  state submittedPromo = ""
+  state basket: Basket? = none persist
   state toast = ""
   state toastN = 0
 
@@ -166,7 +169,10 @@ component App:
   // Keep the current page and two predecessors mounted for back navigation.
   derive activeRoutes = stack(nav).slice(-3)
 
-  derive bagLines = bag.slice(0, 50).map(l => decodeLine(l))
+  derive basketValue = basket ?? Basket(lines=bag, submissions=[])
+  derive bagItems = basketValue.lines
+  derive submissions = basketValue.submissions
+  derive bagLines = bagItems.slice(0, 50).map(l => decodeLine(l))
   derive bagCount = countAll(bagLines)
   derive subtotal = subtotalOf(catalog, bagLines)
   resource promoInfo = store.promo(promo) when promo != "" else empty()
@@ -208,7 +214,15 @@ component App:
   mutation joined as shape Joined refreshes account
   mutation signedIn as shape Account then afterSignIn
   mutation renamed as shape Account refreshes account
-  mutation placed as shape Placed refreshes orders, account, stock, bagStock then afterOrder
+  mutation placed as shape Placed
+    keep 5m for member
+    closes store.closeOrder within 30d
+    refreshes orders, account, stock, bagStock
+    then afterOrder
+    on failed(e):
+      placeError = e.reason == "" ? e.message : e.reason
+      basket = some(basketValue with { submissions: submissions.filter(s => s.member != member) })
+  state placeError = ""
   derive nameValue = nameEdited ? nameDraft : account.name
   derive nameError = failed(renamed) ? why(failure(renamed)) : match renamed { case some(r) => r.error, case none => "" }
   derive orderError = why(failure(order))
@@ -218,10 +232,8 @@ component App:
   derive signinError = failed(signedIn) ? why(failure(signedIn)) : match signedIn { case some(r) => r.error, case none => "" }
   derive signedOk = match signedIn { case some(r) => r.ok, case none => false }
   derive signedEmail = match signedIn { case some(r) => r.email, case none => "" }
-  derive placeError = failed(placed) ? why(failure(placed)) : match placed { case some(r) => r.error, case none => "" }
-  derive placedOk = match placed { case some(r) => r.ok, case none => false }
   derive placedId = match placed { case some(r) => r.id, case none => "" }
-  derive checkoutHint = bagLines.length == 0 ? "Your bag is empty." : failed(bagStock) ? "We couldn’t check stock." : pending(bagStock) ? "Checking stock…" : bagShort > 0 ? "Change the quantities in your bag to continue." : promo != "" && promoPct == 0 ? "Check or clear your promo code in the bag." : coEmail.trim() == "" ? "Enter an email for the receipt." : coName.trim() == "" ? "Enter the name it ships to." : (coAddress.trim() == "" || coCity.trim() == "" || coZip.trim() == "") ? "Enter the shipping address." : ""
+  derive checkoutHint = submissions.length >= 8 && !submissions.some(s => s.member == member) ? "Finish or cancel an earlier order to continue." : bagLines.length == 0 ? "Your bag is empty." : failed(bagStock) ? "We couldn’t check stock." : pending(bagStock) ? "Checking stock…" : bagShort > 0 ? "Change the quantities in your bag to continue." : promo != "" && promoPct == 0 ? "Check or clear your promo code in the bag." : coEmail.trim() == "" ? "Enter an email for the receipt." : coName.trim() == "" ? "Enter the name it ships to." : (coAddress.trim() == "" || coCity.trim() == "" || coZip.trim() == "") ? "Enter the shipping address." : ""
 
   action pick(name: string):
     toast = ""
@@ -274,7 +286,7 @@ component App:
       toastN = toastN + 1
     else:
       let capped = already + line.qty > 10
-      bag = merged(bagLines, line).slice(0, 50).map(l => encodeLine(l))
+      basket = some(basketValue with { lines: merged(bagLines, line).slice(0, 50).map(l => encodeLine(l)) })
       qty = "1"
       toast = capped ? "Limit of 10 per colour and size." : `Added to bag: ${p.name}`
       toastN = toastN + 1
@@ -291,15 +303,11 @@ component App:
     after(5000, hideToast)
   action setLineQty(key: string, v: string):
     let n = match parseNumber(v) { case some(x) => x, case none => 1 }
-    bag = bagLines.map(l => encodeLine(keyOf(l) == key ? withQty(l, clampQty(n)) : l))
-    if pending(placed):
-      submittedBag = submittedBag.map(l => keyOf(l) == key ? withQty(l, min(l.qty, clampQty(n))) : l)
+    basket = some(Basket(lines=bagLines.map(l => encodeLine(keyOf(l) == key ? withQty(l, clampQty(n)) : l)), submissions=submissions.map(s => s with { bag: s.bag.map(l => keyOf(l) == key ? withQty(l, min(l.qty, clampQty(n))) : l) })))
   action stepLineQty(key: string, d: number):
     setLineQty(key, `${qtyFor(bagLines, key) + d}`)
   action removeLine(key: string):
-    bag = bagLines.filter(l => keyOf(l) != key).map(l => encodeLine(l))
-    if pending(placed):
-      submittedBag = submittedBag.filter(l => keyOf(l) != key)
+    basket = some(Basket(lines=bagLines.filter(l => keyOf(l) != key).map(l => encodeLine(l)), submissions=submissions.map(s => s with { bag: s.bag.filter(l => keyOf(l) != key) })))
   action toggleSaved(slug: string):
     saved = saved.includes(slug) ? saved.filter(s => s != slug) : saved.concat([slug])
     haptic("selection")
@@ -331,11 +339,13 @@ component App:
       send signedIn = store.signIn(signinDraft.trim())
   action afterSignIn:
     if signedOk:
+      placeError = ""
       member = signedEmail
       signinDraft = ""
       nameEdited = false
       renamed = none
   action signOut:
+    placeError = ""
     member = ""
     coEmail = ""
     coName = ""
@@ -392,23 +402,27 @@ component App:
     coCity = "Portland"
     coZip = "97205"
   action placeOrder:
-    if checkoutHint == "" && current(bagStock) && !pending(placed):
+    if checkoutHint == "" && current(bagStock) && !pending(placed) && (operation(placed)?.state ?? "") != "lost":
+      placeError = ""
       let email = coEmail.trim().toLowerCase()
-      submittedEmail = email
-      submittedMember = member
-      submittedPromo = promo
-      submittedBag = bagLines
       send placed = store.checkout(email, coName.trim(), coAddress.trim(), coCity.trim(), coZip.trim(), coShip, bagLines.map(l => encodeLine(l)), promo)
+      basket = some(basketValue with { submissions: submissions.filter(s => s.member != member).concat([Submission(member=member, email=email, promo=promo, bag=bagLines)]).slice(0, 8) })
+  action cancelOrder:
+    // A relaunch can resume an order whose cancellation is not saved.
+    placed = none
   action afterOrder:
-    if placedOk:
-      if member == submittedMember:
-        member = submittedEmail
-      bag = afterPurchase(bagLines, submittedBag).slice(0, 50).map(l => encodeLine(l))
-      if promo == submittedPromo:
-        promo = ""
-        promoDraft = ""
+    match submissions.find(s => s.member == member):
+      some(s):
+        basket = some(Basket(lines=afterPurchase(bagLines, s.bag).slice(0, 50).map(l => encodeLine(l)), submissions=submissions.filter(x => x.member != s.member).map(x => x with { bag: afterPurchase(x.bag, s.bag).slice(0, 50) })))
+        if promo == s.promo:
+          promo = ""
+          promoDraft = ""
+        if member == "":
+          member = s.email
+      none:
+        placeError = ""
+    if top(nav).name != "order" || top(nav).params.id != placedId:
       nav = go(nav, path("order", placedId))
-    submittedBag = []
 
   action chooseScheme(v: string):
     scheme = v
@@ -1164,11 +1178,31 @@ component App:
                               row justify-content="space-between" font-weight=700 font-size="1.125rem" padding-top=6 flex-wrap="wrap" gap=8:
                                 text "Total"
                                 text money(total) testId="co-total"
-                            button press=placeOrder disabled=(checkoutHint != "" || pending(placed)) appearance="none" class=Pill testId="place-order":
+                            button press=placeOrder disabled=(checkoutHint != "" || pending(placed) || (operation(placed)?.state ?? "") == "lost") appearance="none" class=Pill testId="place-order":
                               text (pending(placed) ? "Placing…" : "Place order")
                             if failed(bagStock):
-                              button "Check stock again" press=retryBag appearance="none" class=Ghost testId="checkout-retry"
-                            if checkoutHint != "":
+                              button "Check stock again" press=retryBag
+                                appearance="none"
+                                class=Ghost
+                                testId="checkout-retry"
+                            match operation(placed):
+                              some(o):
+                                if pending(placed) || o.state == "lost":
+                                  row gap=8 align-items="baseline" flex-wrap="wrap":
+                                    text (o.state == "sending" ? "Sending your order…" : o.state == "waiting" ? "Saved. Waiting for a connection." : o.state == "lost" ? "We can’t confirm this order. Contact us with this id:" : "Checking your order…") font-size="0.8125rem"
+                                      color="muted"
+                                      testId="co-operation"
+                                    text o.id font-size="0.75rem"
+                                      color="muted"
+                                      testId="co-operation-id"
+                                    if o.state == "waiting":
+                                      button "Cancel order" press=cancelOrder
+                                        appearance="none"
+                                        class=Ghost
+                                        testId="cancel-order"
+                              none:
+                                text "" display="none"
+                            if checkoutHint != "" && !pending(placed):
                               text checkoutHint font-size="0.8125rem" color="muted" testId="co-hint"
                             if bagLines.length == 0:
                               link href="/shop" font-size="0.875rem" font-weight=600 color="ink" testId="co-shop":

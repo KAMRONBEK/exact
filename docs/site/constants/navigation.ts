@@ -340,6 +340,12 @@ export const sections: NavSection[] = [
         description: 'Save settings across launches, keep records in a collection and see which hosts store them.',
       },
       {
+        route: 'orders',
+        path: '/docs/learn/orders',
+        source: 'site/pages/orders.md',
+        description: 'Keep a purchase through a lost connection or relaunch, settle it with the server and test the interruptions.',
+      },
+      {
         route: 'webData',
         path: '/docs/learn/data-on-the-web',
         movedSectionsFrom: '/docs/learn/data',

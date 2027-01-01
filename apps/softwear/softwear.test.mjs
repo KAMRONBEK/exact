@@ -5,6 +5,7 @@ import { join, resolve } from 'node:path';
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
 import { webPublisher } from '../../web/tests/support/browser.mjs';
 import { startStore } from './server.ts';
+import { decode, encode } from '../../web/src/kept.js';
 
 const origin = 'http://localhost:4399';
 const slug = 'challenger-eco-fleece-hoodie';
@@ -52,7 +53,7 @@ async function visit(path, width, check) {
     page.on('pageerror', (e) => errors.push(e.message));
     await page.goto(origin + path);
     const id = (name) => page.getByTestId(name).filter({ visible: true });
-    await check(page, id, (name) => id(name).click(), forward);
+    await check(page, id, (name) => id(name).click(), forward, context, store);
     expect(errors).toEqual([]);
   } finally {
     // Let pending module and image responses finish before disposing of their request context.
@@ -129,7 +130,7 @@ test('a refused checkout retains the discounted bag and retry places one order',
       origin + '/api/orders',
       (route) =>
         route.fulfill({
-          status: 409,
+          status: 422,
           json: { ok: false, error: 'Check the quantity and try again.', id: '' },
         }),
       { times: 1 },
@@ -235,5 +236,123 @@ test('a late receipt removes only the submitted quantity', async () => {
     await tap('nav-bag');
     expect(await id('qty-0').inputValue()).toBe('1');
     expect(await id('subtotal').textContent()).toBe('$74.00');
+  });
+}, 30_000);
+
+async function checkout(tap) {
+  await tap('size-S');
+  await tap('add-to-bag');
+  await tap('nav-bag');
+  await tap('checkout');
+  await tap('demo-details');
+}
+
+async function orders(store, email = 'shopper@example.com') {
+  return (await fetch(store.origin + '/orders?email=' + email)).json();
+}
+
+test('an answer lost after placement survives reload and leaves later additions in the bag', async () => {
+  await visit('/p/' + slug, 390, async (page, id, tap, forward, context, store) => {
+    const placed = Promise.withResolvers();
+    await page.route(origin + '/api/orders', async route => {
+      const url = new URL(route.request().url());
+      const response = await route.fetch({ url: new URL(store.origin).origin + url.pathname });
+      expect(response.status()).toBe(201);
+      await context.setOffline(true);
+      await route.abort('connectionreset');
+      placed.resolve(route.request().headers()['idempotency-key']);
+    }, { times: 1 });
+    await checkout(tap);
+    await tap('place-order');
+    const operation = await placed.promise;
+    expect(operation).toMatch(/^[0-9a-f-]{36}$/);
+    await tap('nav-bag');
+    await tap('qty-more-0');
+    await page.reload();
+    await id('qty-0').filter({ visible: true }).waitFor();
+    await context.setOffline(false);
+    await id('order-title').waitFor();
+    expect(new URL(page.url()).pathname).toBe('/order/SW-10001');
+    expect((await orders(store)).map(o => o.id)).toEqual(['SW-10001']);
+    await tap('nav-bag');
+    expect(await id('qty-0').inputValue()).toBe('1');
+    await page.reload();
+    expect(await id('qty-0').inputValue()).toBe('1');
+    await tap('nav-account');
+    await id('order-SW-10001').waitFor();
+    expect(await id('member').textContent()).toBe('shopper@example.com');
+    await tap('signout');
+    await page.goto(origin + '/api/health');
+    const text = await page.evaluate(id => new Promise((resolve, reject) => {
+      const open = indexedDB.open('exact-kept:com.example.softwear');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, get = db.transaction('records').objectStore('records').get(id);
+        get.onerror = () => reject(get.error);
+        get.onsuccess = () => { db.close(); resolve(get.result); };
+      };
+    }), operation);
+    const record = decode(text);
+    expect(record?.phase).toBe('Done');
+    record.seen = false;
+    await page.evaluate(([id, text]) => new Promise((resolve, reject) => {
+      const open = indexedDB.open('exact-kept:com.example.softwear');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, tx = db.transaction('records', 'readwrite');
+        tx.objectStore('records').put(text, id);
+        tx.oncomplete = () => { db.close(); resolve(); };
+        tx.onerror = () => reject(tx.error);
+      };
+    }), [operation, encode(record)]);
+    await page.goto(origin + '/bag');
+    await id('order-title').waitFor();
+    await tap('nav-bag');
+    expect(await id('qty-0').inputValue()).toBe('1');
+    expect((await orders(store)).map(o => o.id)).toEqual(['SW-10001']);
+  });
+}, 30_000);
+
+test('an offline order waits across reload and is placed when the connection returns', async () => {
+  await visit('/p/' + slug, 390, async (page, id, tap, forward, context, store) => {
+    await checkout(tap);
+    await context.setOffline(true);
+    await tap('place-order');
+    await id('co-operation').filter({ hasText: 'Saved. Waiting for a connection.' }).waitFor();
+    expect(await id('place-order').isDisabled()).toBe(true);
+    expect(await orders(store)).toEqual([]);
+    await page.reload();
+    await id('co-operation').filter({ hasText: 'Saved. Waiting for a connection.' }).waitFor();
+    await context.setOffline(false);
+    await id('order-title').waitFor();
+    expect((await orders(store)).map(o => o.id)).toEqual(['SW-10001']);
+    expect(await id('bag-count').count()).toBe(0);
+  });
+}, 30_000);
+
+test('cancelling an offline order leaves no order after reconnecting and reloading', async () => {
+  await visit('/p/' + slug, 390, async (page, id, tap, forward, context, store) => {
+    await checkout(tap);
+    await context.setOffline(true);
+    await tap('place-order');
+    await id('co-operation').filter({ hasText: 'Saved. Waiting for a connection.' }).waitFor();
+    await tap('cancel-order');
+    await id('co-operation').waitFor({ state: 'hidden' });
+    // The screen changes at once, and the browser drops a write that a reload overtakes.
+    await page.waitForFunction(() => new Promise((resolve, reject) => {
+      const open = indexedDB.open('exact-kept:com.example.softwear');
+      open.onerror = () => reject(open.error);
+      open.onsuccess = () => {
+        const db = open.result, count = db.transaction('records').objectStore('records').count();
+        count.onerror = () => reject(count.error);
+        count.onsuccess = () => { db.close(); resolve(count.result === 0); };
+      };
+    }));
+    await context.setOffline(false);
+    await page.reload();
+    await id('co-total').filter({ hasText: '$80.00' }).waitFor();
+    expect(await id('bag-count').textContent()).toBe('1');
+    expect(await orders(store)).toEqual([]);
+    expect(await id('co-operation').count()).toBe(0);
   });
 }, 30_000);

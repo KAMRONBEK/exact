@@ -78,9 +78,19 @@ type Order = {
   lines: Line[50],
 }
 
+type Basket = {
+  lines: string[50],
+  submissions: Submission[8],
+}
+
+type Submission = {
+  member: string,
+  email: string,
+  promo: string,
+  bag: BagLine[50],
+}
+
 type Placed = {
-  ok: bool,
-  error: string,
   id: string,
 }
 

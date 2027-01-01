@@ -16,7 +16,7 @@ A person buys tickets. What should happen to that order when:
 4. they sign out while requests are waiting;
 5. an older phone runs out of memory?
 
-This document collects what standards, platforms, research and working code say, and compares it with what Exact has. An RFC should decide the design.
+This document collects what standards, platforms, research and working code say, and compares it with what Exact has. [LLP 1283.000](1283.000-a-write-that-outlives-the-interruption.rfc.md) decides the design.
 
 ## What the sources agree on
 
@@ -33,10 +33,10 @@ This document collects what standards, platforms, research and working code say,
 
 | Interruption | Built | Designed, not built | Found in neither |
 |---|---|---|---|
-| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. `exact verify` fails each request, and delivers replies late, twice and out of order | A durable operation with the outcome `unknown` (LLP 1172.000 E13) | — |
-| The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android | An outbox, outcomes that survive a relaunch, and tests that end the app suddenly (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | A case in `exact verify` that ends the app in the middle of a write |
+| Connection drops | Six kinds of failure. `Unsent` proves no server has the request; a lost write reports `unknown`. A mutation with `keep` is saved, sent again with one id and settled with the server (LLP 1283.000 D4). `exact verify` fails each request, and delivers replies late, twice and out of order | — | — |
+| The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android. A kept mutation goes on after a relaunch. `exact verify` ends the app at each of its steps, and other tests kill real processes | An outbox for the writes of a collection (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | — |
 | Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
-| Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account | Waiting writes are kept, and counted for the person before sign-out (LLP 1209.000 D1) | — |
+| Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account. A kept mutation waits for its owner to return | Waiting writes are counted for the person before sign-out (LLP 1209.000 D1) | — |
 | Low memory | Image caches shrink on a warning. `exitReasons` reports the kill | Memory readings from phones in use (LLP 1172.006 E13) | A test that ends an app for memory, and a scheduled run on a physical phone |
 
 Two facts in the code matter most:
@@ -280,28 +280,28 @@ The first is true only if the server honours the key, so the test server needs a
 
 ## What this means for Exact
 
-In order of value for effort:
+Steps 1, 2 and 4 to 6 are built as LLP 1283.000 describes, and step 3 in part:
 
 1. **Never let a transport repeat a write.** The transports of Android, Apple platforms, Linux and Windows [send it once](#the-transport-repeats-writes). Each host tests this with a server that reads the request and closes the connection. A browser may still repeat a write.
 2. **Map host failures to `Unsent` only with proof**, using the table above. A mutation reports `unknown` whenever a host cannot tell. Each later step depends on this.
 3. **Keep `persist` state through an update.** Named reads and the plan comparison cover compatible record changes. Migrations remain unbuilt.
-4. **Build the durable operation** of LLP 1172.000 E13 as a word that an author can write. The author declares the write, how to ask what became of it, how long its key lasts, and whether success may be shown early. Exact makes the key, saves the record, sends, asks again after a relaunch, and exposes the states in the table under [What the person sees](#what-the-person-sees).
-5. **Add the grid to `exact verify`**, then run the same grid on hosts that end real processes, including a physical phone with little memory.
-6. **Join the evidence.** One reference should lead from the person's screen to the attempts, the outcome and `exitReasons`.
+4. **Give the author a word for the durable operation** of LLP 1172.000 E13. With `keep`, the author declares the write, how long to go on sending it, and the request that settles it. Exact makes the id, saves the record, sends, settles it after a relaunch, and exposes the states that the app shows.
+5. **Interrupt each step in `exact verify`**, and end real processes too. Tests do so on an Android emulator, an iOS simulator, a Mac and Windows. None runs on a physical phone with little memory.
+6. **Join the evidence.** One id leads from the person's screen to the attempts and the server's record, and the app can send it with `exitReasons` ([Send an order once](../docs/site/pages/orders.md#follow-one-order)).
 
-A record for step 4 needs these fields:
+The record of step 4 has these fields:
 
 | Field | Why |
 |---|---|
 | Id and idempotency key | One intent, however many attempts |
 | Account | It leaves only under the account that made it |
-| Shape version, and the request's exact bytes | A later version sends what this one saved |
-| Time of the first attempt, and the key's lifetime | When to stop sending and only ask |
-| State: saved, sending, unknown, refused, done | On launch, "sending" becomes "unknown" |
+| The exact bytes of the request and of the closing request | Any version of the app sends what this one saved |
+| Time of the press, and when sending and asking end | When to stop sending and only ask |
+| Whether a server may have it, and the answer | After a relaunch, an attempt that had started counts as possibly received |
 
 Exact is well placed for this. The compiler sees every declared write, the engine owns the network and the saved state, and one tool can interrupt an app at every step. A library added to an app has to ask the author to connect those parts.
 
-Exact cannot supply the server's half. A key that the server ignores protects nobody, so the feature needs a server recipe and a check that sends one key twice.
+Exact cannot supply the server's half. A key that the server ignores protects nobody, so `keep` comes with a [recipe for the server](../docs/site/pages/orders.md#what-the-server-does), and Softwear's tests send one id twice.
 
 ## Where the sources disagree
 
@@ -321,7 +321,5 @@ Exact cannot supply the server's half. A key that the server ignores protects no
 
 ## Open questions
 
-1. Does the durable operation belong in Contract, or in a package that Contract can call?
-2. May a purchase ever be sent later without the person present, or only after they confirm again?
-3. How long does an unknown operation stay on the device, and who may dismiss it?
-4. Which physical phones run the grid, and how often?
+1. Which physical phones run the interruption tests, and how often?
+2. How often does an order end in "unknown" on phones in use?

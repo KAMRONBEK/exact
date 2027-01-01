@@ -82,6 +82,7 @@ routes nav:
   motion "/docs/learn/motion" render=build
   studio "/docs/learn/studio" render=build
   data "/docs/learn/data" render=build
+  orders "/docs/learn/orders" render=build
   webData "/docs/learn/data-on-the-web" render=build
   rustData "/docs/learn/rust-data" render=build
   serverDrivenUi "/docs/learn/server-driven-ui" render=build

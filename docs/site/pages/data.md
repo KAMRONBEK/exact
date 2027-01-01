@@ -161,6 +161,8 @@ component Editor(id: string):
 - **When the list is full,** the editor of any other note is disabled. Dropping the oldest entry would lose its words.
 - **Until `notes` has loaded,** the editor is disabled too, because typing into an empty field would replace a text that the person has not seen.
 
+For a purchase or another write that cannot safely happen twice, [keep the operation until the server settles it](orders.md).
+
 A value over [the size limit](#save-a-small-value) is not saved, and only the host's log says so. The limit is 256 KiB on a device and 65,536 characters in a browser, so 50 entries have room for 1,000 characters each.
 
 Each request holds the whole text, so sending it twice does no harm. Without a `timeout`, a request that never gets an answer would stop the task on the web.
