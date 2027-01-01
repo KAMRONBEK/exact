@@ -11,6 +11,7 @@ use exact_plan::{
     SequencesId, SlotsId, SlotsRow, StrId, TimersId, TypeKind, TypesId,
 };
 use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
 pub use values::Inputs;
 use values::{prefer, Form, Graph, Literal, Op, Quantity, Remedies, Value, Visits, ONE, ZERO};
 
@@ -235,8 +236,14 @@ struct Slot {
 
 #[derive(Clone)]
 struct RenderScope {
-    frames: Vec<Frame>,
+    frames: Option<Rc<[Frame]>>,
     instances: Quantity,
+}
+
+impl RenderScope {
+    fn frames(&self) -> &[Frame] {
+        self.frames.as_deref().unwrap_or_default()
+    }
 }
 
 struct Pass<'a> {
@@ -397,7 +404,7 @@ impl<'a> Pass<'a> {
             let output = self.evaluate(
                 row.init,
                 Scope {
-                    frames: &scope.frames,
+                    frames: scope.frames(),
                     ..Scope::default()
                 },
             );
@@ -535,7 +542,7 @@ impl<'a> Pass<'a> {
                 let eval = self.evaluate(
                     self.plan.arg(arg).expr,
                     Scope {
-                        frames: &s.frames,
+                        frames: s.frames(),
                         ..Scope::default()
                     },
                 );
@@ -554,7 +561,7 @@ impl<'a> Pass<'a> {
             self.evaluate(
                 row.body,
                 Scope {
-                    frames: &scope.frames,
+                    frames: scope.frames(),
                     ..Scope::default()
                 },
             )
@@ -586,7 +593,7 @@ impl<'a> Pass<'a> {
 
     fn empty_scope() -> RenderScope {
         RenderScope {
-            frames: Vec::new(),
+            frames: None,
             instances: ONE,
         }
     }
@@ -596,11 +603,10 @@ impl<'a> Pass<'a> {
             return Self::empty_scope();
         };
         let i = self.plan.nodes.len() + self.plan.arm(arm).region.0 as usize;
-        let scope = self.scopes[i]
+        self.scopes[i]
             .as_ref()
-            .expect("render scopes are prepared before their owner");
-        self.graph.count(scope.frames.len());
-        scope.clone()
+            .expect("render scopes are prepared before their owner")
+            .clone()
     }
 
     /// The scope in which a use of a compiled component is written.
@@ -623,7 +629,7 @@ impl<'a> Pass<'a> {
                 if row.curried.is_empty() {
                     continue;
                 }
-                let frames = &scope.frames;
+                let frames = scope.frames();
                 let steps = self.argument_steps(
                     row.curried.iter(),
                     Scope {
@@ -707,20 +713,17 @@ impl<'a> Pass<'a> {
             while let Some(id) = pending.pop() {
                 self.graph.count(1);
                 let mut scope = match parent(id) {
-                    Some(parent) => {
-                        let parent = self.scopes[parent]
-                            .as_ref()
-                            .expect("validated render ancestry");
-                        self.graph.count(parent.frames.len());
-                        parent.clone()
-                    }
+                    Some(parent) => self.scopes[parent]
+                        .as_ref()
+                        .expect("validated render ancestry")
+                        .clone(),
                     None if body(id) => self.uses_scope(RegionsId((id - first_region) as u32)),
                     None => Self::empty_scope(),
                 };
                 if id < first_region {
                     let node = NodesId(id as u32);
                     let row = plan.node(node);
-                    let frames = &scope.frames;
+                    let frames = scope.frames();
                     let mut steps = self.bindings(row.bindings, frames);
                     for &range in &looks[id] {
                         let cost = self.bindings(range, frames);
@@ -759,7 +762,7 @@ impl<'a> Pass<'a> {
                     let subject = self.evaluate(
                         row.subject,
                         Scope {
-                            frames: &scope.frames,
+                            frames: scope.frames(),
                             ..Scope::default()
                         },
                     );
@@ -788,14 +791,15 @@ impl<'a> Pass<'a> {
                         RegionKind::Match => frame.bound = self.element(subject.value),
                         RegionKind::When => {}
                     }
-                    scope.frames.push(frame);
-                    self.prepare_owned_slots(region, &scope.frames);
+                    self.graph.count(scope.frames().len());
+                    scope.frames = Some(scope.frames().iter().copied().chain([frame]).collect());
+                    self.prepare_owned_slots(region, scope.frames());
                     if row.kind == RegionKind::Each {
                         self.visit_body(Kind::Key, region.0);
                         let key = self.evaluate(
                             row.key,
                             Scope {
-                                frames: &scope.frames,
+                                frames: scope.frames(),
                                 ..Scope::default()
                             },
                         );

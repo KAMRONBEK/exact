@@ -926,3 +926,28 @@ fn a_part_of_a_calendar_day_is_text() {
     );
     assert_eq!(plan_warnings(&plan).len(), 0, "{:?}", plan_warnings(&plan));
 }
+
+#[test]
+fn nodes_in_one_loop_share_the_enclosing_frames() {
+    let plan = compile(
+        r#"component App:
+  view:
+    column:
+      for i in range(4) key=i:
+        column:
+          text "first"
+          text "second"
+"#,
+    );
+    let mut pass = Pass::new(&plan);
+    pass.render();
+    let buffers: Vec<_> = pass
+        .scopes
+        .iter()
+        .flatten()
+        .filter(|scope| !scope.frames().is_empty())
+        .map(|scope| scope.frames().as_ptr())
+        .collect();
+    assert_eq!(buffers.len(), 4);
+    assert!(buffers.iter().all(|&buffer| buffer == buffers[0]));
+}
