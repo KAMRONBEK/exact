@@ -29,11 +29,18 @@ impl ImageProducer {
     }
 }
 
+/// Each pair maps an image publication to the core revision that produced it.
+#[derive(Clone, Copy)]
+struct ShownFrames {
+    current: (u64, u64),
+    previous: (u64, u64),
+}
+
 /// Companion image/vector publisher synchronized with [`CoreEngine`].
 pub struct CoreImageScene {
     pub producer: ImageProducer,
-    inner_flight: Option<Acknowledgement>,
-    inner_shown: Option<(u64, u64)>,
+    inner_flight: Option<u64>,
+    inner_shown: Option<ShownFrames>,
     accessible: bool,
     applied_sizes: BTreeMap<u32, (f32, f32)>,
     /// The revisions that the host refused, in order.
@@ -76,13 +83,33 @@ impl CoreImageScene {
 
     pub(super) fn inner_revision(&self, outer: u64) -> Option<u64> {
         self.inner_shown
+            .map(|frames| frames.current)
             .filter(|&(shown_outer, _)| shown_outer == outer)
             .map(|(_, inner)| inner)
             .or_else(|| {
                 self.inner_flight
                     .filter(|_| self.producer.snapshot().header.revision == outer)
-                    .map(|ack| ack.revision)
             })
+    }
+
+    // A callback can cross the next publication. Commands and placement reports still
+    // require the frame the host shows or is applying.
+    #[cfg(exact_native)]
+    pub(super) fn input_revision(&self, outer: u64, event: &Event) -> Option<u64> {
+        self.inner_revision(outer).or_else(|| {
+            let (prior, inner) = self.inner_shown?.previous;
+            (prior == outer && matches!(event, Event::Native { .. })).then_some(inner)
+        })
+    }
+
+    fn shown(&mut self, outer: u64, inner: u64) {
+        let current = (outer, inner);
+        let previous = match self.inner_shown {
+            Some(frames) if frames.current.0 == outer => frames.previous,
+            Some(frames) => frames.current,
+            None => current,
+        };
+        self.inner_shown = Some(ShownFrames { current, previous });
     }
 
     pub fn take(&mut self, engine: &mut CoreEngine) -> Result<Option<scene::Revision>, String> {
@@ -131,6 +158,7 @@ impl CoreImageScene {
             if self.producer.generation != ack.generation {
                 self.producer.inner = scene::Producer::new(ack.session, ack.generation)?;
                 self.producer.generation = ack.generation;
+                self.inner_shown = None;
                 self.refused.clear();
             }
         } else if self.producer.snapshot().header.revision != 0 {
@@ -162,8 +190,7 @@ impl CoreImageScene {
             None => {
                 if let Some(ack) = inner {
                     let _ = engine.acknowledge(ack);
-                    self.inner_shown =
-                        Some((self.producer.snapshot().header.revision, ack.revision));
+                    self.shown(self.producer.snapshot().header.revision, ack.revision);
                 }
                 return Ok(None);
             }
@@ -181,7 +208,7 @@ impl CoreImageScene {
         {
             rev.still_transitions = still;
         }
-        self.inner_flight = inner;
+        self.inner_flight = inner.map(|ack| ack.revision);
         self.producer.taken = true;
         self.accessible = accessible;
         Ok(Some(rev))
@@ -203,7 +230,8 @@ impl CoreImageScene {
             || delta.header.tables == 0
             || delta.header.tables & !(nodes | text) != 0
             || !delta.removals.is_empty()
-            || self.inner_shown != Some((producer.snapshot().header.revision, delta.header.base))
+            || self.inner_shown.map(|frames| frames.current)
+                != Some((producer.snapshot().header.revision, delta.header.base))
             || delta.children.get(..delta.header.roots as usize) != Some(held.roots.as_slice())
         {
             return Ok(None);
@@ -262,10 +290,8 @@ impl CoreImageScene {
     fn check_flight(&self, a: Acknowledgement) -> Result<(), Verdict> {
         return_if!(a.session != self.session() => Err(Verdict::WrongSession));
         let h = self.producer.snapshot().header;
-        let generation = self
-            .inner_flight
-            .map_or(h.generation, |inner| inner.generation);
-        let current = self.producer.taken && a.revision == h.revision && a.generation == generation;
+        let current =
+            self.producer.taken && a.revision == h.revision && a.generation == h.generation;
         return_if!(!current => Err(Verdict::OutOfOrder));
         Ok(())
     }
@@ -281,9 +307,9 @@ impl CoreImageScene {
             .inner
             .acknowledge(&scene_ack)
             .map_err(|_| Verdict::OutOfOrder)?;
-        let value = if let Some(inner) = self.inner_flight {
-            let value = apply(inner)?;
-            self.inner_shown = Some((a.revision, inner.revision));
+        let value = if let Some(revision) = self.inner_flight {
+            let value = apply(Acknowledgement { revision, ..a })?;
+            self.shown(a.revision, revision);
             self.inner_flight = None;
             value
         } else {
@@ -315,8 +341,8 @@ impl CoreImageScene {
         if let Err(v) = self.check_flight(a) {
             return v;
         }
-        if let Some(inner) = self.inner_flight {
-            let v = engine.refuse(inner);
+        if let Some(revision) = self.inner_flight {
+            let v = engine.refuse(Acknowledgement { revision, ..a });
             return_if!(v != Verdict::Accepted => v);
             self.inner_flight = None;
         }
@@ -408,9 +434,10 @@ impl CoreImageScene {
         event: Event,
         #[cfg(exact_native)] secure: bool,
     ) -> Option<(u64, ShownInput)> {
+        #[cfg(not(exact_native))]
         let revision = self.inner_revision(target.revision);
         #[cfg(exact_native)]
-        let revision = revision.or_else(|| {
+        let revision = self.input_revision(target.revision, &event).or_else(|| {
             let issued = 1..=self.producer.snapshot().header.revision;
             let ends = issued.contains(&target.revision) && ends_held_state(&event);
             ends.then_some(GONE)

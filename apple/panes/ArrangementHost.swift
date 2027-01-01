@@ -376,15 +376,13 @@ private final class Arrangements {
       } else if controller.view.frame != frame {
         joinLayout(host) { controller.view.frame = frame }
       }
-      // An overlay shows the second pane wherever the author of the first one painted nothing.
-      let primary = host.views[children[0]]
       let secondary = host.views[children[1]] as? UIScrollView
       let front = pair.panes[0].view!
-      let effect: ExactSceneEffect? = primary == nil ? scene.row(children[0], .effect) : nil
+      // The native view still has the previous revision's alpha until appearance is applied.
+      let effect: ExactSceneEffect? = scene.row(children[0], .effect)
       let clear =
         settings.resolvedLayout.hasPrefix("overlay")
-        && ((primary?.alpha ?? CGFloat(effect?.opacity ?? 1)) < 1
-          || needsFullscreenBackdrop(host, children[0]))
+        && ((effect?.opacity ?? 1) < 1 || needsFullscreenBackdrop(host, children[0]))
       let opacityChanged = front.isOpaque == clear
       if opacityChanged {
         (front.isOpaque, front.backgroundColor) = (!clear, clear ? .clear : .systemBackground)

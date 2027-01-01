@@ -7,7 +7,7 @@ use exact_apple_tool::{
 use serde_json::{json, Value};
 use std::{fs, path::PathBuf};
 
-const QUEUE_ACTION_STEP: usize = 2;
+const QUEUE_ACTION_STEP: usize = 4;
 
 fn invocation(suite: &str) -> String {
     let stamp = std::time::SystemTime::UNIX_EPOCH
@@ -74,6 +74,9 @@ fn read(device: &mut Simulator, product: &Product, case: &str, seed: &str) -> Re
             json!({"alert-action": "Abort alert action"}),
         ],
         "alert-queue" => vec![
+            // Reuse the action's slot until its generation differs from the session's.
+            json!({"native-request-setup": "Replace alert action"}),
+            json!({"native-request-setup": "Replace alert action"}),
             json!({"native-request-setup": "Replace alert action"}),
             json!({"native-request-setup": "Replace alert action", "show-dialog": "Queue alert"}),
             json!({
@@ -222,24 +225,24 @@ fn queue_report_refuses_reordered_turns_and_wrong_targets() {
                     "revision": 8, "generation": 1, "input": {"Press": {"node": 12}}
                 }})
             };
-            let native = |kind, node, generation| {
+            let native = |kind, node, generation, revision| {
                 json!({"verdict": "Accepted", "cause": {"Event": {"Native": {
-                    "kind": kind, "target": {"node": node, "generation": generation, "revision": 8}
+                    "kind": kind, "target": {"node": node, "generation": generation, "revision": revision}
                 }}}})
             };
             let mut turns = vec![json!({"verdict": "Accepted", "cause": {"Event": fill}}); 15];
-            turns.push(native("Activate", 25, 2));
+            turns.push(native("Activate", 25, 3, 8));
             if !seeded {
-                turns.push(native("Close", 24, 4));
+                turns.push(native("Close", 24, 4, 9));
             }
             let callbacks = if seeded { 1 } else { 2 };
             let sample = json!({
-                "alertQueueBefore": {"generation": 1, "revision": 8, "nodes": [
+                "alertQueueBefore": {"generation": 2, "revision": 8, "nodes": [
                     {"node": 12, "class": "SceneButton", "generation": 1},
-                    {"node": 25, "class": "SceneButton", "generation": 2},
+                    {"node": 25, "class": "SceneButton", "generation": 3},
                     {"node": 24, "class": "UIView", "generation": 4},
                 ]},
-                "walk": [{}, {}, {
+                "walk": [{}, {}, {}, {}, {
                     "alert": true, "alertQueueFill": 15, "alertActivateQueued": true,
                     "alertPostError": if seeded { "QueueFull" } else { "" },
                     "nativeTurns": turns,
@@ -251,16 +254,29 @@ fn queue_report_refuses_reordered_turns_and_wrong_targets() {
                 }]
             });
             assert!(alert_queue_findings(&sample, seeded, images).is_empty());
+            if !images {
+                let mut stale = sample.clone();
+                stale["walk"][QUEUE_ACTION_STEP]["nativeTurns"][0]["cause"]["Event"]["Shown"]
+                    ["generation"] = 2.into();
+                assert!(!queue_order_matches(&stale, seeded, images));
+            }
             for (turn, target) in [("Activate", 15), ("Close", 16)] {
                 if seeded && turn == "Close" {
                     continue;
                 }
                 let mut stale = sample.clone();
                 stale["walk"][QUEUE_ACTION_STEP]["nativeTurns"][target]["cause"]["Event"]
-                    ["Native"]["target"]["generation"] = 1.into();
+                    ["Native"]["target"]["generation"] = 2.into();
                 assert!(
                     !alert_queue_findings(&stale, seeded, images).is_empty(),
                     "accepted a stale {turn} generation matching the session generation"
+                );
+                let mut stale = sample.clone();
+                stale["walk"][QUEUE_ACTION_STEP]["nativeTurns"][target]["cause"]["Event"]
+                    ["Native"]["target"]["revision"] = if turn == "Close" { 8 } else { 9 }.into();
+                assert!(
+                    !alert_queue_findings(&stale, seeded, images).is_empty(),
+                    "accepted the wrong {turn} revision"
                 );
             }
             let mut reordered = sample.clone();
@@ -325,9 +341,9 @@ fn queue_order_matches(record: &Value, seeded: bool, images: bool) -> bool {
     let event = if images {
         press
     } else {
-        json!({"Shown": {"revision": revision, "generation": generation, "input": press}})
+        json!({"Shown": {"revision": revision, "generation": fill["generation"], "input": press}})
     };
-    let native = |turn: &Value, kind: &str, node: &Value| {
+    let native = |turn: &Value, kind: &str, node: &Value, revision: u64| {
         let Some(node_generation) = node["generation"].as_u64() else {
             return false;
         };
@@ -344,7 +360,7 @@ fn queue_order_matches(record: &Value, seeded: bool, images: bool) -> bool {
         || !presses
             .iter()
             .all(|press| press["verdict"] == "Accepted" && press["cause"]["Event"] == event)
-        || !native(activate, "Activate", dismiss)
+        || !native(activate, "Activate", dismiss, revision)
     {
         return false;
     }
@@ -362,7 +378,8 @@ fn queue_order_matches(record: &Value, seeded: bool, images: bool) -> bool {
                     && settled.iter().all(|kept| kept["node"] != dialog["node"])
             })
             .collect();
-        matches!(retired.as_slice(), [dialog] if target(&dialog["node"]).is_some_and(|node| native(close, "Close", node)))
+        // Activate publishes the new count before UIKit posts Close for the retained dialog.
+        matches!(retired.as_slice(), [dialog] if target(&dialog["node"]).is_some_and(|node| native(close, "Close", node, revision + 1)))
     })
 }
 

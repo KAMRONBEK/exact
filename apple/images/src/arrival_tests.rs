@@ -269,6 +269,39 @@ fn a_waiting_close_ends_only_its_own_opening_of_a_bound_dialog() {
 }
 
 #[test]
+fn a_native_callback_can_follow_a_publication_that_kept_its_control() {
+    let mut host = Clocked::new(SOURCE, false);
+    let field = host.target("field");
+    host.post(1., "a", press);
+    assert_eq!(host.finish(1.), "A");
+    host.session.publish();
+    let current = host.target("field");
+    assert!(current.revision > field.revision);
+    let mut stale = current;
+    stale.generation += 1;
+    host.session.base.record(Err("earlier failure".into()));
+    for target in [stale, field] {
+        let mut queued = false;
+        assert!(host.session.post_judged(
+            host.shown,
+            target,
+            native(NativeEvent::Blur)(target),
+            false,
+            &mut queued,
+        ));
+        let mut ran = false;
+        if queued {
+            assert!(host.session.run_shown(&mut ran, &mut false));
+        }
+        assert_eq!(ran, target == field);
+        if target == stale {
+            assert_eq!(host.session.base.image_error(), "earlier failure");
+        }
+    }
+    assert_eq!(host.finish(2.), "AL");
+}
+
+#[test]
 fn an_input_from_a_refused_image_frame_reaches_no_control() {
     for (name, input) in [
         ("a", press as fn(Target) -> Event),

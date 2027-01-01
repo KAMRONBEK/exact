@@ -181,11 +181,11 @@ extension SceneSelect {
     if pushesChoices(host, self, id) != pushing { host.syncSelectFace(id) }
   }
 
-  // An `inert` ancestor disables the control without a new face.
-  override var isEnabled: Bool {
-    get { super.isEnabled }
+  // An inert ancestor blocks interaction while the button keeps its enabled appearance.
+  override var isUserInteractionEnabled: Bool {
+    get { super.isUserInteractionEnabled }
     set {
-      super.isEnabled = newValue
+      super.isUserInteractionEnabled = newValue
       if !newValue { retireChoices(self) }
     }
   }

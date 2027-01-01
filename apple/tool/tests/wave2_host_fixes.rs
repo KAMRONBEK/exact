@@ -1166,14 +1166,14 @@ fn arrangement_options_apply_to_the_navigation_item_and_its_own_scrollers() {
     let join_path = tmp.path().join("JoinLayout.swift");
     fs::write(&join_path, format!("{owner_report}\n{joins}\n")).unwrap();
     let mount_path = tmp.path().join("Mount.swift");
-    let (_, placement) = include_str!("../../swift/ApplierMount.swift")
-        .split_once("  func placement(")
-        .unwrap();
+    let mount = include_str!("../../swift/ApplierMount.swift");
+    let (helpers, updates) = mount.split_once("  func remove(").unwrap();
+    let (_, placement) = updates.split_once("  func placement(").unwrap();
     let (_, stack) = include_str!("../../appearance/SessionAppearance.swift")
         .split_once("  func stackLayer(")
         .unwrap();
     let (stack, _) = stack.split_once("\n  }").unwrap();
-    let mount = format!("import UIKit\nextension SessionView {{\n  func stackLayer({stack}\n  }}\n  func placement({placement}");
+    let mount = format!("{helpers}  func stackLayer({stack}\n  }}\n  func placement({placement}");
     fs::write(&mount_path, &mount).unwrap();
     let bin = tmp.path().join("arrangement");
     compile_swift(

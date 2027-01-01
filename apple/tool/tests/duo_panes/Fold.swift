@@ -76,6 +76,8 @@ final class Fold: XCTestCase {
   }
 
   @MainActor func testFixedPad() throws {
+    // Leave the hinge flat throughout the test. The outer display hides the list in landscape.
+    fold(180, .portrait)
     try drawOnPad(folding: false)
   }
 
@@ -109,7 +111,7 @@ final class Fold: XCTestCase {
         offset = line("Example 9", 1)
         XCTAssertLessThan(try XCTUnwrap(offset), 340)
       }
-      let origin = app.coordinate(withNormalizedOffset: .zero)
+      let origin = app.windows.firstMatch.coordinate(withNormalizedOffset: .zero)
       let start = origin.withOffset(CGVector(dx: pad.midX, dy: pad.midY))
       start.press(forDuration: 0.1, thenDragTo: start.withOffset(CGVector(dx: 20, dy: -60)))
       rest(ink)

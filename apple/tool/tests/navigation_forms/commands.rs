@@ -160,7 +160,7 @@ fn guard_only_back_and_swipe_match_both_publications() -> Result<()> {
     // The hidden route selects native navigation chrome even in the stock copy.
     let check_archive = |map: &str, name: &str, piece: &str, development: bool| -> Result<()> {
         let catalogue = if development {
-            "rust-native-layout-pan-pinch"
+            "rust-native-code-shapes-layout-pan-pinch"
         } else {
             "rust-native"
         };

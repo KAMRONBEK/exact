@@ -206,7 +206,11 @@ impl ImageSession {
         secure: bool,
         queued: &mut bool,
     ) -> bool {
-        if self.images.inner_revision(target.revision).is_some() {
+        if self
+            .images
+            .input_revision(target.revision, &event)
+            .is_some()
+        {
             retire_waiting_edit(&mut self.pending, &event, Pending::event);
         }
         let input = self.images.shown_input(target, event, secure);
@@ -215,8 +219,10 @@ impl ImageSession {
             |engine| engine.post_shown(shown, revision, target.generation, input),
             Pending::Engine,
         );
-        *queued = self.base.record(result);
-        *queued
+        // Only a delivered input can clear a prior failure. The engine judges the generation
+        // when the input reaches the front of the queue.
+        *queued = result.is_ok();
+        *queued || self.base.record(result)
     }
 
     #[cfg(exact_native)]

@@ -169,6 +169,17 @@ cargo test -p exact-apple-tool --test simulator -- --ignored walking_skeleton
 cargo test -p exact-apple-tool --test ratchets -- --ignored
 ```
 
+To check a UIKit callback that arrives just after the next frame appears,
+run the same controls with and without images in development and release builds.
+A retained control can still receive the callback. A replacement in the same
+slot must reject it and preserve any earlier error. The simulator check also
+fills the input queue before dismissing an alert and verifies that activation
+precedes dismissal.
+
+```sh
+cargo test -p exact-apple-tool --test native_callbacks -- --ignored --nocapture --test-threads=1
+```
+
 `cargo run -p exact-apple-tool -- build device core` builds Hello on the incremental core
 (LLP 1190 C8) as a second product beside the default one, which stays on the current
 engine: the session archive by the catalogue's recipe with `--cfg exact_core_product` and

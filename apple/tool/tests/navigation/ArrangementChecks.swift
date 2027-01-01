@@ -325,12 +325,13 @@ struct ArrangementChecks {
     precondition(reparented.superview === targetB, "arrangement stayed in old parent")
     assertSnapped(reparented, width: 520, "reparented arrangement animated")
     for alpha: CGFloat in [1, 0.5, 1] {
-      host.views[11]?.alpha = alpha
+      host.snapshot?.effect = alpha == 1 ? nil : ExactSceneEffect(opacity: Float(alpha))
       UIView.performWithoutAnimation {
         syncArrangements(host, rev)
         window.layoutIfNeeded()
       }
       precondition(host.covered.contains(12) == (alpha == 1), "overlay coverage did not change")
+      host.views[11]?.alpha = alpha
     }
     let scene = host.snapshot!
     func publish(_ revision: Revision = Revision(), moved: Bool = false) {

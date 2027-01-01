@@ -93,10 +93,10 @@ component Detail(visitId: string):
       row backgroundMaterial="thin":
         text "Frosted"
         box width=40 height=20 background-color="#004080"
-      row backgroundMaterial="glass" border-radius=8:
+      row backgroundMaterial="glass" border-radius=8 margin-top=40 margin-bottom=40:
         text "Glass"
         box width=40 height=20 background-color="#408000"
-      row glassGroup=8:
+      row glassGroup=8 margin-bottom=40:
         row backgroundMaterial="glass" border-radius=8:
           text "Grouped"
           box width=40 height=20 background-color="#800040"
