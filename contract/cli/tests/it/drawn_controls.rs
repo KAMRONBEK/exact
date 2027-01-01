@@ -69,6 +69,23 @@ fn an_unstyled_button_is_a_box_with_the_one_look() {
 }
 
 #[test]
+fn a_command_without_a_box_takes_no_look() {
+    let source = r#"component App:
+  state note = ""
+  action clear:
+    note = ""
+  view:
+    column:
+      textarea id="note" bind=note aria-label="Note"
+      button "Clear" testId="at" aria-controls="note" -exact-menu="selection only" press=clear
+      button "Empty" aria-keyshortcuts="Meta+E" -exact-menu="shortcut only" press=clear
+"#;
+    let app = App::new("uniform", "");
+    std::fs::write(app.page(), source).unwrap();
+    assert_eq!(app.at().1.padding_left, Dimension::Points(0.));
+}
+
+#[test]
 fn what_the_author_says_wins() {
     let app = App::new("uniform", &button("class=Wide margin-top=3"));
     let style = app.at().1;

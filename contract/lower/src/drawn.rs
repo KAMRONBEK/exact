@@ -444,6 +444,12 @@ fn clear(style: &str) -> &str {
     }
 }
 
+/// Whether a button is only a command of a selection's menu or a keyboard shortcut.
+pub(crate) fn takes_no_box(a: &Attr) -> bool {
+    let only = |place: &str| matches!(place, "selection only" | "shortcut only");
+    a.name == "-exact-menu" && matches!(&a.value, Expr::Str(place, _) if only(place))
+}
+
 /// Whether a text is the second line of a button, which is not a label.
 pub(crate) fn is_subtitle(attrs: &[Attr]) -> bool {
     let (name, size) = SUBTITLE[0];
