@@ -2435,6 +2435,7 @@ dependencies = [
  "exact-layout",
  "exact-location",
  "exact-markdown",
+ "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-plan-analysis",

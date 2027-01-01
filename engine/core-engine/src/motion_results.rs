@@ -304,6 +304,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         writes: &mut Vec<Write>,
     ) -> Option<Verdict> {
         let ours = matches!(outcome, "finished" | "cancelled");
+        #[cfg(all(exact_engine_development, exact_motion_results))]
+        if ours && self.end_test_motion(ticket) {
+            return Some(self.run_result(ticket, outcome, writes));
+        }
         let motions = &mut self.window.motions;
         let Some(at) = motions.iter().position(|m| u64::from(m.ticket) == ticket) else {
             return ours.then_some(Verdict::Dropped);

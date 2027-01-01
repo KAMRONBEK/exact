@@ -370,10 +370,11 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             .min_by(|a, b| a.1.total_cmp(&b.1))
     }
 
-    /// When a stream, a reminder or a timer of `app.ts` is next due.
+    /// When a stream, a reminder, an awaited motion or a timer of `app.ts` is next due.
     fn next_event(&self) -> Option<f64> {
         let stream = self.next_stream().map(|(_, at)| at);
-        let events = stream.into_iter().chain(self.next_reminder());
+        let motion = self.engine.read_engine().next_motion_end();
+        let events = stream.into_iter().chain(self.next_reminder()).chain(motion);
         events.chain(self.script_timer).reduce(f64::min)
     }
 
@@ -417,6 +418,19 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
         };
         Ok(Some(TestClock::Resume { until_ms, fired }))
+    }
+
+    /// Report the first awaited motion that has ended, in its own turn as a host does.
+    pub(super) fn end_motion(&mut self) -> bool {
+        let ended = self.engine.read_engine().ended_motion();
+        let Some(ended) = ended.filter(|_| self.deferred.is_none()) else {
+            return false;
+        };
+        if self.engine.post(ended) == Verdict::Queued {
+            self.engine.run();
+        }
+        self.absorb(None);
+        true
     }
 
     pub(super) fn serve_stream(&mut self, table: &mut Table) -> bool {

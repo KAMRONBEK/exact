@@ -85,7 +85,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |
-| `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. `clock data` runs no timers. `clock settle` also runs the ones that are due now. |
+| `clock data`, `clock settle`, `clock +5000` | Lands replies, ends transitions, or moves virtual time forward in milliseconds. `clock data` runs no timers. `clock settle` also runs the ones that are due now. Time that passes also ends the motions that [an action waits for](#test-what-follows-a-motion). |
 | `expect text "id" == "…"` | Checks the text the node shows. |
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
@@ -192,6 +192,50 @@ test "A search shows its skeleton":
 - To hold a call made at launch, start the test with `before data` and put `defer call` before the first input.
 - A deferral that holds no reply fails the test at its line. A reload drops the deferral and its replies. A call that `app.ts` makes to a package isn't held.
 - These steps run in `exact test`, `exact verify` and `exact test web`.
+
+## Test what follows a motion
+
+An action can [wait for a motion](motion.md#run-an-action-when-a-motion-ends) with `motion("id", then=action)`. A hostless test draws nothing, but its clock times the motion. Here a panel takes input once it has faded in.
+
+```contract
+component App:
+  state open = false
+  state entering = false
+  action show:
+    open = true
+    entering = true
+    motion("panel", then=ready)
+  action ready:
+    entering = false
+  action close:
+    open = false
+  view:
+    column:
+      if open:
+        column id="panel" animation="fade 220ms ease-in-out" inert=entering:
+          button "Continue" testId="continue" press=close
+      else:
+        button "Show" testId="show" press=show
+
+keyframes fade:
+  from opacity=0
+  to opacity=1
+```
+
+```contract-test
+test "The panel takes input after its fade":
+  tap "show"
+  clock +219
+  expect state entering == true
+  clock +1
+  tap "continue"
+  expect tree has "show"
+```
+
+- `ready` runs when the clock reaches the end of the longest motion that the action started on that element. That includes its entrance, its `-exact-exit-animation`, a layout change and a spring coming to rest. `clock +5000` stops there on the way, so a timer or another motion that `ready` starts also has its time.
+- If nothing plays, `ready` runs right after the step, and the test needs no `clock`. With `prefer prefers-reduced-motion reduce`, that is so for `--target ios`, `macos`, `android`, `linux` and `windows`. Web tests, and tests without `--target`, still wait, because a browser keeps the time of CSS transitions and keyframes.
+- If a later step turns the motion around, or removes the element, `ready` never runs.
+- `exact test web` runs in a browser, which plays CSS in its own time. `clock` does not end a motion there.
 
 ## Answer a source or module
 

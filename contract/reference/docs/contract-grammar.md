@@ -782,7 +782,7 @@ list. If the list still lacks focus when `j` arrives, the key step fails.
 | `release emit NAME [expect refusal]` | That view sends the kept event, once. The event is dropped if the view was removed since, even if another with the same `testId` took its place, and after a `reload`. | `release emit first expect refusal` |
 | `clock data` | Lands the replies that are ready. | `clock data` |
 | `clock settle` | Lands replies and runs the work due within a millisecond, up to 16 rounds. | `clock settle` |
-| `clock +MS` | Moves the clock forward, firing the timers on the way. | `clock +5000` |
+| `clock +MS` | Moves the clock forward, firing the timers and [ending the motions that an action awaits](../../../docs/site/pages/testing.md#test-what-follows-a-motion) on the way. | `clock +5000` |
 | `clock +MS real` | Advances the test clock alongside real time so that a module can reply during the wait. | `clock +100 real` |
 | `clock until state PATH == VALUE within MS` | Waits in real time, with the clock stopped, until the state holds a string, number, `true`, `false` or `null`. Give a positive whole number of milliseconds, up to one hour. | `clock until state saved == true within 100` |
 | `prefer midi.state STATE [midi.inputs "<names>"] [midi.outputs "<names>"]` | The MIDI permission (`prompt`, `granted`, `denied`, `unavailable`) and ports, in any order, one or more of the three. The app needs a `sequence` and a literal `device.midi` in its grants. It cannot be written at the top level. A `reload` keeps the ports. `exact test` runs it, as does `exact verify` when the app reads neither `exactTransport()` nor `exactMIDI()`. No device is opened. | `prefer midi.state granted midi.inputs "keys, pads"` |
