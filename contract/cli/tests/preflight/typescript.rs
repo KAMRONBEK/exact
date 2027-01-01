@@ -109,11 +109,7 @@ fn typescript_reads_a_stream_of_the_apps_module_on_supported_hosts() {
     );
     app.manifest(&json!({"app": {"id": "example.lens", "name": "Lens"},
         "packages": ["local/lens"], "dataActor": {"scope": "session-reset", "sources": ["go"]}}));
-    let error = refusal(&app, "android").expect("android");
-    assert!(
-        error.contains("`frames`") && error.contains("remove dataActor"),
-        "{error}"
-    );
+    assert_eq!(refusal(&app, "android"), None);
     for host in ["ios", "macos"] {
         assert_eq!(refusal(&app, host), None, "{host}");
     }

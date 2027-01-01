@@ -842,6 +842,17 @@ export async function ask() {
         use std::fs;
         let dir = tempfile::tempdir().unwrap();
         let path = |name: &str| dir.path().join(name);
+        if manifest.contains("local/counter") {
+            let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/native-calls-demo");
+            fs::create_dir_all(path("modules/counter/android")).unwrap();
+            for file in [
+                "modules/counter/module.contract",
+                "modules/counter/android/CounterBoxModule.kt",
+            ] {
+                fs::copy(fixture.join(file), path(file)).unwrap();
+            }
+        }
         fs::write(path("app.json"), manifest).unwrap();
         fs::write(path("app.contract"), view).unwrap();
         fs::write(path("app.ts"), script).unwrap();
@@ -931,5 +942,56 @@ export async function notes(): Promise<string> {
             2
         ));
         wait_for_texts(&mut session, &mut mirror, &rx, &["done"]);
+    }
+
+    #[test]
+    #[ignore = "requires exact-ts-build and its TypeScript tools"]
+    fn hiding_the_second_actor_resource_ends_only_its_loop() {
+        let (mut session, mut mirror, rx) = generated_app(
+            r#"{
+      "app":{"id":"example.actor.stream","name":"Stream"},
+      "modules":["app-sources"], "packages":["local/counter"],
+      "dataActor":{"scope":"session-reset","sources":["notes"]}
+    }"#,
+            r#"
+component App:
+  state live = true
+  resource first = notes("a") as shape string else empty()
+  resource second = notes("b") when live as shape string else empty()
+  action hide:
+    live = false
+  view:
+    column:
+      text first
+      text second
+      button "Hide" press=hide testId="hide"
+"#,
+            r#"
+import { samples } from "local/counter"
+let closed = ""
+export async function notes(key:string): Promise<string> {
+  try {
+    for await (const value of samples()) return key + value + closed
+  } finally {
+    closed += key
+  }
+  return ""
+}
+"#,
+        );
+        let mut calls = next_module_calls(&mut session, &rx);
+        if calls.len() == 1 {
+            calls.extend(next_module_calls(&mut session, &rx));
+        }
+        let [(first, ..), (second, ..)] = calls[..] else {
+            panic!("{calls:?}")
+        };
+        press(&mut session, &mut mirror, "hide", 2);
+        assert_eq!(module_calls(&mut session), [(-second, 0, String::new())]);
+        assert_eq!(
+            session.publish_local_sample(first as u64, 1, &text("1"), 3),
+            Some(exact_engine_api::Verdict::Accepted)
+        );
+        wait_for_texts(&mut session, &mut mirror, &rx, &["a1b"]);
     }
 }

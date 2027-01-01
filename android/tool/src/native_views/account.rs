@@ -50,13 +50,16 @@ pub(super) fn stage(
             body.push_str(&format!("                out.{method}(result.{key})\n"));
         }
         // The session saves the window's `restore` values for this subject (`local_calls.rs`).
-        let subject = if name == "exactAccount" && plan.has_restoration_state() {
+        let prefix = if name == "exactAccount" && plan.has_restoration_state() {
             "                out.text(result.subject)\n"
+        } else if name == "exactSignOut" && !contract::Manifest::read(app)?.data_actor().is_empty()
+        {
+            "                out.boolean(result.ok)\n"
         } else {
             ""
         };
         branches.push_str(&format!(
-            "            \"{name}\" -> {{\n{subject}                out.record({}) {{\n{body}                }}\n            }}\n",
+            "            \"{name}\" -> {{\n{prefix}                out.record({}) {{\n{body}                }}\n            }}\n",
             fields.len
         ));
     }

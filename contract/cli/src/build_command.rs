@@ -648,7 +648,7 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             Ok(mut types) => {
                 if target == Some("android") {
                     if let Some(types) = &mut types {
-                        source_map.declare_stream_reads(&plan, &mut types.text, false);
+                        source_map.declare_stream_reads(&plan, &mut types.text, true);
                     }
                 }
                 types

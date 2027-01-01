@@ -170,7 +170,7 @@ pub(super) fn compile_loaded_once(
     let common = requested_host.is_none() && (checking || cx.authored_test);
     let account_actor = common || matches!(requested_host, Some("ios" | "macos"));
     let device_actor = common
-        || requested_host == Some("linux")
+        || matches!(requested_host, Some("linux" | "android"))
         || (requested_host == Some("macos")
             && file.collections().iter().all(|c| c.served.is_none()));
     let streams = manifest.json.get("event_streams").is_some();

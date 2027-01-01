@@ -34,7 +34,8 @@ function answer() {
 function __exactLocalPump() {
   const reply = __exact_turn_host("poll", "");
   if (!reply) return false;
-  if (reply[2] === "+") done(JSON.parse(reply.slice(3)));
+  const at = reply.indexOf(":") + 1;
+  if (reply[at] === "+") done(JSON.parse(reply.slice(at + 1)));
   else fail(Error(reply));
   return true;
 }
@@ -331,4 +332,447 @@ fn each_key_of_a_resource_keeps_its_own_reader() {
     session.take_and_acknowledge_delta().unwrap();
     shown(&session, "Echo: b1");
     assert_eq!(frames(&mut session), [-a]);
+}
+
+#[cfg(all(feature = "data-actor", not(exact_no_actor_modules)))]
+mod actor_streams {
+    use super::*;
+
+    enum Scenario {
+        Collect,
+        Logout,
+        Hide,
+        Break,
+        Immediate,
+    }
+
+    fn open(scenario: Scenario) -> (Session, impl Fn(&mut Session)) {
+        use std::sync::{mpsc, Arc};
+        let contract = PLAN
+            .replace(
+                "component App:",
+                "routes nav:\n  home \"/\"\ncomponent App:",
+            )
+            .replace(
+                "action stop:",
+                "action resetClient:\n    nav = reset(nav, path(\"home\"))\n  action stop:",
+            )
+            .replace("send saved = collect()", "send saved = count()")
+            .replace(
+                "button \"Press\" press=stop",
+                "button \"Press\" press=start\n      button \"Reset\" press=resetClient",
+            );
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/native-calls-demo/app.contract");
+        let dir;
+        let (contract, path) = match scenario {
+            Scenario::Hide => (contract.replace("press=resetClient", "press=stop"), path),
+            Scenario::Logout => {
+                dir = tempfile::tempdir().unwrap();
+                let root = dir.path();
+                let fixture = path.parent().unwrap();
+                let mut manifest =
+                    std::fs::read_to_string(fixture.join("../account/app.json")).unwrap();
+                manifest.insert_str(1, r#""packages":["local/counter"],"#);
+                std::fs::write(root.join("app.json"), manifest).unwrap();
+                std::fs::create_dir_all(root.join("modules/counter")).unwrap();
+                std::fs::copy(
+                    fixture.join("modules/counter/module.contract"),
+                    root.join("modules/counter/module.contract"),
+                )
+                .unwrap();
+                (
+                    contract
+                        .replace("routes nav:", "type Outcome = {}\nroutes nav:")
+                        .replace(
+                            "mutation saved",
+                            "mutation ended as shape Outcome\n  mutation saved",
+                        )
+                        .replace("send saved = count()", "send ended = exactSignOut()"),
+                    root.join("app.contract"),
+                )
+            }
+            _ => (contract, path),
+        };
+        let plan = contract::compile_path_source(&path, &contract).unwrap();
+        let collect = match scenario {
+            Scenario::Hide => {
+                r#"async function collect() {
+            try { for await (const value of samples()) return value; }
+            catch (e) { return "cancelled"; }
+            finally { calls = 10; }
+        }"#
+            }
+            Scenario::Break => {
+                r#"async function* collect() {
+            let first;
+            for await (const value of samples()) { first = value; break; }
+            yield first;
+            await new Promise(() => {});
+        }"#
+            }
+            Scenario::Immediate => {
+                r#"async function collect() {
+            const id = __exact_turn_host("@stream local/counter#samples", "{}");
+            __exact_turn_host("@close", id);
+            return "closed";
+        }"#
+            }
+            _ => {
+                r#"async function collect() {
+            let rows = "";
+            try { for await (const value of samples()) rows += value; }
+            catch (e) { return rows + "failed"; }
+            return rows + "end";
+        }"#
+            }
+        };
+        let source = MODULE
+            .replace(
+                "yield (await answer())[0];",
+                r#"
+        while (true) {
+            const row = await answer();
+            if (!row.length) return;
+            yield row[0];
+            __exact_turn_host("@next", id);
+        }"#,
+            )
+            .replace(
+                "export { collect,",
+                r#"
+let calls = 0;
+function count() { calls++; return "call " + calls; }
+export { count, collect,"#,
+            );
+        let source = format!("{collect}\n{source}");
+        let range = source.rfind("export {").unwrap()..source.len();
+        let bindings =
+            ["count", "collect", "copyText", "__exactLocalPump"].map(|s| (s.into(), s.into()));
+        let input = BundleInput::admit(&source, range.clone(), &bindings).unwrap();
+        let code = compile_bundle("app.bundle.mjs", &input, Some(range)).unwrap();
+        let (tx, rx) = mpsc::channel();
+        let mut session = Session::boot_with_inputs(
+            &plan.encode(),
+            1,
+            Viewport {
+                width: 390.,
+                height: 844.,
+                font: 16.,
+            },
+            SafeAreaInsets::default(),
+            FixedMeasure,
+            crate::BootInputs {
+                ibc: Some(code.bytes),
+                data_actor: Some((
+                    vec!["collect".into(), "count".into()],
+                    Arc::new(move || {
+                        let _ = tx.send(());
+                    }),
+                )),
+                ..Default::default()
+            },
+        )
+        .unwrap();
+        #[cfg(exact_app_library)]
+        session.install_no_app_libraries(0);
+        #[cfg(exact_app_http)]
+        session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
+        session.take_and_acknowledge_delta();
+        let wake = move |s: &mut Session| {
+            rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+            s.wake_window(2);
+            s.take_and_acknowledge_delta();
+        };
+        wake(&mut session);
+        (session, wake)
+    }
+
+    fn second_button(session: &mut Session) {
+        let scene = session.snapshot();
+        let button = scene
+            .all_reading_order()
+            .into_iter()
+            .filter(|&id| scene.item(id).unwrap().node.kind == exact_scene::Kind::Button as u32)
+            .nth(1)
+            .unwrap();
+        assert!(session.press(
+            scene.header.revision,
+            button,
+            scene.item(button).unwrap().node.generation,
+            2
+        ));
+    }
+
+    #[test]
+    fn sign_out_retires_the_reader_only_on_success() {
+        let (mut session, _) = open(Scenario::Logout);
+        let old = reader(&mut session);
+        for ok in [false, true] {
+            press(&mut session);
+            let bytes = session.take_local_calls();
+            let id = u64::from_le_bytes(bytes[4..12].try_into().unwrap());
+            let mut result = Value::Bool(ok).to_bytes();
+            result.extend(Value::record(vec![]).to_bytes());
+            assert!(session.complete_local_call(id, Some(result), 3));
+            assert_eq!(
+                session.take_local_calls(),
+                if ok { revoked(old) } else { vec![] }
+            );
+        }
+    }
+
+    #[test]
+    fn an_expired_login_ends_the_actor_stream_without_a_navigation_reset() {
+        let (mut session, _) = open(Scenario::Collect);
+        let old = reader(&mut session);
+        session.account_signed_out(2);
+        assert_eq!(session.take_local_calls(), revoked(old));
+        assert!(!session.complete_local_call(old, None, 3));
+    }
+
+    #[test]
+    fn hiding_the_last_caller_runs_its_finally() {
+        let (mut session, wake) = open(Scenario::Hide);
+        let old = reader(&mut session);
+        second_button(&mut session);
+        assert_eq!(session.take_local_calls(), revoked(old));
+        press(&mut session);
+        // The cancelled call and count each post a wake. A single drain may take both.
+        wake(&mut session);
+        wake(&mut session);
+        shown(&session, "Saved: call 11");
+    }
+
+    #[test]
+    fn closing_on_open_never_starts_the_provider() {
+        let (mut session, _) = open(Scenario::Immediate);
+        shown(&session, "Echo: closed");
+        assert!(session.take_local_calls().is_empty());
+    }
+
+    fn first_sample(session: &mut Session) -> u64 {
+        let id = reader(session);
+        assert_eq!(
+            session.publish_local_sample(id, 1, &Value::from("one").to_bytes(), 2),
+            Some(Verdict::Accepted)
+        );
+        id
+    }
+
+    #[test]
+    fn breaking_the_loop_revokes_the_reader() {
+        let (mut session, wake) = open(Scenario::Break);
+        // The generator opens before the first pull enters the loop.
+        wake(&mut session);
+        let old = first_sample(&mut session);
+        wake(&mut session);
+        shown(&session, "Echo: one");
+        assert_eq!(session.take_local_calls(), revoked(old));
+    }
+
+    #[test]
+    fn a_disconnect_while_answering_a_pull_ends_the_client() {
+        for cancelled in [false, true] {
+            let (mut session, wake) = open(Scenario::Collect);
+            let old = first_sample(&mut session);
+            assert!(session.answer_local_call(old, Ok(vec![]), 3));
+            session
+                .data_actor
+                .as_mut()
+                .unwrap()
+                .disconnect_after_pull(cancelled);
+            wake(&mut session);
+            assert!(!session.data_actor.as_ref().unwrap().has_worker());
+        }
+    }
+
+    #[test]
+    fn actor_receives_eof_and_failure_between_pulls() {
+        for (result, expected) in [
+            (Ok(vec![]), "Echo: oneend"),
+            (Err(Some("Unavailable offline")), "Echo: onefailed"),
+        ] {
+            let (mut session, wake) = open(Scenario::Collect);
+            let old = first_sample(&mut session);
+            assert!(session.answer_local_call(old, result, 3));
+            assert!(!session.answer_local_call(old, Ok(vec![]), 3));
+            wake(&mut session);
+            assert!(session.take_local_calls().is_empty());
+            wake(&mut session);
+            shown(&session, expected);
+        }
+    }
+
+    #[test]
+    fn actor_pulls_one_sample_at_a_time_across_calls_and_reset() {
+        let (mut session, wake) = open(Scenario::Collect);
+        let old = reader(&mut session);
+
+        for n in 1..=3 {
+            press(&mut session);
+            wake(&mut session);
+            shown(&session, &format!("Saved: call {n}"));
+            assert!(session.take_local_calls().is_empty());
+        }
+        second_button(&mut session);
+        let frames = session.take_local_calls();
+        let rest = frames.strip_prefix(revoked(old).as_slice()).unwrap();
+        assert_eq!(
+            session.publish_local_sample(old, 1, &Value::from("late").to_bytes(), 2),
+            None
+        );
+        wake(&mut session);
+        let id = if rest.is_empty() {
+            reader(&mut session)
+        } else {
+            u64::from_le_bytes(rest[4..12].try_into().unwrap())
+        };
+        assert_ne!(old, id);
+        let mut rows = String::new();
+        for n in 1..=40 {
+            let row = format!("{n},");
+            let bytes = Value::from(row.as_str()).to_bytes();
+            assert_eq!(session.publish_local_sample(id, n + 1, &bytes, 2), None);
+            assert_eq!(
+                session.publish_local_sample(id, n, &bytes, 2),
+                Some(Verdict::Accepted)
+            );
+            // Even the right sequence must wait for a pull from the loop.
+            assert_eq!(session.publish_local_sample(id, n + 1, &bytes, 2), None);
+            rows.push_str(&row);
+            wake(&mut session);
+            let frame = session.take_local_calls();
+            assert_eq!(
+                frame,
+                [
+                    16u32.to_le_bytes().as_slice(),
+                    &(-(id as i64)).to_le_bytes(),
+                    &2u64.to_le_bytes()
+                ]
+                .concat()
+            );
+            if n == 20 {
+                press(&mut session);
+                wake(&mut session);
+                shown(&session, "Saved: call 1");
+            }
+        }
+        assert!(session.answer_local_call(id, Err(Some("Unavailable offline")), 3));
+        wake(&mut session);
+        shown(&session, &format!("Echo: {rows}failed"));
+    }
+}
+
+#[cfg(all(
+    feature = "data-actor",
+    not(exact_no_actor_modules),
+    not(exact_core_product)
+))]
+#[test]
+fn page_reads_a_stream_beside_a_session_client_and_device_collection() {
+    use std::{
+        fs,
+        sync::{mpsc, Arc},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir_all(root.join("modules/counter/rust")).unwrap();
+    fs::write(root.join("modules/counter/rust/lib.rs"), "").unwrap();
+    fs::write(
+        root.join("modules/counter/module.contract"),
+        "module:\n  stream samples: string lossless(2)\n",
+    )
+    .unwrap();
+    fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"example.reader","name":"Reader"},"packages":["local/counter"],"dataActor":{"scope":"session-reset","sources":["other"]}}"#,
+    ).unwrap();
+    let source = format!("{RETURN}\n{MODULE}").replace("copyText", "other");
+    fs::write(root.join("app.ts"), &source).unwrap();
+    let path = root.join("app.contract");
+    fs::write(
+        &path,
+        r#"use samples from "local/counter"
+type Note = { id: string, title: string }
+collection notes: Note key id origin:
+  order (title)
+component App:
+  resource raw = samples() when false as shape string else empty()
+  resource item = collect() as shape string else empty()
+  resource client = other("ready") as shape string else empty()
+  view:
+    column:
+      text `Client: ${client}`
+      text `Item: ${item}`
+      list virtualized=true height=192 estimated-item-height=48:
+        for note in notes:
+          row height=48:
+            text note.title
+"#,
+    )
+    .unwrap();
+    let contract::PortCompiled::Collection(built) =
+        contract::compile_path_ported_for_target(&path, "android").unwrap()
+    else {
+        panic!()
+    };
+    let app = crate::window::AndroidApp::from_bytes(&built.plan.plan().encode()).unwrap();
+    let files = tempfile::tempdir().unwrap();
+    app.keep_collection(&built.envelope, files.path()).unwrap();
+
+    let range = source.rfind("export {").unwrap()..source.len();
+    let bindings = ["collect", "other", "__exactLocalPump"].map(|name| (name.into(), name.into()));
+    let input = BundleInput::admit(&source, range.clone(), &bindings).unwrap();
+    let code = compile_bundle("app.bundle.mjs", &input, Some(range)).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let notify = move || {
+        let _ = tx.send(());
+    };
+    let mut session = Session::new_in_app_with_hook(
+        &app,
+        1,
+        true,
+        false,
+        "/",
+        None,
+        crate::BootInputs {
+            ibc: Some(code.bytes),
+            data_actor: Some((vec!["other".into()], Arc::new(notify.clone()))),
+            ..Default::default()
+        },
+        Viewport {
+            width: 390.,
+            height: 844.,
+            font: 16.,
+        },
+        SafeAreaInsets::default(),
+        FixedMeasure,
+        notify,
+        |_| Ok(()),
+    )
+    .unwrap();
+    #[cfg(exact_app_library)]
+    session.install_no_app_libraries(0);
+    #[cfg(exact_app_http)]
+    session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
+    while session
+        .snapshot()
+        .all_reading_order()
+        .into_iter()
+        .all(|id| {
+            session
+                .snapshot()
+                .row::<Text>(id)
+                .is_none_or(|(_, text)| text.as_str() != "Client: ready")
+        })
+    {
+        rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap();
+        session.wake_window(1);
+        session.take_and_acknowledge_delta();
+    }
+    let id = reader(&mut session);
+    publish(&mut session, id);
+    session.take_and_acknowledge_delta();
+    shown(&session, "Item: first");
 }

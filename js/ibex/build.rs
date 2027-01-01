@@ -9,6 +9,11 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(system_display_names)");
     println!("cargo:rustc-check-cfg=cfg(exact_no_actor_modules)");
     let os = env::var("CARGO_CFG_TARGET_OS").unwrap();
+    println!("cargo:rustc-check-cfg=cfg(exact_script_streams)");
+    // Android selects module readers from the app's bytecode in hybrid/build.sh.
+    if os != "android" {
+        println!("cargo:rustc-cfg=exact_script_streams");
+    }
     if !matches!(os.as_str(), "ios" | "macos" | "android" | "windows") {
         return;
     }

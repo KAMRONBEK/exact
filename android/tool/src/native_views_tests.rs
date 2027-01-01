@@ -469,6 +469,19 @@ fn account_plan_stages_a_browser_session_and_checks_the_provider() {
     // Only an app with `restore` states tells the session whose they are.
     let subject = "\"exactAccount\" -> {\n                out.text(result.subject)\n";
     assert!(!calls.contains(subject));
+    let logout = "\"exactSignOut\" -> {\n                out.boolean(result.ok)\n";
+    assert!(!calls.contains(logout));
+    let actor = app.replacen(
+        '{',
+        r#"{"dataActor":{"scope":"session-reset","sources":["notes"]},"#,
+        1,
+    );
+    std::fs::write(root.join("app.json"), actor).unwrap();
+    let staged = dir.path().join("actor");
+    stage_android_native_views(&plan, &root, &staged).unwrap();
+    assert!(std::fs::read_to_string(staged.join("calls.kt"))
+        .unwrap()
+        .contains(logout));
     let restores = source.replacen(
         "component App:\n",
         "component App:\n  state tab = 0 restore\n",

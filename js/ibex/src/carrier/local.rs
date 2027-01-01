@@ -53,6 +53,7 @@ pub const CLOSE: &str = "@close";
 const STREAM: &str = "@stream ";
 
 /// A stream that the script reads.
+#[cfg(exact_script_streams)]
 struct Reading {
     package: String,
     reply: Shape,
@@ -60,13 +61,20 @@ struct Reading {
     asked: u64,
 }
 
+pub(crate) enum PendingReply {
+    Call(Shape),
+    #[cfg(exact_script_streams)]
+    Read(u64),
+}
+
 pub(crate) struct Host {
     allowed: Rc<LocalAllowedMap>,
-    pub(crate) pending: BTreeMap<u64, Shape>,
+    pub(crate) pending: BTreeMap<u64, PendingReply>,
     pub(crate) requests: Vec<LocalRequest>,
     next: u64,
     pub(crate) response: Option<String>,
     arrays: Option<Arrays>,
+    #[cfg(exact_script_streams)]
     streams: BTreeMap<u64, Reading>,
     pub(crate) actor: Option<Box<dyn turn_host::ActorCalls>>,
     /// Whether a source runs that has yet to wait.
@@ -90,7 +98,8 @@ impl Host {
                 .unwrap_or(package);
             let standard =
                 import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
-            let stream = streams && row.live && import.starts_with("local/");
+            let stream =
+                cfg!(exact_script_streams) && streams && row.live && import.starts_with("local/");
             if !(standard || import.starts_with("local/"))
                 || !(row.send || stream)
                 || operation.contains('.')
@@ -127,6 +136,7 @@ impl Host {
             next: 0,
             response: None,
             arrays: arrays.then(Arrays::default),
+            #[cfg(exact_script_streams)]
             streams: BTreeMap::new(),
             actor: None,
             entering: false,
@@ -139,9 +149,15 @@ impl Host {
     }
 
     /// Queue a request that the script waits for, and return its number.
-    fn ask(&mut self, package: String, operation: &str, reply: Shape, args: Vec<u8>) -> u64 {
+    fn ask(
+        &mut self,
+        package: String,
+        operation: &str,
+        reply: impl FnOnce(u64) -> PendingReply,
+        args: Vec<u8>,
+    ) -> u64 {
         self.next += 1;
-        self.pending.insert(self.next, reply);
+        self.pending.insert(self.next, reply(self.next));
         self.requests.push(LocalRequest {
             id: self.next,
             package,
@@ -153,6 +169,7 @@ impl Host {
     }
 
     /// Ask for another value of an open stream, or close it.
+    #[cfg(exact_script_streams)]
     fn read(
         &mut self,
         op: &str,
@@ -175,8 +192,12 @@ impl Host {
             return Ok(String::new());
         }
         let reading = self.streams.get(&stream).ok_or("the stream is closed")?;
-        let (package, reply) = (reading.package.clone(), reading.reply.clone());
-        let id = self.ask(package, NEXT, reply, args);
+        let id = self.ask(
+            reading.package.clone(),
+            NEXT,
+            |_| PendingReply::Read(stream),
+            args,
+        );
         self.streams.entry(stream).and_modify(|r| r.asked = id);
         Ok(id.to_string())
     }
@@ -196,6 +217,7 @@ impl TurnHost for Host {
         if op == "@discard" {
             return Ok(String::new());
         }
+        #[cfg(exact_script_streams)]
         if matches!(op, NEXT | CLOSE) {
             return self.read(op, text, given);
         }
@@ -216,15 +238,25 @@ impl TurnHost for Host {
             None => return Err(format!("{op} takes no arguments")),
         };
         let args = Arrays::send(given, Value::list(args).to_bytes());
-        let id = self.ask(package.clone(), operation, result.clone(), args);
+        #[cfg(exact_script_streams)]
         if op.starts_with(STREAM) {
-            let reading = Reading {
-                package: package.clone(),
-                reply: result.clone(),
-                asked: id,
-            };
-            self.streams.insert(id, reading);
+            let id = self.ask(package.clone(), operation, PendingReply::Read, args);
+            self.streams.insert(
+                id,
+                Reading {
+                    package: package.clone(),
+                    reply: result.clone(),
+                    asked: id,
+                },
+            );
+            return Ok(id.to_string());
         }
+        let id = self.ask(
+            package.clone(),
+            operation,
+            |_| PendingReply::Call(result.clone()),
+            args,
+        );
         Ok(id.to_string())
     }
 
@@ -492,7 +524,7 @@ impl Host {
         id: u64,
         result: Result<Vec<u8>, CallFailure>,
     ) -> Result<(), String> {
-        let shape = self
+        let reply = self
             .pending
             .remove(&id)
             .ok_or("unknown or duplicate provider completion")?;
@@ -502,7 +534,22 @@ impl Host {
                 None => &bytes,
             };
             let v = Value::from_bytes(value).map_err(|e| Self::unavailable(e.to_string()))?;
-            to_json(&v, &shape).map_err(Self::unavailable)
+            match reply {
+                PendingReply::Call(shape) => to_json(&v, &shape),
+                #[cfg(exact_script_streams)]
+                PendingReply::Read(open) => {
+                    let reader = self
+                        .streams
+                        .get(&open)
+                        .ok_or_else(|| Self::unavailable("the stream is closed".into()))?;
+                    let json = to_json(&v, &reader.reply);
+                    if matches!(&v, Value::List(items) if items.is_empty()) {
+                        self.streams.remove(&open);
+                    }
+                    json
+                }
+            }
+            .map_err(Self::unavailable)
         });
         self.response = Some(match payload {
             Ok(json) => format!("{id}:+{json}"),
@@ -1284,6 +1331,24 @@ mod tests {
         let config = EngineConfig::default();
         let carrier = IbexAppCarrier::from_plan(b.finish().unwrap(), ibc, config).unwrap();
         let carrier = carrier.with_local_streams();
+        let host = Host::open(&carrier).unwrap();
+        let mut host = host.borrow_mut();
+        let open = host
+            .request("@stream local/probe#wait", "{}")
+            .unwrap()
+            .parse()
+            .unwrap();
+        assert!(host.streams.contains_key(&open));
+        host.complete(open, Ok(Value::list(vec![Value::Number(1.)]).to_bytes()))
+            .unwrap();
+        let next = host
+            .request(NEXT, &open.to_string())
+            .unwrap()
+            .parse()
+            .unwrap();
+        host.complete(next, Ok(Value::list(vec![]).to_bytes()))
+            .unwrap();
+        assert!(!host.streams.contains_key(&open));
         let sent = |n: f64| Ok(Value::list(vec![Value::Number(n)]).to_bytes());
 
         let (mut call, first) = start_pending(&carrier, 1.);

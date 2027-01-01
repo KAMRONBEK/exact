@@ -168,7 +168,7 @@ pub(crate) fn from_manifest(
             errors
         };
         if !file.collections().is_empty() && !collection_actor {
-            return Err(error("This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux keep the collection on the device. Remove dataActor or the collection.".into()));
+            return Err(error("This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux or Android keep the collection on the device. Remove dataActor or the collection.".into()));
         }
         check_prerender(app_root, file, plan, &actor).map_err(error)?;
         for name in actor {

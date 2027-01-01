@@ -246,7 +246,7 @@ export function exchange(op:string, args:()=>unknown, sent?:(id:string)=>void):P
 export function stream(op:string, args:()=>unknown, decode:(value:any)=>unknown):AsyncIterable<any> {
     return { [Symbol.asyncIterator]() {
         let opened="", asked="", ended=false;
-        let last:Promise<any>=Promise.resolve();
+        let last:Promise<any> | undefined;
         const close=() => {
             if (ended) return;
             ended=true;
@@ -269,7 +269,8 @@ export function stream(op:string, args:()=>unknown, decode:(value:any)=>unknown)
             }
         };
         return {
-            next: () => last=last.then(step,step),
+            // Open while the source still owns this turn. Queue later pulls behind the first.
+            next: () => last=last ? last.then(step,step) : step(),
             return: async (value?:any) => { close(); return {done:true,value}; },
         };
     } };

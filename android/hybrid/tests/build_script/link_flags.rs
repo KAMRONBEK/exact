@@ -62,28 +62,47 @@ fn a_release_core_keeps_open_reads_for_the_apps_that_have_them() {
 }
 
 #[test]
-fn script_readers_need_both_bytecode_and_a_module_stream() {
-    let line = super::BUILD
-        .lines()
-        .find(|line| line.contains("--cfg exact_script_streams"))
+fn script_readers_link_where_an_app_reads_a_stream_or_can_later() {
+    let start = super::BUILD
+        .find("if [ \"$dev_host\" = 1 ] || { [ \"$app_ibc\" = 1 ]")
         .unwrap();
-    let probe = format!(
-        r#"set -eu
-provider_flag() {{ test "$1" = module_streams && echo "$streams"; }}
-rustflags=
-{line}
-echo "$rustflags""#
-    );
-    for (ibc, streams) in [("0", "1"), ("1", "0"), ("1", "1")] {
+    let block = &super::BUILD[start..];
+    let block = &block[..block.find("\nfi\n").unwrap() + 4];
+    let provider = include_str!("../../provider-flags.sh");
+    let provider = &provider[provider.find("provider_flag() {").unwrap()..];
+    let provider = &provider[..provider.find("\n}\n").unwrap() + 3];
+    let stage = tempfile::tempdir().unwrap();
+    let probe = format!("set -eu\n{provider}rustflags=\n{block}echo \"$rustflags\"");
+    for (host, updates, ibc, metadata, reads) in [
+        ("0", "0", "0", "", false),
+        ("0", "0", "1", "module_streams=0\n", false),
+        ("0", "0", "1", "module_streams=1\n", true),
+        ("0", "1", "0", "", false),
+        ("0", "1", "1", "module_streams=0\n", true),
+        // The first app of this host has no TypeScript, so nothing reports its streams.
+        ("1", "0", "0", "", true),
+        ("1", "0", "1", "module_streams=0\n", true),
+    ] {
+        std::fs::write(stage.path().join("providers.meta"), metadata).unwrap();
         let output = std::process::Command::new("/bin/sh")
             .args(["-c", &probe])
-            .envs([("has_ibc", ibc), ("streams", streams)])
+            .envs([
+                ("dev_host", host),
+                ("app_ibc", ibc),
+                ("has_delivery", updates),
+            ])
+            .env("stage", stage.path())
             .output()
             .unwrap();
         assert!(output.status.success());
+        assert_eq!(String::from_utf8_lossy(&output.stderr), "");
         let flags = String::from_utf8(output.stdout).unwrap();
         for flag in ["exact_script_streams", "exact_data_actor"] {
-            assert_eq!(flags.contains(flag), ibc == "1" && streams == "1");
+            assert_eq!(
+                flags.contains(flag),
+                reads,
+                "{host} {updates} {ibc} {metadata}"
+            );
         }
     }
 }

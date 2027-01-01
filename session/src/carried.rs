@@ -816,12 +816,10 @@ fn compile_ts_module(
         .publication_declarations_excluding(plan, true, false, exclude_sources)?
         .ok_or("missing TypeScript declarations for app.ts")?;
     match map.tested() {
-        None | Some("ios" | "macos") => {
+        None | Some("ios" | "macos" | "android") => {
             map.declare_stream_reads(plan, &mut declarations.text, true)
         }
-        Some("android" | "linux" | "windows") => {
-            map.declare_stream_reads(plan, &mut declarations.text, false)
-        }
+        Some("linux" | "windows") => map.declare_stream_reads(plan, &mut declarations.text, false),
         _ => {}
     }
     let mut sources =

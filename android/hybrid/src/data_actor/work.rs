@@ -156,7 +156,7 @@ pub(super) fn spawn(
         Work {
             #[cfg(exact_app_secrets)]
             secrets,
-            app: app.with_local_arrays(),
+            app: crate::local_calls::configure(app),
             #[cfg(exact_app_http)]
             instance: vm.instance(),
             vm,
@@ -433,6 +433,7 @@ impl Work {
         let dispatched = Ok(());
         #[cfg(not(exact_no_actor_modules))]
         self.modules.finish_turn(
+            &self.calls,
             &mut self.vm,
             std::mem::take(&mut self.activated),
             &mut batch,
