@@ -392,7 +392,62 @@ pub(super) fn replace_dylib(compiled: &Path, bundle: &Path) -> Result<()> {
     Ok(replaced?)
 }
 
-/// Reads the running session's current URL from the edit socket before an `app.rs` restart.
+#[derive(serde::Deserialize, Debug)]
+pub(super) struct LiveReport {
+    pid: u32,
+    pub applied: Option<String>,
+    pub refused: Option<String>,
+    reason: Option<String>,
+}
+
+impl IosRunner {
+    pub(super) fn report_live(&mut self) -> Option<LiveReport> {
+        self.edit_key.as_ref()?;
+        let dir = self.listener.as_ref()?.path();
+        let path = dir.join("live.json.status");
+        if !path.is_file() {
+            return None;
+        }
+        // Claim one complete report. A newer one can arrive while we read it.
+        let claimed = dir.join("reported");
+        std::fs::rename(path, &claimed).ok()?;
+        let report: LiveReport =
+            serde_json::from_reader(std::fs::File::open(claimed).ok()?).ok()?;
+        let pid = report.pid;
+        if self.launched_pid != Some(pid) {
+            // An external launch can resume this installation.
+            if !super::pid_alive(pid) {
+                return None;
+            }
+            self.launched_pid = Some(pid);
+            if self.logs_enabled {
+                if let Err(why) = self.restart_logs() {
+                    eprintln!("exact dev (iOS): {why}");
+                }
+            }
+        }
+        if report.applied.is_none() && report.refused.is_none() {
+            return None;
+        }
+        let shown = report.applied.as_deref().unwrap_or("the installed bundle");
+        if let Some(id) = &report.refused {
+            let why = report
+                .reason
+                .as_deref()
+                .unwrap_or("could not open the current page");
+            eprintln!("exact dev (iOS): refused revision {id} ({why}). Still showing {shown}. Retrying [pid {pid}]");
+        } else {
+            eprintln!("exact dev (iOS): applied revision {shown} [pid {pid}]");
+        }
+        Some(report)
+    }
+}
+
+pub(super) fn saved_url(dir: &Path) -> Option<String> {
+    launch_url(&std::fs::read_to_string(dir.join("url")).ok()?)
+}
+
+/// A running socket host can answer even before it has presented the page.
 #[cfg(unix)]
 pub(super) fn current_url(dir: &Path) -> Option<String> {
     use std::{
@@ -407,17 +462,18 @@ pub(super) fn current_url(dir: &Path) -> Option<String> {
     socket.write_all(&0u32.to_be_bytes()).ok()?;
     let mut reply = String::new();
     BufReader::new(socket).read_line(&mut reply).ok()?;
-    let raw = serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"]
-        .as_str()?
-        .trim()
-        .to_owned();
+    launch_url(serde_json::from_str::<serde_json::Value>(&reply).ok()?["url"].as_str()?)
+}
+
+fn launch_url(raw: &str) -> Option<String> {
+    let raw = raw.trim();
     if raw.is_empty() {
         return None;
     }
     if raw.starts_with('/') {
         Some(format!("exact3://{raw}"))
     } else if raw.contains("://") {
-        Some(raw)
+        Some(raw.to_owned())
     } else {
         Some(format!("exact3:///{raw}"))
     }

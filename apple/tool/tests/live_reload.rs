@@ -109,6 +109,13 @@ import UIKit
 #if LINKED_LIVE
 import CryptoKit
 let approval = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+let status = approval.appendingPathExtension("status")
+func reported(_ applied: String, _ refused: String? = nil) -> Bool {{
+  guard let bytes = try? Data(contentsOf: status),
+    let reply = try? JSONSerialization.jsonObject(with: bytes) as? [String: Any]
+  else {{ return false }}
+  return reply["applied"] as? String == applied && reply["refused"] as? String == refused
+}}
 func exact_session_url(_ session: UnsafeMutableRawPointer, _ output: Int) -> String {{ "/detail?q=1" }}
 func stringBytes(_ fetch: (Int) -> String) -> String {{ fetch(0) }}
 func approve(_ number: Int, mismatch: String = "") {{
@@ -203,7 +210,10 @@ struct LiveReloadCheck {{
     var commits: [LiveDevRevision] = []
 
     #if LINKED_LIVE
-    defer {{ try? FileManager.default.removeItem(at: approval) }}
+    defer {{
+      try? FileManager.default.removeItem(at: approval)
+      try? FileManager.default.removeItem(at: status)
+    }}
     precondition(LiveDevReloader.serverBaseURL() == nil)
     approve(1)
     #endif
@@ -230,6 +240,9 @@ struct LiveReloadCheck {{
     precondition(reloader.currentRevision?.plan == Data("EXPL-plan-1".utf8))
     precondition(reloader.currentRevision?.ibc == Data("IBC0-code-1".utf8))
 
+    #if LINKED_LIVE
+    precondition(reported("rev-1", "rev-2"), "missing report of incomplete revision")
+    #endif
     // 3. Switch server to rev-3 (complete pair). Must recover and commit rev-3.
     _ = try! await URLSession.shared.data(from: URL(string: "http://127.0.0.1:{port}/__test/set/rev-3")!)
     let screen = ScreenController()
@@ -266,11 +279,20 @@ struct LiveReloadCheck {{
     check(screen.candidate?.disposed == true && screen.candidate?.superview == nil, "kept refused view")
     check(screen.launchTransports.isEmpty, "kept unused transport after refusal")
     check(reloader.currentRevision?.id == "rev-1", "lost previous revision")
+    #if LINKED_LIVE
+    check(reported("rev-1", "rev-3"), "did not report the refused open")
+    try! FileManager.default.removeItem(at: status)
+    _ = await reloader.pollOnce(base: base) {{ _ in false }}
+    check(!FileManager.default.fileExists(atPath: status.path), "reported every retry")
+    #endif
     screen.refuse = false
     let ok3 = await reloader.pollOnce(base: base) {{ rev in
       commits.append(rev)
       return screen.reloadLiveDevSessions()
     }}
+    #if LINKED_LIVE
+    check(reported("rev-3"), "did not report recovery on the same revision")
+    #endif
     check(screen.launches == 0, "repeated launch work")
     check(screen.sessions.first?.interactiveLocation == "/detail?q=1", "lost current page")
     check(screen.sessions.first?.transport !== transport, "reused retired transport")

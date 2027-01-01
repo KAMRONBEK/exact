@@ -59,6 +59,29 @@ final class LiveDevReloader {
   private var active: LiveDevRevision?
   private let session: URLSession
 
+  #if LINKED_LIVE
+    private struct Report: Encodable, Equatable {
+      let pid = ProcessInfo.processInfo.processIdentifier
+      let applied: String?
+      let refused: String?
+      let reason: String?
+    }
+
+    private var lastReport: Report?
+
+    private func report(refused: String? = nil, reason: String? = nil) {
+      let reply = Report(applied: active?.id, refused: refused, reason: reason)
+      guard reply != lastReport, let path = argument("--live-revision") else { return }
+      do {
+        let file = URL(fileURLWithPath: path).appendingPathExtension("status")
+        try JSONEncoder().encode(reply).write(to: file, options: .atomic)
+        lastReport = reply
+      } catch {
+        NSLog("Exact cannot report the live revision: %@", error.localizedDescription)
+      }
+    }
+  #endif
+
   static func attached(to screen: ScreenController) -> LiveDevReloader? {
     objc_getAssociatedObject(screen, key) as? LiveDevReloader
   }
@@ -120,6 +143,10 @@ final class LiveDevReloader {
   func startIfConfigured(bundle: Bundle = .main) {
     guard pollTask == nil, let base = Self.serverBaseURL(from: bundle) else { return }
     NSLog("Exact live dev: listening to %@", base.absoluteString)
+    #if LINKED_LIVE
+      // A save can need this process before it has a revision to report.
+      report()
+    #endif
     pollTask = Task { @MainActor [weak self] in
       await self?.pollLoop(base: base)
     }
@@ -150,12 +177,14 @@ final class LiveDevReloader {
     return data
   }
 
+  private static func validID(_ id: String) -> Bool {
+    !id.isEmpty && id.allSatisfy { $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") }
+  }
+
   /// Fetch one complete revision (manifest, plan, and any required bytecode).
   /// Returns nil without mutating `active` if any required artifact is missing, mismatched, or invalid.
   func fetchCompleteRevision(base: URL, expectedRevision: String) async -> LiveDevRevision? {
-    guard !expectedRevision.isEmpty,
-      expectedRevision.allSatisfy({ $0.isASCII && ($0.isLetter || $0.isNumber || $0 == "-") })
-    else { return nil }
+    guard Self.validID(expectedRevision) else { return nil }
     let prefix = "/__exact_dev/ios/\(expectedRevision)/"
     func artifact(_ name: String, magic: [UInt8]? = nil) async -> Data? {
       guard let url = URL(string: base.absoluteString + prefix + name) else { return nil }
@@ -193,6 +222,11 @@ final class LiveDevReloader {
     else { return false }
 
     guard let candidate = await fetchCompleteRevision(base: base, expectedRevision: rev) else {
+      #if LINKED_LIVE
+        if !Task.isCancelled, Self.validID(rev) {
+          report(refused: rev, reason: "incomplete or invalid download")
+        }
+      #endif
       return false
     }
     #if LINKED_LIVE
@@ -200,11 +234,16 @@ final class LiveDevReloader {
     #endif
     let previous = active
     active = candidate
-    if previous == nil && candidate.matchesBundle { return true }
-    if !onCommit(candidate) {
+    if !(previous == nil && candidate.matchesBundle) && !onCommit(candidate) {
       active = previous
+      #if LINKED_LIVE
+        if !Task.isCancelled { report(refused: rev, reason: "could not open the current page") }
+      #endif
       return false
     }
+    #if LINKED_LIVE
+      report()
+    #endif
     return true
   }
 

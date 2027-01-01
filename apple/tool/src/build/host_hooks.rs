@@ -30,6 +30,7 @@ impl SwiftHooks {
         sources: &mut Vec<std::path::PathBuf>,
         header: &mut String,
     ) {
+        sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
         if self.linked_live {
             sources.swift(true, "development/LiveReload");
         } else if own.phone || saves {
@@ -241,6 +242,10 @@ extension FocusGroup {
                 self.uniform,
                 out,
             );
+        }
+        if self.tier2_text && !self.appearance {
+            // GlyphInks can link without the fallback from Style.swift.
+            out.push_str("@inline(__always) func platformPair<T>(_: T, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? { nil }\n");
         }
         if self.press_detail {
             let _ = writeln!(out, "let sendsPressPointer = {}", self.press_pointer);

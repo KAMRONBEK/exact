@@ -1,5 +1,7 @@
 import UIKit
 
+private func saveSimulatorURL(_: some StringProtocol) {}
+
 /// The `start_url` of app.json, unless it is the root (LLP 1212.003 D2).
 func freshWindowLocation(_: ScreenController) -> String {
   Bundle.main.object(forInfoDictionaryKey: "ExactStartLocation") as? String ?? "exact3:///"
@@ -71,6 +73,7 @@ class WindowHost {
     committedTargetId = target
     committedScene = sceneId
     if let scene {
+      saveSimulatorURL(canonical)
       let conditions = UISceneActivationConditions()
       conditions.canActivateForTargetContentIdentifierPredicate = NSPredicate(
         format: "NOT (self BEGINSWITH %@)", Self.newTargetPrefix)

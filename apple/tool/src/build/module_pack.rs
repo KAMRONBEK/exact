@@ -187,6 +187,7 @@ fn package_resources(app: &Path, own: &BTreeSet<&OsStr>) -> Result<BTreeMap<Path
             if dir == app
                 && path.file_name() != Some(OsStr::new("Frameworks"))
                 && !path.ends_with("Metadata.appintents")
+                && !path.ends_with("PlugIns")
                 && (own || path.extension().is_none_or(|e| e != "bundle"))
             {
                 continue;
@@ -245,8 +246,9 @@ impl SimulatorLink {
         };
         write(Path::new(name), &old.executable, true)?;
         for (path, bytes) in &old.resources {
-            let executable = (path.parent() == Some(Path::new("Frameworks"))
-                && path.extension() == Some(OsStr::new("dylib")))
+            let executable = path == &Path::new(widgets::EXTENSION).join("ExactWidgets")
+                || (path.parent() == Some(Path::new("Frameworks"))
+                    && path.extension() == Some(OsStr::new("dylib")))
                 || path.starts_with("Frameworks")
                     && path.parent().is_some_and(|dir| {
                         dir.extension() == Some(OsStr::new("framework"))
@@ -378,7 +380,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     };
     let executable = bundle.join(&plist.executable_name);
     let alarm = exact_module_schema::local::alarm_countdown(app, plan)?;
-    let reuse = reuse.filter(|_| simulator && !alarm);
+    let reuse = reuse.filter(|_| simulator);
     let mut pending = None;
     if let Some(cache) = reuse {
         let inputs = packages.simulator_inputs(app, &work)?;
@@ -415,6 +417,18 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ),
                 ("linker".into(), sha256_hex(&fs::read(linker)?)),
             ]);
+            if alarm {
+                inputs.extend([
+                    (
+                        "countdown widget".into(),
+                        widgets::extension_info(plist, true).to_string(),
+                    ),
+                    (
+                        "countdown entitlements".into(),
+                        entitlements.alarm_extension(manifest).plist(true),
+                    ),
+                ]);
+            }
             if simulator
                 && resident::Resident::live_server(map.preview_launch().is_some(), false).is_some()
             {
@@ -424,6 +438,9 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 )?;
             }
             if cache.restore(&inputs, bundle, &plist.executable_name)? {
+                if alarm {
+                    widgets::alarms::declare(plist);
+                }
                 packages.copy_bundles(bundle)?;
                 packages.write_receipt(&ctx)?;
                 fs::remove_dir_all(&work)?;

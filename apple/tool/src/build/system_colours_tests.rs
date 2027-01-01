@@ -458,3 +458,18 @@ component Board:
         assert!(sources.iter().any(|path| path.ends_with(name)), "{name}");
     }
 }
+
+#[test]
+fn balanced_text_without_styling_links_the_paint_fallback_once() {
+    for appearance in [false, true] {
+        let mut swift = String::new();
+        crate::build::swift_hooks::SwiftHooks {
+            tier2_text: true,
+            appearance,
+            ..Default::default()
+        }
+        .emit(&mut swift);
+        // Style.swift brings its own.
+        assert_eq!(swift.contains("func platformPair<"), !appearance);
+    }
+}

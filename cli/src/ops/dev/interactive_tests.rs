@@ -1,6 +1,8 @@
 use super::*;
 use std::thread;
 
+#[cfg(target_os = "macos")]
+mod module_link;
 mod previews;
 
 fn probe_simulator() -> HumanSimulator {
@@ -1224,7 +1226,7 @@ fn linked_simulator_follows_http_revisions() {
         fs::create_dir_all(module.join("ios")).unwrap();
         fs::write(
             dir.join("app.json"),
-            r#"{"app":{"id":"org.example.live","name":"Live"},"start_url":"/sheet","packages":["local/meter"]}"#,
+            r#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"]}"#,
         )
         .unwrap();
         fs::write(
@@ -1268,14 +1270,14 @@ private final class Label: LocalMeter_MeterLabel {
         let source = r#"use Display from "./display.contract" by platform
 routes nav:
   home "/" Home:
-    sheet "/sheet" modal Sheet
+    sheet "/detail" modal Sheet
 component App:
   view:
     main width="100%" height="100%":
       outlet
 component Home(visitId: string):
   view:
-    text "Home"
+    Display(value="Home")
 component Sheet(visitId: string):
   resource word = words() as shape string
   view:
@@ -1315,15 +1317,35 @@ component Display(value: string):
             standalone
         );
         runner.stamp_and_launch(host).unwrap();
+        // Open a non-default URL without the confirmation alert from simctl openurl.
+        let id = ios::bundle_id(dir, &runner.preflight(io::sink()).unwrap()).unwrap();
+        let approval = runner.listener.as_ref().unwrap().path().join("live.json");
+        runner.launched_pid = interactive::relaunch_with_edits(
+            runner.active_sim.as_ref().unwrap(),
+            &id,
+            "exact3:///detail",
+            Some(&approval),
+        )
+        .unwrap();
         let pid = runner.launched_pid.unwrap();
         let mut inputs = InputWatch::new(dir);
-        let mut save = |runner: &mut IosRunner, expected: &str| {
+        let mut save = |runner: &mut IosRunner, expected: &str, refused: Option<&str>| {
+            let pid = runner.launched_pid.unwrap();
             let build = server.rebuild();
             assert!(build.passed, "{}", build.summary);
             runner.reload(None).unwrap();
             assert_eq!(runner.launched_pid, Some(pid));
             let start = Instant::now();
-            while fs::read_to_string(&shown).ok().as_deref() != Some(expected) {
+            let mut reported = false;
+            while !reported || fs::read_to_string(&shown).ok().as_deref() != Some(expected) {
+                if let Some(report) = runner.report_live() {
+                    assert_eq!(report.refused.as_ref(), refused.map(|_| &build.revision));
+                    assert_eq!(
+                        report.applied.as_deref(),
+                        Some(refused.unwrap_or(&build.revision))
+                    );
+                    reported = true;
+                }
                 assert!(
                     pid_alive(pid) && start.elapsed() < Duration::from_secs(60),
                     "waiting for {expected}, saw {:?}",
@@ -1333,13 +1355,33 @@ component Display(value: string):
                 server.advance_ios(true);
                 thread::sleep(Duration::from_millis(50));
             }
+            build.revision
         };
-        save(&mut runner, "first: label");
+        save(&mut runner, "first: label", None);
+        let wait_detail = |expected| {
+            let start = Instant::now();
+            loop {
+                let label = fs::read_to_string(&shown).unwrap_or_default();
+                if label == expected {
+                    break;
+                }
+                assert!(
+                    start.elapsed() < Duration::from_secs(20),
+                    "expected {expected} at /detail, saw {label}"
+                );
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
         fs::write(&entry, source.replace(": label", ": changed")).unwrap();
-        save(&mut runner, "first: changed");
+        save(&mut runner, "first: changed", None);
         let changed = "export const words = (): string => JSON.stringify(2).normalize();";
         fs::write(&script, changed).unwrap();
-        save(&mut runner, "2: changed");
+        let current = save(&mut runner, "2: changed", None);
+        // The candidate compiles, but it cannot open the page on screen.
+        fs::write(&entry, source.replace("/detail", "/other")).unwrap();
+        save(&mut runner, "2: changed", Some(&current));
+        fs::write(&entry, source.replace(": label", ": changed")).unwrap();
+        save(&mut runner, "2: changed", None);
         fs::write(&script, "export const words = (").unwrap();
         assert!(runner.reload(None).is_err());
         assert!(pid_alive(pid));
@@ -1352,14 +1394,51 @@ component Display(value: string):
         .unwrap();
         runner.reload(None).unwrap();
         assert_ne!(runner.launched_pid, Some(pid));
-        if !standalone {
-            fs::create_dir(module.join("ios/Frameworks")).unwrap();
-            runner.reload(None).unwrap();
-            assert!(runner.edit_key.is_none() && runner.listener.is_none());
-            let uncacheable = runner.launched_pid.unwrap();
-            fs::write(&entry, source).unwrap();
-            runner.reload(None).unwrap();
-            assert_ne!(runner.launched_pid.unwrap(), uncacheable);
+        wait_detail("2: CHANGED");
+        assert_eq!(
+            ios::saved_url(runner.listener.as_ref().unwrap().path()).as_deref(),
+            Some("exact3:///detail")
+        );
+        fs::write(&shown, "").unwrap();
+        let installed = runner.launched_pid;
+        let relaunched = exact_apple_tool::simulator::simctl(&[
+            "launch",
+            "--terminate-running-process",
+            &sim,
+            &id,
+        ])
+        .unwrap();
+        wait_detail("2: CHANGED");
+        let start = Instant::now();
+        while runner.launched_pid == installed {
+            runner.report_live();
+            assert!(
+                start.elapsed() < Duration::from_secs(25),
+                "external launch did not reconnect"
+            );
+            thread::sleep(Duration::from_millis(50));
         }
+        assert!(relaunched
+            .trim()
+            .ends_with(&runner.launched_pid.unwrap().to_string()));
+        if !standalone {
+            let compile_framework = module_link::with_countdown(dir, &module);
+            compile_framework(1);
+            assert!(matches!(
+                runner.preflight(io::sink()).unwrap(),
+                InteractiveHost::Modules
+            ));
+            let old = runner.launched_pid;
+            runner.reload(None).unwrap();
+            let linked = runner.launched_pid;
+            assert_ne!(linked, old);
+            assert!(runner.edit_key.is_some());
+            fs::write(&entry, source).unwrap();
+            save(&mut runner, "2: LABEL", None);
+            compile_framework(2);
+            runner.reload(None).unwrap();
+            assert_ne!(runner.launched_pid, linked);
+        }
+        exact_apple_tool::simulator::simctl(&["uninstall", &sim, &id]).unwrap();
     }
 }

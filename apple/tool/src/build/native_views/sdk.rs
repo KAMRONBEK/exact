@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 mod binary;
 mod stage;
-pub(super) use stage::captures_source_location;
+pub(super) use stage::{captures_source_location, stage_frameworks};
 
 pub(super) fn run(program: &str, args: &[String]) -> crate::Result<String> {
     crate::run_in(Path::new("."), program, args)

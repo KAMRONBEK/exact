@@ -694,13 +694,6 @@ impl Packages {
                     provider.package
                 )));
             }
-            let frameworks = provider.directory.join("Frameworks");
-            if frameworks.is_symlink() || frameworks.try_exists()? {
-                return Ok(Err(format!(
-                    "{} has frameworks",
-                    named(&provider.directory)
-                )));
-            }
         }
 
         let mut inputs = Vec::new();
@@ -739,6 +732,9 @@ impl Packages {
             }
         }
         for provider in &mut self.providers {
+            super::sdk::stage_frameworks(&provider.directory, &mut |path| {
+                stage(path, &mut inputs).map(drop)
+            })?;
             let declaration = provider.directory.with_file_name("module.contract");
             if declaration.is_file() {
                 stage(&declaration, &mut inputs)?;

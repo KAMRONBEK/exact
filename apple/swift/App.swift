@@ -198,10 +198,11 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     }
   #endif
 }
+private func simulatorArgument(_: some StringProtocol) -> String? { nil }
 func argument(_ name: String) -> String? {
   guard let index = CommandLine.arguments.firstIndex(of: name),
     index + 1 < CommandLine.arguments.count
-  else { return nil }
+  else { return simulatorArgument(name) }
   return CommandLine.arguments[index + 1]
 }
 /// A reported docked rectangle can be smaller than the bottom safe area.

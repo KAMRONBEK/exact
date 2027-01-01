@@ -274,8 +274,22 @@ component App:
         changed_input(&named.unwrap(), &removed),
         Some("resource bundles")
     );
-    fs::create_dir(module.join("ios/Frameworks")).unwrap();
-    why("modules/item-entry/ios has frameworks");
+    let framework = module.join("ios/Frameworks/iphonesimulator/Meter.framework");
+    let binary = framework.join("Meter");
+    fs::create_dir_all(&framework).unwrap();
+    fs::write(&binary, "first").unwrap();
+    let original = inputs("first").1.unwrap();
+    assert_eq!(original, inputs("second").1.unwrap());
+    fs::write(framework.join(".DS_Store"), "Finder").unwrap();
+    assert_eq!(original, inputs("first").1.unwrap());
+    fs::write(&binary, "next").unwrap();
+    let changed = inputs("second").1.unwrap();
+    assert_eq!(
+        changed_input(&original, &changed),
+        Some("modules/item-entry/ios/Frameworks/iphonesimulator/Meter.framework/Meter")
+    );
+    fs::write(framework.join("Info.plist"), "new").unwrap();
+    assert_ne!(changed, inputs("second").1.unwrap());
 }
 
 #[test]
@@ -307,12 +321,15 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let span = Path::new("Frameworks/libswiftCompatibilitySpan.dylib");
     let binary = Path::new("Frameworks/Records.framework/Records");
     let intents = Path::new("Metadata.appintents/extract.actionsdata");
+    let widget = Path::new(widgets::EXTENSION).join("ExactWidgets");
+    let widget = widget.as_path();
     let privacy = Path::new("Records_Records.bundle/PrivacyInfo.xcprivacy");
     let nested = Path::new("Words_Words.bundle/en.lproj/Localizable.strings");
     for (path, text) in [
         (binary, "code"),
         (span, "runtime"),
         (intents, "shortcuts"),
+        (widget, "countdown"),
         (privacy, "privacy"),
         (nested, "words"),
         (Path::new("Assets/Info.plist"), "the app's own"),
@@ -328,7 +345,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     let resources = package_resources(app.path(), &own).unwrap();
     assert_eq!(
         resources.keys().collect::<Vec<_>>(),
-        [binary, span, intents, privacy, nested]
+        [binary, span, intents, widget, privacy, nested]
     );
 
     let key = |lock: &str| vec![("modules/Package.resolved".to_owned(), lock.to_owned())];
@@ -344,7 +361,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
     assert_eq!(fs::read_dir(next.path()).unwrap().count(), 0);
     assert!(link.restore(&key("a1"), next.path(), "Meter").unwrap());
     #[cfg(unix)]
-    for binary in [binary, span] {
+    for binary in [binary, span, widget] {
         use std::os::unix::fs::PermissionsExt;
         assert_ne!(
             fs::metadata(next.path().join(binary))
@@ -360,6 +377,7 @@ fn a_reused_link_brings_back_the_resources_of_the_swift_packages() {
         (binary, "code"),
         (span, "runtime"),
         (intents, "shortcuts"),
+        (widget, "countdown"),
         (privacy, "privacy"),
         (nested, "words"),
     ] {
