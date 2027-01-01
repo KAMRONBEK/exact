@@ -232,10 +232,15 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         true => "{}",
         false => "moduleEvents",
     };
+    // The page can retire during the import, before it can cancel a local preload.
+    let retired = pick(
+        m.loaders.keys().any(|id| id.starts_with("local/")),
+        "if(hidden)$modHost.destroy();else ",
+    );
     // Start the import after the session script returns. Otherwise V8 can reparse
     // that script to find the source positions of the callers on the stack.
     format!(
-        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{events},{{configs:{configs},grants:{grants}{login}{page_sources}}});$modHost(r);return $modHost;}});\
+        "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{events},{{configs:{configs},grants:{grants}{login}{page_sources}}});{retired}$modHost(r);return $modHost;}});\
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
         function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\

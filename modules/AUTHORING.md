@@ -6585,11 +6585,13 @@ class ItemEntry {
 export const roster = { "item-entry": { view: ItemEntry } }
 ```
 
-After the page opens, it fetches the code of the app's own modules when it is
-idle, so a page that goes offline later can still show their views and call
-their operations. If the connection is lost before that, the view shows
-“View unavailable. Retry”. Load a file that the module fetches itself, such as
-a font or a WebAssembly binary, before the person needs it offline.
+When the page mounts, it waits up to two seconds for idle time before
+fetching the code of the app's own modules. A view or a call that needs a
+module sooner starts the download at once. Once the code arrives, the page
+can show the view or make the call offline. If the connection is lost
+before that, the view shows “View unavailable. Retry”. Load a file that
+the module fetches itself, such as a font or a WebAssembly binary, before
+the person needs it offline.
 
 A view also shows “View unavailable. Retry” when its `constructor` or
 `setProps` throws. Each time a view shows it, the browser console has the

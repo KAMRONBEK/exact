@@ -37,7 +37,8 @@ function windowRows(node,row){
         if(state.heights?.seen)for(const key of state.heights.seen.keys())if(!state.keys.has(key))state.heights.seen.delete(key);
         /*}else{*//*}row-content*//*}else{*//*}window-kept*//*lazy-scopes{*/for(const s of state.slots.values())if(s._windowScope){scopeRetire(s._windowScope,null);s._windowScope=null;}/*}else{*//*}lazy-scopes*//*recycle{*/state.pool.length=0;/*}else{*//*}recycle*/abort.abort();observer.disconnect();cancelAnimationFrame(state.frame);/*fragments{*/windowFragmentLists.delete(state);/*}else{*//*}fragments*/}
     };
-    const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
+    /*images{*//*either-images{*/if(state.fetches)/*}else{*//*}either-images*/windowImageLifetime(state,signal);
+    /*}else{*//*}images*/const observer=new ResizeObserver(/*measured{*/entries=>{if(state.resize/*either-extent{*/?./*}else{*//*}either-extent*/(entries)&&state.rows===state.next)windowBand(node,state,/*landing{*/undefined,/*}else{*//*}landing*/true);queue();}/*}else{*/queue/*}measured*/);
     /*either-extent{*/if(row.windowEstimate)/*}else{*//*}either-extent*//*measured{*/measuredWindowExtent(state,observer,/*direct-width{*//*}else{*//*either-port{*/port===node?port:rail/*}else{*//*document-port{*/rail/*}else{*/port/*}document-port*//*}either-port*/,/*}direct-width*/signal,scrollTarget);/*}else{*//*}measured*/
     /*baked{*//*staged{*/if(node._bakedSlots)delete node._bakedSlots;else /*}else{*//*}staged*/windowAdopt(state,rows);/*}else{*//*}baked*/
     /*options{*/if(node.role==='listbox')node._options={

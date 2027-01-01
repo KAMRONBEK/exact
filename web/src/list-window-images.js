@@ -1,11 +1,18 @@
 // A browser fetches a lazy image up to 2,500px before it shows
 // (https://web.dev/articles/browser-level-image-lazy-loading#distance-from-viewport_thresholds).
-// Rows past the band have no element, so idle time fetches their images from that distance.
+// Rows past the band have no element, so the list fetches their images from that distance.
+function windowImageLifetime(state,signal){
+  signal.addEventListener('abort',()=>{
+    if(state.idle!=null)(globalThis.requestIdleCallback?globalThis.cancelIdleCallback:clearTimeout)(state.idle);
+  });
+  // A queued scroll or resize could otherwise request another pass. In an embed, `window` is the
+  // window of the host element, and a bare listener would keep each removed list.
+  window.addEventListener('pagehide',event=>{if(!event.persisted)state.close();},{signal});
+}
 function windowImages(state){
-  if(state.idle)return;
-  state.idle=true;
-  (globalThis.requestIdleCallback??setTimeout)(()=>{
-    state.idle=false;
+  if(state.idle!=null)return;
+  function ahead(){
+    state.idle=null;
     const {node,rows,port,offset,end,images:held}=state;
     if(windowLists.get(node)!==state||rows!==state.next||document.hidden||navigator.connection?.saveData||
       !port.clientHeight||!node.isConnected||node.closest('[inert]'))return;
@@ -18,7 +25,8 @@ function windowImages(state){
       const item=row._w.src.at(row._i),old=held?.get(row.key);
       state.images.set(row.key,old&&windowSameItem(old.item,item)?old:{item,fetched:windowFetch(row)});
     }
-  });
+  }
+  state.idle=globalThis.requestIdleCallback?.(ahead,{timeout:2000})??setTimeout(ahead);
 }
 // An update can wrap or decode an unchanged item again.
 function windowSameItem(a,b){

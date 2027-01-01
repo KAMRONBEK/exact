@@ -60,10 +60,13 @@ The hits of `playSounds` do not loop.
 
 ## D7. Web output
 
-The document shares one AudioContext. Decode content-addressed WAV
-files on the first press or at idle after the first frame, whichever
-comes first. Publish the files that a web page can play: each literal
-source, or every declared file when a source is computed or in a list.
+The document shares one AudioContext. After the first frame, ask for
+idle time to decode the content-addressed WAV files, with a two-second
+timeout. An earlier press starts decoding at once. Both a press and the
+end of the mount cancel any pending frame or idle callback.
+
+Publish the files that a web page can play. Include each literal source,
+or every declared file when a source is computed or in a list.
 Leave out commands that a `page.platform` test keeps off the web. Fetch
 a file that failed to load, or got an error status, again on the next
 press.

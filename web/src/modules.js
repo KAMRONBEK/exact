@@ -123,7 +123,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   const instances = new Map(), loading = new Map(), mountedViews = new Map();
   /*typed{*/
   const calls = new Set();
-  /*local{*/let presenting = false;/*}else{*//*}local*/
+  /*local{*/let presenting = false, idle;/*}else{*//*}local*/
   /*}else{*//*}typed*/
   const configs = options.configs ?? {}, grants = options.grants ?? "";
   const onEvent = typeof options.onEvent === "function" ? options.onEvent : () => {};
@@ -258,7 +258,13 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   function mounted(root) {
     mountRoot = root ?? null; prime();/*local{*/
     // A page can go offline before it first shows or calls one of the app's own modules.
-    (globalThis.requestIdleCallback ?? setTimeout)(() => Object.keys(bound).forEach(async id => { if (id.startsWith("local/")) try { await bound[id](); } catch {} }));/*}else{*//*}local*/
+    function preload() {
+      idle = null;
+      Object.keys(bound).forEach(async id => {
+        if (id.startsWith("local/")) try { await bound[id](); } catch {}
+      });
+    }
+    idle = globalThis.requestIdleCallback?.(preload, {timeout: 2000}) ?? setTimeout(preload);/*}else{*//*}local*/
   }
   mounted.dataSources = async () => (await ensure("app")).impl;
   mounted.call = (extension, op, args = [], signal, command, sample) => {
@@ -613,7 +619,8 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   };
   mounted.destroy = () => {
     if (destroyed) return;
-    destroyed = true;
+    destroyed = true;/*local{*/
+    if (idle != null) (globalThis.requestIdleCallback ? globalThis.cancelIdleCallback : clearTimeout)(idle);/*}else{*//*}local*/
     /*files{*//*clips{*/for (const path of files.keys()) URL.revokeObjectURL(mountRoot?._picked?.get(path));
     /*}else{*//*}clips*/files.clear();
     /*}else{*//*}files*//*typed{*/

@@ -67,6 +67,20 @@ component App:
         text item
 ```
 
+A virtualized list can fetch pictures before their rows appear. For example, serve 60 photos at `/photos/0.jpg` through `/photos/59.jpg` and give each row a height of 200 pixels.
+
+```contract
+component App:
+  view:
+    list virtualized=true listStyle="none" height=400 estimated-item-height=200 overflow-y="auto":
+      for n in range(60) key=n:
+        column height=200:
+          image `/photos/${n}.jpg` width=180 height=180 alt=""
+          text `Photo ${n + 1}`
+```
+
+The list shows two rows. It waits up to two seconds for idle time, then requests the next photos at low priority from the current scroll position. Each pass looks ahead at most 24 rows and 2,500 pixels past the visible area. A hidden page or a browser with data saving on skips this step.
+
 For a virtualized listbox, give the list a fixed role and put `role="option"` on the root of each row. The browser can then read the option’s name and its position among all the options, including those outside the window.
 
 ```contract

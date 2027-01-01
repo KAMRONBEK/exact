@@ -39,6 +39,11 @@ const hardware = {
   'web/index.mjs': "export function implementation() { return {getInfo: async () => ({os: 'web'})}; }",
 };
 
+function installHardware(app) {
+  mkdirSync(join(app, 'modules/hardware/web'), {recursive: true});
+  for (const [name, text] of Object.entries(hardware)) writeFileSync(join(app, 'modules/hardware', name), text);
+}
+
 /** Publishes the app and opens it with its startup scripts held. */
 async function held(kind, gate, check, address = '', edit = text => text) {
   const [config, startup, write, parts] = {...kinds, ...mapped, ...parted}[kind];
@@ -48,10 +53,7 @@ async function held(kind, gate, check, address = '', edit = text => text) {
   try {
     mkdirSync(app);
     writeFileSync(join(app, 'app.json'), JSON.stringify({name: 'Labels', app: {id: 'dev.exact.labels', name: 'Labels'}, ...config}));
-    if (parts) {
-      mkdirSync(join(app, 'modules/hardware/web'), {recursive: true});
-      for (const [name, text] of Object.entries(hardware)) writeFileSync(join(app, 'modules/hardware', name), text);
-    }
+    if (parts) installHardware(app);
     writeFileSync(join(app, 'label.ts'), 'export const label = "Written by the app";');
     writeFileSync(join(app, 'app.ts'), "import {label} from './label'; export function load() { return label; } export async function save() { return label; }");
     writeFileSync(join(app, 'app.contract'), edit(source(gate, write, parts)));
@@ -268,3 +270,131 @@ window.requestIdleCallback = ${idle};`,
     });
   }, 30000);
 }
+
+test('a busy page prepares local packages, sounds and list images and cancels pending work on exit', async () => {
+  await withBrowserApp('busy', async (app, browser) => {
+    installHardware(app);
+    mkdirSync(join(app, 'assets'));
+    await Bun.write(join(app, 'assets/tick.wav'), Bun.file(join(import.meta.dir, '../../semantics/corpus/actions/assets/tick.wav')));
+    for (const width of [10, 20]) writeFileSync(join(app, `assets/row${width}.svg`),
+      `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="10"/>`);
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'org.exact.busy', name: 'Busy'}, packages: ['local/hardware'],
+    }));
+    writeFileSync(join(app, 'app.contract'), `use getInfo, DeviceInfo from "local/hardware"
+sound "assets/tick.wav"
+component App:
+  state listed = true
+  mutation info as shape DeviceInfo
+  action inspect:
+    playSound("assets/tick.wav")
+    send info = getInfo()
+  action hide:
+    listed = false
+  view:
+    column:
+      button "Inspect" press=inspect
+      button "Hide" press=hide
+      if listed:
+        list listStyle="none" virtualized=true estimated-item-height=200 height=400 overflow-y="auto":
+          for n in range(60) key=n:
+            column height=200:
+              image (n < 8 ? "assets/row10.svg" : "assets/row20.svg") width=10 height=10 alt=""
+              text \`\${n}\`
+`);
+    const site = join(app, 'site');
+    const page = await publishedPage(app, site, browser, {
+      init: () => {
+        window.prepared = () => {
+          const asked = file => performance.getEntriesByType('resource').some(entry => entry.name.includes(file));
+          return asked('/exact-pkg/local/hardware/') && asked('/row20.') &&
+            [...document._exactSounds.buffers.values()].some(buffer => buffer instanceof AudioBuffer);
+        };
+        if (location.search === '?timer') {
+          window.requestIdleCallback = undefined;
+          return;
+        }
+        // No idle periods. Only the deadlines can release these callbacks.
+        const pending = window.pending = new Map();
+        let next = 0;
+        window.requestIdleCallback = (run, options) => {
+          pending.set(++next, {run, timeout: options?.timeout});
+          return next;
+        };
+        window.cancelIdleCallback = id => pending.delete(id);
+        window.advanceTo = ms => {
+          for (const [id, {run, timeout}] of pending) {
+            if (timeout <= ms) {
+              pending.delete(id);
+              run({didTimeout: true, timeRemaining: () => 0});
+            }
+          }
+          return pending.size;
+        };
+        // A press that comes before the first frame.
+        if (location.search === '?early')
+          addEventListener('DOMContentLoaded', () => document.dispatchEvent(new Event('keydown')));
+      },
+    });
+    const ready = () => page.waitForFunction(() => pending.size === 3);
+    await ready();
+    expect(await page.evaluate(async () => {
+      dispatchEvent(new PageTransitionEvent('pagehide', {persisted: true}));
+      const kept = pending.size;
+      // The last scroll can reach the list after the page has closed.
+      document.querySelector('[data-k=window-rail]').parentElement.scrollTop = 1200;
+      dispatchEvent(new PageTransitionEvent('pagehide'));
+      await new Promise(requestAnimationFrame);
+      return [kept, pending.size];
+    })).toEqual([3, 0]);
+    await page.reload();
+    await ready();
+    expect(await page.evaluate(() => [advanceTo(1999), advanceTo(2000)])).toEqual([3, 0]);
+    await page.waitForFunction(() => prepared());
+    await page.goto('https://app.test/?timer');
+    await page.waitForFunction(() => prepared());
+
+    // A press takes over from the sounds' request, and a list that goes takes its own away.
+    await page.goto('https://app.test/');
+    await ready();
+    await page.getByRole('button', {name: 'Inspect'}).click();
+    expect(await page.evaluate(() => pending.size)).toBe(2);
+    await page.getByRole('button', {name: 'Hide'}).click();
+    await page.waitForFunction(() => pending.size === 1);
+    await page.goto('https://app.test/?early');
+    await page.waitForFunction(() => pending.size >= 2);
+    expect(await page.evaluate(async () => {
+      for (let i = 0; i < 2; i++) await new Promise(requestAnimationFrame);
+      return pending.size;
+    })).toBe(2);
+
+    // Leave during the import, before the session has a module host to destroy.
+    await page.route('**/exact-modules.*.mjs', async route => {
+      const file = join(site, new URL(route.request().url()).pathname);
+      await route.fulfill({contentType: 'text/javascript', body: await Bun.file(file).text() + `
+dispatchEvent(new PageTransitionEvent('pagehide'));
+requestAnimationFrame(() => window.afterImport = pending.size);`});
+    });
+    await page.goto('https://app.test/');
+    await page.waitForFunction(() => 'afterImport' in window);
+    expect(await page.evaluate(() => afterImport)).toBe(0);
+    await page.unroute('**/exact-modules.*.mjs');
+
+    // A mount in a frame ends with the frame's page, while the importing page stays.
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', join(site, 'embed'), '--embed']);
+    if (build.exitCode !== 0) throw Error(build.stdout.toString() + build.stderr.toString());
+    writeFileSync(join(site, 'host.html'), '<!doctype html><iframe width="400" height="600"></iframe>');
+    for (const end of ['frame', 'destroy']) {
+      await page.goto('https://app.test/host.html');
+      await page.evaluate(async () => {
+        window.mounted = (await import('/embed/index.js')).mount(document.querySelector('iframe').contentDocument.body);
+      });
+      await ready();
+      expect(await page.evaluate(end => {
+        if (end === 'destroy') mounted.destroy();
+        else frames[0].dispatchEvent(new PageTransitionEvent('pagehide'));
+        return pending.size;
+      }, end)).toBe(0);
+    }
+  });
+}, 60000);

@@ -23,6 +23,7 @@ const soundCommand = (() => {
     return decoded;
   }
   function prepare(event) {
+    cancelWarmup();
     if (events.signal.aborted || !r.isConnected || !globalThis.AudioContext) return;
     const ctx = output.ctx ??= new AudioContext();
     if (event?.isTrusted) {
@@ -36,12 +37,21 @@ const soundCommand = (() => {
   const events = new AbortController();
   for (const name of ['pointerdown','pointerup','keydown','click'])
     document.addEventListener(name, prepare, {capture:true, signal:events.signal});
-  requestAnimationFrame(() => (globalThis.requestIdleCallback ?? setTimeout)(() => prepare()));
+  let idle, frame = requestAnimationFrame(() => {
+    frame = null;
+    idle = globalThis.requestIdleCallback?.(prepare, {timeout: 2000}) ?? setTimeout(prepare);
+  });
+  function cancelWarmup() {
+    if (frame != null) cancelAnimationFrame(frame);
+    if (idle != null) (globalThis.requestIdleCallback ? globalThis.cancelIdleCallback : clearTimeout)(idle);
+    frame = idle = null;
+  }
   function stop(v, time) {
     v.end = Math.min(v.end,time);
     v.source?.stop(v.end);
   }
   function retire() {
+    cancelWarmup();
     for (const v of voices) stop(v, 0);
     voices.clear();
     events.abort();
