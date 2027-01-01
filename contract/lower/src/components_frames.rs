@@ -1137,6 +1137,9 @@ impl Names {
         full.root.span = root.span;
         full.root.resources = root.resources;
         full.root.mutations = root.mutations;
+        // Projection follows declaration instances even when a state changes region.
+        full.owners = Vec::new();
+        full.region_instances.clear();
         full.thunks = Vec::new();
         full.curried_args.clear();
         full.sibling_captures.clear();

@@ -44,6 +44,11 @@ contract check app.contract --json --progress 2> progress.txt
 [A build is slow or runs out of memory](../docs/site/pages/pitfalls.md#a-build-is-slow-or-runs-out-of-memory)
 explains the phases and their counts.
 
+For a call such as `Control(loading=false)`, the compiler still checks the loading
+branch for errors. When it can leave that branch out of the plan, look for `prune`
+in the progress records. Compare `peak_rss_mib` at the end of the first check and
+at the end of the build to see how much the later phases raised the peak.
+
 Before expansion, a `site_product` record identifies the nested slot calls with the largest
 product of outlet counts in each view. Look at `calls` for the wrappers and `sites` for the
 places where each draws the fill. Ten wrappers with two outlets each give 1,024 possible draws
