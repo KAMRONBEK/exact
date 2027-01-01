@@ -78,6 +78,16 @@ impl Session {
         }
     }
 
+    /// The colour of a text or a symbol that names none. The uniform renderer has them black or white, and
+    /// what the host draws of its page has to look the same.
+    pub(crate) fn default_ink_argb(&self, dark: bool) -> u32 {
+        match (cfg!(feature = "uniform"), dark) {
+            (false, _) => self.default_on_surface_argb(dark),
+            (true, true) => 0xFFFFFFFF,
+            (true, false) => 0xFF000000,
+        }
+    }
+
     #[inline]
     pub(crate) fn default_on_surface_argb(&self, dark: bool) -> u32 {
         #[cfg(exact_dynamic_colours)]

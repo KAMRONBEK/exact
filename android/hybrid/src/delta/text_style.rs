@@ -72,7 +72,7 @@ impl Session {
         let caption = false;
         #[cfg(exact_canvas_images)]
         if !caption && text_color_opt.is_none() && is_symbol {
-            text_color_opt = Some(self.default_on_surface_argb(dark));
+            text_color_opt = Some(self.default_ink_argb(dark));
         }
         #[cfg(not(exact_canvas_images))]
         let object_fit = 0u8;
@@ -135,7 +135,10 @@ impl Session {
                 || crate::fields::field_surface(n.kind)
                 || cfg!(exact_dynamic_colours) && n.kind == Kind::Button as u32)
         {
-            text_color_opt = Some(self.default_on_surface_argb(dark));
+            text_color_opt = Some(match n.kind == Kind::Text as u32 {
+                true => self.default_ink_argb(dark),
+                false => self.default_on_surface_argb(dark),
+            });
         }
         let has_text_color = u8::from(text_color_opt.is_some());
 

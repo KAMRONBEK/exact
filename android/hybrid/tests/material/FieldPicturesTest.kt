@@ -128,10 +128,10 @@ class FieldPicturesTest {
         val docs: HashMap<Int, ExglWire.DecodedDocument> = ReflectionHelpers.getField(scene.tier2, "nodeDocs")
         docs[words.id] = ExglWire.DecodedDocument(3, listOf(line), "ab", false)
         if (Build.VERSION.SDK_INT < 31) assertNull(scene.shapedLines(words, 1f))
-        ReflectionHelpers.setField(scene.uniform, "view", 1L)
+        ReflectionHelpers.setField(scene.uniform, "draws", true)
         val end = RectF()
         scene.shapedLines(words, 1f)!!.caret(1, true, end)
-        ReflectionHelpers.setField(scene.uniform, "view", 0L)
+        ReflectionHelpers.setField(scene.uniform, "draws", false)
         assertEquals("The second letter", 30f, end.left)
     }
 

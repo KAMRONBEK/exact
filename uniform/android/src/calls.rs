@@ -6,7 +6,7 @@ use crate::{
     looks::Looks,
     pace::Due,
     screen::Screen,
-    surface::hurry,
+    surface::{hurry, is_needed},
     view::{Acts, Moved, View, log},
 };
 use exact_gpu_device::Size;
@@ -20,7 +20,11 @@ use std::{
     cell::UnsafeCell,
     ffi::c_void,
     mem, ptr, slice,
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering},
+        mpsc::Receiver,
+    },
     thread::{self, JoinHandle},
 };
 
@@ -36,8 +40,16 @@ struct Open {
     first: Mutex<Option<(u64, JoinHandle<Option<First>>)>>,
     /// What that thread is to make besides, for the first scene.
     ahead: Mutex<Option<Ahead>>,
+    /// Whether its device could not open, which the host did not wait for. Then nothing draws what is given.
+    refused: Arc<AtomicBool>,
     view: UnsafeCell<View>,
 }
+
+/// A view that the host opened while its shaders were compiled, by its address, what tells that they are, and
+/// [`Open::refused`].
+type Compiles = (jlong, Receiver<()>, Arc<AtomicBool>);
+
+static COMPILES: Mutex<Vec<Compiles>> = Mutex::new(vec![]);
 
 /// Gives an array of a revision, and writes its count.
 type Rows = unsafe extern "C" fn(*const c_void, u32, *mut usize) -> *const c_void;
@@ -76,6 +88,9 @@ unsafe extern "C" fn apply(
     names: usize,
 ) {
     let (open, header) = unsafe { (&*open.cast::<Open>(), *header.cast::<Header>()) };
+    if open.refused.load(Ordering::Relaxed) {
+        return;
+    }
     let revision = Revision::filled(header, &mut Lent { revision, rows });
     let faces = (!faces.is_null()).then(|| {
         let names = unsafe { slice::from_raw_parts(faces, names) };
@@ -126,6 +141,26 @@ pub extern "system" fn Java_exact_android_UniformNative_prepare(
     View::prepare(cache.resolve::<LogErrorAndDefault>().into());
 }
 
+/// Waits until a view has its shaders, or says that it can never draw. Any thread but the one that draws calls it, once.
+/// The view can be closed meanwhile.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_exact_android_UniformNative_compiled(
+    _: EnvUnowned,
+    _: JClass,
+    view: jlong,
+) -> jboolean {
+    let mut all = COMPILES.lock().unwrap();
+    let at = all.iter().position(|(of, ..)| *of == view);
+    let compiles = at.map(|at| all.swap_remove(at));
+    drop(all);
+    // `open` has waited for any other.
+    compiles.is_none_or(|(_, compiled, refused)| {
+        let can = compiled.recv().is_ok();
+        refused.store(!can, Ordering::Relaxed);
+        can
+    })
+}
+
 /// Opens a view that is expected to show its first scene at this scale and in these colours, and gives 0
 /// if it cannot. The palette is the one that `colours` takes, or null.
 #[unsafe(no_mangle)]
@@ -141,7 +176,7 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
     let palette = (!palette.is_null()).then(|| numbers(env, &palette));
     let palette = palette.and_then(|palette| palette.try_into().ok());
     match View::open(cache.resolve::<LogErrorAndDefault>().into()) {
-        Ok(mut view) => {
+        Ok((mut view, compiled)) => {
             let look = Look {
                 scheme: scheme(dark),
                 scale,
@@ -151,7 +186,8 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
             };
             view.colours(palette);
             let tiles = view.tiles();
-            Box::into_raw(Box::new(Open {
+            let refused = Arc::<AtomicBool>::default();
+            let open = Box::into_raw(Box::new(Open {
                 given: Mutex::default(),
                 first: Mutex::default(),
                 ahead: Mutex::new(Some(Ahead {
@@ -159,8 +195,12 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
                     palette,
                     tiles,
                 })),
+                refused: refused.clone(),
                 view: UnsafeCell::new(view),
-            })) as jlong
+            })) as jlong;
+            let compiles = compiled.map(|compiled| (open, compiled, refused));
+            COMPILES.lock().unwrap().extend(compiles);
+            open
         }
         Err(why) => {
             log(&format!("The uniform renderer cannot draw here: {why}"));
@@ -894,6 +934,9 @@ unsafe fn up_to<'a>(open: jlong, revision: jlong) -> &'a mut View {
     let later = given.partition_point(|Given(given, ..)| given.header.revision <= revision as u64);
     let later = given.split_off(later);
     let given = mem::replace(&mut *given, later);
+    if !given.is_empty() {
+        is_needed();
+    }
     for Given(revision, faces, letters) in given {
         if let Some(faces) = faces {
             view.faces(faces);

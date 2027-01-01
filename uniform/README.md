@@ -34,6 +34,7 @@ what it asks of UIKit beside it and what it asks of AppKit in `host/macos/swift/
 `android/hybrid/uniform.sh` builds it. The engine's side is `android/hybrid/src/flight/uniform.rs`,
 and the host's is `uniform/Uniform.kt`, which gives it pictures and draws its tiles on the page's canvas.
 `uniform/UniformScreen.kt` shows whole frames beneath that canvas, and says when it has to draw the page.
+`uniform/FirstPage.kt` says when the renderer takes the first page after an install from the host (D17).
 `uniform/FieldPictures.kt` gives those frames the text fields in scrollers, as pictures.
 `uniform/ControlPictures.kt` gives the renderer what is in the boxes of controls, as pictures.
 `uniform/KnownPictures.kt` keeps the pictures of rows that a list has scrolled away.

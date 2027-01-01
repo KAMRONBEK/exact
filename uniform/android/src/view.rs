@@ -25,7 +25,7 @@ use std::{
     collections::HashMap,
     ffi::{CString, c_char, c_int},
     path::PathBuf,
-    sync::Arc,
+    sync::{Arc, mpsc::Receiver},
 };
 
 /// The number of the page among what a view shows.
@@ -190,9 +190,11 @@ impl View {
         Gpu::prepare(cache);
     }
 
-    /// Opens a view that keeps its compiled shaders in a file, which only this app can write.
-    pub fn open(cache: PathBuf) -> Result<Self, String> {
-        Ok(Self {
+    /// Opens a view that keeps its compiled shaders in a file, which only this app can write. What it gives besides is as
+    /// [`Gpu::open`] says.
+    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
+        let (gpu, compiled) = Gpu::open(cache)?;
+        let view = Self {
             scene: Snapshot::default(),
             first: None,
             ahead: None,
@@ -214,7 +216,7 @@ impl View {
             wanted: vec![],
             drawing: None,
             scrolled: QuickMap::default(),
-            gpu: Gpu::open(cache)?,
+            gpu,
             surfaces: QuickMap::default(),
             ended: vec![],
             roots: QuickMap::default(),
@@ -227,7 +229,8 @@ impl View {
             ground: [0; 3],
             pulled: None,
             said: Said::default(),
-        })
+        };
+        Ok((view, compiled))
     }
 
     /// The face of a letter that waits for its font, which is in the app.

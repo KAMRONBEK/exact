@@ -250,11 +250,11 @@ class FieldOpacityTest {
         scene.editableIds.add(field.id)
         fields.sync(darkMode = false)
         val ground = fields.bindings.getValue(field.id).view.background as GradientDrawable
-        // Stand in for the native page handle only while choosing which view paints the field.
-        ReflectionHelpers.setField(scene.uniform, "view", 1L)
+        // The renderer draws the page only while choosing which view paints the field.
+        ReflectionHelpers.setField(scene.uniform, "draws", true)
         fields.showBoxes()
         assertEquals(0xFFF1F5F9.toInt() to 255, ground.color!!.defaultColor to ground.alpha)
-        ReflectionHelpers.setField(scene.uniform, "view", 0L)
+        ReflectionHelpers.setField(scene.uniform, "draws", false)
         fields.showBoxes()
         assertEquals(0, ground.alpha)
     }

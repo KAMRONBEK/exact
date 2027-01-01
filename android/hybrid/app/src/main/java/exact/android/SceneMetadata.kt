@@ -206,6 +206,13 @@ class SceneNode(var id: Int) : ZoomNode() {
     var cachedShaderH: Float = -1f
     var cachedShaderFit: Int = -1
 
+    /** Lets go of what holds the pixels of the pictures that the host has drawn. */
+    internal fun forgetPictures() {
+        renderNode = null
+        cachedShader = null
+        cachedShaderBmp = null
+    }
+
     val isScrollable: Boolean get() = (flags and FLAG_SCROLLS) != 0
     val isPressable: Boolean get() = (flags and FLAG_PRESSABLE) != 0
     val isEditable: Boolean get() = (flags and FLAG_EDITABLE) != 0 || kind == KIND_FIELD

@@ -342,15 +342,15 @@ public final class PixelGridTest {
             port.setScrollY(offset / density);
             same(held, page.draw(false), "steady across a fractional scroll");
         }
-        var handle = UniformPage.class.getDeclaredField("view");
-        handle.setAccessible(true);
+        var draws = UniformPage.class.getDeclaredField("draws");
+        draws.setAccessible(true);
         for (int step = 1; step <= 8; step++) {
             CanvasTouchMathKt.moveScroll(port, 0, (100.75f + step * 0.375f) / density);
             same(held, page.draw(true), "steady during a drag after placement");
             // Uniform places the parent at a whole pixel before the canvas draws the moving group.
-            handle.setLong(uniform, 1);
+            draws.setBoolean(uniform, true);
             float dy = scene.getTransforms$main().dy(group, density, page.view) * density;
-            handle.setLong(uniform, 0);
+            draws.setBoolean(uniform, false);
             near(uniform.moves$main(page.view)[2], dy, "uniform and its canvas agree during a drag");
         }
         sticky(page, false);

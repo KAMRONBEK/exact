@@ -53,7 +53,7 @@ for f in "$host_dir"/*.kt; do
             [ "$has_uniform" != 1 ] || {
                 set -- "$@" "$host_dir/uniform/UniformScreen.kt" "$host_dir/uniform/FieldPictures.kt" \
                     "$host_dir/uniform/KnownPictures.kt" "$host_dir/uniform/ControlPictures.kt" \
-                    "$host_dir/uniform/HostLetters.kt"
+                    "$host_dir/uniform/HostLetters.kt" "$host_dir/uniform/FirstPage.kt"
                 [ "$has_images" = 0 ] || set -- "$@" "$host_dir/uniform/PictureDecoder.kt"
                 f="$host_dir/uniform/Uniform.kt"
             }

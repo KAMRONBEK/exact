@@ -21,7 +21,7 @@ use std::{
     path::PathBuf,
     sync::{
         Mutex,
-        mpsc::{Receiver, Sender, TryRecvError, channel},
+        mpsc::{self, Receiver, Sender, TryRecvError, channel},
     },
 };
 
@@ -54,8 +54,9 @@ const READ: u64 = 6;
 pub const MANIFEST: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/page.shader"));
 
 unsafe extern "C" {
-    // It takes any numbers. The last is how much later than others this thread runs.
+    // It takes any numbers. The last is how much later than others the thread `who` runs, or this one for 0.
     safe fn setpriority(which: c_int, who: u32, nice: c_int) -> c_int;
+    safe fn gettid() -> u32;
     fn __system_property_get(name: *const c_char, value: *mut c_char) -> c_int;
 }
 
@@ -70,10 +71,44 @@ fn property(name: &str) -> String {
     value.to_string_lossy().into_owned()
 }
 
-/// Gives this thread the priority of `Process.THREAD_PRIORITY_URGENT_DISPLAY`, as the main thread can wait
-/// for it.
+/// `Process.THREAD_PRIORITY_URGENT_DISPLAY`, for what the main thread can wait for.
+const URGENT: c_int = -8;
+/// `Process.THREAD_PRIORITY_BACKGROUND`.
+const BACKGROUND: c_int = 10;
+
+/// Whether what makes the page is to leave the processor to the host.
+struct Later {
+    /// The host can draw the page, as there are no compiled shaders.
+    hosts: bool,
+    /// The renderer draws it, or has its shaders. That stays so.
+    needed: bool,
+    /// The threads that have a low priority.
+    threads: Vec<u32>,
+}
+
+static LATER: Mutex<Later> = Mutex::new(Later {
+    hosts: false,
+    needed: false,
+    threads: vec![],
+});
+
+/// Gives this thread the priority that making the page has, which is a low one while the host draws it.
 pub fn hurry() {
-    setpriority(0, 0, -8);
+    let mut later = LATER.lock().unwrap();
+    let low = later.hosts && !later.needed;
+    if low {
+        later.threads.push(gettid());
+    }
+    setpriority(0, 0, if low { BACKGROUND } else { URGENT });
+}
+
+/// Ends that: the shaders are there, or the renderer draws the page.
+pub fn is_needed() {
+    let mut later = LATER.lock().unwrap();
+    later.needed = true;
+    for thread in later.threads.drain(..) {
+        setpriority(0, thread, URGENT);
+    }
 }
 
 /// What the thread that has the GPU is asked for.
@@ -192,7 +227,13 @@ fn finish(device: &mut VulkanDevice, flying: &mut Vec<Told>, tell: &Sender<Told>
 
 /// Gives the device each frame that is asked for, and tells when the GPU has done it, until the view
 /// that asks is gone.
-fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>, kept: &mut Cache) {
+fn draw(
+    device: &mut VulkanDevice,
+    works: &Receiver<Work>,
+    tell: &Sender<Told>,
+    kept: &mut Cache,
+    compiles: &Sender<()>,
+) {
     let mut submissions = Submissions::default();
     // Frames that the GPU has not done, with what they draw into.
     let mut flying = vec![];
@@ -233,6 +274,12 @@ fn draw(device: &mut VulkanDevice, works: &Receiver<Work>, tell: &Sender<Told>, 
                     }
                 }
                 submissions.submit(device, &frame);
+                if number == 1 {
+                    // It made the pipelines. A frame that the window system draws late is seen, and a tile ahead of a
+                    // scroll is not.
+                    is_needed();
+                    let _ = compiles.send(());
+                }
                 if shows.is_some() {
                     buffers.extend(drawn.drain(..));
                 }
@@ -287,10 +334,12 @@ pub struct Surface {
     pub parts: Vec<Place>,
 }
 
-/// A device that its thread is opening. The answer is why it cannot, or none.
+/// A device that its thread is opening.
 struct Opening {
     gpu: Gpu,
+    /// Why it cannot, or none.
     answer: Receiver<Option<String>>,
+    compiled: Receiver<()>,
 }
 
 /// The one that [`Gpu::prepare`] has begun, for the next view.
@@ -307,12 +356,17 @@ impl Gpu {
     }
 
     /// Opens the device with the shaders that an earlier launch compiled and kept in `cache`, a file that
-    /// only this app can write.
-    pub fn open(cache: PathBuf) -> Result<Self, String> {
+    /// only this app can write. Without the file this does not wait for the device. What it gives besides then tells
+    /// once that the device has its shaders, and ends without that if it cannot open.
+    pub fn open(cache: PathBuf) -> Result<(Self, Option<Receiver<()>>), String> {
+        let compiles = !cache.exists();
         let prepared = PREPARED.lock().unwrap().take();
-        let Opening { gpu, answer } = prepared.map_or_else(|| Self::begin(cache), Ok)?;
-        let failed = answer.recv().map_err(|why| why.to_string())?;
-        failed.map_or(Ok(gpu), Err)
+        let opening = prepared.map_or_else(|| Self::begin(cache), Ok)?;
+        let failed = match compiles {
+            true => opening.answer.try_recv().unwrap_or_default(),
+            false => opening.answer.recv().map_err(|why| why.to_string())?,
+        };
+        failed.map_or(Ok((opening.gpu, compiles.then_some(opening.compiled))), Err)
     }
 
     fn begin(cache: PathBuf) -> Result<Opening, String> {
@@ -332,11 +386,11 @@ impl Gpu {
         let page = key("fs_main").ok_or("the build has no shader for a page")?;
         let copy = key("fs_moved").ok_or("the build has no shader for a copy")?;
         let ((work, works), (tell, told)) = (channel(), channel());
-        let (opened, answer) = channel();
+        let ((opened, answer), (compiles, compiled)) = (channel(), channel());
+        LATER.lock().unwrap().hosts |= !cache.exists();
         let thread = std::thread::Builder::new().name("uniform GPU".into());
         let started = thread.spawn(move || {
-            hurry();
-            // A frame that the window system draws late is seen, and a tile ahead of a scroll is not.
+            setpriority(0, 0, URGENT);
             let mut kept = Cache::read(cache);
             // SAFETY: The host names a file in the app's own directory for compiled code, and only
             // `Cache::save` writes it.
@@ -356,9 +410,14 @@ impl Gpu {
             });
             let mut device =
                 device.and_then(|mut device| device.register_manifest(MANIFEST).map(|()| device));
-            let _ = opened.send(device.as_ref().err().cloned());
+            if let Err(mpsc::SendError(Some(why))) = opened.send(device.as_ref().err().cloned()) {
+                // The view did not wait for it.
+                log(&format!("The uniform renderer cannot draw here: {why}"));
+            }
             if let Ok(device) = &mut device {
-                draw(device, &works, &tell, &mut kept);
+                // Not before, as the driver's own threads keep the priority that this one has when it starts them.
+                hurry();
+                draw(device, &works, &tell, &mut kept, &compiles);
             }
         });
         started.map_err(|why| why.to_string())?;
@@ -382,7 +441,11 @@ impl Gpu {
         Renderer::make(&mut frame, page, Format::Rgba8Unorm, KIT, false);
         gpu.copier.create(&mut frame);
         gpu.give(frame, vec![]);
-        Ok(Opening { gpu, answer })
+        Ok(Opening {
+            gpu,
+            answer,
+            compiled,
+        })
     }
 
     /// Gives the thread a frame, and gives its number.
