@@ -470,6 +470,7 @@ dependencies = [
  "exact-kernel-style",
  "exact-location",
  "exact-markdown",
+ "exact-motion",
  "exact-num",
  "exact-plan",
  "exact-plan-analysis",
