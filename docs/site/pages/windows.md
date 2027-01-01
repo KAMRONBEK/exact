@@ -132,9 +132,9 @@ component Editor:
     button "Save" press=commit
 ```
 
-Only the action bound to `beforeunload` can read `saving`. To use it in a helper, pass it as an argument, as in `check(saving)`. Calling the same action from a button reads the default, false. Windows supports the guard when the host enables `before-unload`.
+Only the action bound to `beforeunload` can read `saving`. To use it in a helper, pass it as an argument, as in `check(saving)`. Calling the same action from a button reads the default, false. `exact check windows` refuses `beforeunload`. A custom Windows host can support it by enabling the [`before-unload` feature](https://github.com/expo/exact/blob/main/host/windows/README.md#protect-a-draft-on-close) of `exact-windows`.
 
-Put `report:` on the component that owns the list. A component inside a `for` row cannot report directly. Use `items.some(…)` in the owner's report.
+Put `report:` on the component that owns the list. A component inside a `for` row cannot report directly, except in a navigation's tab panels (outside any inner data loop). For other rows, use `items.some(…)` in the owner's report.
 
 With no reports, `saving` is false. Visits to the same address count separately. A sheet covering an editor or a switch to another tab keeps the editor's report while it stays mounted. Popping the page removes its report as soon as navigation commits. If a write must block Quit after the page is gone, let the app own the write.
 

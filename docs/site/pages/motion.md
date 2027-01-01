@@ -122,7 +122,7 @@ component Drawer:
 ```
 
 - The list for `open` names no `visibility`, so an opening panel shows at once. Opening it again during the delay keeps it on screen.
-- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. On the web, Linux and Windows, `keyframes` take `visibility` too, and show the box between a `"visible"` and a `"hidden"` step.
+- With a duration instead of a delay, as in `visibility 600ms`, the box is visible for the whole time in both directions. `keyframes` take `visibility` too. With continuous easing, they show the box between a `"visible"` and a `"hidden"` step. On iOS, macOS and Android, such keyframes can set only `visibility` and `opacity`. The fade examples later in this section show which combinations each of these hosts takes.
 - On iOS and macOS, set `visibility` on the same element as its transition. Choose between `"visible"` and `"hidden"`. Use `linear`, `ease`, `ease-in`, `ease-out` or `ease-in-out`. Keep the same timing for the slide in both lists. Settings takes a press until the delay ends. Removing the drawer cancels the delay. Reduce Motion and `motion(transition="none")` make the change immediate.
 - On iOS and macOS, `motion("drawer", then=advance)` cannot wait for a visibility change. Omit the wait or animate a separate layer and name that layer by its literal `id` in the wait.
 - On Windows, the whole panel hides together. Put a child that should stay visible or hide later beside the panel. Keep text fields, native views, dialogs, popovers, menus and boxes with `position="fixed"` outside it. Hide a whole paragraph or put a text run under an `if`. Use the standard renderer.

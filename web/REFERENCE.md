@@ -1549,17 +1549,19 @@ Converting the result to text can print any of these values. Numeric equality
 in a condition follows IEEE 754.
 
 The engine refuses non-finite numbers in state writes, numeric derives, keys
-and request arguments. An action also checks the numbers inside records, lists
-and options it receives or stores. If `count` is zero, the assignment
+and the arguments of a mutation sent over HTTP. On the web, a mutation in
+`app.ts` can receive a non-finite argument, so check for one in the function. A
+non-finite argument of a resource [fails only that
+read](../docs/site/pages/contract.md#read-a-resource), and the rest of the turn
+runs. An action also checks the numbers inside records, lists and options it
+receives or stores. If `count` is zero, the assignment
 `stats = Stats(average=total / count, label="")` rolls back the whole turn.
 If the average should be zero in that case, use `count == 0 ? 0 : total / count`.
 
-On a page without routes, Exact can skip checks on state writes, numeric
-derives and numbers inside action arguments. This can happen if `sum`
-overflows and the page uses no arithmetic operator, or if the only arithmetic
-is in props or action arguments passed to a component used more than once.
-In the latter case, Exact still checks a calculation bound directly to a
-numeric action parameter.
+On a page without routes, Exact leaves these checks out if the only arithmetic
+is in the arguments of components used more than once and no action can receive
+or store its result. A numeric derive in such a component can then show a
+non-finite number.
 
 If a reply is refused, the resource keeps its old rows, clears the pending
 flag and reports failure. If a continuation is refused, delivery returns

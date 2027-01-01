@@ -36,7 +36,11 @@ All routes in a live, whole document share the session. A routed account page ke
 
 Until the session check commits, Exact holds declared HTTP and app source reads and refuses sends. A login change clears their answers and discards late replies. A confirmed signed-out visitor can still run public sources.
 
-An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools). Use literal import paths. Exact bundles the source entry and its helpers, including lazy imports, into one factory. Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+An account page with app sources needs the TypeScript tools, even for a default-mode `app.ts`. Exact fetches them if the installed toolchain pins them. Otherwise, [install the tools locally](../docs/site/pages/start.md#typescript-tools).
+
+Use literal import paths. Exact bundles the source entry and its helpers into one factory, including lazy `import()` calls under [`app-sources`](#trusted-browser-sources) (default-mode `app.ts` refuses `import()`). Calls share an instance until the login ends. The first call after the next confirmation creates a fresh instance, even if the same person signs in again.
+
+If a default-mode `app.ts` or one of its helpers [imports an npm package](../docs/site/pages/typescript.md#split-code-into-files), each call to any `app.ts` source runs in a fresh worker instead, so the calls share no state. Keep state between calls in Contract.
 
 An account page can import `writeText` and `writeHtml` from the [clipboard package](../modules/PACKAGES.md#exactclipboard) in Contract or in a default `app.ts` source. The web publisher refuses other package operations, local package imports in `app.ts`, app-owned views and game surfaces because their state and callbacks can outlive a login. Use built-in elements and declared HTTP or app sources on these pages.
 
