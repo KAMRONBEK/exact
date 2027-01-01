@@ -88,6 +88,8 @@ impl Server {
                     }
                     Err(e) => panic!("accept: {e}"),
                 };
+                // On macOS the connection inherits the listener's mode, and a read would not wait.
+                stream.set_nonblocking(false).unwrap();
                 stream
                     .set_read_timeout(Some(Duration::from_secs(10)))
                     .unwrap();
@@ -230,7 +232,8 @@ fn kill(pid: &str, method: &str) {
                 shell(&["dumpsys", "activity", "activities"])
                     .lines()
                     .any(|line| {
-                        line.contains("topResumedActivity")
+                        // Android 10 names it mResumedActivity.
+                        (line.contains("topResumedActivity") || line.contains("mResumedActivity"))
                             && line.contains("ActivityRecord")
                             && !line.contains(PACKAGE)
                     })
@@ -247,6 +250,17 @@ fn kill(pid: &str, method: &str) {
         out.stdout.is_empty()
     });
     if method == "out-of-memory" {
+        if super::android_level() < 30 {
+            // Android 10 keeps no record. `am_kill` lists the kills that are not for want of memory.
+            let killed = format!("Process {pid} exited due to signal 9 ");
+            until("the system does not end the app for its memory", || {
+                shell(&["logcat", "-d", "-s", "Zygote:I"]).contains(&killed)
+            });
+            let events = shell(&["logcat", "-d", "-b", "events", "-s", "am_kill:I"]);
+            assert!(!events.contains(&format!("[0,{pid},")), "{events}");
+            println!("{killed}");
+            return;
+        }
         // Android records a kill by its own daemon as LOW_MEMORY, and one by the kernel as signal 9.
         let mut end = String::new();
         until("Android records no end for want of memory", || {
@@ -270,6 +284,7 @@ fn kill(pid: &str, method: &str) {
 #[test]
 #[ignore = "builds and kills the real Android app on rel-droid"]
 fn a_kept_order_survives_process_death() {
+    super::require_http_engine();
     let name = run(adb().args(["emu", "avd", "name"]));
     assert!(
         name.lines().any(|line| line == "rel-droid"),
@@ -296,7 +311,6 @@ fn a_kept_order_survives_process_death_on_a_phone() {
 }
 
 fn survives_process_death() {
-    super::require_http_engine();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let stage = tempfile::tempdir().unwrap();
     let app = stage.path();
@@ -329,6 +343,10 @@ fn survives_process_death() {
     shell(&["input", "keyevent", "KEYCODE_WAKEUP"]);
     shell(&["wm", "dismiss-keyguard"]);
     for method in ["force-stop", "kill-9", "am-kill", "out-of-memory"] {
+        // Android 10 refuses this signal from `run-as`.
+        if method == "kill-9" && super::android_level() < 30 {
+            continue;
+        }
         for before_bytes in [false, true] {
             shell(&["pm", "clear", PACKAGE]);
             let server = Server::new();
