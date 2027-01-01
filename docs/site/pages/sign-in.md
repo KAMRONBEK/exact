@@ -698,7 +698,7 @@ To [follow a conversation](typescript.md#share-typescript-state-across-calls), r
 
 Use `exact:http` for complete HTTP responses and [`exact:fetch`](typescript.md#read-a-reply-as-it-arrives) for a chat reply that grows as it arrives. Account actors cannot call `local/storage` or import `exact:secrets`. If a call exceeds its time or memory limit, the host cancels the actor’s pending requests, including writes from other sources. The next call starts with fresh module state.
 
-Use `exact test --target ios` or `exact test --target macos` for a collection app with `dataActor`. Without a target, `exact test` refuses this combination. A source that returns an async iterator fails in this test, so try it in the built app.
+Run `exact test` without a target to try an async iterator in an account collection’s `dataActor`. A simulated sign-out or a change of subject discards the actor’s shared state. For a [stream from a module](typescript.md#wait-for-a-promise), supply frames with `answer events`. Apple targets still refuse that import alongside a collection.
 
 For files, run `exact module install storage` and add `storage.files` to
 `grants`. Call `local/storage` from `app.ts` while signed in. On this iOS

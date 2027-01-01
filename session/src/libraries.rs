@@ -9,7 +9,7 @@ use crate::libraries_net::{
 };
 use crate::libraries_services::TestServices;
 use crate::scripts::{Door, Script, Scripts};
-use crate::state::{Seen, State};
+use crate::state::{ActorEpoch, Seen, State};
 use crate::test_faults::Faults;
 use contract_syntax::StreamEvent;
 use exact_engine_api::{Call as EngineCall, CapabilityInfo, Kind, Reply, Ticket, Work};
@@ -149,8 +149,7 @@ pub(crate) struct HostlessLibraries {
     libraries: Libraries<LibraryCall>,
     scripts: Option<Scripts>,
     next_request: u64,
-    epoch: u64,
-    account_epoch: u64,
+    epoch: ActorEpoch,
     now_ms: f64,
     cancelled: Vec<u64>,
     hear: ModuleNotice,
@@ -255,8 +254,7 @@ impl HostlessLibraries {
             scripts,
             // Disjoint from `Scripts`'s 1.. request ids so both share `State::held_replies`.
             next_request: 1u64 << 32,
-            epoch: 0,
-            account_epoch: 0,
+            epoch: ActorEpoch::default(),
             now_ms: 0.0,
             cancelled: Vec::new(),
             hear,
@@ -615,15 +613,12 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
     let mut moved = false;
     loop {
         let restarted = std::mem::take(&mut state.restarted);
-        let nav_epoch = state.epoch();
-        let acct_epoch = state.account_epoch();
+        let epoch = state.epoch();
         if restarted {
-            host.epoch = nav_epoch;
-            host.account_epoch = acct_epoch;
+            host.epoch = epoch;
             host.reset("the app reloaded");
-        } else if nav_epoch != host.epoch || acct_epoch != host.account_epoch {
-            host.epoch = nav_epoch;
-            host.account_epoch = acct_epoch;
+        } else if epoch != host.epoch {
+            host.epoch = epoch;
             host.reset("the account changed");
         }
 
@@ -682,7 +677,6 @@ pub(crate) fn run<E: crate::Carries + crate::Resolved + crate::Provenance>(
 
         if let Some(scripts) = &mut host.scripts {
             scripts.end(|ticket| !restarted && state.live(ticket));
-            scripts.follow_navigation(nav_epoch, faults);
             scripts.advance(state, faults);
         }
 

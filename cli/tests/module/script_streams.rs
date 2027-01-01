@@ -3,14 +3,20 @@ use std::fs;
 use std::path::Path;
 
 /// The failures of each test, or none without the TypeScript tools.
-fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
+fn failures(app: &Path, suite: &str, target: Option<&str>) -> Option<Vec<Vec<String>>> {
     fs::write(app.join("app.test.contract"), suite).unwrap();
-    let out = exact_cli::run(&["test".into()], app);
+    let mut args = vec!["test".into()];
+    if let Some(host) = target {
+        args.extend(["--target".into(), host.into()]);
+    }
+    let out = exact_cli::run(&args, app);
     if exact_js_ts_build::Tools::resolve().is_err() {
         assert!(out.findings[0].message.contains("EXACT_TS_TOOLS_DIR"));
         return None;
     }
-    let tests = out.result["tests"].as_array().unwrap();
+    let tests = out.result["tests"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{target:?}: {:?}", out.findings));
     let words = |test: &serde_json::Value| {
         assert!(test["unknown"].is_null(), "{:?}", out.findings);
         serde_json::from_value(test["failures"].clone())
@@ -26,8 +32,12 @@ fn failures(app: &Path, suite: &str) -> Option<Vec<Vec<String>>> {
 }
 
 fn passes(app: &Path, suite: &str) {
-    if let Some(failed) = failures(app, suite) {
-        assert!(failed.iter().all(Vec::is_empty), "{failed:#?}");
+    passes_on(app, suite, None);
+}
+
+fn passes_on(app: &Path, suite: &str, target: Option<&str>) {
+    if let Some(failed) = failures(app, suite, target) {
+        assert!(failed.iter().all(Vec::is_empty), "{target:?}: {failed:#?}");
     }
 }
 
@@ -184,6 +194,142 @@ test "A function that answers once":
   expect no failures
 "#;
     passes(dir.path(), &format!("{suite}{reset}"));
+    fs::write(dir.path().join("app.contract"), with_notes(PAGE)).unwrap();
+    passes(dir.path(), reset);
+}
+
+fn account_settings() -> serde_json::Value {
+    serde_json::from_str(include_str!(
+        "../../../contract/tests/fixtures/account/app.json"
+    ))
+    .unwrap()
+}
+
+fn with_account_notes(page: &str) -> String {
+    let page = page.replace(
+        "component App:",
+        "component App:\n  resource account = exactAccount() as shape Account",
+    );
+    with_notes(&format!(
+        "  partition account keep-sealed
+type Account = {{ state: string, subject: string, error: string }}
+{page}"
+    ))
+}
+
+#[test]
+fn signing_in_again_starts_a_fresh_reader_beside_an_account_collection() {
+    let page = with_account_notes(
+        r#"type AuthOutcome = { ok: bool, code: string, message: string, retryable: bool }
+component App:
+  resource size = received("birds") when account.state == "signed-in" as shape number else empty()
+  mutation saved as shape number
+  mutation started as shape AuthOutcome
+  mutation ended as shape AuthOutcome
+  action save:
+    send saved = snapshot()
+  action signIn:
+    send started = exactSignIn()
+  action signOut:
+    send ended = exactSignOut()
+  view:
+    column:
+      text `${account.state} ${size}` testId="size"
+      text (failed(saved) ? "failed" : pending(saved) ? "pending" : `${saved ?? 0}`) testId="saved"
+      button "Save" press=save testId="save"
+      button "Sign in" press=signIn testId="login"
+      button "Sign out" press=signOut testId="logout"
+"#,
+    );
+    let received = r#"import { packets } from "local/link";
+
+let bytes = 0;
+export function snapshot() { return bytes; }
+
+export async function* received(room: string) {
+  for await (const packet of packets({ room })) {
+    bytes += packet.body.length;
+    yield bytes;
+  }
+}
+"#;
+    let dir = app(&page, received, MODULE);
+    let mut settings = account_settings();
+    settings["packages"] = serde_json::json!(["local/link"]);
+    settings["dataActor"] =
+        serde_json::json!({"scope":"session-reset","sources":["received","snapshot"]});
+    fs::write(dir.path().join("app.json"), settings.to_string()).unwrap();
+    passes(
+        dir.path(),
+        r#"test "A new login gets a new subscription":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  tap "login"
+  expect text "size" == "signed-in 1"
+  clock +5
+  tap "logout"
+  expect text "size" == "signed-out 0"
+  tap "login"
+  expect sent packets times == 2
+  clock +5
+  expect text "size" == "signed-in 1"
+  clock +5
+  expect text "size" == "signed-in 2"
+  expect no failures
+test "A held byte count cannot reach the next login":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}]
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  tap "login"
+  expect text "size" == "signed-in 3"
+  defer send saved
+  tap "save"
+  expect text "saved" == "pending"
+  tap "logout"
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}]
+  tap "login"
+  release send saved
+  expect text "saved" == "failed"
+  expect state saved == none
+  tap "save"
+  expect text "saved" == "1"
+test "Reading the account again keeps the byte count until the subject changes":
+  answer events "packets" with [at 0 {"room":"birds","body":"AA=="}, at 10 {"room":"birds","body":"AQ=="}]
+  answer call "exactSignIn" with {"ok":false,"code":"cancelled","message":"","retryable":false}
+  answer call "exactAccount" with {"state":"signed-in","subject":"a","error":""}
+  expect text "size" == "signed-in 1"
+  clock +5
+  tap "login"
+  expect sent packets times == 1
+  clock +5
+  expect text "size" == "signed-in 2"
+  answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
+  tap "login"
+  expect sent packets times == 2
+  expect text "size" == "signed-in 1"
+  expect no failures
+"#,
+    );
+
+    let keyed = page.replace(r#"received("birds")"#, "received(account.subject)");
+    fs::write(dir.path().join("app.contract"), keyed).unwrap();
+    passes(
+        dir.path(),
+        r#"test "Wait for the new subject before subscribing again":
+  answer events "packets" with [at 0 {"room":"any","body":"AA=="}]
+  answer call "exactAccount" with {"state":"signed-in","subject":"a","error":""}
+  answer call "exactSignIn" with {"ok":true,"code":"signed_in","message":"","retryable":false}
+  expect sent packets.0.room == "a"
+  answer call "exactAccount" with {"state":"signed-in","subject":"b","error":""}
+  defer call "exactAccount"
+  tap "login"
+  expect sent packets times == 1
+  release call "exactAccount"
+  expect sent packets times == 2
+  expect sent packets.0.room == "b"
+  expect text "size" == "signed-in 1"
+  expect no failures
+"#,
+    );
 }
 
 /// A reader of the shared session goes on in a turn that another call or a timer began.
@@ -320,17 +466,91 @@ export async function* single() {
   expect sent packets times == 3
   expect no failures
 "#;
+    for target in [None, Some("ios"), Some("macos")] {
+        passes_on(dir.path(), suite, target);
+    }
+    fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
     passes(dir.path(), suite);
+}
+
+fn with_notes(page: &str) -> String {
+    format!(
+        r#"type Note = {{ id: string, title: string }}
+collection notes: Note key id origin:
+  order (id)
+{page}      list virtualized=true height=96 estimated-item-height=48:
+        for n in notes:
+          row height=48:
+            text n.title
+"#
+    )
+}
+
+fn block(text: &str, language: &str) -> String {
+    let (_, rest) = text
+        .split_once(&format!("```{language}\n"))
+        .unwrap_or_else(|| panic!("Missing {language} block in the example"));
+    rest.split_once("```").unwrap().0.to_owned()
+}
+
+#[test]
+fn the_workspace_example_runs_with_test_events_and_no_native_provider() {
+    let guide = include_str!("../../../docs/site/pages/typescript.md");
+    let section = guide.split_once("## Wait for a promise\n").unwrap().1;
+    let example = section.split("\n## ").next().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::create_dir_all(app.join("modules/workspace")).unwrap();
+    let page = block(example, "contract");
+    let suite = block(example, "contract-test");
+    let manifest = block(example, "json");
+    fs::write(app.join("app.json"), &manifest).unwrap();
+    fs::write(
+        app.join("modules/workspace/module.contract"),
+        block(example, "text"),
+    )
+    .unwrap();
+    fs::write(app.join("app.ts"), block(example, "ts")).unwrap();
+    fs::write(app.join("app.contract"), &page).unwrap();
+    for target in ["ios", "macos"] {
+        passes_on(app, &suite, Some(target));
+    }
+    fs::write(app.join("app.contract"), with_notes(&page)).unwrap();
+    passes(app, &suite);
+
+    let mut settings: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    settings["auth"] = account_settings()["auth"].take();
+    fs::write(app.join("app.json"), settings.to_string()).unwrap();
+    // Inspect the latest subscription for each reader without assuming which starts first.
+    let page = page.replace(
+        "  view:",
+        "  action reread:
+    refresh latest
+  action previewAgain:
+    refresh first
+  view:",
+    );
+    let page = with_account_notes(&format!(
+        r#"{page}      button "Reread" press=reread testId="notes"
+      button "Preview" press=previewAgain testId="preview"
+"#
+    ));
+    fs::write(app.join("app.contract"), page).unwrap();
+    let suite = format!(
+        r#"answer call "exactAccount" with {{"state":"signed-in","subject":"notes","error":""}}
+{suite}  tap "notes"
+  expect sent frames.0.workspace == "notes"
+  tap "preview"
+  expect sent frames.0.workspace == "preview"
+"#
+    );
+    passes(app, &suite);
 }
 
 #[test]
 fn the_guides_examples_pass() {
     let guide = include_str!("../../../modules/AUTHORING.md");
     let section = |heading: &str| guide.split_once(&format!("### {heading}\n")).unwrap().1;
-    let block = |text: &str, language: &str| {
-        let (_, rest) = text.split_once(&format!("```{language}\n")).unwrap();
-        rest.split_once("```").unwrap().0.to_owned()
-    };
     let example = section("Show each value while the loop runs");
     let page = block(example, "contract");
     let script = block(example, "ts");
@@ -340,16 +560,7 @@ fn the_guides_examples_pass() {
     passes(dir.path(), &suite);
     fs::write(dir.path().join("app.json"), block(example, "json")).unwrap();
     passes(dir.path(), &suite);
-    let collection = format!(
-        r#"type Note = {{ id: string, title: string }}
-collection notes: Note key id origin:
-  order (id)
-{page}      list virtualized=true height=96 estimated-item-height=48:
-        for n in notes:
-          row height=48:
-            text n.title
-"#
-    );
+    let collection = with_notes(&page);
     let collected = app(&collection, &script, &module);
     passes(collected.path(), &suite);
 
@@ -379,7 +590,7 @@ test "a generator without a wait":
   tap "move"
   expect text "plain" == "plain"
 "#;
-    let Some(failed) = failures(dir.path(), suite) else {
+    let Some(failed) = failures(dir.path(), suite, None) else {
         return;
     };
     for (failed, expected) in failed.iter().zip([
@@ -662,7 +873,7 @@ export async function* received(room: string) {
   tap \"count\"
   expect no failures
 ";
-    let failed = failures(app(sent, &cast, MODULE).path(), suite).unwrap();
+    let failed = failures(app(sent, &cast, MODULE).path(), suite, None).unwrap();
     assert!(
         failed[0][0].contains("Only a resource can show each value"),
         "{failed:?}"

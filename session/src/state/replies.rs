@@ -56,12 +56,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> crate::scripts::Door for 
         self.reads.push((ticket, source, args));
     }
 
-    fn epoch(&self) -> u64 {
-        self.engine.read_engine().navigation_epoch()
+    fn epoch(&self) -> ActorEpoch {
+        self.actor_epoch()
     }
 
-    fn account_epoch(&self) -> u64 {
-        self.account_epoch
+    fn awaiting_account(&self) -> bool {
+        self.account_epoch != 0
+            && self
+                .books
+                .outstanding
+                .iter()
+                .any(|ticket| self.books.held[ticket].1.url == "exactAccount")
     }
 
     fn now_ms(&self) -> f64 {
@@ -155,9 +160,8 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return Verdict::Delayed;
             }
         }
-        let epoch = self.engine.read_engine().navigation_epoch();
         let reply = match self.actor_calls.remove(&ticket) {
-            Some((asked, source)) if asked != epoch => {
+            Some((asked, source)) if asked != self.actor_epoch() => {
                 let event = exact_core_engine::StreamTurn::RetryActorRead;
                 if self.engine.test_stream(&held, &event) == Verdict::Accepted {
                     self.absorb(Some((ticket, Entry::Stream(ticket, event))));
@@ -351,11 +355,18 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         self.withheld.insert(ticket);
     }
 
-    /// Remember a call of the session actor, which a reset of navigation ends.
+    fn actor_epoch(&self) -> ActorEpoch {
+        ActorEpoch {
+            navigation: self.engine.read_engine().navigation_epoch(),
+            account: self.account_epoch,
+        }
+    }
+
+    /// Check the issuing actor again when a held reply lands.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub fn ask_actor(&mut self, ticket: Ticket, source: &str) {
-        let epoch = self.engine.read_engine().navigation_epoch();
-        self.actor_calls.insert(ticket, (epoch, source.into()));
+        self.actor_calls
+            .insert(ticket, (self.actor_epoch(), source.into()));
     }
 
     /// Leave the `calls` that `app.ts` has not answered pending, and forget all but the
