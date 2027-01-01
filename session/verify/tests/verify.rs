@@ -1124,6 +1124,10 @@ never refuses "dec"
 after "dec" "focus":
   only writes n
   command focus "less"
+  expect state n == old - 1
+after "dec" "decrement":
+  expect state n == old - 1
+  command focus "less"
 always "twice":
   expect n <= 1
 "#,
@@ -1133,11 +1137,16 @@ always "twice":
         "derived: not-proven",
         "dec: not-proven",
         "focus: not-proven",
+        "decrement: not-proven",
         "twice: held",
     ];
     assert_eq!(verdicts(&r), want, "{r}");
     assert!(r.exit_ok(), "{r}");
     assert!(r.to_string().contains("does not check `expect state`"), "{r}");
+    for claim in &r.properties()[3..5] {
+        let Outcome::NotProven { reason } = claim.outcome() else { panic!("{r}") };
+        assert!(reason.contains("`command`") && reason.contains("`expect state`"), "{r}");
+    }
 
     // A line that is checked decides the rule when it breaks.
     let r = check(

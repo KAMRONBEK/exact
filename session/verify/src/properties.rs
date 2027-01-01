@@ -62,16 +62,18 @@ fn unknown(prop: &PropertyDecl, obligation: String, detail: &str) -> Claim<Strin
     Claim::authored(prop.name.clone(), Outcome::Unknown { obligation }, detail.into())
 }
 
-/// A form that only `contract verify` checks.
-fn unchecked_form(prop: &PropertyDecl) -> Option<&'static str> {
+fn unchecked_forms(prop: &PropertyDecl) -> Option<&'static str> {
     if prop.kind == PropertyKind::NeverRefuses {
         return Some("`never refuses`");
     }
-    prop.lines.iter().find_map(|line| match line.form {
-        PropertyForm::Command { .. } => Some("`command`"),
-        PropertyForm::Hold { .. } => Some("`expect state`"),
-        PropertyForm::OnlyWrites(_) | PropertyForm::Expr(_) => None,
-    })
+    let command = prop.lines.iter().any(|l| matches!(l.form, PropertyForm::Command { .. }));
+    let state = prop.lines.iter().any(|l| matches!(l.form, PropertyForm::Hold { .. }));
+    match (command, state) {
+        (true, true) => Some("`command` and `expect state`"),
+        (true, false) => Some("`command`"),
+        (false, true) => Some("`expect state`"),
+        (false, false) => None,
+    }
 }
 
 fn check_one(
@@ -83,7 +85,7 @@ fn check_one(
     walk: &Walk,
     replay: Replay,
 ) -> Claim<String> {
-    if let Some(form) = unchecked_form(prop) {
+    if let Some(forms) = unchecked_forms(prop) {
         let mut rest = prop.clone();
         rest.lines
             .retain(|l| matches!(l.form, PropertyForm::OnlyWrites(_) | PropertyForm::Expr(_)));
@@ -99,10 +101,10 @@ fn check_one(
         let inline = comp.properties.iter().any(|p| std::ptr::eq(p, prop));
         let outcome = if inline {
             let obligation =
-                format!("move {form} to `app.test.contract`, where `contract verify` checks it");
+                format!("move {forms} to `app.test.contract` and run `contract verify`");
             Outcome::Unknown { obligation }
         } else {
-            let reason = format!("`exact verify` does not check {form}, `contract verify` does");
+            let reason = format!("`exact verify` does not check {forms}. Run `contract verify`");
             Outcome::NotProven { reason }
         };
         return Claim::authored(prop.name.clone(), outcome, detail.into());
