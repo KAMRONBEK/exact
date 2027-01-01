@@ -65,8 +65,7 @@ fn main() {
     }
     write!(
         out,
-        "];\nconst BODY_COUNT: usize = {};\nstatic BODIES: [f32; BODY_COUNT] = {bodies:?};\nstatic ROWS: [Row; {}] = [\n",
-        bodies.len(),
+        "];\nstatic ROWS: [Row; {}] = [\n",
         exact_schema::TEXT_STYLES.len()
     )
     .unwrap();
@@ -172,4 +171,10 @@ const LENGTHS: &[[f32; BODY_COUNT]] = &["
     .unwrap();
     let dest = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     fs::write(dest.join("fonts.rs"), out).unwrap();
+    // A limit on the text size reads the bodies without the styles' rows.
+    let count = bodies.len();
+    let bodies = format!(
+        "pub(super) const BODY_COUNT: usize = {count};\npub(super) static BODIES: [f32; BODY_COUNT] = {bodies:?};\n"
+    );
+    fs::write(dest.join("bodies.rs"), bodies).unwrap();
 }

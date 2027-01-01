@@ -1276,7 +1276,7 @@ pub(crate) fn alternatives<const SELECT: u32>(
 pub(crate) fn names_style(p: &Plan, b: &BindingsRow, parse: StyleLink) -> bool {
     alternatives::<GUARD_CALLS>(p, b, parse).is_some_and(|a| {
         let mut all = a.numbers.values().chain(a.strings.values());
-        all.any(|d| matches!(d, Declaration::Set(v) if v.named_font().is_some()))
+        all.any(|d| matches!(d, Declaration::Set(v) if v.is_text_style()))
     })
 }
 

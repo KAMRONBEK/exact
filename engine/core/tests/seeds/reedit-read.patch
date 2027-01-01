@@ -2,13 +2,16 @@
 # expect: left: (3, 1)
 --- a/engine/core/src/scene_delta.rs
 +++ b/engine/core/src/scene_delta.rs
-@@ -719,8 +719,7 @@
-         let old_directed = if previous.is_none() {
-             old.is_some() && base.is_member(Members::Directed, id.slot)
-         } else {
--            old.as_ref()
--                .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()))
-+            base.is_member(Members::Directed, id.slot)
-         };
+@@ -718,9 +718,9 @@
+             .as_ref()
+             .map(|row| base.nodes.read_row(row))
+             .filter(|node| node.id == id);
+-        let old_directed = old
+-            .as_ref()
+-            .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()));
++        let old_directed = (base.nodes)
++            .at(id.slot, |row| base.nodes.read_row(row).layout)
++            .is_some_and(|layout| layout.is_some_and(|l| l.parent.is_some()));
          let promoted = old_directed && new.is_some() && !directed;
          let directed = directed || (old_directed && new.is_none());
+         let changed = old.as_ref().zip(new.as_ref()).is_some_and(|(old, new)| {

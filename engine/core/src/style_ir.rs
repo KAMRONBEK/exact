@@ -904,7 +904,7 @@ impl ComputedStyle {
                 self.inherits &= !(1 << 9);
             }
             (P::LINE_HEIGHT, v) => {
-                self.text.start.set_leading(v)?;
+                self.text.set_leading(v)?;
                 self.inherits &= !64;
             }
             (P::WEIGHT, StyleValue::Keyword(k)) => {

@@ -388,7 +388,7 @@ impl StylePropId {
             #[cfg(exact_face_options)]
             Self::ALLOWS_TIGHTENING => matches!(v, Keyword(0..=2)),
             #[cfg(exact_text_limit)]
-            Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if named::body_at(n).is_some()),
+            Self::MAX_TEXT_SIZE => matches!(v, Keyword(n) if typography::body_at(n).is_some()),
             #[cfg(all(exact_decoration_ink, exact_theme_modes))]
             Self::TEXT_DECORATION_COLOR if matches!(v, ModeColor(1.., false)) => true,
             #[cfg(all(
@@ -451,7 +451,7 @@ impl StylePropId {
             Self::GAP | Self::ROW_GAP | Self::COLUMN_GAP | Self::PADDING => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Math(1..) | Rem(_))
             }
-            Self::FONT_SIZE if v.named_font().is_some() || matches!(v, Math(1..)) => true,
+            Self::FONT_SIZE if v.is_text_style() || matches!(v, Math(1..)) => true,
             Self::BORDER | Self::FONT_SIZE => {
                 matches!(v, Length(_) | Percent(_) | Calc(_) | Rem(_))
             }

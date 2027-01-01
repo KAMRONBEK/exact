@@ -1,5 +1,8 @@
 //! The text facts a box hands to its scene rows: which properties are present, and who wrote them.
-use super::{named, range, Direction, StylePropId, TextFace, INHERITS_COLOR};
+use super::{
+    named, range, Direction, MalformedStyle, StylePropId, StyleValue, TextFace, INHERITS_COLOR,
+};
+use crate::CoreFault;
 
 /// Inherited presence and values used by the scene’s font and paragraph rows.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -14,6 +17,36 @@ pub struct TextPresentation {
 }
 const _: () = assert!(core::mem::size_of::<TextPresentation>() == 20);
 impl TextPresentation {
+    /// Take a declared `line-height`.
+    pub(super) fn set_leading(&mut self, v: StyleValue) -> Result<(), CoreFault> {
+        use named::LeadingKind::{self, Fallback, FallbackGap, Gap, Shorthand};
+        (self.start.leading_kind, self.start.leading) = match v {
+            // Room between the lines that the text has without it. A declared height gives way.
+            StyleValue::Length(n) if n < 0 => {
+                let multiplier = match self.start.leading_kind {
+                    Fallback | Shorthand => {
+                        named::multiplier_bits(f32::from_bits(self.start.leading))
+                    }
+                    FallbackGap | Gap => self.start.leading & 0xffff_0000,
+                    _ => 0,
+                };
+                let loose = matches!(self.start.leading_kind, Fallback | FallbackGap);
+                (
+                    if loose { FallbackGap } else { Gap },
+                    multiplier | !n as u32,
+                )
+            }
+            StyleValue::Length(n) => (LeadingKind::Points, (n as f32 / 64.).to_bits()),
+            StyleValue::Points(n) => (LeadingKind::Points, n),
+            StyleValue::Factor(n) => (LeadingKind::Number, n),
+            StyleValue::Auto => (LeadingKind::Normal, 0),
+            #[cfg(exact_font_leading)]
+            StyleValue::Keyword(i) => (LeadingKind::Font, u32::from(i)),
+            _ => return Err(MalformedStyle),
+        };
+        Ok(())
+    }
+
     pub fn font(self) -> bool {
         self.presence & 1 != 0
     }

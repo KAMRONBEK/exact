@@ -234,7 +234,7 @@ const FAMILIES: &[Family] = &[
         bound: Some(112_000),
     },
     Family {
-        path: &["exact_core_data", "lower"],
+        path: &["exact_core_data", "link", "lower"],
         named: &[],
         users: &["source", "fetch", "send", "queued"],
         bound: Some(32_768),
@@ -412,7 +412,7 @@ const FAMILIES: &[Family] = &[
         bound: None,
     },
     Family {
-        path: &["exact_core_plan", "sites", "clip_axes"],
+        path: &["exact_core_plan", "sites", "scroll", "clip_axes"],
         named: &[],
         users: &["scroll"],
         bound: None,
@@ -742,10 +742,15 @@ fn named_styles(map: &Map) -> u64 {
 }
 
 /// By the paths the symbol resolves to, a back-reference read as what it stands for: the
-/// bytes of a name need not spell a module it names.
+/// bytes of a name need not spell a module it names. A closure's call shim also spells the
+/// types of the arguments it passes on, and is judged by its closure.
 fn names_a_named_style(s: &Section) -> bool {
     let module = ["exact_core", "style_ir", "named"];
-    s.of(&module) || resolved::names(&s.name, &module)
+    let name = match s.name.split_once("8function6FnOnce") {
+        Some((closure, _)) if closure.contains("_RNvY") => closure,
+        _ => &s.name,
+    };
+    s.of(&module) || resolved::names(name, &module)
 }
 
 /// Destructors can be emitted in the product's object under a generic owner.
@@ -1062,7 +1067,7 @@ fn the_state_product_with_the_clip_lowering_is_refused() {
     assert!(
         refused
             .iter()
-            .any(|r| r.contains("exact_core_plan::sites::clip_axes")),
+            .any(|r| r.contains("exact_core_plan::sites::scroll::clip_axes")),
         "{refused:#?}"
     );
 }
@@ -1076,7 +1081,7 @@ fn unused_source_lowering_and_http_are_refused() {
             "seed_state_source",
             PRODUCTS[0].contract,
             "state",
-            "exact_core_data::lower",
+            "exact_core_data::link::lower",
         ),
         (
             "seed_source_fetch",
@@ -1114,7 +1119,7 @@ fn a_family_over_its_bound_is_refused() {
         ("flex", "exact_layout_flex", 67_183),
         ("style", "exact_layout_block", 48_796),
         ("source", "exact_core_data", 112_000),
-        ("source", "exact_core_data::lower", 32_768),
+        ("source", "exact_core_data::link::lower", 32_768),
         ("source", "exact_core_plan::state::data", 24_576),
         ("fetch", "exact_core_fetch", 61_304 + 1_384),
         ("fetch", "exact_core_http", 16_000),
@@ -1131,6 +1136,23 @@ fn a_family_over_its_bound_is_refused() {
             "{refused:#?}"
         );
     }
+}
+
+#[test]
+fn a_call_shim_is_judged_by_its_closure() {
+    let shim = |module: &str| {
+        let name = format!(
+            "NvYNCNvNtNtCsdLyPKf7R32t_10exact_core8style_ir{module}3row0INtNtNtCsiNekjdl96nZ_4core3ops8function6FnOnceTRNtNtNtCsdLyPKf7R32t_10exact_core8style_ir5named11NamedStylesEE9call_onceCskqOILf5HKuX_5hello"
+        );
+        names_a_named_style(&Section {
+            path: Vec::new(),
+            object: "hello".into(),
+            name: format!(".text._R{name}"),
+            size: 1,
+        })
+    };
+    assert!(shim("5named"));
+    assert!(!shim("5range"));
 }
 
 /// Every product must reject all three bound symbols while allowing the methods

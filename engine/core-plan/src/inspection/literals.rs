@@ -29,7 +29,7 @@ pub(super) fn inspect<const SELECT: u32>(
     use {translate::Binding::Linked, StyleValue::LengthRamp};
     let missing_name = match c.literal {
         Some(Linked(_, LengthRamp(id))) => named.is_none_or(|s| !s.has_length(id)),
-        Some(Linked(_, v)) => named.is_none() && v.named_font().is_some(),
+        Some(Linked(_, v)) => named.is_none() && v.is_text_style(),
         // A named font size or its alias starts with '-'.
         None if named.is_none() && matches!(rule, Lower::Style(P::FONT_SIZE)) => {
             word.is_some_and(|s| s.trim_start().starts_with('-'))

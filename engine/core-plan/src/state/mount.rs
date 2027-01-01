@@ -1161,7 +1161,7 @@ fn stateful<const DATA: bool, const SELECT: u32, const CARRY: bool>(
                 state.graph.slots[slot.0 as usize].value.as_number()
             })?;
         }
-        let live_times = if let Some(lt) = state.live_times.as_deref() {
+        let live_times = if let Some(lt) = state.live_times::<SELECT>() {
             let (next, _) = lt.stage(turn, &mut mounted.names, state.now_ms, &lt.context)?;
             Some(Box::new(next))
         } else {

@@ -38,7 +38,7 @@
              Source::Embedded(directory) => {
                  check_asset_path(name)?;
                  record::open(&directory.join(name))?
-@@ -242,9 +244,9 @@
+@@ -242,15 +244,15 @@
              Source::Installed { root, .. } => open_blob(root, blob.sha256)?,
          }
          .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "delivery asset file is missing"))?;
@@ -48,6 +48,13 @@
 +        crate::verify_blob(&mut file, blob)?;
 +        file.rewind()?;
 +        Ok(Asset { reader: file.take(u64::MAX) })
+     }
+ }
+ 
+ impl AsRef<[u8]> for Asset {
+     fn as_ref(&self) -> &[u8] {
+-        self.reader.get_ref()
++        unimplemented!("this reader holds no snapshot")
      }
  }
  

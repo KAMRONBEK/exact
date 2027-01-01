@@ -1074,7 +1074,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 (columns.store.lines)(turn, &mut journal);
             }
             refused_style.report(&mut journal);
-            let live_times = if let Some(lt) = state.live_times.as_deref() {
+            let live_times = if let Some(lt) = state.live_times::<SELECT>() {
                 let still = cfg!(exact_visibility_motion)
                     && commands.iter().any(|(name, _)| name == "motion");
                 let (next, _) =

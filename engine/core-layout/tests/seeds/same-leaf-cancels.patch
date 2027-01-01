@@ -2,11 +2,11 @@
 # expect: the layout does not end
 --- a/layout/api/src/incremental.rs
 +++ b/layout/api/src/incremental.rs
-@@ -939,6 +939,7 @@
+@@ -1053,6 +1053,7 @@
          if !self.tree.has_source(key, source.as_ref()) {
              in_turn!(self, "txn_set_leaf");
          }
 +        self.cancel();
          self.begin_edit_in(key);
          self.state.bookmarks.remove(&self.state.arena, &key);
-         let is_image = self.tree.style(key).is_image_of_auto_width();
+         // One that filled its width before was laid out at a given one, on record around it.

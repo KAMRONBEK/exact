@@ -458,7 +458,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     }
                     #[cfg(all(exact_visibility_motion, not(exact_core_no_std)))]
                     if let Some(state) = state_ref.as_deref() {
-                        if let Some(times) = &state.live_times {
+                        if let Some(times) = state.live_times::<SELECT>() {
                             finished = times.finish_reduced(turn, state.now_ms)?;
                         }
                     }
@@ -815,6 +815,9 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     }
 
     fn stage_live_times(&mut self, next: Option<&TimeContext>) -> Result<bool, super::ActionError> {
+        if const { SELECT & crate::CARRIED == 0 } {
+            return Ok(false);
+        }
         let Some(times) = self.state.as_mut().and_then(|s| s.live_times.as_mut()) else {
             return Ok(false);
         };

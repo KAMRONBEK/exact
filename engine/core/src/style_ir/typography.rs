@@ -52,7 +52,7 @@ impl BodyFont {
         #[cfg(exact_text_limit)]
         if let Some(most) = category
             .checked_sub(1)
-            .and_then(|_| Self::from_points(super::named::body_at(category)?))
+            .and_then(|_| Self::from_points(body_at(category)?))
             .filter(|most| most.points() < self.points())
         {
             return Self {
@@ -63,6 +63,15 @@ impl BodyFont {
         let _ = category;
         self
     }
+}
+
+// The kernel's body sizes, one for each text size category.
+include!(concat!(env!("OUT_DIR"), "/bodies.rs"));
+
+/// The body size of the text size category at `index`.
+#[cfg(exact_text_limit)]
+pub(super) fn body_at(index: u16) -> Option<f32> {
+    BODIES.get(usize::from(index)).copied()
 }
 
 /// Apply CSS `text-transform` (`0=none, 1=uppercase, 2=lowercase, 3=capitalize`) to `text`
@@ -269,7 +278,7 @@ impl ComputedStyle {
     pub fn most_body(&self) -> f32 {
         match self.text_limit() {
             0 => f32::INFINITY,
-            category => super::named::body_at(category).unwrap_or(f32::INFINITY),
+            category => body_at(category).unwrap_or(f32::INFINITY),
         }
     }
 

@@ -512,7 +512,7 @@ pub fn names_text_style(p: &Plan, b: &BindingsRow, links: Links) -> bool {
             // Every link is held here: this decides whether the product links the names.
             let names = Some(exact_core::style_ir::named::NAMED_STYLES);
             match binding_in::<{ crate::STYLED }>(p, b, rule, v, links, names) {
-                Some(Binding::Style(_, v) | Binding::Linked(_, v)) => v.named_font().is_some(),
+                Some(Binding::Style(_, v) | Binding::Linked(_, v)) => v.is_text_style(),
                 _ => false,
             }
         }

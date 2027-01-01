@@ -1,5 +1,8 @@
 //! Per-session font starts: the kernel's named text styles, each read at the session's body.
-use super::*;
+use super::{
+    typography::{BODIES, BODY_COUNT},
+    *,
+};
 use crate::{
     journal::TxnJournal,
     layout_seam::{LayoutDriver, LayoutSeam},
@@ -19,12 +22,6 @@ struct Row {
     leading: [u32; 4],
 }
 include!(concat!(env!("OUT_DIR"), "/fonts.rs"));
-
-/// The body size of the text size category at `index`.
-#[cfg(exact_text_limit)]
-pub(super) fn body_at(index: u16) -> Option<f32> {
-    BODIES.get(usize::from(index)).copied()
-}
 
 /// A row of sizes, one at each of `BODIES`, read where the body is `body` points, as the
 /// kernel reads its ramp (`exact_kernel::style::relative::text_style_size`): at a body
@@ -53,13 +50,7 @@ fn ramp(sizes: &[f32; BODY_COUNT], body: f32) -> f32 {
 pub fn size(id: u16, body: BodyFont) -> Option<f32> {
     let mut style = ComputedStyle::default();
     FontColumn(0, Some(NAMED_STYLES))
-        .start(
-            &mut style,
-            NamedSize::Preferred(id, f32::MAX),
-            false,
-            false,
-            body,
-        )
+        .start(&mut style, StyleValue::NamedFont(id), false, false, body)
         .ok()?;
     Some(style.text.size(style.font_size))
 }
@@ -83,21 +74,18 @@ fn id(text: &str) -> Option<u16> {
 }
 
 #[derive(Clone, Copy)]
-pub enum NamedSize {
+enum NamedSize {
     Preferred(u16, f32),
     Scaled(u16, f32),
 }
 
 impl StyleValue {
-    pub fn named_font(self) -> Option<NamedSize> {
-        let checked = |id, bits| {
-            let n = f32::from_bits(bits);
-            (valid(id) && n.is_finite() && n > 0.).then_some(n)
-        };
+    fn named_size(self) -> Option<NamedSize> {
+        self.is_text_style().then_some(())?;
         match self {
-            Self::NamedFont(id) if valid(id) => Some(NamedSize::Preferred(id, f32::MAX)),
-            Self::CappedFont(id, bits) => Some(NamedSize::Preferred(id, checked(id, bits)?)),
-            Self::ScaledFont(id, bits) => Some(NamedSize::Scaled(id, checked(id, bits)?)),
+            Self::NamedFont(id) => Some(NamedSize::Preferred(id, f32::MAX)),
+            Self::CappedFont(id, bits) => Some(NamedSize::Preferred(id, f32::from_bits(bits))),
+            Self::ScaledFont(id, bits) => Some(NamedSize::Scaled(id, f32::from_bits(bits))),
             _ => None,
         }
     }
@@ -344,7 +332,7 @@ fn restyle(
 #[derive(Clone, Copy)]
 pub struct Start {
     column: u8,
-    font: NamedSize,
+    font: StyleValue,
     /// The box's font shorthand names the style: its weight and leading start there too.
     shorthand: bool,
     /// The box declares a line height of its own.
@@ -388,7 +376,7 @@ impl FontColumn {
     pub(super) fn start(
         self,
         style: &mut ComputedStyle,
-        font: NamedSize,
+        font: StyleValue,
         shorthand: bool,
         own_leading: bool,
         body: BodyFont,
@@ -530,35 +518,9 @@ impl FontStart {
             LeadingKind::Font => 2 | 64,
         }
     }
-    pub(super) fn set_leading(&mut self, v: StyleValue) -> Result<(), CoreFault> {
-        use LeadingKind::{Fallback, FallbackGap, Gap, Shorthand};
-        (self.leading_kind, self.leading) = match v {
-            // Room between the lines that the text has without it. A declared height gives way.
-            StyleValue::Length(n) if n < 0 => {
-                let multiplier = match self.leading_kind {
-                    Fallback | Shorthand => multiplier_bits(f32::from_bits(self.leading)),
-                    FallbackGap | Gap => self.leading & 0xffff_0000,
-                    _ => 0,
-                };
-                let loose = matches!(self.leading_kind, Fallback | FallbackGap);
-                (
-                    if loose { FallbackGap } else { Gap },
-                    multiplier | !n as u32,
-                )
-            }
-            StyleValue::Length(n) => (LeadingKind::Points, (n as f32 / 64.).to_bits()),
-            StyleValue::Points(n) => (LeadingKind::Points, n),
-            StyleValue::Factor(n) => (LeadingKind::Number, n),
-            StyleValue::Auto => (LeadingKind::Normal, 0),
-            #[cfg(exact_font_leading)]
-            StyleValue::Keyword(i) => (LeadingKind::Font, u32::from(i)),
-            _ => return Err(MalformedStyle),
-        };
-        Ok(())
-    }
 }
 
-fn multiplier_bits(multiplier: f32) -> u32 {
+pub(super) fn multiplier_bits(multiplier: f32) -> u32 {
     ((multiplier * MULTIPLIER + 0.5) as u32) << 16
 }
 
@@ -656,7 +618,7 @@ impl ComputedStyle {
 
 /// Only the size follows the reference style. The chosen face keeps its weight and leading.
 fn start_scaled(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
-    let NamedSize::Scaled(id, base) = named.font else {
+    let Some(NamedSize::Scaled(id, base)) = named.font.named_size() else {
         return start(style, named);
     };
     let size = if usize::from(named.column) == IOS_COLUMN {
@@ -672,7 +634,7 @@ fn start_scaled(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault
 /// Start a style from a named style: its size is the style's row read at the body, kept
 /// in binary32; its weight and leading are the column's, where the box declares none.
 fn start(style: &mut ComputedStyle, named: Start) -> Result<(), CoreFault> {
-    let NamedSize::Preferred(id, cap) = named.font else {
+    let Some(NamedSize::Preferred(id, cap)) = named.font.named_size() else {
         return Err(MalformedStyle);
     };
     let (column, shorthand, own_leading, body) =
@@ -794,13 +756,7 @@ mod schema_parity_tests {
             let mut style = ComputedStyle::default();
             FontColumn::default()
                 .with_named(Some(NAMED_STYLES))
-                .start(
-                    &mut style,
-                    NamedSize::Preferred(id, f32::MAX),
-                    false,
-                    false,
-                    body,
-                )
+                .start(&mut style, StyleValue::NamedFont(id), false, false, body)
                 .unwrap();
             let size = style.text.size(style.font_size);
             assert_eq!(size, face, "{name}");

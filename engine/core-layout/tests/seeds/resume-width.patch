@@ -2,11 +2,11 @@
 # expect: shortest failing subsequence
 --- a/layout/api/src/incremental/children.rs
 +++ b/layout/api/src/incremental/children.rs
-@@ -487,7 +487,6 @@
-         let obs = self.state.caches.observation(&self.node)?;
-         if obs.accepted() != Some(mark.fragment)
-             || obs.run_serial != mark.serial
--            || arena.with(mark.fragment, |f| f.key.0) != self.space
-             || mark.first == usize::MAX
-         {
-             return None;
+@@ -454,7 +454,6 @@
+             && recorded.is_some_and(|obs| {
+                 obs.accepted() == Some(mark.fragment) && obs.run_serial == mark.serial
+             })
+-            && same_space(self.arena.with(mark.fragment, |f| f.key.0))
+             && (mark.scroll.is_none() || self.other_rows(mark).is_some())
+     }
+ 

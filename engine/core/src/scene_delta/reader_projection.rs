@@ -160,7 +160,7 @@ impl ReaderProjection {
     }
     /// Moves with each node that comes, goes or changes with a test identifier, and with no other.
     pub fn names(&self) -> u64 {
-        self.names
+        self.sets.as_ref().map_or(0, |sets| sets.names)
     }
     pub fn len(&self) -> u32 {
         self.nodes.len()
@@ -324,9 +324,7 @@ impl ReaderProjection {
         };
         let tested = prior.is_some_and(|(_, sets)| sets[Members::Tested as usize]);
         let named = tested.then(|| self.nodes.at(slot, |h| name(&self.nodes.read_row(h))));
-        if named.flatten().flatten() != node.as_ref().and_then(name) {
-            self.names += 1;
-        }
+        let renamed = named.flatten().flatten() != node.as_ref().and_then(name);
         let old_number = prior.map(|(number, _)| number);
         let new_entry = node.as_ref().map(|n| (n.number, n.id));
         let before = prior.map_or([false; 4], |(_, sets)| sets);
@@ -339,15 +337,20 @@ impl ReaderProjection {
         ];
         for (set, (old, present)) in sets.into_iter().zip(before.into_iter().zip(after)) {
             if old != present {
-                self.sets
-                    .get_or_insert_with(Default::default)
-                    .set(set, slot, present)?;
+                let sets = match &mut self.sets {
+                    Some(sets) => sets,
+                    none => none.insert(NodeSets::new()?),
+                };
+                sets.set(set, slot, present)?;
                 #[cfg(debug_assertions)]
                 {
                     counts.directory_visits += 1;
                     counts.pages_prepared += 1;
                 }
             }
+        }
+        if let Some(sets) = self.sets.as_mut().filter(|_| renamed) {
+            sets.names += 1;
         }
         let row = node.map(|n| self.nodes.values.put(n)).transpose()?;
         #[cfg(not(debug_assertions))]

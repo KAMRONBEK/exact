@@ -2,9 +2,9 @@
 # expect: published parent or rectangle
 --- a/engine/core/src/scene_delta.rs
 +++ b/engine/core/src/scene_delta.rs
-@@ -723,6 +723,9 @@
-                 .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()))
-         };
+@@ -722,6 +722,9 @@
+             .as_ref()
+             .is_some_and(|n| n.layout.is_some_and(|l| l.parent.is_some()));
          let promoted = old_directed && new.is_some() && !directed;
 +        if promoted {
 +            return Ok(());

@@ -272,6 +272,15 @@ impl State {
         crate::baked::row_literals::<SELECT>(self.no_grid).filter(|_| plan.theme.is_empty())
     }
 
+    /// Only a plan with a carried column has live times, so no other product links their code.
+    fn live_times<const SELECT: u32>(&self) -> Option<&crate::live_time::LiveTimes> {
+        if SELECT & crate::CARRIED != 0 {
+            self.live_times.as_deref()
+        } else {
+            None
+        }
+    }
+
     fn columns<const SELECT: u32>(&self) -> Option<&'static crate::ColumnLink> {
         if SELECT & crate::CARRIED != 0 {
             self.columns

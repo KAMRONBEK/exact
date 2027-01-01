@@ -2,8 +2,8 @@
 # expect: 128 children: move and tail removal
 --- a/layout/api/src/style/order.rs
 +++ b/layout/api/src/style/order.rs
-@@ -162,7 +162,7 @@
-         let removed = self.node_mut(parent).children.remove(i);
+@@ -201,7 +201,7 @@
+         let removed = node.child_keys.remove(node.first_child as usize + i);
          debug_assert_eq!(removed, child);
          let stop = next.as_ref().map_or(group.end, |next| next.end) - 1;
 -        if i != group.start && next.is_none() {

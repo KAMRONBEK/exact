@@ -123,6 +123,22 @@ pub enum StyleValue {
     ModeColor(u16, bool),
 }
 impl StyleValue {
+    /// Whether the value names a text style of the kernel's table, with a positive, finite
+    /// size where it gives one. Only [`named`](super::named) reads which size that is.
+    pub fn is_text_style(self) -> bool {
+        let sized = |bits| {
+            let n = f32::from_bits(bits);
+            n.is_finite() && n > 0.
+        };
+        match self {
+            Self::NamedFont(id) => super::named::valid(id),
+            Self::CappedFont(id, bits) | Self::ScaledFont(id, bits) => {
+                super::named::valid(id) && sized(bits)
+            }
+            _ => false,
+        }
+    }
+
     /// An implied declaration that wins the cascade without supplying an alignment.
     pub const UNSET_ALIGNMENT: Self = Self::Keyword(0);
 

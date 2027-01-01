@@ -547,7 +547,7 @@ pub(super) fn style_entries<const EMIT: bool>(
             let mut decided = false;
             for &col in metric_cols {
                 if let Some(decl) = metric(p, &b, v, col) {
-                    named |= matches!(decl, Declaration::Set(v) if v.named_font().is_some());
+                    named |= matches!(decl, Declaration::Set(v) if v.is_text_style());
                     lengths |= matches!(decl, Declaration::Set(StyleValue::LengthRamp(_)));
                     paints |= paint && matches!(decl, Declaration::Paint(_));
                     emit(v, decl, Some(col))?;

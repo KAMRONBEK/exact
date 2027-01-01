@@ -50,26 +50,36 @@ fn place(slot: u32) -> (usize, usize) {
 /// Persistent paged bitmaps of slots, one for each kind of [`Members`], backed by fallible
 /// [`Pool`]s. A set has a directory from its first member on. Cloning retains only the root
 /// handle (zero heap allocations).
-#[derive(Clone, Default)]
+#[derive(Clone)]
 pub(super) struct NodeSets {
+    /// How often a test identifier, or the number of a node that has one, changed.
+    pub(super) names: u64,
     pages: Pool<Page>,
-    dir: Pool<Dir>,
-    root: Option<Handle<Dir>>,
+    /// The directories share the root's pool.
+    root: Handle<Dir>,
 }
 
 impl NodeSets {
+    pub(super) fn new() -> Result<Self, CoreFault> {
+        Ok(Self {
+            names: 0,
+            pages: Pool::default(),
+            root: Pool::default().put(Dir::default())?,
+        })
+    }
+
     pub(super) fn give_back(&self) {
         self.pages.give_back();
-        self.dir.give_back();
+        self.root.pool().give_back();
     }
 
     #[cfg(debug_assertions)]
     pub(super) fn reclaims(&self) -> u64 {
-        self.pages.reclaims() + self.dir.reclaims()
+        self.pages.reclaims() + self.root.pool().reclaims()
     }
 
     fn read<R>(&self, set: Members, read: impl FnOnce(&Dir) -> R) -> Option<R> {
-        self.root.as_ref()?.read(|root| match set {
+        self.root.read(|root| match set {
             Members::Directed => Some(read(root)),
             Members::Pane => Some(root.others[0].as_ref()?.read(read)),
             Members::Named => Some(root.others[1].as_ref()?.read(read)),
@@ -83,42 +93,38 @@ impl NodeSets {
             return Err(CoreFault::OutOfBounds);
         }
         let other = match set {
-            Members::Directed => {
-                let mut root = self.root.take();
-                let changed = self.change(&mut root, slot, present);
-                self.root = root;
-                return changed;
-            }
+            Members::Directed => return Self::change(&self.pages, &mut self.root, slot, present),
             Members::Pane => 0,
             Members::Named => 1,
             Members::Tested => 2,
         };
         // Take the directory out of a private root: another handle would make it look shared.
-        let sole = self.root.as_ref().filter(|root| root.sole());
-        let mut dir = match (sole, &self.root) {
-            (Some(root), _) => root.write(|d| d.others[other].take()),
-            (None, Some(root)) => root.read(|d| d.others[other].clone()),
-            (None, None) => None,
+        let sole = self.root.sole();
+        let held = if sole {
+            self.root.write(|d| d.others[other].take())
+        } else {
+            self.root.read(|d| d.others[other].clone())
         };
-        let changed = self.change(&mut dir, slot, present);
-        if let Some(root) = sole {
-            root.write(|d| d.others[other] = dir);
+        let mut dir = match held {
+            Some(dir) => dir,
+            None => self.root.pool().put(Dir::default())?,
+        };
+        let changed = Self::change(&self.pages, &mut dir, slot, present);
+        if sole {
+            self.root.write(|d| d.others[other] = Some(dir));
             return changed;
         }
         changed?;
-        let mut root = match &self.root {
-            Some(root) => root.read(Clone::clone),
-            None => Dir::default(),
-        };
-        root.others[other] = dir;
-        self.root = Some(self.dir.put(root)?);
+        let mut root = self.root.read(Clone::clone);
+        root.others[other] = Some(dir);
+        self.root = self.root.pool().put(root)?;
         Ok(())
     }
 
     /// Change one slot of a directory, in place if it is private. A refusal leaves it as it was.
     fn change(
-        &self,
-        dir: &mut Option<Handle<Dir>>,
+        pages: &Pool<Page>,
+        dir: &mut Handle<Dir>,
         slot: u32,
         present: bool,
     ) -> Result<(), CoreFault> {
@@ -128,8 +134,8 @@ impl NodeSets {
         // Borrow through the directory. Retaining its handle would make even a
         // private page look shared for the duration of the edit.
         let next_page = {
-            let held = dir.as_ref().map(Handle::get);
-            let page = held.as_ref().and_then(|d| d.pages[p].as_ref());
+            let held = dir.get();
+            let page = held.pages[p].as_ref();
             debug_assert_ne!(
                 page.is_some_and(|h| h.read(|pg| pg.words[w] & mask != 0)),
                 present
@@ -145,29 +151,23 @@ impl NodeSets {
             };
             match page {
                 Some(h) if !present && h.read(|pg| pg.count == 1) => None,
-                Some(h) if dir.as_ref().is_some_and(Handle::sole) && h.sole() => {
+                Some(h) if dir.sole() && h.sole() => {
                     h.write(update);
                     return Ok(());
                 }
                 _ => {
                     let mut next = page.map(|h| h.read(Clone::clone)).unwrap_or_default();
                     update(&mut next);
-                    Some(self.pages.put(next)?)
+                    Some(pages.put(next)?)
                 }
             }
         };
-        match dir {
-            Some(dir) if dir.sole() => {
-                dir.write(|d| d.pages[p] = next_page);
-            }
-            _ => {
-                let mut copy = match dir {
-                    Some(dir) => dir.read(Clone::clone),
-                    None => Dir::default(),
-                };
-                copy.pages[p] = next_page;
-                *dir = Some(self.dir.put(copy)?);
-            }
+        if dir.sole() {
+            dir.write(|d| d.pages[p] = next_page);
+        } else {
+            let mut copy = dir.read(Clone::clone);
+            copy.pages[p] = next_page;
+            *dir = dir.pool().put(copy)?;
         }
         Ok(())
     }
@@ -233,7 +233,7 @@ mod tests {
     #[test]
     fn only_the_first_change_to_a_shared_page_copies_it() {
         use Members::{Directed, Named, Pane};
-        let mut set = NodeSets::default();
+        let mut set = NodeSets::new().unwrap();
         for slot in [0, 63, 64, 4095, 4096, SLOT_LIMIT - 1] {
             set.set(Directed, slot, true).unwrap();
         }
@@ -277,11 +277,11 @@ mod tests {
     #[test]
     fn a_set_without_members_holds_no_directory() {
         use Members::{Directed, Named, Pane};
-        let mut set = NodeSets::default();
+        let mut set = NodeSets::new().unwrap();
         set.set(Directed, 1, true).unwrap();
-        assert_eq!(set.dir.allocated_slots(), 1);
+        assert_eq!(set.root.pool().allocated_slots(), 1);
         set.set(Pane, 2, true).unwrap();
-        assert_eq!(set.dir.allocated_slots(), 2);
+        assert_eq!(set.root.pool().allocated_slots(), 2);
         // A held clone keeps its members while the set changes.
         let held = set.clone();
         set.set(Pane, 3, true).unwrap();
@@ -295,7 +295,7 @@ mod tests {
 
     #[test]
     fn a_refused_page_leaves_the_set_as_it_was() {
-        let mut set = NodeSets::default();
+        let mut set = NodeSets::new().unwrap();
         set.set(Members::Directed, 0, true).unwrap();
         set.pages.refuse_page();
         let mut firsts = (0..SLOT_LIMIT).step_by(PAGE_SLOTS as usize);

@@ -238,9 +238,7 @@ impl StyleSite {
                         v
                     };
                     match (prop, v) {
-                        (StylePropId::FONT_SIZE, _) if let Some(font) = v.named_font() => {
-                            named = Some(font)
-                        }
+                        (StylePropId::FONT_SIZE, _) if v.is_text_style() => named = Some(v),
                         _ if prop.font_math()
                             && !prop.underline_offset()
                             && let Some(input) = v.math_input() =>

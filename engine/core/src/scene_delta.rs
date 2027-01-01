@@ -491,8 +491,6 @@ pub struct ReaderProjection {
     #[cfg(exact_positions)]
     positions: Option<Positions>,
     pub(crate) epoch: u64,
-    /// How often the test identifiers changed.
-    names: u64,
     nodes: Tree<TextNode>,
     sets: Option<NodeSets>,
     orders: crate::directory::Directory<ChildOrder>,

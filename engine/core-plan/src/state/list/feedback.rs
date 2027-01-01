@@ -1307,7 +1307,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     refused_style.report(&mut journal);
                     // A scroll mounts rows outside ordinary settlement. Commit their labels
                     // and next deadlines only if the same turn accepts the window.
-                    if let Some(live) = state.live_times.as_deref().filter(|_| !confirmed) {
+                    if let Some(live) = state.live_times::<SELECT>().filter(|_| !confirmed) {
                         let mut names = self.mounted.names.clone();
                         let (next, _) =
                             live.stage(turn, &mut names, state.now_ms, &live.context)?;

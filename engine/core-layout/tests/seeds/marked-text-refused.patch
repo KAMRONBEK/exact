@@ -2,11 +2,11 @@
 # expect: no box to mark
 --- a/layout/api/src/incremental.rs
 +++ b/layout/api/src/incremental.rs
-@@ -1230,6 +1230,7 @@
+@@ -1372,6 +1372,7 @@
  
      pub fn mark_dirty(&mut self, key: NodeKey) {
          finished!(self, "mark_dirty", "turn");
 +        assert!(!key.is_anonymous_text(), "no box to mark");
+         self.settle_before_edit();
          self.mark_dirty_unchecked(key);
      }
- 

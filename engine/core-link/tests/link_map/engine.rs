@@ -9,7 +9,7 @@ fn a_bound_scroll_view_without_lists_omits_cell_padding() {
     let index = &["exact_list_index"];
     assert_eq!(scroll.family(index), 0);
     assert_ne!(list.family(index), 0);
-    let ports = &["exact_core_plan", "sites", "horizontal_ports"];
+    let ports = &["exact_core_plan", "sites", "scroll", "horizontal_ports"];
     let padding = &["exact_core_plan", "lists", "cells", "pads_rows"];
     assert_ne!(scroll.family(ports), 0);
     assert_ne!(list.family(padding), 0);
@@ -97,7 +97,7 @@ fn an_engine_links_only_the_fields_its_plan_selects() {
             "frame_height",
         ] {
             assert_eq!(
-                map.family(&["exact_core_plan", "sites", item]),
+                map.family(&["exact_core_plan", "sites", "scroll", item]),
                 0,
                 "{name} links {item}"
             );

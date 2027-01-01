@@ -220,6 +220,9 @@ impl<T> Handle<T> {
         let (count, value) = storage.held(self.slot);
         f(count, value)
     }
+    pub(crate) fn pool(&self) -> &Pool<T> {
+        &self.pool
+    }
     pub(crate) fn shared_pool(&self) -> Option<Pool<T>> {
         (Rc::strong_count(&self.pool.0) > 1).then(|| self.pool.clone())
     }
