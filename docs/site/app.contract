@@ -77,7 +77,6 @@ routes nav:
   blood "/docs/learn/blood" render=build
   swift "/docs/learn/swift" render=build
   kotlin "/docs/learn/kotlin" render=build
-  alien "/docs/learn/alien" render=build
   forma "/docs/learn/forma" render=build
   styles "/docs/learn/styles" render=build
   motion "/docs/learn/motion" render=build

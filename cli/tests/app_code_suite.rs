@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 mod services;
 
 const SUITE_LANGUAGES: &[&str] = &[
-    "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin", "alien",
+    "ts", "rust", "c", "cpp", "zig", "laser", "blood", "swift", "kotlin",
 ];
 const SHARED_FILES: &[&str] = &["app.json", "app.contract", "app.test.contract"];
 
@@ -345,12 +345,6 @@ fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
 }
 
 #[test]
-#[ignore = "compiles app.aln across all 18 suite rows on hostless and web"]
-fn alien_suite_passes_hostless_and_web() {
-    run_suite_for_languages(&["alien"]);
-}
-
-#[test]
 #[ignore = "compiles app code to verify seeded suite failures; scheduled by app-library-suite"]
 fn seeded_mistakes_fail_each_suite_row() {
     let cases: &[(&str, &str, &str, &str)] = &[
@@ -406,12 +400,6 @@ fn seeded_mistakes_fail_each_suite_row() {
             "exact.http_spawn(req, call, TAG_BG, 0)",
             "exact.http_send(req, call, TAG_BG, 0)",
         ),
-        (
-            "concurrent",
-            "alien",
-            "(task-spawn",
-            "(task-do",
-        ),
         ("http", "rust", "X-Client", "X-Wrong"),
         (
             "http",
@@ -442,7 +430,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("keep_table", "zig", "\"kept:{d}\"", "\"bad:{d}\""),
         ("keep_table", "laser", "\"kept:\"", "\"bad:\""),
         ("keep_table", "blood", "\"kept:${n}\"", "\"bad:${n}\""),
-        ("keep_table", "alien", "\"kept:\"", "\"bad:\""),
         (
             "large_table",
             "rust",
@@ -454,7 +441,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("large_table", "zig", ":ok", ":no"),
         ("large_table", "laser", ":ok", ":no"),
         ("large_table", "blood", ":ok", ":no"),
-        ("large_table", "alien", ":ok", ":no"),
         ("collections", "rust", "note:{clean}", "bad:{clean}"),
         ("collections", "rust", "E_REFUSED", "E_OTHER"),
         ("collections", "c", "\"note:\"", "\"bad:\""),
@@ -464,7 +450,6 @@ fn seeded_mistakes_fail_each_suite_row() {
         ("collections", "blood", "\"note:${clean}\"", "\"bad:${clean}\""),
         ("collections", "swift", "\"note:\\(clean)\"", "\"bad:\\(clean)\""),
         ("collections", "kotlin", "\"note:$clean\"", "\"bad:$clean\""),
-        ("collections", "alien", "\"note:\"", "\"bad:\""),
         (
             "large_table",
             "ts",

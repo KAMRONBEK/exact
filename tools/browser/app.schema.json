@@ -2922,9 +2922,6 @@
         "blood": {
           "$ref": "#/$defs/codeLanguage"
         },
-        "alien": {
-          "$ref": "#/$defs/codeLanguage"
-        },
         "kotlin": {
           "$ref": "#/$defs/codeKotlin"
         },

@@ -1,5 +1,5 @@
 //! Service usage detection and pre-build grant/setting checks for compiled app code
-//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`)
+//! (`app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`, `app.kt`)
 //! (`LLP 1279 step 5`, `P9`).
 
 use crate::{
@@ -124,7 +124,7 @@ fn has_code_pattern(haystack: &str, needle: &str) -> bool {
 
 /// How an app names one part of the kit in each language.
 struct Names {
-    /// In Rust, C, Swift, Kotlin and Alien, and through the C interface in the others.
+    /// In Rust, C, Swift and Kotlin, and through the C interface in the others.
     any: &'static [&'static str],
     /// After `exact::` in C++.
     cpp: &'static [&'static str],

@@ -36,7 +36,7 @@ fn language_keys(language: Language) -> &'static [&'static str] {
         Language::Blood => &["blood"],
         Language::Swift => &["swift"],
         Language::Kotlin => &["kotlin"],
-        Language::Rust | Language::Alien => &[],
+        Language::Rust => &[],
     }
 }
 
@@ -49,7 +49,6 @@ fn extensions(language: Language) -> &'static [&'static str] {
         Language::Blood => &["blood"],
         Language::Swift => &["swift"],
         Language::Kotlin => &["kt"],
-        Language::Alien => &["aln"],
     }
 }
 
@@ -98,10 +97,7 @@ impl<'a> Files<'a> {
     /// The files of `language` in the app's folder and, where its compiler takes folders, in
     /// `src/`. Code in any other folder counts once a file includes it.
     fn add_folder(&mut self, dir: &Path, language: Language) {
-        let flat = matches!(
-            language,
-            Language::Swift | Language::Kotlin | Language::Alien
-        );
+        let flat = matches!(language, Language::Swift | Language::Kotlin);
         let mut paths: Vec<_> = fs::read_dir(dir)
             .into_iter()
             .flatten()
@@ -327,9 +323,6 @@ pub(crate) fn is_ident_byte(b: u8) -> bool {
 
 /// `source` with a space for each comment and string.
 pub(crate) fn strip_comments_and_strings(source: &str, language: Language) -> String {
-    if language == Language::Alien {
-        return strip_alien(source);
-    }
     let nested = !matches!(language, Language::C | Language::Cpp | Language::Zig);
     let bytes = source.as_bytes();
     let mut out = String::with_capacity(source.len());
@@ -446,27 +439,4 @@ fn raw_string(source: &str, i: usize, language: Language) -> Option<usize> {
         .find(&end)
         .map_or(rest.len(), |at| open + at + end.len());
     Some(1 + length)
-}
-
-fn strip_alien(source: &str) -> String {
-    let bytes = source.as_bytes();
-    let mut out = String::with_capacity(source.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b';' {
-            while i < bytes.len() && bytes[i] != b'\n' {
-                i += 1;
-            }
-            continue;
-        }
-        if bytes[i] == b'"' {
-            i = after_string(bytes, i);
-            out.push(' ');
-            continue;
-        }
-        let ch = source[i..].chars().next().unwrap_or(' ');
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
 }

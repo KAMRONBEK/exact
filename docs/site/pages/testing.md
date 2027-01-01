@@ -968,7 +968,7 @@ In `exact test`, `app.ts` has no global `fetch`. A test of a function that calls
 
 ### Answer a request from compiled app code
 
-`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.kt` through the JVM on macOS and Linux), alone or combined alongside `app.ts` (with at most one large-runtime language, `app.kt` or `app.aln`). `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
+`exact test` runs the [compiled app code](compiled-app-code.md) files beside `app.contract` (`app.kt` through the JVM on macOS and Linux), alone or combined alongside `app.ts`. `app.ts` can call [direct functions](compiled-app-code.md#call-compiled-code-from-contract-and-typescript) exported by any of them. A second run without an edit skips compilation.
 
 `exact test web` runs the WebAssembly build of each in Chrome. There, [the same steps answer its requests](#answer-the-requests-of-appts-in-a-browser).
 

@@ -133,7 +133,7 @@ A test answers the requests of `app.swift` as it does those of `app.ts`. See [An
 
 - The `let exactApp = exactExport(...)` line starts in column 1, once in the file, and names the class and each source as Contract spells it.
 - Methods can be synchronous or `async`, throwing or non-throwing.
-- `ExactTypes` holds a Swift type for every record, string enum, and tagged enum in your Contract. Exact generates this module on every build from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, Kotlin, and Alien.
+- `ExactTypes` holds a Swift type for every record, string enum, and tagged enum in your Contract. Exact generates this module on every build from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, and Kotlin.
 - `exact check` compiles `app.swift` too (pass `exact check ios` to type-check against the iOS SDK). If a signature differs from Contract, the compiler error points at your method.
 
 ## Match the types

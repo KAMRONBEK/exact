@@ -934,7 +934,6 @@ fn scan_dir(
                     | "app.blood"
                     | "app.swift"
                     | "app.kt"
-                    | "app.aln"
             ) {
                 refuse(
                     "rust_app_code_unsupported",

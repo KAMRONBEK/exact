@@ -187,9 +187,6 @@ pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<Strin
             Language::Zig => langs::scan_zig_exact_packages(&text, &mut out),
             Language::Laser => langs::scan_prefixed_packages(&text, "pkg_", &mut out),
             Language::Blood => langs::scan_prefixed_packages(&text, "exact_packages.", &mut out),
-            Language::Alien => {
-                crate::codegen_alien_packages::scan_alien_exact_packages(&text, &mut out);
-            }
             Language::Swift => scan_swift_exact_packages(&text, &mut out),
             Language::Kotlin => scan_kotlin_exact_packages(&text, &mut out),
         }

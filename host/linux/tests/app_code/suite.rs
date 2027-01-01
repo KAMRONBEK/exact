@@ -512,8 +512,6 @@ pub fn scaleItems(rows: exact.Rows(types.Item), factor: f64) f64 {
 
 const LANG_LASER_SRC: &str = "use exact_app\nuse exact_types\nuse text\n\nconst EXACT_SOURCES = \"makeItems, echoItems, sumItems, keepItems, readKept, makeLarge, measureLarge\"\nconst EXACT_DIRECT = \"scaleItems\"\n\nrecord App:\n\theld: ItemTable\n\nfn makeItems(edit app: App, call: u64, count: f64, tag: u8[]):\n\tlet n = u32(count)\n\tvar b = ItemBuilder_new()\n\tfor i in 0..<n:\n\t\tvar lbl: u8[+]\n\t\tlbl.add_all(tag)\n\t\tlbl.add(45)\n\t\tlbl.add_number(i)\n\t\tItemBuilder_push(edit b, Item(id: f64(i), active: (i % 2) == 0, label: take(edit lbl))) else:\n\t\t\tItemBuilder_free(b)\n\t\t\texact_fail(call, \"E_TABLE\", \"push\")\n\t\t\treturn\n\tlet t = ItemBuilder_finish(b) else:\n\t\texact_fail(call, \"E_TABLE\", \"finish\")\n\t\treturn\n\tanswer_makeItems(call, t)\n\tItemTable_release(t)\n\nfn echoItems(edit app: App, call: u64, items: ItemTable):\n\tanswer_echoItems(call, items)\n\nfn sumItems(edit app: App, call: u64, items: ItemTable):\n\tlet rows = ItemTable_open(items) else:\n\t\texact_fail(call, \"E_TABLE\", \"open\")\n\t\treturn\n\tlet n = ItemRows_len(rows)\n\tvar sum: i64 = 0\n\tfor i in 0..<n:\n\t\tsum += i64(ItemRows_id(rows, i))\n\tvar first = str(\"\")\n\tif n > 0: first = ItemRows_label(rows, 0)\n\tvar out: u8[+]\n\tout.add_all(\"laser:\")\n\tout.add_number(n)\n\tout.add(58)\n\tout.add_number(sum)\n\tout.add(58)\n\tout.add_all(first)\n\tanswer_sumItems(call, out)\n\nfn keepItems(edit app: App, call: u64, items: ItemTable):\n\tItemTable_release(app.held)\n\tapp.held = ItemTable_retain(items)\n\tanswer_keepItems(call, \"kept\")\n\nfn readKept(edit app: App, call: u64):\n\tlet rows = ItemTable_open(app.held) else:\n\t\texact_fail(call, \"E_TABLE\", \"open\")\n\t\treturn\n\tlet n = ItemRows_len(rows)\n\tvar sum: i64 = 0\n\tfor i in 0..<n:\n\t\tsum += i64(ItemRows_id(rows, i))\n\tvar out: u8[+]\n\tout.add_number(n)\n\tout.add(58)\n\tout.add_number(sum)\n\tanswer_readKept(call, out)\n\nfn makeLarge(edit app: App, call: u64, count: f64):\n\tlet n = u32(count)\n\tvar b = ChunkBuilder_new()\n\tfor i in 0..<n:\n\t\tlet ch = u8(65 + (i % 26))\n\t\tvar body: u8[+]\n\t\tbody.add_many(1048576, ch)\n\t\tChunkBuilder_push(edit b, Chunk(id: f64(i), body: take(edit body))) else:\n\t\t\tChunkBuilder_free(b)\n\t\t\texact_fail(call, \"E_TABLE\", \"push\")\n\t\t\treturn\n\tlet t = ChunkBuilder_finish(b) else:\n\t\texact_fail(call, \"E_TABLE\", \"finish\")\n\t\treturn\n\tanswer_makeLarge(call, t)\n\tChunkTable_release(t)\n\nfn measureLarge(edit app: App, call: u64, chunks: ChunkTable):\n\tlet rows = ChunkTable_open(chunks) else:\n\t\texact_fail(call, \"E_TABLE\", \"open\")\n\t\treturn\n\tvar id_sum: i64 = 0\n\tvar bytes: u64 = 0\n\tfor i in 0..<ChunkRows_len(rows):\n\t\tid_sum += i64(ChunkRows_id(rows, i))\n\t\tbytes += u64(ChunkRows_body(rows, i).len)\n\tvar out: u8[+]\n\tout.add_number(id_sum)\n\tout.add(58)\n\tout.add_number(bytes)\n\tout.add_all(\":ok\")\n\tanswer_measureLarge(call, out)\n\nfn scaleItems(rows: ItemRows, factor: f64) -> f64:\n\tvar sum: f64 = 0.0\n\tfor i in 0..<ItemRows_len(rows):\n\t\tif ItemRows_active(rows, i): sum += ItemRows_id(rows, i)\n\treturn sum * factor\n";
 
-const LANG_ALIEN_SRC: &str = include_str!("alien_src.aln");
-
 const LANG_BLOOD_SRC: &str = r#"namespace app
 
 pub const EXACT_SOURCES: str = "makeItems, echoItems, sumItems, keepItems, readKept, makeLarge, measureLarge"
@@ -1311,13 +1309,6 @@ pub fn run_desktop_session(
             "app.lsr",
             LANG_LASER_SRC,
             exact_library_build::find_laser(&[]),
-        ),
-        (
-            exact_library_build::Language::Alien,
-            "alien",
-            "app.aln",
-            LANG_ALIEN_SRC,
-            exact_library_build::find_alien(&[]),
         ),
     ] {
         if let Err(expected_refusal) = lang_enum.check_host(build_host) {

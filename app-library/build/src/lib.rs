@@ -1,6 +1,5 @@
 //! Shared package builder for compiled app code (`app.rs`, `app.c`, `app.cpp`, `app.zig`,
-//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`, `app.aln`) beside `app.contract` (LLP 1279 D2, D5, D6).
-mod alien;
+//! `app.lsr`, `app.blood`, `app.swift`, `app.kt`) beside `app.contract` (LLP 1279 D2, D5, D6).
 mod apple;
 mod blood;
 mod c;
@@ -11,10 +10,6 @@ mod code_text;
 pub use apple::{apple_target, apple_triple, xcrun_sdk_path, AppleTarget};
 pub use code_config::drawing_only_module;
 pub mod codegen;
-pub mod codegen_alien;
-mod codegen_alien_entry;
-pub mod codegen_alien_packages;
-mod codegen_alien_table;
 pub mod codegen_blood;
 pub mod codegen_c;
 pub mod codegen_cpp;
@@ -33,7 +28,6 @@ mod cpp;
 pub mod delivery;
 pub mod desktop;
 pub mod direct;
-mod direct_alien;
 mod direct_blood;
 mod direct_c;
 mod direct_cpp;
@@ -67,18 +61,6 @@ mod swift_wasm;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-mod typed_alien_direct_ret_tests;
-#[cfg(test)]
-mod typed_alien_faults2_tests;
-#[cfg(test)]
-mod typed_alien_faults_tests;
-#[cfg(test)]
-mod typed_alien_pass3_tests;
-#[cfg(test)]
-mod typed_alien_step5c_tests;
-#[cfg(test)]
-mod typed_alien_tests;
-#[cfg(test)]
 mod typed_blood_tests;
 #[cfg(test)]
 mod typed_c_tests;
@@ -96,9 +78,6 @@ mod typed_tests;
 mod typed_zig_tests;
 mod zig;
 
-pub use alien::{
-    alien_types_source, find_alien, rewrite_wasm_exact_imports, REQUIRED_ALIEN_VERSION,
-};
 pub use blood::{blood_types_source, find_blood, REQUIRED_BLOOD_VERSION};
 pub use c::{c_headers, c_types_source};
 pub use capabilities::Host;
@@ -149,7 +128,6 @@ pub enum Language {
     Blood,
     Swift,
     Kotlin,
-    Alien,
 }
 
 /// Whether a test can use the compiler of `language`. A machine without it says so and skips the
@@ -160,7 +138,6 @@ pub fn test_compiler(language: Language) -> bool {
         Language::Zig => find_zig(&[]).map(|_| ()),
         Language::Laser => find_laser(&[]).map(|_| ()),
         Language::Blood => find_blood(&[]).map(|_| ()),
-        Language::Alien => find_alien(&[]).map(|_| ()),
         Language::Swift => {
             if cfg!(target_os = "macos") {
                 Ok(())
@@ -187,7 +164,7 @@ pub fn test_compiler(language: Language) -> bool {
 }
 
 impl Language {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 8] = [
         Self::Rust,
         Self::C,
         Self::Cpp,
@@ -196,7 +173,6 @@ impl Language {
         Self::Blood,
         Self::Swift,
         Self::Kotlin,
-        Self::Alien,
     ];
 
     pub const fn id(self) -> &'static str {
@@ -209,7 +185,6 @@ impl Language {
             Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
-            Self::Alien => "alien",
         }
     }
 
@@ -223,7 +198,6 @@ impl Language {
             Self::Blood => "app.blood",
             Self::Swift => "app.swift",
             Self::Kotlin => "app.kt",
-            Self::Alien => "app.aln",
         }
     }
 
@@ -237,7 +211,6 @@ impl Language {
             Self::Blood => "exact_library_blood",
             Self::Swift => "exact_library_swift",
             Self::Kotlin => "exact_library_kotlin",
-            Self::Alien => "exact_library_alien",
         }
     }
 
@@ -252,7 +225,6 @@ impl Language {
                 | Self::Blood
                 | Self::Swift
                 | Self::Kotlin
-                | Self::Alien
         )
     }
 
@@ -267,32 +239,7 @@ impl Language {
                 | Self::Blood
                 | Self::Swift
                 | Self::Kotlin
-                | Self::Alien
         )
-    }
-
-    /// Whether this language carries its own large runtime / collector (LLP 1279 D6).
-    /// An app may carry at most one large-runtime library alongside small-runtime ones.
-    pub const fn has_large_runtime(self) -> bool {
-        matches!(self, Self::Kotlin | Self::Alien)
-    }
-
-    /// Refuses any app that combines two large-runtime languages by name (LLP 1279 D6).
-    pub fn check_large_runtimes(langs: &[(Self, PathBuf)]) -> Result<(), String> {
-        let mut first: Option<Self> = None;
-        for &(lang, _) in langs {
-            if lang.has_large_runtime() {
-                if let Some(prev) = first {
-                    return Err(format!(
-                        "{} and {} both carry a large runtime (collector); an app can use at most one large-runtime language beside small-runtime ones (LLP 1279 D6). Remove one of them.",
-                        prev.file_name(),
-                        lang.file_name()
-                    ));
-                }
-                first = Some(lang);
-            }
-        }
-        Ok(())
     }
 
     pub const fn work_subdir(self) -> &'static str {
@@ -305,7 +252,6 @@ impl Language {
             Self::Blood => "blood",
             Self::Swift => "swift",
             Self::Kotlin => "kotlin",
-            Self::Alien => "alien",
         }
     }
 
@@ -317,7 +263,6 @@ impl Language {
             Self::Laser => "const EXACT_SOURCES",
             Self::Blood => "pub const EXACT_SOURCES",
             Self::Swift | Self::Kotlin => "exactExport",
-            Self::Alien => "(def exact-sources ...)",
         }
     }
 
@@ -339,7 +284,6 @@ impl Language {
             Self::Blood => Ok(direct_blood::parse_blood_export_header(text)?.sources),
             Self::Swift => Ok(direct_swift::parse_swift_export_header(text)?.sources),
             Self::Kotlin => Ok(direct_kotlin::parse_kotlin_export_header(text)?.sources),
-            Self::Alien => Ok(direct_alien::parse_alien_export_header(text)?.sources),
         }
     }
 }
@@ -353,15 +297,13 @@ pub(crate) fn is_ident(arg: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Finds every compiled app code file present beside `app.contract` in deterministic order,
-/// refusing apps that mix more than one large-runtime language (LLP 1279 D6).
+/// Finds every compiled app code file present beside `app.contract` in deterministic order.
 pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
     let found: Vec<(Language, PathBuf)> = Language::ALL
         .into_iter()
         .map(|lang| (lang, app.join(lang.file_name())))
         .filter(|(_, path)| path.is_file())
         .collect();
-    Language::check_large_runtimes(&found)?;
     Ok(found)
 }
 
@@ -1002,7 +944,6 @@ impl Package<'_> {
             Language::Blood => self.build_blood(&source, release),
             Language::Swift => self.build_swift(release, &source),
             Language::Kotlin => self.build_kotlin(release, &source),
-            Language::Alien => self.build_alien(&source, release),
         }
     }
 
@@ -1088,9 +1029,6 @@ impl Package<'_> {
                 }
                 Language::Kotlin => {
                     self.check_kotlin(&source, release)?;
-                }
-                Language::Alien => {
-                    self.check_alien(&source)?;
                 }
             }
         }

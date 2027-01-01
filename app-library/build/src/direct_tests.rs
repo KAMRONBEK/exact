@@ -437,37 +437,6 @@ fun greetQual(): kotlin.String = "ok"
             DirectReturn::String,
         ]
     );
-
-    let aln_src = r#"
-(def exact-direct () -> str "ping, pingParens, pingUnit, pingRes, greet, greetRes")
-(def ping ((x f64)) -> nil nil)
-(def ping-parens ((x f64)) -> () nil)
-(def ping-unit ((x f64)) -> Unit nil)
-(def ping-res ((x f64)) -> (Result Unit i64) (Ok nil))
-(def greet ((name str)) -> str name)
-(def greet-res ((name str)) -> (Result str i64) (Ok name))
-"#;
-    let aln_decl = crate::direct_alien::parse_alien_export_header(aln_src).unwrap();
-    let aln_surf = crate::direct_alien::inspect_alien_direct(aln_src, &aln_decl, &shapes).unwrap();
-    assert_eq!(
-        aln_surf
-            .functions
-            .iter()
-            .map(|f| f.ret.clone())
-            .collect::<Vec<_>>(),
-        vec![
-            DirectReturn::Unit,
-            DirectReturn::Unit,
-            DirectReturn::Unit,
-            DirectReturn::Unit,
-            DirectReturn::String,
-            DirectReturn::String,
-        ]
-    );
-    assert_eq!(
-        aln_surf.fallible,
-        vec![false, false, false, true, false, true]
-    );
 }
 
 #[test]

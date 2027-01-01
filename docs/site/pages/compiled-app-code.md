@@ -25,7 +25,6 @@ Each compiled language uses a fixed file name beside `app.contract`:
 | [Blood](blood.md) | `app.blood` | macOS, iOS, watchOS, widgets, Web, Linux, Windows, `exact test` | Refused: Android |
 | [Swift](swift.md) | `app.swift` | macOS 14.0+, iOS 16.0+, watchOS 26.0+, widgets, Android, Web, Linux, Windows, `exact test` | None |
 | [Kotlin](kotlin.md) | `app.kt` | macOS, iOS, Android (API 29+), Web (Wasm-GC), Linux, Windows, `exact test` | Not yet: watchOS |
-| [Alien](alien.md) | `app.aln` | macOS, iOS, Android (`arm64-v8a`), Web, Linux, `exact test` | Refused: `armeabi-v7a`; not yet: watchOS, Windows |
 
 - **Apple minimum versions for `app.swift`:** requires macOS 14.0+, iOS 16.0+,
   or watchOS 26.0+. `exact check` refuses lower `host.macos.minimumOS` or
@@ -34,8 +33,7 @@ Each compiled language uses a fixed file name beside `app.contract`:
   `app.lsr`, `app.blood`, and `app.swift` link into Apple Watch apps and into
   iPhone, Apple Watch, and Mac widget extensions when a `watch` entry or
   `widgets` `refresh` source calls them.
-- **Android ABIs:** `app.kt` runs on ART on Android API 29+. `app.aln` builds
-  for `arm64-v8a` only and refuses `armeabi-v7a`.
+- **Android ABIs:** `app.kt` runs on ART on Android API 29+.
 - **Host refusals:** `exact check <host>` stops when an app includes a language
   that host does not support (for example, `check.finding` on Android for
   `app.blood` and on Windows for `app.lsr`).
@@ -48,12 +46,9 @@ An app can combine multiple compiled language files with each other and with
 - **One owner per name:** each Contract source and each direct function belongs
   to exactly one file. Exporting the same name from two compiled files, or from
   both a compiled file and `app.ts`, is refused at check and build time.
-- **Small-runtime languages combine freely:** `app.rs`, `app.c`, `app.cpp`,
-  `app.zig`, `app.lsr`, `app.blood`, and `app.swift` can appear together in the
-  same app on hosts that support each chosen language.
-- **At most one large-runtime language:** `app.kt` and `app.aln` each carry
-  their own collector, so an app cannot include both `app.kt` and `app.aln`.
-  Either one can still combine with `app.ts` and the small-runtime languages.
+- **Languages combine freely:** any of them can share an app on a host that
+  supports each. On Windows, `app.kt` cannot share an app with `app.swift` or
+  `app.blood`, which link with a different C runtime.
 - **`dataActor` stays in `app.ts`:** compiled app code keeps its own session
   state. Listing a source exported by compiled code inside `dataActor.sources`
   in `app.json` is refused.
@@ -65,7 +60,7 @@ name, in the same way it calls `app.ts`. Exact generates typed bindings
 (`exact_types`, `exact_types.h`, `exact_types.hpp`, `ExactTypes`, or
 `exact.types`) directly from `app.contract` when it checks or builds.
 
-`app.ts` can also call synchronous direct functions exported by any of the nine
+`app.ts` can also call synchronous direct functions exported by any of the
 compiled languages via `"exact:app"`, passing flat record tables from
 `"exact:table"`. Native calls read the table in place. On the web, passing a
 table between WebAssembly modules copies its rows into the receiving module.
@@ -82,7 +77,6 @@ The watch entry runs no `app.ts`.
 | Blood (`app.blood`) | `pub const EXACT_SOURCES: str = "..."` | `pub const EXACT_DIRECT: str = "..."` |
 | Swift (`app.swift`) | `let exactApp = exactExport(App.self, ...)` | `let exactApp = exactExport(direct: ...)` |
 | Kotlin (`app.kt`) | `val exactApp = exactExport(::App, ...)` | `val exactApp = exactExport(direct = listOf(...))` |
-| Alien (`app.aln`) | `(def exact-sources () -> str "...")` | `(def exact-direct () -> str "...")` |
 
 Rust, Swift, and Kotlin allow only one column-1 export declaration per file:
 combine sources and direct functions in that declaration (for example,
@@ -184,7 +178,7 @@ Android when scheduling background work).
   libraries, flags, Swift packages, or Kotlin Maven dependencies under
   `code.<lang>` in
   [`app.json`](../../@main/contract/reference/APP-JSON.md#packages-and-modules)
-  (`c`, `cpp`, `zig`, `laser`, `blood`, `alien`, `swift`, or `kotlin`), with
+  (`c`, `cpp`, `zig`, `laser`, `blood`, `swift`, or `kotlin`), with
   per-host overrides where needed.
 
 | Language | Required tools and environment variables |
@@ -196,7 +190,6 @@ Android when scheduling background work).
 | Blood (`app.blood`) | Blood `0.0.28` on `PATH` or pointed to by `EXACT_BLOOD`, a C compiler for native hosts (LLVM `clang.exe` via `BLOOD_CC` or `PATH` on Windows), and `wasm-ld` (`lld` on `PATH` or `BLOOD_WASM_LD`) for web builds |
 | Swift (`app.swift`) | Xcode (Swift 6) for Apple hosts. Android, web, Linux and Windows builds need Swift 6.4.4 pointed to by `EXACT_SWIFT_TOOLCHAIN`, as [the Swift guide](swift.md#where-it-runs) describes |
 | Kotlin (`app.kt`) | JDK 17+ pointed to by `EXACT_JAVA_HOME`. Android and web builds need Kotlin 2.5.0 pointed to by `EXACT_KOTLIN_HOME`, and Android also the Android SDK. macOS, iOS, Linux and Windows builds need Kotlin/Native 2.5.0 pointed to by `EXACT_KOTLIN_NATIVE_HOME`, as [the Kotlin guide](kotlin.md#where-it-runs) describes |
-| Alien (`app.aln`) | Alien `0.1.1` on `PATH` or pointed to by `EXACT_ALIEN`, plus a C compiler for native hosts (web compiles straight to plain WebAssembly) |
 
 ## Development, hot reload, and limits
 
@@ -240,7 +233,7 @@ runs its WebAssembly build in Chrome. See
   while keeping the installed compiled library; changing compiled code requires
   a new binary release.
 - **Build-time web rendering:** pure sources in `app.rs`, `app.c`, `app.cpp`,
-  `app.zig`, `app.lsr`, `app.blood`, and `app.aln` evaluate at build time for
+  `app.zig`, `app.lsr`, and `app.blood` evaluate at build time for
   `render=build` and `web.url_states` routes. An app that contains `app.kt`
   or `app.swift` cannot evaluate any compiled source at build time, including pure sources in
   its other compiled files, and `app.ts` sources that call direct `"exact:app"`

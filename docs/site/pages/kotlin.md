@@ -130,7 +130,7 @@ test "Adds a trip and refuses an empty name":
 - `app.kt` has no `package` declaration.
 - The `val exactApp = exactExport(...)` line starts in column 1, once in the file, and names the class constructor (`::App`) and each source as Contract spells it.
 - Methods can be ordinary functions or `suspend` functions.
-- `exact.types.*` holds a Kotlin type for every record, string enum, and tagged enum in your Contract, generated from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, Swift, and Alien.
+- `exact.types.*` holds a Kotlin type for every record, string enum, and tagged enum in your Contract, generated from the same shared IR used by Rust, C, C++, Zig, Laser S, Blood, and Swift.
 - `exact check` compiles `app.kt` too (pass `exact check android` to check against `android.jar` and Android Maven dependencies).
 
 ## Match the types

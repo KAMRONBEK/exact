@@ -597,10 +597,6 @@ fn inspect_file_with_shapes(
             let decl = crate::direct_kotlin::parse_kotlin_export_header(&text)?;
             crate::direct_kotlin::inspect_kotlin_direct(&text, &decl, shapes)
         }
-        crate::Language::Alien => {
-            let decl = crate::direct_alien::parse_alien_export_header(&text)?;
-            crate::direct_alien::inspect_alien_direct(&text, &decl, shapes)
-        }
     }
 }
 

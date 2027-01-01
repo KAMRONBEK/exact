@@ -244,10 +244,6 @@ name = "library_background"
 path = "tests/library_background.rs"
 
 [[test]]
-name = "library_background_alien"
-path = "tests/library_background_alien.rs"
-
-[[test]]
 name = "native"
 path = "tests/native.rs"
 

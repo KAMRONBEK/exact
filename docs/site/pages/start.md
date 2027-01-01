@@ -124,7 +124,7 @@ In `app.json`, replace `Hello` with your app's name and `com.exact.hello` with a
 | `app.json` | The app's name and identity, and settings for each platform under `host`. Required. |
 | `app.contract` | The app's views, state, routes and actions, written in [Contract](contract.md). Required. |
 | `app.ts` | [TypeScript functions](typescript.md) that the app's resources call. |
-| `app.rs`, `app.c`, `app.swift`, `app.kt`, ... | [Compiled app code](compiled-app-code.md) in Rust, C, C++, Zig, Laser S, Blood, Swift, Kotlin, or Alien called from Contract or `app.ts`. |
+| `app.rs`, `app.c`, `app.swift`, `app.kt`, ... | [Compiled app code](compiled-app-code.md) in Rust, C, C++, Zig, Laser S, Blood, Swift, or Kotlin called from Contract or `app.ts`. |
 | `app.forma` | Design tokens for colors and lengths that styles read. |
 | `app.test.contract` | Tests that `exact test` runs. |
 | `terminal.contract` | The [terminal](platforms/terminal.md) app's view, with sizes in character cells. |
