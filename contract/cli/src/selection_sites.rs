@@ -4,7 +4,6 @@ use contract_lower::{AttributeArms, CaptureSites, Profile};
 use contract_syntax::Span;
 use serde_json::{json, Value};
 use std::collections::{BTreeSet, HashMap};
-use std::fmt::Write as _;
 
 pub(super) type LineStarts = HashMap<u32, Vec<usize>>;
 
@@ -124,9 +123,10 @@ impl SourceMap {
                 continue;
             };
             let start = arm.winner.offset as usize;
-            for byte in &self.sites.arm_program[start..start + arm.winner.len as usize] {
-                write!(code, "{byte:02x}").expect("writing a String succeeds");
-            }
+            super::write_hex_bytes(
+                &mut code,
+                &self.sites.arm_program[start..start + arm.winner.len as usize],
+            );
             arm_sources.insert(source);
             attribute_rows.insert(arm.key.to_string(), json!({"arms": [record]}));
         }
@@ -143,8 +143,9 @@ impl SourceMap {
         };
         let mut out = json!({"rows":rows,"tokens":tokens,"omitted":omitted,"inputs":inputs});
         if let Some(program) = &self.sites.selection_program {
-            // Keep byte-vector codecs out of shared compiler instantiations (LLP 1172.020 E10).
-            out["program"] = Value::Array(program.encode().into_iter().map(Value::from).collect());
+            let mut hex = String::new();
+            super::write_hex_bytes(&mut hex, &program.encode());
+            out["program"] = Value::String(hex);
         }
         if !attribute_rows.is_empty() {
             out["attribute_rows"] = Value::Object(attribute_rows);
@@ -343,7 +344,7 @@ impl SourceMap {
             out[3] = 2;
             out.extend_from_slice(&(locations.len() as u32).to_le_bytes());
             out.extend_from_slice(&locations);
-            out.extend_from_slice(&serde_json::to_vec(&selections).map_err(|e| e.to_string())?);
+            serde_json::to_writer(&mut out, &selections).map_err(|e| e.to_string())?;
             out.extend_from_slice(&Sha256::digest(&out));
         }
         Ok(out)

@@ -31,6 +31,28 @@ fn take_map<K: std::str::FromStr + Ord, V>(
         .collect()
 }
 
+fn program_bytes(raw: Value) -> Result<Vec<u8>, String> {
+    let Value::String(hex) = raw else {
+        // Earlier development tables stored one JSON number per byte.
+        return serde_json::from_value(raw).map_err(|e| e.to_string());
+    };
+    let invalid = || "invalid selection program hex; rebuild development sites".to_owned();
+    let digit = |b| match b {
+        b'0'..=b'9' => Ok(b - b'0'),
+        b'a'..=b'f' => Ok(b - b'a' + 10),
+        _ => Err(invalid()),
+    };
+    let mut bytes = hex.into_bytes();
+    if bytes.len() % 2 != 0 {
+        return Err(invalid());
+    }
+    for i in 0..bytes.len() / 2 {
+        bytes[i] = digit(bytes[2 * i])? << 4 | digit(bytes[2 * i + 1])?;
+    }
+    bytes.truncate(bytes.len() / 2);
+    Ok(bytes)
+}
+
 fn parse_token(mut value: Value) -> Result<TokenEntry, String> {
     let invalid = || "invalid selected token; rebuild development sites".to_owned();
     let ranges = |obj: &mut Map<String, Value>, key| {
@@ -176,7 +198,7 @@ impl SelectionTable {
             rows: take_map(obj, "rows", Ok)?,
             tokens: take_map(obj, "tokens", parse_token)?,
             program: obj.remove("program").map(|raw| {
-                let bytes: Vec<u8> = serde_json::from_value(raw).map_err(|e| e.to_string())?;
+                let bytes = program_bytes(raw)?;
                 exact_plan::Plan::decode(&bytes)
                     .map(Box::new)
                     .map_err(|e| e.to_string())

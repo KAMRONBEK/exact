@@ -371,6 +371,12 @@ fn development_choices_keep_condition_and_mode_setting_ranges_out_of_the_plan() 
     let old_bytes = 68 + locations;
     let payload: Value = serde_json::from_slice(&bytes[40 + locations..bytes.len() - 32]).unwrap();
     println!("SELECTION_TABLE {old_bytes} -> {} bytes (+{}); row metadata {}, token metadata {}, shared program {} JSON bytes",bytes.len(),bytes.len()-old_bytes,serde_json::to_vec(&payload["rows"]).unwrap().len(),serde_json::to_vec(&payload["tokens"]).unwrap().len(),serde_json::to_vec(&payload["program"]).unwrap().len());
+    let program = table.selection_program().unwrap().unwrap().encode();
+    let hex = payload["program"]
+        .as_str()
+        .expect("one hex string per selection program");
+    assert_eq!(hex.len(), program.len() * 2);
+    assert!(hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')));
 }
 
 #[test]
@@ -541,6 +547,11 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
     let mut engine = CoreEngine::from_app(&path, 1).unwrap();
     engine.open("/").unwrap();
     let start = 40 + u32::from_le_bytes(bytes[36..40].try_into().unwrap()) as usize;
+    let program = exact_style::SelectionTable::read(&bytes, &plan.encode())
+        .unwrap()
+        .selection_program()
+        .unwrap()
+        .unwrap();
     for revision in 0..2 {
         for (id, property, lines, reason) in CASES {
             let n = node(&mut engine, id);
@@ -568,13 +579,12 @@ fn seeded_losing_declaration_is_refused_by_the_real_reader() {
                 let site = engine.style_snapshot().unwrap().site_of(n).unwrap().0;
                 let key = (((site as u64) << 32) | exact_kernel_style::StyleId::Opacity as u64)
                     .to_string();
-                let program: Vec<u8> = serde_json::from_value(payload["program"].clone()).unwrap();
-                let mut builder =
-                    PlanBuilder::from_plan(exact_plan::Plan::decode(&program).unwrap());
+                let mut builder = PlanBuilder::from_plan(program.clone());
                 let mut constant = Asm::new();
                 constant.number(loser as f64);
                 let losing = builder.code(constant);
                 payload["rows"][&key]["winner"] = json!([losing.offset, losing.len]);
+                // The reader must still check winners from older byte-array tables.
                 payload["program"] = json!(builder.finish().unwrap().encode());
             }
             let mut seeded = bytes[..start].to_vec();

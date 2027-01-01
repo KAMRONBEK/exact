@@ -127,3 +127,13 @@ fn seeded_selection_keys_cannot_alias_other_declarations() {
         assert!(matches!(result, Err(e) if e.contains("key")), "{field}");
     }
 }
+
+#[test]
+fn malformed_selection_hex_is_refused_when_the_program_is_read() {
+    for hex in ["0", "0g", "é"] {
+        let (table, _) = seed_wire(|payload, _| payload["program"] = hex.into()).unwrap();
+        assert!(
+            matches!(table.selection_program(), Err(e) if e.contains("invalid selection program hex"))
+        );
+    }
+}
