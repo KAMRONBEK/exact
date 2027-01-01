@@ -53,6 +53,21 @@ beforeAll(async () => {
     writeFileSync(join(folder, 'app.contract'), change(status));
     return folder;
   };
+  const explicit = variant('explicit', text => text
+    .replace(' "/" Home', ' "/"')
+    .replace(' Search\n', '\n  find "/find"\n')
+    .replace(/  action another:\n    nav = .*\n/, '')
+    .replace('button "Push" press=another', 'link "Push" href=path("find")')
+    .replace('    main:\n      outlet', [
+      '    main navigationKey=`${top(nav).id}`:',
+      '      for e in stack(nav) key=e.id:',
+      '        if e.name == "home":',
+      '          column navigationKey=`${e.id}`:',
+      '            Home()',
+      '        elif e.name == "search" || e.name == "find":',
+      '          column navigationKey=`${e.id}`:',
+      '            Search(visitId=`${e.id}`, q=e.name == "find" ? "second" : "")',
+    ].join('\n')));
   // A token repeats the request, and the answer stays the one for this term.
   const token = text => text
     .replace('lookup(term: string)', 'lookup(term: string, token: string)')
@@ -119,7 +134,7 @@ component Home:
     text (pending(hits) ? "loading" : failed(hits) ? "failed" : "ready") testId="status"
 `);
   Object.assign(folders, {
-    private: app, guarded, shared, live, 'status-shared': statusShared, 'status-only': statusOnly,
+    private: app, guarded, shared, live, explicit, 'status-shared': statusShared, 'status-only': statusOnly,
     'status-context': variant('status-context', token), 'status-pages': variant('status-pages', pages),
     'status-pages-context': variant('status-pages-context', text => pages(token(text))),
     'status-peers': variant('status-peers', peers), 'status-chained': variant('status-chained', chained),
@@ -436,6 +451,7 @@ const ownStatus = async app => {
   await app.text('hits-1', 'Notes');
 };
 each('status', '/search', 'a visit reads only the status of its own request', ownStatus);
+each('explicit', '/search', 'an explicit stack gives each visit its own status', ownStatus);
 each('status-shared', '/search', 'two routes of one page read their own status', ownStatus);
 
 each('status-pages', '/search', 'a paginated resource leaves the status of a visit alone', ownStatus);

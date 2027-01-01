@@ -930,3 +930,69 @@ component Home:
     assert_text(&mut engine, "detail", "Ready");
     assert!(engine.take_work().is_empty());
 }
+
+#[test]
+fn explicit_stack_keeps_picker_reads_with_the_visit() {
+    let source = r#"
+source lookup(term: string) -> string:
+  url "https://notes.example/search?q={term}"
+
+routes nav:
+  home "/":
+    search "/search"
+    pick "/pick" modal
+
+component App:
+  action pick:
+    nav = push(nav, path("pick"))
+  view:
+    main navigationKey=`${top(nav).id}`:
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          text "Home"
+        elif e.name == "search" || e.name == "pick":
+          column navigationKey=`${e.id}`:
+            Picker(visitId=`${e.id}`, open=pick)
+
+component Picker:
+  props:
+    visitId: string
+    open: action
+  state term = ""
+  resource hits = lookup(term) when term != "" as shape string else empty()
+  view:
+    column:
+      input bind=term aria-label="Search" testId=`input-${visitId}`
+      text (pending(hits) ? "waiting" : failed(hits) ? "error" : hits) testId=`result-${visitId}`
+      button "Pick" press=open testId=`pick-${visitId}`
+"#;
+    let mut engine = visit_engine(source);
+    engine.open("/search").unwrap();
+    present(&mut engine);
+    post(&mut engine, "input-1", Some("first"));
+    let first = lookup(&mut engine, "first");
+    assert_eq!(engine.deliver(&first, reply("Notes")), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "pick-1", None);
+    post(&mut engine, "input-2", Some("second"));
+    let old = lookup(&mut engine, "second");
+    assert_text(&mut engine, "result-2", "waiting");
+    assert_text(&mut engine, "result-1", "Notes");
+    assert_eq!(engine.post(Event::Back), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine);
+    post(&mut engine, "pick-1", None);
+    assert_text(&mut engine, "result-3", "");
+    post(&mut engine, "input-3", Some("second"));
+    let new = lookup(&mut engine, "second");
+    assert_eq!(engine.deliver(&old, reply("Late")), Verdict::Cancelled);
+    assert_text(&mut engine, "result-3", "waiting");
+    let failure = Reply::Failed {
+        kind: FailureKind::Network,
+        message: "offline".into(),
+    };
+    assert_eq!(engine.deliver(&new, failure), Verdict::Accepted);
+    present(&mut engine);
+    assert_text(&mut engine, "result-3", "error");
+    assert_text(&mut engine, "result-1", "Notes");
+}

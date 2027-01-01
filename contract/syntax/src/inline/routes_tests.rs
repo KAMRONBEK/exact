@@ -537,3 +537,45 @@ fn an_arm_of_hundreds_of_routes_expands() {
     assert_eq!(arms.len(), 1);
     assert_eq!(arms[0].split(' ').count(), 600);
 }
+
+#[test]
+fn stack_reads_need_the_visit_key_and_a_whole_route_arm() {
+    let source = r#"routes nav:
+  home "/"
+  detail "/detail"
+
+component App:
+  state enabled = true
+  view:
+    main:
+      for item in stack(nav) key=item.id:
+        if item.name == "home":
+          text "Home"
+        elif item.name == "detail":
+          Detail()
+
+component Detail:
+  resource title = load() as shape string
+  view:
+    text title
+"#;
+    let expand = |src: &str| super::expand_typed(&crate::parse(src).unwrap());
+    let (expanded, errors) = expand(source);
+    assert!(errors.is_empty(), "{errors:?}");
+    assert!(expanded.root.resources[0].each.is_some());
+    for invalid in [
+        source.replace("key=item.id", "key=item.name"),
+        source.replacen("if item.name", "if enabled && item.name", 1),
+        source.replace(r#"== "home""#, r#"== "detail""#),
+        source.replace("Detail()", "if enabled:\n            Detail()"),
+    ] {
+        let (_, errors) = expand(&invalid);
+        assert!(
+            errors
+                .iter()
+                .any(|error| error.id == "syntax-child-request-place"
+                    && error.message.contains("key=item.id")),
+            "{invalid}\n{errors:?}"
+        );
+    }
+}

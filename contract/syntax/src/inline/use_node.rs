@@ -713,7 +713,17 @@ fn prepare_use<'a>(
                 .position(|r| r.name == visit.routes[0])
                 .map(|index| (routes, visit, index))
         });
-    let routed = route.is_some();
+    let read = if data_resources.is_empty() {
+        None
+    } else if let Some((routes, visit, _)) = route {
+        Some((
+            routes::route_visits_expr(ctx.file, routes, &visit.routes, *span),
+            visit.entry.clone(),
+        ))
+    } else {
+        ctx.stack_read(*span)
+    };
+    let routed = route.is_some() || read.is_some();
     let screen = (route.as_ref()).is_some_and(|(_, v, _)| v.parent_instance == ctx.instance);
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
@@ -747,10 +757,7 @@ fn prepare_use<'a>(
         }
     }
     let file = ctx.file;
-    if let Some((routes_decl, visit, _)) = route.filter(|_| !data_resources.is_empty()) {
-        let entry_var = visit.entry.clone();
-        let visits_expr =
-            super::routes::route_visits_expr(ctx.file, routes_decl, &visit.routes, *span);
+    if let Some((visits_expr, entry_var)) = read {
         // Actual arguments have already passed through every enclosing
         // component. Evaluate them with the resource family's visit as the binder.
         let visit_row = BTreeMap::from([(entry_var.clone(), "@rv".to_owned())]);

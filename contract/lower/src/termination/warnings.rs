@@ -10,7 +10,7 @@ const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the ap
 /// Why an edit of the app cannot limit the visits that an `outlet` draws.
 pub const OUTLET_VISITS: &str = " An `outlet` keeps every visit and takes no limit.";
 const VISITS_REMEDY: &str =
-    " If the app itself loops over `stack(nav)`, cap it, for example `stack(nav).slice(-20)`. The number of pages in `routes` is no limit, because each `push` adds a visit, as when two pages open each other.";
+    " A screen that owns a read needs the whole `stack(nav)`. For a loop that can show fewer visits, cap it, for example `stack(nav).slice(-20)`. The number of pages in `routes` is no limit, because each `push` adds a visit, as when two pages open each other.";
 const BOUNDED_STATE: &str = " Or declare a bounded list type on the state slot, for example `state items: Item[256] = ...`.";
 
 /// A warning and what `exact verify` needs to list each of its causes once.

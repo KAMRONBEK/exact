@@ -136,6 +136,47 @@ impl Ctx<'_> {
         matches!(self.gates.as_slice(), [Gate::Panel])
     }
 
+    /// An authored stack has the same request owners as an outlet when
+    /// the route alone decides which visits mount this call. Each earlier
+    /// arm of an `elif` chain must leave all those visits available.
+    pub(super) fn stack_read(&self, span: crate::Span) -> Option<(Expr, String)> {
+        let [Gate::Local, earlier @ .., Gate::Shown(condition)] = self.gates.as_slice() else {
+            return None;
+        };
+        let row = &self.row.as_ref()?.each;
+        let routes = self.file.routes.as_ref()?;
+        if self.row_blocked
+            || !matches!(&row.list, Expr::Call(f, ..) if f == "stack")
+            || !routes::is_stack_list(&row.list, &routes.slot)
+            || !matches!(row.key.as_ref()?, Expr::Member(base, field, _)
+                if field == "id" && matches!(&**base, Expr::Ident(id, _) if id == &row.item))
+            || routes.rows.iter().any(|r| r.tab || r.guard.is_some())
+        {
+            return None;
+        }
+        let (names, entry) = routes::named_routes(condition)?;
+        if entry != row.item
+            || names
+                .iter()
+                .any(|name| !routes.rows.iter().any(|r| r.name == *name))
+        {
+            return None;
+        }
+        for gate in earlier {
+            let Gate::Shown(Expr::Unary(crate::ast::UnOp::Not, skipped, _)) = gate else {
+                return None;
+            };
+            let (excluded, var) = routes::named_routes(skipped)?;
+            if var != entry || excluded.iter().any(|name| names.contains(name)) {
+                return None;
+            }
+        }
+        Some((
+            routes::route_visits_expr(self.file, routes, &names, span),
+            entry,
+        ))
+    }
+
     pub(super) fn request_row(&mut self, c: &Component) -> Option<&mut Row> {
         self.row
             .as_deref_mut()
@@ -556,6 +597,13 @@ pub(super) fn lift(
     } else {
         let message = if keyed_mount(ctx) {
             format!("`{name}` owns a resource, so its call cannot have a `key=`. Without one, `{name}` keeps its state when its arguments change. To start it again for each item, put the call in a row of its own outside any `if`, as in `for id in [selected] key=id:`. An empty list shows nothing.")
+        } else if let Some(row) = ctx
+            .row
+            .as_ref()
+            .filter(|r| matches!(&r.each.list, Expr::Call(f, ..) if f == "stack"))
+        {
+            let item = row.each.item.split('#').next().unwrap();
+            format!("`{name}` cannot own a read here. In a stack without tabs or guards, use `key={item}.id` and mount `{name}` for the whole arm of `if {item}.name == \"route\"`. Otherwise use `outlet` or pass the result from the root.")
         } else {
             format!("`{name}` cannot own a read here. Keep it mounted for the whole row of one nonvirtualized `for`, or declare the resource in the root and pass its value as a prop.")
         };
