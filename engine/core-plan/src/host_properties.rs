@@ -222,6 +222,81 @@ pub fn has_bottom_bar(plan: &Plan) -> bool {
     })
 }
 
+/// Whether a bottom bar can name a native view, even one with a computed ID.
+pub fn bar_reaches_native_view(plan: &Plan) -> bool {
+    native_bar_target(plan, true).is_some()
+}
+
+/// Refuse a native target only when the plan establishes its ID.
+pub fn bar_over_native_view(plan: &Plan) -> Option<(exact_plan::NodesId, String)> {
+    native_bar_target(plan, false)
+}
+
+fn native_bar_target(plan: &Plan, include_computed: bool) -> Option<(exact_plan::NodesId, String)> {
+    use crate::vocab::{NodeType, PropId};
+    use exact_plan::NodesRow;
+    if !has_bottom_bar(plan) {
+        return None;
+    }
+    let visit =
+        |node: &NodesRow| node_bindings(plan, node).any(|b| b.is_prop(PropId::NavigationKey));
+    let mut views = Vec::new();
+    for node in plan.nodes.iter() {
+        if node.node_type != NodeType::NativeView as u8 || visit(&node) {
+            continue;
+        }
+        for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::Id)) {
+            if closed_words(plan, &b, |id| views.push((node, Some(String::from(id))))) {
+                continue;
+            }
+            // A condition can call a helper even when both IDs are literal.
+            for result in crate::code::results::<false>(plan, b.expr, |_| false) {
+                let id = result.and_then(|v| v.as_str().map(String::from));
+                if id.is_some() || include_computed {
+                    views.push((node, id));
+                }
+            }
+        }
+    }
+    if views.is_empty() {
+        return None;
+    }
+    let mut cache = ComponentCache::default();
+    let mounts = Mounts::new(plan, &mut cache);
+    let mut found = None;
+    mounts.visit_child_sites(|bar, parent, _| {
+        let node = plan.node(bar);
+        if found.is_some() || visit(&node) {
+            return;
+        }
+        let under = |view: &NodesRow| {
+            mounts
+                .ancestors_until(view.parent, view.arm, None, |id, _, _| {
+                    id == parent || visit(&plan.node(id))
+                })
+                .contains(&parent)
+        };
+        for b in node_bindings(plan, &node).filter(|b| b.is_prop(PropId::ScrollContentInset)) {
+            // Contract requires a complete literal declaration in each arm.
+            for value in written_results(plan, b.expr) {
+                let Some((target, _)) =
+                    value.as_str().and_then(exact_schema::safe_area::bottom_bar)
+                else {
+                    continue;
+                };
+                if views
+                    .iter()
+                    .any(|(view, id)| id.as_deref().is_none_or(|id| id == target) && under(view))
+                {
+                    found = Some((bar, String::from(target)));
+                    return;
+                }
+            }
+        }
+    });
+    found
+}
+
 pub fn scroller_style(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::ScrollerStyle)
 }

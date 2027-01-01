@@ -89,7 +89,7 @@ final class SceneNativeViewContainer: ExactNativeView {
       updateFrames()
     }
 
-    fileprivate var contentScrollView: UIScrollView? {
+    var contentScrollView: UIScrollView? {
       guard mount.child != nil, let scroll = instance?.contentScrollView,
         scroll.isDescendant(of: self)
       else {
@@ -134,6 +134,7 @@ final class SceneNativeViewContainer: ExactNativeView {
         }
       #endif
       fitChild()
+      refreshBarSpace(self)
     }
   #else
     var blocked = false
@@ -219,6 +220,7 @@ final class SceneNativeViewContainer: ExactNativeView {
         NavigationViews.register(self, on: sessionView)
       }
     #endif
+    refreshBarSpace(self)
   }
 
   // Factories and setProps can measure while a revision is being applied.
@@ -617,3 +619,4 @@ extension SessionView {
 @inline(__always) private func configureWidgetBack(_: some ExactNativeView) {}
 @inline(__always) private func refreshWidgetBack(_: some ExactNativeView) {}
 @inline(__always) private func retireWidgetBack(_: some ExactNativeView) {}
+@inline(__always) private func refreshBarSpace(_: some ExactNativeView) {}

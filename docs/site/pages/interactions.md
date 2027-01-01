@@ -1457,6 +1457,8 @@ component App:
 
 Use the same pair inside a split pane or a sheet. The target can also be a `scroll`. The target ID must be unique under the bar’s parent in the same navigation visit. You can wrap the list in a row to put an index beside it. Set `min-width=1` on the list so it has a positive width even when the index takes up most of the row. When the label wraps, the list and indicator clear the new height in the same layout. Removing the bar releases the gap too.
 
+On iOS the target can also be a native view of your own module. Give it the ID, as in `results-table id="results"`, and [hand out its scroll view](../../@main/modules/AUTHORING.md#keep-rows-above-a-bottom-bar-on-ios). On macOS, place the bar in flow below the native view.
+
 Leave the safe area and docked keyboard to the pane. With `resizes-content`, the pane already ends above the keyboard. Remove any [geometry](geometry.md) binding that adds the bar’s height to the list’s insets. Explicit margins on the list still add space.
 
 For the optional system edge on iOS 26 and later, name the list with `navigationScroll="books"` on its [route](navigation.md). On the bar, replace the background color with `hatch="scroll-edge-bar" data-edge="bottom"`. Declare both names in the standalone iOS app’s manifest.

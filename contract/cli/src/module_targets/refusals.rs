@@ -563,6 +563,30 @@ pub(crate) fn bottom_bar_refusal(target: &str, span: Span) -> Option<CompileErro
     }.into())
 }
 
+/// macOS has no scroll view to ask a native view for.
+pub(crate) fn native_bar_refusal(
+    plan: &Plan,
+    target: &str,
+    map: Option<&SourceMap>,
+) -> Option<CompileError> {
+    let (bar, id) = (target == "macos")
+        .then(|| exact_core_plan::bar_over_native_view(plan))
+        .flatten()?;
+    let inset = PropId::ScrollContentInset as u16;
+    let bar = bar.0 as usize;
+    let site = map.and_then(|map| {
+        map.binding_source(bar, exact_plan::BindingKind::Prop, inset)
+            .or_else(|| map.node(bar).map(|(file, (span, _))| (file, span)))
+    });
+    let mut error = CompileError::from(contract_lower::LowerError {
+        id: "lower-attr-value",
+        span: site.map_or(Span::default(), |(_, span)| span),
+        message: format!("`{target}` cannot reserve room for a bottom bar in the native view `#{id}`. iOS can. On `{target}`, place the bar in flow below the native view, or name a `list` or `scroll`."),
+    });
+    error.file = site.map(|(file, _)| file.into());
+    Some(error)
+}
+
 pub(crate) fn scroller_style_refusal(target: &str, span: Span) -> Option<CompileError> {
     (target != "macos").then(|| contract_lower::LowerError {
         id: "lower-attr-tag",

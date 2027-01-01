@@ -1,0 +1,37 @@
+use results-table from "local/results"
+
+component App:
+  state table = true
+  state tall = false
+  state bar = true
+  state own = 0
+  state second = false
+  action toggleTable:
+    table = !table
+  action toggleTall:
+    tall = !tall
+  action toggleBar:
+    bar = !bar
+  action inset:
+    own = 12
+  action exchange:
+    second = !second
+  view:
+    main display="flex" flex-direction="column" width="100%" height="100%" viewport-fit="cover" padding-top="env(safe-area-inset-top)":
+      row height=48:
+        button "Switch" press=toggleTable flex=1
+        button "Tall" press=toggleTall flex=1
+        button "Bar" press=toggleBar flex=1
+        button "Inset" press=inset flex=1
+        button "Second" press=exchange flex=1
+      column position="relative" flex=1 min-height=0:
+        if table:
+          results-table id="results" own=own second=second flex=1
+        else:
+          scroll id="results" flex=1 min-height=0:
+            for n in range(40) key=n:
+              text `Line ${n}` height=44
+        if bar:
+          row position="absolute" left=0 right=0 bottom="env(safe-area-inset-bottom)" height=(tall ? 72 : 40) background-color="-exact-secondary-background":
+            -exact-scroll-content-inset="bottom #results 8px"
+            text "Review"

@@ -6,6 +6,12 @@ use exact_core::scene_delta::ReaderProjection;
 #[cfg(exact_native)]
 use exact_scene::ScrollPolicy;
 
+/// A `scroll` or `list`, or a native view that can hand out its scroll view.
+#[cfg(exact_native)]
+pub(super) fn takes_space(kind: Kind) -> bool {
+    matches!(kind, Kind::Scroll | Kind::NativeView)
+}
+
 fn bar<R>(row: &TextNode, read: impl FnOnce(&str, f32) -> R) -> Option<R> {
     let set = row.properties.carried()?;
     let text = carried::column_text(set.as_ref(), PropId::ScrollContentInset)?;
@@ -42,7 +48,7 @@ fn matching_bars<'a>(
                 return None;
             }
             bar(row, |target, gap| {
-                (id == target).then(|| (row.frame()[3], gap))
+                (id == target && parent(row) == Some(scope)).then(|| (row.frame()[3], gap))
             })?
         })?
     })
@@ -161,7 +167,7 @@ pub(crate) fn refresh(
             let Some(at) = last.rows.index(row.id) else {
                 return;
             };
-            if last.tables.items[at].node.kind != Kind::Scroll as u32 {
+            if !Kind::of(last.tables.items[at].node.kind).is_some_and(takes_space) {
                 return;
             }
             // Only inspect parents on a port's path. A changed list can
