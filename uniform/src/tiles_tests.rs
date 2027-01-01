@@ -846,6 +846,24 @@ fn a_framed_view_shows_over_its_box_and_inside_its_border() {
 }
 
 #[test]
+fn a_page_reaches_as_far_as_its_scroller() {
+    let list = Drawing {
+        rectangle: (10., 60., 80., 1000.),
+        within: Some(5),
+        ..boxed(filled())
+    };
+    let clipper = Clipper {
+        node: 5,
+        within: None,
+        clip: (0., 0., 100., 200.),
+        content: Some((100., 1060.)),
+    };
+    let (pictures, vectors) = (Pictures::default(), Vectors::default());
+    let page = lower(&[list], &[clipper], &pictures, &vectors, Scheme::Light, 1.).unwrap();
+    assert_eq!(Window::new(&page).tiles.extent(), [0, 0, 100, 200]);
+}
+
+#[test]
 fn a_window_over_another_place_of_a_page_draws_what_is_there() {
     let far = Drawing {
         rectangle: (3000.5, -20., 100., 40.),
