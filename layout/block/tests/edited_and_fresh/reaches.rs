@@ -96,6 +96,17 @@ fn a_text_reaches_further_in_boxes_that_clip_scroll_and_move() {
     }
 }
 
+#[test]
+fn grid_lanes_reach_no_further_than_their_box_after_a_new_item_and_a_lower_maximum() {
+    let item = || sized(LengthValue::Auto, px(5.));
+    let mut lanes = grid(Display::GridLanes, 2);
+    lanes.min_size[1] = px(20.);
+    let page = block(vec![node(lanes.clone(), vec![node(item(), vec![])])]);
+    (lanes.min_size[1], lanes.max_size[1]) = (LengthValue::Auto, px(8.));
+    let edits = vec![Edit::Add(1, item()), Edit::Style(1, lanes)];
+    assert_fresh(page, &[Edit::AtOnce(edits)]);
+}
+
 /// The edit lays out the boxes inside the one that holds its height, and none above it.
 #[cfg(debug_assertions)]
 #[test]
