@@ -59,7 +59,7 @@ exact-core-fetch = { path = "../engine/core-fetch" }
 exact-image-api = { path = "../engine/api/images" }
 exact-markdown = { path = "../markdown" }
 
-[target.'cfg(all(target_vendor = "apple", not(exact_core_no_std), any(not(exact_core_product), exact_kept_mutations)))'.dependencies]
+[target.'cfg(all(target_vendor = "apple", exact_kept_mutations, not(exact_core_no_std)))'.dependencies]
 exact-kept-store = { path = "../engine/kept/store" }
 core-foundation = "0.10.1"
 core-foundation-sys = "0.8.7"
