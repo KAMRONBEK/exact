@@ -465,6 +465,16 @@ pub fn plan_uses_open_window(p: &Plan) -> bool {
     exact_core_plan::calls_command(p, "openWindow")
 }
 
+/// Whether an action or a link of `p` can open another window of the app, on a host that opens the
+/// addresses with `schemes` in the browser.
+pub fn plan_opens_windows(p: &Plan, schemes: &[&str]) -> bool {
+    use exact_core_plan::{opens_apart, opens_browser};
+    plan_uses_open_window(p)
+        || p.nodes
+            .iter()
+            .any(|node| opens_apart(p, &node, schemes) && !opens_browser(p, &node, schemes))
+}
+
 /// Whether `p` can start a second Android activity: a route declares `window=`, an action
 /// calls `openWindow`, or a link asks for a new window.
 pub fn plan_opens_android_windows(p: &Plan) -> bool {

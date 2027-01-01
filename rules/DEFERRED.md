@@ -543,7 +543,8 @@ than the beta still needs that reason answered.
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
   stop, arrow keys and focus recovery in toolbars, grids, radio groups, listboxes and trees
-  (LLP 1271.002 D9).
+  (LLP 1271.002 D9). Under the same waiver the owner released several windows of one app
+  (LLP 1271.005 D17).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.

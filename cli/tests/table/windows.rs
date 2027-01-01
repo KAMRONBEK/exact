@@ -63,9 +63,9 @@ component App:
     }
 }
 
-/// Neither desktop opens a window of the app from a link, and Linux opens only https addresses.
+/// Windows opens a page of the app in another window. Linux opens only https addresses.
 #[test]
-fn the_desktops_open_only_a_web_address_with_a_blank_target() {
+fn the_desktops_say_which_addresses_open_with_a_blank_target() {
     let routed = "routes nav:\n  home \"/\"\n  item \"/item/:id\"\n";
     let check = |routes: &str, link: &str| {
         let source = format!(
@@ -109,19 +109,20 @@ fn the_desktops_open_only_a_web_address_with_a_blank_target() {
             [0, 0],
             [0, 0],
         ),
-        ("${place}", [0, 0], [1, 1]),
+        ("${place}", [0, 0], [1, 0]),
         ("http://example.com/${id}", [1, 0], [1, 0]),
         (
             r#"${id == "a" ? "http://example.com/a" : "https://example.com/b"}"#,
             [1, 0],
             [1, 0],
         ),
-        ("/item/1", [1, 1], [1, 1]),
+        ("/item/1", [1, 1], [1, 0]),
         ("mailto:${id}", [1, 1], [1, 1]),
+        ("//example.com/${id}", [1, 1], [1, 1]),
         (
             r#"${id == "a" ? "https://example.com/a" : "/item/1"}"#,
             [1, 1],
-            [1, 1],
+            [1, 0],
         ),
     ]
     .into_iter()
@@ -135,12 +136,15 @@ fn the_desktops_open_only_a_web_address_with_a_blank_target() {
     .filter(|(found, expected, _)| found != expected)
     .collect();
     assert!(wrong.is_empty(), "{wrong:#?}");
-    for link in [
-        r#"link href=path("item", id) target="_blank""#,
-        r#"link href="https://example.com/a" target="editor""#,
-        r#"link href="/item/1" window="new""#,
+    for (link, expected) in [
+        (r#"link href=path("item", id) target="_blank""#, [1, 0]),
+        (
+            r#"link href="https://example.com/a" target="editor""#,
+            [1, 1],
+        ),
+        (r#"link href="/item/1" window="new""#, [1, 1]),
     ] {
-        assert_eq!(check(routed, link), [1, 1], "{link}");
+        assert_eq!(check(routed, link), expected, "{link}");
     }
 }
 

@@ -106,6 +106,11 @@ pub mod shortcut;
 mod sidebar;
 #[cfg(feature = "share")]
 pub use share::{can_share, Share};
+#[cfg(any(
+    feature = "app-windows",
+    all(target_os = "linux", feature = "commands")
+))]
+pub mod siblings;
 mod stage;
 #[cfg(feature = "status-item")]
 pub mod status;

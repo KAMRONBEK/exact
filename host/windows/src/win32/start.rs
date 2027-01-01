@@ -39,7 +39,7 @@ pub fn run_app<C: crate::Sources>(
     launch(app)
 }
 
-fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
+pub(super) fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
     #[cfg(feature = "storage")]
     program.prepare_kept(&calls);
     #[cfg(feature = "directwrite")]
@@ -52,6 +52,8 @@ fn product<C: crate::Sources>(program: Program, calls: C) -> App<C> {
         choice: None,
         #[cfg(feature = "shell")]
         shell: None,
+        #[cfg(feature = "app-windows")]
+        seat: None,
     }
 }
 

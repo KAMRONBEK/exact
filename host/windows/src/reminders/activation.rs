@@ -21,7 +21,8 @@ struct State {
     file: Option<PathBuf>,
     received: bool,
     pending: Vec<Post>,
-    window: Option<Opener>,
+    /// The windows of the app, in the order in which they opened.
+    windows: Vec<Opener>,
 }
 
 /// One per app session. The app holds the exclusive lock on its folder.
@@ -91,7 +92,7 @@ impl Activation {
         for click in state.pending.drain(..) {
             click.deliver(&window);
         }
-        state.window = Some(window);
+        state.windows.push(window);
         queued
     }
 
@@ -198,7 +199,8 @@ impl Activation {
         prepare(file, &tickets)?
             .persist(file)
             .map_err(|e| e.to_string())?;
-        if let Some(window) = &state.window {
+        state.windows.retain(Opener::live);
+        if let Some(window) = state.windows.first() {
             click.deliver(window);
         } else {
             state.pending.push(click);

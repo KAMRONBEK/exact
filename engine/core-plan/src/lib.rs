@@ -251,7 +251,7 @@ pub use sites::{spin_value_refusal, spin_values};
 pub mod visibility;
 
 pub use computed::math_px_sum;
-pub use links::chosen_clips;
+pub use links::{chosen_clips, Routes};
 pub use sites::clip_choice;
 
 pub use exact_scroll_placement::{
@@ -1385,8 +1385,8 @@ pub use style_selection::{
     OFFSET_BASES, PARAGRAPH_MENUS, POSITIONED_VIEWPORT_GEOMETRY,
 };
 pub use translate::{
-    linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_browser,
-    plan_uses_hrefs, plan_uses_link_role, rel_search,
+    linked_declaration, linked_literal, marks_search_tab, names_text_style, opens_apart,
+    opens_browser, plan_uses_hrefs, plan_uses_link_role, rel_search,
 };
 mod style_selection;
 use style_selection::{binding_name, ordinal};

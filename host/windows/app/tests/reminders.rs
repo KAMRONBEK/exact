@@ -555,6 +555,45 @@ fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
     assert!(!activator().press(&argument, "again").unwrap());
 }
 
+/// One provider serves both windows, so the second window's own never opens. A reminder outlives
+/// the window that posted it.
+#[cfg(feature = "toast-activation")]
+#[test]
+fn two_windows_share_the_reminders_of_their_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let active = listening(dir.path());
+    let all = Together::default();
+    let (send, changed) = mpsc::channel();
+    let open = |toasts: &Arc<Mutex<_>>| {
+        let screen = Screen {
+            activation: Some(active.clone()),
+            toasts: toasts.clone(),
+            changed: send.clone(),
+        };
+        let service = Box::new(Reminders(screen));
+        let clicks = Some((active.clone(), "Start page"));
+        open_with(service, "/", BUTTONS, clicks, |p| p.together(&all))
+    };
+    let [first, second] = [(); 2].map(|()| Arc::<Mutex<BTreeMap<_, _>>>::default());
+    let mut windows = [open(&first), open(&second)];
+    for (page, button) in windows.iter_mut().zip(["plain", "route"]) {
+        page.says("Start page");
+        click(&mut page.display, button);
+        changed.recv_timeout(Duration::from_secs(20)).unwrap();
+        while page.display.host.unanswered() != 0 {
+            page.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+            support::send(&mut page.display, exact_windows::Input::Tick);
+        }
+    }
+    assert!(second.lock().unwrap().is_empty());
+    let shown = first.lock().unwrap()["42"].0.clone();
+    assert!(shown.contains("<text>Open</text>"), "{shown}");
+    let [first, mut second] = windows;
+    drop(first);
+    assert!(active.press(launch(&shown), "").unwrap());
+    second.says("Note 42");
+}
+
 #[cfg(feature = "toast-activation")]
 #[test]
 fn seeded_two_clicks_share_one_launch_and_a_cancel_retires_the_ticket() {

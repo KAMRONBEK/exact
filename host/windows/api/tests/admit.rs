@@ -26,6 +26,8 @@ mod panes;
 mod pans;
 #[path = "admit/share.rs"]
 mod share;
+#[path = "admit/windows.rs"]
+mod windows;
 
 fn plan(source: &str) -> Plan {
     contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"))

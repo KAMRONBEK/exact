@@ -295,6 +295,10 @@ pub(super) fn engine<C: crate::Sources>(
             None => ("Exact".to_owned(), None),
         };
         loop {
+            #[cfg(feature = "app-windows")]
+            if let Some(seat) = &app.seat {
+                seat.follow(&mut display.host);
+            }
             #[cfg(feature = "authored-tests")]
             if let Some(request) = input.request.take() {
                 match request {
@@ -409,6 +413,14 @@ pub(super) fn engine<C: crate::Sources>(
                     show(frame, Vec::new(), pixels, TextLayer::default()).map(|(f, _)| f)
                 })?
             };
+            #[cfg(feature = "app-windows")]
+            match &app.seat {
+                Some(seat) if !seat.report(&mut display.host) => break,
+                None if display.host.opens_window() => {
+                    return Err("The page opened another window, and a test drives one.".into());
+                }
+                _ => {}
+            }
             #[cfg(feature = "shell")]
             {
                 shell::point(handle, &targets, display.host.cursor());
@@ -422,7 +434,10 @@ pub(super) fn engine<C: crate::Sources>(
                     }
                 }
                 if let Some(opened) = opened.take() {
-                    opened(shell::Window::new(handle));
+                    let window = shell::Window::new(handle);
+                    #[cfg(feature = "app-windows")]
+                    let window = window.among(app.seat.as_ref().map(|s| s.windows().clone()));
+                    opened(window);
                 }
             }
             #[cfg(feature = "text-drag")]
@@ -471,7 +486,9 @@ pub(super) fn engine<C: crate::Sources>(
                 if std::mem::take(&mut needs_icon) && display.host.statuses().is_empty() {
                     resident::ask(handle, true);
                 }
-                icons.publish(&display.host, &targets.tray);
+                if app.program.tray.is_some() {
+                    icons.publish(&display.host, &targets.tray);
+                }
                 bar::publish(&display.host, &targets.bar, &mut commands, handle);
             }
             #[cfg(feature = "resident")]

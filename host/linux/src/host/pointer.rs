@@ -396,6 +396,10 @@ impl<
             return Ok(());
         };
         if path.starts_with('/') && !path.starts_with("//") {
+            #[cfg(feature = "app-windows")]
+            if self.engine.open_link_window(node, path) {
+                return self.settle();
+            }
             let fragment = path.split_once('#').map(|(_, part)| part.to_owned());
             if self.engine.open(path).is_ok() {
                 self.finish_link(fragment)?;

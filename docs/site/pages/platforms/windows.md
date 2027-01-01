@@ -176,6 +176,48 @@ Here `leave` is an action that calls `hideWindow()`, or `close()` to end the app
 
 One page covers all displays, at one scale. The check refuses `width`, `height`, `minWidth` and `minHeight` beside `overlay`. An overlay shows no menu bar. The check also refuses an [`iframe`](#show-an-html-document) in an app with an overlay. To show a document, remove `kind` so that the window has a frame.
 
+## Open another window
+
+In an app with `routes`, `openWindow()` and a link with `target="_blank"` open a page of the app in another window. Each window has its own page, history, state and title. Run this app, press **New window** and count in both:
+
+```contract
+routes nav:
+  home "/" Home
+  note "/note/:id" Note
+
+component App:
+  view:
+    column:
+      outlet
+
+component Home:
+  state count = 0
+  action add:
+    count = count + 1
+  action another:
+    openWindow(path("home"), reuse=false)
+  view:
+    column gap=12 padding=16:
+      text `Count ${count}`
+      button "Add" press=add
+      button "New window" press=another
+      link "Open note 1" href=path("note", "1") target="_blank"
+
+component Note(id: string):
+  action done:
+    close()
+  view:
+    column gap=12 padding=16:
+      text `Note ${id}`
+      button "Done" press=done
+```
+
+**Done** closes only the note. The app ends with its last window. [Open more than one window](../windows.md) covers `reuse=`, a route's `window=`, and what the windows share.
+
+- Values with `persist`, the unfinished writes and the pictures kept on the computer belong to the app, so every window shares them.
+- Each window opens at the size and place where the person last closed one in its place: the first, the second and so on.
+- `exact test windows` drives one window. A test stops at the step that opens another and does not pass.
+
 ## Show a hint
 
 Name an element in `interestfor` to show its text beside a button or link:
@@ -811,7 +853,7 @@ $to.Dispose(); $copy.Dispose()
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, [`visibility`](../motion.md#hide-a-panel-after-it-has-closed), `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
 | Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, links and pictures other than a `symbol:` image in a button inside a system menu of the page |
-| Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
+| Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window, and [`openWindow`](#open-another-window) | `then=` in `scrollIntoView` and `setSelectionRange` with `then=` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown` and `keycapture`](../interactions.md#keyboard), [`focusin` and `focusout`](../contract-grammar.md#focus) from text fields, `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) and in [radio groups, listboxes and trees](../controls.md#tabs-and-segmented-choices) | `keyup` |
 | Canvas | A `canvas` whose Rust drawer is listed under [`surfaces`](../../../@main/contract/reference/APP-JSON.md#packages-and-modules) in `app.json`, with `color(…)` arguments, `postMessage`, `message`, `error`, `exactSurface()`, literal `touch-action` (`auto`, `none`, `pan-x` or `pan-y`), `inputmode` (`"text"` or `"none"`), and [saving a PNG](../contract-grammar.md#save-a-picture-of-a-canvas) with `captureScreenshot` and `capture` | A bare `canvas`, a game under `worlds`, `@exact/shader`, a `canvas` in a transformed box, and `captureScreenshot` or `capture` without a Rust surface |

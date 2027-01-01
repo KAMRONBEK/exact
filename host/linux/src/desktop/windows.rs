@@ -412,18 +412,8 @@ where
     let pages = reader::App::shared(app);
     let group = routes.as_ref().and_then(|_| Group::of(&plan));
     let current = |epoch| group.as_ref().is_none_or(|g| g.app.auth_epoch() == epoch);
-    // The declared policy and an explicit reuse request can name different keys.
     let owns = |url: &str, target: &str| {
-        routes.as_ref().is_some_and(|routes| {
-            [None, Some(true)].into_iter().any(|policy| {
-                routes
-                    .entity_key(url, policy, None)
-                    .ok()
-                    .flatten()
-                    .as_deref()
-                    == Some(target)
-            })
-        })
+        (routes.as_ref()).is_some_and(|routes| crate::host::siblings::owns(routes, url, target))
     };
     let theme = Rc::<appearance::Theme>::default();
     let (updates, mut events) = unbounded();

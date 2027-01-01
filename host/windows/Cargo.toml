@@ -231,6 +231,8 @@ artwork = ["web-pictures", "system-codecs", "display/artwork", "dep:exact-vector
 dialog-blur = ["shell", "appearance", "dep:image", "windows-sys/Win32_System_Power", "windows-sys/Win32_System_SystemServices"]
 # Text scale, high contrast and the window's state (LLP 1271.005 D4).
 appearance = ["system-theme", "display/contrast", "windows-sys/Win32_UI_Accessibility"]
+# Several windows of one app (LLP 1271.005 D17).
+app-windows = ["resident", "display/app-windows"]
 # An app that goes on while its window is hidden (LLP 1271.005 D6).
 login-item = ["tray"]
 resident = ["appearance", "full-screen", "place", "shell", "display/full-screen", "display/kept-window"]

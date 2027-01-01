@@ -232,6 +232,8 @@ smooth-pictures = []
 web-links = ["exact-core-engine/web-links", "exact-linux-api?/web-links"]
 # Hand each `share` to the embedding, which has the panel. No Linux program links it.
 share = ["web-links", "exact-core-plan/share-panel"]
+# Several windows of one app, for a host with windows of its own (LLP 1271.005 D17).
+app-windows = []
 # `hideWindow()` and a bare `focus()` for an app that runs on without its window.
 kept-window = ["exact-core-engine/kept-window"]
 # `requestFullscreen()` and `exitFullscreen()` for a window that can fill its display.

@@ -129,24 +129,44 @@ pub fn plan_uses_hrefs(p: &Plan) -> bool {
         .any(|b| b.is_prop(PropId::Href) && may_supply(p, &b, external))
 }
 
+fn targets_blank(p: &Plan, node: &NodesRow) -> bool {
+    node_bindings(p, node)
+        .find(|b| b.is_prop(PropId::Target))
+        .is_some_and(|b| !may_supply(p, &b, |word| !word.eq_ignore_ascii_case("_blank")))
+}
+
+/// Whether `known` takes the start of each address that a link can have. `unknown` answers for an
+/// address that can start with anything.
+fn leads(p: &Plan, node: &NodesRow, unknown: bool, known: impl Fn(&str) -> bool) -> bool {
+    let href = node_bindings(p, node).find(|b| b.is_prop(PropId::Href));
+    href.is_some_and(|b| {
+        let mut all = true;
+        // A link with an empty address does nothing.
+        if code::closed_string_words(p, &b, |word| all &= word.is_empty() || known(word)) {
+            return all;
+        }
+        literal_start(p, &b).map_or(unknown, known)
+    })
+}
+
 /// Whether a link's `target` can only be `_blank` and its address only one that starts with one of
 /// `schemes`. A host then opens it in the person's browser, as it does without a `target`.
 pub fn opens_browser(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
-    let bound = |id| node_bindings(p, node).find(|b| b.is_prop(id));
     let on_the_web = |address: &str| schemes.iter().any(|scheme| address.starts_with(scheme));
-    let blank = |b| !may_supply(p, &b, |word| !word.eq_ignore_ascii_case("_blank"));
-    bound(PropId::Target).is_some_and(blank)
-        && bound(PropId::Href).is_some_and(|b| {
-            let mut leads_out = true;
-            // A link with an empty address does nothing.
-            if code::closed_string_words(p, &b, |word| {
-                leads_out &= word.is_empty() || on_the_web(word);
-            }) {
-                return leads_out;
-            }
-            // Without routes, no address leads into the app.
-            literal_start(p, &b).map_or(p.router.is_none(), on_the_web)
-        })
+    // Without routes, no address leads into the app.
+    targets_blank(p, node) && leads(p, node, p.router.is_none(), on_the_web)
+}
+
+/// As [`opens_browser`], for a host that opens a page of the app in a window of its own.
+pub fn opens_apart(p: &Plan, node: &NodesRow, schemes: &[&str]) -> bool {
+    let known = |address: &str| {
+        (address.starts_with('/') && !address.starts_with("//"))
+            || schemes.iter().any(|scheme| address.starts_with(scheme))
+    };
+    if p.router.is_none() {
+        return opens_browser(p, node, schemes);
+    }
+    targets_blank(p, node) && leads(p, node, true, known)
 }
 
 /// Whether the element is the app's search tab and its `rel` says nothing else. A host that draws

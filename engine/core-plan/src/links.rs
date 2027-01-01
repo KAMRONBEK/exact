@@ -11,7 +11,8 @@ use exact_core::{
     CoreFault, SlotId, Turn,
 };
 use exact_core_data::Members;
-use exact_core_eval::{routes::Routes, Scope, Step, Trap};
+pub use exact_core_eval::routes::Routes;
+use exact_core_eval::{Scope, Step, Trap};
 use exact_core_regions::template;
 use exact_plan::{Plan, Value};
 

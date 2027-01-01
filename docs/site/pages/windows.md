@@ -39,13 +39,13 @@ component Settings:
         text "Settings" role="heading" aria-level=2
 ```
 
-This app passes `exact check` on the web, iOS, macOS, Android and Linux.
+This app passes `exact check` on the web, iOS, macOS, Android, Linux and Windows.
 
 ## Three ways to open one
 
 | Written as | Use it for |
 | --- | --- |
-| `openWindow(location)` in an action | A button or a shortcut. It works on the web, iOS, macOS, Android and Linux. |
+| `openWindow(location)` in an action | A button or a shortcut. It works on the web, iOS, macOS, Android, Linux and Windows. |
 | `link href=... window="tab" aria-keyshortcuts="Meta+T"` | On macOS, opens a native tab in the window that issued the command. The tab keeps its history when detached. |
 | `link href=... window="separate" aria-keyshortcuts="Meta+N"` | On macOS, opens a separate window even when the user prefers tabs. On other hosts use `window="new"`. |
 | `link href=... window="new"` | A link that opens its own window. `window="reuse"` brings back a window that already shows the location. |
@@ -53,7 +53,7 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 
 In a shared app, put links with `window="tab"` or `window="separate"` under `if page.platform == "macos":` where `page` reads `exactPage()`. In a Mac app with an [account collection](#share-an-account-between-windows), use `target="_blank"` instead.
 
-Linux and Windows refuse `window` on a link, and `target` on a link into the app, so use `openWindow` in an app that ships there. They accept `target="_blank"` on a link whose `href` starts with `https://`. It opens in the person's browser, and the app stays where it is. `openWindow` itself does not run in the Windows preview.
+Linux and Windows refuse `window` on a link and a `target` other than `_blank`. On both, `target="_blank"` on a link whose `href` starts with `https://` opens the person's browser, and the app stays where it is. On a link to a page of the app, such as `link "New" href="/" target="_blank"`, it opens another window on Windows. Linux refuses that link, so use `openWindow` in an app that ships there.
 
 [Recipe: a second window](../../@main/contract/reference/docs/recipes/second-window.md) builds a compose window with `target`, and shows which state its two windows share.
 
@@ -78,13 +78,14 @@ Linux and Windows refuse `window` on a link, and `target` on a link into the app
 | iPad and iPhone | Requests a scene when UIKit reports multi-scene support in [the standalone app](platforms/ios.md#build-the-app). Otherwise opens in place. | Closes a scene when another is open |
 | Android | Opens a second task | Ends the task |
 | Linux | Opens a window | Closes the window |
-| Windows | Does not run in the preview | Closes the app's only window |
+| Windows | Opens a window | Closes the window |
 
 - On iOS, a link goes to the root's `navigate` action first, so `window="new"` opens in place. Call `openWindow` from a button to get a second scene.
 - On an iPad and on macOS, the windows of an app with an account collection [share its rows and its sign-in](#share-an-account-between-windows).
 - `close()` closes the window whose action calls it, also from a dialog or a modal page, and in the action that takes an answer. On macOS, a document with unsaved edits stays open while a dialog covers it. `close(id)` closes a dialog and leaves the window open.
-- On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
+- On an iPad and on Android, the app's only window stays open. On macOS, Linux and Windows, the app ends with its last window. On Windows, each window opens where the person last left one in its place, and **Exit** on the app's icon closes them all. On Linux, `exact check` refuses `close()` in a game and in an app with live activities.
 - On macOS, `keepRunning` or a status item keeps the app running, and `close()` then hides its first window as `hideWindow()` does.
+- On Windows, `keepRunning` or an icon in the notification area keeps the first window, which the close button hides. The close button of any other window closes it. `close()` in the first window ends it and removes its icon, and the other windows stay. `exact check windows` refuses another window in an app whose window [covers every display](platforms/windows.md#cover-every-display).
 
 ### Finish work before a window closes
 
@@ -174,7 +175,9 @@ On the Mac, `exactPage().name` is the window's name: `main` for the first window
 
 ### Use native modules in several windows
 
-On Linux, each window of an app with [native modules](../../@main/modules/AUTHORING.md) opens its own copy of each module. A stream sends its values to the window that reads it. When a window closes, only its calls and streams end, and when a module fails in one window, the others go on. The copies share the module's data folder, so two of them can write the same file. Each window also runs its own copy of `app.ts`.
+On Linux and Windows, each window of an app with [native modules](../../@main/modules/AUTHORING.md) opens its own copy of each module. A stream sends its values to the window that reads it. When a window closes, only its calls and streams end, and when a module fails in one window, the others go on. The copies share the module's data folder, so two of them can write the same file. Each window also runs its own copy of `app.ts` and opens its own copy of [compiled app code](compiled-app-code.md) and of a Rust data crate.
+
+On Windows, the windows share one provider of [reminders](platforms/windows.md#show-a-reminder). A reminder stays when the window that set it closes. In a built app, a click on it then goes to the window that has been open the longest. Under `exact dev`, that click does nothing.
 
 Here every window copies its own draft. The comment stays green in each one:
 

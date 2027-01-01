@@ -61,7 +61,7 @@ impl Reads {
 
     /// The same workers for one more window, which can have an account of its own.
     #[cfg(any(feature = "web-reads", all(target_os = "linux", feature = "reads")))]
-    pub(crate) fn window(&self) -> Self {
+    pub fn window(&self) -> Self {
         Self {
             queue: self.queue.clone(),
             pictures: self.pictures.window(),

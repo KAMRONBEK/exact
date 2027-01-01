@@ -312,7 +312,12 @@ impl Tray {
         PostMessageW(self.hwnd, WM_NULL, 0, 0);
         match picked {
             0 => (),
-            EXIT => shell::Window::new(port.hwnd as usize).close(),
+            EXIT => {
+                let window = shell::Window::new(port.hwnd as usize);
+                #[cfg(feature = "app-windows")]
+                let window = window.among(port.windows.clone());
+                window.close();
+            }
             at => self.press(port, rows.get(at - 1)?.as_ref()?),
         }
         Some(())

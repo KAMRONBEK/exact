@@ -7,6 +7,8 @@ pub mod login;
 pub mod modules;
 #[cfg(feature = "standard")]
 pub mod saved;
+#[cfg(feature = "standard")]
+mod together;
 #[cfg(windows)]
 mod window;
 
@@ -174,6 +176,9 @@ pub struct Standard {
     kept: Option<Kept>,
     #[cfg(feature = "standard")]
     _instance: Option<saved::Folder>,
+    /// What answers the requests of every window of the app.
+    #[cfg(feature = "standard")]
+    carriers: together::Carriers,
     /// How to ask the system for the date, zone and locale.
     #[cfg(feature = "standard")]
     pub place: Option<exact_windows::place::Read>,
@@ -192,6 +197,7 @@ pub struct Standard {
 }
 
 #[cfg(feature = "standard")]
+#[derive(Clone)]
 struct Kept {
     settings: std::sync::Arc<saved::Settings>,
     folder: std::sync::Arc<saved::Folder>,
@@ -557,26 +563,33 @@ impl Sources for Standard {
             pictures.and_then(|policy| Some((kept?.folder.path.join("pictures"), policy.clone())));
         #[cfg(feature = "picture-cache")]
         if let Some((root, policy)) = pictures.clone().filter(|_| !writes(plan)) {
-            let reads = exact_windows::Reads::cached(root, policy)?;
-            return Ok(Some(Box::new(reads)));
+            let open = || exact_windows::Reads::cached(root, policy);
+            return Ok(Some(Box::new(self.carriers.reads(open)?)));
         }
         if let Some(local) = local {
-            let rows = Box::new(kept.ok_or("the app has no folder")?.folder.entry("rows"));
-            return Ok(Some(Box::new(exact_windows::Local::over(rows, local)?)));
+            let open = || {
+                let rows = Box::new(kept.ok_or("the app has no folder")?.folder.entry("rows"));
+                exact_windows::Local::over(rows, local)
+            };
+            return Ok(Some(Box::new(self.carriers.rows(open)?)));
         }
-        let record: Box<dyn exact_windows::Record> = if plan.has_kept_mutations()
-            && (plan.kept_mutations.len() == plan.mutations.len() || kept.is_none())
-        {
-            Box::new(saved::NoForms)
-        } else {
-            Box::new(kept.ok_or("the app has no folder")?.folder.entry("write"))
+        let open = || {
+            let record: Box<dyn exact_windows::Record> = if plan.has_kept_mutations()
+                && (plan.kept_mutations.len() == plan.mutations.len() || kept.is_none())
+            {
+                Box::new(saved::NoForms)
+            } else {
+                Box::new(kept.ok_or("the app has no folder")?.folder.entry("write"))
+            };
+            #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
+            let mut service = exact_windows::Service::over(record, plan)?;
+            #[cfg(feature = "picture-cache")]
+            if let Some((root, policy)) = pictures {
+                service.keep_pictures(root, policy)?;
+            }
+            Ok(service)
         };
-        #[cfg_attr(not(feature = "picture-cache"), allow(unused_mut))]
-        let mut service = exact_windows::Service::over(record, plan)?;
-        #[cfg(feature = "picture-cache")]
-        if let Some((root, policy)) = pictures {
-            service.keep_pictures(root, policy)?;
-        }
+        let (service, id) = self.carriers.service(open)?;
         let notify: Notify = kept.map_or(
             |text| {
                 #[cfg(windows)]
@@ -595,7 +608,7 @@ impl Sources for Standard {
                 answered();
             });
         };
-        let window = service.window(1, notice, Default::default(), move || wake())?;
+        let window = service.window(id, notice, Default::default(), move || wake())?;
         Ok(Some(Box::new(window)))
     }
 }
@@ -605,40 +618,64 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
     check_linked(bytes, runner, |_, _, _| Ok(()))
 }
 
+/// The package that this program runs. Every window of the app prepares its page from it.
 #[cfg(any(windows, test))]
+struct Package<'a> {
+    bytes: std::borrow::Cow<'a, [u8]>,
+    /// The folder that holds the app's compiled code.
+    dir: Option<PathBuf>,
+    app_code: Option<&'a [u8]>,
+}
+
+#[cfg(any(windows, test))]
+impl<'a> Package<'a> {
+    fn open(
+        embedded: Option<&'a [u8]>,
+        app_code: Option<&'a [u8]>,
+        named: Option<PathBuf>,
+    ) -> Result<Self, String> {
+        let program = std::env::current_exe().map_err(|e| e.to_string())?;
+        if let Some(bytes) = embedded {
+            if named.is_some() {
+                return Err("This executable contains its own app. Omit the package path.".into());
+            }
+            return Ok(Self {
+                bytes: bytes.into(),
+                dir: program.parent().map(PathBuf::from),
+                app_code,
+            });
+        }
+        let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
+        let bytes =
+            std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        Ok(Self {
+            bytes: bytes.into(),
+            dir: path.parent().map(PathBuf::from),
+            app_code: None,
+        })
+    }
+
+    fn load(
+        &self,
+        runner: Runner,
+        request: Request,
+        link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
+    ) -> Result<(App, Plan, Standard), String> {
+        let (dir, app_code) = (self.dir.as_deref(), self.app_code);
+        check_linked_for(&self.bytes, runner, request, dir, app_code, link)
+    }
+}
+
+#[cfg(test)]
 fn load(
     runner: Runner,
-    _request: Request,
+    request: Request,
     embedded: Option<&[u8]>,
-    _embedded_app_code: Option<&[u8]>,
+    app_code: Option<&[u8]>,
     named: Option<PathBuf>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    if let Some(bytes) = embedded {
-        if named.is_some() {
-            return Err("This executable contains its own app. Omit the package path.".into());
-        }
-        #[cfg(feature = "app-code")]
-        {
-            let dir = std::env::current_exe()
-                .ok()
-                .and_then(|p| p.parent().map(PathBuf::from));
-            return check_linked_for(
-                bytes,
-                runner,
-                _request,
-                dir.as_deref(),
-                _embedded_app_code,
-                link,
-            );
-        }
-        #[cfg(not(feature = "app-code"))]
-        return check_linked_for(bytes, runner, _request, None, None, link);
-    }
-    let program = std::env::current_exe().map_err(|e| e.to_string())?;
-    let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
-    let bytes = std::fs::read(&path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    check_linked_for(&bytes, runner, _request, path.parent(), None, link)
+    Package::open(embedded, app_code, named)?.load(runner, request, link)
 }
 
 #[test]
@@ -879,6 +916,8 @@ fn check_linked_for(
         #[cfg(feature = "standard")]
         _instance: None,
         #[cfg(feature = "standard")]
+        carriers: Default::default(),
+        #[cfg(feature = "standard")]
         place: None,
         #[cfg(feature = "script")]
         script: match script && !_has_app_code && !joined {
@@ -1021,7 +1060,7 @@ fn start(
     runner: Runner,
     embedded: Option<&[u8]>,
     embedded_app_code: Option<&[u8]>,
-    link: impl FnOnce(Request, &App, &Plan, &mut Standard) -> Result<(), String>,
+    link: impl Fn(Request, &App, &Plan, &mut Standard) -> Result<(), String> + Sync,
 ) {
     #[cfg(windows)]
     window::main(runner, embedded, embedded_app_code, link);

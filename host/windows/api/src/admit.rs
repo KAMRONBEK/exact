@@ -478,7 +478,7 @@ impl Report<'_> {
                 continue;
             }
             if binding.is_prop(PropId::Target) {
-                if !exact_core_plan::opens_browser(self.plan, node, &["https://", "http://"]) {
+                if !exact_core_plan::opens_apart(self.plan, node, &["https://", "http://"]) {
                     self.refuse(BLANK.into(), Some(site));
                 }
                 continue;
@@ -666,7 +666,10 @@ const RUN_POINTER: &str =
     "Windows does not send `pointerdowncapture`, `pointerdown`, `pointermove`, `pointerup`, `pointercancel` or `contextmenu` from a `text` inside another `text`. Put the handlers on the outer `text`, or put this `text` beside it in a `row`.";
 
 const BLANK: &str =
-    "Windows opens a link with `target=\"_blank\"` in the person's browser. Start its `href` with https://, or remove `target` or `window`.";
+    "Windows opens a link with `target=\"_blank\"` to a page of the app in another window and one to the web in the person's browser. Start its `href` with / in an app with `routes`, or with https://. Otherwise remove `target` or `window`.";
+
+const OVERLAY: &str =
+    "An overlay covers the screen, so Windows opens no other window of its app. Remove `openWindow` and `target=\"_blank\"`, or remove `\"kind\": \"overlay\"` under `host.windows.window` in app.json.";
 
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
@@ -859,6 +862,13 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         let all = |values: Vec<Value>| values.iter().all(inside);
         href && !exact_core_plan::literal_values(plan, &b).is_some_and(all)
     });
+    // The plain program runs one window.
+    if exact_core_link::plan_opens_windows(plan, &["https://", "http://"]) {
+        outside = true;
+        if app.window.kind == crate::WindowKind::Overlay {
+            report.refuse(OVERLAY.into(), None);
+        }
+    }
     let fields = plan.nodes.iter().any(|n| {
         n.node_type == NodeType::TextInput as u8 && !exact_core_plan::color_input(plan, &n)
     });

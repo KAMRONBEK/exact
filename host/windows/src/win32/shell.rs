@@ -65,18 +65,37 @@ impl<C: crate::Sources> super::App<C> {
 }
 
 /// Names the window from another thread. A closed window ignores each request.
-#[derive(Clone, Copy)]
-pub struct Window(usize);
+#[derive(Clone)]
+pub struct Window {
+    handle: usize,
+    #[cfg(feature = "app-windows")]
+    windows: Option<crate::app_windows::AppWindows>,
+}
 
 impl Window {
     pub(super) fn new(handle: usize) -> Self {
-        Self(handle)
+        Self {
+            handle,
+            #[cfg(feature = "app-windows")]
+            windows: None,
+        }
+    }
+
+    /// Speak for every window of the app.
+    #[cfg(feature = "app-windows")]
+    pub(super) fn among(mut self, windows: Option<crate::app_windows::AppWindows>) -> Self {
+        self.windows = windows;
+        self
     }
 
     /// Ask as the close button does, so the page can decline. This also ends an app
     /// that keeps running: Windows leaves the first number of `WM_CLOSE` at zero.
     pub fn close(self) {
-        unsafe { PostMessageW(self.0 as HWND, WM_CLOSE, 1, 0) };
+        #[cfg(feature = "app-windows")]
+        if let Some(windows) = self.windows {
+            return windows.close();
+        }
+        unsafe { PostMessageW(self.handle as HWND, WM_CLOSE, 1, 0) };
     }
 }
 

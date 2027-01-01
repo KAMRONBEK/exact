@@ -102,3 +102,11 @@ impl Http for Local {
         response(200, json!(self.rows[index]))
     }
 }
+
+/// The rows that the windows of one app read and write together.
+#[cfg(feature = "app-windows")]
+impl Http for std::sync::Arc<std::sync::Mutex<Local>> {
+    fn fetch(&mut self, method: &str, url: &str, body: &[u8]) -> Reply {
+        self.lock().unwrap().fetch(method, url, body)
+    }
+}
