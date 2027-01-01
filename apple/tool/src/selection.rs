@@ -1101,17 +1101,29 @@ pub fn frame_timers(plan: &Plan) -> bool {
     plan.timers.iter().any(|t| t.frame)
 }
 
-/// An image below a pressable control must pass the hit to that control.
-pub(crate) fn image_control_hit(plan: &Plan) -> bool {
+fn image_under(plan: &Plan, matches: impl Fn(&NodesRow) -> bool) -> bool {
     let mut cache = ComponentCache::default();
     let mounts = Mounts::new(plan, &mut cache);
     plan.nodes.iter().any(|node| {
         node.node_type == NodeType::Image as u8
-            && mounts.ancestors(&node).into_iter().any(|parent| {
-                let parent = plan.node(parent);
-                parent.node_type == NodeType::Control as u8
-                    || keys::custom_control(plan, &parent, native_kind(plan, &parent))
-            })
+            && mounts
+                .ancestors(&node)
+                .into_iter()
+                .any(|parent| matches(&plan.node(parent)))
+    })
+}
+
+/// An image below a pressable control must pass the hit to that control.
+pub(crate) fn image_control_hit(plan: &Plan) -> bool {
+    image_under(plan, |parent| {
+        parent.node_type == NodeType::Control as u8
+            || keys::custom_control(plan, parent, native_kind(plan, parent))
+    })
+}
+
+pub(crate) fn button_symbols(plan: &Plan) -> bool {
+    image_under(plan, |parent| {
+        native_kind(plan, parent) == Some(exact_scene_images::Kind::Button)
     })
 }
 

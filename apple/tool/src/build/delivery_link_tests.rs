@@ -328,3 +328,40 @@ fn delivery_links_only_the_lookups_the_app_uses() {
         assert_ne!(folder(&args), folder(&view));
     }
 }
+
+#[test]
+fn an_ios_update_needs_the_button_symbol_reader() {
+    let source = r#"component App:
+  view:
+    column:
+      button buttonStyle="plain":
+        text "Play"
+      image "symbol:play-fill"
+"#;
+    let (before, installed) = drawing(source);
+    for face in [r#"image "symbol:play-fill""#, "progress"] {
+        let (after, update) = drawing(&source.replace(
+            r#"      image "symbol:play-fill""#,
+            &format!("        {face}"),
+        ));
+        let needs = &update.linked_capabilities;
+        let result = check_ios_update(Some(&before), &after, &installed);
+        let refused = stage(&installed.linked_capabilities, &after, needs.clone());
+        assert!(
+            refused.contains("host.ios.v1.button_symbols"),
+            "{refused}, {result:?}"
+        );
+        let mut legacy = update.clone();
+        assert!(legacy.linked_capabilities.remove(BUTTON_SYMBOLS));
+        check_ios_update(Some(&after), &after, &legacy).unwrap();
+        let old = &legacy.linked_capabilities;
+        assert_eq!(stage(old, &after, old.clone()), "staged");
+        for refusal in [result, check_ios_update(None, &after, &installed)] {
+            let reason = refusal.unwrap_err();
+            assert!(reason.contains("button symbol"), "{reason}");
+            assert!(reason.contains("progress"), "{reason}");
+        }
+        check_ios_update(Some(&before), &after, &update).unwrap();
+        assert_eq!(stage(needs, &after, needs.clone()), "staged");
+    }
+}

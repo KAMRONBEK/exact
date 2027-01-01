@@ -368,6 +368,28 @@ component App:
       text size text-transform="uppercase"
 ```
 
+To put a symbol on a button face, nest it inside the button. A sibling
+image uses its own image view. A fixed iOS build includes the button
+symbol reader for any image that can appear inside a button, regardless
+of image source or button appearance. This includes conditional images
+and a button’s `progress` spinner. Embedded and reloadable hosts keep
+the reader for later buttons.
+
+Before adding the first such image or spinner in an update, ship a binary
+with the reader. For older builds that did not record the reader, the
+publisher checks whether the recovery plan already used it.
+
+```contract
+component App:
+  state shown = true
+  view:
+    column:
+      button:
+        text "Play"
+        if shown:
+          image "symbol:play-fill" -exact-symbol-effect="replace"
+```
+
 The `bytes::feature_bytes_follow_the_image_plan` test in `exact-apple-tool`
 builds the sample and a control with empty boxes in place of its images.
 Both use keyed rows and load data without an account. Their link maps must

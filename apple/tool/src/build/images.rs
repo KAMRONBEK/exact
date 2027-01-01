@@ -373,6 +373,8 @@ impl swift_hooks::SwiftHooks {
         self.image_cache_only =
             self.images && (reloadable || contract::cache_only_image(plan).is_some());
         self.image_edges = self.images && (reloadable || uses_edges(plan));
+        self.button_symbols =
+            self.images && self.button && (reloadable || selection::button_symbols(plan));
         self.symbol_modes = self.images && (reloadable || selection::symbol_modes(plan));
         self.symbol_paint = self.symbol_modes || self.images && uses_symbol_paint(plan);
         self.symbol_value = self.images && (reloadable || selection::symbol_value(plan));

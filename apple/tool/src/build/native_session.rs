@@ -507,6 +507,8 @@ impl Host {
         hooks.text_line_ink = exact_core_plan::decoration_ink(plan);
         hooks.underline_offset = super::text_language::underline_offset(plan);
         hooks.symbol_variants = selection::symbol_variants(plan);
+        // A later plan can move a sibling image onto a button in an embedded host.
+        hooks.button_symbols = hooks.images && hooks.button;
         hooks.symbol_value = hooks.images && selection::symbol_value(plan);
         hooks.symbol_modes = hooks.images && selection::symbol_modes(plan);
         hooks.symbol_paint |= hooks.symbol_modes;
