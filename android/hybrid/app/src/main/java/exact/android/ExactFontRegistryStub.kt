@@ -14,6 +14,7 @@ typealias LabelPaint = TextPaint
 internal fun LabelPaint.normalLine(density: Float): Float = 0f
 internal class LineBox(val above: Int, val below: Int)
 internal val TextPaint.hasLineGap: Boolean get() = false
+internal fun TextPaint.editorGap(density: Float) = 0 to 0
 internal fun TextPaint.lineBox(density: Float): LineBox = LineBox(0, 0)
 internal class LineBoxes(val baseline: Int, val bottom: Int)
 internal fun Layout.placedLines(): LineBoxes? = null

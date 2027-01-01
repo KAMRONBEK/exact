@@ -36,7 +36,7 @@ pub(super) enum DriverUndo {
     Letters(u64),
     RunChildren(SlotId, Option<Vec<NodeKey>>),
     Intrinsic(SlotId, Option<(f32, f32)>),
-    Reservation(SlotId, Option<Rc<str>>),
+    Reservation(SlotId, Option<super::Reservation>),
     FaceRoom(SlotId, Option<(f32, i32)>),
     TextRuns(SlotId, Option<Rc<[OwnedTextRun]>>),
     Covered(SlotId, bool),

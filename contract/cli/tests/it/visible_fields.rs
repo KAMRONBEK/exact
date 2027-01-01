@@ -697,9 +697,13 @@ fn placeholder_alternatives_need_a_fixed_input_in_an_ios_page() {
 fn android_accepts_fixed_hint_sizes_for_text_editors() {
     let dir = crate::folder::Folder::new();
     let path = dir.join("app.contract");
-    let check = |tag, size| {
+    let check = |tag: &str, size: &str| {
         let field = format!("{tag} aria-label=\"Search\" placeholder=\"Hint\"\n  ::placeholder\n    font-size={size}");
-        std::fs::write(&path, app("", &field)).unwrap();
+        std::fs::write(
+            &path,
+            app("", &field).replace("component App", "component App\n  state draft = \"\""),
+        )
+        .unwrap();
         contract::compile_path_ported_for_target(&path, "android")
     };
     for size in ["1", "16", r#""127px""#] {
@@ -707,15 +711,19 @@ fn android_accepts_fixed_hint_sizes_for_text_editors() {
     }
     assert!(check("textarea", "16").is_ok());
     assert!(check(r#"textarea field-sizing="fixed""#, "28").is_ok());
+    for tag in ["textarea", r#"input -exact-text-axis="vertical""#] {
+        for size in ["12", "28"] {
+            assert!(check(&format!(r#"{tag} field-sizing="content" bind=draft"#), size).is_ok());
+        }
+    }
     for (tag, size) in [
-        (r#"textarea field-sizing="content" font-size=14"#, "28"),
-        (
-            r#"input -exact-text-axis="vertical" field-sizing="content""#,
-            "16",
-        ),
         ("input", "0"),
         ("input", "128"),
         ("input", "12.5"),
+        (
+            r#"textarea field-sizing="content" bind=draft"#,
+            "(on ? 12 : 16)",
+        ),
         ("input", r#""1rem""#),
     ] {
         let errors = check(tag, size).err().unwrap();

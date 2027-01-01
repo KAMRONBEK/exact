@@ -395,7 +395,7 @@ internal data class FieldHints(
     val left: Float = 0f,
     val scrollMarginTop: Float = 0f,
     val scrollMarginBottom: Float = 0f,
-) : FieldLengthHints()
+) : HintLines()
 
 internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
     if (tag == 7) {
@@ -408,6 +408,9 @@ internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
     val caretBit = 1 shl 20
     val caret = if (CARET_COLOR && packed and caretBit != 0) int else null
     val traits = if (caret == null) packed else packed and caretBit.inv()
+    val pitch = if (HINT_SIZE && EXACT_FIELD_SIZING_ENABLED && traits ushr 25 != 0 &&
+        traits and (1 shl 19) != 0
+    ) float else 0f
     val above = if (tag >= 5) float else 0f
     val below = if (tag >= 5) float else 0f
     val hints = if (tag == 3 || tag == 6) {
@@ -416,6 +419,7 @@ internal fun ByteBuffer.readFieldHints(tag: Int): FieldHints {
         FieldHints(traits, color, scrollMarginTop = above, scrollMarginBottom = below)
     }
     if (CARET_COLOR) hints.caretColor = caret
+    if (HINT_SIZE) hints.hintLineHeight = pitch
     return hints
 }
 

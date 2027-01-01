@@ -24,8 +24,9 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         nodes[node.id] = node
         editableIds.add(node.id)
     }
+    val fonts = ExactFontRegistry(context.assets)
     val host = ExactFieldHost(
-        context, context.packageName, root, scene, null,
+        context, context.packageName, root, scene, null, fonts = fonts,
         onDispatchText = { _, _, _, value, _, _ -> node.text = value },
         onDispatchEnd = { _, _, _, _, _, _ -> error("unexpected submit") },
         onDispatchFocus = { _, _, _, _ -> },
@@ -42,7 +43,7 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
         return (root.getChildAt(0) as EditText).also { it.onPreDraw() }
     }
     val size = FloatArray(3)
-    val measurer = TextMeasurer(density)
+    val measurer = TextMeasurer(density, fonts)
     measurer.measure(node.text, node.fontSize, 400, 0, false, 0f, 0f, false, 120f, 1, size)
     fun checkLine(hints: FieldHints, height: Float = size[1] + hints.top + hints.bottom, hintSize: Int = 0): EditText {
         val edit = layout(hints, height)
@@ -287,10 +288,64 @@ internal fun checkInputInk(context: Context, errors: MutableList<String>) {
     compose(28)
     val large = plain.copy(traits = 28 shl 25)
     fun compare(expected: Bitmap, actual: Bitmap, label: String) {
-        if (!actual.sameAs(expected)) errors += "$label at density=$density"
+        if (!actual.sameAs(expected)) errors += "$label at density=$density family=${node.fontFamily}"
         expected.recycle()
         actual.recycle()
     }
+    check(measurer.paintFor(20f, 400, 8, false, false, 0f).hasLineGap)
+    for (family in listOf(0, 8)) {
+        node.flags = FLAG_FIELD_MULTILINE
+        node.fontFamily = family
+        node.placeholder = "Search by title or author"
+        val growing = plain.copy(traits = CONTENT_SIZING_BIT)
+        for (editor in listOf(20f, 30f)) for (hint in listOf(12, 28)) {
+            val sized = growing.copy(traits = growing.traits or (hint shl 25))
+            for (pitch in listOf(0f, 0.25f, 10f, 24f, 28f, 40f, 0f)) {
+                node.lineHeight = pitch
+                sized.hintLineHeight = pitch
+                compare(frame(hint.toFloat(), growing), frame(editor, sized), "Growing hint $hint at $editor with pitch $pitch")
+            }
+        }
+        for ((editor, hint, line) in listOf(Triple(28f, 16, 36f), Triple(30f, 12, 45f))) {
+            val sized = growing.copy(traits = growing.traits or (hint shl 25))
+            sized.hintLineHeight = line * hint / editor
+            node.lineHeight = sized.hintLineHeight
+            val reference = frame(hint.toFloat(), growing)
+            node.lineHeight = line
+            compare(reference, frame(editor, sized), "Hint $hint at $editor with inherited line height $line")
+        }
+        node.lineHeight = 0f
+        fun measured(value: String, font: Float): Float {
+            measurer.measure(value, font, 400, node.fontFamily, false, 0f, 0f, false, node.width, Int.MAX_VALUE, size)
+            return size[1]
+        }
+        for (vertical in listOf(false, true)) for (editor in listOf(20f, 30f)) for (hint in listOf(12, 28)) {
+            node.placeholder = if (vertical) "Search by title or author" else "A\nB\nC"
+            val sized = growing.copy(traits = growing.traits or (hint shl 25))
+            val height = maxOf(measured(node.placeholder, hint.toFloat()), measured("x", editor))
+            val label = "Hint $hint at $editor, vertical=$vertical"
+            node.flags = FLAG_FIELD_MULTILINE
+            val reference = frame(hint.toFloat(), growing, height)
+            if (vertical) node.flags = 0
+            node.fontSize = editor
+            val edit = layout(sized, height)
+            check(edit.isVertical == vertical)
+            compare(reference, frame(editor, sized, height), "$label at height $height, limit ${edit.maxLines}")
+            check(edit.requestFocus())
+            edit.isCursorVisible = false
+            val before = frame(editor, sized, height)
+            val ime = checkNotNull(edit.onCreateInputConnection(android.view.inputmethod.EditorInfo()))
+            check(ime.commitText("x", 1))
+            check(layout(sized, measured("x", editor)).text.toString() == "x")
+            check(ime.deleteSurroundingText(1, 0))
+            compare(before, frame(editor, sized, height), "Clear $label")
+            edit.clearFocus()
+            edit.isCursorVisible = true
+        }
+    }
+    node.fontFamily = 0
+    node.flags = FLAG_FIELD_MULTILINE
+    node.placeholder = "Search by title or author"
     val expected = frame(28f, plain)
     layout(plain.copy(traits = CONTENT_SIZING_BIT), 240f)
     compare(expected, frame(14f, large), "Wrapped hint after content sizing")

@@ -30,12 +30,25 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let start = core::mem::replace(read, journal.len());
         journal.get(start..).unwrap_or(journal).to_vec()
     }
-    /// A fixed hint size in logical pixels, absent when the editor sets the size.
-    pub fn placeholder_size(&self, node: u32) -> Option<u8> {
-        let properties = self.properties(node)?;
-        let set = properties.carried()?;
-        column_text(set.as_ref(), PropId::Dataset)?
-            .with_str(exact_core_plan::native_tables::placeholder_size)
+    /// A hint's size and, for growing editors, its line height in logical pixels.
+    /// A zero line height lets the font supply its normal metrics.
+    #[cfg(exact_native)]
+    pub fn placeholder_metrics(&self, node: u32, growing: bool) -> Option<(u8, f32)> {
+        let reader = self.session.as_ref()?.reader();
+        let id = self
+            .view
+            .numbers
+            .id(node)
+            .or_else(|| reader.resolve(node))?;
+        let row = reader.get(id)?;
+        let set = row.properties.carried()?;
+        let size = column_text(set.as_ref(), PropId::Dataset)?
+            .with_str(exact_core_plan::native_tables::placeholder_size)?;
+        let pitch = row
+            .layout
+            .filter(|_| growing)
+            .and_then(|layout| layout.text.start.line_height(f32::from(size)));
+        Some((size, pitch.unwrap_or_default()))
     }
 
     pub(super) fn properties(&self, node: u32) -> Option<exact_core::scene_delta::Properties> {

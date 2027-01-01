@@ -188,6 +188,9 @@ internal fun syncFontLines(node: SceneNode, edit: TextView, density: Float, room
     return lines?.above ?: 0
 }
 
+internal fun TextPaint.editorGap(density: Float): Pair<Int, Int> =
+    editorLines(density).run { above to room }
+
 private fun TextPaint.editorLines(density: Float): TallLines {
     val natural = fontMetricsInt
     val box = lineBox(density)

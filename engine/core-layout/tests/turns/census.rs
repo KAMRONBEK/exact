@@ -303,6 +303,7 @@ const PLACES: &[(&str, Place, &[&str])] = &[
             "move_box",
             "set_markdown",
             "set_text_reservation",
+            "set_hint_size",
             "set_button_symbol",
             "set_root_font",
             "set_owner",

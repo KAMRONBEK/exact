@@ -36,7 +36,7 @@ impl CoreLayoutDriver {
                 "" => self
                     .reservations
                     .get(child)
-                    .map_or("", |s| s.as_ref())
+                    .map_or("", |s| s.text.as_ref())
                     .into(),
                 text => option.cased(text.split("\t\n").next().unwrap_or_default()),
             };

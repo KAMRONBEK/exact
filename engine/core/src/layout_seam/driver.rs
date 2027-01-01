@@ -643,6 +643,13 @@ pub trait LayoutDriver: core::any::Any {
     ) -> Result<(), CoreFault> {
         Ok(())
     }
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    fn set_hint_size(&mut self, _id: SlotId, _size: Option<u8>) -> Result<(), CoreFault> {
+        Err(CoreFault::InvalidPlan)
+    }
     /// Update or clear width/height reservation candidates (`\n`-separated) for a live text node.
     fn set_text_reservation(
         &mut self,

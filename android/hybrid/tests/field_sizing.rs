@@ -513,6 +513,81 @@ mod live_layout {
         );
     }
 
+    #[cfg(all(exact_hint_size, exact_typography, exact_material_type))]
+    #[test]
+    fn growing_hints_resolve_the_editors_line_rule_at_their_own_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.contract");
+        let source = r#"component App:
+  state draft = ""
+  view:
+    column:
+      textarea bind=draft testId="body" aria-label="Body" font="-exact-body" width=120 padding=0 border-width=0 field-sizing="content" placeholder="A\nB\nC":
+        ::placeholder:
+          font-size=16
+      textarea bind=draft testId="multiple" aria-label="Relative" font-size="1rem" line-height=1.5 width=120 padding=0 border-width=0 field-sizing="content" placeholder="A\nB\nC":
+        ::placeholder:
+          font-size=12
+      textarea bind=draft testId="fixed" aria-label="Absolute" font-size="1rem" line-height="24px" width=120 padding=0 border-width=0 field-sizing="content" placeholder="A\nB\nC":
+        ::placeholder:
+          font-size=12
+"#;
+        std::fs::write(&path, source).unwrap();
+        let plan = contract::CompileSession::for_target(Some("android"))
+            .compile_path(&path)
+            .unwrap();
+        let large = [
+            22., 24., 26., 28., 34., 35., 36., 37.333332, 39.771427, 43.314285, 50.4,
+        ];
+        let normal = exact_core::style_ir::named::MATERIAL_SP.map(f32::from);
+        for (scale, body_pitch) in [(large, 16. * 36. / 28.), (normal, 24.)] {
+            let body = exact_core::style_ir::BodyFont::material(scale).unwrap();
+            let mut session = Session::boot_with_inputs(
+                &plan.encode(),
+                1,
+                Viewport {
+                    font: body.points(),
+                    ..vp(320.)
+                },
+                SafeAreaInsets::default(),
+                MultilineMeasure,
+                exact_android::BootInputs {
+                    material: Some(body),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let mut mirror = Mirror::default();
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            for (name, pitch) in [("body", body_pitch), ("multiple", 18.), ("fixed", 24.)] {
+                let field = &mirror.nodes[&mirror.by_test_id(name).unwrap()];
+                assert!(
+                    (field.hint_line - pitch).abs() < 0.001,
+                    "{name}: {}",
+                    field.hint_line
+                );
+                let height = field.frame[3];
+                assert!(
+                    (height - 3. * pitch).abs() < 0.02,
+                    "{name} is {height}, expected three lines at {pitch}"
+                );
+            }
+            // A window without the Material scale returns to the font's natural line.
+            let id = mirror.by_test_id("body").unwrap();
+            session.resize(
+                Viewport {
+                    font: 20.,
+                    ..vp(320.)
+                },
+                SafeAreaInsets::default(),
+                1,
+            );
+            mirror.apply(&session.take_and_acknowledge_delta().unwrap());
+            assert_eq!(mirror.nodes[&id].hint_line, 0.);
+            assert_eq!(mirror.nodes[&id].frame[3], 60.);
+        }
+    }
+
     #[test]
     fn a_vertical_input_wraps_one_value_up_to_its_cap() {
         let mut session = Session::boot(

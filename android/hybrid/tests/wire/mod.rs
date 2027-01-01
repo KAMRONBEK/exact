@@ -101,6 +101,7 @@ pub struct Node {
     pub text_align: u8,
     pub font_size: f32,
     pub hint_size: u32,
+    pub hint_line: f32,
     pub letter_spacing: f32,
     pub language: String,
     /// The colours of the underline and of the line through a text.
@@ -633,6 +634,7 @@ impl Mirror {
                 node.field_dark = false;
                 node.markdown = false;
                 node.hint_size = 0;
+                node.hint_line = 0.;
                 node.caret_color = None;
                 node.field_hints = match has_hints {
                     0 | 4 => None,
@@ -643,6 +645,9 @@ impl Mirror {
                         node.hint_size = traits >> 25;
                         node.markdown = traits & (1 << 24) != 0;
                         node.caret_color = (traits & CARET_COLOURED_BIT != 0).then(|| r.u32());
+                        if hints.content_sizing && node.hint_size != 0 {
+                            node.hint_line = r.f32();
+                        }
                         Some(hints)
                     }
                     15 => {

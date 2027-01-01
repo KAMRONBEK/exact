@@ -120,3 +120,91 @@ fn content_sizing_refuses_fields_without_a_controlled_multiline_edit() {
         );
     }
 }
+
+#[test]
+fn growing_hint_uses_its_own_lines_but_keeps_room_for_the_caret() {
+    struct Editor;
+    impl exact_engine_api::StyledPlatform for Editor {
+        fn measure(&self, r: &exact_scene::text::Measurement<'_>) -> exact_engine_api::Metrics {
+            host(VIEWPORT).platform.measure(r)
+        }
+
+        fn measure_single_line_field(
+            &self,
+            r: &exact_scene::text::Measurement<'_>,
+        ) -> exact_engine_api::Metrics {
+            panic!(
+                "a vertical editor needs multiline metrics for {:?}",
+                r.runs[0].text
+            )
+        }
+
+        fn measure_field(
+            &self,
+            r: &exact_scene::text::Measurement<'_>,
+        ) -> exact_engine_api::Metrics {
+            if r.runs[0].text == "\u{200b}" {
+                assert!(matches!(r.width, exact_scene::text::AxisOffer::Definite(_)));
+            }
+            self.measure(r)
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let entry = dir.path().join("app.contract");
+    for tag in ["textarea", r#"input -exact-text-axis="vertical""#] {
+        for (size, hint, expected) in [
+            (12, "x", 12.),
+            (12, "A\nB\nC", 36.),
+            (28, "A\nB\nC", 84.),
+            (12, "ABCDEFGHI", 24.),
+            (28, "ABCDEFGHI", 84.),
+        ] {
+            std::fs::write(&entry, format!(r#"component App:
+  state draft = ""
+  view:
+    column:
+      {tag} bind=draft aria-label="Draft" width=48 padding=0 border-width=0 font-size="1rem" field-sizing="content" placeholder={hint:?}:
+        ::placeholder:
+          font-size={size}
+"#)).unwrap();
+            let plan = contract::CompileSession::for_target(Some("android"))
+                .compile_path(&entry)
+                .unwrap();
+            let viewport = |font| exact_engine_api::Viewport {
+                font,
+                ..sample(80.)
+            };
+            let mut inputs = host(viewport(20.));
+            inputs.column = exact_core_plan::StyleColumn::Ios;
+            inputs.platform = Box::new(Editor);
+            let mut engine = exact_core_engine::CoreEngine::new(plan, 1, inputs).unwrap();
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            for editor in [20_f32, 30.] {
+                if editor == 30. {
+                    assert_eq!(engine.resize(viewport(editor)), Verdict::Accepted);
+                }
+                let empty = editor.max(expected);
+                for (height, edit) in [(empty, Some("a")), (editor, Some("")), (empty, None)] {
+                    present(&mut engine, &mut scene);
+                    let field = scene.item(scene.tables().roots[0]).unwrap().children[0];
+                    assert_eq!(
+                        scene.item(field).unwrap().node.height,
+                        height,
+                        "{tag} {size} {hint}"
+                    );
+                    if let Some(value) = edit {
+                        assert_eq!(
+                            engine.post(Event::Text {
+                                node: field,
+                                text: value.into()
+                            }),
+                            Verdict::Queued
+                        );
+                        assert_eq!(engine.run(), Verdict::Accepted);
+                    }
+                }
+            }
+        }
+    }
+}

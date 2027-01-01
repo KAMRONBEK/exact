@@ -4,6 +4,11 @@ use super::*;
 /// boxed lazily so plain text leaves pay one null pointer instead of 32 bytes inline.
 #[derive(Default)]
 pub(super) struct LeafExtras {
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    pub(super) hint: Option<(u8, exact_core::style_ir::named::FontStart)>,
     pub(super) reservation: Option<Rc<str>>,
     pub(super) natural: Option<(f32, f32)>,
     pub(super) native_baseline: Option<LayoutUnit>,
@@ -128,6 +133,25 @@ impl CoreLeaf {
         measurer: &TextSource,
         font: MeasureFont<'_>,
     ) -> Result<Option<(i32, i32)>, LeafFailure> {
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        if self.extras.as_ref().is_some_and(|e| e.hint.is_some()) {
+            self.asked.host.set(self.asked.host.get() + 1);
+            // A definite offer selects the editor's line metrics. The caret has zero width.
+            let (line, _) = measurer
+                .receipt(
+                    "\u{200b}",
+                    MeasureFont {
+                        size: self.font,
+                        ..font
+                    },
+                    i32::MAX,
+                )
+                .map_err(|_| LeafFailure::InvalidReply)?;
+            return Ok(Some((0, checked(line)?.height)));
+        }
         let Some(res) = self.reservation() else {
             return Ok(None);
         };
@@ -265,6 +289,11 @@ impl crate::CoreLayoutDriver {
         &mut self,
         id: SlotId,
         reservation: Option<&str>,
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        hint_size: Option<u8>,
     ) -> Result<(), CoreFault> {
         let Some(meta) = self.nodes.find(&crate::slot_key(id)) else {
             return Ok(());
@@ -276,12 +305,41 @@ impl crate::CoreLayoutDriver {
         if !native && !editor && !matches!(kind, LayoutKind::Text | LayoutKind::AbsentText) {
             return Ok(());
         }
-        if self.reservations.get(&id).map(|s| s.as_ref()) == reservation {
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let reservation = if hint_size.is_some() {
+            if !editor {
+                return Ok(());
+            }
+            Some(reservation.unwrap_or_default())
+        } else {
+            reservation.filter(|text| !editor || !text.is_empty())
+        };
+        let current = self.reservations.get(&id);
+        let same = current.map(|s| s.text.as_ref()) == reservation;
+        #[cfg(all(
+            exact_native,
+            any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+        ))]
+        let same = same && current.and_then(|r| r.hint_size) == hint_size;
+        if same {
             return Ok(());
         }
         let key = meta.leaf_key()?;
         let old = match reservation {
-            Some(text) => self.reservations.insert(id, Rc::from(text)),
+            Some(text) => self.reservations.insert(
+                id,
+                crate::Reservation {
+                    text: Rc::from(text),
+                    #[cfg(all(
+                        exact_native,
+                        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+                    ))]
+                    hint_size,
+                },
+            ),
             None => self.reservations.remove(&id),
         };
         if self.txn_active {

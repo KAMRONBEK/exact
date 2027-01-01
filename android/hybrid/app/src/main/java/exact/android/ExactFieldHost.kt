@@ -1183,7 +1183,7 @@ internal class ExactFieldHost(
             3 -> Gravity.LEFT
             else -> Gravity.START
         }
-        val gravity = (if (node.isFieldMultiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or horizontal
+        val gravity = (if (multiline) Gravity.TOP else Gravity.CENTER_VERTICAL) or horizontal
         if (edit.gravity != gravity) edit.gravity = gravity
 
         val multilineChanged = binding.isMultiline != multiline

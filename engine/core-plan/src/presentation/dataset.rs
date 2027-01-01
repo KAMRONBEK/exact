@@ -41,7 +41,7 @@ pub fn only_hint_size(plan: &Plan, node: &NodesRow) -> Option<u8> {
         .filter(|b| b.is_prop(PropId::Dataset))
         .find_map(|dataset| {
             if let Some(json) = literal_string(plan, dataset.expr) {
-                return placeholder_size(json).filter(|size| (1..=127).contains(size));
+                return placeholder_size(json);
             }
             instructions_of(plan.code_at(dataset.expr))
                 .flatten()

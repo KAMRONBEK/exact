@@ -172,7 +172,7 @@ impl CoreLayoutDriver {
             if self.looks_for_titles() {
                 let mut captions = button.captions.iter().flat_map(|c| c.iter());
                 titles = captions.find_map(|id| {
-                    let titles = self.reservations.get(id)?;
+                    let titles = &self.reservations.get(id)?.text;
                     let caption = self.nodes.find(&slot_key(*id))?;
                     Some(match caption.cased(titles) {
                         Cow::Borrowed(_) => titles.clone(),

@@ -208,6 +208,56 @@ impl Stage {
     }
 }
 
+#[cfg(all(
+    exact_native,
+    any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+))]
+#[test]
+fn growing_hint_rolls_back_and_releases_its_last_reservation() {
+    use exact_core::style_ir::{StyleOperand, StylePropId};
+
+    let mut session = exact_core::CoreSession::new(1);
+    session.set_layout_factory(Some(exact_core_layout::driver_all_without_inline));
+    let space = Constraints::new(6400, 6400);
+    let id = session
+        .turn(|turn| {
+            let id = turn.layout_node("", None, LayoutKind::TextArea, space, Default::default())?;
+            turn.set_style_value(
+                id,
+                StylePropId::FIELD_SIZING,
+                Some(StyleOperand::Value(StyleValue::Keyword(1))),
+            )?;
+            Ok(id)
+        })
+        .unwrap();
+    let mut stage = Stage::new();
+    stage.driver.begin();
+    let style = session.computed_style(id).unwrap();
+    let field = stage.mount(Some(stage.root), LayoutKind::TextArea, &style, "");
+    stage.driver.set_hint_size(field, Some(12)).unwrap();
+    stage
+        .driver
+        .set_text_reservation(field, Some("A\nB\nC"))
+        .unwrap();
+    stage.flush(1);
+    while !stage.driver.commit_step(&mut Budget::new(1)) {}
+    stage.driver.settle();
+
+    let before = stage.driver.state_text();
+    stage.driver.begin();
+    stage.driver.set_hint_size(field, Some(28)).unwrap();
+    assert!(stage.flush(1).iter().any(|delta| delta.id == field));
+    stage.driver.set_text_reservation(field, None).unwrap();
+    stage.driver.set_hint_size(field, None).unwrap();
+    // A second clear must have nothing left to remove or record for undo.
+    let cleared = stage.driver.state_text();
+    stage.driver.set_text_reservation(field, None).unwrap();
+    assert_eq!(stage.driver.state_text(), cleared);
+    stage.flush(1);
+    while stage.driver.rollback_step(&mut Budget::new(1)).is_none() {}
+    assert_eq!(stage.driver.state_text(), before);
+}
+
 #[test]
 fn text_and_environment_edits_roll_back_together() {
     let mut stage = Stage::new();

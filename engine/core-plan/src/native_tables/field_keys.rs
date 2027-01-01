@@ -8,6 +8,7 @@ pub fn placeholder_size(data: &str) -> Option<u8> {
     exact_core_eval::native_props::string_property(data, HINT_SIZE_KEY)?
         .parse()
         .ok()
+        .filter(|size| (1..=127).contains(size))
 }
 
 #[cfg(not(exact_core_no_std))]
@@ -39,4 +40,13 @@ fn field_key(plan: &Plan, key: &str) -> bool {
 #[cfg(not(exact_core_no_std))]
 pub fn editor_find(plan: &Plan) -> bool {
     field_key(plan, "exact-find")
+}
+
+#[test]
+fn hint_size_fits_the_field_traits() {
+    let sizes = [0, 1, 127, 128, 200].map(|size| {
+        let data = alloc::format!(r#"{{"exact-placeholder-size":"{size}"}}"#);
+        placeholder_size(&data)
+    });
+    assert_eq!(sizes, [None, Some(1), Some(127), None, None]);
 }

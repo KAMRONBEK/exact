@@ -2,7 +2,9 @@
 
 Run from the repository root with Kotlin 2, JDK 17 or newer and the Android 36 SDK.
 Set `KOTLIN_HOME` to the compiler distribution and put the SDK build tools and
-platform tools on `PATH`.
+platform tools on `PATH`. Set `POPPINS` to the Poppins Regular font used by
+the [line height probe](../line_height/README.md). Its line gap checks that
+wrapped hints use the spacing of their own font size.
 
 The JVM check exercises fractional offsets near the end of a page. The device
 check uses the hybrid host's no-image selection with the production link role.
@@ -63,6 +65,9 @@ see both panels in the same state.
 ```sh
 set -eu
 out=$(mktemp -d)
+mkdir -p "$out/assets/app_assets"
+cp "$POPPINS" "$out/assets/app_assets/Poppins-Regular.ttf"
+echo '{"stacks":{"8":["Poppins"]}}' > "$out/assets/font-stacks.json"
 sdk=$ANDROID_HOME/platforms/android-36/android.jar
 std=$KOTLIN_HOME/lib/kotlin-stdlib.jar
 host=android/hybrid/app/src/main/java/exact/android
@@ -72,7 +77,7 @@ for file in "$host"/*.kt; do
     case "$file" in
         */FieldSchemeStub.kt|*/HintSizeStub.kt|*/CaretStub.kt|*/ExactDynamicPaletteStub.kt) continue ;;
         */ExactDialogHostStub.kt|*/ScrollSnapStub.kt|*/WheelScrollStub.kt|*/ExactNativeViewHostStub.kt) continue ;;
-        */GrowingFieldStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
+        */GrowingFieldStub.kt|*/VerticalInputStub.kt|*/ExactFontRegistryStub.kt|*/LayoutMotionStub.kt|*/PressDetailStub.kt|*/PressFeedbackStub.kt|*/TapPositionsStub.kt) continue ;;
         */MaterialBackdropStub.kt|*/ExactPredictiveBackStub.kt|*/ExactTransformsStub.kt|*/BorderPatternStub.kt|*/BoxShadowStub.kt|*/ImageBlurStub.kt|*/StatusBarStub.kt|*/SelectMenuStub.kt|*/InlineControlsStub.kt|*/AtomsStub.kt|*/TextSelectionStub.kt|*/ParagraphStub.kt|*/VirtualHitTestStub.kt|*/ListRevealsStub.kt|*/RoundedClipsStub.kt|*/SceneOverflowStub.kt) continue ;;
         */LinkRoleStub.kt) file="$host/links/LinkRole.kt" ;;
     esac
@@ -83,7 +88,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/press/PressDetail.kt" "$host/press/PressFeedback.kt" "$host/gestures/TapPositions.kt" "$host"/predictiveback/*.kt \
     "$host/transforms/ExactTransforms.kt" "$host/window/StatusBar.kt" "$host/paint/BorderPattern.kt" "$host/paint/BoxShadow.kt" "$host/paint/ImageBlur.kt" \
     "$host/fields/FieldScheme.kt" "$host/fields/Caret.kt" "$host/fields/HintSize.kt" "$host/colours/ExactDynamicPalette.kt" \
-    "$host/fields/GrowingField.kt" "$host/layout/LayoutMotion.kt" \
+    "$host/fields/GrowingField.kt" "$host/fields/VerticalInput.kt" "$host/fonts/ExactFontRegistry.kt" "$host/layout/LayoutMotion.kt" \
     "$host/atoms/Atoms.kt" "$host/atoms/TextRuns.kt" "$host/atoms/FieldAtoms.kt" "$host/text/TextSelection.kt" \
     "$host/tier2/GlyphTextRenderer.kt" "$host/tier2/ExglWire.kt" \
     "$host/paragraph/Paragraph.kt" "$host/paragraph/InlineControls.kt" "$host/geometry/VirtualHitTest.kt" \
@@ -92,7 +97,7 @@ kotlinc -jvm-target 17 -no-stdlib -no-reflect -classpath "$sdk:$std" -d "$out/te
     "$host/dialogs/ExactDialogHost.kt" "$host/dialogs/Alerts.kt" "$probe/CanvasProbe.kt" "$probe/GlassProbe.kt" "$probe/BarProbe.kt" "$probe/FieldProbe.kt" "$probe/InkProbe.kt" "$host/images/ImageShrink.kt" "$probe/ImageProbe.kt" "$probe/FieldScrollProbe.kt" "$host/pickers/SelectMenu.kt" "$host/pickers/OptionGroups.kt" "$host/pickers/OptionLines.kt" "$probe/SelectMenuProbe.kt" "$probe/WheelProbe.kt" android/hybrid/tests/jvm/AccessibilityScrollTest.kt
 java -cp "$out/test.jar:$sdk:$std" exact.android.AccessibilityScrollTest
 d8 --lib "$sdk" --min-api 29 --output "$out" "$out/test.jar" "$std"
-aapt2 link -I "$sdk" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"
+aapt2 link -I "$sdk" -A "$out/assets" --manifest "$probe/AndroidManifest.xml" -o "$out/probe.apk"
 (cd "$out" && zip -q probe.apk classes.dex)
 keytool -genkeypair -alias test -keyalg RSA -keystore "$out/keys" -storepass testonly -dname CN=Test
 apksigner sign --ks "$out/keys" --ks-pass pass:testonly --out "$out/signed.apk" "$out/probe.apk"

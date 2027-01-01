@@ -370,7 +370,10 @@ internal fun syncGrowingField(
         }
     }
     growing.ensureTightLineHeightSpan()
-    growing.syncTightHint(node.placeholder, contentSized = true, tightPx = growing.tightLineHeightPx)
+    // The size span sets both ascent and pitch for a hint with its own font.
+    if (!HINT_SIZE || node.hintSize == 0) {
+        growing.syncTightHint(node.placeholder, contentSized = true, tightPx = growing.tightLineHeightPx)
+    }
     growing.refreshScrollState()
 }
 

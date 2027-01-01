@@ -241,6 +241,18 @@ fn publish(
         operand => operand,
     };
     let ok = turn.set_column(store, id, column, kind, operand)?;
+    #[cfg(all(
+        exact_native,
+        any(not(exact_core_product), all(exact_hint_size, exact_field_sizing))
+    ))]
+    if column == crate::vocab::PropId::Dataset as u16 {
+        turn.set_hint_size(
+            id,
+            value
+                .and_then(Value::as_str)
+                .and_then(crate::native_tables::placeholder_size),
+        )?;
+    }
     #[cfg(exact_native_measure)]
     {
         use crate::vocab::PropId;

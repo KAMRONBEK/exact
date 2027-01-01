@@ -784,7 +784,7 @@ fn leaf_edits_leave_other_slots_alone_and_roll_back_across_flushes() {
     let before = driver.state_text();
     let references = |d: &crate::CoreLayoutDriver| {
         (
-            Rc::strong_count(&d.reservations[&other]),
+            Rc::strong_count(&d.reservations[&other].text),
             Rc::strong_count(&d.text_runs[&other]),
         )
     };

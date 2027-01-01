@@ -340,6 +340,7 @@ fn caret_color(
 ///   `SliderParts`: a colour as ARGB or a size.
 /// - `1u8` + `packed_traits: u32` + `placeholder_color_argb: u32` when present.
 /// - Bit 20 adds a caret ARGB word before margins and insets.
+/// - A content-sized editor with a sized hint adds its line height after the colour words.
 /// - Tag 3 adds the field's nonzero `FieldInsets` row after the colour words.
 /// - Tag 4 carries just the insets for a text label.
 /// - Tags 5 and 6 add top and bottom scroll margins after the words of tags 1 and 3.
@@ -351,7 +352,7 @@ pub fn encode_field_hints(
     dark: bool,
     seed_drop: bool,
     #[cfg(all(exact_native, any(exact_hint_size, not(target_os = "android"))))]
-    hint_size: impl FnOnce() -> Option<u8>,
+    hint: impl FnOnce() -> Option<(u8, f32)>,
     #[cfg(all(exact_native, exact_android_slider))]
     parts: impl FnOnce() -> exact_core_plan::slider_parts::SliderParts,
     #[cfg(exact_dynamic_colours)] _host_dark: bool,
@@ -491,7 +492,9 @@ pub fn encode_field_hints(
                 #[cfg(any(exact_field_scheme, not(target_os = "android")))]
                 let packed = packed | (u32::from(dark) * DARK_FIELD_BIT);
                 #[cfg(any(exact_hint_size, not(target_os = "android")))]
-                let packed = packed | (u32::from(hint_size().unwrap_or_default()) << 25);
+                let (size, _pitch) = hint().unwrap_or_default();
+                #[cfg(any(exact_hint_size, not(target_os = "android")))]
+                let packed = packed | (u32::from(size) << 25);
                 let argb = if coloured {
                     rgba_to_argb(if dark { h.dark } else { h.light })
                 } else {
@@ -514,6 +517,10 @@ pub fn encode_field_hints(
                 buf.extend_from_slice(&argb.to_le_bytes());
                 if let Some(color) = caret {
                     buf.extend_from_slice(&color.to_le_bytes());
+                }
+                #[cfg(all(exact_field_sizing, any(exact_hint_size, not(target_os = "android"))))]
+                if packed & CONTENT_SIZING_BIT != 0 && size != 0 {
+                    buf.extend_from_slice(&_pitch.to_le_bytes());
                 }
                 if margins {
                     buf.extend_from_slice(&h.scroll_margin_top.to_le_bytes());

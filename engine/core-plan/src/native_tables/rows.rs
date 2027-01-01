@@ -242,7 +242,7 @@ pub(super) fn field(props: &Properties, ty: &str, row: &mut FieldHints) -> Resul
             row.editor_events |= 1 << 17;
         }
         #[cfg(any(not(exact_core_product), exact_apple_hint_size))]
-        if let Some(size @ 1..=127) = super::placeholder_size(&data) {
+        if let Some(size) = super::placeholder_size(&data) {
             row.editor_events |= u32::from(size) << 9;
         }
         #[cfg(any(not(exact_core_product), exact_editor_find))]
