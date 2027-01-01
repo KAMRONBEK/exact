@@ -426,7 +426,7 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
-You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`. You can choose the duration separately or read it from state, even when you use the result in a template.
+You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`. You can choose the duration separately or read it from state, even when you use the result in a template. `exact check` follows nested template helpers and checks both arms even when the condition is constant. The first time is a nonnegative duration. A second time is a delay and can be negative.
 
 ```contract
 keyframes breathe:

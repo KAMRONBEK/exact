@@ -158,6 +158,9 @@ fn simple_breadth(word: &str) -> Option<Breadth> {
 #[test]
 fn grid_tracks_refuse_math_outside_two_length_min() {
     for word in [
+        "calc(1rem + 2px)",
+        "min(50%, 1rem + 2px)",
+        "min(40px + 10%, 5rem)",
         "min(100%, 140px, 5rem)",
         "min(100%, max(25%, 140px))",
         "calc(min(100%, 140px) + 1px)",
@@ -166,6 +169,14 @@ fn grid_tracks_refuse_math_outside_two_length_min() {
     ] {
         let template = GridTracks::parse(word).unwrap();
         assert!(recipe(&template).is_none(), "{word}");
+        let source = format!(
+            "component App\n  view\n    box display=\"grid\" grid-template-columns=\"{word}\"\n"
+        );
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "lower-attr-value",
+            "{word}"
+        );
     }
 }
 

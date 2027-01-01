@@ -278,7 +278,7 @@ pub(crate) fn grid_tokens(cx: &crate::cx::LowerCx, a: &Attr) -> Option<Attr> {
 
 /// A template stores each percentage, including those in repeat and minmax,
 /// as a signed count of hundredths. A web page keeps the CSS.
-pub(super) fn check_grid_percentages(
+pub(super) fn check_grid_tracks(
     name: &str,
     text: &str,
     span: Span,
@@ -288,6 +288,7 @@ pub(super) fn check_grid_percentages(
     enum Problem {
         Precision(f64),
         Mixed,
+        Unsupported,
     }
     fn percentage(text: &str) -> Option<f64> {
         exact_num::css_f64(text.trim().strip_suffix('%')?)
@@ -297,20 +298,45 @@ pub(super) fn check_grid_percentages(
     // of calc(33.333% - 0.003%) have more digits than the track needs.
     fn calculated(text: &str) -> Option<Problem> {
         let tracks = exact_kernel_style::GridTracks::parse(text)?;
-        let css = tracks.css().strip_suffix(')')?;
-        let args = css
-            .strip_prefix("calc(")
-            .or_else(|| css.strip_prefix("min("))?;
-        if css.starts_with("calc(") && args.contains('%') && args.contains("px") {
-            return Some(Problem::Mixed);
-        }
-        args.split(',')
-            .filter_map(percentage)
-            .find(|&n| {
-                n >= 0.
+        let css = tracks.css();
+        let length = |word: &str| {
+            let word = word.trim();
+            let word = word
+                .strip_prefix("calc(")
+                .and_then(|s| s.strip_suffix(')'))
+                .unwrap_or(word);
+            if let Some(n) = percentage(word) {
+                if n >= 0.
                     && (n > PERCENT_END || exact_num::roundtrip_basis_points(n as f32).is_none())
+                {
+                    return Some(Problem::Precision(n));
+                }
+                if n >= 0. {
+                    return None;
+                }
+            }
+            if word == "0"
+                || word
+                    .strip_suffix("px")
+                    .or_else(|| word.strip_suffix("rem"))
+                    .and_then(|n| n.parse::<f32>().ok())
+                    .is_some_and(|n| n.is_finite() && n >= 0.)
+            {
+                return None;
+            }
+            Some(if word.contains('%') && word.contains("px") {
+                Problem::Mixed
+            } else {
+                Problem::Unsupported
             })
-            .map(Problem::Precision)
+        };
+        if let Some(args) = css.strip_prefix("min(").and_then(|s| s.strip_suffix(')')) {
+            let Some((a, b)) = args.split_once(',') else {
+                return Some(Problem::Unsupported);
+            };
+            return length(a).or_else(|| length(b));
+        }
+        length(css)
     }
 
     fn read<'i>(p: &mut Parser<'i, '_>) -> Result<(), cssparser::ParseError<'i, Problem>> {
@@ -350,6 +376,13 @@ pub(super) fn check_grid_percentages(
         ..
     }) = read(&mut Parser::new(&mut input))
     {
+        if matches!(problem, Problem::Unsupported) {
+            return super::err(
+                "lower-attr-value",
+                format!("Native grid tracks cannot use this calculation in `{name}` (`{text}`). Use a single length or percentage, or the smaller of two, such as `min(100%, 12rem)`."),
+                span,
+            );
+        }
         let Problem::Precision(n) = problem else {
             return super::err(
                 "lower-attr-value",

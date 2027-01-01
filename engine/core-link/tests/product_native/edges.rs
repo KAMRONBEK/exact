@@ -970,6 +970,40 @@ fn style_values_start_or_are_refused_at_the_value() {
             r#"animation=duration(on ? "breathe" : "pulse", seconds)"#,
             missing(),
         ),
+        (
+            r#"display="grid" grid-template-columns="min(50%, 12rem) 1fr""#,
+            Computed([100.; 2]),
+        ),
+        (r#"animation=`${true ? "breathe" : "pulse"} 1s`"#, missing()),
+        (r#"animation=nested("pulse", seconds)"#, missing()),
+        (
+            r#"animation=withTime("pulse", slow ? "1s" : "2s")"#,
+            missing(),
+        ),
+        (
+            r#"animation=`breathe ${-1}s ${seconds}s`"#,
+            Refuse("lower-attr-value", "duration"),
+        ),
+        (
+            r#"animation=`breathe 1s 2s ${seconds}s`"#,
+            Refuse("lower-attr-value", "time"),
+        ),
+        (
+            r#"display="grid" grid-template-columns="max(10%, 1rem)""#,
+            Web("Native grid"),
+        ),
+        (
+            r#"display="grid" grid-template-rows="clamp(1rem, 50%, 100px)""#,
+            Web("Native grid"),
+        ),
+        (
+            r#"display="grid" grid-template-columns="calc(1rem + 2px)""#,
+            Web("Native grid"),
+        ),
+        (
+            r#"display="grid" grid-template-columns="min(50%, 1rem + 2px)""#,
+            Web("Native grid"),
+        ),
         (r#"animation=duration("pulse", seconds)"#, missing()),
         (
             r#"animation=withTime(on ? "breathe" : "pulse", slow ? "2s" : "1s")"#,
@@ -1018,6 +1052,8 @@ fn style_values_start_or_are_refused_at_the_value() {
   from opacity=0
 enum Kind = One | Two
 enum Single = Only
+fn nested(name: string, t: number) -> string = `${{forward(name, t)}} linear`
+fn forward(name: string, t: number) -> string = duration(name, t)
 fn timed(name: string) -> string = `${{name}} 1s`
 fn withTime(name: string, t: string) -> string = `${{name}} ${{t}}`
 fn duration(name: string, t: number) -> string = `${{name}} ${{t}}s`

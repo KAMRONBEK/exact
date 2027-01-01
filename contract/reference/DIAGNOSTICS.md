@@ -8161,8 +8161,21 @@ Read the full message for this ID in the compiler output for your program.
 
 ### `lower-keep-gated-by-pending`
 
+```contract
+type Reply = { title: string }
+source item() -> Reply:
+  url "https://example.org/item"
+component App:
+  resource product = item() as shape Reply else empty() keep
+  derive ready = !pending(product)
+  view:
+    column:
+      if ready:
+        text product.title
+```
+
 ```text
-`…` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(…)` or `… is Ok` hides the kept first frame until the network replies. Render from `…`'s value directly (or check `current(…)` only for a refreshing indicator)
+9:10 warning [lower-keep-gated-by-pending] `product` says `keep`, so commit 0 holds its last kept answer while the relaunch refresh is still pending; gating rendering on `!pending(product)` or `product is Ok` hides the kept first frame until the network replies. Render from `product`'s value directly (or check `current(product)` only for a refreshing indicator)
 ```
 
 ### `lower-keep-plan`

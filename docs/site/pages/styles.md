@@ -199,7 +199,17 @@ component App:
 
 On native hosts, calculate a corner radius with pixels, percentages and viewport lengths. A radius such as `1rem` also works on its own.
 
-Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. A native track can take a percentage or a pixel length. Only the web accepts their sum in a track, as in `calc(33.33% + 1px)`. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+Use at most two decimal places for a native grid track’s percentage, as in `grid-template-columns="33.33% 1fr"`. After simplification, a native track calculation must give one length in `px` or `rem`, a percentage, or `min()` of two such values. A sum such as `calc(1rem + 2px)` needs the web, even inside `min()`. So do `max()` and `clamp()` when their result still depends on the available space. To divide the width into three equal parts, write `grid-template-columns="repeat(3, 1fr)"`.
+
+This grid caps the first column at 12rem and gives the rest of the width to the second column.
+
+```contract
+component App:
+  view:
+    box display="grid" grid-template-columns="min(50%, 12rem) 1fr":
+      text "Item"
+      text "Description"
+```
 
 ### Choose a style from state
 

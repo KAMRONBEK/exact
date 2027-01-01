@@ -89,11 +89,15 @@ pub(super) fn compile_loaded_once(
         let (manifest, file, errors, bytes) = Manifest::inspect(app_root);
         if !errors.is_empty() {
             let mut failures = invalid_manifest(Manifest::error_message(&errors), path);
-            // The message holds every error, and the first with a value in the file gives the place.
-            let mut spans = errors
-                .iter()
-                .filter_map(|e| Manifest::span_of(&bytes, &e.pointer));
-            if let Some(span) = spans.next() {
+            // A missing member has no token. Point at the object that needs it.
+            if let Some(span) = errors.iter().find_map(|e| {
+                let pointer = if e.code == "manifest-required" {
+                    e.pointer.rsplit_once('/')?.0
+                } else {
+                    &e.pointer
+                };
+                Manifest::span_of(&bytes, pointer)
+            }) {
                 failures[0].span = span;
                 failures[0].file = Some(file.into_boxed_path());
             }

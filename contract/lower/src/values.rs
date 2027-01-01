@@ -1007,8 +1007,8 @@ fn style_value(
                 if let (StyleSyntax::Grid, false, Expr::Str(text, at)) =
                     (syntax, cx.web_target, value)
                 {
-                    if text.contains('%') {
-                        style_syntax::check_grid_percentages(&a.name, text, *at)?;
+                    if text.contains(['%', '(']) {
+                        style_syntax::check_grid_tracks(&a.name, text, *at)?;
                     }
                 }
             }

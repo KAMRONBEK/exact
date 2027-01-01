@@ -1530,6 +1530,8 @@ Until the new answer arrives, `name` still reads the last one, which answered th
       text "Loading"
 ```
 
+For a resource declared with `keep`, render its value while the refresh runs. Use `pending(name)` for a progress indicator. If several conditions hide the kept value until the refresh finishes, `exact check` warns at each condition, even when they share a derive.
+
 `current(name)` stays true while a `refresh` asks for the same arguments again, where `pending(name)` is also true. A stream of a module is different: a `refresh` opens a new call, and `current(name)` is false until that call sends a value, and again after it fails. If the request for the new arguments fails, `name` keeps the earlier value and `current(name)` stays false. It is also false before the first answer and while the resource's `when` condition is false.
 
 Test `current(name)` before you use the answer for more than display: before an action or a task writes or sends it, in an editable field that shows it, and in the `when` of another resource that is asked with it. Otherwise one record's data can be saved under another's id. For a resource of a declared `source`, `exact check` warns about such a use (`lower-stale-answer`).
