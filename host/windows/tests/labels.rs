@@ -3,6 +3,9 @@ use exact_windows::Program;
 #[cfg(windows)]
 #[path = "labels/buttons.rs"]
 mod buttons;
+#[cfg(all(windows, feature = "directwrite", feature = "forms"))]
+#[path = "labels/underlines.rs"]
+mod underlines;
 
 /// A plan compiled for Windows alone, which takes values that other hosts refuse.
 fn for_windows(source: &str) -> exact_plan::Plan {
@@ -697,7 +700,7 @@ mod native {
     }
 
     #[track_caller]
-    fn render_at(source: &str, pixels: (u32, u32), dpi: u32) -> Frame {
+    pub fn render_at(source: &str, pixels: (u32, u32), dpi: u32) -> Frame {
         let program = compile(source).with_directwrite();
         let mut display = Display::open(&program, pixels, dpi, || {}).unwrap();
         let mut shown = None;

@@ -800,7 +800,7 @@ impl Labels {
         }
         #[cfg(feature = "forms")]
         let rules = match &nested {
-            Some(runs) if !hidden => lines::rules(&layout, label, runs)?,
+            Some(runs) if !hidden => lines::rules(&self.measure, &layout, label, runs)?,
             _ => Vec::new(),
         };
         // The brush of a run holds its own opacity.

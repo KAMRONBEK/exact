@@ -104,12 +104,13 @@ impl Caption {
 
     /// Add the underlines that Pango does not draw.
     pub fn underline(&mut self, moved: &[Moved]) {
+        let context = self.layout.context();
         for (line, x, baseline) in &self.lines {
             let at = (
                 f64::from(self.origin.0) + x,
                 f64::from(self.origin.1) + baseline,
             );
-            Stroke::collect(line, at, moved, &mut self.strokes);
+            Stroke::collect((&context, line), at, moved, &mut self.strokes);
         }
         for stroke in &self.strokes {
             // Another scale can round an edge to the next pixel.

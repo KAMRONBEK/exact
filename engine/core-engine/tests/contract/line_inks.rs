@@ -222,3 +222,71 @@ theme
     assert_eq!([dark, still], [0x010203ff; 2]);
     assert_eq!(lines(&mut app, "within"), after);
 }
+
+#[test]
+fn a_text_says_that_its_underline_lies_over_that_of_a_box_around_it() {
+    let plan = contract::compile(
+        r##"component App:
+  state lined = true
+  action toggle:
+    lined = !lined
+  view:
+    column text-decoration=(lined ? "underline" : "none"):
+      button "Toggle" press=toggle testId="toggle"
+      text "plain" testId="plain"
+      text testId="outer" text-decoration="underline":
+        text "inner" testId="inner" text-decoration="underline"
+        text "struck" testId="struck" text-decoration="line-through"
+      text "apart" testId="apart" position="absolute" text-decoration="underline"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let again = |app: &mut Shown, id: &str| {
+        let node = app.node(id);
+        let row = app.scene.row::<TextLineInk>(node);
+        row.is_some_and(|(row, _)| row.lines & 8 != 0)
+    };
+    let lines =
+        |app: &mut Shown| ["plain", "outer", "inner", "struck", "apart"].map(|id| again(app, id));
+    assert_eq!(lines(&mut app), [false, true, true, false, false]);
+    assert!(app.press("toggle"));
+    assert_eq!(lines(&mut app), [false, false, true, false, false]);
+    assert!(app.press("toggle"));
+    assert_eq!(lines(&mut app), [false, true, true, false, false]);
+}
+
+#[test]
+fn a_box_out_of_the_flow_of_an_underlined_one_says_that_it_shows_its_own_line_alone() {
+    let plan = contract::compile(
+        r##"component App:
+  state off = true
+  action toggle:
+    off = !off
+  view:
+    column:
+      button "Toggle" press=toggle testId="toggle"
+      column position="relative" text-decoration="underline":
+        text "a" testId="absolute" position=(off ? "absolute" : "relative") text-decoration="underline"
+        text testId="outer" position="absolute" text-decoration="underline":
+          text "b" testId="inside"
+          text "c" testId="again" text-decoration="underline"
+        text "d" testId="bare" position="absolute"
+      text "e" testId="alone" position="absolute" text-decoration="underline"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let start = |app: &mut Shown| {
+        ["absolute", "outer", "inside", "again", "bare", "alone"].map(|id| {
+            let node = app.node(id);
+            let row = app.scene.row::<TextLineInk>(node);
+            row.map_or(0, |(row, _)| row.lines)
+        })
+    };
+    assert_eq!(start(&mut app), [16, 16, 0, 8, 0, 0]);
+    assert!(app.press("toggle"));
+    assert_eq!(start(&mut app), [8, 16, 0, 8, 0, 0]);
+    assert!(app.press("toggle"));
+    assert_eq!(start(&mut app), [16, 16, 0, 8, 0, 0]);
+}

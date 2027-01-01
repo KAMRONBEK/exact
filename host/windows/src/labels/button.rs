@@ -1,5 +1,6 @@
 //! A native caption occupies the part of the button left by its symbol (LLP 1258.003).
 use super::*;
+use display::paint::Run;
 
 impl Labels {
     pub(super) fn caption_metrics(
@@ -59,6 +60,12 @@ impl Labels {
         let inset = 12.min((label.rect.w - 1).max(0) / 2);
         label.rect = label.rect.inset([0, inset, 0, inset]);
         label.width = label.rect.w.max(1) as u32;
+        // What the lines of one caption look like, if the font and the letters do not say it.
+        let lined = |node, text: &str| -> Vec<Run> {
+            let run = label.runs.iter().find(|run| run.node == node);
+            let run = run.map(|run| run.moved(node, 0..text.len()));
+            run.into_iter().collect()
+        };
         let second = texts.next();
         if let Some((node, subtitle)) = second.filter(|_| face.column && texts.next().is_none()) {
             let lines = [(first, title), (node, subtitle)];
@@ -71,22 +78,46 @@ impl Labels {
             label.rect.y += (label.rect.h - heights[0] - heights[1] - 1) / 2;
             for ((face, text), height) in lines.into_iter().zip(heights) {
                 label.rect.h = height;
-                self.draw(
-                    view,
-                    frame,
-                    Label {
-                        face,
-                        text,
-                        ..label
-                    },
-                    None,
-                    batch,
-                )?;
+                let runs = lined(face, text);
+                let line = Label {
+                    face,
+                    text,
+                    runs: &runs,
+                    ..label
+                };
+                self.draw_caption(view, frame, line, batch)?;
                 label.rect.y += height + 1;
             }
             return Ok(());
         }
-        let text = if second.is_none() { title } else { label.text };
-        self.draw(view, frame, Label { text, ..label }, None, batch)
+        let (text, runs) = if second.is_none() {
+            (title, lined(first, title))
+        } else {
+            let runs = label.runs.iter();
+            let runs = runs.map(|run| run.moved(first, run.bytes.clone()));
+            (label.text, runs.collect())
+        };
+        let runs = &runs;
+        self.draw_caption(
+            view,
+            frame,
+            Label {
+                text,
+                runs,
+                ..label
+            },
+            batch,
+        )
+    }
+
+    fn draw_caption(
+        &mut self,
+        view: &View<'_>,
+        frame: &mut Frame,
+        label: Label<'_>,
+        batch: &mut Option<&mut Vec<Quad>>,
+    ) -> Result<()> {
+        let nested = (!label.runs.is_empty()).then(|| Runs::joined(view, label));
+        self.draw(view, frame, label, nested, batch)
     }
 }

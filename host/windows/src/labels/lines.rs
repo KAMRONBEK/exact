@@ -1,7 +1,7 @@
-//! The lines of a text whose colour or place the app gives. DirectWrite says where each one is, and
-//! the presenter draws it.
+//! The lines of a text whose colour or place the app gives, and those of several boxes under one
+//! run. DirectWrite says where each one is, and the presenter draws it.
 use super::*;
-use display::paint::LineLook;
+use display::paint::{Around, LineLook, Underline};
 use std::{cell::RefCell, ffi::c_void};
 use windows_core::{implement, ComObject, IUnknown, Ref, BOOL};
 
@@ -22,12 +22,68 @@ pub(super) struct Rule {
 pub(super) fn own(decoration: u8, look: Option<&LineLook>) -> [bool; 2] {
     let coloured =
         |i: usize| decoration >> i & 1 != 0 && look.is_some_and(|look| look.inks[i].is_some());
-    let moved = look.is_some_and(|look| look.offset.is_some());
-    [moved || coloured(0), coloured(1)]
+    let placed = look.is_some_and(|look| !look.underlines.is_empty());
+    [placed || coloured(0), coloured(1)]
+}
+
+/// The left end, baseline, width, offset and thickness of each line under a range, or through it.
+fn find(layout: &IDWriteTextLayout, range: DWRITE_TEXT_RANGE, over: bool) -> Result<Vec<[f32; 5]>> {
+    let lines = ComObject::new(Lines {
+        over,
+        found: RefCell::default(),
+    });
+    unsafe {
+        let mark = |on: bool| match over {
+            true => layout.SetStrikethrough(on, range),
+            false => layout.SetUnderline(on, range),
+        };
+        mark(true)?;
+        // DirectWrite hands the effect of a range to the callbacks of its lines. Any effect
+        // tells them from the lines of the other runs.
+        layout.SetDrawingEffect(&lines.to_interface::<IUnknown>(), range)?;
+        let drawn = layout.Draw(None, &lines.to_interface::<IDWriteTextRenderer>(), 0., 0.);
+        layout.SetDrawingEffect(None, range)?;
+        mark(false)?;
+        drawn?;
+    }
+    Ok(lines.found.take())
+}
+
+/// The offset and the thickness that the font of a box gives the underline of the box.
+fn place(measure: &Measurer, around: &Around) -> Result<Option<[f32; 2]>> {
+    let facts = around.face;
+    let style = Style {
+        face: Face {
+            size: if facts.size > 0. { facts.size } else { 16. },
+            weight: if facts.weight > 0 { facts.weight } else { 400 },
+            italic: false,
+            family: facts.family,
+            spacing: 0.,
+            tabular: false,
+            decoration: 0,
+        },
+        rtl: false,
+        space: WhiteSpace::Pre,
+        break_words: false,
+        clamp: 0,
+        balance: false,
+        height: None,
+    };
+    let letter = style.single("x", Language::default());
+    let (layout, _) = measure.layout(&letter, &style, (1., 1.))?;
+    let range = DWRITE_TEXT_RANGE {
+        startPosition: 0,
+        length: 1,
+    };
+    let found = find(&layout, range, false)?;
+    Ok(found
+        .first()
+        .map(|&[.., offset, thickness]| [offset, thickness]))
 }
 
 /// Measure the lines of `label` that DirectWrite is not to draw.
 pub(super) fn rules(
+    measure: &Measurer,
     layout: &IDWriteTextLayout,
     label: Label<'_>,
     runs: &Runs,
@@ -37,43 +93,46 @@ pub(super) fn rules(
         let Some(look) = run.line_look.as_deref() else {
             continue;
         };
+        if range.length == 0 {
+            continue;
+        }
         let [under, through] = own(run.decoration, Some(look));
-        for (wanted, over) in [(under, false), (through, true)] {
-            if !wanted || range.length == 0 {
+        let font = |ink| Underline {
+            ink,
+            offset: None,
+            around: None,
+        };
+        let coloured = [font(look.inks[0])];
+        let underlines = match &look.underlines[..] {
+            [] if under => &coloured[..],
+            underlines => underlines,
+        };
+        let strike = [font(look.inks[1])];
+        let strikes = if through { &strike[..] } else { &[] };
+        for (lines, over) in [(underlines, false), (strikes, true)] {
+            if lines.is_empty() {
                 continue;
             }
-            let lines = ComObject::new(Lines {
-                over,
-                found: RefCell::default(),
-            });
-            unsafe {
-                let mark = |on: bool| match over {
-                    true => layout.SetStrikethrough(on, *range),
-                    false => layout.SetUnderline(on, *range),
+            let found = find(layout, *range, over)?;
+            for line in lines {
+                let letters = line.around.map_or(Some(run.ink), |around| around.letters);
+                let letters = letters.unwrap_or(label.ink);
+                let ink = line.ink.map_or(letters, |own| own & !255 | letters & 255);
+                let font = match &line.around {
+                    Some(around) => place(measure, around)?,
+                    None => None,
                 };
-                mark(true)?;
-                // DirectWrite hands the effect of a range to the callbacks of its lines. Any effect
-                // tells them from the lines of the other runs.
-                layout.SetDrawingEffect(&lines.to_interface::<IUnknown>(), *range)?;
-                let drawn = layout.Draw(None, &lines.to_interface::<IDWriteTextRenderer>(), 0., 0.);
-                layout.SetDrawingEffect(None, *range)?;
-                mark(false)?;
-                drawn?;
-            }
-            let ink = match look.inks[usize::from(over)] {
-                Some(own) => own & !255 | run.ink & 255,
-                None => run.ink,
-            };
-            for &[x, baseline, width, offset, thickness] in lines.found.borrow().iter() {
-                let offset = look.offset.filter(|_| !over).unwrap_or(offset);
-                out.push(Rule {
-                    left: x,
-                    right: x + width,
-                    top: baseline + offset,
-                    thickness,
-                    ink,
-                    over,
-                });
+                for &[x, baseline, width, offset, thickness] in &found {
+                    let [offset, thickness] = font.unwrap_or([offset, thickness]);
+                    out.push(Rule {
+                        left: x,
+                        right: x + width,
+                        top: baseline + line.offset.unwrap_or(offset),
+                        thickness,
+                        ink,
+                        over,
+                    });
+                }
             }
         }
     }

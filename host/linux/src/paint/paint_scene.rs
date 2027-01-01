@@ -261,6 +261,8 @@ pub(crate) fn paint_with<const HARDWARE: bool>(
     let whole = Inherited {
         sampling,
         palette,
+        #[cfg(feature = "line-looks")]
+        page: palette,
         surface: presentation,
         moving: native.composes(),
         #[cfg(feature = "poses")]

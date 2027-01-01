@@ -10,6 +10,7 @@ object TextLineInkTest {
     private const val BLACK = 0xff000000.toInt()
     private const val GREEN = 0xff00ff00.toInt()
     private const val RED = 0xffff0000.toInt()
+    private const val BLUE = 0xff0000ff.toInt()
 
     private val measurer = TextMeasurer(1f)
     private val scene = SceneState()
@@ -26,6 +27,7 @@ object TextLineInkTest {
                 BLACK -> "black"
                 GREEN -> "green"
                 RED -> "red"
+                BLUE -> "blue"
                 else -> paint.color.toUInt().toString(16)
             }
             return if (paint.shadowLayerRadius > 0f) "shadowed $name" else name
@@ -72,6 +74,10 @@ object TextLineInkTest {
         same(LineInks(GREEN, RED) to 2, both.lineInks to both.textAlign, "two colours")
         val apart = read(0x12, 0, 0, offset = 4f).lineInks
         same(LineInks(0, 0, 4f) to 2, apart to apart.plain, "a distance alone takes the underline from the letters")
+        val again = read(0x1a, GREEN, 0)
+        same(LineInks(GREEN, 0, again = true) to 2, again.lineInks to again.textAlign, "an underline over another")
+        val alone = read(0x16, GREEN, 0)
+        same(LineInks(GREEN, 0, apart = true) to 2, alone.lineInks to alone.textAlign, "an underline without the others")
         same(null, read(2).lineInks, "the colours leave with their declaration")
         same(listOf(3, 0, 2, 1), listOf(null, LineInks(1, 1), LineInks(1, 0), LineInks(0, 1)).map { it.plain }, "other lines")
     }
@@ -92,6 +98,42 @@ object TextLineInkTest {
             ),
             drawn { primitives().drawParagraph(it, scene, paragraph, 400f, BLACK) }, "a paragraph",
         )
+    }
+
+    /** A run shows the underline of each text around it below its own, where that text has it. */
+    private fun nested() {
+        val paragraph = text(30, "", 0, LineInks(GREEN, 0, 4f))
+        val small = text(32, "", 0, LineInks(BLUE, 0, 9f, again = true))
+        val runs = listOf(
+            text(31, "on ", 0, LineInks(GREEN, 0, 4f)), small, text(35, "now", 4, LineInks(0, 0, again = true)),
+        )
+        for (run in runs) run.parentId = 30
+        paragraph.children = IntArray(runs.size) { runs[it].id }
+        val within = listOf(
+            text(33, "sale", 0, LineInks(BLUE, 0, 9f)), text(34, "up", 0, LineInks(RED, 0, -3f, again = true)),
+        )
+        for (run in within) run.parentId = 32
+        small.children = IntArray(within.size) { within[it].id }
+        fun shown() = drawn { primitives().drawParagraph(it, scene, paragraph, 400f, BLACK) }
+        same(
+            listOf(
+                "green 0..30 at 20", "green 30..70 at 20", "green 70..90 at 20", "green 90..120 at 20",
+                "blue 70..90 at 25", "blue 30..70 at 25", "red 70..90 at 13",
+                "black on  at 16", "black sale at 16", "black up at 16", "black now at 16", "black 90..120 at 18",
+            ).sorted(),
+            shown().sorted(), "each underline around a run",
+        )
+        val order = shown().filter { "70..90" in it }.map { it.substringBefore(' ') }
+        same(listOf("green", "blue", "red"), order, "the outermost is the lowest")
+        val apart = text(36, "off", 4, LineInks(0, 0, apart = true))
+        apart.parentId = 32
+        same(36 to null, scene.lineOwner(apart).id to scene.outerLineOf(apart), "a text out of the flow starts again")
+        // Without a colour, an outer line has that of the letters of its own text.
+        paragraph.textColor = RED
+        paragraph.textFlags = 20
+        paragraph.lineInks = null
+        paragraph.cachedLayout = null
+        same(true, "red 90..120 at 18" in shown(), "an outer line in the colour of its letters")
     }
 
     /** As the platform does for a line in the colour of the letters. */
@@ -176,6 +218,7 @@ object TextLineInkTest {
     fun main(args: Array<String>) {
         decoded()
         paragraph()
+        nested()
         highlighted()
         label()
         wrapped()

@@ -234,11 +234,13 @@ pub(super) fn presentation<const SPARSE: bool>(
         .is_some_and(|l| l.sticky() && l.sticky_top_edge());
     meta.pointer_ignored = style.interactive() == Some(false);
     meta.font_slant = style.text.face.slant;
-    meta.text_decoration_line = style.text_decoration_line();
+    meta.text_decoration_line = style.effective_decoration();
     meta.white_space = style.white_space();
     meta.text_overflow = style.text_overflow();
     // A field needs the type for its placeholder and editor. An empty run can give its
-    // paragraph the line height, and a paragraph of runs its wrapping.
+    // paragraph the line height, and a paragraph of runs its wrapping. A box that underlines
+    // the text inside it places that line.
+    let typed = typed || style.text_decoration_line() & 1 != 0;
     if let Some(layout) = row
         .layout
         .filter(|l| !SPARSE || typed || row.text != "" || l.parent.is_none() && l.text.directed())
@@ -335,6 +337,7 @@ pub struct TerminalNodeMeta {
     pub opacity_varies: bool,
     /// The author drew the disabled state, so a host does not fade it.
     pub disabled_styled: bool,
+    /// The lines of the node and of the boxes around it.
     pub text_decoration_line: u8,
     pub font_slant: u8,
     pub white_space: u8,

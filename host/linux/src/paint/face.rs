@@ -55,7 +55,7 @@ pub(super) fn face<const HARDWARE: bool>(
     id: u32,
     kind: Kind,
     bounds: Rect,
-    layout_clip: Clip,
+    from: &Inherited,
     alpha: u32,
     flags: u32,
     native_field: Option<(Palette, u32)>,
@@ -63,6 +63,7 @@ pub(super) fn face<const HARDWARE: bool>(
     batch: &mut Option<&mut Vec<Quad>>,
     native: &mut impl Native,
 ) -> Radii {
+    let layout_clip = from.clip;
     let disabled = flags & flag::DISABLED != 0;
     let field = native_field.map(|(palette, _)| palette);
     let mut colours = palette.face(kind == Kind::Field, field, disabled);
@@ -258,7 +259,20 @@ pub(super) fn face<const HARDWARE: bool>(
             )
             .unwrap_or(bounds);
             let clip = clip.within(rect);
-            if native.label(view, frame, title(&label, bounds, ink, Nowrap), batch) {
+            let shown = title(&label, bounds, ink, Nowrap);
+            #[cfg(feature = "line-looks")]
+            let runs = match kind {
+                Kind::Button => {
+                    inline::captions(view, id, &label, (from.page, palette, ink, alpha))
+                }
+                _ => Vec::new(),
+            };
+            #[cfg(feature = "line-looks")]
+            let shown = Label {
+                runs: &runs,
+                ..shown
+            };
+            if native.label(view, frame, shown, batch) {
                 return CONTROL_RADII;
             }
             // The symbol takes its part of the button.

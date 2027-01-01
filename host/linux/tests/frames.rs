@@ -5,6 +5,9 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+#[path = "frames/underlines.rs"]
+mod underlines;
+
 const STEP: Duration = Duration::from_millis(20);
 
 fn compile(source: &str) -> Plan {

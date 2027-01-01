@@ -71,7 +71,7 @@ pub fn read_apart(speaker: Option<Role>, part: Option<Role>) -> bool {
     speaker == Some(Role::Treeitem) && matches!(part, Some(Role::Treeitem | Role::Group))
 }
 
-fn words(snapshot: &Snapshot, control: u32) -> impl Iterator<Item = (u32, &str)> {
+pub(super) fn words(snapshot: &Snapshot, control: u32) -> impl Iterator<Item = (u32, &str)> {
     let mut stack = vec![control];
     core::iter::from_fn(move || loop {
         let id = stack.pop()?;

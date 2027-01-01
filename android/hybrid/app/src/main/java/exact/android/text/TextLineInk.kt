@@ -17,10 +17,18 @@ internal const val LINE_INKS = true
 /**
  * The colours of the lines of a text, and how far the top of the underline is below the baseline, in dp. Zero is a line
  * in the colour of the letters. Their paint draws it, unless [offset] is a number: the paint has no place for one.
+ * [again] is set where a text around this one has an underline too, and [around] has those underlines, outermost first.
+ * [apart] is set where this text is out of the flow of an underlined one, and shows only its own.
  */
-internal data class LineInks(val underline: Int, val through: Int, val offset: Float = Float.NaN) {
+internal data class LineInks(
+    val underline: Int, val through: Int, val offset: Float = Float.NaN, val again: Boolean = false,
+    val around: List<OuterLine> = emptyList(), val apart: Boolean = false,
+) {
     fun underlineInk(letters: Int) = if (underline == 0 && !offset.isNaN()) letters else underline
 }
+
+/** The underline of a text around a run. Its [top] is that far below the baseline, in pixels. */
+internal data class OuterLine(val ink: Int, val top: Float, val thickness: Float)
 
 open class LineInkNode : LanguageNode() {
     internal var lineInks: LineInks? = null
@@ -34,11 +42,53 @@ internal val LineInks?.plain: Int
 internal fun LineInks?.underlineAt(font: Float, density: Float): Float =
     this?.offset?.takeIf { !it.isNaN() }?.let { it * density } ?: font
 
-/** Read what follows the language of a text. Bit 4 of the alignment announces it. */
+/** Read what follows the language of a text. Bit 4 of the alignment announces it, bit 3 is [LineInks.again] and bit 2 [LineInks.apart]. */
 internal fun SceneNode.readLineInks(buf: ByteBuffer) {
-    lineInks = if (textAlign and 0x10 != 0) LineInks(buf.int, buf.int, buf.float) else null
-    textAlign = textAlign and 0xF
+    lineInks = if (textAlign and 0x10 != 0) {
+        LineInks(buf.int, buf.int, buf.float, again = textAlign and 8 != 0, apart = textAlign and 4 != 0)
+    } else null
+    textAlign = textAlign and 3
 }
+
+private val SceneNode.underlined get() = textFlags and 4 != 0 || lineInks?.underlineInk(1).let { it != null && it != 0 }
+
+/**
+ * The look of the lines of [run] with the underlines of the texts around it. [font] gives the place and the thickness
+ * that the font of a text has for an underline, and [ink] is the colour of letters without one.
+ */
+internal inline fun SceneState.lineInksOf(
+    run: SceneNode, ink: Int, density: Float, font: (SceneNode) -> Pair<Float, Float>,
+): LineInks? {
+    var text = outerLineOf(lineOwner(run)) ?: return run.lineInks
+    val around = ArrayDeque<OuterLine>()
+    while (true) {
+        val inks = text.lineInks
+        val (place, thickness) = font(text)
+        val colour = inks?.underline?.takeIf { it != 0 } ?: letters(text, ink)
+        around.addFirst(OuterLine(colour, inks.underlineAt(place, density), thickness))
+        text = outerLineOf(text) ?: break
+    }
+    return (run.lineInks ?: LineInks(0, 0)).copy(around = around)
+}
+
+/** The underlined text that holds [text]. */
+private fun SceneState.underlinedAround(text: SceneNode): SceneNode? =
+    nodes[text.parentId]?.takeIf { it.kind == KIND_TEXT && it.underlined }
+
+/** The text whose underline [text] shows as its own. */
+internal fun SceneState.lineOwner(text: SceneNode): SceneNode {
+    var owner = text
+    while (owner.lineInks?.let { it.again || it.apart } != true) owner = underlinedAround(owner) ?: break
+    return owner
+}
+
+/** The text whose underline lies below that of [owner]. */
+internal fun SceneState.outerLineOf(owner: SceneNode): SceneNode? =
+    if (owner.lineInks?.again == true) underlinedAround(owner)?.let { lineOwner(it) } else null
+
+/** The colour of the letters of [text]. */
+internal fun SceneState.letters(text: SceneNode, ink: Int): Int =
+    generateSequence(text) { nodes[it.parentId] }.takeWhile { it.kind == KIND_TEXT }.find { it.hasTextColor }?.textColor ?: ink
 
 /**
  * Two colours cannot be on one paint, so each line is drawn alone, in a pass that hides the letters.
@@ -51,7 +101,11 @@ private class LineInkSpan(
 ) : CharacterStyle() {
     var pass = Pass.ALL
 
-    /** The colour of the line that a pass draws, or zero, where the letters have the colour [letters]. */
+    /** Which of the underlines the pass for them draws: one of those around the text, or after these its own. */
+    var level = 0
+    val levels = (inks?.around?.size ?: 0) + if (ink(Pass.UNDERLINE) != 0) 1 else 0
+
+    /** The colour of the text's own line that a pass draws, or zero, where the letters have the colour [letters]. */
     fun ink(pass: Pass, letters: Int = 1) = when (pass) {
         Pass.UNDERLINE -> inks?.underlineInk(letters) ?: 0
         Pass.THROUGH -> inks?.through ?: 0
@@ -62,31 +116,33 @@ private class LineInkSpan(
         if (pass == Pass.ALL) return
         if (pass != Pass.BACKGROUNDS) paint.bgColor = 0
         if (pass == Pass.LETTERS) return
-        val ink = ink(pass, paint.color)
+        val outer = if (pass == Pass.UNDERLINE) inks?.around?.getOrNull(level) else null
+        val ink = outer?.ink ?: if (level < levels || pass == Pass.THROUGH) ink(pass, paint.color) else 0
         paint.color = 0
         paint.isUnderlineText = false
         paint.isStrikeThruText = false
         // Hidden letters would still cast a blurred shadow.
         paint.clearShadowLayer()
         paint.underlineColor = ink
-        paint.underlineThickness = paint.underlineThickness()
+        paint.underlineThickness = outer?.thickness ?: paint.underlineThickness()
         // The platform draws a line in a colour of its own at the underline's place from the shifted baseline.
         val font = paint.underlinePosition
-        val place = if (pass == Pass.THROUGH) paint.strikeThruPosition else inks.underlineAt(font, density)
+        val place = outer?.top
+            ?: if (pass == Pass.THROUGH) paint.strikeThruPosition else inks.underlineAt(font, density)
         paint.baselineShift += (place - font).roundToInt()
     }
 }
 
-/** Mark the text of [run] from [start] with the look of its lines. It stands on [background]. */
-internal fun SpannableStringBuilder.inkLines(run: SceneNode, start: Int, background: Int, density: Float) {
+/** Mark the text from [start] with the look of its lines. It stands on [background]. */
+internal fun SpannableStringBuilder.inkLines(inks: LineInks?, start: Int, background: Int, density: Float) {
     if (start >= length) return
-    setSpan(LineInkSpan(run.lineInks, background != 0, density), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+    setSpan(LineInkSpan(inks, background != 0, density), start, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
 }
 
 /** The text of a label, marked with the colours of its lines. The runs of a paragraph have marks of their own. */
 internal fun SceneNode.inked(text: CharSequence, density: Float): CharSequence =
     if (lineInks == null || children.isNotEmpty()) text
-    else SpannableStringBuilder.valueOf(text).also { it.inkLines(this, 0, 0, density) }
+    else SpannableStringBuilder.valueOf(text).also { it.inkLines(lineInks, 0, 0, density) }
 
 /** Whether a laid out text has more than the marks of [inked], which leave its lines as they are. */
 internal val CharSequence.styled: Boolean
@@ -96,31 +152,41 @@ internal val CharSequence.styled: Boolean
 internal fun Layout.drawInked(canvas: Canvas) {
     val text = text as? Spanned ?: return draw(canvas)
     val spans = text.getSpans(0, text.length, LineInkSpan::class.java)
-    fun draw(pass: Pass) {
-        for (span in spans) span.pass = pass
+    fun draw(pass: Pass, level: Int = 0) {
+        for (span in spans) {
+            span.pass = pass
+            span.level = level
+        }
         if (INLINE_ATOMS) text.hidePills(pass != Pass.ALL && pass != Pass.LETTERS)
         draw(canvas)
         for (span in spans) span.pass = Pass.ALL
         if (INLINE_ATOMS) text.hidePills(false)
     }
-    val underlined = spans.any { it.ink(Pass.UNDERLINE) != 0 }
-    val apart = underlined && spans.any { it.onBackground }
+    val levels = spans.maxOfOrNull { it.levels } ?: 0
+    val apart = levels > 0 && spans.any { it.onBackground }
     if (apart) draw(Pass.BACKGROUNDS)
-    if (underlined) draw(Pass.UNDERLINE)
+    for (level in 0 until levels) draw(Pass.UNDERLINE, level)
     draw(if (apart) Pass.LETTERS else Pass.ALL)
     if (spans.any { it.ink(Pass.THROUGH) != 0 }) draw(Pass.THROUGH)
 }
 
 /** The colours of the lines of each run, under the UTF-8 offset where the run ends in the glyphs' source. */
-internal fun SceneState.runLineInks(text: SceneNode): TreeMap<Int, LineInks?>? {
+internal fun SceneState.runLineInks(
+    text: SceneNode, ink: Int, density: Float, font: (SceneNode) -> Pair<Float, Float>,
+): TreeMap<Int, LineInks?>? {
     val inks = TreeMap<Int, LineInks?>()
     var end = 0
     fun add(run: SceneNode) {
         end += run.text.encodeToByteArray().size
-        inks[end] = run.lineInks
+        inks[end] = lineInksOf(run, ink, density, font)
     }
     if (text.children.isEmpty()) add(text) else textRuns(text, accessible = false) { run, _ -> add(run) }
     return inks.takeIf { it.values.any { ink -> ink != null } }
+}
+
+/** Draw the underlines of the texts around a straight piece of text, which go below everything else of it. */
+internal fun Canvas.drawOuterLines(inks: LineInks?, left: Float, right: Float, baseline: Float, paint: Paint) {
+    for (line in inks?.around ?: return) drawLine(line.ink, left, baseline + line.top, right, line.thickness, paint)
 }
 
 /** Draw the lines of one straight piece of text around its letters, which [draw] draws with [paint]. */

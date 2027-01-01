@@ -39,7 +39,8 @@ fn seen(title: &str, spaces: &[inline::Piece]) -> usize {
 pub(super) fn runs(
     scene: &exact_scene::Snapshot,
     companion: &exact_core_engine::TerminalCompanion,
-    palette: crate::paint::Palette,
+    // That of the whole scene, and that of the node.
+    [page, palette]: [crate::paint::Palette; 2],
     node: u32,
     title: &mut String,
     visit: u64,
@@ -55,10 +56,19 @@ pub(super) fn runs(
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
     let own_ink = palette.enter(companion, node).text_ink(scene, node);
+    let lined = crate::paint::Lined {
+        scene,
+        companion,
+        node,
+        page,
+        palette: palette.enter(companion, node),
+        // Letters that change with a state take their colour from the widget.
+        ink: own_ink.filter(|_| own == [None; 3] && !moves),
+    };
     let mut runs = Vec::new();
-    let mut first = Some((node, palette, 0, None::<usize>));
+    let mut first = Some((node, palette, None::<usize>));
     let mut stack = Vec::new();
-    while let Some((id, inherited, around, close)) = first.take().or_else(|| stack.pop()) {
+    while let Some((id, inherited, close)) = first.take().or_else(|| stack.pop()) {
         if let Some(i) = close {
             spans[i].end = title.len() as i32;
             continue;
@@ -72,7 +82,7 @@ pub(super) fn runs(
         let hears = meta.is_some_and(|m| m.has_hover && !m.pointer_ignored);
         let paint = palette.box_paint(scene, id).filter(inline::shows);
         if id != node && (hears || paint.is_some()) {
-            stack.push((id, palette, 0, Some(spans.len())));
+            stack.push((id, palette, Some(spans.len())));
             spans.push(inline::Span {
                 target: Target {
                     node: id,
@@ -86,10 +96,8 @@ pub(super) fn runs(
                 paint: paint.unwrap_or_default(),
             });
         }
-        // The lines of a text go on under the runs inside it.
-        let lines = around | meta.map_or(0, |m| m.text_decoration_line);
         let children = item.children.iter().rev();
-        stack.extend(children.map(|&id| (id, palette, lines, None)));
+        stack.extend(children.map(|&id| (id, palette, None)));
         let [height, after, width, before] = companion.insets.get(&id).copied().unwrap_or_default();
         let image = id != node
             && companion
@@ -155,11 +163,11 @@ pub(super) fn runs(
             ink.filter(|_| !follows),
             language(scene, id),
         );
-        let (shown, look) = palette.text_lines(scene, id, lines);
+        let (shown, look) = lined.of(id, palette, ink, 255);
         run.decoration = shown;
         let mut push = |run: Run| {
-            if let Some(look) = look {
-                line_looks.push((runs.len(), look));
+            if let Some(look) = &look {
+                line_looks.push((runs.len(), look.clone()));
             }
             runs.push(run);
         };
@@ -185,6 +193,20 @@ pub(super) fn runs(
                 }
             }
             push(run);
+        }
+    }
+    if (line_looks.iter()).any(|(_, look)| !look.underlines.is_empty()) {
+        let mut looks = std::mem::take(line_looks).into_iter().peekable();
+        for (i, run) in runs.iter_mut().enumerate() {
+            let look = looks.next_if(|(run, _)| *run == i).map(|(_, look)| look);
+            let mut look = look.unwrap_or_default();
+            if run.decoration & 1 != 0 {
+                look.take_underline(&mut run.decoration);
+                run.decoration |= OWN_LINES;
+            }
+            if run.decoration & OWN_LINES != 0 {
+                line_looks.push((i, look));
+            }
         }
     }
     let (space, _) = ParagraphFacts::wrapping(companion.node(node));
@@ -224,18 +246,20 @@ pub(super) fn moved(c: &Control) -> Vec<Moved> {
     let moved = line_looks(c).iter().filter_map(|(i, look)| {
         let run = c.runs.get(*i)?;
         let start = i.checked_sub(1).map_or(0, |before| c.runs[before].end);
-        Moved::new(look, start..run.end, run.ink)
+        Some(Moved::of(look, start..run.end, run.ink))
     });
-    moved.collect()
+    moved.flatten().collect()
 }
 
-/// How far an underline can be from its baseline.
+/// A bound on how far an underline can be from its baseline.
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn most_moved(c: &Control) -> i32 {
-    let offsets = line_looks(c).iter().filter_map(|(_, look)| look.offset);
-    offsets
-        .fold(0., |most, offset| offset.abs().max(most))
-        .ceil() as i32
+    let lines = line_looks(c).iter().flat_map(|(_, look)| &look.underlines);
+    let far = lines.map(|line| {
+        let font = line.around.map_or(0., |around| around.face.size);
+        line.offset.map_or(font, f32::abs)
+    });
+    far.fold(0., f32::max).ceil() as i32
 }
 
 /// The font size of a field's hint in logical pixels, if it is not that of the field.
@@ -259,7 +283,7 @@ pub(super) fn attrs(c: &Control) -> pango::AttrList {
             run.ink = None;
         }
         let look = looks.next_if(|(run, _)| *run == i).map(|(_, look)| look);
-        if link && look.is_none_or(|look| look.offset.is_none()) {
+        if link && look.is_none_or(|look| look.underlines.is_empty()) {
             run.decoration |= 1;
         }
         run.apply(&attrs, start);

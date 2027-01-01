@@ -29,14 +29,7 @@ fn makes_runs(row: &LayoutRow) -> bool {
 }
 
 pub fn run_decorations(style: &ComputedStyle) -> u8 {
-    #[cfg(exact_typography)]
-    {
-        style.effective_decoration()
-    }
-    #[cfg(not(exact_typography))]
-    {
-        style.text_decoration_line()
-    }
+    style.effective_decoration()
 }
 
 #[cfg(exact_markdown_runs)]

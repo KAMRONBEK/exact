@@ -67,7 +67,12 @@ private fun glyphInks(
             if (underlines[i] != 0) lineInks = LineInks(underlines[i], 0)
         }
     }
-    val source = runs.joinToString("") { it.first }
+    return glyphsOf(scene, paragraph, runs.joinToString("") { it.first }, shown, underlined)
+}
+
+private fun glyphsOf(
+    scene: SceneState, paragraph: SceneNode, source: String, shown: String = source, underlined: Boolean = true,
+): List<Any> {
     // An ellipsis has the end of the line before it was cut.
     fun byte(glyph: Int, count: Int) = (if (shown[glyph] == '.') source else shown.take(count).replace(".", ""))
         .encodeToByteArray().size
@@ -97,6 +102,29 @@ private fun glyphInks(
     (fonts.get(renderer) as MutableMap<String, Font?>)["sans-serif"] = unsafe.allocateInstance(Font::class.java) as Font
     check(renderer.draw(canvas, scene, paragraph, ExglWire.DecodedDocument(3, listOf(line), source, false), emptyMap(), 1f, true))
     return painted
+}
+
+/** Glyphs show the underline of the text around a run below the run's own. */
+private fun nestedLines() {
+    val scene = SceneState()
+    val paragraph = SceneNode(1).apply {
+        kind = KIND_TEXT; children = intArrayOf(2, 3); textFlags = 16; textColor = WHITE; lineInks = LineInks(RED, 0, 4f)
+    }
+    scene.nodes[1] = paragraph
+    for ((id, inks) in listOf(2 to LineInks(RED, 0, 4f), 3 to LineInks(0, 0, again = true))) {
+        scene.nodes[id] = SceneNode(id).apply {
+            kind = KIND_TEXT; text = "ab".substring(id - 2, id - 1); parentId = 1; lineInks = inks
+            textFlags = 16 or (if (id == 3) 4 else 0); textColor = if (id == 3) BLUE else WHITE
+        }
+    }
+    val painted = glyphsOf(scene, paragraph, "ab")
+    requireHybridEquals(
+        listOf(
+            Triple(0f, 10f, RED), Triple(0, 0, WHITE),
+            Triple(10f, 20f, RED), Triple(1, 1, BLUE), Triple(10f, 20f, BLUE),
+        ),
+        painted, "the outer line is below the run's own",
+    )
 }
 
 internal fun testGlyphUnits() {
@@ -307,6 +335,7 @@ internal fun testGlyphBackgrounds() {
             glyphInks(listOf("a" to WHITE, "b" to WHITE), WHITE, underlined = true, underlines = listOf(RED, 0)),
             "a line of another colour under one part",
         )
+        nestedLines()
     } finally {
         report(jvm)
     }

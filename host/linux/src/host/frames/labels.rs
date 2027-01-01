@@ -75,7 +75,14 @@ impl Labels {
         })
     }
 
-    fn layout(&self, view: &View<'_>, face: u32, text: &str, runs: &[Run]) -> pango::Layout {
+    /// `shared` if each run has the font of `face`.
+    fn layout(
+        &self,
+        view: &View<'_>,
+        (face, shared): (u32, bool),
+        text: &str,
+        runs: &[Run],
+    ) -> pango::Layout {
         let plain = TerminalNodeMeta::plain();
         let meta = |id| view.companion.node(id).unwrap_or(&plain);
         let run = |id, end, ink| {
@@ -91,7 +98,8 @@ impl Labels {
         }
         for part in runs {
             let (start, end) = (part.bytes.start as u32, part.bytes.end as u32);
-            let mut run = run(part.node, end, Some(part.ink));
+            let node = if shared { face } else { part.node };
+            let mut run = run(node, end, Some(part.ink));
             run.decoration = part.decoration;
             run.apply(&attrs, start);
             if let Some(look) = &part.line_look {
@@ -120,22 +128,23 @@ impl Labels {
         } else {
             label.face
         };
-        let layout = self.layout(view, face, label.text, label.runs);
+        let layout = self.layout(view, (face, label.button), label.text, label.runs);
         let room = label.rect.h;
-        if label.button {
+        let mut caption = if label.button {
             let height = layout.pixel_size().1;
             let edges = [((room - height) / 2) as f32, 0., 0., 0.];
             let middle = (0.5, &ParagraphFacts::default());
-            return Caption::lay(layout, middle, label.rect.w as f32, edges, height, 0.);
-        }
-        let width = label.width as f32;
-        let (align, face) = fit_text(&layout, view, label.id, width);
-        let mut caption = Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.);
+            Caption::lay(layout, middle, label.rect.w as f32, edges, height, 0.)
+        } else {
+            let width = label.width as f32;
+            let (align, face) = fit_text(&layout, view, label.id, width);
+            Caption::lay(layout, (align, &face), width, [0.; 4], room, 0.)
+        };
         let moved = label.runs.iter().filter_map(|run| {
             let bytes = run.bytes.start as u32..run.bytes.end as u32;
-            Moved::new(run.line_look.as_deref()?, bytes, Some(run.ink))
+            Some(Moved::of(run.line_look.as_deref()?, bytes, Some(run.ink)))
         });
-        caption.underline(&moved.collect::<Vec<_>>());
+        caption.underline(&moved.flatten().collect::<Vec<_>>());
         caption
     }
 
@@ -275,7 +284,7 @@ impl Native for Labels {
     }
 
     fn title_height(&mut self, view: &View<'_>, id: u32, text: &str, width: f32) -> f32 {
-        let layout = self.layout(view, id, text, &[]);
+        let layout = self.layout(view, (id, false), text, &[]);
         fit_text(&layout, view, id, width);
         layout.pixel_size().1 as f32
     }

@@ -274,7 +274,6 @@ pub(super) fn project<const MOTION: bool>(
     // A compiled list draws its rows' captions itself.
     let mut compiled = false;
     let blends = std::cell::Cell::new(false);
-    #[cfg(feature = "surfaces")]
     let window = palette;
     let mut native = |node: u32, kind: Kind, mut rect: crate::Rect, palette: paint::Palette| {
         blends.set(false);
@@ -620,7 +619,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     child,
                     &mut text,
                     target.visit,
@@ -659,7 +658,7 @@ pub(super) fn project<const MOTION: bool>(
                 runs = text::runs(
                     scene,
                     companion,
-                    palette,
+                    [window, palette],
                     node,
                     &mut text,
                     target.visit,

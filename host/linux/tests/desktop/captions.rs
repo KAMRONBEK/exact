@@ -340,6 +340,17 @@ fn only_an_app_that_colours_a_line_keeps_its_colour() {
 }
 
 #[test]
+fn a_caption_has_the_lines_of_its_button() {
+    let button = |lines: &str| decorated(&format!("      button \"Save\" {lines}\n")).1;
+    let plain = button("text-decoration=\"underline\"");
+    assert_eq!(plain, ["Underline 0..4"]);
+    let both = button("text-decoration=\"underline line-through #00ff00\"");
+    let green = "#0000ffff0000";
+    let wanted = format!("Underline 0..4, Strikethrough 0..4, UnderlineColor {green} 0..4, StrikethroughColor {green} 0..4");
+    assert_eq!(both, [wanted]);
+}
+
+#[test]
 fn a_link_keeps_its_underline_beside_a_run_that_moves_its_own() {
     let link = |offset: &str| {
         let (controls, lines, _) = decorated(&format!(
@@ -463,6 +474,77 @@ fn seeded_every_label_of_a_window_moves_its_underline_by_the_offset() {
             }
         }
     }
+}
+
+/// Chrome draws both lines, each where it is without the other.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_every_label_of_a_window_shows_each_underline_around_its_words() {
+    let green = "text-decoration=\"underline #00ff00\" text-underline-offset=\"4px\"";
+    let blue = "text-decoration=\"underline #0000ff\" text-underline-offset=\"9px\"";
+    let face = "color=\"#ff0000\" font-size=20 line-height=\"40px\"";
+    let shown = |view: &str, outer: &str, inner: &str| {
+        let view = view.replace("{outer}", outer).replace("{inner}", inner);
+        let (controls, ..) = decorated(&view);
+        let [c] = &controls[..] else {
+            panic!("one label")
+        };
+        let (pixels, _) = window_picture(c, false);
+        let leads =
+            |p: &[u8], lead: usize| (0..3).all(|i| i == lead || p[lead] > p[i].saturating_add(60));
+        [1, 0].map(|lead| {
+            let pixels = pixels.chunks_exact(4).enumerate();
+            let found = pixels.filter(|(_, p)| leads(p, lead));
+            found.map(|(i, _)| i).collect::<Vec<_>>()
+        })
+    };
+    for view in [
+        format!("      text {face} height=60 {{outer}}:\n        text \"HHH \"\n        text \"HHH\" {{inner}}\n"),
+        format!("      column {{outer}}:\n        column text-decoration=\"none\":\n          text \"HHHHH\" {face} height=60 {{inner}}\n"),
+        format!("      button width=200 height=60 {{outer}}:\n        text \"HHHHH\" {face} {{inner}}\n"),
+        format!("      button appearance=\"none\" height=60 {{outer}}:\n        text \"HHHHH\" {face} {{inner}}\n"),
+    ] {
+        let [line, none] = shown(&view, green, "");
+        let [no, own] = shown(&view, "", blue);
+        assert!(line.len() > 30 && own.len() > 30, "{view}");
+        assert!(none.is_empty() && no.is_empty(), "{view}");
+        assert_eq!(shown(&view, green, blue), [line, own], "{view}");
+    }
+}
+
+/// A text that no longer draws a line of its own does no work in each frame.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_label_without_its_underline_leaves_the_frame_clock() {
+    let control = |line: &str| {
+        let (mut controls, ..) = decorated(&format!("      text \"HHH\" height=60 {line}\n"));
+        controls.remove(0)
+    };
+    let c = control("text-decoration=\"underline\" text-underline-offset=\"4px\"");
+    let mut native = Native::bind(
+        &c,
+        mpsc::channel().0,
+        Rc::default(),
+        &Default::default(),
+        None,
+        #[cfg(feature = "providers")]
+        &Default::default(),
+    )
+    .unwrap();
+    native.apply(&c, 0, &mut Default::default());
+    let window = Window::builder().child(&native.widget).build();
+    window.present();
+    composition::picture(&window, &native.widget);
+    let paragraph = native
+        .widget
+        .clone()
+        .downcast::<inline::Paragraph>()
+        .unwrap();
+    assert!(paragraph.follows_pixels());
+    native.apply(&control(""), 0, &mut Default::default());
+    composition::picture(&window, &native.widget);
+    assert!(!paragraph.follows_pixels());
+    window.close();
 }
 
 #[gtk4::test]

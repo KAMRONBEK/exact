@@ -73,7 +73,7 @@ pub(super) fn line_inks(
     id: u32,
     dark: bool,
     flags: &mut u8,
-) -> Option<([u32; 2], f32)> {
+) -> Option<([u32; 2], f32, u8)> {
     let (row, _) = snapshot.row::<exact_scene::TextLineInk>(id)?;
     let pairs = [
         (row.underline_light, row.underline_dark),
@@ -93,14 +93,16 @@ pub(super) fn line_inks(
     } else {
         f32::NAN
     };
-    Some((inks, offset))
+    // How the alignment byte has bits 3 and 4.
+    let start = (row.lines & 8 | row.lines >> 2 & 4) as u8;
+    Some((inks, offset, start))
 }
 
 #[cfg(not(any(
     exact_text_line_ink,
     not(any(target_os = "android", exact_no_scene_colours))
 )))]
-pub(super) fn line_inks(_: &Snapshot, _: u32, _: bool, _: &mut u8) -> Option<([u32; 2], f32)> {
+pub(super) fn line_inks(_: &Snapshot, _: u32, _: bool, _: &mut u8) -> Option<([u32; 2], f32, u8)> {
     None
 }
 

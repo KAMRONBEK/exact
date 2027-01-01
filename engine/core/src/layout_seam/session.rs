@@ -635,17 +635,7 @@ impl CoreSession {
         let deco = self
             .layout
             .style(id)
-            .map(|s| {
-                #[cfg(exact_typography)]
-                {
-                    s.effective_decoration()
-                }
-                #[cfg(not(exact_typography))]
-                {
-                    s.text_decoration_line()
-                }
-            })
-            .unwrap_or(0);
+            .map_or(0, |s| s.effective_decoration());
         driver.glyph_lines_styled(id, deco)
     }
     /// Advance the layout driver's host environment revision (Dynamic Type / Bold

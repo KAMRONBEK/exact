@@ -1,7 +1,8 @@
-//! Underlines at a distance of the app's own. Pango has no attribute for it, so the presenters draw
-//! them over the letters, as Pango draws its own.
+//! Underlines at a distance of the app's own, and those of several boxes under one run. Pango has no
+//! attribute for either, so the presenters draw them over the letters, as Pango draws its own.
 use super::pango;
-use crate::paint::LineLook;
+use crate::paint::{LineLook, Underline};
+use exact_core_engine::ParagraphFacts;
 #[cfg(any(feature = "wayland-desktop", feature = "frames"))]
 use pangocairo::cairo;
 use pangocairo::pango::prelude::FontExt;
@@ -32,22 +33,65 @@ impl Ink {
 pub(crate) struct Moved {
     start: i32,
     end: i32,
-    /// From the baseline to the top of the line, in layout pixels.
-    offset: f32,
+    /// From the baseline to the top of the line, in layout pixels. Without one, the font decides.
+    offset: Option<f32>,
+    /// The font of the line, if it is not that of the letters.
+    face: Option<ParagraphFacts>,
     ink: Ink,
 }
 
 impl Moved {
-    pub fn new(look: &LineLook, bytes: std::ops::Range<u32>, letters: Option<u32>) -> Option<Self> {
-        Some(Self {
-            start: bytes.start as i32,
-            end: bytes.end as i32,
-            offset: look.offset?,
+    /// Those of a run with letters of this colour, each over the ones before it.
+    pub fn of(
+        look: &LineLook,
+        bytes: std::ops::Range<u32>,
+        letters: Option<u32>,
+    ) -> impl Iterator<Item = Self> + '_ {
+        let (start, end) = (bytes.start as i32, bytes.end as i32);
+        let line = move |line: &Underline| Self {
+            start,
+            end,
+            offset: line.offset,
+            face: line.around.map(|around| around.face),
             ink: Ink {
-                line: look.inks[0],
-                letters,
+                line: line.ink,
+                letters: line.around.map_or(letters, |around| around.letters),
             },
-        })
+        };
+        look.underlines.iter().map(line)
+    }
+
+    /// From the baseline to the top of the line, and its thickness, where its font puts it.
+    fn metrics(
+        &self,
+        (context, line): (&pango::Context, &pango::LayoutLine),
+        (a, b): (i32, i32),
+    ) -> (f64, f64) {
+        let place = |m: pango::FontMetrics| (-m.underline_position(), m.underline_thickness());
+        let own = self.face.map(|face| {
+            let mut font = context.font_description().unwrap_or_default();
+            if let Some(family) = super::family(face.family) {
+                font.set_family(&family);
+            }
+            if face.size > 0. {
+                font.set_absolute_size(f64::from(super::units(face.size)));
+            }
+            if face.weight > 0 {
+                font.set_weight(super::weight(face.weight));
+            }
+            place(context.metrics(Some(&font), None))
+        });
+        let (top, thickness) = own.unwrap_or_else(|| {
+            let runs = line.runs();
+            let items = runs.iter().map(|run| run.item());
+            let items = items.filter(|i| i.offset() < b && i.offset() + i.length() > a);
+            let fonts = items.map(|i| place(i.analysis().font().metrics(None)));
+            fonts.fold((0, 0), |(top, thick), m| (top.max(m.0), thick.max(m.1)))
+        });
+        (
+            self.offset.map_or_else(|| px(top), f64::from),
+            px(thickness),
+        )
     }
 }
 
@@ -63,7 +107,7 @@ pub(crate) struct Stroke {
 impl Stroke {
     /// Add those in a line that starts at `x` and has its baseline at `y`.
     pub fn collect(
-        line: &pango::LayoutLine,
+        (context, line): (&pango::Context, &pango::LayoutLine),
         (x, y): (f64, f64),
         moved: &[Moved],
         out: &mut Vec<Self>,
@@ -76,11 +120,7 @@ impl Stroke {
             if a >= b {
                 continue;
             }
-            let runs = line.runs();
-            let items = runs.iter().map(|run| run.item());
-            let items = items.filter(|i| i.offset() < b && i.offset() + i.length() > a);
-            let fonts = items.map(|i| i.analysis().font().metrics(None).underline_thickness());
-            let thickness = px(fonts.max().unwrap_or(0));
+            let (top, thickness) = m.metrics((context, line), (a, b));
             for pair in line.x_ranges(a, b).chunks_exact(2) {
                 let [from, to] = [pair[0], pair[1]].map(|at| x + px(at - left));
                 if from < to {
@@ -88,7 +128,7 @@ impl Stroke {
                         ink: m.ink,
                         left: from,
                         right: to,
-                        top: y + f64::from(m.offset),
+                        top: y + top,
                         thickness,
                     });
                 }

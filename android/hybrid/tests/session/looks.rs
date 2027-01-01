@@ -302,6 +302,48 @@ fn a_line_colour_follows_the_scheme_and_leaves_the_other_line_to_the_letters() {
 
 #[test]
 #[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn a_text_says_that_it_underlines_again_what_a_text_around_it_underlines() {
+    let inner = frames_of(
+        "text",
+        "",
+        r##"      text testId="around" text-decoration="underline #123456":
+        text "Read" testId="text" text-decoration=(on ? "underline" : "none")
+"##,
+    );
+    let own = (Some([0, 0]), 4, true);
+    assert_eq!(
+        inner.map(|n| (n.line_inks, n.text_flags & 4, n.underlines_again)),
+        [own, (Some([0xff123456, 0]), 0, false), own]
+    );
+}
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn a_text_out_of_the_flow_says_that_its_underline_is_alone() {
+    let apart = frames_of(
+        "text",
+        "",
+        r##"      text testId="around" text-decoration="underline #123456":
+        text "Read" testId="text" position="absolute" text-align="right" text-decoration=(on ? "underline" : "none")
+"##,
+    );
+    assert_eq!(
+        apart.map(|n| (
+            n.text_align,
+            n.text_flags & 4,
+            n.underlines_again,
+            n.underlines_apart
+        )),
+        [
+            (2, 4, false, true),
+            (2, 0, false, false),
+            (2, 4, false, true)
+        ]
+    );
+}
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
 fn an_underline_at_a_distance_is_not_one_that_the_letters_draw() {
     let frames = frames(
         "",

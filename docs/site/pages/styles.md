@@ -1117,7 +1117,23 @@ component Price:
 
 `text-decoration-color` sets the colour alone, for example from state: `text-decoration-color=(late ? "light-dark(#c0392b, #ff8a7a)" : "currentcolor")`. Without a colour, or with `currentcolor`, the line has the colour of the letters. Both take a token from a theme. On iOS and macOS, a [token with a platform colour](forma.md) can give the line its own system colour with either renderer. The line then follows the colour scheme, an [app mode](forma.md#app-modes) and a [dial that changes while the app runs](forma.md#let-a-person-change-a-dial). In a native app the token cannot name a system colour, such as `-exact-label`, in any of its modes, and `exact check` refuses one that does.
 
-An inner `text` stands on the line of the `text` around it, in that line's colour. A link in it keeps its own underline.
+An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
+
+An inner `text` with an underline of its own shows both lines, each with its own colour and offset. Its own line is on top. Give the two different offsets, or one covers the other:
+
+```contract
+component Reply:
+  view:
+    column padding=16:
+      text font-size=20 line-height=2 text-decoration="underline #245c46" text-underline-offset="4px":
+        text "Please read "
+        text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
+        text " again."
+```
+
+iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+
+A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 
 Every host draws the colour. On Linux and Windows, the line is as opaque as the letters above it, and high contrast draws it in their colour.
 
@@ -1134,7 +1150,7 @@ The offset is the distance from the baseline of the letters to the top of the li
 
 Give the line room below the letters with `line-height`, as in the example. On iOS a native button keeps the font’s placement for an underline it gets from a surrounding element. On macOS a native push button omits that underline. For a custom distance on either host, put the decoration and offset on the button itself and omit `buttonStyle` and `appearance="auto"`.
 
-On native hosts each run of letters has one underline. Where an inner `text` has an underline of its own inside an underlined `text`, these hosts draw the inner one. The web draws both. On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
+On iOS, macOS and Android, `exact check` refuses an offset that reads `env()`.
 
 On Android, a line with its own colour or offset casts no blurred `text-shadow` when the text wraps. The letters keep their shadow.
 

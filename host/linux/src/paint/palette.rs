@@ -35,16 +35,6 @@ impl Contrast {
     }
 }
 
-/// What the app says of the lines of a text.
-#[cfg(any(feature = "line-looks", feature = "desktop"))]
-#[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct LineLook {
-    /// The colours of the underline and of the line through the text, in RGBA order.
-    pub inks: [Option<u32>; 2],
-    /// From the baseline to the top of the underline, in layout pixels.
-    pub offset: Option<f32>,
-}
-
 /// A part of a control that the painter colours itself.
 #[derive(Clone, Copy)]
 pub enum Tone {
@@ -350,33 +340,6 @@ impl Palette {
                     .row::<TextColour>(id)
                     .map(|(r, _)| self.pick([r.light, r.dark]))
             })
-    }
-
-    /// The lines of a text that a host draws where the font puts them, and what the app says of
-    /// its lines.
-    #[cfg(any(feature = "line-looks", feature = "desktop"))]
-    pub fn text_lines(self, scene: &Snapshot, id: u32, mut lines: u8) -> (u8, Option<LineLook>) {
-        // The table is empty in an app that colours and moves no line.
-        let Some((own, _)) = scene.row::<exact_scene::TextLineInk>(id) else {
-            return (lines, None);
-        };
-        let pairs = [
-            [own.underline_light, own.underline_dark],
-            [own.through_light, own.through_dark],
-        ];
-        let mut inks = [None; 2];
-        for (i, pair) in pairs.into_iter().enumerate() {
-            // High contrast draws each line in the colour of the letters.
-            if self.contrast().is_none() && own.lines & (1 << i) != 0 {
-                let ink = self.pick(pair);
-                inks[i] = Some(ink);
-                lines &= !(u8::from(ink & 255 == 0) << i);
-            }
-        }
-        let offset = (own.lines & 4 != 0 && lines & 1 != 0).then_some(own.underline_offset);
-        lines &= !u8::from(offset.is_some());
-        let look = LineLook { inks, offset };
-        (lines, (look != LineLook::default()).then_some(look))
     }
 
     #[cfg(feature = "app-surfaces")]

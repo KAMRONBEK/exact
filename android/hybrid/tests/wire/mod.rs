@@ -109,6 +109,10 @@ pub struct Node {
     pub line_inks: Option<[u32; 2]>,
     /// How far the underline is below the baseline, where the font does not decide it.
     pub underline_offset: Option<f32>,
+    /// Whether the underline lies over that of a text around it.
+    pub underlines_again: bool,
+    /// Whether it is out of the flow of an underlined box and shows its own underline alone.
+    pub underlines_apart: bool,
     /// How far a scroller draws past its edges, sideways and up and down.
     pub clip_past: Option<[f32; 2]>,
     /// Whether a line that is too long keeps both of its ends.
@@ -464,7 +468,7 @@ impl Mirror {
                 node.font_size = r.f32();
                 r.take(2 + 4);
                 let alignment = r.u8();
-                node.text_align = alignment & 0xf;
+                node.text_align = alignment & 3;
                 node.cuts_middle = alignment & 0x40 != 0;
                 node.text_flags = r.u8();
                 node.has_text_color = (node.text_flags & 16) != 0;
@@ -486,6 +490,8 @@ impl Mirror {
                 let look = (alignment & 0x10 != 0).then(|| ([r.u32(), r.u32()], r.f32()));
                 node.line_inks = look.map(|(inks, _)| inks);
                 node.underline_offset = look.map(|(_, at)| at).filter(|at| !at.is_nan());
+                node.underlines_again = alignment & 8 != 0;
+                node.underlines_apart = alignment & 4 != 0;
             }
             if mask & MASK_CLIP != 0 {
                 let bits = r.u8();

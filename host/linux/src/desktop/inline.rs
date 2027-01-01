@@ -39,7 +39,7 @@ impl Parts {
     fn moves_lines(&self) -> bool {
         self.line_looks
             .iter()
-            .any(|(_, look)| look.offset.is_some())
+            .any(|(_, look)| !look.underlines.is_empty())
     }
 }
 
@@ -315,6 +315,9 @@ pub(super) struct ParagraphData {
     label: std::cell::OnceCell<Label>,
     parts: RefCell<Parts>,
     moved: RefCell<Vec<Moved>>,
+    /// The pixels that the underlines lie on, and what tells when these change.
+    pixels: Cell<Pixels>,
+    painted: RefCell<Option<(gdk::FrameClock, glib::SignalHandlerId)>>,
     dark: Cell<bool>,
     #[cfg(feature = "commands")]
     listener: std::cell::OnceCell<Listener>,
@@ -349,6 +352,11 @@ impl ObjectImpl for ParagraphData {
 }
 
 impl WidgetImpl for ParagraphData {
+    fn unmap(&self) {
+        self.leave_pixels();
+        self.parent_unmap();
+    }
+
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         #[cfg(feature = "uniform")]
         if self.obj().has_css_class(uniform::DRAWN) {
@@ -392,21 +400,121 @@ impl ParagraphData {
         if moved.is_empty() {
             return;
         }
-        let surface = label.native().and_then(|native| native.surface());
-        let scale = surface.map_or(1., |surface| surface.scale());
+        let pixels = Pixels::around(self.obj().upcast_ref());
+        self.pixels.set(pixels);
+        self.follow_pixels();
         let color = label.color();
         let parts = [color.red(), color.green(), color.blue(), color.alpha()];
         let text = u32::from_be_bytes(parts.map(|part| (part * 255.).round() as u8));
         let mut strokes = Vec::new();
+        let context = label.layout().context();
         for (line, x, y) in lines {
-            Stroke::collect(line, (*x, *y), &moved, &mut strokes);
+            Stroke::collect((&context, line), (*x, *y), &moved, &mut strokes);
         }
         for stroke in strokes {
-            let edges = stroke.edges(|x, y| (x * scale, y * scale));
-            let [left, top, right, bottom] = edges.map(|edge| (edge / scale) as f32);
+            let [left, top, right, bottom] = pixels.snap(&stroke).map(|edge| edge as f32);
             let ink = raster::rgba(stroke.ink(text));
             let rect = graphene::Rect::new(left, top, right - left, bottom - top);
             snapshot.append_color(&ink, &rect);
+        }
+    }
+
+    /// GTK shows what it drew before when a paragraph only moves, as in a scroller, or when only
+    /// the scale changes. Draw the lines again if their edges are then between two pixels.
+    fn follow_pixels(&self) {
+        let paragraph = self.obj();
+        let mut painted = self.painted.borrow_mut();
+        let Some(clock) = paragraph.frame_clock().filter(|_| painted.is_none()) else {
+            return;
+        };
+        let weak = paragraph.downgrade();
+        let signal = clock.connect_after_paint(move |_| {
+            let paragraph = weak.upgrade();
+            let moved = |p: &Paragraph| p.imp().pixels.get() != Pixels::around(p.upcast_ref());
+            if let Some(paragraph) = paragraph.filter(moved) {
+                paragraph.queue_draw();
+            }
+        });
+        *painted = Some((clock, signal));
+    }
+
+    fn leave_pixels(&self) {
+        if let Some((clock, signal)) = self.painted.take() {
+            clock.disconnect(signal);
+        }
+    }
+}
+
+/// How the pixels of the display lie under a widget.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pixels {
+    scale: f64,
+    /// How far into a pixel the widget begins, in pixels.
+    corner: [f64; 2],
+}
+
+impl Default for Pixels {
+    fn default() -> Self {
+        Self {
+            scale: 1.,
+            corner: [0.; 2],
+        }
+    }
+}
+
+impl Pixels {
+    fn around(widget: &Widget) -> Self {
+        let find = || {
+            let native = widget.native()?;
+            let scale = native.surface()?.scale();
+            let at = widget.compute_point(&native, &graphene::Point::zero())?;
+            let (left, top) = native.surface_transform();
+            let corner = [f64::from(at.x()) + left, f64::from(at.y()) + top];
+            Some(Self {
+                scale,
+                corner: corner.map(|side| (side * scale).rem_euclid(1.)),
+            })
+        };
+        find().unwrap_or_default()
+    }
+
+    /// The left, top, right and bottom edge of a line on whole pixels, in points of the widget.
+    fn snap(&self, stroke: &Stroke) -> [f64; 4] {
+        let [dx, dy] = self.corner;
+        let edges = stroke.edges(|x, y| (x * self.scale + dx, y * self.scale + dy));
+        let [left, top, right, bottom] = edges;
+        [left - dx, top - dy, right - dx, bottom - dy].map(|edge| edge / self.scale)
+    }
+}
+
+#[test]
+fn seeded_an_underline_lies_on_the_pixels_of_the_window() {
+    let context = pangocairo::FontMap::default().create_context();
+    let layout = pango::Layout::new(&context);
+    layout.set_text("HHH");
+    let look = crate::paint::LineLook {
+        underlines: [crate::paint::Underline {
+            ink: None,
+            offset: Some(4.),
+            around: None,
+        }]
+        .into(),
+        ..Default::default()
+    };
+    let moved: Vec<_> = Moved::of(&look, 0..3, None).collect();
+    let line = layout.line_readonly(0).unwrap();
+    for scale in [1., 1.25, 1.5, 2.] {
+        for y in 0..8 {
+            let corner = [0., (f64::from(y) * scale).rem_euclid(1.)];
+            let mut strokes = Vec::new();
+            Stroke::collect((&context, &line), (0., 13.), &moved, &mut strokes);
+            let edges = Pixels { scale, corner }.snap(&strokes[0]);
+            let shown = [1, 3].map(|i| (edges[i] + f64::from(y)) * scale);
+            for edge in shown {
+                assert!((edge - edge.round()).abs() < 1e-6, "{shown:?} at {scale}");
+            }
+            assert!((shown[0] - (f64::from(y) + 17.) * scale).abs() <= 0.5);
+            assert!(shown[1] - shown[0] >= 1.);
         }
     }
 }
@@ -556,7 +664,15 @@ impl Paragraph {
         imp.dark.set(c.palette.dark);
         imp.parts.replace(parts(c).cloned().unwrap_or_default());
         imp.moved.replace(text::moved(c));
+        if imp.moved.borrow().is_empty() {
+            imp.leave_pixels();
+        }
         self.queue_draw();
+    }
+
+    #[cfg(test)]
+    pub fn follows_pixels(&self) -> bool {
+        self.imp().painted.borrow().is_some()
     }
 
     /// The mouse for an element whose action takes its record.
