@@ -50,7 +50,7 @@ component App:
           column navigationKey=`${e.id}` navigationScroll="photos" position="absolute" inset=0 navigationBar="auto":
             header:
               h1 "Collection"
-            scroll id="photos" testId="port" flex=1 min-height=0:
+            scroll -exact-scroller-style="overlay" id="photos" testId="port" flex=1 min-height=0:
               column padding-left=26 padding-right=26:
                 Cards(min=160)
                 button "Open" press=open testId="open"
@@ -64,6 +64,9 @@ component Cards:
   state wide = false
   state swapped = false
   state visible = false
+  state selectionEnd = 0
+  action read(e: Selection):
+    selectionEnd = e.end
   action fade:
     visible = !visible
   action reorder:
@@ -93,7 +96,7 @@ component Cards:
       view width=64 height=80 testId="shade" background-color="white" background-image=(step == 1 ? "none" : "linear-gradient(to top, rgba(0,0,0,0.8) 0%, transparent 50%)")
       text (step == 1 ? "Two lakes" : visible ? "One [mountain](https://example.org/cafe\u0301)" : "One [mountain](https://example.org/caf\u00e9)")
         markup="markdown" data-markdown-links=(swapped ? "false" : "true")
-        width=140 height=48 user-select="text" white-space="pre-line" line-height=1.294 testId="reader"
+        width=140 height=48 user-select="text" selectionchange=read white-space="pre-line" line-height=1.294 testId="reader"
       text "A long line followed by several more words" width=80 height=64 user-select="text" line-clamp=1 text-overflow="ellipsis" pointer-events="none" testId="clamped-reader"
       button "Restore" press=restore testId="restore"
       button "Stop" press=stop testId="stop"

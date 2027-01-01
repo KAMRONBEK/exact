@@ -422,7 +422,7 @@ component Status:
 
 `exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
 
-To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS the animation changes the box’s fill. Choose text that contrasts with the fill in both appearances throughout the animation.
+To fade a box to its platform colour, put the colour name on the box and leave the last stop out. A keyframe takes a CSS colour or a `light-dark()` pair. On macOS, animate the fill with `background-color`. Keep `color` on the text itself. If a stop sets `color`, `exact check macos` points to each `animation` or `-exact-exit-animation` that can play it. Choose text that contrasts with the fill in both appearances throughout the animation.
 
 ```contract
 keyframes settle:

@@ -122,12 +122,22 @@ extension ExactMacAppDelegate {
       precondition(
         paragraph.hitTest(NSPoint(x: paragraph.frame.midX, y: paragraph.frame.midY)) == nil)
       paragraph.isHidden = false
-      guard let blocked = view("clamped-reader"),
-        let clamped = blocked.subviews.first as? NSTextView
-      else { fatalError("missing clamped text") }
+      guard let blocked = view("clamped-reader") as? SceneTextView, let label = blocked.label else {
+        fatalError("missing clamped text")
+      }
       precondition(blocked.hitTest(NSPoint(x: blocked.frame.midX, y: blocked.frame.midY)) == nil)
-      precondition(clamped.isSelectable && clamped.textContainer?.maximumNumberOfLines == 1)
-      precondition(clamped.textContainer?.lineBreakMode == .byTruncatingTail)
+      precondition(MacParagraph.reader(blocked) == nil, "clamped text mounted a native reader")
+      precondition(blocked.joinsSelection)
+      let lines = blocked.paintedLines
+      precondition(lines.count == 1)
+      let runs = CTLineGetGlyphRuns(lines[0].line) as! [CTRun]
+      guard let tail = runs.last else { fatalError("empty clamped line") }
+      var token: UniChar = 0x2026
+      var ellipsis = CGGlyph()
+      precondition(CTFontGetGlyphsForCharacters(label.font, &token, &ellipsis, 1))
+      var last = CGGlyph()
+      CTRunGetGlyphs(tail, CFRange(location: CTRunGetGlyphCount(tail) - 1, length: 1), &last)
+      guard last == ellipsis else { fatalError("clamped line lost its tail ellipsis") }
       precondition(reader.textContainer?.maximumNumberOfLines == 0)
       reader.setSelectedRange(NSRange(location: 4, length: 8))
       let scratch = NSPasteboard.withUniqueName()

@@ -259,13 +259,14 @@ component Panel:
         text "Inert"
       box animation="show 200ms linear forwards, grow 200ms linear":
         text "Fade"
-      box animation="none":
+      box touch-action=(busy ? "none" : "auto") animation="none":
         text "Still"
       button "Notes" user-select="text"
       box animation=(busy ? "show 200ms linear" : "shrink 250ms linear"):
         text "Enter"
       box -exact-exit-animation="shrink 200ms linear forwards":
         text "Exit"
+      box animation="shrink 200ms linear"
 
 keyframes shrink:
   to scale=0.5 color="red"
@@ -280,33 +281,24 @@ keyframes grow:
     );
     let uses = |key| finding_sites(&out, key);
     assert!(finding(&out, "host.macos.pull-to-refresh").is_none());
-    assert_eq!(
-        uses("host.macos.keyframe-animations"),
-        [("Panel.contract", 30), ("Panel.contract", 32)]
-    );
+    let key = "host.macos.keyframe-animations";
+    assert_eq!(uses(key), [30, 32, 34].map(|n| ("Panel.contract", n)));
+    let motion = finding(&out, key).unwrap();
+    let repair = motion.expected.as_deref().unwrap();
+    assert!(repair.contains("background-color"));
     assert_eq!(uses("value.style.user_select"), [("Panel.contract", 29)]);
-    assert_eq!(uses("style-binding.computed"), [("Panel.contract", 30)]);
-    assert_eq!(uses("value.style.exit_animation"), [("Panel.contract", 32)]);
-    assert_eq!(out.result["errors"], 4, "{:?}", out.findings);
+    assert_eq!(uses("style-binding.computed"), [("Panel.contract", 27)]);
+    assert_eq!(out.result["errors"], 3, "{:?}", out.findings);
     if cfg!(target_os = "macos") {
         let (build, scratch) = run(
             "exact build macos --release --unsigned",
             &[("app.contract", entry), ("Panel.contract", panel)],
         );
         assert_eq!(build.verdict, Verdict::Findings, "{:?}", build.findings);
-        let key = "host.macos.keyframe-animations";
-        let check_finding = out
-            .findings
-            .iter()
-            .find(|f| f.actual.as_deref() == Some(key))
-            .unwrap();
-        let build_finding = build
-            .findings
-            .iter()
-            .find(|f| f.actual.as_deref() == Some(key))
-            .unwrap();
-        assert_eq!(build_finding.range, check_finding.range);
-        assert_eq!(build_finding.related, check_finding.related);
+        let built = finding(&build, key).unwrap();
+        assert_eq!(built.range, motion.range);
+        assert_eq!(built.related, motion.related);
+        assert_eq!(build.findings.len(), 1, "{:?}", build.findings);
         assert!(!scratch.0.join(".exact/build/macos").exists());
     }
 }

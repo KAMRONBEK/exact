@@ -610,9 +610,24 @@ pub(super) fn check_report(
                 Ok(_) => {}
             }
         }
+        let macos = if host == "macos" {
+            exact_macos::admit::check_macos_product(
+                &plan,
+                app_dir,
+                Some(map),
+                is_origin,
+                account,
+                engine_admitted,
+                release,
+            )
+        } else {
+            Ok(())
+        };
         if let Some((mut missing, mut sites)) = gaps {
             if host == "ios" {
                 admit::prefer_style_refusals(&plan, &mut missing, &mut sites, &mut ios_refusals);
+            } else if let Err(refusals) = &macos {
+                admit::prefer_keyframe_refusal(&mut missing, &mut sites, refusals);
             }
             admit::push_admission_missing(
                 &ctx,
@@ -893,15 +908,7 @@ pub(super) fn check_report(
                 }
             }
         } else if host == "macos" {
-            if let Err(refusals) = exact_macos::admit::check_macos_product(
-                &plan,
-                app_dir,
-                Some(map),
-                is_origin,
-                account,
-                engine_admitted,
-                release,
-            ) {
+            if let Err(refusals) = macos {
                 for r in refusals {
                     if let Some(mut range) = r.range {
                         let file = app_dir.join(&range.file);
