@@ -120,8 +120,8 @@ pub(super) fn add_launch_sources(
         sources.push(root().join("apple/development/LaunchObservation.swift"));
     }
     if let Some(audit) = audit_launch {
-        reject_if!(!options.simulator || !launch_marks =>
-            "a launch audit requires a simulator development app with transport");
+        reject_if!(!launch_marks =>
+            "a launch audit requires a development app with transport");
         sources.push(audit.to_path_buf());
     }
     Ok(())

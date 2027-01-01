@@ -8,6 +8,10 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "phone.rs"]
+mod phone;
+use phone::{Device, Link, Phone, Simulator};
+
 const APP: &str = r#"source buy() -> string:
   url "https://shop.example/orders/{operation}"
   method "POST"
@@ -135,31 +139,6 @@ impl Drop for Process {
     }
 }
 
-/// A simulator's app is a process of this Mac.
-struct SimulatorProcess {
-    pid: i32,
-    running: bool,
-}
-impl SimulatorProcess {
-    fn kill(&mut self) {
-        let result = Command::new("kill")
-            .args(["-9", &self.pid.to_string()])
-            .output()
-            .unwrap();
-        assert!(result.status.success(), "{result:?}");
-        self.running = false;
-    }
-}
-impl Drop for SimulatorProcess {
-    fn drop(&mut self) {
-        if self.running {
-            let _ = Command::new("kill")
-                .args(["-9", &self.pid.to_string()])
-                .output();
-        }
-    }
-}
-
 struct Server {
     _process: Process,
     origin: String,
@@ -229,7 +208,11 @@ fn app(dir: &Path, name: &str) -> PathBuf {
     fs::write(path.join("app.contract"), APP).unwrap();
     fs::write(
         path.join("app.json"),
-        json!({"app":{"id":format!("org.exact.{name}"),"name":"Kept Write"}}).to_string(),
+        json!({
+            "app": {"id": format!("org.exact.{name}"), "name": "Kept Write"},
+            "host": {"ios": {"appTransportSecurity": {"allowsLocalNetworking": true}}},
+        })
+        .to_string(),
     )
     .unwrap();
     path
@@ -465,18 +448,12 @@ fn macos_kept_writes() {
     println!("caught backup fault: folder participates in backup");
 }
 
-#[test]
-#[ignore = "builds and kills the UIKit app on the assigned simulator"]
-fn ios_kept_writes() {
-    use exact_apple_tool::{build, simulator::simctl};
-    let assigned =
-        std::env::var("EXACT_TEST_BOOTED_SIMULATOR").expect("set the assigned simulator id");
-    let stage = tempfile::tempdir().unwrap();
-    let dir = stage.path();
+fn ios_app(dir: &Path, simulator: bool) -> exact_apple_tool::build::Product {
+    use exact_apple_tool::build;
     let app = app(dir, &format!("kept-ios-{}", std::process::id()));
-    let product = build::build_app_with_launch_audit(
+    build::build_app_with_launch_audit(
         build::Options {
-            simulator: true,
+            simulator,
             development: true,
             reference: false,
         },
@@ -484,85 +461,108 @@ fn ios_kept_writes() {
         &app.join("app.contract"),
         &Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/failed_write/KeptAudit.swift"),
     )
-    .unwrap();
-    // An earlier run that stopped leaves its container.
-    let _ = simctl(&["uninstall", &assigned, &product.identifier]);
-    for mode in ["applied", "unsent", "storage"] {
-        simctl(&["install", &assigned, product.bundle.to_str().unwrap()]).unwrap();
-        let container = PathBuf::from(
-            simctl(&["get_app_container", &assigned, &product.identifier, "data"]).unwrap(),
-        );
-        let documents = container.join("Documents");
-        let server_dir = dir.join(mode);
-        fs::create_dir(&server_dir).unwrap();
-        let server = Server::start(&server_dir);
-        let start = |press: bool, origin: &str| {
-            let mut args = vec![
-                "launch",
-                &assigned,
-                &product.identifier,
-                "--transport-origin",
-                origin,
-            ];
-            if press {
-                args.push("--kept-press");
-            }
-            if mode == "storage" {
-                args.push("--kept-unwritable");
-            }
-            let reply = simctl(&args).unwrap();
-            let pid = reply
-                .rsplit_once(':')
-                .unwrap()
-                .1
-                .trim()
-                .parse::<i32>()
-                .unwrap();
-            SimulatorProcess { pid, running: true }
-        };
-        let mut first = start(
-            true,
-            if mode == "unsent" {
-                "http://127.0.0.1:1"
-            } else {
-                &server.origin
-            },
-        );
-        let metadata: Value = until("UIKit folder attributes", || {
-            serde_json::from_slice(&fs::read(documents.join("kept-folder")).ok()?).ok()
+    .unwrap()
+}
+
+/// Ends the app in `mode`, and finds one order after the relaunch.
+fn ends_in(phone: &dyn Phone, dir: &Path, mode: &str) {
+    phone.uninstall();
+    phone.install();
+    let server_dir = dir.join(mode);
+    fs::create_dir(&server_dir).unwrap();
+    let server = Server::start(&server_dir);
+    let link = Link::new(phone.address(), &server.origin);
+    let start = |origin: &str, arguments: &[&str]| {
+        phone.launch(&[&["--transport-origin", origin], arguments].concat())
+    };
+    let screen = |pid: i32| {
+        let path = phone.read(&format!("Documents/kept-status-{pid}"))?;
+        fs::read_to_string(path).ok()
+    };
+    let shows = |pid: i32, text: &str| {
+        until(text, || screen(pid).filter(|s| s.contains(text)));
+    };
+    let end = |pid: i32| {
+        phone.signal(pid, "SIGKILL");
+        until("the end of the process", || {
+            (!phone.runs(pid)).then_some(())
         });
-        assert_eq!(metadata["excluded"], true, "{metadata}");
-        assert_eq!(metadata["mode"], 0o700, "{metadata}");
-        // The simulator keeps no data protection, so it reports none.
-        // `kept_protection_inherits_and_refuses_the_locked_fault` has the check.
-        let operations = PathBuf::from(metadata["path"].as_str().unwrap());
-        assert!(operations.starts_with(container.join("Library/Application Support")));
-        if mode == "storage" {
-            until("UIKit storage failure", || {
-                fs::read_to_string(documents.join(format!("kept-status-{}", first.pid)))
-                    .ok()
-                    .filter(|s| s.contains("storage"))
-            });
+    };
+    let first = match mode {
+        "unsent" => start("http://127.0.0.1:1", &["--kept-press"]),
+        "storage" => start(&link.origin, &["--kept-press", "--kept-unwritable"]),
+        _ => start(&link.origin, &["--kept-press"]),
+    };
+    let folder: Value = until("UIKit folder attributes", || {
+        serde_json::from_slice(&fs::read(phone.read("Documents/kept-folder")?).ok()?).ok()
+    });
+    assert_eq!(folder["excluded"], true, "{folder}");
+    assert_eq!(folder["mode"], 0o700, "{folder}");
+    assert_eq!(folder["protection"], phone.protection(), "{folder}");
+    let (_, operations) = (folder["path"].as_str().unwrap())
+        .rsplit_once("/Library/")
+        .unwrap();
+    assert!(operations.starts_with("Application Support/"), "{folder}");
+    let record = || saved(&phone.read(&format!("Library/{operations}"))?);
+    match mode {
+        "storage" => {
+            shows(first, "storage");
             assert!(server.receipt().is_none());
-        } else if mode == "unsent" {
+            return end(first);
+        }
+        "unsent" => {
             until("saved before any HTTP byte", || {
-                saved(&operations).filter(|s| s.contains("may_have=30\n"))
+                record().filter(|s| s.contains("may_have=30\n"))
             });
             assert!(server.receipt().is_none());
-        } else {
+        }
+        _ => {
             until("server applied order", || server.receipt());
+            assert!(record().is_some());
         }
-        first.kill();
-        if mode != "storage" {
-            let mut second = start(false, &server.origin);
-            until("order on the UIKit screen", || {
-                fs::read_to_string(documents.join(format!("kept-status-{}", second.pid)))
-                    .ok()
-                    .filter(|s| s.contains("order-1"))
-            });
-            server.assert_one();
-            second.kill();
-        }
-        simctl(&["uninstall", &assigned, &product.identifier]).unwrap();
+    }
+    if mode == "memory" {
+        phone.signal(first, "SIGUSR1");
+        until("the system ends the app", || {
+            (!phone.runs(first)).then_some(())
+        });
+        let left = phone.read("Documents/kept-memory").unwrap();
+        let left: u64 = fs::read_to_string(left).unwrap().parse().unwrap();
+        assert!(left < 256 << 20, "{left} bytes were left");
+        println!("the system ended the app with {left} bytes left");
+    } else {
+        end(first);
+    }
+    assert!(!screen(first).unwrap().contains("order-1"));
+    link.open();
+    let second = start(&link.origin, &[]);
+    shows(second, "order-1");
+    server.assert_one();
+    end(second);
+}
+
+#[test]
+#[ignore = "builds and kills the UIKit app on the assigned simulator"]
+fn ios_kept_writes() {
+    let stage = tempfile::tempdir().unwrap();
+    let phone = Simulator {
+        id: std::env::var("EXACT_TEST_BOOTED_SIMULATOR").expect("set the assigned simulator id"),
+        app: ios_app(stage.path(), true),
+    };
+    for mode in ["applied", "unsent", "storage"] {
+        ends_in(&phone, stage.path(), mode);
+    }
+}
+
+/// Needs the device's UDID in `EXACT_TEST_IPHONE`, the fingerprint of a development certificate in
+/// `EXACT_TEST_SIGN_IDENTITY`, and in `EXACT_TEST_PROVISIONING_PROFILE` a wildcard profile with
+/// both. Run it in the Mac's desktop session: `codesign` cannot use the login keychain over SSH.
+#[test]
+#[ignore = "builds and kills the UIKit app on a connected iPhone or iPad"]
+fn ios_device_kept_writes() {
+    let stage = tempfile::tempdir().unwrap();
+    let phone = Device::new(ios_app(stage.path(), false));
+    for mode in ["applied", "unsent", "storage", "memory"] {
+        ends_in(&phone, stage.path(), mode);
     }
 }

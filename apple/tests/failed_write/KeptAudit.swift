@@ -12,7 +12,23 @@ import UIKit
   var pressed = false
   var previous = ""
   var inspected = false
-  init(_ view: SessionView) { self.view = view }
+  let fill = DispatchSource.makeSignalSource(signal: SIGUSR1, queue: .global())
+  init(_ view: SessionView) {
+    self.view = view
+    signal(SIGUSR1, SIG_IGN)
+    // Takes memory until the system ends the app, and notes what was left. The compiler would
+    // drop a plain `memset`.
+    fill.setEventHandler {
+      let file = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("kept-memory")
+      let size = 64 << 20
+      while let block = malloc(size) {
+        memset_s(block, size, 1, size)
+        try! "\(os_proc_available_memory())".write(to: file, atomically: true, encoding: .utf8)
+      }
+    }
+    fill.activate()
+  }
 
   func sample() {
     guard let view else { return }
