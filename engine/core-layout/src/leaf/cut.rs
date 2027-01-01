@@ -68,15 +68,16 @@ impl CoreLayoutDriver {
         if self.is_tier2_text(meta.kind, &meta.style) {
             return self.shaped_text_is_cut(id, meta, rows.clamp, room, ellipsis);
         }
+        let edges = meta.size.height - room[1];
         // Changing the words of a fixed box can leave its old leaf in the solver.
         if meta.leaf_stale {
             let leaf = self.make_leaf(id, meta.kind, &meta.style, &meta.text, meta.markdown);
-            return leaf.cuts_text(room, ellipsis).unwrap_or(false);
+            return leaf.cuts_text(room, edges, ellipsis).unwrap_or(false);
         }
         self.job
             .tree()
             .measured_leaf(key)
-            .is_some_and(|leaf| leaf.cuts_text(room, ellipsis).unwrap_or(false))
+            .is_some_and(|leaf| leaf.cuts_text(room, edges, ellipsis).unwrap_or(false))
     }
 
     fn shaped_text_is_cut(

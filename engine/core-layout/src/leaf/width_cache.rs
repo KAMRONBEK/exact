@@ -205,7 +205,12 @@ impl MeasureLeaf for TypographicLeaf {
             .measure_with(known, self.typography.as_ref(), self.runs.as_deref())
     }
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-    fn cuts_text(&self, room: [LayoutUnit; 2], ellipsis: bool) -> Result<bool, LeafFailure> {
+    fn cuts_text(
+        &self,
+        room: [LayoutUnit; 2],
+        _block_edges: LayoutUnit,
+        ellipsis: bool,
+    ) -> Result<bool, LeafFailure> {
         super::cut::cuts(self, room, ellipsis)
     }
 }

@@ -426,6 +426,17 @@ component App:
 
 Here the text shrinks from 24 to 18 points. If the lines still need more than 96 points, `flex-shrink=0` keeps the paragraph at its full height so you can scroll to the last line. Widen the window and the same paragraph fits again at a larger size.
 
+With `box-sizing="border-box"`, the minimum height includes the padding and border. On all four sides, percentage padding uses the width of the containing block. For a grid item, that width is the width of its grid area.
+
+```contract
+component App:
+  view:
+    view width=120:
+      text "a\nb\nc\nd" white-space="pre-wrap" line-height=1 font-size=24 text-fit="shrink 75%" min-height=96 box-sizing="border-box" padding="10% 0"
+```
+
+The 12 points of padding above and below leave 72 points for four lines. Each line fits at 18 points. If the parent is 180 points wide, each edge takes 18 points. The text stays at its 18-point limit and the box grows to 108 points.
+
 The host measures a text that wraps 15 to 35 times to find its size, and again only when one of these changes. In a virtualized list, that happens for the rows near the screen.
 
 The title of a native button can shrink on iOS and macOS, and in part on the web: see [Buttons](controls.md#buttons).

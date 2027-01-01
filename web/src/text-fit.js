@@ -9,11 +9,14 @@ const known=new Map(),own=new WeakMap(),sizes=new ResizeObserver(rows=>{
 let settle=()=>{};
 // A text at the top of a shadow tree has no parent element.
 const holder=text=>text.parentElement??text;
+// An absolute copy can have a different containing block. The shorthand can still
+// hold percentages, so take the used lengths from the four sides.
+const paddingOf=s=>[s.paddingTop,s.paddingRight,s.paddingBottom,s.paddingLeft].join(' ');
 // What the size depends on: the box, and what the text inherits.
 function room(text){
   if(!text.getClientRects().length)return '';
-  const {width,height,minHeight}=getComputedStyle(text),around=getComputedStyle(holder(text));
-  return [width,height,minHeight,around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
+  const style=getComputedStyle(text),around=getComputedStyle(holder(text));
+  return [style.width,style.height,style.minHeight,paddingOf(style),around.width,around.height,around.fontFamily,around.fontSize,around.fontWeight,
     around.fontStyle,around.lineHeight,around.letterSpacing,around.whiteSpace,around.overflowWrap,limit(around)].join();
 }
 const limit=style=>style.getPropertyValue('--exact-text-fit');
@@ -36,7 +39,7 @@ function fit(text){
   const parts=[text,...text.querySelectorAll('*')];
   for(const part of parts)write(part,'font-size');
   write(text,'text-fit');
-  const style=getComputedStyle(text),{width,padding}=style,share=parseFloat(limit(style));
+  const style=getComputedStyle(text),{width}=style,padding=paddingOf(style),share=parseFloat(limit(style));
   if(!(share<100&&parseFloat(width)>=0)||style.whiteSpace==='nowrap')return;
   // The browser would shrink a word that is too wide below the limit.
   write(text,'text-fit','none');
@@ -50,7 +53,7 @@ function fit(text){
     const copy=text.cloneNode(true);
     copy.removeAttribute('id');
     Object.assign(copy.style,{position:'absolute',inset:'auto',visibility:'hidden',transition:'none',
-      animation:'none',padding,width,height:'auto',minWidth:0,maxWidth:'none',minHeight:0,maxHeight:'none'},more);
+      animation:'none',padding,width,aspectRatio:'auto',height:'auto',minWidth:0,maxWidth:'none',minHeight:0,maxHeight:'none'},more);
     return copy;
   });
   // A minimum in lh depends on the lines themselves. The word copy needs only

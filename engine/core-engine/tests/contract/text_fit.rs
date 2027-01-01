@@ -788,3 +788,82 @@ fn four_lines_in_a_fixed_box() {
 "#).unwrap();
     assert_eq!(drawn(&mut engine, &scene, "card"), (24., [120., 96.]));
 }
+
+#[test]
+fn fit_counts_percentage_padding_at_the_containing_width() {
+    let (mut engine, mut scene) = open_ios(
+        r#"style Card:
+  white-space="pre-wrap" line-height=1 font-size=24 text-fit="shrink 75%"
+  box-sizing="border-box" padding="10% 0" width=120 min-height=96
+
+component App:
+  view:
+    view width="100%":
+      view width="50%":
+        text "a\nb\nc\nd" class=Card testId="nested"
+      view width=180:
+        text "a\nb\nc\nd" class=Card testId="overflow"
+        svg testId="drawing" width=120 viewBox="0 0 2 1" box-sizing="border-box" padding="10% 0"
+      view width=100:
+        text "a\nb\nc\nd" class=Card testId="ratio" aspect-ratio="5 / 4"
+      row width=160 align-items="start":
+        text "a\nb\nc\nd" class=Card testId="row"
+      column width=120:
+        text "a\nb\nc\nd" class=Card testId="column"
+      view display="grid" grid-template-columns="100px 1fr":
+        text "a\nb\nc\nd" class=Card testId="grid"
+      view width=100 position="relative" padding="0 10px" height=96:
+        text "a\nb\nc\nd" class=Card testId="absolute" position="absolute" left=8 top=0
+      view width="min-content":
+        text "a\nb\nc\nd" class=Card testId="min"
+      view width="max-content":
+        text "a\nb\nc\nd" class=Card testId="max"
+      view width="fit-content":
+        text "a\nb\nc\nd" class=Card testId="fit"
+      view width=100:
+        text "a\nb\nc\nd" class=Card testId="calc" padding-top="calc(6px + 4%)" border-bottom="4px solid black"
+        text "a\nb\nc\nd" class=Card testId="content" box-sizing="content-box"
+"#,
+    )
+    .unwrap();
+    // The card stays 120 wide. Only the containing width changes the room for four lines.
+    for (width, size, height) in [
+        (200., 19., 96.),
+        (160., 20., 96.),
+        (360., 18., 108.),
+        (240., 18., 96.),
+    ] {
+        assert_eq!(
+            engine.resize(super::super::sample(width)),
+            Verdict::Accepted
+        );
+        present(&mut engine, &mut scene);
+        assert_eq!(drawn(&mut engine, &scene, "nested"), (size, [120., height]));
+    }
+    // Chromium at 240 wide. A 100-point grid area leaves (96 - 2 × 10) / 4 per line.
+    for (id, size, height) in [
+        ("nested", 18., 96.),
+        ("overflow", 18., 108.),
+        ("ratio", 19., 96.),
+        ("row", 18., 104.),
+        ("column", 18., 96.),
+        ("grid", 19., 96.),
+        ("absolute", 18., 96.),
+        ("min", 18., 96.),
+        ("max", 18., 96.),
+        ("fit", 18., 96.),
+        ("calc", 18., 96.),
+        ("content", 24., 116.),
+    ] {
+        assert_eq!(
+            drawn(&mut engine, &scene, id),
+            (size, [120., height]),
+            "{id}"
+        );
+    }
+    let drawing = scene
+        .item(find(&mut engine, "drawing").unwrap())
+        .unwrap()
+        .node;
+    assert_eq!((drawing.width, drawing.height), (120., 96.));
+}

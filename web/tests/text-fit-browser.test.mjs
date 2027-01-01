@@ -299,3 +299,18 @@ test('a minimum leaves room for padding and yields to a taller box', () => open(
   await press(page, 'grow');
   expect(await size(page, 'padded')).toBe(24);
 }));
+
+test('a ratio sizes the padded box while its lines shrink to the content height', () => open('ratio', `component App:
+  view:
+    view display="grid" testId="grid" width=240 grid-template-columns="100px 1fr":
+      text "a\\nb\\nc\\nd" white-space="pre-wrap" line-height=1 testId="card" box-sizing="border-box" padding="10% 0" width=120 min-height=96 aspect-ratio="5 / 4" font-size=24 text-fit="shrink 75%"
+`, [], async page => {
+  // Only the grid area changes. The text and grid keep their border boxes.
+  for (const [width, points] of [[100, 19], [120, 18], [80, 20]]) {
+    await page.getByTestId('grid').evaluate((node, w) => node.style.gridTemplateColumns = w + 'px 1fr', width);
+    await frames(page);
+    const card = page.getByTestId('card');
+    expect(await card.evaluate(node => node.getBoundingClientRect().height)).toBe(96);
+    expect(await size(page, 'card')).toBeCloseTo(points, 1);
+  }
+}));

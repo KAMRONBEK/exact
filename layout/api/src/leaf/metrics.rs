@@ -106,8 +106,18 @@ pub trait MeasureLeaf {
     fn reused_at(&self, _: U) {}
     /// Whether a line limit or an ellipsis leaves out part of the text in a content box of this size.
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-    fn cuts_text(&self, _: [U; 2], _ellipsis: bool) -> Result<bool, LeafFailure> {
+    fn cuts_text(&self, _: [U; 2], _block_edges: U, _ellipsis: bool) -> Result<bool, LeafFailure> {
         Ok(false)
+    }
+    /// A text fitting a border-box minimum needs the resolved block edges even at a fixed
+    /// content width. Such a source must return false from `natural_block_is_final`.
+    #[cfg(exact_text_fit)]
+    fn measure_with_edges(
+        &self,
+        known: [Option<U>; 2],
+        _block_edges: U,
+    ) -> Result<LeafMetrics, LeafFailure> {
+        self.measure(known)
     }
     /// The size of the content, on each axis the one given if there is one, and its contributions.
     /// A height that is given does not change the block contributions: those are the natural height

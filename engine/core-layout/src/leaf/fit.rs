@@ -47,8 +47,8 @@ struct FittingLeaf {
     start: FontStart,
     /// The limit, in 1/64 px.
     least: i32,
-    /// Fit to the minimum height before the solver sizes the box from the resulting lines.
-    target: i32,
+    /// The minimum height and whether it includes the edges.
+    minimum: Option<(i32, bool)>,
     /// The answers for the last width alone, and for the last width and height.
     shrunk: RefCell<[Option<(Room, Smaller)>; 2]>,
 }
@@ -152,6 +152,30 @@ impl FittingLeaf {
         Rc::new(SizedText::new(own.base.at(font), own.typography, runs))
     }
 
+    fn fit(
+        &self,
+        width: i32,
+        settled: Option<i32>,
+        edges: LayoutUnit,
+    ) -> Result<Smaller, LeafFailure> {
+        let target = match self.minimum {
+            Some((height, true)) => (height - edges.raw()).max(0),
+            Some((height, false)) => height,
+            None => ANY,
+        };
+        let height = settled.unwrap_or(target);
+        // When the lines at the limit made the box taller, fitting to their own
+        // height could enlarge the font again without changing the line count.
+        if height > target {
+            if let Some(text) = self.shrunk([width, target])? {
+                if text.drawn.units() == self.least && lines_at(&text.drawn, width)? >= height {
+                    return Ok(Some(text));
+                }
+            }
+        }
+        self.shrunk([width, height])
+    }
+
     fn shrunk(&self, room: Room) -> Result<Smaller, LeafFailure> {
         let own = &self.own.drawn.base;
         let wraps = own.font.white_space() != 1;
@@ -182,15 +206,6 @@ impl FittingLeaf {
     /// and one more where the longest word is too wide at the authored size.
     fn shrunk_lines(&self, own: i32, room: Room) -> Result<Smaller, LeafFailure> {
         let width = room[0];
-        // When the lines at the limit made the box taller, fitting to their own
-        // height could enlarge the font again without changing the line count.
-        if room[1] != ANY && room[1] > self.target {
-            if let Some(text) = self.shrunk([width, self.target])? {
-                if text.drawn.units() == self.least && lines_at(&text.drawn, width)? >= room[1] {
-                    return Ok(Some(text));
-                }
-            }
-        }
         // A line at its own size may use the extra unit of `line_offer`. One at a smaller size
         // stays inside the box, so a host never breaks it again where it draws the text.
         let inside = (width - 1).max(0);
@@ -267,23 +282,36 @@ impl MeasureLeaf for FittingLeaf {
         self.own.drawn.first_line()
     }
     fn natural_block_is_final(&self) -> bool {
-        self.own.drawn.natural_block_is_final()
+        // The same content width can have different padding in a wider parent.
+        !matches!(self.minimum, Some((_, true))) && self.own.drawn.natural_block_is_final()
     }
     fn baseline_stays_in_box(&self) -> bool {
         self.own.drawn.baseline_stays_in_box()
     }
     #[cfg(any(not(exact_core_product), exact_geometry_observers))]
-    fn cuts_text(&self, room: [LayoutUnit; 2], ellipsis: bool) -> Result<bool, LeafFailure> {
-        let shrunk = self.shrunk(room.map(LayoutUnit::raw))?;
+    fn cuts_text(
+        &self,
+        room: [LayoutUnit; 2],
+        edges: LayoutUnit,
+        ellipsis: bool,
+    ) -> Result<bool, LeafFailure> {
+        let shrunk = self.fit(room[0].raw(), Some(room[1].raw()), edges)?;
         let text = shrunk.as_deref().unwrap_or(&self.own);
-        text.drawn.cuts_text(room, ellipsis)
+        text.drawn.cuts_text(room, edges, ellipsis)
     }
     fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+        self.measure_with_edges(known, LayoutUnit::ZERO)
+    }
+    fn measure_with_edges(
+        &self,
+        known: [Option<LayoutUnit>; 2],
+        edges: LayoutUnit,
+    ) -> Result<LeafMetrics, LeafFailure> {
         let asked = &self.own.drawn.base.asked;
         // The settled box can be taller when the parent assigns extra space.
-        let height = asked.height.take().unwrap_or(self.target);
+        let height = asked.height.take();
         let shrunk = match known[0] {
-            Some(width) => self.shrunk([width.raw(), height])?,
+            Some(width) => self.fit(width.raw(), height, edges)?,
             None => None,
         };
         let Some(text) = shrunk else {
@@ -307,7 +335,7 @@ pub(crate) fn settled(driver: &CoreLayoutDriver, meta: &NodeMeta) -> Option<[i32
     // The leaf keeps the text it measured in this box.
     driver.asked.shrunk.set([0; 2]);
     driver.asked.height.set(Some(height.raw()));
-    let measured = leaf.measure([Some(width), None]);
+    let measured = leaf.measure_with_edges([Some(width), None], meta.size.height - height);
     driver.asked.height.set(None);
     measured.ok()?;
     let shrunk = driver.asked.shrunk.take();
@@ -340,7 +368,7 @@ pub(super) fn shrinking(
         own: SizedText::new(base, typography, runs),
         start: style.text.start,
         least: grid_size(least),
-        target: style.text_fit_height().unwrap_or(ANY),
+        minimum: style.text_fit_minimum(),
         shrunk: Default::default(),
     }))
 }
