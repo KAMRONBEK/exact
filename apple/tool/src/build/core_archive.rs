@@ -203,6 +203,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
         (plan.app_socket, "exact_app_socket"),
         (plan.app_secrets, "exact_app_secrets"),
         (plan.worlds, "exact_apple_world"),
+        (plan.world_models, "exact_world_models"),
         (plan.canvas_capture, "exact_canvas_capture"),
         (
             // A stream of compiled app code stays open as an iterator of `app.ts` does.
@@ -700,6 +701,7 @@ pub struct CoreArchivePlan {
     pub piece: String,
     pub images: bool,
     pub worlds: bool,
+    pub world_models: bool,
     pub canvas_capture: bool,
     pub tier2: bool,
     /// Whether the uniform renderer draws the page. The engine then lays text out in its font.

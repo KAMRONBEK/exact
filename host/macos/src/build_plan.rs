@@ -79,6 +79,7 @@ pub(super) fn sandbox(
         || online
         || !plan.fetches.is_empty()
         || contract::needs_network_source(plan)
+        || exact_apple_tool::build::downloads_models(plan, "macos")
         || exact_module_schema::local::uses_sign_in(plan, "google")
         || exact_apple_tool::build::app_socket(ibc, &manifest.data_actor());
     for grant in grants {

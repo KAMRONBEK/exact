@@ -48,6 +48,8 @@ fn a_moment_calls_what_the_app_links_in_the_order_of_the_list() {
     assert_eq!(text.matches("func ").count(), 2, "{text}");
     assert!(text.contains("{\n  syncMotionApplyHook(host, changed())\n}\n"));
     assert_eq!(moments([not_linked]), "import UIKit\n");
+    let canvas = moments([include_str!("../../../world/swift/ModelCanvas.swift")]);
+    assert!(canvas.contains("retireModelCanvas(view)"), "{canvas}");
     let native = moments([crate::build::native_views::NATIVE_VIEW_HOOKS]);
     assert!(native.contains("retireNativeView(host, view, keepingDisplay: departing)"));
 }

@@ -156,6 +156,14 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (s.video_part, "apple/video/VideoPart.swift"),
         (s.video_picture, "apple/video/VideoPicture.swift"),
         (s.video_reports, "apple/video/VideoReports.swift"),
+        (
+            s.archive_plan.world_models,
+            "apple/world/swift/ModelCanvas.swift",
+        ),
+        (
+            s.archive_plan.world_models,
+            "apple/world/swift/WorldModels.swift",
+        ),
         (s.worlds, "apple/world/swift/WorldAudio.swift"),
         (s.worlds, "apple/world/swift/WorldGamepads.swift"),
         (s.surfaces, "apple/surface/swift/SurfaceView.swift"),

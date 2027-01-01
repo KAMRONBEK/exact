@@ -103,18 +103,26 @@ fn a_host_without_uploads_refuses_each_send_that_can_run_there() {
     let guarded = APP.replace("    send ", "    if page.platform == \"web\":\n      send ");
     assert!(refused(APP, "web").is_empty());
     assert!(refused(APP, "android").is_empty());
-    for host in ["ios", "macos", "linux", "windows"] {
+    for host in ["ios", "macos"] {
+        assert!(
+            refused(APP, host).is_empty(),
+            "{host}: {:?}",
+            refused(APP, host)
+        );
+    }
+    for host in ["tvos", "linux", "windows"] {
         let errors = refused(APP, host);
         let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
         assert_eq!(lines, [6, 8], "{host}: {errors:?}");
         assert!(errors[0].message.contains(host) && errors[0].message.contains("`platform`"));
         assert!(refused(&guarded, host).is_empty(), "{host}");
     }
-    // Android answers without the model's animations.
     let listed = |app: &str| app.replace("shape bool", "shape LoadedModel");
-    let errors = refused(&listed(APP), "android");
-    let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
-    assert_eq!(lines, [6, 8], "{errors:?}");
-    assert!(errors[0].message.contains("shape bool"), "{errors:?}");
-    assert!(refused(&listed(&guarded), "android").is_empty());
+    for host in ["android", "ios", "macos"] {
+        let errors = refused(&listed(APP), host);
+        let lines: Vec<_> = errors.iter().map(|e| e.span.line).collect();
+        assert_eq!(lines, [6, 8], "{host}: {errors:?}");
+        assert!(errors[0].message.contains("shape bool"), "{errors:?}");
+        assert!(refused(&listed(&guarded), host).is_empty());
+    }
 }

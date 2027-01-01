@@ -248,11 +248,7 @@ pub fn world_surface_selector(plan: &exact_plan::Plan, default: &str) -> String 
 }
 
 pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::SwiftHooks) {
-    let world_type = if selection.contact_surfaces.is_empty() {
-        "WorldView"
-    } else {
-        "TwoContactWorldView"
-    };
+    let world_type = selection.world_base();
     if selection.surfaces {
         out.push_str(&surface::swift_hooks(
             world_type,
@@ -267,6 +263,11 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
   "#,
         ));
     }
+    let world_type = if selection.world_models {
+        "ModelCanvas"
+    } else {
+        world_type
+    };
     let world_type = format!("{world_type}.self");
     // A game beside the surfaces keeps the view that its world hears.
     let surface = if selection.surface_editor {
@@ -290,8 +291,9 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
         out,
         "  @inline(__always) func canvasViewType(_ id: UInt32) -> UIView.Type? {{ {canvas_type} }}"
     );
-    emit_swift_hooks(
+    emit_hooks(
         out,
+        selection.world_models,
         selection.worlds,
         &selection.world_selector,
         &selection.contact_surfaces,
@@ -300,8 +302,19 @@ pub(super) fn emit_view_hooks(out: &mut String, selection: &super::swift_hooks::
 }
 
 /// Generated `Links.swift` methods connecting `WorldView` to `SessionView` (P9: zero cost when unused).
+#[cfg(test)]
 pub(super) fn emit_swift_hooks(
     out: &mut String,
+    worlds: bool,
+    selector: &str,
+    contacts: &[(String, u8)],
+    surfaces: bool,
+) {
+    emit_hooks(out, false, worlds, selector, contacts, surfaces)
+}
+fn emit_hooks(
+    out: &mut String,
+    models: bool,
     worlds: bool,
     selector: &str,
     contacts: &[(String, u8)],
@@ -369,6 +382,9 @@ pub(super) fn emit_swift_hooks(
     guard let s = session else { return }
 "#,
     );
+    if models {
+        out.push_str("    drainModelCalls()\n");
+    }
     if surfaces {
         out.push_str("    for view in views.values { (view as? SurfaceView)?.turned() }\n");
     }
@@ -1268,3 +1284,159 @@ fn public_exports(
 #[cfg(test)]
 #[path = "world_tests.rs"]
 mod tests;
+
+/// The App Sandbox needs outgoing connections for a load. A clear is local.
+pub fn downloads_models(plan: &exact_plan::Plan, host: &str) -> bool {
+    matches!(
+        exact_plan_analysis::arguments::model_call(plan, host, |_, _| Ok(())),
+        Ok(Some(exact_plan::LOAD_MODEL_SEND))
+    )
+}
+
+/// Collection archives do not export the game session bridge.
+pub fn check_collection_models(
+    plan: &exact_plan::Plan,
+    host: &str,
+) -> std::result::Result<(), String> {
+    exact_plan_analysis::arguments::model_call(plan, host, |call, _| {
+        Err(format!(
+            "To use {call}, build the game preview without an origin collection."
+        ))
+    })
+    .map(drop)
+}
+
+/// Only reachable calls select the session bridge. Every named game must
+/// install places, including when the page also mounts other games or drawers.
+pub fn check_model_calls(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    rows: &BTreeMap<String, String>,
+    host: &str,
+) -> std::result::Result<bool, String> {
+    let mut requested = BTreeMap::new();
+    exact_plan_analysis::arguments::model_call(plan, host, |call, name| {
+        let package = rows
+            .get(name)
+            .filter(|row| surface::drawer(row).is_none())
+            .ok_or_else(|| {
+                format!("Declare the game for {call} under worlds.{name} in app.json.")
+            })?;
+        requested.insert(name.to_owned(), package.clone());
+        Ok(())
+    })?;
+    if requested.is_empty() {
+        return Ok(false);
+    }
+    let games = linked(&root(), app, &requested).map_err(|e| e.to_string())?;
+    for (name, package) in requested {
+        let doc = world_audit::read_world_manifest(&games.dirs[&name], &package)
+            .map_err(|e| e.to_string())?;
+        if world_audit::world_setting(&doc, "models").and_then(toml::Value::as_bool) != Some(true) {
+            return Err(format!("For loadModel or unloadModel on {name}, install model places in {package} and set models = true in [package.metadata.exact.world]."));
+        }
+    }
+    Ok(true)
+}
+
+/// The request owns its UTF-8 strings until Swift returns it to the session.
+pub fn emit_model_calls(captured: Option<CapturedInputs>, header: &mut String, swift: &mut String) {
+    let prefix = CapturedInputs::session_prefix(captured, false);
+    *header += include_str!("../../../world/include/exact_world_models.h");
+    *header += &format!("void *{prefix}take_model(void *, uint32_t *, uint32_t *, const uint8_t **, size_t *, const uint8_t **, size_t *);\nbool {prefix}answer_model(void *, void *, bool, const uint8_t *, size_t);\n");
+    *swift += &format!(
+        "let takeWorldModel = {prefix}take_model\nlet answerWorldModel = {prefix}answer_model\n"
+    );
+}
+
+impl swift_hooks::SwiftHooks {
+    pub(super) fn world_base(&self) -> &'static str {
+        if self.contact_surfaces.is_empty() {
+            "WorldView"
+        } else {
+            "TwoContactWorldView"
+        }
+    }
+
+    pub(super) fn link_worlds(
+        &self,
+        inputs: Option<CapturedInputs>,
+        sources: &mut Vec<PathBuf>,
+        header: &mut String,
+        swift: &mut String,
+    ) {
+        if self.world_models {
+            emit_model_calls(inputs, header, swift);
+            sources.swift(true, "world/swift/WorldModels");
+            sources.swift(true, "world/swift/ModelCanvas");
+        }
+        if let Some(selected) = inputs.filter(|_| self.worlds) {
+            selected.emit_worlds(self.surfaces, header, swift);
+        }
+    }
+}
+
+#[test]
+fn select_only_reachable_model_calls_to_games_with_places() {
+    let app = root().join("apps/hello");
+    let source = r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  mutation shown as shape bool
+  action press:
+    if page.platform == "ios":
+      send shown = loadModel("first", "stage", "https://example.org/fox.model")
+    if page.platform == "macos":
+      send shown = unloadModel("second", "stage")
+  view:
+    column:
+      canvas surface=first() width=80 height=48
+      canvas surface=second() width=80 height=48
+      button "Preview" press=press
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut rows = BTreeMap::from([("first".into(), "exact-game-model-preview".into())]);
+    assert!(check_model_calls(&app, &plan, &rows, "ios").unwrap());
+    assert!(check_model_calls(&app, &plan, &rows, "macos")
+        .unwrap_err()
+        .contains("worlds.second"));
+    rows.insert("second".into(), "exact-game-plant-life".into());
+    assert!(check_model_calls(&app, &plan, &rows, "macos")
+        .unwrap_err()
+        .contains("models = true"));
+    assert!(!check_model_calls(&app, &plan, &rows, "tvos").unwrap());
+}
+
+#[test]
+fn model_calls_add_only_the_game_view_to_a_page_with_drawers() {
+    for enabled in [false, true] {
+        let mut hooks = swift_hooks::SwiftHooks {
+            worlds: true,
+            surfaces: true,
+            world_models: enabled,
+            ..Default::default()
+        };
+        let mut sources = Vec::new();
+        let mut header = String::new();
+        let mut swift = String::new();
+        hooks.link_worlds(
+            Some(CapturedInputs::CLOCK_SHOWN),
+            &mut sources,
+            &mut header,
+            &mut swift,
+        );
+        // The product adds the manifest's contacts after linking the session bridge.
+        hooks.contact_surfaces = vec![("game".into(), 16)];
+        hooks.emit(&mut swift);
+        assert_eq!(
+            swift.contains("typealias ModelCanvasBase = TwoContactWorldView"),
+            enabled
+        );
+        assert!(swift.contains("typealias SurfaceBase = TwoContactWorldView"));
+        assert_eq!(swift.contains("ModelCanvas.self"), enabled);
+        assert_eq!(swift.contains("drainModelCalls()"), enabled);
+        assert!(header.contains("exact_clock_shown_motion_target"));
+        assert_eq!(header.contains("exact_clock_shown_take_model"), enabled);
+        assert_eq!(sources.len(), if enabled { 2 } else { 0 });
+    }
+}

@@ -918,6 +918,47 @@ macro_rules! window_entries {
         }
 
         /// # Safety
+        /// The session is exclusive. Output pointers are writable. The strings
+        /// belong to the returned request until answer_model consumes it.
+        #[cfg(any(exact_world_models, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "take_model"))]
+        pub unsafe extern "C" fn exact_session_take_model(
+            raw: *mut c_void, node: *mut u32, generation: *mut u32,
+            place: *mut *const u8, place_len: *mut usize,
+            url: *mut *const u8, url_len: *mut usize,
+        ) -> *mut c_void {
+            let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() else {
+                return core::ptr::null_mut();
+            };
+            let Some(send) = loaded.engine.pop_model_send() else {
+                return core::ptr::null_mut();
+            };
+            (*node, *generation) = loaded.engine.model_target(&send).unwrap_or((u32::MAX, 0));
+            (*place, *place_len) = (send.place.as_ptr(), send.place.len());
+            (*url, *url_len) = send.url.as_ref().map_or((core::ptr::null(), 0), |s| (s.as_ptr(), s.len()));
+            Box::into_raw(send).cast()
+        }
+
+        /// # Safety
+        /// Return each request exactly once, to its original exclusive session
+        /// or null after teardown. A non-null error spans len UTF-8 bytes.
+        #[cfg(any(exact_world_models, all(test, not(exact_core_product))))]
+        #[cfg_attr($export, export_name = concat!($prefix, "answer_model"))]
+        pub unsafe extern "C" fn exact_session_answer_model(
+            raw: *mut c_void, request: *mut c_void, shown: bool, error: *const u8, len: usize,
+        ) -> bool {
+            let send = Box::from_raw(request.cast());
+            if raw.is_null() {
+                return false;
+            }
+            let Ok(loaded) = (&mut *raw.cast::<$session>()).engine() else {return false};
+            let result = if error.is_null() { Ok(shown) } else {
+                Err(String::from($crate::window::read_utf8_slice(error,len).unwrap_or("The model request failed.")))
+            };
+            loaded.engine.answer_model(send,result) == exact_engine_api::Verdict::Accepted
+        }
+
+        /// # Safety
         /// The session is exclusive and node is writable.
         #[cfg(any(exact_apple_world, all(test, not(exact_core_product))))]
         #[cfg_attr($export, export_name = concat!($prefix, "motion_target"))]

@@ -33,7 +33,8 @@ mod world_target;
 pub use canvas::typecheck_caltrain_canvas_inputs;
 pub(crate) use world::manifest_range;
 pub use world::{
-    check_worlds, default_world, link_swift_product, world_session_header, world_surface_selector,
+    check_collection_models, check_model_calls, check_worlds, default_world, downloads_models,
+    emit_model_calls, link_swift_product, world_session_header, world_surface_selector,
     world_table_name,
 };
 pub use world_target::{build_macos_world_archive, build_target_world_archive_with_options};

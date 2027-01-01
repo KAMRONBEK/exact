@@ -60,7 +60,7 @@ fn preview_row() -> WorldRow {
 }
 
 #[test]
-fn mounted_preview_answers_after_encoding_and_returns_the_place() {
+fn mounted_preview_waits_for_picture_receipts_and_returns_the_place() {
     let row = preview_row();
     let (wake, events) = std::sync::mpsc::channel();
     let sides = Sides::new(Arc::new(move || {
@@ -93,7 +93,10 @@ fn mounted_preview_answers_after_encoding_and_returns_the_place() {
             .recv_timeout(timeout)
             .unwrap()
     };
+    let before = preview.frame_count();
     assert_eq!(load("stage", &triangle), Ok(true));
+    // The headless display accepts pictures without a presentation time.
+    assert!(preview.frame_count() >= before + 4);
     let mut stream = triangle.as_slice();
     assert!(models.read_model("stage", &mut stream, 8).is_err());
     assert_eq!(stream.len(), triangle.len() - 9);
@@ -253,6 +256,8 @@ fn swift_canvas_replaces_bounds_and_cancels_downloads() {
             "-swift-version",
             "5",
             "swift/WorldModels.swift",
+            "swift/ModelCanvas.swift",
+            "tests/swift/ModelCanvasTests.swift",
             "tests/swift/WorldModelsTests.swift",
             "-o",
         ])

@@ -339,82 +339,18 @@ pub(crate) fn downloads_models(plan: &exact_plan::Plan) -> Result<bool> {
     Ok(model_call(plan, None)? == Some(exact_plan::LOAD_MODEL_SEND))
 }
 
-/// Check every reachable target. A load takes precedence because it needs network access.
 fn model_call<'a>(
     plan: &'a exact_plan::Plan,
     app: Option<&serde_json::Value>,
 ) -> Result<Option<&'a str>> {
-    use exact_plan::{
-        bytecode::instructions_of, Opcode, StrId, LOAD_MODEL_SEND, UNLOAD_MODEL_SEND,
-    };
-    use exact_plan_analysis::arguments::{forward, stack_effect};
-    use exact_plan_analysis::page::skips_command;
-    let model = |name| matches!(name, LOAD_MODEL_SEND | UNLOAD_MODEL_SEND);
-    if !plan
-        .sources
-        .iter()
-        .any(|source| model(plan.str(source.name)))
-    {
-        return Ok(None);
-    }
-    let mut call = None;
-    for action in plan.actions.iter() {
-        let ops: Vec<_> = instructions_of(plan.code_at(action.body))
-            .flatten()
-            .collect();
-        let mut calls = ops
-            .iter()
-            .enumerate()
-            .filter(|(at, op)| {
-                op.op == Opcode::Send
-                    && model(plan.str(StrId(op.args[1] as u32)))
-                    && !skips_command(plan, &ops, *at, "android")
-            })
-            .peekable();
-        if calls.peek().is_none() {
-            continue;
+    exact_plan_analysis::arguments::model_call(plan, "android", |name, target| {
+        if app.is_some_and(|app| app["worlds"].get(target).is_none()) {
+            return Err(format!(
+                r#"Android cannot send {name} to {target:?}. Declare {target:?} under worlds in app.json with the same package as worlds.world."#
+            ));
         }
-        // Place and URL expressions can branch. Preserve a literal only when
-        // both arms leave the same string at that stack position.
-        type Stack = Vec<Option<StrId>>;
-        let join = |stack: &mut Stack, other: Stack| {
-            (stack.len() == other.len()).then_some(())?;
-            for (value, incoming) in stack.iter_mut().zip(other) {
-                if *value != incoming {
-                    *value = None;
-                }
-            }
-            Some(())
-        };
-        let mut refusal = None;
-        let checked = forward(ops.iter().copied().map(Some), join, |stack, op| {
-            let (taken, left) = stack_effect(plan, op)?;
-            let first = stack.len().checked_sub(taken)?;
-            if calls.next_if(|(_, send)| send.pc == op.pc).is_some() {
-                let send = plan.str(StrId(op.args[1] as u32));
-                if call.is_none() || send == LOAD_MODEL_SEND {
-                    call = Some(send);
-                }
-                let name = &send[1..];
-                let target = plan.str((*stack.get(first)?)?);
-                if app.is_some_and(|app| app["worlds"].get(target).is_none()) {
-                    refusal = Some(format!(
-                        r#"Android cannot send {name} to {target:?}. Declare {target:?} under worlds in app.json with the same package as worlds.world."#
-                    ));
-                    return None;
-                }
-            }
-            stack.truncate(first);
-            stack.extend(left.then(|| (op.op == Opcode::Str).then(|| StrId(op.args[0] as u32))));
-            Some(())
-        });
-        if let Some(why) = refusal {
-            return Err(why);
-        }
-        reject_if!(checked != Some(true) || calls.next().is_some() =>
-            "Use a literal canvas name for Android loadModel and unloadModel calls.");
-    }
-    Ok(call)
+        Ok(())
+    })
 }
 
 fn check_models(world: &WorldPackage, requested: bool) -> Result<()> {

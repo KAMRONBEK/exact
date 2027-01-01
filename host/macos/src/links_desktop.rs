@@ -1001,7 +1001,7 @@ struct MacVideoSeek {{
     );
     swift_sources!(swift; selected.surfaces => ["extension SessionView {\n", &surfaces, "}\n"]);
     if selected.worlds {
-        crate::links::emit_world_view(selected, swift);
+        crate::links_optional::emit_world_view(selected, swift);
         hooks! { swift, selected.surfaces;
             @MainActor "attachMacSurface(_ view: MacWorldView, _ host: SessionView, _ id: UInt32, _ snapshot: Snapshot)" => [r#"{
   guard let view = view as? SurfaceView else { return }

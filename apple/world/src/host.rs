@@ -137,13 +137,19 @@ fn report_write(
     }
 }
 
+#[cfg(feature = "models")]
+pub(crate) struct ModelMount {
+    pub worker: exact_game_hosted::Models,
+    pub pictures: exact_game_hosted::ModelPictures,
+}
+
 /// What a session's frame thread reports to its session: readiness, the
 /// pictures shown, refusals, whether the mount has ended, and the stored save
 /// (A14). The session owns it, so a save outlives the frame thread that wrote it.
 #[derive(Default)]
 pub(crate) struct Status {
     #[cfg(feature = "models")]
-    models: Mutex<Option<Box<exact_game_hosted::Models>>>,
+    models: Mutex<Option<Box<ModelMount>>>,
     pub(crate) ready: AtomicBool,
     /// Odd while Shake is bound. Rebinding invalidates queued callbacks.
     pub(crate) shake_generation: AtomicU32,
@@ -166,7 +172,7 @@ pub(crate) struct Status {
 
 impl Status {
     #[cfg(feature = "models")]
-    pub(crate) fn models(&self) -> MutexGuard<'_, Option<Box<exact_game_hosted::Models>>> {
+    pub(crate) fn models(&self) -> MutexGuard<'_, Option<Box<ModelMount>>> {
         lock(&self.models)
     }
 
@@ -274,11 +280,19 @@ impl Status {
     fn output(&self, value: Output, wake: &(dyn Fn() + Send + Sync)) {
         match value {
             Output::RecordReady => wake(),
-            Output::Reading(Reading::Picture { outcome, .. }) => {
+            Output::Reading(Reading::Picture {
+                outcome, update, ..
+            }) => {
                 self.pictures.fetch_add(1, Ordering::Relaxed);
                 if !matches!(outcome, Presentation::PresentSkipped) {
                     self.frames.fetch_add(1, Ordering::Relaxed);
                 }
+                #[cfg(feature = "models")]
+                if let Some(mount) = self.models().as_ref() {
+                    mount.pictures.receipt(update.clock.began, &outcome);
+                }
+                #[cfg(not(feature = "models"))]
+                let _ = update;
             }
             Output::Refused(why) => {
                 self.refuse(why);

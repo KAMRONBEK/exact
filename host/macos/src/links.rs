@@ -231,6 +231,10 @@ class MacMenuView: SceneSelectView {
         if selected.archive_plan.canvas_capture {
             header.push_str(exact_apple_tool::build::CAPTURE_HEADER);
         }
+        if selected.archive_plan.world_models {
+            swift.push_str("typealias ModelCanvasBase = MacWorldView\n");
+            exact_apple_tool::build::emit_model_calls(selected.captured, &mut header, &mut swift);
+        }
         if let Some(captured) = selected.captured {
             captured.emit_worlds(selected.surfaces, &mut header, &mut swift);
         } else {
@@ -543,25 +547,6 @@ extension SessionView {
         swift.push_str("let exact_session_widget_values = exact_origin_view_widget_values\n");
     }
     (header, swift)
-}
-
-pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
-    swift.push_str(
-        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
-    );
-    if selected.surfaces {
-        let view = if selected.surface_editor {
-            "WritingSurface"
-        } else {
-            "SurfaceView"
-        };
-        writeln!(
-            swift,
-            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
-        )
-        .unwrap();
-    }
-    swift.push_str("  return MacWorldView(frame: .zero)\n}\n");
 }
 
 pub(crate) fn href_schemes() -> String {

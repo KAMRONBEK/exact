@@ -3,13 +3,11 @@ use super::{refusal, session_refusal, Frame, HostedWorld, Refusal, Session};
 use exact_game_host::HostTime;
 use exact_game_session::Uploads;
 use exact_gpu_device::{NoticeWake, Presentation};
-use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::io::{self, Read};
-use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender, SyncSender, TrySendError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard};
 
 #[derive(Default)]
 struct Status {
@@ -157,12 +155,16 @@ fn finish(replies: [Option<Answer>; 2]) {
 
 /// The frame host and one world share the replies for the picture being drawn.
 #[derive(Clone, Default)]
-pub struct ModelPictures(Rc<RefCell<Option<PendingPicture>>>);
+pub struct ModelPictures(Arc<Mutex<Option<PendingPicture>>>);
 
 impl ModelPictures {
+    fn pending(&self) -> MutexGuard<'_, Option<PendingPicture>> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
     /// A skipped picture leaves its changes for the next picture the display takes.
     pub fn receipt(&self, began: HostTime, outcome: &Presentation) {
-        let mut pending = self.0.borrow_mut();
+        let mut pending = self.pending();
         let Some(change) = pending.as_mut() else {
             return;
         };
@@ -249,7 +251,7 @@ impl Drop for Driver {
     fn drop(&mut self) {
         self.status.closed.store(true, Ordering::Release);
         if let Some(pictures) = &self.pictures {
-            pictures.0.borrow_mut().take();
+            pictures.pending().take();
         }
     }
 }
@@ -311,7 +313,7 @@ impl ModelFrames for Driver {
         let replies = [self.loaded.take(), self.emptied.take()];
         if let Some(pictures) = &self.pictures {
             if replies.iter().any(Option::is_some) {
-                *pictures.0.borrow_mut() = Some(PendingPicture {
+                *pictures.pending() = Some(PendingPicture {
                     began,
                     queued: 0,
                     replies,
@@ -328,6 +330,6 @@ impl Driver {
     fn waiting_for_picture(&self) -> bool {
         self.pictures
             .as_ref()
-            .is_some_and(|pictures| pictures.0.borrow().is_some())
+            .is_some_and(|pictures| pictures.pending().is_some())
     }
 }

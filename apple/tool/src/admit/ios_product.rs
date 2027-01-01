@@ -110,6 +110,9 @@ pub fn check_ios_bundles(
                 Ok(shaders) => rows.extend(shaders.rows()),
                 Err(why) => refusals.push(app_error(Some("shader".into()), why, None)),
             }
+            if let Err(message) = build::check_model_calls(app_dir, plan, &rows, "ios") {
+                refusals.push(app_error(Some("worlds".into()), message, None));
+            }
             if let Err(message) = build::capture_folders(plan, &manifest.json, &rows) {
                 refusals.push(app_error(
                     Some("command.captureScreenshot".into()),

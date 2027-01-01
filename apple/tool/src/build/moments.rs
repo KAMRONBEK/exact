@@ -74,6 +74,7 @@ const MOMENTS: [(&str, &str, &[&str]); 7] = [
             "detachPointer(view)",
             "discardRevealTravel(view)",
             "retireScrollZoom(view, keepingDisplay: departing || held)",
+            "retireModelCanvas(view)",
             "retireVideo(host, view, keepingDisplay: departing)",
             "retireNativeView(host, view, keepingDisplay: departing)",
             "retireReader(host, view, keepingDisplay: departing || held)",

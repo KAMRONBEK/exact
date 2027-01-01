@@ -179,3 +179,33 @@ fn field_defaults_need_no_capability() {
         .contains("new iOS build"));
     check_ios_update(None, &saved, &manifest).unwrap();
 }
+
+#[test]
+fn an_ios_update_needs_model_calls_in_the_installed_game() {
+    let source = r#"component App:
+  mutation shown as shape bool
+  action open:
+    send shown = unloadModel("world", "stage")
+  view:
+    column:
+      canvas surface=world()
+      button "Open" press=open
+"#;
+    let (before, installed) = drawing("component App:\n  view:\n    canvas surface=world()\n");
+    for change in [
+        source.to_owned(),
+        source.replace(
+            "unloadModel(\"world\", \"stage\")",
+            "loadModel(\"world\", \"stage\", \"https://example.org/fox.model\")",
+        ),
+    ] {
+        let (after, update) = drawing(&change);
+        let reason = check_ios_update(Some(&before), &after, &installed).unwrap_err();
+        assert!(reason.contains("loadModel"), "{reason}");
+        let needed = update.linked_capabilities.clone();
+        let refused = stage(&installed.linked_capabilities, &after, needed.clone());
+        assert!(refused.contains("world_models"), "{refused}");
+        check_ios_update(Some(&before), &after, &update).unwrap();
+        assert_eq!(stage(&needed, &after, needed.clone()), "staged");
+    }
+}

@@ -873,6 +873,8 @@ fn build_compiled(
             {
                 selected.world_selector += &exact_apple_tool::build::capture_links(&folders, true);
             }
+            selected.archive_plan.world_models =
+                exact_apple_tool::build::check_model_calls(app_dir, plan, &rows, "macos")?;
             selected.surfaces = exact_apple_tool::build::has_drawer(&rows);
             selected.world_selector += &exact_apple_tool::build::drawn_selector(&rows);
             Some(archive)

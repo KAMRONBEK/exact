@@ -208,6 +208,8 @@ pub(super) fn admit(
         reject_if!(gpu && resident.is_some() =>
             Failure::check(super::resident::DRAWS_IN_RUST));
         own.set_worlds(gpu);
+        own.config.world_models =
+            check_model_calls(app_dir, &compiled.0, app_worlds, "ios").map_err(Failure::check)?;
         if let Some(why) = canvas_refusals(&compiled.0, app_worlds).into_iter().next() {
             return Err(Failure::check(why));
         }

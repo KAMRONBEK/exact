@@ -272,6 +272,7 @@ selection_flags! {
         images: true derived(base.vectors || base.video_poster || selection::native(plan, "Image")
             || base.archive_plan.inline_atoms),
         worlds: false,
+        world_models: false,
         canvas_capture: false [input, shown, standard_library] from exact_core_plan::uses_canvas_capture(plan),
         tier2: false derived(base.tier2),
         uniform: false from config.uniform,

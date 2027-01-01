@@ -1295,3 +1295,27 @@ typealias MacTitleCell = MacCaptionCell
 }"#];
     }
 }
+
+pub(crate) fn emit_world_view(selected: &SelectedPlan, swift: &mut String) {
+    swift.push_str(
+        "@MainActor func makeAppWorldView(_ id: UInt32, _ snapshot: Snapshot) -> MacWorldView {\n",
+    );
+    if selected.surfaces {
+        let view = if selected.surface_editor {
+            "WritingSurface"
+        } else {
+            "SurfaceView"
+        };
+        writeln!(
+            swift,
+            "  if drawsSurface(worldSurface(snapshot.row(id, .site))) {{ return {view}(frame: .zero) }}"
+        )
+        .unwrap();
+    }
+    let canvas = if selected.archive_plan.world_models {
+        "ModelCanvas"
+    } else {
+        "MacWorldView"
+    };
+    writeln!(swift, "  return {canvas}(frame: .zero)\n}}").unwrap();
+}

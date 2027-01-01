@@ -160,7 +160,7 @@ impl Sides {
             drop(pending.take_captures());
             #[cfg(feature = "models")]
             if let Some(models) = status.models().as_ref() {
-                models.retry_draw();
+                models.worker.retry_draw();
             }
         }
     }

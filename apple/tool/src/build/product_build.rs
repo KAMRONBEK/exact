@@ -727,6 +727,7 @@ pub(super) fn link(
             row_recycle: reports,
             clock,
             worlds: !app_worlds.is_empty(),
+            world_models: own.config.world_models,
             development,
             ibex_carrier,
             app_code,
@@ -876,11 +877,9 @@ pub(super) fn link(
         reader::emit(&hooks, selected_inputs, &mut header, &mut registry);
         let captured_inputs = selected_inputs.filter(|_| origin.is_none());
         let captured = captured_inputs.is_some();
+        hooks.link_worlds(captured_inputs, &mut sources, &mut header, &mut registry);
         let placement = list_placement::select(&plan, captured, reloadable, &mut sources)?;
         if let Some(selected) = captured_inputs {
-            if !app_worlds.is_empty() {
-                selected.emit_worlds(hooks.surfaces, &mut header, &mut registry);
-            }
             selected.emit_for_host(
                 &mut header,
                 &mut registry,

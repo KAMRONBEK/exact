@@ -812,7 +812,17 @@ pub(super) fn plan_refusals(
     };
     let why = rows.map_or_else(
         |why| vec![why],
-        |rows| exact_apple_tool::build::canvas_refusals(plan, &rows),
+        |rows| {
+            let models = if is_origin {
+                exact_apple_tool::build::check_collection_models(plan, "macos")
+            } else {
+                exact_apple_tool::build::check_model_calls(app_dir, plan, &rows, "macos").map(drop)
+            };
+            if let Err(message) = models {
+                out.push(keyed("worlds", message));
+            }
+            exact_apple_tool::build::canvas_refusals(plan, &rows)
+        },
     );
     out.extend(why.into_iter().map(|message| keyed("surfaces", message)));
     for (required, key, missing, fix) in [

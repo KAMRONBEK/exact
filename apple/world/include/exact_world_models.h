@@ -1,12 +1,15 @@
 #ifndef EXACT_WORLD_MODELS_H
 #define EXACT_WORLD_MODELS_H
 
-#include "exact_world.h"
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
+typedef struct ExactWorldHandle ExactWorldHandle;
 typedef struct ExactWorldModel ExactWorldModel;
 typedef void (*ExactWorldModelAnswer)(uintptr_t context, bool shown,
                                       const uint8_t *error, size_t error_len);

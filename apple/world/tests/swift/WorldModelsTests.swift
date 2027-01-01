@@ -1,6 +1,10 @@
 import Foundation
 
-private final class Canvas {
+final class Canvas {
+  var ready = true
+  static func borrow(_ handle: OpaquePointer) -> Canvas {
+    Unmanaged<Canvas>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
+  }
   let streams = DispatchGroup()
   let drawing = NSLock()
   let resume = DispatchSemaphore(value: 0)
@@ -12,7 +16,7 @@ private final class BundleBytes {
   var data = Data()
 
   init(_ handle: OpaquePointer) {
-    canvas = Unmanaged<Canvas>.fromOpaque(UnsafeRawPointer(handle)).takeUnretainedValue()
+    canvas = Canvas.borrow(handle)
     canvas.streams.enter()
   }
 }
@@ -20,6 +24,7 @@ private final class BundleBytes {
 func exact_world_model_begin(
   _ canvas: OpaquePointer, _ place: UnsafePointer<UInt8>?, _ count: Int, _ limit: Int
 ) -> OpaquePointer? {
+  guard Canvas.borrow(canvas).ready else { return nil }
   precondition(limit == 96 << 20)
   let name = String(decoding: UnsafeBufferPointer(start: place, count: count), as: UTF8.self)
   precondition(["stage", "other"].contains(name))
@@ -108,6 +113,7 @@ private final class Download: URLProtocol {
 @main struct WorldModelsTests {
   @MainActor static func main() async {
     DispatchQueue.global().asyncAfter(deadline: .now() + 10) { exit(1) }
+    await checkModelCanvas()
     let policy = WorldModels.downloadConfiguration(.default)
     precondition(policy.timeoutIntervalForResource == 30)
     precondition(

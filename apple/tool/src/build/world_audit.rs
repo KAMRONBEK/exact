@@ -100,7 +100,7 @@ pub(super) fn asset_bundle_filename(index: usize) -> String {
     format!("world-{index}.assets")
 }
 
-fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
+pub(super) fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
     let manifest_path = crate_dir.join("Cargo.toml");
     let file = manifest_path.display();
     let text = fs::read_to_string(&manifest_path)
@@ -109,7 +109,7 @@ fn read_world_manifest(crate_dir: &Path, package: &str) -> Result<toml::Value> {
         .map_err(|e| format!("cannot parse world manifest {file} for {package}: {e}").into())
 }
 
-fn world_setting<'a>(doc: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
+pub(super) fn world_setting<'a>(doc: &'a toml::Value, key: &str) -> Option<&'a toml::Value> {
     doc.get("package")?
         .get("metadata")?
         .get("exact")?

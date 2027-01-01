@@ -2,7 +2,7 @@ import UIKit
 
 /// The game receives a slot from down through up or cancellation. UIKit identities stay in this view.
 @MainActor
-final class TwoContactWorldView: WorldView {
+class TwoContactWorldView: WorldView {
   var contactLimit = 0 {
     didSet {
       if contactLimit != oldValue { touches = Array(repeating: nil, count: contactLimit) }

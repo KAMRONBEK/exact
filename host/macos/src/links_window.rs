@@ -1070,6 +1070,7 @@ struct MacPointerInput {
     swift_sources! { swift;
         !selected.host_commands => ["@inline(__always) "];
         true => ["@MainActor func drainAppHostCommands(_ host: SessionView, _ session: UnsafeMutableRawPointer, _ shown: ExactSceneAcknowledgement? = nil) {\n"];
+        selected.archive_plan.world_models => ["  host.drainModelCalls()\n"];
         selected.worker_engine && selected.host_commands => ["  if var ack = shown { _ = host.windowUpdates.drain(host, session, &ack) }\n"];
     }
     if selected.host_commands && !selected.worker_engine && !selected.no_std {

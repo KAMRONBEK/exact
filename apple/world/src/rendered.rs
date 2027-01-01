@@ -47,7 +47,13 @@ impl Sides {
         if slot.is_some() {
             return Err(Refusal("install model places once per mount".into()));
         }
-        *slot = Some(Box::new(world.models(uploads, self.draw.clone())?));
+        let pictures = exact_game_hosted::ModelPictures::default();
+        let worker = world.reserve_model_pictures(
+            |_| Ok(uploads),
+            self.draw.clone(),
+            Some(pictures.clone()),
+        )?;
+        *slot = Some(Box::new(crate::host::ModelMount { worker, pictures }));
         Ok(())
     }
 }
@@ -59,7 +65,10 @@ impl crate::WorldSession {
         if !self.ready() || self.ended() {
             return None;
         }
-        self.status.models().as_deref().cloned()
+        self.status
+            .models()
+            .as_ref()
+            .map(|mount| mount.worker.clone())
     }
 }
 
@@ -466,7 +475,7 @@ mod model_tests {
         let cancel = sides.draw_cancellation();
         let mut world = preview();
         sides.install_models(&mut world, uploads()).unwrap();
-        let models = sides.status.models().as_deref().unwrap().clone();
+        let models = sides.status.models().as_ref().unwrap().worker.clone();
         let reply = models.unload_model("stage").unwrap();
         // Mount takes the draw before calling the cancellation hook on Wait::Rest.
         assert!(sides.draw.take_draw());
