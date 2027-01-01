@@ -1030,6 +1030,12 @@ struct FoldApplierProbeMain {
     check(port.contentOffset.y == saved, "a width change overrode list placement")
     list.snapshot?.placement = shift
     list.noteListPlacements([1])
+    if #available(iOS 17.4, *) {
+      port.simulatesAnimation = true
+      list.applyListPlacements()
+      check(port.contentOffset.y == saved, "placement interrupted an animated reveal")
+      port.simulatesAnimation = false
+    }
     list.applyListPlacements()
     render(867)
     verify(867)

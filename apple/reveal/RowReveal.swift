@@ -48,8 +48,8 @@ class RowRevealScroll: EndRevealScroll {
     if UIAccessibility.isReduceMotionEnabled || goal == contentOffset {
       (place, speed) = (goal, .zero)
     } else {
-      place.x = Self.spring(place.x, goal.x, &speed.x, interval)
-      place.y = Self.spring(place.y, goal.y, &speed.y, interval)
+      place.x = Self.spring(place.x, goal.x, &speed.x, interval, bounds.width)
+      place.y = Self.spring(place.y, goal.y, &speed.y, interval, bounds.height)
     }
     inset = adjustedContentInset
     rest += interval
@@ -71,13 +71,20 @@ class RowRevealScroll: EndRevealScroll {
 
   // Critical damping reaches a goal without passing it and keeps the speed when the goal moves.
   private static func spring(
-    _ from: CGFloat, _ goal: CGFloat, _ speed: inout CGFloat, _ time: CGFloat
+    _ from: CGFloat, _ goal: CGFloat, _ speed: inout CGFloat, _ time: CGFloat,
+    _ viewport: CGFloat
   ) -> CGFloat {
     let rate: CGFloat = 20
     let pull = speed + rate * (from - goal)
     let left = exp(-rate * time)
     speed = (speed - rate * pull * time) * left
-    return goal + (from - goal + pull * time) * left
+    let next = goal + (from - goal + pull * time) * left
+    // Leave half the previous window visible while reports mount the rows ahead.
+    let limit = viewport * min(0.5, 30 * time)
+    guard limit > 0, abs(next - from) > limit else { return next }
+    let step = next > from ? limit : -limit
+    speed = step / time
+    return from + step
   }
 
   override func cancelEndReveal() {

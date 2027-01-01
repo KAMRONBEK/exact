@@ -11,8 +11,8 @@ enum MacScrollerStyle: String { case system, overlay, legacy }
   guard let scroll = view as? SceneScrollView, paneSize != .zero else { return place() }
   let reuse = !extentDirty && scroll.measuredPort != .zero
   if !reuse, scroll.deferredDisplays != nil { scroll.needsLayout = true }
-  scroll.updateExtent(
-    reuse ? scroll.flippedDoc.frame.size : extent(), paneSize: paneSize, place: place)
+  let size = reuse ? (scroll.heldExtent ?? scroll.flippedDoc.frame.size) : extent()
+  scroll.updateExtent(size, paneSize: paneSize, place: place)
 }
 
 /// Whether the content starts at the right end of its travel and continues to the left.
@@ -1177,7 +1177,12 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
   func mainAxis() -> (offset: Double, maximum: Double, across: Bool, position: CGPoint, valid: Bool)
   {
     let m = contentView.scrollMetrics()
-    let (position, range) = (m.position, m.range)
+    let position = m.position
+    var range = m.range
+    // Only the native resize waits for rest. Core already published the new extent.
+    if let heldExtent {
+      range.size.height += heldExtent.height - flippedDoc.frame.height
+    }
     // Safe edges can make an otherwise fitting strip scroll. A keyed list declares its axis.
     var across = reportAxis == 1
     if reportAxis == 0, listAnchor == nil, range.width > 0 {
@@ -1278,6 +1283,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
     let continued = rows > 0 && retained
     let sameCount = continued && rows == listRowCount
     let replacesPadding = rows > listRowCount && padding < 0
+    let rangeChanged = (heldExtent ?? prev) != target
     heldExtent = nil
     if sameCount, !resized, !placed.end, correction == 0, padding == 0, holdsExtent(prev, target) {
       heldExtent = target
@@ -1383,7 +1389,7 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
       let readerY = inspectorReader.afterResize(contentView, shift: placed.shift)
       beforeResize?.readerY = readerY
     }
-    if prev != target || (previous == nil) != (listAnchor == nil) {
+    if rangeChanged || (previous == nil) != (listAnchor == nil) {
       refreshReportedRange()
     }
     // A stationary clip may miss the first measured rows or a larger viewport.

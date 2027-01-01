@@ -1,5 +1,9 @@
 import UIKit
 
+private final class LegacyScroll: CompletionScroll {
+  override var nativeAnimation: Bool? { nil }
+}
+
 @main struct FollowedRow {
   @MainActor static func main() {
     let host = SessionView()
@@ -10,6 +14,17 @@ import UIKit
     scroll.contentSize = CGSize(width: 200, height: 20_000)
     scroll.tag = 1
     scroll.delegate = host
+    // UIKit can round away a reveal just beyond the visible edge without an end callback.
+    let legacy = LegacyScroll(frame: window.bounds)
+    window.addSubview(legacy)
+    legacy.contentSize = scroll.contentSize
+    legacy.delegate = host
+    legacy.tag = 1
+    host.views[1] = legacy
+    legacy.scrollRectToVisible(CGRect(x: 0, y: 290, width: 1, height: 10.01), animated: true)
+    if listAnimating(legacy) { host.reports.settleWork[1]?.perform() }
+    precondition(!listAnimating(legacy), "a stationary reveal held list placement")
+    legacy.removeFromSuperview()
     host.views[1] = scroll
     let scene = host.snapshot!
     let smooth: UInt32 = 44
@@ -27,7 +42,8 @@ import UIKit
       return scroll.contentOffset.y - before
     }
     func arrive(at y: CGFloat) {
-      for _ in 0..<90 { frame() }
+      let frames = Int(ceil(abs(y - scroll.contentOffset.y) / (scroll.bounds.height / 2)))
+      for _ in 0..<(frames + 90) where endRevealActive(scroll) { frame() }
       precondition(scroll.contentOffset.y == y, "ended at \(scroll.contentOffset.y), not \(y)")
       let reported = Double(y + scroll.contentInset.top)
       precondition(!endRevealActive(scroll) && host.ends == [reported], "ended \(host.ends)")
@@ -41,6 +57,23 @@ import UIKit
     precondition(frame() == 2_000)
     arrive(at: 4_400)
     UserDefaults.standard.removeObject(forKey: "still")
+
+    reveal()
+    scroll.bounds.size.height = 0
+    precondition(frame() > 0, "a zero-height viewport stalled the reveal")
+    scroll.bounds.size.height = 300
+    arrive(at: 2_400)
+
+    // Each frame must overlap the last mounted window.
+    reveal(estimate: 18_000)
+    scroll.advanceEndReveal(by: 1.0 / 120)
+    precondition(abs(scroll.contentOffset.y - 75) <= scroll.pixel)
+    for _ in 0..<90 {
+      let step = frame()
+      precondition(
+        step >= 0 && step <= scroll.bounds.height / 2 + scroll.pixel, "skipped a window by \(step)")
+    }
+    arrive(at: 18_000)
 
     // The rows on the way turn out taller than their estimate.
     reveal()

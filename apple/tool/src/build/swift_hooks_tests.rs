@@ -1200,7 +1200,7 @@ fn a_strip_without_a_listener_keeps_the_published_axis() {
         ..Default::default()
     }
     .emit(&mut out);
-    assert!(out.contains("typealias PlatformScroll = ReportingScroll"));
+    assert!(out.contains("typealias PlatformScroll = CompletionScroll"));
     assert!(out.contains("func listAcross("));
 }
 

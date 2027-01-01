@@ -20,6 +20,7 @@ class UIView {
   init(_ tag: Int) { self.tag = tag }
 }
 final class UIScrollView: UIView {
+  var animating = false
   var across = false
   var subviews: [UIView] = []
   var isDragging = false, isTracking = false, isDecelerating = false
@@ -466,6 +467,102 @@ final class PositionAction: NSObject, CAAction {
 shrink(duringDrag: true)
 shrink(duringDrag: false)
 shrink(duringDrag: true, recycle: true)
+
+@MainActor func listAnimating(_ scroll: UIScrollView) -> Bool { scroll.animating }
+
+@MainActor func replaceExtent() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  scroll.animating = true
+  snapshot.size.height = 610
+  func publish(_ sequence: UInt32, _ total: Float, _ end: CGFloat) {
+    snapshot.row = ExactSceneScrollPlacement(
+      sequence: sequence, kind: 1, input_epoch: 0, run: 1, total: total)
+    noteListPlacementsHook(view, Revision())
+    scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+    check(
+      scroll.contentSize.height == end, "layout kept the old end at \(scroll.contentSize.height)")
+    stageListPlacementsHook(view)
+    check(scroll.contentSize.height == end, "staging resized the list again")
+  }
+  publish(1, -20, 630)
+  publish(2, -5, 615)
+  publish(3, 20, 590)
+  snapshot.row = ExactSceneScrollPlacement(sequence: 4, kind: 1, input_epoch: 0, run: 1, total: 0)
+  noteListPlacementsHook(view, Revision())
+  stageListPlacementsHook(view)
+  check(scroll.contentSize.height == 610, "a new revision kept a translation without a resize")
+}
+replaceExtent()
+
+@MainActor func placeAfterAnimation() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  scroll.contentOffset.y = 300
+  scroll.animating = true
+  snapshot.row = ExactSceneScrollPlacement(
+    sequence: 1, kind: 1, input_epoch: 0, run: 1, total: -20)
+  noteListPlacementsHook(view, Revision())
+  snapshot.size.height = 610
+  scroll.contentSize = listSizeHook(view, scroll, 7, snapshot.size)
+  check(scroll.contentSize.height == 630, "layout lost the negative remainder")
+  stageListPlacementsHook(view)
+  applyListPlacementsHook(view)
+  check(scroll.contentOffset.y == 300, "placement interrupted the animation")
+  scroll.animating = false
+  view.enqueueScroll(scroll, allowQuiet: false, interactive: false)
+  resumeListPlacementsHook(view, scroll)
+  scroll.animating = true
+  DispatchQueue.main.drain()
+  check(view.reports.pending[7] != nil, "the previous animation flushed a new animation's report")
+  view.reports.pending.removeValue(forKey: 7)
+  scroll.contentOffset.y = 400
+  scroll.animating = false
+  resumeListPlacementsHook(view, scroll)
+  DispatchQueue.main.drain()
+  check(scroll.contentSize.height == 610, "the animation left an extended range")
+  check(scroll.contentOffset.y == 380, "placement missed the animation's final offset")
+}
+placeAfterAnimation()
+
+@MainActor func restage() {
+  let view = SessionView()
+  let scroll = view.views[7] as! UIScrollView
+  let snapshot = view.snapshot!
+  let kept = UIView(8)
+  let entering = UIView(9)
+  view.views[8] = kept
+  view.views[9] = entering
+  scroll.subviews = [kept]
+  scroll.contentOffset.y = 300
+  scroll.isDragging = true
+  beginListGestureHook(view, scroll)
+  func stage(_ total: Float) {
+    snapshot.row = ExactSceneScrollPlacement(
+      sequence: 1, kind: 1, input_epoch: 1, run: 1, total: total)
+    stageListPlacementsHook(view)
+  }
+  kept.layer.position.y = 310
+  stage(-10)
+  check(kept.layer.position.y == 320, "the first correction missed the row")
+  scroll.subviews.append(entering)
+  entering.layer.position.y = 350
+  stage(-20)
+  check(kept.layer.position.y == 330, "a second correction must replace the first")
+  check(entering.layer.position.y == 370, "a newly mounted row missed the correction")
+  check(scroll.contentSize.height == 620, "the translated end lost the negative remainder")
+  kept.layer.position.y = 305
+  stage(-20)
+  check(kept.layer.position.y == 325, "a layout pass lost its new row position")
+  entering.layer.position.y = 360
+  stage(0)
+  check(kept.layer.position.y == 305, "a zero correction left a shift behind")
+  check(entering.layer.position.y == 360, "restoration overwrote a newer layout")
+  check(scroll.contentSize.height == 600, "a zero correction kept the extended range")
+}
+restage()
 
 @MainActor func insertInCard() {
   let view = SessionView()

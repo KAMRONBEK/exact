@@ -43,7 +43,7 @@ private final class UIKitPlacement: AppliedPlacement {
   var moved = false
   var revealingStart = false
   var coast: (revision: UInt64, range: ClosedRange<Double>?)?
-  private var shifted: [(layer: CALayer, position: CGPoint)] = []
+  private var shifted: [(layer: CALayer, position: CGPoint, shown: CGPoint)] = []
 
   // Keep the layer positions and the scroll offset in the same frame.
   private func withoutRowActions(_ move: () -> Void) {
@@ -55,7 +55,11 @@ private final class UIKitPlacement: AppliedPlacement {
 
   // Move only the mounted content. UIKit positions the scroll indicator separately.
   func shiftRows(_ scroll: UIScrollView, _ host: SessionView, by shift: CGFloat) {
-    guard shift != 0, shifted.isEmpty else { return }
+    guard shift != 0 else {
+      settle(scroll)
+      return
+    }
+    restoreRows()
     #if APPEARANCE
       guard let layers = (scroll as? SceneScroll)?.sceneContentLayers() else { return }
     #else
@@ -66,7 +70,7 @@ private final class UIKitPlacement: AppliedPlacement {
     translation = -shift
     // UIKit owns deceleration and bounce. Give it the end expressed in
     // gesture coordinates so the translated end has the same rubber band.
-    if gesture {
+    if gesture || listAnimating(scroll) {
       let height = pendingExtent ?? scroll.listSize
       pendingExtent = height
       let limit = max(0, height - translation)
@@ -75,8 +79,9 @@ private final class UIKitPlacement: AppliedPlacement {
     let across = listAcross(scroll)
     withoutRowActions {
       for layer in layers {
-        shifted.append((layer, layer.position))
+        let position = layer.position
         if across { layer.position.x += shift } else { layer.position.y += shift }
+        shifted.append((layer, position, layer.position))
       }
     }
   }
@@ -91,7 +96,10 @@ private final class UIKitPlacement: AppliedPlacement {
     translation = 0
     guard !shifted.isEmpty else { return }
     withoutRowActions {
-      for (layer, position) in shifted { layer.position = position }
+      // Layout may have placed a surviving layer again since staging.
+      for (layer, position, shown) in shifted where layer.position == shown {
+        layer.position = position
+      }
     }
     shifted.removeAll(keepingCapacity: true)
   }
@@ -222,15 +230,24 @@ extension SessionView {
     guard let snapshot, let state = ListPlacementHost.existing(on: snapshot)?.existingState(id)
     else { return size }
     state.pendingExtent = nil
-    let extent = listAcross(scroll) ? size.width : size.height
-    guard extent < scroll.listSize,
-      let row: ExactSceneScrollPlacement = snapshot.row(id, .scrollplacement),
-      row.sequence > state.sequence, !state.placesEnd(row), state.shift(row) != 0
+    guard let row: ListPlacementRow = snapshot.row(id, .scrollplacement),
+      row.sequence > state.sequence, !state.placesEnd(row)
     else { return size }
+    let shift = CGFloat(state.shift(row))
+    guard shift != 0 else { return size }
+    let across = listAcross(scroll)
+    let extent = across ? size.width : size.height
+    let live = state.gesture || listAnimating(scroll)
+    // During motion the native size already includes the last translation.
+    let end = live ? max(0, extent - shift) : extent
+    // A clamp before staging would count as movement from the captured origin.
+    let wouldClamp = end < scroll.listOffset + scroll.listPort - scroll.listTrailing
+    let limit = live && !wouldClamp ? end : max(scroll.listSize, end)
+    guard limit != extent else { return size }
     state.pendingExtent = extent
-    return listAcross(scroll)
-      ? CGSize(width: scroll.listSize, height: size.height)
-      : CGSize(width: size.width, height: scroll.listSize)
+    return across
+      ? CGSize(width: limit, height: size.height)
+      : CGSize(width: size.width, height: limit)
   }
 
   /// A final native tick can arrive after UIKit clears isDragging and before
@@ -359,7 +376,7 @@ extension SessionView {
       @MainActor func atRest() -> Bool {
         self.snapshot === snapshot && self.views[id] === scroll && host.existingState(id) === state
           && state.epoch == epoch && snapshot.node(id)?.generation == state.generation
-          && !scroll.isDragging && !scroll.isDecelerating
+          && !scroll.isDragging && !scroll.isDecelerating && !listAnimating(scroll)
       }
       // The last report can retire a correction or replace the scroll view.
       if let report = self.reports.pending[id], atRest() {
@@ -410,7 +427,7 @@ extension SessionView {
           row,
           live: revealing == nil && !state.revealingStart
             && (state.gesture || scroll.isDragging
-              || scroll.isDecelerating || host.resting.contains(id)),
+              || scroll.isDecelerating || listAnimating(scroll) || host.resting.contains(id)),
           leavingEnd: revealing != nil, superseded: state.revealingStart)
       else {
         if row == nil { state.settle(scroll) }
@@ -465,6 +482,7 @@ extension SessionView {
   }
 }
 
+private func listAnimating(_: some UIScrollView) -> Bool { false }
 private func carryReveal(_: some UIScrollView, _: CGPoint) -> Bool { false }
 
 private func finishListSnap<T>(_: T, _: UIScrollView, _: CGFloat) {}

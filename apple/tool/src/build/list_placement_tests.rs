@@ -33,6 +33,10 @@ fn windowed_lists_link_the_native_consumer_for_anchor_and_end_placement() {
         let selected = super::select(&plan, true, false, &mut sources).unwrap();
         assert_eq!(selected, places);
         assert_eq!(
+            super::super::swift_hooks::owner_policy(&plan).scroll_completion,
+            places
+        );
+        assert_eq!(
             sources
                 .iter()
                 .any(|s| s.ends_with("apple/list-placement/ListPlacement.swift")),

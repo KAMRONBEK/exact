@@ -196,6 +196,7 @@ pub(crate) fn owner_policy(plan: &exact_plan::Plan) -> OwnerPolicy {
         scroll_changes: listens(exact_plan::EventKind::Scroll),
         list_strip: exact_core_plan::lists::uses_strip(plan),
         scroll_completion: listens(exact_plan::EventKind::Scrollend)
+            || exact_core_plan::lists::places(plan)
             || exact_core_plan::snap_changes(plan)
             || exact_core_plan::presentation::has_swipe_toggles(plan)
             || track_requests,
