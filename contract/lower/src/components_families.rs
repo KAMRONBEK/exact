@@ -721,6 +721,7 @@ component Outer(z: string):
             false,
             &Default::default(),
             &[("Outer".to_owned(), ["z".to_owned()].into())].into(),
+            false,
         );
         assert!(errors.is_empty(), "{errors:?}");
         let visible = Node::walk(&bodies[1].view).any(|node| {

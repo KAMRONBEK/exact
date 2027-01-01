@@ -1419,7 +1419,7 @@ type P = {
         let checked = super::expand(&file).unwrap();
         assert_eq!(checked.folded_arms, folds, "{place}");
         let expand = |owning| {
-            let flags = (true, super::Expansion::Pruned { owning, repeats: false });
+            let flags = (true, super::Expansion::Pruned { owning, places: super::Places::Own });
             let (mut pruned, errors) = super::expand_hygienic(&file, flags);
             assert!(errors.is_empty(), "{place}: {errors:?}");
             pruned.owning_arms = false;

@@ -1,6 +1,7 @@
 //! The list of nodes under a node.
 
 use crate::Node;
+use std::collections::HashMap;
 use std::ops::{Deref, DerefMut};
 use std::sync::Arc;
 
@@ -24,6 +25,36 @@ impl Nodes {
             Some(list) => Arc::make_mut(list).as_mut_slice(),
             None => &mut [],
         }
+    }
+
+    /// Change each node here and below with `change`, which does the same to a node wherever it
+    /// stands. Lists that several places share are changed once and stay shared.
+    pub fn change_once(nodes: &mut [Node], change: &mut impl FnMut(&mut Node)) {
+        fn go(
+            nodes: &mut [Node],
+            change: &mut impl FnMut(&mut Node),
+            done: &mut HashMap<*const Vec<Node>, [Nodes; 2]>,
+        ) {
+            for node in nodes {
+                change(node);
+                for (list, _) in node.scoped_child_lists_mut() {
+                    let shared = list.0.as_ref().filter(|list| Arc::strong_count(list) > 1);
+                    let Some(at) = shared.map(Arc::as_ptr) else {
+                        go(list.as_mut_slice(), change, done);
+                        continue;
+                    };
+                    if let Some([_, changed]) = done.get(&at) {
+                        list.clone_from(changed);
+                        continue;
+                    }
+                    // The list from before stays, so that no other can have its address.
+                    let before = list.clone();
+                    go(list.as_mut_slice(), change, done);
+                    done.insert(at, [before, list.clone()]);
+                }
+            }
+        }
+        go(nodes, change, &mut HashMap::new());
     }
 
     /// The nodes, each to change.

@@ -431,6 +431,130 @@ fn a_large_program_gives_its_memory_back_before_the_selected_one_compiles() {
     }
 }
 
+/// The passes that choose the shared components hold each repeated fill once. Only the selection
+/// that lowering reads has the nodes of each place.
+#[test]
+fn the_passes_of_admission_hold_a_repeated_fill_once() {
+    let held = |depth: usize| {
+        let calls: String = (0..depth)
+            .map(|i| format!("{}Two{i}(a=a):\n", "  ".repeat(3 + i)))
+            .collect();
+        let pad = "  ".repeat(3 + depth);
+        // A component with a `role` reads its place and is never shared, so each place needs
+        // nodes of its own.
+        let wraps: String = (0..depth)
+            .map(|i| {
+                format!(
+                    "component Two{i}(a: bool):
+  slot
+  view:
+    if a:
+      row role=\"group\" aria-label=\"wide\":
+        children
+    else:
+      column role=\"group\" aria-label=\"narrow\":
+        children
+"
+                )
+            })
+            .collect();
+        let source = format!(
+            "component App:
+  state a = false
+  view:
+    column:
+{calls}{pad}Badge(label=\"one\")
+{pad}Badge(label=\"two\")
+{pad}Row(label=\"three\")
+component Badge(label: string):
+  view:
+    column:
+      text label
+      text label
+component Row(label: string):
+  view:
+    column role=\"group\" aria-label=label:
+      text label
+{wraps}"
+        );
+        let app = App::new();
+        app.write("app.contract", &source);
+        let output = contract(&app.0, &["build", "app.contract", "--target", "web"])
+            .args(["--json", "-o", "app.plan", "--progress"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let mut passes = Vec::new();
+        let mut places = None;
+        for record in &records {
+            if record["phase"] == "select" {
+                places = record["places"].as_u64();
+            } else if record["ended"] == "select" {
+                passes.push((places, record["nodes"].as_u64().unwrap()));
+            }
+        }
+        let (last, passes) = passes.split_last().unwrap();
+        assert!(!passes.is_empty() && passes.iter().all(|p| p.0 == Some(0)));
+        assert_eq!(last.0, Some(1));
+        let most = passes.iter().map(|p| p.1).max().unwrap();
+        (most, last.1)
+    };
+    let (five, seven) = (held(5), held(7));
+    assert!(seven.0 < 50 && seven.0 - five.0 <= 8, "{five:?} {seven:?}");
+    assert!(five.1 > 200 && seven.1 > 3 * five.1, "{five:?} {seven:?}");
+}
+
+/// A compile that leaves out a constant arm takes the selection of the compile before it. A large
+/// one is freed before the warnings and made again.
+#[test]
+fn only_a_small_selection_stays_for_the_next_compile() {
+    // A `Tile` with a `role` is never shared, so its 200 lines stand in each place.
+    let lines = "      text name\n".repeat(200);
+    for (tiles, stays) in [(2, true), (90, false)] {
+        let calls = "      Tile(name=\"a\")\n".repeat(tiles);
+        let source = format!(
+            "component App:
+  view:
+    column:
+      Badge(label=\"one\")
+      Badge(label=\"two\")
+      Choice(on=false)
+{calls}component Badge(label: string):
+  view:
+    column:
+      text label
+      text label
+component Choice(on: bool):
+  view:
+    column role=\"group\" aria-label=\"choice\":
+      if on:
+        text \"On\"
+      else:
+        text \"Off\"
+component Tile(name: string):
+  view:
+    column role=\"group\" aria-label=name:
+{lines}"
+        );
+        let app = App::new();
+        app.write("app.contract", &source);
+        let output = contract(&app.0, &["build", "app.contract", "--target", "web"])
+            .args(["--json", "-o", "app.plan", "--progress"])
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{output:?}");
+        let (records, _) = split(&output);
+        let prune = records.iter().position(|r| r["phase"] == "prune").unwrap();
+        let (first, second) = records.split_at(prune);
+        let selects = |part: &[Value]| part.iter().filter(|r| r["phase"] == "select").count();
+        assert!(selects(first) > 0);
+        assert_eq!(selects(second) == 0, stays, "{tiles}: {second:?}");
+        let warnings = first.iter().find(|r| r["phase"] == "warnings").unwrap();
+        assert_eq!(warnings["kept"].as_u64() > Some(0), stays, "{warnings}");
+    }
+}
+
 #[test]
 fn progress_covers_the_output_of_an_entry() {
     let app = Folder::app(&[

@@ -367,7 +367,7 @@ fn lower_for_port_tier(
     }
     let mut inline;
     let program = if !compile_components
-        && (!checked.expanded.unexpanded.is_empty() || checked.expanded.repeats)
+        && (!checked.expanded.unexpanded.is_empty() || checked.expanded.for_checks())
     {
         inline = check_inline(checked, capture)?;
         Program::Spent(&mut inline)
@@ -637,8 +637,9 @@ fn lower_expanded<'a>(
     // When no definition survives admission, both the declarations and
     // their types must come from the same fully expanded check.
     let used_fallback = selective.is_none() && !full_ex.unexpanded.is_empty();
-    // Lowering gives each place its own nodes. A definition takes them from its own expansion.
-    let places = selective.is_none() && full_ex.repeats;
+    // Lowering gives each place its own nodes, and reads the thunks. A definition takes them from
+    // its own expansion.
+    let places = selective.is_none() && full_ex.for_checks();
     let mut fallback = None;
     let (checked, full_ex) = if used_fallback || places {
         let inline = match whole {
@@ -802,7 +803,27 @@ fn lower_expanded<'a>(
             cx.framing_census = census;
         }
     }
-    let phase = progress::phase("warnings", || []);
+    // Collection envelopes also refer to actions by id outside the ordinary plan.
+    let instances = ordinary.then(|| {
+        selective
+            .as_ref()
+            .map_or(&checked.expanded, |p| &p.expanded)
+            .action_instances
+            .clone()
+    });
+    let carried = !var_tokens.carried_rows().is_empty();
+    let tier = if used_fallback && selective.is_none() {
+        ComponentTier::Inline
+    } else {
+        tier
+    };
+    // The warnings read the checked view, so a selection that no later compile takes ends here.
+    let prepared = selective.filter(|p| {
+        !needs_chrome && !needs_a11y && !carried && reusable && retry.is_some() && p.keeps()
+    });
+    let phase = progress::phase("warnings", || {
+        [("kept", prepared.as_ref().map_or(0, |p| p.nodes()))]
+    });
     let (mut unnamed, described) = warnings::refusals_view(checked.file, full_ex, &cx);
     let described = described.into_iter().filter(|(error, _)| {
         error.id != warnings::described::DIALOG
@@ -838,35 +859,18 @@ fn lower_expanded<'a>(
     if let Some(sites) = &mut sites {
         sites.connect_saved_events(&plan);
     }
-    // Collection envelopes also refer to actions by id outside the ordinary plan.
-    let instances = ordinary.then(|| {
-        selective
-            .as_ref()
-            .map_or(&checked.expanded, |p| &p.expanded)
-            .action_instances
-            .clone()
-    });
     // Only the declarations are read from here on, and pruning expands the view again.
-    let own = if fallback.is_some() {
-        fallback.as_mut()
-    } else {
-        held.own()
+    let own = match &mut fallback {
+        Some(own) => Some(own),
+        None => held.own(),
     };
     if let Some(own) = own.filter(|_| retry.is_some()) {
         own.expanded.root.view = Vec::new();
     }
     let checked = fallback.as_ref().unwrap_or_else(|| held.checked());
-    let carried = !var_tokens.carried_rows().is_empty();
     let pruned = retry.and_then(|options| {
         let checked = pruned(checked, capture, true)?;
-        let tier = if used_fallback && selective.is_none() {
-            ComponentTier::Inline
-        } else {
-            tier
-        };
-        let prepared = selective.filter(|_| {
-            !needs_chrome && !needs_a11y && !carried && reusable && !checked.expanded.too_large
-        });
+        let prepared = prepared.filter(|_| !checked.expanded.too_large);
         Some(Box::new(Pruned {
             checked,
             tier,
@@ -1072,6 +1076,40 @@ component Forecast
             if calls == 32 { 5 } else { 2 * calls + 1 }
         );
     }
+}
+
+/// The checks of a large page hold no thunks. Lowering expands the page again and shares the same
+/// expressions as from a check that has them.
+#[test]
+fn a_large_page_is_lowered_with_its_thunks() {
+    let calls: String = (0..1_500)
+        .map(|i| format!("      Sum(a={i}, b=n)\n"))
+        .collect();
+    // A component with a `role` reads its place, so no call shares a body.
+    let source = format!(
+        "component App
+  state n = 1
+  view
+    column
+{calls}component Sum(a: number, b: number)
+  derive twice = (a + b) * 2
+  derive label = `${{twice}} of ${{twice + a}}`
+  derive long = `${{label}}: ${{label}}`
+  view
+    text long role=\"note\" aria-label=label
+"
+    );
+    let file = contract_syntax::parse(&source).unwrap();
+    let whole = contract_types::check(&file, crate::tags::style).unwrap();
+    let (large, _) = contract_types::check_all_with_holes(&file, false, crate::tags::style, None);
+    let large = large.unwrap();
+    assert!(!whole.expanded.for_checks() && large.expanded.for_checks());
+    let [whole, large] = [whole, large].map(|checked| {
+        let analysis = contract_analyze::check(&checked).unwrap();
+        lower_at_tier(&checked, &analysis, None, ComponentTier::Frames).unwrap()
+    });
+    assert!(whole.component_uses.is_empty() && !whole.derives.is_empty());
+    assert!(whole.encode() == large.encode());
 }
 
 #[test]

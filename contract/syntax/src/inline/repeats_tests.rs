@@ -1,6 +1,9 @@
-use super::{expand_checked, expand_checked_selective, Expanded};
+use super::{
+    expand_checked, expand_checked_selective, expand_selective_sites_with_guards,
+    CallChainInterner, Expanded,
+};
 use crate::SyntaxError;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const WRAPS: &str = "
 type Page = { name: string }
@@ -104,6 +107,36 @@ fn places_that_repeat_a_fill_read_the_same_nodes() {
     }
 }
 
+/// `Both` draws its fill inside the fills of two `Two`s. The draw in the second holds the nodes
+/// of the one in the first, so a repeat of the second stands for instances older than itself.
+#[test]
+fn a_repeat_counts_the_instances_of_an_earlier_draw() {
+    let both = "component Both(b: bool)
+  slot
+  view
+    if b
+      Two(a=b)
+        children
+    else
+      Two(a=b)
+        children
+";
+    let source = page("      Both(b=true)\n        Count()\n") + both;
+    let [(copies, _), (shared, _)] = expand(&source);
+    assert!(shared.repeats);
+    let uses = |ex: &Expanded, name: &str| -> usize {
+        let instances = ex.instances.iter().enumerate();
+        let named = instances.filter(|(_, i)| i.component == name);
+        named.map(|(at, _)| ex.times(at)).sum()
+    };
+    for (name, count) in [("Both", 1), ("Two", 2), ("Count", 4)] {
+        assert_eq!(uses(&copies, name), count, "{name}");
+        assert_eq!(uses(&shared, name), count, "{name}");
+    }
+    let counts = shared.instances.iter().filter(|i| i.component == "Count");
+    assert_eq!(counts.count(), 1);
+}
+
 #[test]
 fn a_place_that_differs_for_the_fill_expands_it() {
     for view in [
@@ -133,5 +166,75 @@ fn a_repeated_fill_counts_toward_the_copy_limit() {
         let [(_, before), (_, after)] = expand(&page(&view));
         assert_eq!(before, after, "{depth}");
         assert_eq!(!before.is_empty(), refused, "{depth}: {before:?}");
+    }
+}
+
+/// Admission reads where each retained call stands. A shared body draws a fill at several places
+/// like the page does.
+#[test]
+fn places_that_repeat_a_fill_retain_the_same_calls() {
+    let view = "      Two(a=true)
+        Two(a=false)
+          Leaf(n=1)
+          Leaf(n=2)
+      Shell()
+";
+    let source = page(view)
+        + "component Leaf(n: number)
+  view
+    text `${n}`
+component Shell
+  view
+    column
+      Two(a=true)
+        Leaf(n=3)
+";
+    let file = crate::parse(&source).unwrap();
+    let (checked, _) = expand_checked(&file, false);
+    let compiled = BTreeSet::from(["Leaf".to_owned(), "Shell".to_owned()]);
+    let none = BTreeMap::new();
+    let select = |repeats| {
+        let (root, called, errors) = expand_selective_sites_with_guards(
+            &file, &compiled, None, true, &checked, &none, repeats,
+        );
+        assert!(errors.is_empty(), "{errors:?}");
+        let mut chains = CallChainInterner::new();
+        let mut calls = |parents: &[u32], instances: &[_]| -> Vec<_> {
+            (parents.iter())
+                .map(|&parent| chains.intern_instance(instances, parent))
+                .collect()
+        };
+        let page = calls(&root.use_parents, &root.instances);
+        let body = calls(
+            &root.body_use_parents["Shell"],
+            &root.body_instances["Shell"],
+        );
+        let shell = called.iter().find(|c| c.name == "Shell").unwrap();
+        let body_view = Expanded {
+            root: shell.clone(),
+            ..Expanded::default()
+        };
+        let views = [written(&root), written(&body_view)];
+        (views, page, body, root.repeats, root.instances.len())
+    };
+    let (views, page, body, repeats, held) = select(true);
+    let (own_views, own_page, own_body, own_repeats, own_held) = select(false);
+    assert!(repeats && !own_repeats && held < own_held);
+    assert_eq!(views, own_views);
+    assert_eq!((page.len(), body.len()), (9, 2));
+    assert_eq!((page, body), (own_page, own_body));
+}
+
+#[test]
+fn only_a_large_page_leaves_its_thunks_out_of_the_checks() {
+    for (calls, out) in [(2_000, false), (4_200, true)] {
+        let view = "      Label(n=1 + 1)\n".repeat(calls);
+        let source = page(&view) + "component Label(n: number)\n  view\n    text `${n}`\n";
+        let [(own, _), (checked, _)] = expand(&source);
+        assert_eq!(own.thunks.len(), calls);
+        assert!(!own.for_checks());
+        assert_eq!(checked.for_checks(), out);
+        assert_eq!(checked.thunks.len(), if out { 0 } else { calls });
+        assert_eq!(own.root.view, checked.root.view);
     }
 }

@@ -515,7 +515,16 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
-Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check reads such a view once for all its places. A plan needs a copy for each place where the components can't share a body. Add `--progress` to see how far a build gets:
+Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
+
+The type check and those passes still copy `children` into each place in cases such as these:
+
+- The places can show at the same time, as two `children` in one `column` do.
+- A `for` stands between the place and the `if` or `match`.
+- `children` contains a component with a `resource` or a `task`, or calls `localId`.
+- The app declares a `collection`.
+
+Add `--progress` to see how far a build gets:
 
 ```sh
 contract build app.contract --target web --json --progress 2> progress.txt
@@ -531,22 +540,22 @@ EXACT_FRAMING_PROGRESS {"provisional":true,"ended":"check","ms":94,"nodes":100,"
 - `phase` is written when a phase begins and `ended` when it ends. A `phase` without its `ended` was still running.
 - `ms` is how long the phase took, and `rss_mib` is the memory of the whole process at that line, in MiB. Windows leaves out `rss_mib`. macOS starts `ps` to read it for each line, so a phase that writes several lines takes a little longer there.
 - `routes` counts the rows of `routes`, and `screens` counts those that open a component. `arms` is how many copies of screens the `outlet` holds. Routes that open one screen in the same way share an arm.
-- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that one call draws in several branches count once. After `lower`, every copy in the plan counts.
+- `nodes`, `instances` and `resources` are the size of the view that the compiler holds after a phase. After `check`, `children` that several branches share count once. After `lower`, every copy in the plan counts.
 
 The phases come in this order. `inputs` and `select` run inside `admit`. A phase can be missing or come more than once.
 
 | Phase | Work |
 | --- | --- |
 | `load` | Reads the files. |
-| `check` | Copies every component into its calls and checks the types. `children` in several branches are copied once. |
+| `check` | Copies every component into its calls and checks the types. Branches share one copy of `children` where they can. |
 | `analyze` | Checks the rules that need the whole app. |
 | `evaluate` | Runs asserts and lists the pages of `pages=`. |
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
-| `select` | Copies the view again, with the shared bodies left out. |
+| `select` | Copies the view again, with the shared bodies left out. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
-| `warnings` | Looks for warnings in the full view. |
+| `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
 | `finish` | Checks the plan against `app.json` and the host. |
 | `typescript` | Checks and bundles `app.ts`. |

@@ -6,8 +6,9 @@ use crate::components::{
     SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, places_scroller, propagate_dimension_props, prune_elements,
-    reads_rows, Selection, SiteFilter, UseContexts, ID_REFS,
+    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
+    propagate_dimension_props, prune_elements, reads_rows, Selection, SiteFilter, UseContexts,
+    ID_REFS,
 };
 use crate::components_empty;
 use crate::components_frames::{
@@ -545,6 +546,15 @@ pub(crate) fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> 
 }
 
 impl Prepared {
+    /// Whether the compile of the page without its constant arms can keep this ([`keeps`]).
+    pub(crate) fn keeps(&self) -> bool {
+        keeps(&self.expanded)
+    }
+
+    pub(crate) fn nodes(&self) -> usize {
+        Node::walk(&self.expanded.root.view).count()
+    }
+
     /// A shared body reads a parameter where the full expansion saw a literal.
     pub(crate) fn has_constant_condition(&self) -> bool {
         has_constant_arm(&self.expanded.root) || shared_constant(&self.called, &self.keep)
@@ -978,6 +988,7 @@ pub(crate) fn prepare_with_expanded_tier(
         .collect();
     let boxed = |name: &str| options.in_box.contains(name);
     let mut allowed_sites: Option<SiteFilter> = None;
+    let shares = mostly_repeats(expanded);
     let mut initial = None;
     let mut unfiltered = None;
     let mut pass = 0;
@@ -1013,27 +1024,32 @@ pub(crate) fn prepare_with_expanded_tier(
             })
         };
         let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
-        let (ex, called, errors) = match reused {
+        let guards = empty_guard_props.clone();
+        let select = |repeats: bool| {
+            #[cfg(test)]
+            EXPANSIONS.set(EXPANSIONS.get() + 1);
+            let phase = contract_syntax::progress::phase("select", || {
+                let places = usize::from(!repeats);
+                [("pass", pass), ("retained", keep.len()), ("places", places)]
+            });
+            let (ex, mut called, errors) =
+                contract_syntax::inline::expand_selective_sites_with_guards(
+                    file,
+                    &keep,
+                    Some(&retain),
+                    capture_callers,
+                    expanded,
+                    &guards,
+                    repeats,
+                );
+            crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
+            phase.end(|| ex.counts());
+            (ex, called, errors)
+        };
+        // A pass reads only the contexts of the calls, which places that share nodes have too.
+        let (mut ex, mut called, mut errors) = match reused {
             Some((ex, called)) => (ex, called, Vec::new()),
-            None => {
-                #[cfg(test)]
-                EXPANSIONS.set(EXPANSIONS.get() + 1);
-                let phase = contract_syntax::progress::phase("select", || {
-                    [("pass", pass), ("retained", keep.len())]
-                });
-                let (ex, mut called, errors) =
-                    contract_syntax::inline::expand_selective_sites_with_guards(
-                        file,
-                        &keep,
-                        Some(&retain),
-                        capture_callers,
-                        expanded,
-                        &empty_guard_props,
-                    );
-                crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
-                phase.end(|| ex.counts());
-                (ex, called, errors)
-            }
+            None => select(shares),
         };
         let mut chains = contract_syntax::inline::CallChainInterner::new();
         // An arm that left a body took its scrollers along.
@@ -1342,6 +1358,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 && allowed_sites.is_none()
                 && nested_inputs.is_empty()
                 && errors.is_empty()
+                && keeps(&ex)
             {
                 initial = Some(Box::new((keep, (ex, called))));
             }
@@ -1353,7 +1370,11 @@ pub(crate) fn prepare_with_expanded_tier(
         match site_step(&contexts, body_sites, allowed_sites.as_ref(), &site_filter) {
             SiteStep::Ready => {}
             SiteStep::Filter => {
-                if expanded.decided_arms && allowed_sites.is_none() && errors.is_empty() {
+                if expanded.decided_arms
+                    && allowed_sites.is_none()
+                    && errors.is_empty()
+                    && keeps(&ex)
+                {
                     unfiltered = Some(Box::new((ex, called)));
                 }
                 allowed_sites = Some(site_filter);
@@ -1396,6 +1417,11 @@ pub(crate) fn prepare_with_expanded_tier(
                 allowed_sites = None;
                 continue;
             }
+        }
+        // Lowering gives each place its own nodes.
+        if ex.repeats {
+            drop((ex, called));
+            (ex, called, errors) = select(false);
         }
         let places = |instances: &[u32]| -> usize {
             (instances.iter().map(|&at| expanded.times(at as usize))).sum()

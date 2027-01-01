@@ -21,10 +21,7 @@ pub(crate) fn starts_from_request(components: &[Component], ex: &Expanded) -> Ve
     }
     let root = &ex.root;
     let name = |n: u32| ex.instances[n as usize].component.as_str();
-    let read = |n: &str| {
-        (root.derives.iter().find(|d| d.name == n).map(|d| &d.expr))
-            .or_else(|| ex.thunks.iter().find(|t| t.name == n).map(|t| &t.expr))
-    };
+    let read = |n: &str| root.derives.iter().find(|d| d.name == n).map(|d| &d.expr);
     let refusal = |request: &str, state: &str, child: &str, span| {
         let shown = |n: &str| n.split('#').next().unwrap_or_default().to_string();
         let (kind, seen, told) = match root.mutations.iter().any(|m| m.name == request) {
