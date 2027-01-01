@@ -71,6 +71,24 @@ component Search:
       text (typing ? "Typing" : "Not typing")
 ```
 
+On the web, put `autofocus=true` on the field you want someone to type in when it appears. Here, choosing Custom moves focus from the list to the new field.
+
+```contract
+component App:
+  state kind = "none"
+  action pick(value: string):
+    kind = value
+  view:
+    column:
+      select value=kind change=pick aria-label="Kind":
+        option "None" value="none"
+        option "Custom" value="custom"
+      if kind == "custom":
+        input autofocus=true aria-label="Custom name"
+```
+
+If the same action shows a field and calls `showModal("editor")`, the field with `autofocus=true` in that dialog gets focus even when a button comes first. To focus the dialog itself, put `autofocus=true` on the `dialog` instead.
+
 - The web, iOS, Android, macOS, Linux and Windows send `focus` and `blur`. On Windows only a text `input` and a `textarea` send them, also when the person switches to another window and back. On iOS a text field sends them. A button, link, checkbox, switch or `view` with `press` there sends them when [keyboard focus](contract-grammar.md#focus) reaches or leaves it, for example on iPad with a hardware keyboard. Use `press` to hear a tap on a button. On Android a text field and a [canvas or box that takes keys](#type-into-a-canvas) send them.
 - On iOS only a text field starts with `autofocus`. On Android a canvas or box that takes keys does too. Every host carries out `focus("id")` and `blur()`. On iOS and Android, `focus("id")` reaches a text field, the [canvases and boxes that take keys](#type-into-a-canvas) and, [under some conditions](accessibility.md#focus), a button, link, checkbox or switch. On both hosts, the caret goes after the text of the field. A read-only field takes the focus too, except a `textarea` on iOS.
 - On the web, iOS, macOS and Android, a field with `opacity=0` still takes focus and typing, so it can receive the keyboard for something you draw yourself. On iOS and Android a tap passes through it, so call `focus("id")` from the element behind it.

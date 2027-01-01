@@ -136,6 +136,7 @@ paths = [
     "web/tests/restore-browser.test.mjs",
     "web/tests/sign-out-windows-browser.test.mjs",
     "web/tests/support/browser.mjs",
+    "web/tests/support/command-autofocus.mjs",
     "web/tests/support/maplibre.js",
     "web/tests/support/media-apps.mjs",
     "web/tests/support/modal-live-rows.mjs",

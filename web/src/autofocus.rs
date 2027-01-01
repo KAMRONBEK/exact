@@ -1,4 +1,4 @@
-//! `autofocus` on an element that mounts after the page has opened.
+//! `autofocus` when an element mounts or a dialog opens.
 
 use crate::{
     control::unconditional,
@@ -8,18 +8,40 @@ use crate::{
     routes::select_template,
 };
 use exact_kernel_style::PropId;
+use exact_plan::NodesRow;
+
+/// Each possible focus request and whether its binding can change.
+fn requests<'a>(plan: &'a Plan) -> impl Iterator<Item = (NodesRow, bool)> + 'a {
+    plan.view_nodes().filter_map(|(site, node)| {
+        let binding = binding(plan, site, PropId::Autofocus)?;
+        let value = crate::expr::constant(plan, binding.expr, &Default::default())
+            .and_then(|value| value.as_bool());
+        (value != Some(false)).then_some((node, value.is_none()))
+    })
+}
 
 /// Whether an element with `autofocus` can mount later. `all` counts those that another document of
 /// the site shows.
 pub(crate) fn mounts_later(plan: &Plan, all: bool) -> bool {
-    plan.view_nodes().any(|(site, node)| {
-        binding(plan, site, PropId::Autofocus).is_some_and(|b| {
-            crate::expr::constant(plan, b.expr, &Default::default())
-                .and_then(|value| value.as_bool())
-                != Some(false)
-        }) && !unconditional(plan, &node)
-            && (all || crate::regions::emitted_node(plan, &node))
+    requests(plan).any(|(node, _)| {
+        !unconditional(plan, &node) && (all || crate::regions::emitted_node(plan, &node))
     })
+}
+
+pub(crate) fn dialog_target(plan: &Plan, transaction: bool) -> bool {
+    let dialog = |node: &NodesRow| plan_element(plan, node).is_ok_and(|(tag, _)| tag == "dialog");
+    let mut pending = Vec::new();
+    for (node, dynamic) in requests(plan) {
+        if dialog(&node) {
+            return true;
+        }
+        if transaction && (dynamic || !unconditional(plan, &node)) {
+            pending.push((node.parent, node.arm));
+        }
+    }
+    plan.ancestors_of(pending.into_iter())
+        .into_iter()
+        .any(|id| dialog(&plan.node(id)))
 }
 
 /// Whether an arriving page focuses its `autofocus` element before its heading.
@@ -38,6 +60,10 @@ fn script(plan: &Plan, root: &str, embed: bool) -> String {
         .nodes
         .iter()
         .any(|node| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog"));
+    let select = plan
+        .view_nodes()
+        .any(|(_, node)| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "select"));
+    let source = select_template(&source, "select", select);
     let source = select_template(&source, "dialog", dialog);
     let source = select_template(&source, "late-field", late);
     crate::events::compact_script(&source.replace("/*root*/null", root))

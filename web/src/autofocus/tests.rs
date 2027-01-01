@@ -31,6 +31,38 @@ fn only_a_page_that_can_mount_an_autofocus_element_brings_the_script() {
 }
 
 #[test]
+fn only_an_open_command_for_a_page_with_dialog_autofocus_needs_the_helper() {
+    for mounted in [false, true] {
+        let manifest = format!(
+            r#"{{"app":{{"id":"dev.exact.test","name":"Test"}},"web_mounted_references":{mounted}}}"#
+        );
+        for (command, autofocus) in [("close", true), ("showModal", false), ("showModal", true)] {
+            let source = format!(
+                r#"component App:
+  action act:
+    {command}("panel")
+  action dismiss:
+    close("panel")
+  view:
+    column:
+      button "Act" press=act
+      dialog id="panel" aria-label="Panel" autofocus={autofocus}:
+        button "Dismiss" press=dismiss
+"#
+            );
+            let (dir, result) = crate::tests::build_app(&manifest, &source, false);
+            assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+            let page = std::fs::read_to_string(dir.path().join("out/index.html")).unwrap();
+            assert_eq!(
+                page.contains("function showFocusedDialog("),
+                command == "showModal" && autofocus,
+                "{command}, mounted={mounted}, autofocus={autofocus}"
+            );
+        }
+    }
+}
+
+#[test]
 fn an_embedded_module_stops_watching_when_it_ends() {
     let (_dir, mut request) = crate::regressions_tests::fixture(&editor(FIELD));
     request.development = false;
