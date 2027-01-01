@@ -19,16 +19,14 @@ fn resized(job: &mut LayoutJob, root: NodeKey, widths: &[i32]) -> Vec<u32> {
     widths.iter().map(turn).collect()
 }
 
-/// None of the resizes settles the page, and the next edit does it once, at the last width.
+/// The resize does not settle the page, and the next edit does it once, at the last width.
 #[test]
 fn an_edit_after_early_resizes_ends_in_its_text() {
     let (mut job, root, texts, _) = page();
     resized(&mut job, root, &[600]);
-    let widths = [90, 300, 120];
-    for (width, spent) in widths.into_iter().zip(resized(&mut job, root, &widths)) {
-        let (mut fresh, root, ..) = page();
-        assert!(spent <= resized(&mut fresh, root, &[width])[0], "{width}");
-    }
+    let (mut fresh, new, ..) = page();
+    let spent = resized(&mut job, root, &[120])[0];
+    assert!(spent <= resized(&mut fresh, new, &[120])[0]);
     assert_fresh_at(&job, 120, |_| ());
     let before = job.accepted_root().unwrap();
     job.begin_txn();
@@ -225,4 +223,93 @@ fn an_undone_turn_leaves_no_answer_in_boxes_it_gave_a_page_that_waits() {
             .height
     };
     assert_eq!(height(settled), height(text));
+}
+
+/// Begins a turn that changes nothing and returns whether the roots still wait in it.
+fn still_wait(job: &mut LayoutJob, roots: &[NodeKey]) -> bool {
+    let layouts = |job: &LayoutJob| -> Vec<_> {
+        let layout = |&root| job.accepted_fragment(root).unwrap();
+        roots.iter().map(layout).collect()
+    };
+    let before = layouts(job);
+    job.begin_txn();
+    let after = layouts(job);
+    accept(job);
+    let kept = core::iter::zip(before, after).map(|(a, b)| a == b);
+    let kept: Vec<_> = kept.collect();
+    assert!(kept.iter().all(|&k| k == kept[0]), "only some have settled");
+    kept[0]
+}
+
+/// A page whose host shows none of its sizes is laid out again in two turns, and settles before the
+/// next. Each resize from there costs what it does in a page that its host has settled.
+#[test]
+fn a_page_settles_before_its_third_early_resize() {
+    let (mut job, root, texts, _) = page();
+    let (mut settled, same, ..) = page();
+    for width in [600, 300, 120] {
+        for _ in 0..4 {
+            // Turns that lay nothing out do not count.
+            assert!(width == 600 || still_wait(&mut job, &[root]), "{width}");
+        }
+        resized(&mut job, root, &[width]);
+        resized(&mut settled, same, &[width]);
+    }
+    settled.settle();
+    assert!(!still_wait(&mut job, &[root]), "it waits for a third");
+    let widths = [90, 300, 500, 90, 250];
+    let spent = resized(&mut job, root, &widths[..1]);
+    assert_fresh_at(&job, 90, |_| ());
+    assert_eq!(spent, resized(&mut settled, same, &widths[..1]));
+    for width in &widths[1..] {
+        let now = resized(&mut job, root, core::slice::from_ref(width));
+        assert_eq!(now, resized(&mut settled, same, &[*width]), "{width}");
+        assert_fresh_at(&job, *width, |_| ());
+    }
+    assert!(still_wait(&mut job, &[root]), "it settles once");
+    job.begin_txn();
+    job.txn_set_text(texts[0], WORDS.into());
+    resize(&mut job, root, 250);
+    accept(&mut job);
+    assert_fresh_at(&job, 250, |job| job.txn_set_text(texts[0], WORDS.into()));
+}
+
+/// The turns count, not the roots that one lays out, and the roots settle together. A root that is
+/// new then waits as long as they did.
+#[test]
+fn roots_that_wait_settle_before_the_third_turn_that_resizes_any() {
+    let mut tree = SimpleTree::default();
+    let root = |tree: &mut SimpleTree| {
+        let root = tree.insert(None, block());
+        let text = tree.insert(Some(root), block());
+        tree.set_text(text, WORDS.into());
+        root
+    };
+    let roots = [root(&mut tree), root(&mut tree)];
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, registry());
+    job.set_shaper(Some(Box::new(DeterministicShaper::default())));
+    let turn = |job: &mut LayoutSession, roots: &[NodeKey], width| {
+        job.begin_txn();
+        for &root in roots {
+            resize(job, root, width);
+        }
+        accept(job);
+    };
+    turn(&mut job, &roots, 600);
+    turn(&mut job, &roots, 300);
+    assert!(still_wait(&mut job, &roots));
+    turn(&mut job, &roots[1..], 90);
+    assert!(!still_wait(&mut job, &roots));
+
+    job.begin_txn();
+    let new = job.txn_insert(None, block());
+    let text = job.txn_insert(Some(new), block());
+    job.txn_set_text(text, WORDS.into());
+    resize(&mut job, new, 600);
+    accept(&mut job);
+    for width in [300, 90] {
+        assert!(still_wait(&mut job, &[new]), "{width}");
+        turn(&mut job, &[new], width);
+    }
+    assert!(!still_wait(&mut job, &[new]));
 }

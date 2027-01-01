@@ -749,8 +749,7 @@ impl LayoutJob {
     pub fn begin_txn(&mut self) {
         finished!(self, "begin_txn", "layout");
         self.cancel();
-        // The caches hold answers of the undone turn or of the other environment.
-        if self.state.deferred.disturbed() {
+        if self.state.deferred.settles_before_turn() {
             self.settle();
         }
         self.open_txn();

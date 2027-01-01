@@ -12,6 +12,10 @@ use core::num::NonZeroU64;
 use core::ops::Range;
 use exact_sort::SmallSort;
 
+/// How many turns may lay a root out again while it waits to settle. Each can cost nine times what
+/// it would in a settled root. Settling can cost more than several of them, so it waits for a few.
+const EARLY_RESIZES: u8 = 2;
+
 #[derive(Default)]
 pub(crate) struct Deferred {
     /// Roots whose accepted layout recorded nothing below them.
@@ -34,6 +38,10 @@ pub(crate) struct Deferred {
     env: Option<EnvRevision>,
     /// The environment changed or a turn was undone while a root waited to settle.
     disturbed: bool,
+    /// The turns, from the first layout on, that laid out a root which then waited to settle.
+    turns: u8,
+    /// This turn is one more of them.
+    laid_out: bool,
     /// A root that waits to settle is being laid out where nothing below it changed.
     pub(crate) early: bool,
     /// The root that settles: its pass takes nothing from the layout it replaces.
@@ -255,9 +263,17 @@ impl Deferred {
         self.disturbed |= !self.roots.is_empty();
     }
 
+    /// Before a turn: whether the roots that wait settle now. The caches hold answers of an undone
+    /// turn or of the other environment, or [`EARLY_RESIZES`] turns have laid the roots out again.
+    pub(super) fn settles_before_turn(&mut self) -> bool {
+        self.turns += u8::from(core::mem::take(&mut self.laid_out));
+        self.disturbed || self.turns > EARLY_RESIZES
+    }
+
+    /// A root is laid out that waits to settle.
     #[inline]
-    pub(crate) fn disturbed(&self) -> bool {
-        self.disturbed
+    pub(super) fn note_waiting(&mut self) {
+        self.laid_out = true;
     }
 
     /// Before another layout of a root that waits to settle. It notes the boxes that it declines
@@ -995,6 +1011,7 @@ impl LayoutJob {
             assert!(self.state.settled_all(&self.tree, node), "{node:?}");
         }
         self.state.deferred.disturbed &= !self.state.deferred.roots.is_empty();
+        (self.state.deferred.turns, self.state.deferred.laid_out) = (0, false);
         // A box that no root asked for must not send a later pass to a frame.
         self.state.deferred.framed = HashMap::new();
         // The layouts it replaced, which no host holds.

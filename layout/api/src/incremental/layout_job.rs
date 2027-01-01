@@ -61,6 +61,9 @@ impl LayoutJob {
         if !work.record_observations && !deferred {
             self.state.deferred.roots.push(node);
         }
+        if !work.record_observations {
+            self.state.deferred.note_waiting();
+        }
         let env = match &kind {
             QuestionKind::Layout(space) | QuestionKind::Measure(space) => space.env,
             QuestionKind::Intrinsic(input) => input.env,

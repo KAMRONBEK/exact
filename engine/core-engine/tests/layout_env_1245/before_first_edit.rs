@@ -64,13 +64,15 @@ fn styles_that_follow_the_size_change_with_it() {
         if acknowledged {
             sync_snapshot(&mut engine, &mut scene);
         }
-        for (size, inset) in [(WIDE, 0.), (NARROW, 0.), (WIDE, 30.), (NARROW, 0.)] {
+        let sizes = [(WIDE, 0.), (NARROW, 30.), (WIDE, 30.), (NARROW, 0.)];
+        for (turn, (size, inset)) in sizes.into_iter().enumerate() {
             let mut size = sample(size);
             size.safe_area.top = inset;
             assert_eq!(engine.resize_with_sample(size), Verdict::Accepted);
-            // A layout that goes on from no records counts none of its questions.
+            // A layout that goes on from no records counts none of its questions. Two do so before the
+            // page is acknowledged.
             let whole = engine.work().unwrap().1.solver_questions == 0;
-            assert_eq!(whole, !acknowledged, "{size:?}");
+            assert_eq!(whole, !acknowledged && turn < 2, "{size:?}");
             if acknowledged {
                 sync_snapshot(&mut engine, &mut scene);
                 assert_eq!(shown(&mut engine, &scene), as_new(&plan, size));
