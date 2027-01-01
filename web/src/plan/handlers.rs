@@ -6,7 +6,37 @@ use crate::events::{disposition, passive, Disposition};
 /// The id belongs to the action. Bound arguments have none.
 pub(crate) fn visit_actions(
     plan: &RawPlan,
+    pending: Vec<ActionsId>,
+    emit: impl FnMut(Option<ActionsId>, Code),
+) {
+    visit_selected(plan, pending, |_| true, emit);
+}
+
+impl Plan<'_> {
+    /// Direct calls are already inputs of the bytecode walk. Only a component
+    /// callback needs the caller to supply its target.
+    pub(crate) fn called_bodies(
+        &self,
+        actions: impl Iterator<Item = ActionsId>,
+        shows: impl Fn(&exact_plan::ComponentUsesRow) -> bool,
+    ) -> Vec<Code> {
+        if self.component_use_actions.is_empty() {
+            return actions.map(|id| self.action(id).body).collect();
+        }
+        let mut roots = Vec::new();
+        visit_selected(self, actions.collect(), shows, |id, body| {
+            if id.is_some() {
+                roots.push(body);
+            }
+        });
+        roots
+    }
+}
+
+fn visit_selected(
+    plan: &RawPlan,
     mut pending: Vec<ActionsId>,
+    shows: impl Fn(&exact_plan::ComponentUsesRow) -> bool,
     mut emit: impl FnMut(Option<ActionsId>, Code),
 ) {
     let mut seen = BTreeSet::new();
@@ -15,10 +45,10 @@ pub(crate) fn visit_actions(
             continue;
         }
         if let Some((def, slot)) = plan.component_action_prop(action) {
-            let frames = plan
-                .component_use_frames
-                .iter()
-                .filter(|f| plan.component_use(f.use_id).def == def);
+            let frames = plan.component_use_frames.iter().filter(|f| {
+                let call = plan.component_use(f.use_id);
+                call.def == def && shows(call)
+            });
             for id in frames.filter_map(|f| f.action_args.iter().nth(slot as usize)) {
                 let passed = plan.component_use_action(id);
                 for arg in passed.curried.iter() {

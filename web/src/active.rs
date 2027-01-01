@@ -1148,53 +1148,36 @@ pub(crate) fn resource_inputs<'a>(
 }
 
 pub(crate) fn handler_roots(plan: &Plan, include: impl Fn(EventKind) -> bool) -> Vec<Code> {
-    plan.view_handlers()
+    let actions = plan
+        .view_handlers()
         .filter(|h| include(h.event))
-        .map(|h| h.action)
-        .chain(plan.component_use_actions.iter().map(|a| a.target))
-        .map(|id| plan.action(id).body)
-        .collect()
+        .map(|h| h.action);
+    plan.called_bodies(actions, |call| plan.baked_path(plan.caller_arm(call)))
 }
 
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
-        let nodes = plan.view_nodes();
-        written_by(plan, nodes.flat_map(|(_, node)| node.handlers.iter()))
+        let actions = action_roots(plan, |_, arm| plan.baked_path(arm));
+        stores(plan, actions, false)
     })
 }
 
-/// The slots that these handlers, or an action without a handler, can write.
-pub(crate) fn written_by(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
-    let passed = plan.component_use_actions.iter().map(|a| a.target);
-    written_through(plan, handlers, passed)
-}
-
-/// The slots that the page whose view is `plan` can write. An action that a component call passes
-/// counts where that call shows.
-pub(crate) fn written_on(plan: &Plan, handlers: impl Iterator<Item = HandlersId>) -> BTreeSet<u32> {
-    let frames = plan.component_use_frames.iter().filter(|frame| {
-        let call = plan.component_use(frame.use_id);
-        crate::regions::included(plan, call.parent, call.arm)
-    });
-    let passed = frames
-        .flat_map(|frame| frame.action_args.iter())
-        .map(|id| plan.component_use_actions[id.0 as usize].target);
-    written_through(plan, handlers, passed)
-}
-
-fn written_through(
+/// A handler and each call that supplies one of its callbacks must be in the view.
+/// Timers and replies can run without a handler.
+pub(crate) fn action_roots(
     plan: &Plan,
-    handlers: impl Iterator<Item = HandlersId>,
-    passed: impl Iterator<Item = exact_plan::ActionsId>,
-) -> BTreeSet<u32> {
-    let actions = handlers
+    shows: impl Fn(Option<NodesId>, Option<ArmsId>) -> bool,
+) -> Vec<Code> {
+    let actions = plan
+        .nodes
+        .iter()
+        .filter(|node| !node.handlers.is_empty() && shows(node.parent, node.arm))
+        .flat_map(|node| node.handlers.iter())
         .map(|id| plan.handler(id).action)
-        .chain(passed)
         .chain(plan.facts.replies.actions())
         .chain(plan.timers.iter().map(|t| t.action))
         .chain(plan.eventless_actions());
-    let bodies = actions.map(|id| plan.action(id).body).collect();
-    stores(plan, bodies, false)
+    plan.called_bodies(actions, |call| shows(call.parent, plan.caller_arm(call)))
 }
 
 pub(crate) fn stores(plan: &Plan, bodies: Vec<Code>, mutations: bool) -> BTreeSet<u32> {

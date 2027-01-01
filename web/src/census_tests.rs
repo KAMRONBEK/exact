@@ -233,6 +233,14 @@ fn seeded_emitter_omissions_fail_the_same_census() {
             .remove(0);
         assert!(refusal.message.contains("Unaccounted"), "{refusal:?}");
         assert!(refusal.message.contains(key), "{refusal:?}");
+        let at = refusal.range.as_ref().expect("a line in the app");
+        match key {
+            "property 2:href" => assert_eq!(at.line, 28),
+            "resource 0" => assert_eq!(at.line, 11),
+            _ => assert!(at.line > 0),
+        }
+        let fix = &refusal.fixes[0].title;
+        assert!(fix.contains("report") || fix.contains("=="), "{refusal:?}");
         println!("seed refused: {}", refusal.message);
     }
 }
@@ -382,6 +390,94 @@ component Card:
             assert_eq!(result.exit_code, 0, "{source}\n{:?}", result.findings);
         }
     }
+}
+
+#[test]
+fn passing_an_action_without_calling_it_keeps_the_page_static() {
+    let cards = r#"component App:
+  state n = 0
+  action add:
+    n = n + 1
+  view:
+    column:
+      text n.toString()
+      Card(label="One", pick=add)
+      Card(label="Two", pick=add)
+component Card(label: string, pick: action):
+  view:
+    column padding=12:
+      text label font-size=18
+"#;
+    let forwarded = cards.replace(
+        "    column padding=12:",
+        r#"    Label(label=label, pick=pick)
+component Label(label: string, pick: action):
+  view:
+    column padding=12:"#,
+    );
+    let slots = cards
+        .replace("pick=add)", "pick=add):\n        text n.toString()")
+        .replace("pick: action):", "pick: action):\n  slot")
+        + "      children\n";
+    let condition = cards
+        .replace("  action add:", "  derive initial = n == 0\n  action add:")
+        .replace(
+            "text n.toString()",
+            "if initial:\n        text n.toString()",
+        );
+    let command = cards
+        .replace("    n = n + 1", "    n = n + 1\n    showModal(\"prompt\")")
+        .replace(
+            "      text n.toString()",
+            "      dialog id=\"prompt\" aria-label=\"Prompt\":\n        text \"Hello\"\n      text n.toString()",
+        );
+    for source in [cards, &forwarded, &slots, &condition, &command] {
+        let (_temp, request) = crate::regressions_tests::fixture(source);
+        let html = crate::tests::publish(&request.app, &request.out);
+        for text in [">0<", ">One<", ">Two<"] {
+            assert!(html.contains(text), "{html}");
+        }
+        if source == slots {
+            assert_eq!(html.matches(">0<").count(), 3);
+        }
+        assert!(!html.contains("<script"), "{source}");
+    }
+}
+
+#[test]
+fn a_handler_reaches_only_the_action_prop_it_calls_through_a_wrapper() {
+    let raw = contract::compile(
+        r#"component App:
+  state n = 0
+  state m = 0
+  action add:
+    n = n + 1
+  action other:
+    m = m + 1
+  view:
+    column:
+      text `${n} ${m}`
+      Card(pick=add, skip=other)
+      Card(pick=add, skip=other)
+component Card(pick: action, skip: action):
+  view:
+    Choice(accept=pick, cancel=skip)
+component Choice(accept: action, cancel: action):
+  action choose:
+    accept()
+  view:
+    button "Pick" press=choose
+"#,
+    )
+    .unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    assert!(!plan.component_use_actions.is_empty());
+    let written = crate::active::writable(&plan);
+    let names: Vec<_> = written
+        .iter()
+        .map(|&id| plan.str(plan.slots[id as usize].name))
+        .collect();
+    assert_eq!(names, ["n"]);
 }
 
 /// Each page of this app has a document of its own, which starts from the first values.

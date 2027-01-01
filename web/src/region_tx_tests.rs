@@ -951,13 +951,17 @@ source fetchItem(id: string) -> Item:
     let incomplete = incomplete.replace("if page == \"second\"", "if page != \"home\"");
     let (_, refused) = crate::tests::build_app(manifest, &incomplete, false);
     assert_ne!(refused.exit_code, 0);
-    let reason = &refused.findings[0].message;
+    let finding = &refused.findings[0];
+    let reason = &finding.message;
     assert!(
-        reason.starts_with("Unaccounted plan items")
+        reason.contains("Unaccounted plan items")
             && reason.contains("binding ")
             && reason.contains("handler "),
         "{reason}"
     );
+    let at = finding.range.as_ref().unwrap();
+    assert_eq!(&incomplete[at.start..at.end], r#"if page != "home""#);
+    assert!(finding.fixes[0].title.contains("=="), "{finding:?}");
 }
 
 #[test]

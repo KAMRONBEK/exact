@@ -331,12 +331,7 @@ pub(crate) fn command_roots(plan: &Plan) -> Vec<Code> {
     if plan.facts.cold_region.is_some() {
         return crate::regions::codes(plan);
     }
-    let mut roots = crate::active::handler_roots(plan, |_| true);
-    let replies = plan.eventless_actions();
-    let timers = plan.timers.iter().map(|t| t.action);
-    let actions = replies.chain(timers).chain(plan.facts.replies.actions());
-    roots.extend(actions.map(|id| plan.action(id).body));
-    roots
+    crate::active::action_roots(plan, |_, arm| plan.baked_path(arm))
 }
 
 /// The declared sounds that a web page can play: each literal source, or every sound once a
