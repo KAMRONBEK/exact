@@ -9,7 +9,7 @@ use std::{
     rc::Rc,
 };
 
-const CHUNK: usize = 1 << 20;
+pub(crate) const CHUNK: usize = 1 << 20;
 
 /// Rings of persistently mapped staging pages by size. Each size keeps at most three times its count in the last
 /// accepted upload frame (LLP 1187 D2); a chunk returns only after its submission completed.

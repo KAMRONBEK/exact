@@ -270,7 +270,9 @@ impl Context {
     ) -> std::result::Result<Buffer, Error> {
         let info = vk::BufferCreateInfo::default().size(size).usage(usage);
         let (handle, needs, dedicated) = self.unbound_buffer(&info)?;
-        let scheme = if dedicated {
+        // A block of the allocator has 4 MB or more, and what draws only pages has one chunk of 1 MB for uploads.
+        let chunk = location != MemoryLocation::GpuOnly && size >= crate::transfer::CHUNK as u64;
+        let scheme = if dedicated || chunk {
             AllocationScheme::DedicatedBuffer(handle.raw)
         } else {
             AllocationScheme::GpuAllocatorManaged
