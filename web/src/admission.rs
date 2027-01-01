@@ -39,12 +39,13 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
         true,
         true,
         None,
+        None,
         &mut resolve,
         None,
     ) {
         Ok(Some(Input::TypeScript(inputs, module))) => {
             // Local imports have already been checked against their generated interfaces.
-            module.local_imports
+            module.checked_by_bundler()
                 || matches!(
                     app_data::types::check(&root, plan, map, &inputs, None, None),
                     Ok(None)
@@ -58,7 +59,7 @@ pub fn test_sources_build(app: &Path, plan: &exact_plan::Plan, map: &contract::S
             ..
         })) => {
             ts_inputs.is_empty()
-                || module.local_imports
+                || module.checked_by_bundler()
                 || matches!(
                     app_data::types::check(
                         &root,

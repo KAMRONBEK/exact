@@ -61,6 +61,7 @@ export async function lookup():Promise<
         &mut |p| p.canonicalize(),
         None,
         None,
+        None,
     )
     .unwrap();
     let text = std::str::from_utf8(&m.assets[&m.asset_path]).unwrap();
@@ -75,6 +76,7 @@ export async function lookup():Promise<
         &source_map,
         &mut |p| p.canonicalize(),
         Some(&mut maps),
+        None,
         None,
     )
     .unwrap();
@@ -183,6 +185,7 @@ if(imports!==1)throw Error('Share one import: '+imports);"#
         &mut |p| p.canonicalize(),
         None,
         None,
+        None,
     ) else {
         panic!("expected the wrong argument type to fail")
     };
@@ -220,6 +223,7 @@ export async function lookup(): Promise<string> {
         &plan,
         &source_map,
         &mut |p| p.canonicalize(),
+        None,
         None,
         None,
     )
@@ -272,6 +276,7 @@ export async function near():Promise<string> {
         &plan,
         &source_map,
         &mut |p| p.canonicalize(),
+        None,
         None,
         None,
     )
@@ -421,6 +426,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
             &plan,
             &source_map,
             &mut |p| p.canonicalize(),
+            None,
             None,
             None,
         )

@@ -524,7 +524,7 @@ The limits, events and grants of timers and sockets are those above, with these 
 - If `app.json` lists origins under [`host.web.csp.connect-src`](../../@main/contract/reference/APP-JSON.md#add-tags-to-every-page), the `net.websocket` origins join the list.
 - The build refuses `net.websocket local-network`, `auth` and `rust.module` beside `dataActor`.
 
-In the browser, `app.ts` cannot import npm packages or send HTTP requests unless `app.json` has `"modules": ["app-sources"]`. That line gives the module the [privileges of the page](../../@main/web/DATA.md#trusted-browser-sources), with the browser's `fetch`. Then `pickFiles`, `shareFiles`, `saveFile` and the functions that `dataActor` does not name share one other instance until the page reloads. Without that line, each call of a function that `dataActor` does not name gets an instance of its own.
+With `dataActor` in the browser, `app.ts` cannot import npm packages or send HTTP requests unless `app.json` has `"modules": ["app-sources"]`. That line gives the module the [privileges of the page](../../@main/web/DATA.md#trusted-browser-sources), with the browser's `fetch`. Then `pickFiles`, `shareFiles`, `saveFile` and the functions that `dataActor` does not name share one other instance until the page reloads. Without that line, each call of a function that `dataActor` does not name gets an instance of its own.
 
 Those instances also run the top level of `app.ts`, but they have no timers and no `WebSocket`: `new WebSocket` or `setTimeout` at the top level makes their functions fail with a `ReferenceError`. If `app.ts` has such functions, open the connection in the first call of a source that `dataActor` names.
 
@@ -1252,8 +1252,34 @@ For a web-only cache, queue or image, enable `"modules": ["app-sources"]` in `ap
 
 `app.ts` imports other files of the app by relative path, with named imports, such as `import { words } from "./text"`. The path can also end in `.ts`, as in `"./text.ts"`, on every host.
 
-- To run on every host, import only `.ts` files inside the app folder with named imports.
-- Without `app-sources`, the web refuses packages from `node_modules`, default exports, re-exports and `import()`. Native builds can bundle pure packages from `node_modules` and accept default exports and re-exports inside imported files.
+For a pure calculation, install a package in the app folder and import the functions you need by name. For example, run `npm install viem@2.57.20` and put this in `app.ts`.
+
+```ts
+import { keccak256, toHex } from "viem"
+
+export const grants = ""
+
+export function hashHello(): { hex: string } {
+  return { hex: keccak256(toHex("hello")) }
+}
+```
+
+In `app.contract`, read the result from a resource.
+
+```text
+type HashOut = { hex: string }
+
+component App:
+  resource digest = hashHello() as shape HashOut
+  view:
+    text digest.hex
+```
+
+Run `exact check web` and `exact dev web`. The page shows a hash beginning with `0x1c8aff95`. This needs the [TypeScript tools](start.md#typescript-tools) and no entry in `modules`.
+
+- The web build looks for the nearest installation in `node_modules`, starting in the app folder and continuing up through its parents. It resolves the package with the `browser` condition. The browser loads it only when a source needs it, even if a compiled source runs first. Each call that uses a package starts a fresh worker and has 30 seconds to load and run. If the app also uses account operations, its other TypeScript sources run in fresh workers too, so a new login cannot see the previous one’s state. Keep state between calls in Contract.
+- The package can compute property names. It cannot use Node built-ins, load remote code or call `eval`. Run `exact check web` to check the installed version and see which import failed.
+- Keep these sources separate from `dataActor`, direct calls to compiled code and imports of device operations. Without [`app-sources`](#keep-a-client-on-the-web), use named imports in app files. The web build refuses default exports, re-exports and `import()` in those files. Native builds accept default exports and re-exports inside imported files.
 - If a package's default entry point cannot be bundled for a native host, `exact open`, `exact test` or `exact verify`, for example because it imports `node:path`, the build tries again with the `browser` condition in the `exports` of every package. If that fails too, the error describes the default entry point. A package that bundles but uses a refused global, such as `window`, gets no second try.
 - With [`app-sources`](#keep-a-client-on-the-web), the web build bundles packages for the browser, with or without `dataActor`. It uses the `browser` condition and accepts a package that writes a key it computes, as `table[key] = value` does. `exact test web` runs this build.
 - In a workspace, an import through a link in `node_modules` can reach a package listed in an ancestor’s `workspaces` or a folder declared in `app.json` under `typescript.sources`. For example, with `"typescript": {"sources": {"tables": "../../common/env/.generated"}}`, a link to `common/env` can supply `@workspace/env/.generated/pricing.generated`. The package’s `exports` still apply.

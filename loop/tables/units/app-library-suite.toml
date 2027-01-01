@@ -22,7 +22,7 @@ paths = [
     "session/src/carried.rs",
     "session/src/scripts.rs",
     "web/src/app_data_code.rs",
-    "web/src/app_data_esm.rs",
+    "web/src/app_data_esm.rs", "web/src/app_data_imports.rs", "web/src/app-stateless.js",
     "tools/browser",
 ]
 requires = ["command -v bun"]

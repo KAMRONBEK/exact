@@ -517,6 +517,8 @@ pub(crate) fn combine_all_modules(
 
     let mut iterator_sources = BTreeSet::new();
     let mut merge = |m: AppModule| {
+        // Only the dispatcher belongs to the startup graph. Each call loads its own imports.
+        let dispatcher = m.typescript && crate::app_data::esm::stateless_calls(&m.assets);
         iterator_sources.extend(m.iterator_sources);
         exports.extend(m.exports);
         for w in m.wasm_paths {
@@ -530,7 +532,10 @@ pub(crate) fn combine_all_modules(
             }
         }
         for (path, bytes) in m.assets {
-            if path.ends_with(".mjs") && !extra_modules.contains(&path) {
+            if (!dispatcher || path == m.asset_path)
+                && path.ends_with(".mjs")
+                && !extra_modules.contains(&path)
+            {
                 extra_modules.push(path.clone());
             }
             assets.insert(path, bytes);

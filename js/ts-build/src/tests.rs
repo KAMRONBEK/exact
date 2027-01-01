@@ -1211,7 +1211,9 @@ fn seeded_bun_validates_each_pass_before_using_its_imports() {
             req.entry_file,
             &PublicEnv::default(),
             &output,
-            false,
+            Target::Native {
+                allow_direct: false,
+            },
         )
         .map(|_| ())
     };

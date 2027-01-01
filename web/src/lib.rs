@@ -355,6 +355,7 @@ fn prepare_inner(
                 options.development,
                 census.check_only,
                 census.app_code.as_mut(),
+                census.app_bundle.as_mut(),
                 resolve,
                 app_source_maps.as_mut(),
             )
@@ -365,7 +366,7 @@ fn prepare_inner(
             }
             Some(app_data::Input::TypeScript(modules, module)) => {
                 // bundle_local_esm already checks against the generated local module interfaces.
-                if !module.local_imports {
+                if !module.checked_by_bundler() {
                     type_warning =
                         app_data::types::check(app, authored, map, &modules, None, None)?;
                 }
@@ -381,7 +382,7 @@ fn prepare_inner(
                 direct,
                 module,
             }) => {
-                if !ts_inputs.is_empty() && !module.local_imports {
+                if !ts_inputs.is_empty() && !module.checked_by_bundler() {
                     type_warning = app_data::types::check(
                         app,
                         authored,
@@ -1301,7 +1302,11 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let head_policies = if collected.head_sources.active() && !census.edit_only && !uses_sdui {
+    let head_policies = if (collected.head_sources.active()
+        || app_data::esm::stateless_calls(&files))
+        && !census.edit_only
+        && !uses_sdui
+    {
         let docs = document_files
             .iter()
             .filter(|file| {

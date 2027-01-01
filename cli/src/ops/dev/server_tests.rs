@@ -1155,7 +1155,7 @@ fn a_release_preview_loads_a_listed_route_apart() {
         let active = Arc::clone(&server.state.active.lock().unwrap());
         match resolve_request(&active, path) {
             Resolved::Inline(status, _, body) => (status, String::from_utf8(body).unwrap()),
-            Resolved::File(status, _, mut file, _) => {
+            Resolved::File(status, _, mut file, _, _) => {
                 let mut body = String::new();
                 file.read_to_string(&mut body).unwrap();
                 (status, body)

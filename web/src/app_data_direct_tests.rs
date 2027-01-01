@@ -523,6 +523,7 @@ component App:
         &sources,
         &mut |p| p.canonicalize(),
         Some(&mut private_maps),
+        None,
         Some(crate::app_data::esm::DirectLink {
             surface: &surface5,
             build: Box::new(|_, _| {

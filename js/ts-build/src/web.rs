@@ -40,8 +40,9 @@ type Files = BTreeMap<String, Vec<u8>>;
 #[derive(Default)]
 pub struct AppBundleCache {
     last: Option<Box<(BundleKey, Files)>>,
-    stage: snapshot::StageCache,
-    builds: usize,
+    pub(super) stage: snapshot::StageCache,
+    pub(super) packages: Option<Box<crate::stateless::Cache>>,
+    pub(super) builds: usize,
 }
 
 impl AppBundleCache {

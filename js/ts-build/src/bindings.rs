@@ -22,7 +22,7 @@ const STORAGE: &str = "import.meta.storage";
 const STORAGE_LOCAL: &str = "__exact_web_storage";
 /// Staged for what the `browser` field of a package sets to `false`. Bun's own answer to such an
 /// import has no default export.
-const EMPTY: &str = "__exact_empty.cjs";
+pub(super) const EMPTY: &str = "__exact_empty.cjs";
 
 #[derive(Default)]
 pub(crate) struct Bindings {

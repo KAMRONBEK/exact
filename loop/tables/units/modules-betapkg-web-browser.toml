@@ -57,7 +57,7 @@ paths = [
   "web/src/expr_ops.rs", "web/src/expr_effects.rs", "web/src/expr_invoke.rs", "web/src/expr_slots.rs",
   "web/src/expr_lower.rs",
   "web/src/expr_scope.rs",
-  "web/src/app_data_esm.rs",
+  "web/src/app_data_esm.rs", "web/src/app_data_imports.rs", "web/src/app-stateless.js",
   "web/src/sources.rs",
   "web/tests/support/browser.mjs",
 ]

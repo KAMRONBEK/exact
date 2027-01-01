@@ -508,6 +508,7 @@ fn type_only_imports_reach_the_checker_without_becoming_browser_modules() {
             &mut |p| p.canonicalize(),
             None,
             None,
+            None,
         )
         .unwrap();
         assert_eq!(
@@ -547,6 +548,7 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
             &plan,
             &sources,
             &mut |p| p.canonicalize(),
+            None,
             None,
             None,
         )

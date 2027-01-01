@@ -65,6 +65,7 @@ struct IosRevision {
 
 #[derive(Clone, Debug, Default)]
 struct ActiveState {
+    policies: runs::Policies,
     translation: Option<Box<(String, String)>>,
     revision: String,
     retained: Vec<PathBuf>,
@@ -193,7 +194,9 @@ impl DevServer {
         let run_root = web_root.join(format!("run-{run_id}"));
         fs::create_dir_all(&run_root).map_err(|e| format!("create {}: {e}", run_root.display()))?;
         let ended = runs::ended(&web_root);
-        let kept = runs::take(&app, &ended, &run_root, release);
+        let (kept, policies) = runs::take(&app, &ended, &run_root, release)
+            .map(|(site, policies)| (Some(site), policies))
+            .unwrap_or_default();
         for run in ended {
             let _ = fs::remove_dir_all(run);
         }
@@ -207,6 +210,7 @@ impl DevServer {
             changed: Condvar::new(),
             active: Mutex::new(Arc::new(ActiveState {
                 revision: format!("{run_id}-0"),
+                policies,
                 routes: kept.as_deref().map(read_routes).unwrap_or_default(),
                 retained: kept.into_iter().collect(),
                 ..ActiveState::default()
@@ -339,7 +343,8 @@ impl DevServer {
         let started = SystemTime::now();
         let mut revision = format!("{}-{gen}", self.run_id);
         let out = self.run_root.join(format!("gen-{gen}"));
-        let mut views = None;
+        let policies;
+        let mut views;
         let active = Arc::clone(&self.state.active.lock().unwrap());
         let edit = changed
             .filter(|_| {
@@ -356,6 +361,7 @@ impl DevServer {
             if let Some((tag, paths)) = edit {
                 let summary = format!("Updated exact-texts/{tag}.json");
                 // A page that has shown the new words can still take a view that is saved later.
+                policies = active.policies.clone();
                 views = active.views.as_ref().map(|views| views.at(&revision));
                 (
                     Some(Box::new((active.revision.clone(), tag))),
@@ -389,6 +395,7 @@ impl DevServer {
                 let compiler = envelope.result["layout_warnings"].as_array();
                 let compiler = compiler.into_iter().flatten().filter_map(|w| w.as_str());
                 warnings.extend(compiler.map(|warning| format!("warning: {warning}")));
+                policies = runs::worker_policies(&out, &envelope.result);
                 views = passed
                     .then(|| Views::read(&envelope.result, &revision))
                     .flatten();
@@ -441,6 +448,7 @@ impl DevServer {
         }
         self.last_app_code_error = None;
         let mut next = ActiveState {
+            policies: policies.clone(),
             translation,
             retained: active.retained.clone(),
             ios_revisions: active.ios_revisions.clone(),
@@ -450,6 +458,7 @@ impl DevServer {
             let shown = active.retained.last();
             !force
                 && active.error_html.is_none()
+                && active.policies == next.policies
                 && shown.is_some_and(|shown| same_tree(shown, &out).unwrap_or(false))
         } else {
             let _ = fs::remove_dir_all(&out);
@@ -515,6 +524,7 @@ impl DevServer {
                 self.release,
                 &source_paths,
                 started,
+                policies,
             );
         }
         BuildOutcome {
@@ -957,8 +967,12 @@ fn handle_connection(
             None => write_text(&mut stream, 404, "Not Found", head),
         };
     }
-    let revision = &state.revision;
     let mut resolved = resolve_request(&state, raw_target);
+    let policy = match &mut resolved {
+        Resolved::File(_, HTML, _, _, policy) => policy.take(),
+        _ => None,
+    };
+    let page = (state.revision.as_str(), policy.as_deref());
     if let Some(origin) = &state.previews {
         resolved = resolved.with_previews(&origin.at(&request.host));
     }
@@ -970,32 +984,25 @@ fn handle_connection(
             let extra = format!("Location: {location}\r\n");
             write_headers(&mut stream, status, TEXT, 0, &extra)
         }
-        Resolved::File(status, kind, file, size) => {
-            request.send(&mut stream, revision, status, kind, file, size)
+        Resolved::File(status, kind, file, size, _) => {
+            request.send(&mut stream, page, status, kind, file, size)
         }
         Resolved::Inline(status, kind, bytes) => {
             let size = bytes.len() as u64;
-            request.send(
-                &mut stream,
-                revision,
-                status,
-                kind,
-                Cursor::new(bytes),
-                size,
-            )
+            request.send(&mut stream, page, status, kind, Cursor::new(bytes), size)
         }
     };
 }
 
 enum Resolved {
     Redirect { status: u16, location: String },
-    File(u16, &'static str, fs::File, u64),
+    File(u16, &'static str, fs::File, u64, Option<String>),
     Inline(u16, &'static str, Vec<u8>),
 }
 
 impl Resolved {
     fn with_previews(self, origin: &str) -> Self {
-        let Self::File(status, HTML, mut file, _) = self else {
+        let Self::File(status, HTML, mut file, _, _) = self else {
             return self;
         };
         let mut page = String::new();
@@ -1096,7 +1103,12 @@ fn resolve_request(state: &ActiveState, raw_target: &str) -> Resolved {
     let file = |name: &str, status| {
         let (file, size) = open_confined_file(dir, name)?;
         let kind = content_type_for(Path::new(name));
-        Some(Resolved::File(status, kind, file, size))
+        let policy = state
+            .policies
+            .as_ref()
+            .and_then(|rows| rows.get(name))
+            .cloned();
+        Some(Resolved::File(status, kind, file, size, policy))
     };
     let serve = |row: &RouteRow| match &row.redirect {
         Some(target) => Some(Resolved::Redirect {
@@ -1339,7 +1351,7 @@ impl Request {
     fn send(
         &self,
         stream: &mut TcpStream,
-        revision: &str,
+        (revision, policy): (&str, Option<&str>),
         status: u16,
         kind: &str,
         mut body: impl Read + Seek,
@@ -1347,7 +1359,22 @@ impl Request {
     ) -> io::Result<()> {
         if kind == HTML {
             let script = reload_script(revision);
-            write_headers(stream, status, kind, size + script.len() as u64, "")?;
+            let mut headers = String::new();
+            if let Some(policy) = policy {
+                let body = script
+                    .strip_prefix("<script>")
+                    .unwrap()
+                    .strip_suffix("</script>")
+                    .unwrap();
+                let hash = exact_static_web::chunk_api::inline_digest(body.as_bytes());
+                let policy =
+                    policy.replacen("script-src ", &format!("script-src 'sha256-{hash}' "), 1);
+                if policy.contains(['\r', '\n']) {
+                    return Err(io::Error::other("Invalid document policy"));
+                }
+                headers = format!("Content-Security-Policy: {policy}\r\n");
+            }
+            write_headers(stream, status, kind, size + script.len() as u64, &headers)?;
             if !self.head {
                 inject_reload(stream, body, size, &script)?;
             }

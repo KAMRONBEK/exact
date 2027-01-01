@@ -206,7 +206,7 @@ fn a_restart_sees_a_linked_folder_and_an_edit_behind_it() {
         fs::create_dir_all(run.join("gen-1")).unwrap();
         let lookups = [app.join("lib/word.ts")];
         let later = SystemTime::now() + std::time::Duration::from_secs(60);
-        super::keep(&app, run, &run.join("gen-1"), false, &lookups, later);
+        super::keep(&app, run, &run.join("gen-1"), false, &lookups, later, None);
     };
     let take = |from: &Path, to: &Path| take(&app, &[from.to_owned()], to, false);
     let [one, two, three] = &runs;
@@ -218,4 +218,61 @@ fn a_restart_sees_a_linked_folder_and_an_edit_behind_it() {
     assert_eq!(take(two, three), None, "the file behind the link changed");
     keep(two);
     assert!(take(two, three).is_some(), "nothing changed");
+}
+
+#[test]
+fn package_workers_inherit_the_page_policy_even_before_the_restart_build() {
+    let app = app();
+    let write = |name: &str, text| fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.contract",
+        "component App:\n  resource x = greet() as shape string\n  view:\n    text x\n",
+    );
+    fs::create_dir_all(app.path().join("node_modules/words")).unwrap();
+    write("node_modules/words/index.ts", "export const word = 'hello'");
+    write(
+        "app.ts",
+        "import {word} from 'words'\nexport function greet() { return word }",
+    );
+    let check = |server: &DevServer| {
+        let stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+        let (status, headers, body) = http_request(stream, "GET", "/", "");
+        assert_eq!(status, 200);
+        let policy = headers
+            .lines()
+            .find(|s| s.starts_with("Content-Security-Policy: "))
+            .expect("missing policy");
+        assert!(policy.contains("worker-src 'self' blob:"));
+        assert!(!policy.contains("unsafe-"));
+        let script = body
+            .rsplit_once("<script>")
+            .unwrap()
+            .1
+            .split_once("</script>")
+            .unwrap()
+            .0;
+        let hash = exact_static_web::chunk_api::inline_digest(script.as_bytes());
+        assert!(policy.contains(&format!("'sha256-{hash}'")));
+    };
+    let mut server = start(app.path(), false);
+    let built = server.refresh();
+    assert!(built.passed, "{}", built.summary);
+    check(&server);
+    end(app.path(), server);
+    check(&start(app.path(), false));
+
+    // A release preview can change just the HTTP header, leaving all files identical.
+    let mut server = start(app.path(), true);
+    let first = server.refresh();
+    assert!(first.passed, "{}", first.summary);
+    write(
+        "app.json",
+        r#"{"app":{"id":"com.example.warm","name":"Warm"},"host":{"web":{"csp":{"connect-src":["https://tools.example"]}}}}"#,
+    );
+    let changed = server.refresh();
+    assert!(changed.passed, "{}", changed.summary);
+    let stream = TcpStream::connect(("127.0.0.1", server.port())).unwrap();
+    let (_, headers, _) = http_request(stream, "GET", "/", "");
+    assert!(headers.contains("https://tools.example"), "{headers}");
+    assert_ne!(changed.revision, first.revision);
 }

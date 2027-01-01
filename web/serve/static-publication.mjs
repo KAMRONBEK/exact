@@ -245,6 +245,7 @@ export function staticPublication(dist) {
   const unfinished = [...files.keys()].some(file => /^worlds\/ready\/[0-9a-f]{64}\.json$/.test(file) && JSON.parse(checked(file)) === null);
   // A worker runs the module of a provider or of the app's sources, written in Rust.
   const rust = [...files.keys()].some(file => /^(?:exact-pkg\/local\/[a-z0-9-]+\/[0-9a-f]{64}|exact-app-modules\/[0-9a-f]{12}\/exact-rust)\.wasm$/.test(file));
+  const stateless = [...files.keys()].some(file => /^assets\/call\.[0-9a-f]{12}\.mjs$/.test(file));
   const shape = policyShape(!!result.head_policies, !!views);
   const plain = new Map(Object.entries(result.head_policies ?? {}));
   for (const [file, policy] of plain) {
@@ -253,9 +254,9 @@ export function staticPublication(dist) {
   }
   for (const [file, policy] of policies) {
     if (!files.has(file) || !HTML.test(file) || typeof policy !== 'string' || !shape.test(policy)
-        || /; worker-src 'self'[ ;]/.test(policy) !== (!!worker && !plain.has(file) || localWorkers || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
+        || /; worker-src 'self'[ ;]/.test(policy) !== (!!worker && !plain.has(file) || localWorkers || stateless || ['exact-offline.js', 'exact-oauth-worker.js', 'exact-pkg/notifications/push-worker.js'].some(file => files.has(file)))
         || (worker && loadsBlobs(policy))
-        || /; worker-src [^;]*blob:;/.test(policy) !== rust
+        || /; worker-src [^;]*blob:;/.test(policy) !== (rust || stateless)
         || !(unfinished && !wasm) && policy.includes(" 'wasm-unsafe-eval'") !== (rust || wasm || readerWasm && !plain.has(file))) {
       throw Error('Invalid recorded policy for ' + file);
     }

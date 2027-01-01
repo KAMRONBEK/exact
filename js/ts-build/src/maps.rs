@@ -214,7 +214,7 @@ impl MapWriter {
 pub(crate) fn stage(path: &Path, js: &str, map: &SourceMap, bun: bool) -> Result<(), BuildError> {
     // Give the bundler the same first column the browser sees.
     let js = js.strip_prefix('\u{feff}').unwrap_or(js);
-    let js = crate::snapshot::strip_map_directives(js)?;
+    let js = crate::snapshot::strip_map_directives(js, oxc_span::SourceType::mjs())?;
     if bun {
         // Bun reads no map of an input. `compose` does.
         return Ok(fs::write(path, js)?);

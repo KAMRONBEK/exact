@@ -111,6 +111,7 @@ pub(crate) fn specialize(
     development: bool,
     check_only: bool,
     code_cache: Option<&mut code::Cache>,
+    cache: Option<&mut exact_js_ts_build::AppBundleCache>,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
@@ -131,6 +132,7 @@ pub(crate) fn specialize(
             development,
             check_only,
             code_cache,
+            cache,
             resolve,
             private,
         );
@@ -258,7 +260,7 @@ pub(crate) fn specialize(
     }
     esm::admit_resources(compiled, &names).map_err(|reason| carrier(&reason))?;
     let (inputs, module) = esm::prepare_with_direct(
-        app, &path, bytes, &names, client, compiled, map, resolve, private, None,
+        app, &path, bytes, &names, client, compiled, map, resolve, private, cache, None,
     )
     .map_err(|refused| refused.report(|reason| ineligible(&reason)))?;
     Ok(Some(Input::TypeScript(inputs, module)))
@@ -274,6 +276,7 @@ fn specialize_app_code(
     development: bool,
     check_only: bool,
     mut code_cache: Option<&mut code::Cache>,
+    cache: Option<&mut exact_js_ts_build::AppBundleCache>,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut esm::PrivateMaps>,
 ) -> Result<Option<Input>, Box<Diagnostic>> {
@@ -613,6 +616,7 @@ fn specialize_app_code(
             map,
             resolve,
             private,
+            cache,
             None,
         )
         .map_err(|refused| refused.report(|why| refuse(diagnostic::INPUT, why, "Check app.ts")))?;
@@ -751,6 +755,7 @@ fn specialize_app_code(
         map,
         resolve,
         private,
+        cache,
         direct_link,
     )
     .map_err(|refused| refused.report(|why| refuse(diagnostic::INPUT, why, "Check app.ts")))?;

@@ -1,3 +1,4 @@
+import './app-data-packages.mjs';
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';

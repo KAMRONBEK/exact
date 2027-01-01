@@ -14,6 +14,38 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+pub(super) type Policies = Option<Box<BTreeMap<String, String>>>;
+
+/// Package workers inherit their page's policy. Keep it with the page across a restart.
+pub(super) fn worker_policies(site: &Path, result: &serde_json::Value) -> Policies {
+    let files = result["files"].as_array()?;
+    if !files.iter().any(|f| {
+        f["file"]
+            .as_str()
+            .is_some_and(|p| p.starts_with("assets/call."))
+    }) {
+        return None;
+    }
+    let mut policies = BTreeMap::new();
+    let views = fs::read(site.join("sdui-csp.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+        .unwrap_or_default();
+    for rows in [
+        &result["head_policies"],
+        &result["reader_policies"],
+        &result["regions"]["policies"],
+        &views["policies"],
+    ] {
+        if let Some(rows) = rows.as_object() {
+            for (name, policy) in rows {
+                policies.insert(name.clone(), policy.as_str()?.to_owned());
+            }
+        }
+    }
+    Some(Box::new(policies))
+}
+
 const RECORD: &str = "site.json";
 
 /// Files of the app that the directory walk leaves out because of their names.
@@ -24,6 +56,8 @@ struct Record {
     /// The site's directory, beside this record.
     site: String,
     inputs: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    policies: Policies,
     /// What the build looked up, inside the app and elsewhere.
     lookups: BTreeSet<PathBuf>,
 }
@@ -93,6 +127,7 @@ pub(super) fn keep(
     release: bool,
     lookups: &[PathBuf],
     started: SystemTime,
+    policies: Policies,
 ) {
     // A failure costs the next start only its head start.
     let _ = fs::remove_file(run.join(RECORD));
@@ -111,6 +146,7 @@ pub(super) fn keep(
         &Record {
             site,
             inputs,
+            policies,
             lookups,
         },
     );
@@ -124,7 +160,12 @@ fn write(run: &Path, record: &Record) -> io::Result<()> {
 }
 
 /// Move the site of an ended run into `run` if its inputs are as they were.
-pub(super) fn take(app: &Path, ended: &[PathBuf], run: &Path, release: bool) -> Option<PathBuf> {
+pub(super) fn take(
+    app: &Path,
+    ended: &[PathBuf],
+    run: &Path,
+    release: bool,
+) -> Option<(PathBuf, Policies)> {
     ended.iter().find_map(|old| {
         let mut record: Record = serde_json::from_slice(&fs::read(old.join(RECORD)).ok()?).ok()?;
         if inputs(app, release, &record.lookups, None, std::env::vars_os())? != record.inputs {
@@ -136,7 +177,7 @@ pub(super) fn take(app: &Path, ended: &[PathBuf], run: &Path, release: bool) -> 
         // This run can end before its first build does.
         record.site = "gen-0".into();
         let _ = write(run, &record);
-        Some(site)
+        Some((site, record.policies))
     })
 }
 

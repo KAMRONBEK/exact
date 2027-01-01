@@ -16,10 +16,13 @@ use std::path::{Path, PathBuf};
 mod admit;
 #[path = "app_data_erase.rs"]
 mod erase;
+#[path = "app_data_imports.rs"]
+mod imports;
 use admit::{
     check_object_pattern_purity, check_top_const_decls, is_forbidden_prop_name, is_math_ident,
     is_object_or_reflect_ident, key_name, restricted_object, static_string_expr, FORBIDDEN_GLOBALS,
 };
+use imports::{relative_module, replace_import_specifier};
 
 const MAX_ESM_BYTES: usize = 256 * 1024;
 
@@ -73,6 +76,10 @@ impl AppModule {
         plan.facts.app_module = self;
     }
 
+    pub(crate) fn checked_by_bundler(&self) -> bool {
+        self.local_imports || stateless_calls(&self.assets)
+    }
+
     pub(crate) fn enabled(&self) -> bool {
         !self.asset_path.is_empty() || !self.exports.is_empty()
     }
@@ -123,46 +130,8 @@ pub(super) fn read_module(path: &Path, name: &str) -> Result<Vec<u8>, String> {
 }
 
 pub(crate) type Inputs = BTreeMap<String, Vec<u8>>;
+pub(crate) use imports::stateless_calls;
 pub(crate) type PrivateMaps = BTreeMap<String, serde_json::Value>;
-
-fn relative_module(
-    root: &Path,
-    parent: &Path,
-    name: &str,
-    resolve: &mut crate::ResolveInput,
-) -> Result<PathBuf, String> {
-    if !(name.starts_with("./") || name.starts_with("../")) {
-        return Err(format!(
-            "app.ts needs a relative named TypeScript import for {name:?}"
-        ));
-    }
-    let extension = Path::new(name).extension().and_then(|v| v.to_str());
-    let mut file = parent.join(name);
-    let index = if extension == Some("ts") {
-        None
-    } else {
-        let index = file.join("index.ts");
-        file.as_mut_os_string().push(".ts");
-        Some(index)
-    };
-    let mut invalid = false;
-    for candidate in std::iter::once(file).chain(index) {
-        let Ok(path) = resolve(&candidate) else {
-            continue;
-        };
-        if path.starts_with(root) && path.is_file() {
-            return Ok(path);
-        }
-        invalid = true;
-    }
-    Err(if invalid {
-        format!("TypeScript module {name:?} must be a file inside the app directory")
-    } else if matches!(extension, None | Some("ts")) {
-        format!("missing TypeScript module {name:?}")
-    } else {
-        format!("expected a .ts module for {name:?}")
-    })
-}
 
 /// Direct-function linking context passed to [`prepare_with_direct`].
 pub(crate) struct DirectLink<'a> {
@@ -189,6 +158,7 @@ pub(crate) fn prepare_with_direct(
     map: &contract::SourceMap,
     resolve: &mut crate::ResolveInput,
     private: Option<&mut PrivateMaps>,
+    cache: Option<&mut exact_js_ts_build::AppBundleCache>,
     direct: Option<DirectLink<'_>>,
 ) -> Result<(Inputs, AppModule), Refused> {
     // 31 bytes matches `"./exact-direct.<12hex>.mjs"` so non-bundled column offsets stay aligned.
@@ -201,6 +171,7 @@ pub(crate) fn prepare_with_direct(
     let mut maps = private.as_ref().map(|_| Vec::new());
     let mut grants = GrantedCapabilities::default();
     let mut local = false;
+    let mut packages = exact_js_ts_build::stateless::ImportSites::new();
     let mut iterator_sources = BTreeSet::new();
     let mut direct_fns = BTreeSet::new();
     let mut direct_table = false;
@@ -290,6 +261,15 @@ pub(crate) fn prepare_with_direct(
                 local = true;
                 return Ok(specifier.to_string());
             }
+            if exact_js_ts_build::stateless::is_package(specifier) {
+                for imported in names {
+                    packages
+                        .entry((specifier.to_owned(), imported))
+                        .or_default()
+                        .insert(name.clone());
+                }
+                return Ok(specifier.to_owned());
+            }
             let path = relative_module(root, parent, specifier, resolve)?;
             let index = *indices.entry(path.clone()).or_insert_with(|| {
                 files.push(path);
@@ -353,6 +333,32 @@ pub(crate) fn prepare_with_direct(
         );
     }
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
+    if !packages.is_empty() {
+        if local || client.is_some() || has_direct_imports {
+            return Err("Pure npm imports need stateless sources. Call device operations from Contract or use app-sources for trusted page code".into());
+        }
+        let (dts, _) = super::types::signatures(plan, map)?;
+        let module = imports::publish(
+            root,
+            &dts,
+            required_exports,
+            grants,
+            &inputs,
+            &modules,
+            &packages,
+            maps.as_deref(),
+            private,
+            cache,
+            resolve,
+            account,
+        )?;
+        // The entry names the digests of the calls, which name those of their dependencies.
+        inputs.insert(
+            module.asset_path.clone(),
+            module.assets[&module.asset_path].clone(),
+        );
+        return Ok((inputs, module));
+    }
     let bundled_with_direct = has_direct_imports && (local || account || client.is_some());
     if bundled_with_direct {
         // The bundler wraps `local` in a function (`bind`) and `account`/`client` in an async factory
@@ -499,32 +505,6 @@ pub(crate) fn prepare_with_direct(
             ..AppModule::default()
         },
     ))
-}
-
-/// Replace only exact top-level `import ... from "<from>"` specifier spans, never user strings or
-/// comments.
-fn replace_import_specifier(js: &mut String, from: &str, to: &str) {
-    if !js.contains(from) {
-        return;
-    }
-    let alloc = oxc_allocator::Allocator::default();
-    let parsed = oxc_parser::Parser::new(&alloc, js, SourceType::mjs()).parse();
-    let mut spans: Vec<Span> = parsed
-        .program
-        .body
-        .iter()
-        .filter_map(|stmt| match stmt {
-            ast::Statement::ImportDeclaration(imp) if imp.source.value.as_str() == Some(from) => {
-                Some(imp.source.span)
-            }
-            _ => None,
-        })
-        .collect();
-    spans.sort_by_key(|s| std::cmp::Reverse(s.start));
-    let replacement = quote(to);
-    for span in spans {
-        js.replace_range(span.start as usize..span.end as usize, &replacement);
-    }
 }
 
 fn transpile_and_admit(
@@ -1053,6 +1033,8 @@ pub(crate) fn resource_row(plan: &Plan, row: &ResourcesRow) -> Result<String, St
     ))
 }
 
+const APP_CODE: &str = r#"function $appCode(e){try{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\x21-\x7e]{1,64}$/.test(d.value)?d.value:'error';}}catch{}return 'error';}"#;
+
 /// Emit the lazy ESM dispatcher for app exports and typed package operations.
 pub(crate) fn runtime(plan: &Plan) -> String {
     if !enabled(plan) {
@@ -1307,7 +1289,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
-         function $appCode(e){{try{{for(let o=e,n=0;o&&(typeof o==='object'||typeof o==='function')&&n<32;n++,o=Object.getPrototypeOf(o)){{const d=Object.getOwnPropertyDescriptor(o,'code');if(d)return 'value' in d&&typeof d.value==='string'&&/^[\\x21-\\x7e]{{1,64}}$/.test(d.value)?d.value:'error';}}}}catch{{}}return 'error';}}\
+         {APP_CODE}\
          let $appMod=null,$appModP=null,{counter}$appPending=[];{wasm_decl}\
          {dispatch}{loader}\
          function appEsmSync(clear=true{selection}){{\

@@ -206,6 +206,7 @@ pub(crate) fn policies(
     head: &HeadSources,
 ) -> Result<serde_json::Value, String> {
     let mut policies = serde_json::Map::new();
+    let (caps, owned_worker) = workers.capabilities(links_wasm, files);
     for file in documents {
         let html = &files[file];
         let mut digests = Vec::new();
@@ -232,12 +233,9 @@ pub(crate) fn policies(
         let digests: Vec<_> = digests.iter().map(String::as_str).collect();
         let mut policy = document_csp(
             &digests,
-            ChunkCapabilities {
-                links_wasm: links_wasm || workers.verified,
-                links_verified_workers: workers.verified,
-            },
+            caps,
             verified_template_modules,
-            workers.own || crate::offline::links_worker(files),
+            owned_worker,
             head.0.get("script-src").map_or(&[], Vec::as_slice),
         )
         .map_err(|e| format!("The policy of {file}: {e:?}"))?;
@@ -260,6 +258,25 @@ pub(crate) struct Workers {
     pub own: bool,
     /// From the text of a script whose digest the page pins, to run WebAssembly.
     pub verified: bool,
+}
+
+impl Workers {
+    pub(crate) fn capabilities(
+        self,
+        wasm: bool,
+        files: &BTreeMap<String, Vec<u8>>,
+    ) -> (ChunkCapabilities, bool) {
+        // Some browsers also apply worker-src to a module imported by the worker.
+        let calls = crate::app_data::esm::stateless_calls(files);
+        let caps = ChunkCapabilities {
+            links_wasm: wasm || self.verified,
+            links_verified_workers: self.verified || calls,
+        };
+        (
+            caps,
+            self.own || calls || crate::offline::links_worker(files),
+        )
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

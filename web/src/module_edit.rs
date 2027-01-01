@@ -27,6 +27,7 @@ impl Module {
     pub(crate) fn read(app: &AppModule, modules: &Modules, assets: &Files) -> Option<Self> {
         let mut app = app.clone();
         let mut modules = modules.clone();
+        let calls = crate::app_data::esm::stateless_calls(&app.assets);
         let mut files = std::mem::take(&mut app.assets);
         // Only the entry may move in the document. Keep all other addresses in the facts,
         // including the separate TypeScript module of a combined entry.
@@ -46,7 +47,7 @@ impl Module {
         } else {
             return None;
         };
-        let facts = format!("{modules:?}{app:?}");
+        let facts = format!("{modules:?}{app:?}{calls}");
         files.contains_key(&entry).then_some(Self {
             entry,
             files,

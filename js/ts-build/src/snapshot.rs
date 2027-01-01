@@ -1403,9 +1403,9 @@ impl<'a> Visit<'a> for ModuleRefs {
     }
 }
 
-pub(super) fn strip_map_directives(text: &str) -> Result<String, BuildError> {
+pub(super) fn strip_map_directives(text: &str, ty: SourceType) -> Result<String, BuildError> {
     let mut text = text.to_owned();
-    scan_module(&Allocator::default(), &mut text, SourceType::mjs())?;
+    scan_module(&Allocator::default(), &mut text, ty)?;
     Ok(text)
 }
 
