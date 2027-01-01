@@ -16,7 +16,9 @@ parent = 31409806
 # The guarded save in fed91cff compiles the loaded-note predicate and the
 # conditional request. Paired sources on the repaired compiler use 32330392
 # and 31547831 instructions, an increase of 782561.
-ceiling = 33762858
+# Five days of Contract forms took the same count from 31751708 to 33311262,
+# and another Mac counts 34084655. The ceiling leaves 3% above that.
+ceiling = 35107194
 outcome = "accepted"
 [[program]]
 path = "apps/caltrain/app.contract"

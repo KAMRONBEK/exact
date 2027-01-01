@@ -105,5 +105,6 @@
 # Back reaches a visit whose address a save replaced from a screen above it (+38 lines).
 # A control with autofocus takes focus when its page or its row mounts (+9 lines).
 # A refused replace keeps the other writes of its action (+26 lines).
+# A button of a request page that keeps no state runs its commands (+10 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6318
+lines = 6358

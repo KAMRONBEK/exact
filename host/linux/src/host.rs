@@ -53,6 +53,10 @@ pub(crate) use focus::displayed;
 ))]
 pub(crate) use focus::opens_picker;
 mod follow;
+#[cfg(feature = "commands")]
+mod format;
+#[cfg(feature = "commands")]
+pub(crate) use format::{unformatted, NO_MARKDOWN};
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub mod frames;
 mod gestures;
@@ -214,18 +218,6 @@ pub enum Aimed {
     #[cfg(feature = "commands")]
     Picker,
 }
-
-/// Say in the log why a `format` changes nothing.
-#[cfg(feature = "commands")]
-pub(crate) fn unformatted(edit: &exact_core_engine::EditorCommand, why: &str) {
-    if let exact_core_engine::EditorCommand::Format(words) = edit {
-        eprintln!("`format` with {:?} changes nothing. {why}", words[0]);
-    }
-}
-
-/// Why a `format` with this id is dropped.
-#[cfg(feature = "commands")]
-pub(crate) const NO_MARKDOWN: &str = "No Markdown field with this id is open for editing.";
 
 #[cfg(any(
     feature = "commands",
