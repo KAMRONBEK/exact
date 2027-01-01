@@ -406,6 +406,48 @@ pub(crate) fn destroy(frame: &mut Frame, index: u32) {
     ]);
 }
 
+/// Makes a shader's module, the layout of its one bind group and a pipeline for each of `drawn`, which has the
+/// entries and the target of one that draws a strip. The handles of each kind are from `first` on.
+pub(crate) fn program<const N: usize>(
+    frame: &mut Frame,
+    first: u32,
+    key: ShaderKey,
+    kinds: &[(Stages, BindingKind)],
+    drawn: [(&str, &str, ColorTarget); N],
+) {
+    let layout = (0..).zip(kinds.iter().copied());
+    let layout = layout.map(|(binding, (visibility, kind))| BindingLayout {
+        binding,
+        visibility,
+        kind,
+    });
+    frame.commands.extend([
+        Command::CreateBakedShaderModule(Handle::new(first, 1), key, Capabilities::default()),
+        Command::CreateBindGroupLayout(Handle::new(first, 1), layout.collect()),
+        Command::CreatePipelineLayout(Handle::new(first, 1), vec![Handle::new(first, 1)]),
+    ]);
+    for (at, (vertex, entry, target)) in (first..).zip(drawn) {
+        let [vertex_entry, fragment_entry] =
+            [vertex, entry].map(|entry| append(frame, entry.as_bytes()));
+        let pipeline = PipelineDesc {
+            layout: Handle::new(first, 1),
+            shader: Handle::new(first, 1),
+            vertex_entry,
+            fragment_entry: Some(fragment_entry),
+            vertices: vec![],
+            targets: vec![target],
+            depth: None,
+            topology: Topology::TriangleStrip,
+            strip_index: None,
+            samples: SampleCount::One,
+            cull: Cull::None,
+            front: FrontFace::Ccw,
+        };
+        let pipeline = Command::CreateRenderPipeline(Handle::new(at, 1), pipeline);
+        frame.commands.push(pipeline);
+    }
+}
+
 /// A target that what is drawn, which is premultiplied, goes over.
 pub(crate) fn over(format: Format) -> ColorTarget {
     let over = BlendComponent {

@@ -205,7 +205,7 @@ pub struct Gpu {
     /// Frames that were given, for their memory.
     frames: Vec<Frame>,
     shader: ShaderKey,
-    copier: Copier,
+    pub copier: Copier,
     surfaces: u32,
     next: u32,
     /// The memory of each texture that the GPU has drawn into.
@@ -545,11 +545,14 @@ impl Gpu {
     }
 
     /// Has the thread keep the shaders that it compiled since the last time, and lets go of what only the
-    /// next frames could use.
-    pub fn calm(&mut self) {
+    /// next frames could use. That is also the pages of a Back, if no more frames of it come.
+    pub fn calm(&mut self, ends_back: bool) {
         self.frames.clear();
         let mut frame = ends([].into_iter());
         self.copier.let_go(&mut frame);
+        if ends_back {
+            self.copier.end_pages(&mut frame);
+        }
         if !frame.commands.is_empty() {
             self.give(frame, vec![]);
         }

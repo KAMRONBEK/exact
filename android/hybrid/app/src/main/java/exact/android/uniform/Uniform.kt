@@ -89,7 +89,7 @@ internal object UniformNative {
     @JvmStatic external fun window(view: Long, surface: Surface?)
     @JvmStatic external fun whole(
         view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
-        pulled: Int, x: Float, y: Float, due: Long, by: Long, refresh: Long,
+        pulled: Int, x: Float, y: Float, due: Long, by: Long, refresh: Long, preview: IntArray,
     ): Int
     @JvmStatic external fun rest(view: Long): Boolean
     @JvmStatic external fun letGo(view: Long): String?
@@ -252,6 +252,9 @@ internal class UniformPage {
     private val controls = ControlPictures()
     /** A page that whole frames show after it has left the scene, or 0. */
     private var left = 0
+    /** How both pages of a Back show in this whole frame, and did while the finger had them. */
+    private var cards: IntArray? = null
+    private var held: IntArray? = null
     /** The boxes that the renderer has between two layouts. */
     private var placed = emptySet<Int>()
     /** Whether what is painted now can show aslant. */
@@ -489,6 +492,7 @@ internal class UniformPage {
             UniformNative.course(view, SystemClock.uptimeMillis(), still)
         }
         if (isWhole) whole(host, canvas, ground, density, moves)?.let { return it }
+        if (top == 0) held = null
         val news = withControls(host) {
             UniformNative.refresh(view, top, scene.revision, host.width, host.height, density, host.isDarkMode, ground, moves)
         }
@@ -529,6 +533,9 @@ internal class UniformPage {
         }
     }
 
+    /** Whether whole frames can show what Back does now. */
+    fun previews(host: ExactCanvasView) = slide(host) != null || host.backCards(held) != null
+
     /** Takes the canvas of the page, and puts the view that shows whole frames beneath it, unless a game is there. */
     fun beneath(host: ExactCanvasView, parent: ViewGroup) {
         page = host
@@ -568,6 +575,7 @@ internal class UniformPage {
             UniformNative.whole(
                 view, host.scene.revision, host.width, host.height, density, host.isDarkMode, colour, moves,
                 pulled, screen.pulledX, screen.pulledY, if (screen.shows) screen.due else 0, screen.by, screen.refresh,
+                cards ?: SceneNode.EMPTY_INTS,
             )
         }
         if (news < 0) {
@@ -579,6 +587,7 @@ internal class UniformPage {
         // It is beneath the window, which the host draws over it.
         if (lacks(host, canvas, news)) return false
         screen.show()
+        if (cards == null || host.predictiveBack?.phase != ExactPredictiveBack.Phase.SETTLING_COMMIT) held = cards
         after(host, news)
         return true
     }
@@ -930,11 +939,12 @@ internal class UniformPage {
         host.gestures.forEachMoved(slides)
         val back = host.predictiveBack?.takeIf { ExactPredictiveBack.ENABLED && host.renderRootOverride == 0 && it.isActive }
         val slide = if (isWhole && back != null) slide(host) else null
+        cards = if (isWhole && back != null && slide == null) host.backCards(held) else null
         // A page that opens now, or goes back with a finger, is over the one that was beneath the page that left.
         if (slide == null || back?.outgoingNodeId != 0) left = 0
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
             val add = { page: SceneNode ->
-                if (ids.add(page.id) && (back == null || slide != null) && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
+                if (ids.add(page.id) && (back == null || slide != null || cards != null) && host.gestureTransform(page.id) == null && page.opacity >= 1f &&
                     !(SHARED_ELEMENTS && scene.shared.hides(page)) && !(EXIT_MOTION && scene.exits.holds(page.id))
                 ) if (back?.moves(page.id) == true) slid++ else still.add(page.id)
             }

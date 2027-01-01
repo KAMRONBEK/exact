@@ -7,11 +7,11 @@ use crate::{
     pace::Due,
     screen::Screen,
     surface::{hurry, is_needed},
-    view::{Acts, Moved, View, log},
+    view::{Acts, Cards, Moved, View, log},
 };
 use exact_gpu_device::Size;
 use exact_scene::{Array, Fill, Header, Placed, Revision};
-use exact_uniform::{LetterKey, Scheme};
+use exact_uniform::{Card, LetterKey, Scheme};
 use jni::objects::{JByteArray, JByteBuffer, JClass, JFloatArray, JIntArray, JObject, JString};
 use jni::sys::{JNIEnv as RawEnv, jboolean, jfloat, jint, jintArray, jlong, jobject, jstring};
 use jni::{Env, EnvUnowned, errors::LogErrorAndDefault};
@@ -173,7 +173,7 @@ pub extern "system" fn Java_exact_android_UniformNative_open(
     palette: JIntArray,
 ) -> jlong {
     let cache = env.with_env(|env| cache.try_to_string(env));
-    let palette = (!palette.is_null()).then(|| numbers(env, &palette));
+    let palette = (!palette.is_null()).then(|| numbers(&mut env, &palette));
     let palette = palette.and_then(|palette| palette.try_into().ok());
     match View::open(cache.resolve::<LogErrorAndDefault>().into()) {
         Ok((mut view, compiled)) => {
@@ -243,13 +243,13 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_scroll(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_place(
-    env: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     open: jlong,
     revision: jlong,
     boxes: JIntArray,
 ) {
-    let boxes = numbers(env, &boxes);
+    let boxes = numbers(&mut env, &boxes);
     let boxes = boxes
         .as_chunks::<10>()
         .0
@@ -273,12 +273,12 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_place(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_colours(
-    env: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     view: jlong,
     palette: JIntArray,
 ) {
-    let palette = numbers(env, &palette).try_into().ok();
+    let palette = numbers(&mut env, &palette).try_into().ok();
     unsafe { held(view) }.colours(palette);
 }
 
@@ -511,12 +511,12 @@ pub unsafe extern "system" fn Java_exact_android_DecoderNative_decode(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_looks(
-    env: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     view: jlong,
     looks: JIntArray,
 ) {
-    unsafe { held(view) }.set_looks(Looks::read(&numbers(env, &looks)));
+    unsafe { held(view) }.set_looks(Looks::read(&numbers(&mut env, &looks)));
 }
 
 /// Names all text fields in scrollers, which whole frames show from pictures.
@@ -525,12 +525,12 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_looks(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_fields(
-    env: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     view: jlong,
     nodes: JIntArray,
 ) {
-    let nodes: Vec<u32> = numbers(env, &nodes)
+    let nodes: Vec<u32> = numbers(&mut env, &nodes)
         .iter()
         .map(|node| *node as u32)
         .collect();
@@ -684,7 +684,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_course(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
-    env: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     open: jlong,
     top: jint,
@@ -696,7 +696,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_refresh(
     ground: jint,
     moves: JIntArray,
 ) -> jint {
-    let moves = moved(env, &moves);
+    let moves = moved(&mut env, &moves);
     let Some(size) = size(width, height) else {
         return 0;
     };
@@ -735,7 +735,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_window(
 /// The view is open.
 #[unsafe(no_mangle)]
 pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
-    env: EnvUnowned,
+    mut env: EnvUnowned,
     _: JClass,
     open: jlong,
     revision: jlong,
@@ -751,8 +751,10 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
     due: jlong,
     by: jlong,
     refresh: jlong,
+    preview: JIntArray,
 ) -> jint {
-    let moves = moved(env, &moves);
+    let preview = cards(&numbers(&mut env, &preview));
+    let moves = moved(&mut env, &moves);
     let (Some(size), Some(ground)) = (size(width, height), opaque(ground)) else {
         return -1;
     };
@@ -763,7 +765,11 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
         scale,
         scheme(dark),
         ground,
-        Acts { moves, pulled },
+        Acts {
+            moves,
+            pulled,
+            preview,
+        },
         Due {
             from: due,
             by,
@@ -775,7 +781,7 @@ pub unsafe extern "system" fn Java_exact_android_UniformNative_whole(
     }
 }
 
-fn numbers(mut env: EnvUnowned, array: &JIntArray) -> Vec<jint> {
+fn numbers(env: &mut EnvUnowned, array: &JIntArray) -> Vec<jint> {
     let numbers = env.with_env(|env| -> jni::errors::Result<_> {
         let mut out = vec![0; array.len(env)?];
         array.get_region(env, 0, &mut out)?;
@@ -784,7 +790,7 @@ fn numbers(mut env: EnvUnowned, array: &JIntArray) -> Vec<jint> {
     numbers.resolve::<LogErrorAndDefault>()
 }
 
-fn moved(env: EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
+fn moved(env: &mut EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
     let moves = numbers(env, moves);
     let moves = moves.as_chunks::<5>().0.iter();
     let moves = moves.map(|&[node, x, y, fill, shown]| Moved {
@@ -794,6 +800,31 @@ fn moved(env: EnvUnowned, moves: &JIntArray) -> Vec<Moved> {
         shown: shown as u8,
     });
     moves.collect()
+}
+
+/// Thirteen numbers for each of two pages, or none. All but the first two are the bits of floats.
+fn cards(numbers: &[jint]) -> Option<Cards> {
+    let [below, above] = numbers.as_chunks::<13>().0 else {
+        return None;
+    };
+    let card = |&[node, ground, ref rest @ ..]: &[jint; 13]| {
+        let [scale, right, down, x, y, shown, radius, line @ .., dim] =
+            rest.map(|number| f32::from_bits(number as u32));
+        // Without a page there is no colour.
+        let ground = opaque(ground).unwrap_or_default();
+        let card = Card {
+            scale,
+            pivot: [right, down],
+            by: [x, y],
+            opaque: shown,
+            radius,
+            line,
+            dim,
+            ground: ground.map(|part| f32::from(part) / 255.),
+        };
+        (node as u32, card)
+    };
+    Some([card(below), card(above)])
 }
 
 fn size(width: jint, height: jint) -> Option<Size> {

@@ -72,6 +72,17 @@ impl Whole {
         !self.touched.iter().any(|touched| meet(*touched, clip))
     }
 
+    pub fn size(&self) -> Size {
+        self.size
+    }
+
+    /// Draws with `commands` what the texture `read` has. Nothing of the frame is a copy then.
+    pub(crate) fn put(&mut self, commands: [Command; 3], read: u32) {
+        let (_, drawn) = &mut self.drawn[0];
+        drawn.commands.extend(commands);
+        drawn.reads.push(read);
+    }
+
     /// What is done before anything of it is drawn.
     pub fn frame(&mut self) -> &mut Frame {
         &mut self.frame
@@ -113,7 +124,7 @@ impl Whole {
     }
 
     /// The frame that draws it all into `target`, where it copies nothing.
-    fn end(mut self, target: Handle<TextureView>) -> Frame {
+    pub fn end(mut self, target: Handle<TextureView>) -> Frame {
         let (_, drawn) = self.drawn.remove(0);
         let clear = self.clear.map(|part| f32::from(part) / 255.);
         pass(&mut self.frame, target, clear, drawn);

@@ -238,3 +238,5 @@ internal object Api34PredictiveBack {
 }
 
 internal fun SceneState.isDrawn(node: SceneNode): Boolean = true
+
+internal fun ExactCanvasView.backCards(held: IntArray?): IntArray? = null

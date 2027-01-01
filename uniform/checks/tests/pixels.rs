@@ -23,8 +23,8 @@ use exact_scene::{
     shadow::{ShadowLayer, encode_base64_wire},
 };
 use exact_uniform::{
-    Again, Colours, Corners, Glyph, Item, Manner, Page, Picture, Pictures, Pull, Scheme, Texts,
-    Vectors, lower, lower_rest,
+    Again, Card, Colours, Corners, Glyph, Item, Manner, Page, Picture, Pictures, Pull, Scheme,
+    Texts, Vectors, lower, lower_rest,
 };
 use exact_uniform_text::BundledShaper;
 use exact_vector::{Catalogue, lower::lower_catalogue, shapes::Drawing};
@@ -1048,6 +1048,104 @@ fn stretched(at: f64, long: f64, by: f64) -> f64 {
     let left = long - at;
     let scale = 1. + by * (0.3 + 0.7 * left / long);
     long / (1. + by) - left / scale
+}
+
+/// Where a finger that goes Back has two pages, each is as large, as far, as round, as dark and as opaque as its
+/// card says, and the one beneath shows only in its own box.
+#[test]
+#[ignore = "requires a GPU and its shader compiler"]
+fn two_pages_show_as_their_cards_say() {
+    let (mut screen, mut pages) = (Screen::open(), Pages::open());
+    let all = ["gradient", "border"].map(|name| page(&list(name), 2));
+    let size @ [width, height] = [240_u32, 200];
+    let grounds = [[250_u8, 240, 20], [20, 60, 250]];
+    let boxes = [[20., 30., 220., 180.], [8., 10., 230., 190.]];
+    let plain = [0, 1].map(|i| screen.draw(size, grounds[i], &all[i], &pictures(), still));
+    let card = |page: usize, scale, by, opaque| Card {
+        scale,
+        pivot: [[100., 75.], [222., 90.]][page],
+        by,
+        opaque,
+        ground: grounds[page].map(|part| f32::from(part) / 255.),
+        ..Card::default()
+    };
+    let moved = Card {
+        radius: 24.,
+        line: [3., 0., 0.14],
+        ..card(1, 0.93, [-7., 5.], 1.)
+    };
+    let beneath = Card {
+        dim: 0.1,
+        ..card(0, 0.98, [-11., 0.], 1.)
+    };
+    let frames = [
+        [card(0, 1., [0.; 2], 1.), card(1, 1., [0.; 2], 1.)],
+        [beneath, moved],
+        [
+            beneath,
+            Card {
+                opaque: 0.4,
+                ..moved
+            },
+        ],
+    ];
+    let boxed = [0, 1].map(|page| (&all[page], boxes[page]));
+    let shown = pages.cards(size, boxed, &frames);
+    let sides = [f64::from(width), f64::from(height)];
+    let over = |page: usize, card: &Card, here: [f64; 2], behind: f64, channel: usize| {
+        let of = f64::from;
+        let [left, top, right, bottom] = boxes[page].map(of);
+        let at = [0, 1].map(|i| {
+            let pivot = [left, top][i] + of(card.pivot[i]);
+            (here[i] - pivot - of(card.by[i])) / of(card.scale) + pivot
+        });
+        let beside = here[0] < left || here[1] < top || here[0] > right || here[1] > bottom;
+        if page == 0 && beside {
+            return behind;
+        }
+        let pixel = |x: f64, y: f64| {
+            let [x, y] = [x.clamp(0., sides[0] - 1.), y.clamp(0., sides[1] - 1.)];
+            f64::from(plain[page][((y as u32 * width + x as u32) * 4) as usize + channel])
+        };
+        let [x, y] = at.map(|at| at - 0.5);
+        let row = |y| {
+            let part = x - x.floor();
+            pixel(x.floor(), y) * (1. - part) + pixel(x.floor() + 1., y) * part
+        };
+        let part = y - y.floor();
+        let drawn = row(y.floor()) * (1. - part) + row(y.floor() + 1.) * part;
+        let radius = of(card.radius);
+        let out = [(at[0], left, right), (at[1], top, bottom)];
+        let out =
+            out.map(|(at, from, to)| (at - (from + to) / 2.).abs() - (to - from) / 2. + radius);
+        let corner = out[0].max(0.).hypot(out[1].max(0.));
+        let outside = corner + out[0].max(out[1]).min(0.) - radius;
+        let edge = |outside: f64| (0.5 - outside * of(card.scale)).clamp(0., 1.);
+        let [line, grey, ink] = card.line.map(of);
+        let ink = (1. - edge(outside + line)) * ink;
+        let (drawn, dim) = match channel {
+            3 => (255., 0.),
+            _ => (drawn * (1. - ink) + grey * 255. * ink, of(card.dim)),
+        };
+        let around = match page {
+            0 => of(*card.ground.get(channel).unwrap_or(&1.)) * 255.,
+            _ => behind,
+        };
+        let part = edge(outside) * of(card.opaque);
+        (drawn * part + around * (1. - part)) * (1. - dim)
+    };
+    for (shown, cards) in shown.iter().zip(&frames) {
+        let mut most: f64 = 0.;
+        for (at, seen) in (0..).zip(shown) {
+            let (pixel, channel) = (at / 4, at as usize % 4);
+            let here = [pixel % width, pixel / width].map(|at| f64::from(at) + 0.5);
+            let behind = over(0, &cards[0], here, 0., channel);
+            let wanted = over(1, &cards[1], here, behind, channel);
+            most = most.max((wanted - f64::from(*seen)).abs());
+        }
+        eprintln!("at most {most:.1} steps off");
+        assert!(most <= 3.);
+    }
 }
 
 /// The content of a scroller that is pulled past an end shows where Android's formula puts it, over what

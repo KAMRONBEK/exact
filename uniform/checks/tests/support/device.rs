@@ -1,7 +1,7 @@
 //! One GPU of this machine, and a page drawn on it into bytes.
 use exact_gpu_device::*;
 use exact_uniform::{
-    Again, Copier, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles, Whole, again,
+    Again, Card, Copier, Page, Picture, Pull, Renderer, Shows, Stand, Stood, Tiles, Whole, again,
 };
 #[cfg(not(target_os = "android"))]
 use exact_uniform::{COPY_WGSL, PAGE_WGSL, vertex_layout};
@@ -291,6 +291,63 @@ impl Pages {
             }
         }
         Some(out)
+    }
+
+    /// Two pages without pictures, first the one beneath, which are each drawn once and then show as `frames` say. Each has a
+    /// box, and the one beneath stays in its own.
+    pub fn cards(
+        &mut self,
+        [width, height]: [u32; 2],
+        pages: [(&Page, [f32; 4]); 2],
+        frames: &[[Card; 2]],
+    ) -> Vec<Vec<u8>> {
+        let mut next = || {
+            self.next += 1 << 10;
+            self.next
+        };
+        let (size, all) = (Size { width, height }, [0, 0, width as i32, height as i32]);
+        let mut copier = Copier::new(self.keys[1], Format::Rgba8Unorm, next());
+        let target = next();
+        let desc = TextureDesc {
+            size,
+            format: Format::Rgba8Unorm,
+            usage: TextureUsage::RENDER_ATTACHMENT | TextureUsage::COPY_SRC,
+            samples: SampleCount::One,
+            layers: 0,
+        };
+        let mut frame = Frame::default();
+        frame.commands.extend([
+            Command::CreateTexture(Handle::new(target, 1), desc),
+            Command::CreateTextureView(Handle::new(target, 1), Handle::new(target, 1)),
+        ]);
+        for (nth, (page, edges)) in pages.into_iter().enumerate() {
+            let mut tiles = Tiles::new(
+                Renderer::new(self.keys[0], Format::Rgba8Unorm, next())
+                    .on(Capabilities::BASE_INSTANCE),
+            );
+            tiles.show(page).unwrap();
+            let mut own = Whole::clear(size, frame);
+            let into = copier.page(own.frame(), nth, size, edges);
+            let (mut spans, _) = tiles.whole(&mut own, [0; 2], all, |_| [0; 2]);
+            tiles.draw(&mut own, &mut spans, 0);
+            frame = own.end(into);
+        }
+        let mut shown = vec![];
+        for cards in frames {
+            let mut whole = Whole::clear(size, std::mem::take(&mut frame));
+            for (nth, card) in cards.iter().enumerate() {
+                copier.show_page(&mut whole, nth, card, all, nth == 0);
+            }
+            let mut drawn = whole.finish(Handle::new(target, 1), &mut copier);
+            drawn.commands.push(Command::ReadTexture {
+                texture: Handle::new(target, 1),
+                into: 1,
+            });
+            self.next += 1;
+            let number = SubmissionId(self.next.into());
+            shown.push(readback::run(&mut self.device, number, &drawn));
+        }
+        shown
     }
 }
 

@@ -16,9 +16,9 @@ use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part, Read, movers};
 use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
-    Again, Bytes, Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Port, Pull, QuickMap,
-    QuickSet, RasterKey, SPARE, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers,
-    again,
+    Again, Bytes, Card, Encoded, Face, Letter, LetterKey, Page, Picture, Pictures, Port, Pull,
+    QuickMap, QuickSet, RasterKey, SPARE, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole,
+    Workers, again,
 };
 use exact_vector::shapes;
 use std::{
@@ -111,7 +111,11 @@ pub struct Acts {
     /// The scroller that is pulled past its end, and how much that adds to the scale of its content at
     /// its left and its top, or below 0 at its right and its bottom.
     pub pulled: Option<(u32, [f32; 2])>,
+    /// The two pages that a finger which goes Back has, first the one beneath, and how they show.
+    pub preview: Option<Cards>,
 }
+
+pub type Cards = [(u32, Card); 2];
 
 /// A box that the host moves.
 #[derive(Clone, Copy)]
@@ -192,6 +196,12 @@ pub struct View {
     ground: [u8; 3],
     /// The scroller that it stretched.
     pulled: Option<u32>,
+    /// What the last whole frame showed of a Back.
+    preview: Option<Cards>,
+    /// Whether the textures that have its pages are still right.
+    same: bool,
+    /// Whether the last whole frame waits for a picture.
+    busy: bool,
     /// What the view has said that it does not draw.
     said: Said,
 }
@@ -245,6 +255,9 @@ impl View {
             stands: vec![],
             ground: [0; 3],
             pulled: None,
+            preview: None,
+            same: false,
+            busy: false,
             said: Said::default(),
         };
         Ok((view, compiled))
@@ -514,7 +527,8 @@ impl View {
                 self.gpu.rest_ring();
             }
         }
-        self.gpu.calm();
+        // Once the host has drawn a page, it also goes on with what Back does.
+        self.gpu.calm(self.wholes == 0 || !self.gpu.has_window());
         if self.pulled.is_some() {
             // The next frame draws again what this one stretched, as that is gone.
             self.stands.clear();
@@ -672,7 +686,7 @@ impl View {
         scale: f32,
         scheme: Scheme,
         ground: [u8; 3],
-        Acts { moves, pulled }: Acts,
+        acts: Acts,
         due: Due,
     ) -> Option<bool> {
         if self.scene.header.revision == 0 || !self.gpu.has_window() {
@@ -682,16 +696,16 @@ impl View {
             return Some(true);
         }
         self.moves = false;
-        let fades = moves.iter().any(|it| 0 < it.shown && it.shown < 255);
+        let fades = acts.moves.iter().any(|it| 0 < it.shown && it.shown < 255);
         if fades && self.mixes {
             return None;
         }
         let left = self.left.first().map(|left| left.node);
-        if !moves.iter().any(|moved| Some(moved.node) == left) {
+        if !acts.moves.iter().any(|moved| Some(moved.node) == left) {
             self.left.clear();
         }
         self.spare = SPARE * i64::from(size.width) * i64::from(size.height);
-        if self.roots.insert(PAGE, moves).is_none() {
+        if self.roots.insert(PAGE, acts.moves).is_none() {
             self.begin(PAGE);
             self.changed();
         }
@@ -724,12 +738,14 @@ impl View {
         if self.controls.waits() {
             return Some(true);
         }
-        let port = pulled.and_then(|(node, _)| self.port(node, PAGE, [0; 2], screen, scale));
-        if port.is_some_and(|port| port.round.is_some()) {
+        let port = acts
+            .pulled
+            .and_then(|(node, _)| self.port(node, PAGE, [0; 2], screen, scale));
+        if port.is_some_and(|port| port.round.is_some() || acts.preview.is_some()) {
             return None;
         }
         let pull = port
-            .zip(pulled)
+            .zip(acts.pulled)
             .map(|(port, (_, by))| self.pull(&port, by, scale));
         // Nothing of a page that fades is as it was.
         let fades = fades || !self.left.is_empty();
@@ -738,6 +754,9 @@ impl View {
         let last = last.filter(|_| self.ground == ground && !changes);
         let copy = last.and_then(|from| Some((self.copies(size, &stands)?, from)));
         let before = std::mem::replace(&mut self.pulled, pull.map(|pull| pull.node));
+        let previewed = std::mem::replace(&mut self.preview, acts.preview).is_some();
+        let swiped = previewed || acts.preview.is_some();
+        self.same = previewed && !self.busy && copy.is_some_and(|(again, _)| again.is_all(size));
         (self.stands, self.ground) = (stands, ground);
         let page = self.surfaces.get_mut(&PAGE).expect("the page's surface");
         let mut whole = Whole::new(size, ground, &mut page.tiles);
@@ -747,11 +766,15 @@ impl View {
                 let again = same && before == Some(pull.node);
                 whole.stretch(Pull { again, ..pull });
             }
-            // Nothing in a frame that is stretched is where it is in the next.
-            (None, Some((again, from))) if before.is_none() => whole.copy(again, from),
+            // Nothing in a frame that is stretched is where it is in the next, nor in one of a Back.
+            (None, Some((again, from))) if before.is_none() && !swiped => whole.copy(again, from),
             _ => {}
         }
+        if acts.preview.is_none() {
+            self.gpu.copier.end_pages(whole.frame());
+        }
         let busy = self.add(&mut whole, PAGE, [0; 2], screen, look, false);
+        self.busy = busy;
         self.gpu.show(whole, size, due);
         (self.wholes, self.tiled) = (self.wholes + 1, 0);
         if self.wholes == SETTLED {
@@ -867,13 +890,17 @@ impl View {
             } = moved;
             let at = [0, 1].map(|i| place.offset[i] + by[i]);
             let extent = self.surfaces.get(&node).map(|it| it.extent);
-            if shown > 0 && extent.is_some_and(|extent| meets(extent, at, place.clip)) {
+            let fill = Some(moved.fill);
+            let look = Look { fill, ..look };
+            if let Some(cards) = self.preview
+                && let Some(page) = cards.iter().position(|it| it.0 == node)
+            {
+                busy |= self.show_card(whole, &cards, page, at, place.clip, look);
+            } else if shown > 0 && extent.is_some_and(|extent| meets(extent, at, place.clip)) {
                 // Before the page is drawn, which can give the whole frame its own colour.
                 let veil = (shown < 255).then(|| Page::veil(whole, place.clip, 255 - shown));
                 self.mixes |= veil.is_some() && !whole.is_plain(place.clip);
-                let fill = Some(moved.fill);
                 let holds = holds || spans.holds(over);
-                let look = Look { fill, ..look };
                 busy |= self.add(whole, node, at, place.clip, look, holds);
                 if let Some(veil) = veil {
                     self.veil(whole, &veil, place.clip);
@@ -883,6 +910,39 @@ impl View {
         }
         surface.tiles.draw(whole, &mut spans, count);
         self.surfaces.insert(node, surface);
+        busy
+    }
+
+    /// Shows a page of [`Self::preview`], drawn again if anything in the frame changed, and over the one beneath
+    /// what the other was if that has left the scene. Whether a picture is still to come.
+    fn show_card(
+        &mut self,
+        whole: &mut Whole,
+        cards: &Cards,
+        page: usize,
+        at: [i32; 2],
+        clip: [i32; 4],
+        look: Look,
+    ) -> bool {
+        let (node, card) = &cards[page];
+        let mut busy = false;
+        if !self.same || !self.gpu.copier.has_page(page) {
+            let size = whole.size();
+            let mut own = Whole::clear(size, std::mem::take(whole.frame()));
+            let (x, y, width, height) = self.scene.window_frame(*node).unwrap_or_default();
+            let edges = [x, y, x + width, y + height].map(|edge| (edge * look.scale).round());
+            let edges = std::array::from_fn(|i| edges[i] + at[i % 2] as f32);
+            let target = self.gpu.copier.page(own.frame(), page, size, edges);
+            busy = self.add(&mut own, *node, at, clip, look, false);
+            *whole.frame() = own.end(target);
+        }
+        // The one beneath moves and is dark only in its own box, and so does one that has left.
+        let copier = &self.gpu.copier;
+        copier.show_page(whole, page, card, clip, page == 0);
+        let (above, card) = &cards[1];
+        if page == 0 && self.moved(*above).is_none() {
+            copier.show_page(whole, 1, card, clip, true);
+        }
         busy
     }
 

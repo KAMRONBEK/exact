@@ -1,6 +1,6 @@
 //! A box that a transform turns, scales or moves. It is a page of its own, which is drawn upright into a
 //! texture, and the page around it shows that as a picture (LLP 1172.023.007 D19).
-use crate::render::append;
+use crate::render::{append, program};
 use exact_gpu_device::*;
 
 pub const POSE_WGSL: &str = include_str!("pose.wgsl");
@@ -117,40 +117,13 @@ impl Poser {
             (Stages::Fragment, BindingKind::Uniform),
             (Stages::Fragment, BindingKind::Texture),
         ];
-        let bindings = (0..).zip(bindings);
-        let bindings = bindings.map(|(binding, (visibility, kind))| BindingLayout {
-            binding,
-            visibility,
-            kind,
-        });
-        frame.commands.extend([
-            Command::CreateBakedShaderModule(self.handle(), self.key, Capabilities::default()),
-            Command::CreateBindGroupLayout(self.handle(), bindings.collect()),
-            Command::CreatePipelineLayout(self.handle(), vec![self.handle()]),
-        ]);
-        let [vertex_entry, fragment_entry] =
-            ["vs_pose", "fs_pose"].map(|entry| append(frame, entry.as_bytes()));
-        let pipeline = PipelineDesc {
-            layout: self.handle(),
-            shader: self.handle(),
-            vertex_entry,
-            fragment_entry: Some(fragment_entry),
-            vertices: vec![],
-            targets: vec![ColorTarget {
-                format: self.format,
-                blend: None,
-                write_mask: 15,
-            }],
-            depth: None,
-            topology: Topology::TriangleStrip,
-            strip_index: None,
-            samples: SampleCount::One,
-            cull: Cull::None,
-            front: FrontFace::Ccw,
+        let drawn = ColorTarget {
+            format: self.format,
+            blend: None,
+            write_mask: 15,
         };
-        frame
-            .commands
-            .push(Command::CreateRenderPipeline(self.handle(), pipeline));
+        let drawn = [("vs_pose", "fs_pose", drawn)];
+        program(frame, self.first, self.key, &bindings, drawn);
     }
 
     /// Makes what a texture that is to be drawn needs. The handle `index` names it, and its view too, and
