@@ -605,11 +605,12 @@ fn a_mirror_cannot_take_an_app_back() {
 fn of_two_renewals_from_one_root_an_app_follows_the_one_it_took() {
     let mut stream = Stream::new(true);
     let aside = stream.temp.path().join("other");
-    fs::create_dir_all(aside.join("release")).unwrap();
+    let release = aside.join("release");
+    fs::create_dir_all(&release).unwrap();
     for name in ["root.pk8", RECORD, "delivery.json", "release/targets.pk8"] {
         fs::copy(stream.dir().join(name), aside.join(name)).unwrap();
     }
-    fs::write(aside.join("release/sequence"), "1").unwrap();
+    fs::write(release.join("sequence"), "1").unwrap();
     let first = aside.join("first.json");
     fs::write(&first, &stream.builds[0]).unwrap();
     stream.renew(Change::default(), NOW + 60);

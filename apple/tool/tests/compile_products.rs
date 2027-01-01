@@ -268,6 +268,15 @@ mod features {
   view:
     input value=value input=edit aria-label="Name" width=200 height=44
 "#);
+    feature!(segments, source r#"component App:
+  state grid = false
+  action choose:
+    grid = !grid
+  view:
+    row role="radiogroup" aria-label="View" requires="segmented-control":
+      button "List" role="radio" aria-checked=(!grid) press=choose
+      button "Grid" role="radio" aria-checked=grid press=choose
+"#);
     feature!(web_tab_icons, source include_str!("test_identifiers/app.contract")
         .replace("symbol:layers", "https://example.org/profile.png")
         .as_str());

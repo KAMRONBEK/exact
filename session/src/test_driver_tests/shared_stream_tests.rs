@@ -166,16 +166,14 @@ fn a_bad_value_fails_every_reader_of_the_call() {
 
 #[test]
 fn a_reader_that_cannot_take_a_value_fails_alone() {
-    // A request cannot carry a number that is not finite.
+    // A derive that is not finite refuses the value it comes from.
     let dir = meter(
         r#"use samples from "local/meter"
-source near(size: number) -> string:
-  url "https://example.com/near/{size}"
 component Meter:
   state counted = true
   resource page = samples(sensor="left") as shape number else empty()
   resource all = samples(sensor="left") when counted as shape number else empty()
-  resource next = near(1 / all) when current(all) as shape string else empty()
+  derive next = current(all) ? 1 / all : 1
   action count(on: bool):
     counted = on
   view:
@@ -187,8 +185,7 @@ component Meter:
       button "Show" press=count(true) testId="show"
 "#,
     );
-    let steps = r#"answer fetch "https://example.com/near/" with 200 "\"ok\""
-test "Zero":
+    let steps = r#"test "Zero":
   answer events "page" with [at 0 2, at 1 0, at 2 4]
   clock +1
   expect text "page" == "0 false"
@@ -234,33 +231,30 @@ fn one_answer_written_for_a_reader_that_joins_later_reaches_both() {
 
 #[test]
 fn a_value_that_every_reader_refuses_is_a_failure_as_for_one_reader() {
-    let app = |second: &str| {
+    let app = |second: &str, shown: &str| {
         meter(&format!(
             r#"use samples from "local/meter"
-source near(size: number) -> string:
-  url "https://example.com/near/{{size}}"
 component Meter:
   resource page = samples(sensor="left") as shape number else empty()
-{second}  resource next = near(1 / page) when current(page) as shape string else empty()
+{second}  derive next = current(page) ? 1 / page : 1
   view:
     column:
       text `${{page}} ${{failed(page)}}` testId="page"
       text next
-"#
+{shown}"#
         ))
     };
-    let script = r#"answer fetch "https://example.com/near/" with 200 "\"ok\""
-test "Zero":
+    let script = r#"test "Zero":
   answer events "page" with [at 0 2, at 1 0]
   clock +1
   expect text "page" == "2 true"
   expect no failures
 "#;
     let all = r#"  resource all = samples(sensor="left") as shape number else empty()
-  resource beside = near(1 / all) when current(all) as shape string else empty()
+  derive beside = current(all) ? 1 / all : 1
 "#;
-    for second in ["", all] {
-        let why = refusals(&app(second).0, script);
+    for (second, shown) in [("", ""), (all, "      text beside\n")] {
+        let why = refusals(&app(second, shown).0, script);
         assert!(
             why.len() == 1 && why[0].contains("commit refused"),
             "{why:?}"

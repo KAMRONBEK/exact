@@ -179,6 +179,17 @@ pub(crate) fn names_driver(api: u32, listed: bool) -> bool {
     api >= vk::API_VERSION_1_2 || listed
 }
 
+impl Instance {
+    /// What the driver says of an adapter that this instance listed.
+    pub(super) fn adapter_properties(
+        &self,
+        physical: vk::PhysicalDevice,
+    ) -> vk::PhysicalDeviceProperties {
+        // SAFETY: The adapter belongs to this live instance.
+        unsafe { self.raw.get_physical_device_properties(physical) }
+    }
+}
+
 impl Adapter {
     /// Ranks only the adapters that grant every requested capability, so a preferred adapter
     /// lacking one does not hide another that has it.
@@ -188,8 +199,7 @@ impl Adapter {
         requested: Capabilities,
     ) -> std::result::Result<Self, String> {
         let candidates = instance.physical_devices()?.into_iter().map(|physical| {
-            // SAFETY: The adapter belongs to this live instance.
-            let kind = unsafe { instance.raw.get_physical_device_properties(physical) }.device_type;
+            let kind = instance.adapter_properties(physical).device_type;
             let probed = Self::probe::<M>(instance, physical, timeline);
             (
                 kind,

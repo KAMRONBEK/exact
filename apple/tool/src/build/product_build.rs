@@ -486,6 +486,8 @@ pub(super) fn link(
             || markdown
             || reloadable
             || hooks.needs_native_hints(&plan)
+            // `controls/SegmentWarnings` reads the row that carries the requirement.
+            || (development && hooks.radio_segments)
             || own.config.uikit.hatches
             || (dedicated
                 && !own.is_core()

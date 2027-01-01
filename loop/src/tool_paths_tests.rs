@@ -62,8 +62,9 @@ fn fixed(source: &str, pattern: &regex::Regex) -> Vec<String> {
         .filter(|l| !l.trim_start().starts_with("//") && !l.trim_start().starts_with("# "))
         .collect::<Vec<_>>()
         .join("\n");
-    // A published web document sits in a directory named for its mode, and Cargo writes no
-    // document there. A bare `release/name` string is a label unless its line builds or opens a path.
+    // A published web document sits in a directory named for its mode, and a folder of signing keys
+    // has the release keys in `release`. Cargo writes neither there. A bare `release/name` string is
+    // a label unless its line builds or opens a path.
     const PATH_USES: [&str; 8] =
         ["join(", "resolve(", "target", "spawn", "exec", "Command", "open", "read"];
     pattern
@@ -74,7 +75,7 @@ fn fixed(source: &str, pattern: &regex::Regex) -> Vec<String> {
             let line_end = code[hit.end()..].find('\n').map_or(code.len(), |at| hit.end() + at);
             let line = &code[line_start..line_end];
             let bare = text.starts_with(['"', '\'', '`']);
-            !text.ends_with(".html")
+            ![".html", ".pk8", "/roots.json"].iter().any(|end| text.ends_with(end))
                 && !compares_command_text(line)
                 && (!bare || PATH_USES.iter().any(|u| line.contains(u)))
                 && !(line.trim_start().starts_with("for (const ")
@@ -88,6 +89,8 @@ fn fixed(source: &str, pattern: &regex::Regex) -> Vec<String> {
 fn a_published_document_and_a_mode_label_are_no_build_products() {
     let pattern = pattern();
     assert!(fixed("resolve(temp,'cold-region','release','index.html');", &pattern).is_empty());
+    let keys = format!("dir.join(\"{}/targets.3.pk8\")", "release");
+    assert!(fixed(&keys, &pattern).is_empty());
     let product = format!("resolve(temp,'{}','tool');", "release");
     assert_eq!(fixed(&product, &pattern).len(), 1);
     let label = format!("expect(failures('{}/mobile_lab', moves)).toEqual([]);", "release");

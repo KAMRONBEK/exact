@@ -54,7 +54,7 @@ Its record:
   error[cli.unknown-verb] usage: The verb is not in the operation table
     [cli.unknown-verb] `verison` is not a verb
     at        command:1:7 (bytes 6..13)
-    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, swift, build, keys, sign, push, symbolicate, migrate, feedback, module
+    expected  one of: help, version, ops, explain, fix, cache, governs, open, press, type, back, show, select, deselect, requests, answer, wait, provenance, lookup, inspect, set-token, set-style, undo, reopen, style, close, record, why, scroll, clock, studio declare, studio select, studio deselect, studio input, studio edit, studio tick, studio show, checkpoint, leases, handles, test, verify, update, dev, fmt, lsp, check, setup, release, swift, build, keys, keys renew, sign, push, symbolicate, migrate, feedback, module
     actual    `verison`
     lost      Nothing ran.
     fix       Did you mean `version`?: exact version [possibly wrong: read it first]
@@ -2427,6 +2427,7 @@ Use a new private directory for key generation. Sign the approved manifest with 
 
 Failing input:
   $ exact keys config.json --out private
+  $ exact keys renew config.json --keys private
   $ exact sign config.json --keys private --bootstrap config.json --sha256 bad --sequence 1 --commit test
   --- config.json
   {"root_version":1}

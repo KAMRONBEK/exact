@@ -166,6 +166,9 @@ fn diagnostics_keep_the_rule_when_the_layer_omits_it_from_the_text() {
     assert_eq!(with_rule(id, bracketed), named);
 }
 
+/// How [`Instance::open`] starts its error on a system without a loader.
+const NO_LOADER: &str = "Vulkan loader: ";
+
 impl Instance {
     fn open(
         validation: bool,
@@ -175,7 +178,7 @@ impl Instance {
         // SAFETY: The platform Vulkan loader stays live through the version query
         // and Instance retains it for its whole lifetime.
         let (entry, api) = unsafe {
-            let entry = Entry::load().map_err(|e| format!("Vulkan loader: {e}"))?;
+            let entry = Entry::load().map_err(|e| format!("{NO_LOADER}{e}"))?;
             let api = entry
                 .try_enumerate_instance_version()
                 .map_err(|e| format!("query Vulkan loader version: {e:?}"))?
@@ -478,28 +481,22 @@ pub enum NoAdapter {
 impl VulkanAdapter {
     /// Asks the loader again after [`Self::select`] failed.
     pub fn absence() -> NoAdapter {
-        // SAFETY: The loader is dropped before anything else is called on it.
-        if unsafe { Entry::load() }.is_err() {
-            return NoAdapter::Loader;
-        }
         let opened = Instance::open(
             false,
             None,
             #[cfg(feature = "runtime-creation")]
             None,
         );
-        let Ok(instance) = opened else {
-            return NoAdapter::Driver;
+        let instance = match opened {
+            Ok(instance) => instance,
+            Err(error) if error.starts_with(NO_LOADER) => return NoAdapter::Loader,
+            Err(_) => return NoAdapter::Driver,
         };
         let found = instance.physical_devices().unwrap_or_default();
         if found.is_empty() {
             return NoAdapter::Driver;
         }
-        let name = |physical| {
-            // SAFETY: The adapter belongs to this live instance.
-            let properties = unsafe { instance.raw.get_physical_device_properties(physical) };
-            crate::host::name(&properties)
-        };
+        let name = |physical| crate::host::name(&instance.adapter_properties(physical));
         NoAdapter::Unsuitable(found.into_iter().map(name).collect())
     }
 

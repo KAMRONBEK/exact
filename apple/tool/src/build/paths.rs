@@ -120,6 +120,7 @@ pub(super) trait SwiftFiles {
     fn applier_sources(&mut self, hooks: &swift_hooks::SwiftHooks, notes: bool) {
         self.swift(hooks.tab_lists, "accessibility/TabReuse");
         self.swift(!hooks.accessibility, "accessibility/FlatAccessibility");
+        self.swift(hooks.radio_segments, "controls/SegmentWarnings");
         self.swift(hooks.window_host, "accessibility/NavigationAccessibility");
         self.swift(hooks.appearance, "appearance/SessionAppearance");
         self.swift(hooks.scroll || notes, "list-placement/ReadingPosition");

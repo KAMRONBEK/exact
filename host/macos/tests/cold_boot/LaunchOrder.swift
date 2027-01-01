@@ -134,7 +134,7 @@ struct MacBackground {
   func reset() {}
   func painted(_ layer: CALayer?) {}
 }
-struct ExactScenePaint {}
+struct ExactScenePaint { var background_light: UInt32 = 0, background_dark: UInt32 = 0 }
 struct MacPaintedSelection {}
 extension SceneTextView {
   var paintsSelection: Bool { false }

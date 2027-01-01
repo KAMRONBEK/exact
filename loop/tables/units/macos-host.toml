@@ -72,6 +72,7 @@ paths = [
     "apple/controls/FieldGraphemes.swift",
     "apple/controls/FieldLimit.swift",
     "apple/controls/FieldSpans.swift",
+    "apple/controls/SegmentWarnings.swift",
     "apple/fonts/AtomPill.swift",
     "apple/fonts/AtomPress.swift",
     "apple/fonts/EditorLines.swift",
