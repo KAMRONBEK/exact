@@ -83,6 +83,67 @@ fn an_item_given_its_content_height_is_laid_out_once() {
     assert_eq!(added(&lines), added(&declined()));
 }
 
+/// The height of the row around them gives boxes of a given width and one ratio nothing new, so a
+/// percentage in them does not have the row laid out again. It does where one of them is higher or
+/// lower than the others, or as high as its content.
+#[test]
+fn a_row_of_boxes_that_share_a_ratio_is_laid_out_once() {
+    let full = || {
+        let mut s = style(Display::Block);
+        s.size = [px(10.), LengthValue::Percent(1.)];
+        node(s, vec![])
+    };
+    let tile = |edit: fn(&mut BoxStyle)| {
+        let mut s = flex(FlexDirection::Row);
+        (s.flex_basis, s.min_size) = (px(50.), [px(0.); 2]);
+        s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        edit(&mut s);
+        node(s, vec![declined(), full()])
+    };
+    let row =
+        |edits: [fn(&mut BoxStyle); 2]| node(flex(FlexDirection::Row), edits.map(tile).into());
+    let added = |inside: &Node| cost(inside, 4) - cost(inside, 3);
+    let same = |_: &mut BoxStyle| {};
+    let once = added(&declined());
+    assert_eq!(added(&row([same; 2])), once);
+    // The basis replaces a width.
+    let widths: [fn(&mut BoxStyle); 2] = [
+        |s| s.size[0] = px(70.),
+        |s| s.size[0] = LengthValue::Percent(0.5),
+    ];
+    for width in widths {
+        assert_eq!(added(&row([same, width])), once);
+    }
+    let by_content = |s: &mut BoxStyle| s.min_size[1] = LengthValue::Auto;
+    let others: [[fn(&mut BoxStyle); 2]; 7] = [
+        [by_content; 2],
+        [same, by_content],
+        [same, |s| s.aspect_ratio = Some(AspectRatio::new(1., 2.))],
+        [same, |s| s.aspect_ratio = None],
+        [same, |s| s.min_size[1] = px(70.)],
+        [same, |s| s.flex_basis = px(80.)],
+        [same, |s| s.size[1] = px(20.)],
+    ];
+    for (i, edits) in others.into_iter().enumerate() {
+        assert!(added(&row(edits)) > once, "{i}");
+    }
+}
+
+/// A percentage reads the height of its column however many columns are around that.
+#[test]
+fn a_percentage_below_many_columns_has_them_laid_out_again() {
+    let item = |height| {
+        let mut s = style(Display::Block);
+        s.size = [px(10.), height];
+        node(s, vec![])
+    };
+    let half = item(LengthValue::Percent(0.5));
+    let column = node(flex(FlexDirection::Column), vec![item(px(40.)), half]);
+    for depth in [8, 31, 32, 33, 40] {
+        cost(&column, depth);
+    }
+}
+
 /// Each column is measured at its content height and laid out again at the height it takes, which
 /// asks for the columns inside at their content height once more. An item around a general answer
 /// keeps that layout for them, or each column would add more work than the one around it.

@@ -957,11 +957,13 @@ fn read_stands(
         !cold.answers_generally() && ctx.tree.hints(node).intrinsic_depends_on_block == 0
             || crate::item::natural_width_item(ctx.tree, ctx.arena, node, s)
     } else {
-        // This proof looks at 64 boxes at most, and keeps what it finds for the larger items around
-        // this one. It is asked first, or a later resize has to do without it there.
-        if stays_indefinite(it, m) && wraps_as_column(s)
-            || natural_height_item(ctx.tree, ctx.arena, node, s)
-        {
+        let natural = || natural_height_item(ctx.tree, ctx.arena, node, s);
+        // That proof looks at 64 boxes at most, and keeps what it finds for the larger items around
+        // this one. Where it may succeed it is asked first, or a later resize has to do without it
+        // there.
+        const FEW: u32 = 4;
+        let first = ctx.tree.hints(node).unproven_natural_height <= FEW;
+        if stays_indefinite(it, m) && wraps_as_column(s) || first && natural() {
             return true;
         }
         // Unlike it, this takes a minimum height inside and any number of boxes.
@@ -970,7 +972,7 @@ fn read_stands(
             // Boxes above that are laid out again ask for this layout again.
             cold.keep_layout(node, it.child_display.child_solver(), id);
         }
-        stands
+        stands || !first && natural()
     }
 }
 

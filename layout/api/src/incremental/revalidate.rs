@@ -124,10 +124,12 @@ impl LayoutJob {
                 })
             };
             let obs = self.state.caches.observation(&node);
+            let (tree, arena) = (&self.tree, &self.state.arena);
+            let same_height = style.max_size[1].is_auto();
             if gives
                 && obs.is_some_and(|obs| !asked(obs))
-                && (!stands_at_content_height(&self.tree, &self.state.arena, node, false)
-                    || reads_percent_inside(&self.tree, &info, 1, style.max_size[1].is_auto()))
+                && (!stands_at_content_height(tree, arena, node, false)
+                    || reads_percent_inside(tree, arena, (node, &info), 1, same_height))
             {
                 return true;
             }

@@ -72,3 +72,35 @@ fn a_frame_in_a_row_follows_the_row() {
         assert_kept(&page, &edits);
     }
 }
+
+/// What is known of a row whose boxes share a ratio still holds after one gets another width in
+/// pixels, which its basis replaces. A height in pixels is the box's own.
+#[test]
+fn a_row_of_equal_ratios_keeps_no_old_answer_after_a_new_size() {
+    let tile = |size| BoxStyle {
+        size,
+        flex_basis: px(50.),
+        ..frame(|_| {})
+    };
+    let auto = LengthValue::Auto;
+    let half = || node(sized(px(10.), LengthValue::Percent(0.5)), vec![]);
+    let of = |size| node(tile(size), vec![half(), text(style(Display::Block), 2)]);
+    let column = BoxStyle {
+        size: [auto, px(20.)],
+        ..flex(FlexDirection::Column)
+    };
+    let row = row(vec![of([px(40.), auto]), of([px(40.), auto])]);
+    let page = node(
+        column.clone(),
+        vec![node(flex(FlexDirection::Column), vec![row])],
+    );
+    let edits = [
+        [px(70.), auto],
+        [px(40.), auto],
+        [LengthValue::Percent(0.5), auto],
+        [px(70.), px(90.)],
+        [px(70.), px(15.)],
+        [auto; 2],
+    ];
+    assert_fresh(page, &edits.map(|size| Edit::Style(3, tile(size))));
+}

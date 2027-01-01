@@ -170,9 +170,10 @@ reason = "A host's measurement states its ratio as a float. A ratio equal to the
 
 ["layout/api/src/natural.rs"]
 class = "distribution"
-reason = "The flex factors are tested against zero and one, and an authored percentage against 100%, to find an item that keeps its size or fills its column. A margin in percent is tested for its sign. A grid whose rows are given a height keeps its layout only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float."
+reason = "The flex factors are tested against zero and one, and an authored percentage against 100%, to find an item that keeps its size or fills its column. A margin in percent is tested for its sign. A grid whose rows are given a height keeps its layout only if no row's flex factor is under 1, so the factors are compared with 1; no share is computed from a float. The aspect ratios and flex factors of the boxes in a row are compared with one another, never with a limit."
 "fills_column" = "comparison 1, constant 1, field 1"
 "grows" = "comparison 1, constant 1, field 1"
+"has_equal_ratios" = "call 1, field 4"
 "has_negative_margin" = "local 1, comparison 1, constant 1"
 "is_full_height" = "constant 1"
 "keeps_item_full" = "comparison 1, constant 1, field 1"

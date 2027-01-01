@@ -118,20 +118,20 @@ pub fn fills_column(s: &BoxStyle, calc: &CalcTable) -> bool {
 }
 
 /// Whether the only item of a column that is as tall as its content (`keeps_item_full`) has the
-/// same height from its `height: 100%` as without it, and nothing else of it reads the column's.
+/// same height from its `height: 100%` or `min-height: 100%` as without it, and nothing else of it
+/// reads the column's.
 pub fn is_full_height(s: &BoxStyle) -> bool {
+    let full = |v: LengthValue| v == LengthValue::Percent(1.);
     let given = |v: &LengthValue| v.is_auto() || v.is_nonneg_finite_px();
     let no_edges = s.padding[0].is_zero_px()
         && s.padding[2].is_zero_px()
         && [s.border.top, s.border.bottom] == [LayoutUnit::ZERO; 2];
-    s.size[1] == LengthValue::Percent(1.)
+    (full(s.size[1]) && given(&s.min_size[1]) || s.size[1].is_auto() && full(s.min_size[1]))
         && matches!(s.display, Display::Block | Display::Flex)
         && s.flex_wrap == FlexWrap::Nowrap
         && s.aspect_ratio.is_none()
         && [s.flex_basis, s.max_size[1]] == [LengthValue::Auto; 2]
-        && [&s.min_size[1], &s.gap[1], &s.inset[0], &s.inset[2]]
-            .into_iter()
-            .all(given)
+        && [&s.gap[1], &s.inset[0], &s.inset[2]].into_iter().all(given)
         && s.margin[0].is_zero_px()
         && s.margin[2].is_zero_px()
         && (s.box_sizing == BoxSizing::BorderBox || no_edges)
@@ -154,30 +154,29 @@ pub fn gives_items_height(s: &BoxStyle) -> bool {
     }
 }
 
-/// Whether a box in the one of `info`, or its own gap, reads its size on `axis`: laid out at its
-/// content's size, it can then change once that is given. `same_height`: nothing made it higher or
-/// lower than its content. What lies deeper than 16 levels counts as a reader.
+/// Whether a box in `node`, or its own gap, reads its size on `axis`: laid out at its content's
+/// size, it can then change once that is given. `same_height`: nothing made it higher or lower than
+/// its content. What lies deeper than 32 levels counts as a reader. `arena` keeps what the search
+/// asks of the rows in it.
 pub fn reads_percent_inside(
     tree: &dyn LayoutTree,
-    info: &NodeInfo<'_>,
+    arena: &FragmentArena,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     axis: usize,
     same_height: bool,
 ) -> bool {
-    reads_percent_within(tree, info, axis, same_height, 16)
+    reads_percent_within(tree, arena, (node, info), axis, same_height, 32)
 }
 
 fn reads_percent_within(
     tree: &dyn LayoutTree,
-    &NodeInfo {
-        style: node_s,
-        children,
-        has_text,
-        ..
-    }: &NodeInfo<'_>,
+    arena: &FragmentArena,
+    (node, info): (NodeKey, &NodeInfo<'_>),
     axis: usize,
     same_height: bool,
     levels: u8,
 ) -> bool {
+    let (node_s, children, has_text) = (info.style, info.children, info.has_text);
     let calc = tree.calc_table();
     if node_s.gap[axis].reads_basis(calc) {
         return true;
@@ -277,7 +276,18 @@ fn reads_percent_within(
                 || full
                 || cs.size[1].is_auto() && (cs.flex_basis.is_auto() || cs.flex_basis.is_zero_px()))
             && cs.max_size[1].is_auto();
-        if levels == 0 || reads_percent_within(tree, &info, axis, same_height, levels - 1) {
+        // The hint counts boxes that keep their width, too. A wrapping column does not once a
+        // percentage gives it another height.
+        let keeps_widths = || {
+            ends && cs.display != Display::Inline
+                && !stretches_a_ratio(tree, arena, node, true)
+                && !holds_wrapping_column(tree, arena, node)
+                && !may_change_at_content_height(tree, arena, node)
+        };
+        if (levels == 0
+            || reads_percent_within(tree, arena, (ch, &info), axis, same_height, levels - 1))
+            && !keeps_widths()
+        {
             return true;
         }
     }
@@ -779,8 +789,8 @@ pub fn holds_wrapping_column(tree: &dyn LayoutTree, arena: &FragmentArena, node:
     const SLOT: u8 = WRAPPING_COLUMN_SLOT;
     // The hint includes every wrapping column.
     let can_hold = |node| {
-        let info = tree.node_info(node);
-        info.hints.intrinsic_depends_on_block != 0 && info.style.display != Display::None
+        tree.hints(node).intrinsic_depends_on_block != 0
+            && tree.style(node).display != Display::None
     };
     let find = || {
         let gen = tree.natural_gen();
@@ -829,7 +839,8 @@ pub fn breaks_at_content_height(
 /// wrapping column in a grid another width (see [`shares_minimum`]). A row that does not wrap and a
 /// grid pass their height on to an item that they stretch, a column to its rows and grids, and all
 /// three, like a block, to a child whose own height reads it. With `laid_out`, in the layout of
-/// `node`, where a grid's width can be given. `arena` keeps the answers.
+/// `node`, where the widths of a grid and of the items of a row can be given ([`gives_width`]).
+/// `arena` keeps the answers.
 pub fn stretches_a_ratio(
     tree: &dyn LayoutTree,
     arena: &FragmentArena,
@@ -859,17 +870,18 @@ pub fn stretches_a_ratio(
     if !flex && !block && (!keeps_rows(s, true, tree.calc_table()) || widens_columns()) {
         return true;
     }
-    // The rows of a grid give a ratio its width at either height. Only a row or a grid can ask for
-    // the content width of `node` at its height.
-    if laid_out && s.display == Display::Grid && !shares_minimum(s) {
-        let parent = tree.parent(node).map(|parent| tree.style(parent));
-        if parent.is_some_and(|p| {
-            p.display == Display::Flex && p.flex_direction.is_column() && s.keeps_width_in_column(p)
-        }) {
-            return false;
-        }
+    // Only a row or a grid can ask for the content width of `node` at its height.
+    let has_width =
+        || laid_out && (tree.parent(node)).is_some_and(|parent| gives_width(tree.style(parent), s));
+    // The rows of a grid give a ratio its width at either height.
+    if s.display == Display::Grid && has_width() && !shares_minimum(s) {
+        return false;
+    }
+    if info.children.is_empty() {
+        return false;
     }
     let column = flex && s.flex_direction.is_column();
+    let equal = core::cell::OnceCell::new();
     // An item keeps a width of its own, unless its flex basis or a minimum that follows its ratio
     // gives it another. A percentage or `stretch` gives none while the content width of `node` is
     // found.
@@ -888,7 +900,7 @@ pub fn stretches_a_ratio(
         cs.aspect_ratio.is_some()
             && (tree.deps(child).reads_basis(1, false) || holds_percentage_height(tree, child))
     };
-    let widens = |&child: &NodeKey| {
+    let widens = |child: NodeKey, laid_out: bool| {
         let cs = tree.style(child);
         let ratio = || cs.aspect_ratio.is_some() || cs.leaf_sizing.is_replaced();
         let reads = || own_reads_block_basis(cs, column, tree.calc_table());
@@ -908,15 +920,78 @@ pub fn stretches_a_ratio(
                 && cs.cross_alignment(s, 1).1
                 && (flex || !cs.leaf_sizing.is_replaced() || !normal(cs))
         };
+        // The item of a row has its width whatever height the row gives it.
+        let is_given = || laid_out && flex && !column && gives_width(s, cs);
         in_flow(cs)
             && cs.display != Display::None
             && (gets || reads())
-            && (ratio() && !keeps_width(cs) && (!column || reads())
-                || !column && refills(child, cs)
-                || stretches_a_ratio(tree, arena, child, false))
+            && (ratio() && !keeps_width(cs) && (!column || reads()) && !is_given()
+                || !column
+                    && refills(child, cs)
+                    && !(is_given() && *equal.get_or_init(|| has_equal_ratios(tree, &info)))
+                || stretches_a_ratio(tree, arena, child, laid_out))
     };
-    let find = || info.children.iter().any(widens);
-    arena.known(tree, node, 8, find)
+    let find = |laid_out| {
+        let slot = if laid_out { 13 } else { 8 };
+        arena.known(tree, node, slot, || {
+            (info.children.iter()).any(|&child| widens(child, laid_out))
+        })
+    };
+    // Few boxes hold a ratio that a height could change at all.
+    find(false) && !(has_width() && !find(true))
+}
+
+/// Whether the box `s`, laid out at a given width, gives `child` in its flow a width that follows
+/// from no height in `child`.
+fn gives_width(s: &BoxStyle, child: &BoxStyle) -> bool {
+    use Display::{Block, Flex, Grid};
+    let own = |v: LengthValue| v.is_nonneg_finite_px() || v.is_percentage();
+    let is_row = !s.flex_direction.is_column();
+    [s.writing.mode, child.writing.mode] == [WritingMode::HorizontalTb; 2]
+        && matches!(child.display, Block | Flex | Grid)
+        && match s.display {
+            Block => {
+                child.float == FloatSide::None
+                    && !child.uses_intrinsic_keyword(0)
+                    && !child.has_intrinsic_bounds(0)
+            }
+            Flex if is_row => {
+                own(child.flex_basis)
+                    && child.min_size[0].is_nonneg_finite_px()
+                    && (child.max_size[0].is_auto() || own(child.max_size[0]))
+                    && child.flex_item_keywords == FlexItemKeywords::default()
+            }
+            Flex => child.keeps_width_in_column(s),
+            _ => false,
+        }
+}
+
+/// Whether the boxes in the row of `info` all have the same ratio and take the same width, and
+/// none is higher than that for its content. Each is then as high as the row, so a percentage in
+/// one has the same height before the row is given its own and after. The basis replaces a width,
+/// and only an item without a height is stretched.
+fn has_equal_ratios(tree: &dyn LayoutTree, info: &NodeInfo<'_>) -> bool {
+    let row = info.style;
+    let mut items = (info.children.iter())
+        .map(|&item| tree.style(item))
+        .filter(|s| in_flow(s) && s.display != Display::None);
+    let Some(first) = items.next() else {
+        return true;
+    };
+    !info.has_text
+        && (row.min_size[1].is_auto() || row.min_size[1].is_zero_px())
+        && first.aspect_ratio.is_some()
+        && first.min_size[1].is_nonneg_finite_px()
+        && first.cross_alignment(row, 1).1
+        && items.all(|s| {
+            s.aspect_ratio == first.aspect_ratio
+                && s.box_sizing == first.box_sizing
+                && (s.flex_basis, s.flex_grow, s.flex_shrink)
+                    == (first.flex_basis, first.flex_grow, first.flex_shrink)
+                && (s.min_size, s.max_size) == (first.min_size, first.max_size)
+                && (s.padding, s.border, s.margin) == (first.padding, first.border, first.margin)
+                && s.cross_alignment(row, 1).1
+        })
 }
 
 /// [`stretches_a_ratio`] in the layout of `node`. With `given_width`, the column around `node` has
@@ -1003,11 +1078,12 @@ pub(crate) fn keep_that_none_changes(
         arena.natural_bits(node, gen) & (NONE | NONE << 1) == NONE
     }
     fn none(tree: &dyn LayoutTree, arena: &FragmentArena, gen: u64, node: NodeKey) -> bool {
-        let info = tree.node_info(node);
         // The hints include all that is looked for.
-        if info.hints.unproven_natural_height == 0 && info.hints.intrinsic_depends_on_block == 0 {
+        let hints = tree.hints(node);
+        if hints.unproven_natural_height == 0 && hints.intrinsic_depends_on_block == 0 {
             return true;
         }
+        let info = tree.node_info(node);
         if !info.children.is_empty() && is_kept(arena, gen, node) {
             // Each compares what is kept with a new search.
             debug_assert!(

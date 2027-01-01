@@ -18,7 +18,7 @@ pub(super) fn reads_incoming_percent(
     if !info_may_read_basis(&info, axis) {
         return false;
     }
-    let search = || reads_percent_inside(tree, &info, axis, same_height);
+    let search = || reads_percent_inside(tree, ctx.arena, (node, &info), axis, same_height);
     if axis == 0 || !cold.resizes() {
         return search();
     }

@@ -55,6 +55,7 @@ const COLUMNS: &[(&str, Change)] = &[
         s.inset = [Px(0.); 4];
     }),
     ("min", |s| s.min_size[1] = Px(50.)),
+    ("min-low", |s| s.min_size[1] = Px(10.)),
     ("max", |s| s.max_size[1] = Px(10.)),
     ("loose-max", |s| s.max_size[1] = Px(100.)),
     ("grow", |s| s.flex_grow = 1.),
@@ -204,6 +205,11 @@ const ITEMS: &[(&str, Change)] = &[
         full(s);
         s.min_size[1] = Percent(0.5);
     }),
+    ("min-full", |s| s.min_size[1] = Percent(1.)),
+    ("min-full-margin", |s| {
+        s.min_size[1] = Percent(1.);
+        s.margin[0] = Px(5.);
+    }),
     ("full-max", |s| {
         full(s);
         s.max_size[1] = Px(10.);
@@ -278,6 +284,13 @@ const ITEMS: &[(&str, Change)] = &[
     }),
 ];
 
+/// A box whose height follows its width, which its basis gives.
+fn square(s: &mut BoxStyle) {
+    s.flex_basis = Px(20.);
+    s.aspect_ratio = Some(AspectRatio::new(1., 1.));
+    s.min_size = [Px(0.); 2];
+}
+
 /// How the item lays out what it holds, unless `ITEMS` says so.
 const INSIDES: &[(&str, Change)] = &[
     ("column", |_| {}),
@@ -288,6 +301,15 @@ const INSIDES: &[(&str, Change)] = &[
 /// What follows in the item.
 const LASTS: &[(&str, Change)] = &[
     ("20px", |s| s.size = [Px(20.); 2]),
+    ("square", square),
+    ("square-grow", |s| {
+        square(s);
+        s.flex_grow = 1.;
+    }),
+    ("wide", |s| {
+        square(s);
+        s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    }),
     // It counts as a reader without being one.
     ("hidden-half", |s| {
         s.display = Display::None;
@@ -341,15 +363,36 @@ const CONTENTS: &[(&str, Change)] = &[
         s.size = [Px(20.), Px(16.)];
         s.min_size[0] = Percent(0.5);
     }),
+    ("square", square),
+    ("square-grow", |s| {
+        square(s);
+        s.flex_grow = 1.;
+    }),
+    ("square-automatic", |s| {
+        square(s);
+        s.min_size = [Auto; 2];
+    }),
+    ("square-by-content", |s| {
+        square(s);
+        s.flex_basis = Auto;
+    }),
+];
+
+/// What that holds.
+const HELD: &[(&str, Change)] = &[
+    ("8px", |s| s.size = [Px(20.), Px(8.)]),
+    ("half", |s| s.size = [Px(20.), Percent(0.5)]),
+    ("40px", |s| s.size = [Px(20.), Px(40.)]),
 ];
 
 /// The box that each of `PARTS` is a property of. The boxes are the one around the column, the
-/// column, the item, what it holds, its sibling, the box beside the column, the one after what the item holds and the root.
-const BOX: [usize; 9] = [0, 1, 2, 3, 4, 5, 6, ROOT, 2];
+/// column, the item, what it holds, its sibling, the box beside the column, the one after what the
+/// item holds, the root and what the content of the item holds.
+const BOX: [usize; 10] = [0, 1, 2, 3, 4, 5, 6, ROOT, 8, 2];
 const ROOT: usize = 7;
 
 /// What varies.
-const PARTS: [(&str, &[(&str, Change)]); 9] = [
+const PARTS: [(&str, &[(&str, Change)]); 10] = [
     ("around", COLUMNS),
     ("column", COLUMNS),
     ("item", ITEMS),
@@ -358,15 +401,16 @@ const PARTS: [(&str, &[(&str, Change)]); 9] = [
     ("neighbour", NEIGHBOURS),
     ("last", LASTS),
     ("root", ROOTS),
+    ("held", HELD),
     ("inside", INSIDES),
 ];
-type Choice = [usize; 9];
+type Choice = [usize; 10];
 
 /// The style of the box at `at`.
 fn style(choice: Choice, at: usize) -> BoxStyle {
     let mut s = plain();
     if at == 2 {
-        INSIDES[choice[8]].1(&mut s);
+        INSIDES[choice[9]].1(&mut s);
     }
     PARTS[at].1[choice[at]].1(&mut s);
     s
@@ -383,18 +427,14 @@ fn plain() -> BoxStyle {
 }
 
 /// The tree and its boxes, in the order of `BOX`.
-fn tree(choice: Choice) -> (SimpleTree, [NodeKey; 8]) {
+fn tree(choice: Choice) -> (SimpleTree, [NodeKey; 9]) {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, style(choice, ROOT));
-    let mut keys = [root; 8];
+    let mut keys = [root; 9];
     for (at, parent) in [ROOT, 0, 1, 2, 1, 0, 2].into_iter().enumerate() {
         keys[at] = tree.insert(Some(keys[parent]), style(choice, at));
     }
-    let held = BoxStyle {
-        size: [Px(20.), Px(8.)],
-        ..plain()
-    };
-    tree.insert(Some(keys[3]), held);
+    keys[8] = tree.insert(Some(keys[3]), style(choice, 8));
     (tree, keys)
 }
 
@@ -519,8 +559,8 @@ fn starts() -> Vec<Choice> {
             .map(|_| PARTS.map(|(_, choices)| below(choices.len())))
             .collect();
     }
-    let mut starts = vec![[0; 9]];
-    for (part, few) in [7, 2, 4, 3, 2, 1, 1, 1, 2].into_iter().enumerate() {
+    let mut starts = vec![[0; 10]];
+    for (part, few) in [7, 2, 4, 3, 2, 1, 1, 1, 1, 2].into_iter().enumerate() {
         starts = starts
             .into_iter()
             .flat_map(|start| {
@@ -548,7 +588,7 @@ fn check(starts: &[Choice]) -> (usize, Vec<String>) {
                 let fresh = fresh(choice);
                 // Before an edit inside, the surroundings change.
                 let mut start = from;
-                let other = if part == 0 { 1 + tried % 8 } else { 0 };
+                let other = if part == 0 { 1 + tried % 9 } else { 0 };
                 let there = PARTS[other].1.len();
                 start[other] = (from[other] + 1 + tried % (there - 1)) % there;
                 for before in [Before::First, Before::Shown, Before::Edited(start)] {
@@ -602,7 +642,7 @@ fn a_box_that_begins_to_read_through_a_replaced_height_shows() {
         found.unwrap()
     };
     let choice = |[around, item, content]: [&str; 3]| {
-        let mut choice = [0; 9];
+        let mut choice = [0; 10];
         choice[0] = find(0, around);
         choice[2] = find(2, item);
         choice[3] = find(3, content);
