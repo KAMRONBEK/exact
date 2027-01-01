@@ -1139,7 +1139,7 @@ test "Keep the reply selected when the request arrived":
 
 ### Test a date in TypeScript
 
-In `exact test` and `exact test web`, `Date` in `app.ts` starts at the test's `epoch` and moves only with `clock`. It agrees with [`time.epochAtZero + performanceNow()`](contract.md#the-date) in Contract. `time-zone` sets its local hours. A function that reads the date needs the [`clock` grant](typescript.md#what-a-function-can-use).
+In `exact test` and `exact test web`, `Date` in `app.ts` starts at the test’s `epoch` and follows the test clock. `Date.now()` gives the whole milliseconds in Contract’s [`time.epochAtZero + performanceNow()`](contract.md#the-date). Set `time-zone` to test local hours. A function that reads the date needs the [`clock` grant](typescript.md#what-a-function-can-use).
 
 ```ts
 export const grants = `clock`;
@@ -1162,7 +1162,7 @@ test "The greeting changes at noon":
   expect text "greeting" == "Good afternoon"
 ```
 
-Without `epoch` and `time-zone`, the date starts at 1970-01-01 00:00 UTC. Write `epoch now` to start at the real time. A `reload` keeps the date that the clock has reached.
+Without `epoch` and `time-zone`, the date starts at 1970-01-01 00:00 UTC. Use `epoch now` to sample the real time once at launch. A `reload` keeps the date the clock has reached.
 
 ## Test a live read
 

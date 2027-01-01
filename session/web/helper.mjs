@@ -276,7 +276,7 @@ function initialize({epoch=0,zone='UTC',stored,calls:waits=[],accounts=[],local=
       }
     },
   };
-  const now=()=>epoch+exactClock.now();
+  const now=()=>Math.trunc(epoch+exactClock.now());
   self.Date=movableDate(now);
   for(const [key,windowOnly,text] of stored){
     (windowOnly?sessionStorage:localStorage).setItem(key,text);
