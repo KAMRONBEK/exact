@@ -3,7 +3,7 @@ check = "cargo test --locked -p exact-linux --features commands,context-menus,gt
 gate = false
 platform = "linux"
 package = "exact-linux"
-paths = ["contract/reference/docs/recipes/combobox.md", "host/linux"]
+paths = ["apps/fieldbook", "contract/reference/docs/recipes/combobox.md", "host/linux", "modules/packages/app-icon", "modules/packages/clipboard"]
 requires = ["pkg-config --atleast-version=4.14 gtk4"]
 
 reason = "Compile and run the GTK desktop's library tests with app commands, status items, signed live updates, the clipboard, drags, document libraries, requests from app.ts, live queries, the client of `dataActor` beside a collection, compiled code and packages, pull to refresh in a collection, and `openURL`, which no other unit builds."

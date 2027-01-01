@@ -727,6 +727,33 @@ pub(super) fn handle_disk_done(shared: &Arc<Shared>, id: u64, gen: u64, res: Dis
     }
 }
 
+/// The reply of a send that has ended, which the caller owns from here. A cancelled send has none.
+///
+/// A task counts as failed once its cancellable is cancelled, even if it holds a reply. libsoup then
+/// ends the message, and the stream that stays in the task closes through a null pointer. So take
+/// the reply without that check, and look at the cancellable afterwards.
+pub(super) unsafe fn take_reply(
+    api: SoupApi,
+    session: *mut c_void,
+    result: *mut c_void,
+) -> Result<GObj, (NetErrorKind, String)> {
+    let mut err = ptr::null_mut();
+    (api.g_task_set_check_cancellable)(result, 0);
+    let stream = GObj(
+        api,
+        (api.soup_session_send_finish)(session, result, &mut err),
+    );
+    if err.is_null() {
+        let cancellable = (api.g_task_get_cancellable)(result);
+        (api.g_cancellable_set_error_if_cancelled)(cancellable, &mut err);
+    }
+    if err.is_null() {
+        Ok(stream)
+    } else {
+        Err(take_gerror(api, err))
+    }
+}
+
 pub(super) unsafe extern "C" fn on_send_done(
     session: *mut c_void,
     result: *mut c_void,
@@ -737,15 +764,10 @@ pub(super) unsafe extern "C" fn on_send_done(
         return;
     };
     let api = shared.api;
-    let mut err = ptr::null_mut();
-    let stream = GObj(
-        api,
-        (api.soup_session_send_finish)(session, result, &mut err),
-    );
-    if !err.is_null() {
-        let (kind, detail) = take_gerror(api, err);
-        return finish_with_error(&shared, cb.id, cb.gen, kind, detail);
-    }
+    let stream = match take_reply(api, session, result) {
+        Ok(stream) => stream,
+        Err((kind, detail)) => return finish_with_error(&shared, cb.id, cb.gen, kind, detail),
+    };
     let is_pollable = !stream.1.is_null()
         && (api.g_type_check_instance_is_a)(stream.1, (api.g_pollable_input_stream_get_type)())
             != 0

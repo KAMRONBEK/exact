@@ -1,5 +1,8 @@
 use super::*;
 
+/// A window that can drop all its images and restart keeps no prepared thumbnail.
+const RESTARTS: bool = cfg!(any(feature = "commands", feature = "account"));
+
 #[test]
 fn seeded_only_the_same_raster_and_fit_keep_the_drawing() {
     let image = || {
@@ -530,7 +533,7 @@ fn seeded_conditional_thumbnails_release_full_pixels_and_restore_each_source() {
                     (512, 512, 512 * 512 * 4)
                 );
                 let pattern = image.pattern((0, 0));
-                let prepared = scale == 1 && !cfg!(feature = "commands");
+                let prepared = scale == 1 && !RESTARTS;
                 let preview = pattern.preview.take();
                 assert_eq!(preview.is_some(), prepared);
                 if let Some(surface) = preview {
@@ -614,7 +617,7 @@ fn seeded_opening_paints_a_single_thumbnail_and_restores_the_exact_original() {
 
     // The compositor can shrink the row before assigning the final width.
     // Keep the checked file untouched through both exact draws.
-    if !cfg!(feature = "commands") {
+    if !RESTARTS {
         let first = |size| {
             let mut cache = Cache::new(open(""), mpsc::channel().0);
             cache.start(&(), path, (0, 0), &mut None);
@@ -662,7 +665,7 @@ fn seeded_opening_paints_a_single_thumbnail_and_restores_the_exact_original() {
     let State::Ready(Asset::Pixels(image)) = &cache.current[path] else {
         panic!("expected a prepared picture");
     };
-    if !cfg!(feature = "commands") {
+    if !RESTARTS {
         let original = image.pixels.lock().unwrap();
         assert_eq!(original.as_ref().unwrap().as_ptr(), checked);
         assert!(!cache.opening.inputs.files.contains_key(path));
@@ -671,7 +674,7 @@ fn seeded_opening_paints_a_single_thumbnail_and_restores_the_exact_original() {
     let target = ImageSurface::create(Format::ARgb32, 512, 512).unwrap();
     let cr = Context::new(&target).unwrap();
     assert!(image.thumbnail(&pattern, &cr, (96, 96), [0., 0., 96., 96.]));
-    assert_eq!(pattern.original.get().is_some(), cfg!(feature = "commands"));
+    assert_eq!(pattern.original.get().is_some(), RESTARTS);
     assert_eq!(image.bytes, rgba.len());
     cr.set_operator(cairo::Operator::Source);
     image.paint(&cr, &pattern).unwrap();
@@ -755,10 +758,7 @@ fn seeded_opening_paints_only_checked_fixed_images_at_unit_scale() {
             };
             assert!(sizes.iter().any(|size| size.source == changing));
             for path in ["assets/a.png", "assets/b.png"] {
-                assert_eq!(
-                    cache.opening.inputs.files.contains_key(path),
-                    cfg!(feature = "commands")
-                );
+                assert_eq!(cache.opening.inputs.files.contains_key(path), RESTARTS);
             }
             for path in ["assets/c.png", "assets/d.png"] {
                 assert!(cache.opening.inputs.files.contains_key(path));

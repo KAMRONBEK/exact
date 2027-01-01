@@ -294,6 +294,22 @@ fn entry() -> LaunchUrl {
     LaunchUrl::split(&args).unwrap().0
 }
 
+/// Run this test again in a process of its own, unless this is that process. GTK keeps to the
+/// thread that started it.
+fn in_own_process() -> bool {
+    const ALONE: &str = "EXACT_TEST_ALONE";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let name = std::thread::current().name().unwrap().to_owned();
+    let status = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "--include-ignored", "--nocapture", &name])
+        .env(ALONE, "")
+        .status();
+    assert!(status.unwrap().success());
+    false
+}
+
 /// Launch the app again, as a launcher does. That process has to end by itself.
 fn again(panel: &Panel, test: &str, url: &str) -> std::process::Output {
     again_from(&std::env::current_exe().unwrap(), panel, test, url)
@@ -685,10 +701,13 @@ fn second_window(panel: &Panel) {
     panel.until("the first window", |_| windows() == 1);
 }
 
-/// Run an app in this thread and its panel in another.
+/// Run an app in this thread and its panel in another, in a process of their own.
 fn with_panel(operate: impl FnOnce(&glib::MainContext) + Send + 'static, run: impl FnOnce()) {
     if std::env::var_os(AGAIN).is_some() {
         return run();
+    }
+    if !in_own_process() {
+        return;
     }
     gtk4::init().unwrap();
     let panel = std::thread::spawn(move || {

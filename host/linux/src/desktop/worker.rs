@@ -657,7 +657,10 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     photos
                 };
                 let pictured = rows.iter().any(|row| row.kind != 2);
-                let mut drawings = vector::resolve(scene, &catalogue, vectors)?;
+                let mut drawings = {
+                    let palettes = palette.each(scene, surface.view.companion);
+                    vector::resolve(scene, &catalogue, vectors, palettes)?
+                };
                 for row in rows.iter().filter(|row| row.kind == 2) {
                     let Some(record) = surface
                         .view
