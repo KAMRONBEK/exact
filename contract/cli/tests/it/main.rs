@@ -234,6 +234,7 @@ mod static_data_pages;
 mod status_bar;
 mod status_place;
 mod stepper;
+mod style_declarations;
 mod style_hosts;
 mod style_snapshot;
 mod styles;

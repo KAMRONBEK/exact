@@ -43,14 +43,7 @@ pub fn resolve_clock_timelines_in(
         });
         if let Some((a, name, span)) = unknown {
             if !is_timeline(a) {
-                let listed: Vec<_> = (style.params.iter())
-                    .map(|p| format!("`{}`", p.name))
-                    .collect();
-                let takes = if listed.is_empty() {
-                    ", which takes no parameters".to_owned()
-                } else {
-                    format!(": a bare name here is a parameter ({})", listed.join(", "))
-                };
+                let takes = style.reads();
                 return Err(SyntaxError {
                     id: "type-unknown-name",
                     message: format!(

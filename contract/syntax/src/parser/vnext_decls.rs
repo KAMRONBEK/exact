@@ -376,6 +376,9 @@ impl Parser<'_> {
             let mut params = Vec::new();
             while !self.at_punct(")") && !matches!(self.peek_kind(), TokenKind::Eof) {
                 let (pname, pspan) = self.ident()?;
+                if let Some(first) = params.iter().find(|p: &&Param| p.name == pname) {
+                    return super::duplicate("style parameter", &pname, pspan, first.span);
+                }
                 self.expect_punct(":")?;
                 let ty = self.type_expr()?;
                 params.push(Param {
