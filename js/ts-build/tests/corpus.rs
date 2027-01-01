@@ -706,7 +706,9 @@ fn corpus_public_fields_and_standard_methods_compile_to_ibex() {
 class Title { label = "Today"; }
 export function countLetters(text: string): number {
     const parent = new Title();
-    const words = text.replaceAll("-", " ").split(" ");
+    const options: ErrorOptions = { cause: text };
+    const error = new Error("Invalid title", options);
+    const words = String(error.cause).replaceAll("-", " ").split(" ");
     return Object.hasOwn(parent, "label") ? words.findLast(word => word.length > 0)?.length ?? 0 : 0;
 }"#;
     with_source(dir.path(), source, |req| {
