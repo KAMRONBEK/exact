@@ -2,7 +2,7 @@
 mod support;
 #[cfg(exact_vectors)]
 use exact_painted::Figure;
-use exact_painted::{read, read_part, Cast, Drawing, Part, Read, APART, POSED};
+use exact_painted::{read, read_part, Cast, Clip, Drawing, Part, Read, APART, POSED};
 
 fn unread(element: &str) -> Vec<&'static str> {
     let page = support::source(&format!(
@@ -909,6 +909,28 @@ fn the_lines_of_a_text_have_the_looks_that_its_runs_say() {
     let whole = page.find("whole");
     assert_eq!(lines[0].last().map(|ink| ink.node), Some(whole));
     assert_eq!((lines.len(), lines[1]), (2, &[][..]));
+}
+
+#[test]
+fn a_scroller_shows_its_content_past_its_edges() {
+    let page = support::source(
+        r#"component App:
+  view:
+    column padding=20:
+      scroll height=40 display="flex" flex-direction="row" overflow-x="scroll" overflow-y="hidden" scrollbar-width="none" -exact-scroll-clip-margin=8:
+        box width=900 height=40 flex-shrink=0:
+          text "In"
+"#,
+    );
+    let s = page.snapshot();
+    let read = read_part(s, Part::default()).unwrap();
+    let text = read.display.iter().find(|it| it.text.is_some()).unwrap();
+    let scroller = &read.clippers[0];
+    assert_eq!(text.within, Some(scroller.node));
+    let (x, y, width, height) = s.window_frame(scroller.node).unwrap();
+    let wanted = (x, y - 8., width, height + 16.);
+    assert_eq!(scroller.clip, wanted);
+    assert_eq!(text.clip, Clip::Rectangle(wanted));
 }
 
 #[cfg(exact_inset_clip)]

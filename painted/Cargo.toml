@@ -30,7 +30,7 @@ tempfile = "3"
 tiny-skia = { version = "=0.12.0", default-features = false, features = ["std", "simd"] }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_apple_canvas)", "cfg(exact_background_layers)", "cfg(exact_box_paint)", "cfg(exact_box_transforms)", "cfg(exact_canvas_images)", "cfg(exact_host_appkit)", "cfg(exact_image_fade)", "cfg(exact_inset_clip)", "cfg(exact_markdown_labels)", "cfg(exact_native)", "cfg(exact_no_scene_colours)", "cfg(exact_text_line_ink)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(exact_apple_canvas)", "cfg(exact_background_layers)", "cfg(exact_box_paint)", "cfg(exact_box_transforms)", "cfg(exact_canvas_images)", "cfg(exact_host_appkit)", "cfg(exact_image_fade)", "cfg(exact_inset_clip)", "cfg(exact_markdown_labels)", "cfg(exact_native)", "cfg(exact_no_scene_colours)", "cfg(exact_scroll_clip)", "cfg(exact_text_line_ink)", "cfg(exact_tier2_text)", "cfg(exact_typography)", "cfg(exact_vectors)"] }
 
 [[test]]
 name = "all"

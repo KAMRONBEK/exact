@@ -1,6 +1,33 @@
-//! What `clip-path: inset()` leaves of a text or a button.
+//! What `clip-path: inset()` leaves of a text or a button, and a box that clips of its content.
 use crate::Frame;
-use exact_scene::Snapshot;
+use exact_scene::{ClipRect, Snapshot};
+
+/// What shows of the content of `node`, from its corner, if it clips that.
+pub(crate) fn port(s: &Snapshot, node: u32) -> Option<Frame> {
+    let (port, _) = s.row::<ClipRect>(node)?;
+    let (x, y) = past(s, node);
+    let (width, height) = (port.width + 2. * x, port.height + 2. * y);
+    Some((port.x - x, port.y - y, width, height))
+}
+
+/// How far past its edges a scroller shows its content (`-exact-scroll-clip-margin`). A scene has such rows
+/// under this condition (`publish` in `engine/core-engine/src/viewport.rs`).
+#[cfg(any(
+    exact_scroll_clip,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
+))]
+fn past(s: &Snapshot, node: u32) -> (f32, f32) {
+    s.row::<exact_scene::ScrollClip>(node)
+        .map_or((0., 0.), |(row, _)| (row.x, row.y))
+}
+
+#[cfg(not(any(
+    exact_scroll_clip,
+    not(any(target_os = "android", target_os = "ios", exact_no_scene_colours)),
+)))]
+fn past(_: &Snapshot, _: u32) -> (f32, f32) {
+    (0., 0.)
+}
 
 /// What shows of a node whose frame in the window is `frame`, if the app cuts it. Only the scene of a
 /// build whose app does has the rows.

@@ -13,7 +13,7 @@ use exact_scene::{
     exgl::ExglDocument, BorderPattern, ClipRect, Font, Heading, Kind, Node, Paint, Role,
     ScrollExtent, Snapshot, Text, TextColour,
 };
-use inset::{has_insets, inset};
+use inset::{has_insets, inset, port};
 use line_inks::{line_inks, stroke};
 pub use line_inks::{LineInk, Stroke};
 #[cfg(exact_native)]
@@ -345,9 +345,9 @@ impl Inside {
     fn of(mut self, s: &Snapshot, node: &exact_scene::Node) -> Self {
         self.place = (self.place.0 + node.x, self.place.1 + node.y);
         let cuts = self.clipper == Some(node.node);
-        if let Some((r, _)) = s.row::<ClipRect>(node.node).filter(|_| !cuts) {
-            let (x, y) = (self.place.0 + r.x, self.place.1 + r.y);
-            self.cut(node.node, (x, y, r.width, r.height));
+        if let Some((x, y, width, height)) = port(s, node.node).filter(|_| !cuts) {
+            let (x, y) = (self.place.0 + x, self.place.1 + y);
+            self.cut(node.node, (x, y, width, height));
         }
         self
     }
@@ -1130,8 +1130,8 @@ fn clippers(s: &Snapshot, part: Part, display: &[Drawing]) -> Vec<Clipper> {
         out.extend(new.filter_map(|node| {
             let frame = s.window_frame(node)?;
             let own = || {
-                let (r, _) = s.row::<ClipRect>(node)?;
-                Some((frame.0 + r.x, frame.1 + r.y, r.width, r.height))
+                let (x, y, width, height) = port(s, node)?;
+                Some((frame.0 + x, frame.1 + y, width, height))
             };
             Some(Clipper {
                 node,
