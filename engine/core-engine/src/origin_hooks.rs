@@ -75,6 +75,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &self.plan
     }
 
+    /// Share the window's admitted plan with its off-main app worker.
+    pub fn shared_plan(&self) -> exact_core_plan::PlanRef {
+        self.plan.clone()
+    }
+
     /// Names of app sources declared on this plan that need a host call carrier.
     pub fn own_app_sources(&self) -> Vec<String> {
         exact_core_plan::app_sources(&self.plan)

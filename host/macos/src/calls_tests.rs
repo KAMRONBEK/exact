@@ -114,6 +114,21 @@ fn only_an_app_with_app_rs_links_a_library() {
 }
 
 #[test]
+fn every_worker_of_a_collection_takes_the_plan_of_its_window() {
+    let (_app, plan, config) = app(&[]);
+    for (script, app_code) in [(true, false), (false, true), (true, true)] {
+        let mut selected = crate::select::select_for_plan(&plan, &config, true);
+        selected.origin = true;
+        selected.archive_plan.ibex_carrier = script;
+        selected.archive_plan.app_code = app_code;
+        let (header, swift) = crate::build::emit_links(&selected);
+        assert!(header.contains("*exact_origin_calls_start(void *"));
+        assert!(!header.contains("exact_mac_calls_start_in_app"));
+        assert!(swift.contains("let exact_mac_calls_start_in_app = exact_origin_calls_start\n"));
+    }
+}
+
+#[test]
 fn app_c_and_swift_coexist_with_app_ts_and_main_apps_are_never_refused() {
     // 1. app.c and app.swift coexist with app.ts and enforce host.macos.minimumOS for Swift.
     let dir = tempfile::tempdir().unwrap();

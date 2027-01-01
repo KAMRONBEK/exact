@@ -1,0 +1,126 @@
+use super::*;
+
+fn collection_plan(piece: &str, appkit_host: bool) -> CoreArchivePlan {
+    CoreArchivePlan {
+        piece: piece.into(),
+        appkit_host,
+        catalogue: "rust-native".into(),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn collection_archives_link_the_margin_reader_only_when_requested() {
+    for piece in ["origin", "account-origin"] {
+        let mut plan = collection_plan(piece, true);
+        for enabled in [false, true] {
+            plan.mac_margins = enabled;
+            let flags = origin_product::target_flags(&plan);
+            assert_eq!(flags.contains(&"exact_mac_margins"), enabled, "{piece}");
+        }
+    }
+}
+
+#[test]
+fn only_an_account_that_reads_time_uses_the_session_clock_for_collections() {
+    for piece in ["origin", "account-origin"] {
+        let mut plan = collection_plan(piece, true);
+        for enabled in [false, true] {
+            plan.wall_clock = enabled;
+            let flags = origin_product::target_flags(&plan);
+            assert_eq!(
+                flags.contains(&"exact_wall_clock"),
+                enabled && piece == "account-origin"
+            );
+        }
+    }
+}
+
+#[test]
+fn collections_select_settings_and_restoration_independently() {
+    for piece in ["origin", "account-origin"] {
+        let mut plan = collection_plan(piece, false);
+        for kept in [true, false] {
+            plan.restoration_state = !kept;
+            plan.root_settings = kept;
+            let flags = origin_product::target_flags(&plan);
+            assert_eq!(flags.contains(&"exact_restoration_state"), !kept, "{piece}");
+            assert_eq!(flags.contains(&"exact_root_settings"), kept, "{piece}");
+        }
+    }
+}
+
+#[test]
+fn a_collection_links_script_parts_only_beside_its_script() {
+    let mut plan = collection_plan("origin", true);
+    // The Mac selection leaves `app_direct` on until the build finds compiled app code.
+    plan.app_direct = true;
+    plan.ibex_carrier = true;
+    assert!(!origin_product::target_flags(&plan).contains(&"exact_app_direct"));
+    plan.ibex_carrier = false;
+    plan.app_code = true;
+    (plan.app_upload, plan.app_download) = (true, true);
+    let flags = origin_product::target_flags(&plan);
+    assert!(flags.contains(&"exact_app_library"));
+    for flag in ["direct", "upload", "download"] {
+        let flag = format!("exact_app_{flag}");
+        assert!(!flags.contains(&flag.as_str()), "{flag}");
+    }
+}
+
+#[test]
+fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
+    let parts: [(fn(&mut CoreArchivePlan), &str); 27] = [
+        (
+            |p| {
+                p.ibex_carrier = true;
+                p.app_http = true;
+            },
+            "exact_app_http",
+        ),
+        (
+            |p| (p.ibex_carrier, p.app_code, p.app_direct) = (true, true, true),
+            "exact_app_direct",
+        ),
+        (
+            |p| (p.ibex_carrier, p.app_upload) = (true, true),
+            "exact_app_upload",
+        ),
+        (
+            |p| (p.ibex_carrier, p.app_download) = (true, true),
+            "exact_app_download",
+        ),
+        (|p| p.app_secrets = true, "exact_app_secrets"),
+        (|p| p.development = true, "exact_names_issuers"),
+        (|p| p.restoration_state = true, "exact_restoration_state"),
+        (|p| p.uikit.widget_values = true, "exact_widget_values"),
+        (|p| p.mac_access_sets = true, "exact_access_sets"),
+        (|p| p.mac_table = true, "exact_mac_table"),
+        (|p| p.mac_type_select = true, "exact_mac_type_select"),
+        (|p| p.mac_key_groups = true, "exact_mac_key_groups"),
+        (|p| p.font_smoothing = true, "exact_font_smoothing"),
+        (|p| p.mac_swipes = true, "exact_mac_swipes"),
+        (|p| p.mac_focus = true, "exact_mac_focus"),
+        (|p| p.mac_characters = true, "exact_mac_characters"),
+        (|p| p.select_control = true, "exact_select_control"),
+        (|p| p.slider_limits = true, "exact_slider_limits"),
+        (|p| p.suggestions = true, "exact_suggestions"),
+        (|p| p.box_edges = true, "exact_box_edges"),
+        (|p| p.scroll_clip = true, "exact_scroll_clip"),
+        (|p| p.hover_look = true, "exact_hover_look"),
+        (|p| p.scroll_zoom = true, "exact_scroll_zoom"),
+        (|p| p.image_fade = true, "exact_image_fade"),
+        (|p| p.list_selection = true, "exact_list_selection"),
+        (|p| p.list_primary = true, "exact_list_primary"),
+        (|p| p.bundle_version = true, "exact_bundle_version"),
+    ];
+    for (select, flag) in parts {
+        let mut plan = collection_plan("origin", true);
+        assert!(!origin_product::target_flags(&plan).contains(&flag));
+        select(&mut plan);
+        assert!(
+            origin_product::target_flags(&plan).contains(&flag),
+            "{flag}"
+        );
+    }
+}

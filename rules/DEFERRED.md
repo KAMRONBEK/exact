@@ -485,6 +485,9 @@ than the beta still needs that reason answered.
 
 - **App-owned native modules** (owner waiver 2026-12-14, LLP 1172.008.003).
   Shop item lookup may use app-local packages on web, iOS and Android.
+  The owner waiver of 2026-12-23 for requested improvements releases
+  app-owned Swift calls and stateless TypeScript sources alongside
+  device-local Mac collections (LLP 1252 D6).
   Under the waiver of 2026-12-23 the owner released Swift provider tests
   and an optional development data directory for Mac providers. The same
   waiver covers Swift setup with a private folder or an in-memory SQLite

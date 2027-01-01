@@ -13,9 +13,14 @@ fn seeded_ibex_admission_refuses_a_missing_or_ambiguous_carrier() {
     };
     assert!(refusal(false).contains("Missing app.ts for countLetters"));
     fs::copy(fixture.join("app.ts"), dir.path().join("app.ts")).unwrap();
-    assert!(refusal(true).contains("Origin collections cannot run an app.ts"));
-    let settings = r#"{"host":{"macos":{"store":true}}}"#;
+    if has_ts_tools() {
+        admit_plan(&plan, dir.path(), true).expect("a local collection can use app.ts");
+    }
+    let settings =
+        r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"host":{"macos":{"store":true}}}"#;
     fs::write(dir.path().join("app.json"), settings).unwrap();
+    let error = refusal(true);
+    assert!(error.contains("store.rs"), "{error}");
     assert!(refusal(false).contains("requires store.rs"));
     fs::write(dir.path().join("store.rs"), "").unwrap();
     assert!(refusal(false).contains("host.macos.storeSources"));

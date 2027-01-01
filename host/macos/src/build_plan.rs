@@ -175,8 +175,6 @@ pub(super) fn admit_updates(
         "host.macos.widgetBundle needs a dedicated build. Omit the host pack options.".into());
     let updates = delivery::prepare(app_dir, header, sources, packages)
         .map_err(|e| format!("configure Mac updates: {e}"))?;
-    reject_if!(updates.is_some() && origin =>
-        "macOS signed updates require an ordinary plan. Remove delivery.json from this Origin build.".into());
     reject_if!(use_pack && (origin || updates.is_some() || gpu) =>
         "macOS host packs need a single Core archive. Omit host-pack flags for Origin, delivery, worlds, surfaces or shader canvases.".into());
     Ok(updates)

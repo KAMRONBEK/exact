@@ -79,6 +79,14 @@ pub(super) fn migration_checklist(root: &Path, steps: &mut Vec<String>) -> std::
     let mut edits = Vec::new();
     let mut has_tasks = false;
     for file in files {
+        // Module interfaces have their own grammar and are checked through their imports.
+        if file
+            .strip_prefix("modules/")
+            .and_then(|path| path.strip_suffix("/module.contract"))
+            .is_some_and(|slug| !slug.contains('/'))
+        {
+            continue;
+        }
         let (path, _, source) = policy.read_relative_file(&file, policy.max_file_bytes())?;
         has_tasks |= source.contains("task");
         let after = match session.migrate_path_source(&path, &source) {

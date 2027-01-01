@@ -1077,6 +1077,33 @@ pub unsafe extern "C" fn exact_actor_socket_install(
     }
 }
 
+/// Exchange the calls of a collection window with its app worker.
+///
+/// # Safety
+/// The worker belongs to this window and is exclusively borrowed on main.
+#[doc(hidden)]
+#[cfg(any(feature = "ibex-carrier", exact_app_library))]
+pub unsafe fn exchange_origin_calls<T>(
+    raw: *mut c_void,
+    plan: &exact_plan::Plan,
+    state: &mut T,
+    live: impl Fn(&T, &Ticket) -> bool,
+    next: impl FnOnce(&mut T, Answers) -> Result<Batch, String>,
+) -> Result<(), String> {
+    let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
+    #[cfg(exact_app_library)]
+    {
+        if !worker.libraries.has_plan() {
+            worker.libraries.set_plan(plan);
+        }
+        worker.libraries.retain(|cap| live(state, cap));
+    }
+    #[cfg(all(feature = "ibex-carrier", any(exact_app_http, test)))]
+    worker.http.retain(|cap| live(state, cap));
+    let _ = (plan, live);
+    worker.exchange(|_, answers| next(state, answers))
+}
+
 /// Exchange owned application calls. Only the engine thread can redeem the answers.
 ///
 /// # Safety
@@ -1165,11 +1192,6 @@ pub unsafe extern "C" fn exact_mac_calls_start_in_app(
     notify: Notify,
     release: Callback,
 ) -> *mut c_void {
-    let wake = Wake {
-        context,
-        notify,
-        release,
-    };
     #[cfg(all(
         exact_core_product,
         any(feature = "ibex-carrier", exact_app_library, exact_mac_store)
@@ -1185,6 +1207,30 @@ pub unsafe extern "C" fn exact_mac_calls_start_in_app(
     let shared: Option<exact_plan::input::PlanRef> = {
         let _ = app;
         None
+    };
+    start_with_plan(
+        shared, plan, plan_len, input, input_len, library, context, notify, release,
+    )
+}
+
+/// # Safety
+/// As for [`exact_mac_calls_start`]. The shared plan, if present, belongs to this window.
+#[doc(hidden)]
+pub unsafe fn start_with_plan(
+    shared: Option<exact_plan::input::PlanRef>,
+    plan: *const u8,
+    plan_len: usize,
+    input: *const u8,
+    input_len: usize,
+    library: *const c_char,
+    context: *mut c_void,
+    notify: Notify,
+    release: Callback,
+) -> *mut c_void {
+    let wake = Wake {
+        context,
+        notify,
+        release,
     };
     let bytes = if plan_len == 0 || plan.is_null() {
         &[]

@@ -484,7 +484,30 @@ mod modules {
     });
 }
 
-#[cfg(exact_app_library)]
+// The collection envelope has already been decoded when the view mounts.
+#[cfg(any(exact_app_library, feature = "script"))]
+#[no_mangle]
+pub unsafe extern "C" fn exact_origin_calls_start(
+    raw: *mut c_void,
+    plan: *const u8,
+    len: usize,
+    input: *const u8,
+    input_len: usize,
+    library: *const std::ffi::c_char,
+    context: *mut c_void,
+    notify: unsafe extern "C" fn(*mut c_void, bool),
+    release: unsafe extern "C" fn(*mut c_void),
+) -> *mut c_void {
+    let shared = raw
+        .cast::<Presentation>()
+        .as_ref()
+        .map(|s| s.started.engine.0.engine().shared_plan());
+    exact_apple_session::mac_calls::start_with_plan(
+        shared, plan, len, input, input_len, library, context, notify, release,
+    )
+}
+
+#[cfg(any(exact_app_library, feature = "script"))]
 #[no_mangle]
 pub unsafe extern "C" fn exact_origin_app_calls_pump(
     worker: *mut c_void,
@@ -493,8 +516,14 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
     let Some(s) = raw.cast::<Presentation>().as_mut() else {
         return false;
     };
-    let plan = s.started.engine.0.engine().plan().clone();
-    let result = exact_apple_session::mac_calls::exchange_origin_library_calls(
+    #[cfg(feature = "app-modules")]
+    exact_apple_session::mac_calls::take_worker_modules(worker, |take| {
+        let mut inbox = exact_apple_session::app_modules::Inbox::default();
+        take(&mut inbox);
+        s.modules.pending.append(&mut inbox);
+    });
+    let plan = s.started.engine.0.engine().shared_plan();
+    let result = exact_apple_session::mac_calls::exchange_origin_calls(
         worker,
         &plan,
         s,
@@ -513,7 +542,7 @@ pub unsafe extern "C" fn exact_origin_app_calls_pump(
                 if s.started.engine.0.collection_opening() {
                     return Ok(Vec::new());
                 }
-                Ok(std::mem::take(&mut s.modules.pending.ordinary))
+                Ok(s.modules.pending.take_ordinary())
             }
             #[cfg(not(feature = "app-modules"))]
             {
@@ -818,3 +847,12 @@ mod identifier_tests;
 #[cfg(all(test, not(feature = "startup-probe")))]
 #[path = "../tests/support/timer.rs"]
 mod timer_tests;
+
+#[cfg(all(
+    test,
+    feature = "script",
+    feature = "app-modules",
+    not(feature = "startup-probe")
+))]
+#[path = "../tests/support/script.rs"]
+mod script_tests;

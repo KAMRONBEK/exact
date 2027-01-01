@@ -164,30 +164,6 @@ pub unsafe extern "C" fn exact_app_libraries_install(
     true
 }
 
-/// Exchange calls between compiled app libraries and an origin session whose own engine type
-/// lives in `exact-apple-origin`.
-///
-/// # Safety
-/// The live app worker belongs to this window and is exclusively borrowed on main.
-#[doc(hidden)]
-pub unsafe fn exchange_origin_library_calls<T>(
-    raw: *mut c_void,
-    plan: &exact_plan::Plan,
-    state: &mut T,
-    live: impl Fn(&T, &Ticket) -> bool,
-    next: impl FnOnce(&mut T, Answers) -> Result<Batch, String>,
-) -> Result<(), String> {
-    let worker = raw.cast::<Worker>().as_mut().ok_or("missing app worker")?;
-    if !worker.libraries.has_plan() {
-        worker.libraries.set_plan(plan);
-    }
-    worker.libraries.retain(|cap| live(state, cap));
-    let answers = worker.libraries.answers();
-    let mut calls = next(state, answers)?;
-    worker.libraries.take(&mut calls);
-    Ok(())
-}
-
 /// Flushes coalesced `latest-value` stream samples on a display frame (LLP 1279 step 5c).
 ///
 /// # Safety

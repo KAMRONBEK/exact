@@ -45,7 +45,7 @@ fn mounted(app: &contract::CompiledCollection) -> (*mut c_void, tempfile::TempDi
     (raw, dir)
 }
 
-fn mounted_with_wakes(
+pub(super) fn mounted_with_wakes(
     app: &contract::CompiledCollection,
 ) -> (*mut c_void, tempfile::TempDir, mpsc::Receiver<()>) {
     let temp = tempfile::tempdir().unwrap();
@@ -85,7 +85,7 @@ fn mounted_with_wakes(
     (Presentation::new(live), temp, wakes)
 }
 
-unsafe fn open(raw: *mut c_void, clocked: bool) {
+pub(super) unsafe fn open(raw: *mut c_void, clocked: bool) {
     let root = b"/";
     let opened = if clocked {
         exact_origin_view_open_clocked(raw, root.as_ptr(), root.len())

@@ -109,7 +109,18 @@ pub(super) fn target_flags(plan: &CoreArchivePlan) -> Vec<&'static str> {
         (markdown, "exact_apple_markdown"),
         (plan.interest, "exact_invokers"),
         (plan.app_code, "exact_app_library"),
-        (plan.app_code && plan.app_http, "exact_app_http"),
+        (
+            plan.app_http && (plan.app_code || plan.ibex_carrier),
+            "exact_app_http",
+        ),
+        (
+            plan.app_direct && plan.app_code && plan.ibex_carrier,
+            "exact_app_direct",
+        ),
+        (plan.app_upload && plan.ibex_carrier, "exact_app_upload"),
+        (plan.app_download && plan.ibex_carrier, "exact_app_download"),
+        // An account app keeps secrets too, and its door owns the carrier.
+        (plan.app_secrets, "exact_app_secrets"),
     ]));
     flags
 }
@@ -142,6 +153,9 @@ pub(super) fn target_directory(
     let mut directory =
         archive_directory(out, private.as_deref(), false, (selected.collection, timer));
     directory.as_mut_os_string().push(selected.colour_suffix());
+    if plan.ibex_carrier {
+        directory.as_mut_os_string().push("-script");
+    }
     if plan.app_modules {
         directory.as_mut_os_string().push("-app-modules");
     }
@@ -199,6 +213,9 @@ pub fn build_target_origin_archive_with_options(
     let mut args = rust_archive_in(&plan.target, dir_str, package);
     if !account {
         args.extend(strings(selected.collection.features()));
+        if plan.ibex_carrier {
+            args.extend(strings(&["--features", "script"]));
+        }
         if timer {
             args.extend(strings(&["--features", "timer"]));
         }

@@ -17,10 +17,11 @@ final class MacCalls: AppWorker {
   private var awaitingComposition = false
 
   static func start(_ host: SessionView, plan: Data, bytes: Data, library: String?) -> Bool {
+    let app = macosUsesOrigin ? host.session : host.appHandle
     let worker: MacCalls? =
-      if host.appHandle != nil || plan.isEmpty {
+      if app != nil || plan.isEmpty {
         MacCalls(
-          owner: host, app: host.appHandle, plan: UnsafeBufferPointer(start: nil, count: 0),
+          owner: host, app: app, plan: UnsafeBufferPointer(start: nil, count: 0),
           ibc: bytes, library: library
         )
       } else {

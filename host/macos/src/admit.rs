@@ -118,6 +118,8 @@ pub(crate) fn collection_product(
         "The macOS account collection `{name}` supports plain windows. Remove workspaces and document windows. Leave keepRunning and accessory off.");
     reject_if!(selected.multi_window && selected.window_name =>
         "The windows of the macOS account collection `{name}` have no name to read. Remove `exactPage().name`.");
+    reject_if!(!local::runs_beside_collection(plan) =>
+        "Use app-owned Swift calls with a local macOS collection or remove the calls from the account app.");
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
         let own = exact_apple_tool::build::app_code::sources(dir)?;
@@ -241,7 +243,10 @@ pub(super) fn plan_refusals(
     use exact_schema::{NodeType, PropId};
 
     let mut refusals = std::collections::BTreeMap::new();
-    if let Some((key, message)) =
+    if is_origin && contract::delivery_file(app_dir).is_file() {
+        let key = "delivery.json";
+        refusals.insert(key.to_owned(), keyed(key, "Mac signed updates require an app without collections. Remove delivery.json or move the collection out of this build."));
+    } else if let Some((key, message)) =
         exact_apple_tool::build::delivery::check_mac(plan, app_dir, !is_origin && !account)
     {
         refusals.insert(key.to_owned(), keyed(key, message));

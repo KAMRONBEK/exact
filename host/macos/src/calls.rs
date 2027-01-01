@@ -101,14 +101,14 @@ pub(crate) fn compile_mapped(
     let has_ts = dir.join("app.ts").is_file();
     reject_if!(origin && local::has_browser(plan) =>
         "Use Browser in a standalone app without collections.");
-    reject_if!(origin && !local::runs_beside_collection(plan) =>
-        "macOS Origin collections cannot run app-owned Swift calls yet");
+    reject_if!(origin && map.is_some_and(|m| m.imports_module_stream()) =>
+        "In a macOS collection app, read the module stream in a Contract resource instead of app.ts.");
     let account_actor = origin
         && map
             .and_then(|map| map.admitted_manifest())
             .is_some_and(|(manifest, _)| !manifest.data_actor().is_empty());
-    reject_if!(origin && (has_ts && !account_actor || config.store) =>
-        "macOS Origin collections cannot run an app.ts or store.rs worker. Use an ordinary plan for app calls.");
+    reject_if!(origin && config.store =>
+        "Use store.rs in a Mac app without a collection, or remove host.macos.store.");
     let signatures = widgets
         .filter(|w| w.has_refresh())
         .map(|w| w.source_plan(plan))
@@ -295,10 +295,12 @@ pub(crate) fn compile_mapped(
     if release && !actor.is_empty() {
         exact_apple_tool::build::admit_release_sockets(&dir.join("app.ts"), &bytes)?;
     }
+    let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     if account_actor {
         exact_apple_tool::build::admit_account_actor(&bytes)?;
+        reject_if!(uses_direct =>
+            "A macOS account dataActor cannot use `exact:app` or `exact:table`. Export a compiled source and call it from Contract.");
     }
-    let uses_direct = config.app_code && exact_apple_tool::build::app_direct(Some(&bytes));
     Ok(Provider {
         ibc: (!sources.is_empty()).then_some(bytes),
         uses_app_code: uses_app_code || uses_direct,
@@ -312,13 +314,14 @@ pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut Str
     let store = archive.mac_store.is_some();
     let calls = !account_calls
         && (archive.ibex_carrier || store || archive.app_code || archive.queries.is_some());
+    let origin_calls = calls && selected.origin;
     let presses = selected.worker_engine && selected.test_identifiers;
     writeln!(swift, "let macOpensStore = {store}").unwrap();
     swift_sources! { header;
         selected.worker_engine => ["bool exact_worker_settled(void *, bool);\n"];
         presses => ["uint32_t exact_worker_take_dropped_presses(void *, bool);\n"];
         calls => [r#"bool exact_mac_calls_idle(void *);
-void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
+void *"#, if origin_calls { "exact_origin_calls_start" } else { "exact_mac_calls_start_in_app" }, r#"(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));
 void exact_mac_calls_close(void *);
 "#];
     }
@@ -331,7 +334,7 @@ void exact_mac_calls_close(void *);
             "Int(host.session.map { exact_worker_take_dropped_presses($0, posting) } ?? 0)", "0";
     }
     // A development host has the worker, and the app that it opens can have no app.ts.
-    let optional = archive.development && archive.ibex_carrier && !store;
+    let optional = archive.development && archive.ibex_carrier && !store && !selected.origin;
     let script_only = match archive.app_code {
         true => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil && !hasAppCode",
         false => "(NSApp.delegate as? ExactMacAppDelegate)?.macDeliveryIbc == nil",
@@ -575,6 +578,7 @@ void exact_mac_calls_close(void *);
         true, "bool", pump_name, "void *, void *" => "let pumpMacSessionCalls";
     }
     swift_sources! { swift;
+        origin_calls => ["let exact_mac_calls_start_in_app = exact_origin_calls_start\n"];
         true => [r#"func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool {
   if host.callsStorage is MacCalls { return true }
 "#];

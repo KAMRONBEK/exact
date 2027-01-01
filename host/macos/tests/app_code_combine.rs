@@ -644,3 +644,92 @@ component App:
         "{running:?}"
     );
 }
+
+#[test]
+#[ignore = "builds a Mac collection app with TypeScript and an app-owned Swift module"]
+fn a_local_collection_receives_swift_and_typescript_replies() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/recorder");
+    fs::create_dir_all(module.join("macos")).unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.rooms","name":"Rooms"},"packages":["local/recorder"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use record from "local/recorder"
+type Room = { id: string, title: string }
+collection rooms: Room key id origin:
+  order (id)
+component App:
+  resource name = heading("general") as shape string
+  state error = ""
+  mutation clip as shape string then save
+  action add:
+    send clip = record(title=name)
+  action save:
+    match clip:
+      case some(value):
+        write rooms.add(Room(title=value))
+      case none:
+        error = "Failed"
+  view:
+    column:
+      button "Record" -exact-menu="status" press=add
+      if current(name):
+        button "Add" press=add testId="add"
+      text error
+      list virtualized=true height=180 estimated-item-height=40:
+        for r in rooms:
+          row height=40:
+            text r.title testId=r.title
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"export function heading(room: string): string { return "room-" + room }"#,
+    )
+    .unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  async record(title: string) -> string\n",
+    )
+    .unwrap();
+    fs::write(
+        module.join("macos/Recorder.swift"),
+        r#"import ExactAppModules
+import struct ExactModules.CallContext
+
+final class RecorderModule: ExactModule {
+  private var count = 0
+
+  func record(context: CallContext, args: LocalRecorder_RecordArgs) async throws -> String {
+    count += 1
+    return "\(args.title)-\(count)"
+  }
+}
+"#,
+    )
+    .unwrap();
+    let product = build_app(
+        app,
+        &MacosBuildOptions {
+            release: true,
+            ..Default::default()
+        },
+    )
+    .unwrap();
+    let probe = run_probe(
+        &product.executable,
+        &app.join("probe.json"),
+        Some("wait-for:add:5000;press:add;wait-for:room-general-1:5000;press:add;wait-for:room-general-2:5000"),
+        &["--exact-origin-dir", app.join("store").to_str().unwrap()],
+    );
+    let texts = probe_texts(&probe);
+    for text in ["room-general-1", "room-general-2"] {
+        assert!(texts.iter().any(|t| t == text), "{probe}");
+    }
+}

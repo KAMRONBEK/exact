@@ -141,13 +141,13 @@ impl PresentedApp {
         if self.origin_envelope.is_some() {
             selected.origin = true;
             selected.archive_plan.share_files = false;
-            selected.archive_plan.ibex_carrier = false;
             selected.no_std = false;
             selected.styled_measure = true;
             selected.captured = None;
             selected.archive_plan.account_windows = selected.shared_app;
             selected.archive_plan.piece = if let Some(account) = &self.account {
                 // The account door owns the carrier and supplies exactTime.
+                selected.archive_plan.ibex_carrier = false;
                 let mut account = account.clone();
                 account.windows = selected.shared_app;
                 selected.account = Some(account);

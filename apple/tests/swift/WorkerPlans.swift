@@ -20,6 +20,10 @@ func installIbexSockets(_ worker: UnsafeMutableRawPointer) {}
 let hasAppCode = false
 func installAppCode(_: UnsafeMutableRawPointer) -> Bool { true }
 
+final class WindowKind { var origin = false }
+let windowKind = WindowKind()
+var macosUsesOrigin: Bool { windowKind.origin }
+
 final class SessionView: NSObject {
   var appHandle: UnsafeMutableRawPointer?
   var callsStorage: AnyObject?
@@ -64,6 +68,13 @@ func withDecodedPlanBytes<T>(_ plan: Data, _ body: (UnsafeBufferPointer<UInt8>) 
   guard MacCalls.start(view, plan: bytes, bytes: bytes, library: nil),
     (view.callsStorage as? MacCalls)?.raw == UnsafeMutableRawPointer(bitPattern: 1)
   else { return -15 }
+  // A collection window has no app address. Its session holds the decoded plan.
+  windowKind.origin = true
+  defer { windowKind.origin = false }
+  view.session = app
+  guard MacCalls.start(view, plan: bytes, bytes: bytes, library: nil),
+    (view.callsStorage as? MacCalls)?.raw == app
+  else { return -17 }
 
   // Demotion between registration and attachment can replace the bytecode.
   let demoted = IbexCarrierHost(plan: bytes, ibc: bytes)

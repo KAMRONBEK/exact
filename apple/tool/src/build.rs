@@ -310,6 +310,9 @@ mod duo_lab_tests;
 mod origin_tests;
 
 #[cfg(test)]
+mod origin_flags_tests;
+
+#[cfg(test)]
 mod origin_product_tests;
 
 #[cfg(test)]

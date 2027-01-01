@@ -69,6 +69,10 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
                 "port/current.contract",
                 b"component App:\n  view:\n    text \"Hi\"\n",
             ),
+            (
+                "port/modules/speech/module.contract",
+                b"module:\n  async transcribe() -> string\n",
+            ),
             ("port/views/.vendor/sub/module.contract", b"module:\n"),
             ("port/node_modules/old.contract", old),
             ("outside.contract", old),
@@ -81,7 +85,10 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         .collect::<Vec<_>>()
         .join("\n");
     for keyword in [
-        "hold",
+        "defer fetch",
+        "release fetch",
+        "stored secret",
+        "restore",
         "expect request",
         "scrollIntoView",
         "expect layout",
@@ -92,6 +99,7 @@ fn migration_checklist_inspects_the_named_project_without_writing() {
         assert!(steps.contains(keyword), "{keyword}: {steps}");
     }
     assert!(!steps.contains(".vendor"), "{steps}");
+    assert!(!steps.contains("speech/module.contract"), "{steps}");
     let manifest_steps: Vec<_> = steps
         .lines()
         .filter(|s| s.starts_with("app.json"))
