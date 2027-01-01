@@ -136,3 +136,52 @@ fn a_lone_glyph_that_a_rounded_clip_cuts_has_the_shader_that_knows_masks() {
     assert_eq!(clip(0.), [("core", 0, 1)]);
     assert_eq!(clip(32.), [("all", 0, 1)]);
 }
+
+#[test]
+fn atlas_masks_and_solid_boxes_share_one_blended_draw() {
+    use crate::parts::{Cross, Making, Part::*};
+    use crate::render::Texels::*;
+
+    let mut making = Making::default();
+    let first = Cross::none([0., 0., 10., 10.]);
+    let next = Cross::none([12., 2., 22., 8.]);
+    making.draw(Any, WholeOpaque, 0..1, &first);
+    making.draw(Atlas(1), Whole, 1..3, &first);
+    making.draw(Any, WholeOpaque, 3..4, &next);
+    making.draw(Atlas(2), Whole, 4..5, &next);
+    let draws = making.finish();
+    assert_eq!(draws.len(), 2);
+    assert!(draws[0].0 == Atlas(1));
+    assert_eq!(draws[0].1, Whole);
+    assert_eq!(draws[0].2, 0..4);
+    assert_eq!(draws[0].3, [0., 0., 22., 10.]);
+    assert!(draws[1].0 == Atlas(2));
+    assert_eq!(draws[1].2, 4..5);
+}
+
+#[test]
+fn atlas_batches_stop_at_gaps_and_different_geometry() {
+    use crate::parts::{Cross, Making, Part::*};
+    use crate::render::Texels::*;
+
+    let mut making = Making::default();
+    let bounds = Cross::none([0., 0., 10., 10.]);
+    making.draw(Any, CoreOpaque, 0..1, &bounds);
+    making.draw(Atlas(0), Whole, 1..3, &bounds);
+    making.draw(Any, WholeOpaque, 4..5, &bounds);
+    making.draw(Picture(1), Whole, 5..6, &bounds);
+    let parts: Vec<_> = making
+        .finish()
+        .into_iter()
+        .map(|(_, part, range, _)| (part, range))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            (CoreOpaque, 0..1),
+            (Whole, 1..3),
+            (WholeOpaque, 4..5),
+            (Whole, 5..6)
+        ]
+    );
+}
