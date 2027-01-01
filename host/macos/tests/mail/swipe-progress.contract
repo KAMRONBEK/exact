@@ -18,7 +18,7 @@ component App:
   view:
     column timeline-scope="--grade" gap=12:
       box testId="card" width=320 height=100 -exact-drag-timeline="--grade x":
-        gesture=(off ? "" : short ? "swipe(both, knee=56, haptic=none)" : "swipe(both, knee=64, cancel-press=knee)")
+        gesture=(off ? "" : short ? "swipe(both, knee=56, haptic=none)" : "swipe(both, knee=64, follow=both, cancel-press=knee)")
         translate=(moved ? "16px 0px" : "0px 0px")
         transition="translate 2s linear" swipeleft=note("L") swiperight=note("R")
         text "Good" testId="good" animation="fade 1s linear both" animation-timeline="--grade" animation-range="0px 64px"

@@ -495,14 +495,14 @@ impl GestureArena {
     }
 
     #[cfg(exact_mac_swipes)]
-    pub(super) fn initial_swipe_dx(&self, id: GestureId) -> f64 {
+    pub(super) fn initial_swipe_travel(&self, id: GestureId) -> [f64; 2] {
         match &self.recognizers[&id].spec_state {
             SpecState::Pan {
                 down_centroid: Some(from),
                 cur_centroid: to,
                 ..
-            } => to[0] - from[0],
-            _ => 0.0,
+            } => [to[0] - from[0], to[1] - from[1]],
+            _ => [0.0; 2],
         }
     }
 

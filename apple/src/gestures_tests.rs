@@ -667,9 +667,9 @@ fn reduced_motion_keeps_swipe_tracking_and_commits_but_finishes_the_return() {
         (90., true, Cancel, vec![], 0.),
     ] {
         let dsl = if explicit {
-            "swipe(both, knee=64, commit=110)"
+            "swipe(both, knee=64, follow=both, commit=110)"
         } else {
-            "swipe(both, knee=64)"
+            "swipe(both, knee=64, follow=both)"
         };
         let mut normal = AppleGestureSession::new();
         let mut reduced = AppleGestureSession::new();
@@ -678,26 +678,28 @@ fn reduced_motion_keeps_swipe_tracking_and_commits_but_finishes_the_return() {
         };
         for (session, reduce) in [(&mut reduced, true), (&mut normal, false)] {
             session.register_dsl(1, dsl).unwrap();
-            let step = |s: &mut AppleGestureSession, phase, dx, t| {
-                s.step_pointer(PointerSample::new(1, phase, dx, 0., t), &[1])
+            let step = |s: &mut AppleGestureSession, phase, dx, dy, t| {
+                s.step_pointer(PointerSample::new(1, phase, dx, dy, t), &[1])
                     .unwrap();
             };
             let slop = f64::signum(distance) * 12.;
-            step(session, Down, 0., 0.);
-            step(session, Move, slop, 0.01);
-            step(session, Move, slop * 2., 0.02);
+            step(session, Down, 0., 0., 0.);
+            step(session, Move, slop, 0., 0.01);
+            step(session, Move, slop * 2., 0., 0.02);
             if reduce {
                 still(session, true);
             }
             let x = distance + slop;
-            step(session, Move, x, 0.03);
-            let held = session.sample_transform(1, 0.03).0[0];
+            step(session, Move, x, -120., 0.03);
+            let pose = session.sample_transform(1, 0.03).0;
+            assert_eq!(pose[1], -120.);
+            let held = pose[0];
             if distance == 40. {
                 assert_eq!(held, 40.);
             } else {
                 assert!(held.abs() > 64. && held.abs() < 90.);
             }
-            step(session, end, x, 0.031);
+            step(session, end, x, -120., 0.031);
             assert_eq!(
                 session
                     .take_commits()
@@ -711,7 +713,7 @@ fn reduced_motion_keeps_swipe_tracking_and_commits_but_finishes_the_return() {
         still(&mut normal, true);
         for session in [&mut reduced, &mut normal] {
             let (pose, active) = session.sample_transform(1, 0.04);
-            assert_eq!((pose[0], active), (target, false));
+            assert_eq!((pose[0], pose[1], active), (target, 0., false));
             still(session, false);
             assert!(!session.sample_transform(1, 0.05).1);
             assert!(session.take_commits().is_empty());
