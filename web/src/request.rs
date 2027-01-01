@@ -38,6 +38,9 @@ pub struct Answer {
     /// The resources that the browser asks for: their answer is too long for the document, their
     /// request needs a value that only the browser has, or no host answers their `app.ts` source.
     pub left_out: BTreeSet<String>,
+    /// Why reads failed, by resource. For server diagnostics only: the text can name addresses
+    /// inside your network, which the page never shows.
+    pub failures: Vec<String>,
 }
 
 impl Answer {
@@ -57,6 +60,7 @@ impl Answer {
             location: None,
             refusal: None,
             left_out: BTreeSet::new(),
+            failures: Vec::new(),
         }
     }
 
@@ -200,7 +204,7 @@ impl Server {
         };
         let public = census.prepare_requests.clone().unwrap_or_default();
         public::check(plan, &public).map_err(projection::unsupported)?;
-        let recipe = Recipe::new(plan, census, shared, files, public);
+        let recipe = Recipe::new(plan, census, shared, files, &public);
         let mut policies = BTreeMap::new();
         let mut interactive = BTreeMap::new();
         // The one document of a client shell has the markup of its root page.
@@ -217,7 +221,7 @@ impl Server {
         for (sample, published, file) in own.chain(one) {
             if let Some(i) = plan.route_pattern(&sample) {
                 if plan.routes[i].render == RenderPolicy::Request && !policies.contains_key(&i) {
-                    policies.insert(i, policy(plan, &routes, &sample, false));
+                    policies.insert(i, policy(plan, &routes, &sample, None));
                     let shell = |policy| {
                         let html = std::str::from_utf8(files.get(file)?).ok()?;
                         let page = (published, file);
@@ -228,7 +232,7 @@ impl Server {
                             },
                         )
                     };
-                    let row = match policy(plan, &routes, &sample, true) {
+                    let row = match policy(plan, &routes, &sample, Some(&public)) {
                         policy @ Policy::Render(..) => shell(policy),
                         policy => Some((policy, None)),
                     };
@@ -309,11 +313,13 @@ impl Server {
         } else {
             (self.policies.get(&route)?, None)
         };
-        let (inputs, atom_css) = match policy {
+        let (guards, atom_css) = match policy {
             Policy::Shell => return None,
             Policy::Refuse(why) => return Some(Answer::refused(why)),
-            Policy::Render(inputs, css) => (inputs, css),
+            Policy::Render(guards, _) if guards.ask_host && resolve.is_none() => return None,
+            Policy::Render(guards, css) => (guards, css),
         };
+        let mut failures = Vec::new();
         let result = (|| {
             budget.check()?;
             let request = self.request.as_ref().expect("admitted request route");
@@ -325,10 +331,11 @@ impl Server {
             settle(
                 &mut engine,
                 &canonical,
-                inputs,
+                &guards.inputs,
                 &mut budget,
                 &fetch,
                 &mut answers,
+                &mut failures,
             )?;
             let unanswered = answers.as_ref().map(|a| a.left_out.clone());
             let settled = request
@@ -345,7 +352,8 @@ impl Server {
             budget.check()?;
             Ok(document)
         })();
-        Some(result.unwrap_or_else(|response| response))
+        let answer = result.unwrap_or_else(|response| response);
+        Some(Answer { failures, ..answer })
     }
 
     fn document(
@@ -455,12 +463,27 @@ fn needs_browser(
 enum Policy {
     Shell,
     Refuse(String),
-    Render(BTreeSet<String>, Box<str>),
+    Render(Guards, Box<str>),
+}
+
+/// What the guards of a route wait for.
+#[derive(Default)]
+struct Guards {
+    inputs: BTreeSet<String>,
+    /// Whether one of them is a source of `app.ts` that only the host can answer here.
+    ask_host: bool,
 }
 
 // Resolve the guard's dependencies and the route-name branches once, at publication.
 // The request engine alone decides the guard and the branches that depend on data.
-fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) -> Policy {
+// A page with a script names the sources that its host can answer.
+fn policy(
+    plan: &Plan,
+    routes: &RouteTables,
+    sample: &str,
+    public: Option<&BTreeSet<String>>,
+) -> Policy {
+    let interactive = public.is_some();
     if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
         return Policy::Refuse(why.into());
     }
@@ -499,7 +522,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
     // A state can start from a persisted one.
     let mut seen = BTreeSet::new();
     let mut reads = crate::active::walk(plan, predicates);
-    let mut inputs = BTreeSet::new();
+    let mut guards = Guards::default();
     while let Some(read) = reads.pop() {
         let id = read.args[0] as usize;
         if read.op == exact_plan::Opcode::LoadSlot && seen.insert(id) {
@@ -513,9 +536,13 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
         if crate::active::reads_resource(read.op) {
             let resource = &plan.resources[id];
             if browser_source(plan, resource) {
-                return Policy::Shell;
+                let named = |public: &BTreeSet<_>| public.contains(plan.str(resource.source));
+                if !public.is_some_and(named) {
+                    return Policy::Shell;
+                }
+                guards.ask_host = true;
             }
-            inputs.insert(plan.str(resource.name).to_owned());
+            guards.inputs.insert(plan.str(resource.name).to_owned());
         }
     }
     for resource in &plan.resources {
@@ -557,7 +584,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, interactive: bool) ->
             replies.atom_style(plan, &icons, &mut css);
         }
     }
-    Policy::Render(inputs, css.into_boxed_str())
+    Policy::Render(guards, css.into_boxed_str())
 }
 
 /// Work that the engine has released: a GET, or a read of a public source.
@@ -581,6 +608,15 @@ impl Request {
         }
     }
 
+    /// Whether each argument is finite. The server fails a read with any other argument and
+    /// sends nothing.
+    fn finite(&self, engine: &CoreEngine) -> bool {
+        match self {
+            Self::Get(work) => engine.asks_finite(&work.capability),
+            Self::Ask(asked) => asked.finite,
+        }
+    }
+
     /// What names the answer among those of its resource: the URL, or the arguments as JSON.
     fn address(&self) -> &str {
         match self {
@@ -597,6 +633,7 @@ fn settle<R: Read>(
     budget: &mut Budget<'_>,
     fetch: &(impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync),
     answers: &mut Option<Answers>,
+    failures: &mut Vec<String>,
 ) -> Result<(), Answer> {
     let mut deferred: Vec<Request> = Vec::new();
     loop {
@@ -647,8 +684,12 @@ fn settle<R: Read>(
                 .is_some()
                 .then(|| interactive::sent(engine.plan(), request, &reply));
             deliver(engine, request, reply)?;
+            let reads = engine.document.as_ref();
+            if let Some(why) = reads.and_then(|reads| reads.failure.as_ref()?.message()) {
+                failures.push(format!("{}: {why}", request.target()));
+            }
             if let (Some(answers), Some(sent)) = (answers.as_mut(), sent) {
-                answers.keep(engine, request, sent);
+                answers.keep(engine, request, sent)?;
             }
             let destination = engine.url();
             if destination != canonical {
@@ -686,3 +727,7 @@ mod interactive_tests;
 #[cfg(test)]
 #[path = "request_public_tests.rs"]
 mod public_tests;
+
+#[cfg(test)]
+#[path = "request_failures_tests.rs"]
+mod failures_tests;

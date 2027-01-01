@@ -166,6 +166,57 @@ fn a_prefix_keeps_punctuation_in_a_face_and_leaves_sentence_marks_outside() {
 }
 
 #[test]
+fn a_closing_mark_ends_a_bare_and_a_quoted_token_alike() {
+    let a = atoms(&[("@ada", ""), (r#"@"two words""#, "")]);
+    for (source, label) in [("@ada", "ada"), (r#"@"two words""#, "two words")] {
+        // A full-width mark needs nothing after it. Any other closing mark needs
+        // whitespace, the end or another closing mark.
+        for rest in [
+            ",",
+            ". Next",
+            "?!",
+            "),\nand",
+            "\" and",
+            "…",
+            "，谢谢",
+            "。次へ",
+            "、次",
+            "」と",
+            "),，谢谢",
+        ] {
+            let text = format!("Ask {source}{rest}");
+            assert_eq!(found(&text, &a), one(source, "mention", label), "{text}");
+            let plain: Vec<_> = a.plain_tokens(&text).map(|t| (t.0, t.2)).collect();
+            let range = Range::new(4, 4 + source.len() as u32);
+            assert_eq!(plain, [(range, label.into())], "{text}");
+        }
+        for rest in [".foo", ",b", "'s", "),b", "谢谢", "（x）", "-"] {
+            let text = format!("Ask {source}{rest}");
+            assert!(found(&text, &a).is_empty(), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_bare_token_is_the_longest_face_that_ends_where_a_token_can() {
+    let a = atoms(&[("@x", ""), ("@x!", ""), ("@x.y", ""), ("@x，谢", "")]);
+    for (text, source) in [
+        ("Hi @x!,", "@x!"),
+        ("Hi @x!!", "@x!"),
+        ("Hi @x,", "@x"),
+        ("Hi @x.y.", "@x.y"),
+        ("Hi @x，谢，", "@x，谢"),
+        ("Hi @x，谢谢", "@x"),
+    ] {
+        let expected = one(source, "mention", &source[1..]);
+        assert_eq!(found(text, &a), expected, "{text}");
+    }
+    for text in ["Hi @x!y", "Hi @x.z", "Hi @x.y.z"] {
+        assert!(found(text, &a).is_empty(), "{text}");
+    }
+}
+
+#[test]
 fn a_relative_link_has_no_scheme_but_may_name_a_windows_drive() {
     let a = atoms(&[
         ("[x](C:/a.rs)", ""),

@@ -322,6 +322,10 @@ impl Mirror {
         self.leaving = (0..if frame_kind == 3 { r.u32() } else { 0 })
             .map(|_| {
                 let id = r.u32();
+                let owner = r.u32();
+                if owner != id {
+                    assert_eq!(self.nodes[&id].children, [owner]);
+                }
                 (self.nodes[&id].clone(), r.string())
             })
             .collect();
@@ -707,6 +711,10 @@ impl Mirror {
                 }
                 if timing & (64 | 256) != 0 {
                     r.take(4);
+                }
+                if timing & 2048 != 0 {
+                    let len = r.u32();
+                    r.take(len as usize);
                 }
                 let keyframes = (timing & 128 != 0).then(|| r.string());
                 if let Some(node) = self.nodes.get_mut(&id) {

@@ -125,6 +125,47 @@ fn told() -> String {
     replace(FIXTURE, &[(left, why), ("      if open:\n", head)])
 }
 
+/// The stock is asked with a number that is not finite.
+fn numbered(source: &str) -> String {
+    replace(
+        source,
+        &[
+            ("source stock(id: string)", "source stock(id: number)"),
+            ("stock(route.params.id)", "stock(0 / 0)"),
+        ],
+    )
+}
+
+/// A press asks the stock with a number that is not finite.
+fn numbered_later() -> String {
+    replace(
+        &paged(),
+        &[
+            ("source stock(id: string)", "source stock(id: number)"),
+            ("stock(route.params.id)", "stock(odd ? 0 / 0 : 1)"),
+            (
+                "  action again:\n",
+                "  state odd = false\n  action again:\n    odd = true\n",
+            ),
+        ],
+    )
+}
+
+/// The list is asked with a number that is not finite.
+fn numbered_pages() -> String {
+    replace(
+        &paged(),
+        &[
+            ("reviews(id: string,", "reviews(id: number,"),
+            ("reviews(route.params.id,", "reviews(0 / 0,"),
+            (
+                "text `${shown.length} reviews`",
+                "text failed(feed) ? \"No reviews\" : `${shown.length} reviews`",
+            ),
+        ],
+    )
+}
+
 /// The browser stores the answer for its next visit.
 fn kept() -> String {
     let item = "as shape Product else empty()";
@@ -318,6 +359,20 @@ fn publish_request_adoption() {
         ("shared", mutation(FIXTURE)),
         ("split", split()),
         ("told", told()),
+        ("numbered", numbered(FIXTURE)),
+        (
+            "numbered-with",
+            replace(
+                &numbered(FIXTURE),
+                &[
+                    ("stock(id: number)", "stock(id: number, view: string)"),
+                    ("stock(0 / 0)", "stock(0 / 0) with route.name"),
+                ],
+            ),
+        ),
+        ("numbered-paged", numbered(&paged())),
+        ("numbered-pages", numbered_pages()),
+        ("numbered-later", numbered_later()),
         ("kept", kept()),
         ("paged", paged()),
         ("live", live()),
@@ -415,8 +470,9 @@ fn publish_request_adoption() {
 }
 
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
-/// answer for each item of a list, with a record among the arguments. The browser asks for the pages
-/// of `paged` and the values of `stream` and `shared`, which no host can answer.
+/// answer for each item of a list, with a record among the arguments. A guard of `guarded` waits for
+/// the host. The browser asks for the later pages of `pages`, for `paged`, which the host does not
+/// name, and for the values of `stream` and `shared`, which no host can answer.
 #[test]
 fn publish_public_sources() {
     let temp = tempfile::tempdir().unwrap();
@@ -446,11 +502,50 @@ fn publish_public_sources() {
                 "lookup(cursor ?? route.params.id)\n    pages cursor: string\n    next page => page.next\n    limit 3\n    when open\n    as shape Detail",
             ),
             ("text item.title", "text item.map(page => page.title).join(\" \")"),
+            ("  action again", "  action further:\n    more item\n  action again"),
+            (
+                "        SaveButton()",
+                "        button press=further testId=\"more\":\n          text hasMore(item) ? \"More\" : \"End\"\n        SaveButton()",
+            ),
+        ],
+    );
+    let numbered = |source: &str| {
+        let cost = "  resource cost = price([0 / 0]) when open as shape number\n  action again";
+        let shown = "        text failed(cost) ? \"No price\" : `${cost}` testId=\"cost\"\n        SaveButton()";
+        replace(
+            source,
+            &[("  action again", cost), ("        SaveButton()", shown)],
+        )
+    };
+    let (number, number_paged) = (numbered(source), numbered(&paged));
+    let number_pages = replace(
+        &number_paged,
+        &[(
+            "price([0 / 0]) when open as shape number",
+            "costs(cursor ?? 0 / 0)\n    pages cursor: number\n    next page => page.next\n    limit 3\n    when open\n    as shape Cost",
+        ), ("component App:", "type Cost = {\n  next: number?,\n}\ncomponent App:"),
+        ("`${cost}`", "`${cost.length}`")],
+    );
+    let guarded = replace(
+        source,
+        &[
+            (
+                "render=request\n",
+                "render=request:\n      when allowed else redirect list\n",
+            ),
+            (
+                "  resource item",
+                "  resource allowed = access() as shape bool else empty()\n  resource item",
+            ),
         ],
     );
     let live = replace(source, &[("render=build", "render=client")]);
     let app = include_str!("request-public/app.ts");
     let pages = "export async function lookup(id: string) { return {title: `Browser ${id}`, next: null}; }\n";
+    let access =
+        format!("{app}export async function access(): Promise<boolean> {{ return true; }}\n");
+    let price = "export async function price(of: number[]) { return of.length; }\nexport async function costs(from: number) { return {next: null}; }\n";
+    let (priced, priced_pages) = (format!("export async function lookup(id: string) {{ return {{title: `Browser ${{id}}`}}; }}\n{price}"), format!("{pages}{price}"));
     let stream = "import {titles} from \"local/link\";\nexport async function* lookup(id: string) { for await (const title of titles()) yield {title: `${title} ${id}`}; }\n";
     let manifest = include_str!("request-public/app.json");
     let linked = manifest.replacen('{', r#"{"packages":["local/link"],"#, 1);
@@ -464,6 +559,35 @@ fn publish_public_sources() {
         ("public-keyed", &keyed, app, manifest, &["lookup", "price"]),
         ("public-part", &keyed, app, manifest, &["lookup"]),
         ("public-paged", &paged, pages, manifest, &[]),
+        ("public-pages", &paged, pages, manifest, &["lookup"]),
+        (
+            "public-guarded",
+            &guarded,
+            &access,
+            manifest,
+            &["lookup", "access"],
+        ),
+        (
+            "public-numbered",
+            &number,
+            &priced,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-paged",
+            &number_paged,
+            &priced_pages,
+            manifest,
+            &["lookup", "price"],
+        ),
+        (
+            "public-numbered-pages",
+            &number_pages,
+            &priced_pages,
+            manifest,
+            &["lookup", "costs"],
+        ),
         ("public-stream", &live, stream, &linked, &[]),
         ("public-shared", &live, app, &shared, &[]),
     ] {
@@ -505,9 +629,11 @@ fn publish_public_sources() {
                         request::CallFailureKind::Unavailable,
                         "not in the map",
                     )),
-                    (_, "lookup") => {
-                        Ok(json!({"title": format!("Host {}", ask.args[0].as_str().unwrap())}))
-                    }
+                    (_, "access") => Ok(json!(true)),
+                    (_, "lookup") => Ok(json!({
+                        "title": format!("Host {}", ask.args[0].as_str().unwrap()),
+                        "next": "two",
+                    })),
                     _ => Ok(json!(
                         ask.args[0].as_str().unwrap().parse::<f64>().unwrap() * 100.0
                     )),

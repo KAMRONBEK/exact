@@ -26,8 +26,12 @@ private object ExitNative {
     @JvmStatic external fun play(
         wire: ByteArray, width: Double, height: Double,
         x: Double, y: Double, scaleX: Double, scaleY: Double, rotate: Double, opacity: Double,
+        prior: Long, age: Double,
     ): Long
     @JvmStatic external fun sample(handle: Long, seconds: Double, out: DoubleArray): Boolean
+    @JvmStatic external fun address(handle: Long, wire: String?): ByteArray?
+    @JvmStatic external fun turn(handle: Long, wire: String?, seconds: Double): Boolean
+    @JvmStatic external fun back(handle: Long, seconds: Double, width: Double, height: Double, look: DoubleArray): Boolean
     @JvmStatic external fun end(handle: Long)
 }
 
@@ -43,9 +47,10 @@ private class Crossed(val port: Int, val box: RectF)
  */
 private class Leaving(
     val id: Int, val on: ExactCanvasView, val parent: Int, val generation: Int, val x: Float, val y: Float,
-    val picture: RenderNode, val margin: Float, val handle: Long, val cut: Boolean,
-    val snaps: Boolean, val restX: Float, val restY: Float,
+    val picture: RenderNode, val margin: Float, var handle: Long, val cut: Boolean,
+    val snaps: Boolean, val restX: Float, val restY: Float, val mount: Long,
 ) {
+    val address = ExitNative.address(handle, null)?.let(ByteBuffer::wrap)
     val began = AnimationUtils.currentAnimationTimeMillis()
 
     /** Where the parent is on the canvas, and the fields there that it leaves over. */
@@ -53,7 +58,16 @@ private class Leaving(
     var fields: List<Crossed> = emptyList()
 }
 
+private class Returning(node: SceneNode, val on: ExactCanvasView, val handle: Long, val began: Long) {
+    val id = node.id
+    val parent = node.parentId
+    val mount = node.mountedAt
+    val pose = GestureController.TransformState()
+}
+
 internal class ExitMotion {
+    private val returning = HashMap<Int, Returning>(0)
+    private val arrivals = HashMap<Pair<Int, ByteBuffer>, Pair<SceneNode, String?>>(0)
     private val leaving = ArrayList<Leaving>(0)
     private val look = DoubleArray(6)
     private var recorded: SceneNode? = null
@@ -62,7 +76,8 @@ internal class ExitMotion {
     var view: ExactCanvasView? = null
     /** The canvas of the open dialog that holds an element. */
     var sheet: ((SceneNode) -> ExactCanvasView?)? = null
-    val running get() = leaving.isNotEmpty()
+    val resuming get() = returning.isNotEmpty()
+    val running get() = leaving.isNotEmpty() || resuming
 
     /** Whether an element that has gone still plays its exit, though the window may show no frames. */
     fun plays(id: Int) = ValueAnimator.areAnimatorsEnabled() && leaving.any { it.id == id && show(it) }
@@ -70,17 +85,21 @@ internal class ExitMotion {
     /** Take the pictures while the elements are still in the scene. */
     fun read(scene: SceneState, buf: ByteBuffer) {
         val count = buf.int
-        check(count in 0..buf.remaining() / 8) { "invalid exit count $count (remaining=${buf.remaining()})" }
+        check(count in 0..buf.remaining() / 12) { "invalid exit count $count (remaining=${buf.remaining()})" }
         repeat(count) {
             val id = buf.int
+            val owner = buf.int
             val length = buf.int
             check(length in 0..buf.remaining()) { "invalid exit length $length (remaining=${buf.remaining()})" }
             val wire = ByteArray(length).also(buf::get)
-            leave(scene, scene.nodeById(id) ?: return@repeat, wire)
+            val shown = scene.nodeById(id) ?: return@repeat
+            val node = scene.nodeById(owner) ?: return@repeat
+            check(shown === node || shown.role == ROLE_LISTITEM && shown.children.singleOrNull() == owner)
+            leave(scene, shown, node, wire)
         }
     }
 
-    private fun leave(scene: SceneState, node: SceneNode, wire: ByteArray) {
+    private fun leave(scene: SceneState, shown: SceneNode, node: SceneNode, wire: ByteArray) {
         if (!ValueAnimator.areAnimatorsEnabled()) return
         val view = sheet?.invoke(node) ?: view ?: return
         if (node.isDialogRoot || scene.anyAbove(node) { it.isCovered }) return
@@ -99,19 +118,24 @@ internal class ExitMotion {
         }
         val dx = scene.transforms.dx(node)
         val dy = scene.transforms.dy(node)
+        val prior = returning[node.id]
         val handle = ExitNative.play(
             wire, node.shownWidth.toDouble(), height.toDouble(),
             (dx + (own?.tx ?: 0f)).toDouble(),
             (dy + (own?.ty ?: 0f)).toDouble(),
             (own?.scale ?: 1f).toDouble(), (own?.scaleY ?: 1f).toDouble(), (own?.rotateDeg ?: 0f).toDouble(),
             own.drawnOpacity(node.opacity).toDouble(),
+            prior?.handle ?: 0L, if (prior == null) 0.0 else (AnimationUtils.currentAnimationTimeMillis() - prior.began) / 1000.0,
         )
         if (handle == 0L) return
-        val parent = scene.nodeById(node.parentId)
+        // A list removes its item too. Record only the row, with its own pivot and live transform.
+        val parent = scene.nodeById(shown.parentId)
+        val x = if (shown === node) 0f else shown.shownX
+        val y = if (shown === node) 0f else shown.shownY
         leaving.add(
             Leaving(
-                node.id, view, node.parentId, parent?.generation ?: 0, node.shownX, node.shownY, picture, margin, handle,
-                parent?.clipEnabled == true, snaps, node.x + dx, node.y + dy,
+                shown.id, view, shown.parentId, parent?.generation ?: 0, x + node.shownX, y + node.shownY, picture, margin, handle,
+                parent?.clipEnabled == true, snaps, x + node.x + dx, y + node.y + dy, parent?.mountedAt ?: 0,
             ),
         )
         changed = true
@@ -131,22 +155,107 @@ internal class ExitMotion {
         canvas.drawBitmap(copy, 0f, 0f, null)
     }
 
-    /** Forget what is back, and what has no parent any more. True when the elements are not those of before. */
-    fun commit(scene: SceneState, whole: Boolean): Boolean {
-        if (leaving.isNotEmpty()) {
-            drop {
-                whole || scene.nodeById(it.id) != null || !show(it) ||
-                    it.parent != 0 && scene.nodeById(it.parent)?.generation != it.generation
+    /** Only a new mount can take a picture. A list can have a new item around the returning row. */
+    fun arrive(scene: SceneState, node: SceneNode, program: String?, buf: ByteBuffer) {
+        val match = leaving.isNotEmpty() && node.mountedAt == scene.revision
+        val wire: String?
+        val address = if (program == null) {
+            wire = null
+            val size = buf.int
+            check(size in 1..buf.remaining()) { "invalid exit address length" }
+            val start = buf.position()
+            buf.position(start + size)
+            if (!match) return
+            ByteBuffer.wrap(buf.array(), buf.arrayOffset() + start, size)
+        } else {
+            if (!match) return
+            wire = program.substringAfter(':')
+            ExitNative.address(0, wire)?.let(ByteBuffer::wrap) ?: return
+        }
+        val item = scene.nodeById(node.parentId)
+        val shown = if (item != null && item.role == ROLE_LISTITEM && item.mountedAt == scene.revision &&
+            item.children.singleOrNull() == node.id) item else node
+        arrivals[shown.parentId to address] = node to wire
+    }
+
+    fun visual(id: Int): GestureController.TransformState? = returning[id]?.pose
+
+    fun forEachReturning(visit: (Int) -> Unit) = returning.keys.forEach(visit)
+
+    /** Only the exit's properties override the live view. The others keep following its own player. */
+    private fun Returning.sample(scene: SceneState, now: Long): Boolean {
+        val node = scene.nodeById(id) ?: return false
+        if (node.mountedAt != mount || node.parentId != parent) return false
+        val live = on.gestures.transformFor(id)
+        val dx = scene.transforms.dx(node)
+        val dy = scene.transforms.dy(node)
+        look[0] = (dx + (live?.tx ?: 0f)).toDouble()
+        look[1] = (dy + (live?.ty ?: 0f)).toDouble()
+        look[2] = (live?.scale ?: 1f).toDouble()
+        look[3] = (live?.scaleY ?: 1f).toDouble()
+        look[4] = (live?.rotateDeg ?: 0f).toDouble()
+        look[5] = live.drawnOpacity(node.opacity).toDouble()
+        if (!ExitNative.back(handle, (now - began) / 1000.0, node.shownWidth.toDouble(), node.shownHeight.toDouble(), look)) return false
+        with(pose) {
+            tx = look[0].toFloat() - dx
+            ty = look[1].toFloat() - dy
+            scale = look[2].toFloat()
+            scaleY = look[3].toFloat()
+            rotateDeg = look[4].toFloat()
+            opacityOverride = look[5].toFloat().coerceIn(0f, 1f)
+            heightOverride = live?.heightOverride ?: Float.NaN
+        }
+        return true
+    }
+
+    private fun advance(scene: SceneState, now: Long, still: Boolean, canvas: ExactCanvasView? = null) {
+        val entries = returning.values.iterator()
+        while (entries.hasNext()) {
+            val row = entries.next()
+            if (canvas != null && row.on !== canvas) continue
+            if (still || !row.sample(scene, now)) {
+                entries.remove()
+                ExitNative.end(row.handle)
+                changed = true
             }
         }
+    }
+
+    /** End the picture and start the new view from its pose before either can be drawn. */
+    fun commit(scene: SceneState, whole: Boolean): Boolean {
+        if (running) {
+            val now = AnimationUtils.currentAnimationTimeMillis()
+            val still = whole || !ValueAnimator.areAnimatorsEnabled()
+            advance(scene, now, still)
+            drop { left ->
+                val parent = scene.nodeById(left.parent)
+                if (still || left.parent != 0 && (parent?.generation != left.generation || parent.mountedAt != left.mount)) return@drop true
+                val match = left.address?.let { arrivals.remove(left.parent to it) } ?: return@drop !show(left, now)
+                val (node, wire) = match
+                if (ExitNative.turn(left.handle, wire, (now - left.began) / 1000.0)) {
+                    val back = Returning(node, left.on, left.handle, now)
+                    returning[node.id] = back
+                    left.handle = 0
+                    back.sample(scene, now)
+                }
+                true
+            }
+        }
+        arrivals.clear()
         return changed.also { changed = false }
     }
 
     /** Set how each element looks in this frame. True while one is still on its way. */
     fun step(scene: SceneState, canvas: ExactCanvasView): Boolean {
-        if (leaving.isEmpty()) return false
+        if (!running) return false
         val still = !ValueAnimator.areAnimatorsEnabled()
-        drop { still || !show(it) }
+        val now = AnimationUtils.currentAnimationTimeMillis()
+        if (returning.values.any { it.on === canvas }) {
+            advance(scene, now, still, canvas)
+            canvas.ax.markGeometryStale()
+            canvas.gestures.onTransformUpdated?.invoke()
+        }
+        drop { still || !show(it, now) }
         if (changed) scene.rebuildGestureAncestors()
         changed = false
         leaving.forEach { if (it.on === canvas) it.findFields(scene, canvas) }
@@ -242,7 +351,10 @@ internal class ExitMotion {
     /** The engine gives no clip to a box without children, so one that has lost its last child still cuts here. */
     fun cuts(node: SceneNode) = running && !node.clipEnabled && leaving.any { it.parent == node.id && it.cut }
 
-    fun forEachParent(visit: (Int) -> Unit) = leaving.forEach { if (it.parent != 0) visit(it.parent) }
+    fun forEachParent(visit: (Int) -> Unit) {
+        leaving.forEach { if (it.parent != 0) visit(it.parent) }
+        returning.values.forEach { if (it.parent != 0) visit(it.parent) }
+    }
 
     /** Draw what has left [parent] over what is still in it. */
     fun draw(
@@ -279,11 +391,24 @@ internal class ExitMotion {
         }
     }
 
-    fun clear() = drop { true }
+    fun detach(canvas: ExactCanvasView) {
+        if (!running) return
+        advance(canvas.scene, 0L, still = true, canvas = canvas)
+        drop { it.on === canvas }
+        if (changed) canvas.scene.rebuildGestureAncestors()
+        changed = false
+    }
 
-    private fun show(left: Leaving): Boolean {
+    fun clear() {
+        drop { true }
+        returning.values.forEach { ExitNative.end(it.handle) }
+        returning.clear()
+        arrivals.clear()
+    }
+
+    private fun show(left: Leaving, now: Long = AnimationUtils.currentAnimationTimeMillis()): Boolean {
         val density = view?.primitives?.density ?: return false
-        val seconds = (AnimationUtils.currentAnimationTimeMillis() - left.began) / 1000.0
+        val seconds = (now - left.began) / 1000.0
         if (!ExitNative.sample(left.handle, seconds, look)) return false
         with(left.picture) {
             setTranslationX(look[0].toFloat() * density)
@@ -297,7 +422,7 @@ internal class ExitMotion {
     }
 
     private inline fun drop(crossinline goes: (Leaving) -> Boolean) {
-        val gone = leaving.removeAll { left -> goes(left).also { if (it) ExitNative.end(left.handle) } }
+        val gone = leaving.removeAll { left -> goes(left).also { if (it && left.handle != 0L) ExitNative.end(left.handle) } }
         changed = changed || gone
         if (gone) layers.entries.removeAll { (canvas, layer) ->
             leaving.none { it.on === canvas }.also { if (it) layer.lower() }

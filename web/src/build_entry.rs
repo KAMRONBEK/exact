@@ -112,6 +112,11 @@ impl DevSession {
         Some((tag, paths))
     }
 
+    /// Call this when the last build is not published. The next edit then needs a whole build.
+    pub fn forget_translation(&mut self) {
+        self.cache.site.translation = None;
+    }
+
     #[cfg(test)]
     pub(crate) fn publication_work(&self) -> (usize, usize) {
         (self.cache.site.compilations, self.cache.site.projections)
@@ -202,15 +207,19 @@ fn build_cached_in(
         drawing::Transport::Worker,
         None,
         Some(session),
-        &mut Path::canonicalize,
+        &mut |path| {
+            // Most of the names that a resolver looks up have no file.
+            path.symlink_metadata()?;
+            path.canonicalize()
+        },
     );
     let result = publish(options, census, measure, start, prepared);
     if let Some(cache) = cache {
         cache.app_code = census.app_code.take().unwrap_or_default();
         cache.site = census.dev_site.take().unwrap_or_default();
+        cache.app_bundle = census.app_bundle.take().unwrap_or_default();
         if result.exit_code == 0 {
             cache.assets = census.asset_cache.take().unwrap_or_default();
-            cache.app_bundle = census.app_bundle.take().unwrap_or_default();
         }
     }
     result

@@ -25,6 +25,7 @@ struct MacFades {
 }
 
 func syncMacSubtitles(_ host: SessionView, _ snapshot: Snapshot) {}
+func refreshMacPageSelection(_ host: SessionView) {}
 func trimMacDialogCaches(_ host: SessionView) {}
 func trimMacWorkspaceCaches(_ host: SessionView) {}
 func trimMacFontCaches(_ host: SessionView) {}

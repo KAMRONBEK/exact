@@ -1227,6 +1227,8 @@ For an [app-owned iOS call transport](../../modules/AUTHORING.md#bring-a-call-tr
 
 For an [iOS or web provider that reads recordings](../../modules/PACKAGES.md#exactmedia), declare `requires fs.read` in the local module and list `"fs.read app:/tmp"` in `app.json` grants. The same line serves a module on Android. To delete a clip, declare `requires fs.write` and grant `"fs.write app:/tmp"`.
 
+For a [macOS provider that writes its own files](../../modules/AUTHORING.md#read-a-picked-file-in-place), declare `requires fs.write` and grant `"fs.write"` without a path. The provider runs with the app’s file permissions. This grant adds no sandbox entitlement and does not authorize file commands.
+
 To [run a command-line tool](../../modules/AUTHORING.md#run-a-command-line-tool) from a Mac, Linux or Windows app, install `local/process` and name each program in `grants`, as in `"process.run git node"`. A call of any other program is refused.
 
 To [open a route from a Spotlight result](../../modules/AUTHORING.md#open-a-link-in-the-app) on iOS or macOS, declare `requires app.spotlight` in the `module.contract` of one Swift module and list `"app.spotlight"` in `grants`. The app must declare `routes`, and only one of its modules can require this grant. Build a standalone app without collections. On iOS, also omit Canvas drawers in `data/`, `surfaces` and `worlds`.
@@ -1719,6 +1721,7 @@ Switches for `exact --static-web build`. See the [web reference](../../web/REFER
 | `web_drawers` | object | Canvas 2D drawers by name, each `{ wasm, memory_pages }`: a WebAssembly file inside the app and its fixed memory, 1 to 65536 pages. |
 | `web_image_templates` | map of names to paths | Sized SVG and PNG files under `assets/` for images that take a tint. See [local images](../../web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists). |
 | `web_live_markdown` | boolean | Render changing Markdown documents and keyed resource rows with the shared Rust reader. |
+| `web_module_preload` | list of imports | Lazy imports of a bundled `app.ts`, such as `"./src/editor"`, to [download once the page is idle](../../web/DATA.md#download-a-lazy-import-early). |
 | `web_mounted_references` | boolean | Resolve dynamic ID references against unique targets in the mounted app. |
 | `web_previews` | `{ origin }` or `{ origins }`, `{ paths }` | The fixed origins of [sandboxed web previews](../../web/INTERACTIONS.md#preview-another-app). `"data:"` stands for `data:text/html` documents that a bound `src` holds, and `"'self'"` for paths from the site root, such as `/embed/card`. `paths` loads those paths from [a separate origin](../../web/INTERACTIONS.md#preview-your-own-pages-at-several-sizes) instead. `exact dev web` supplies its own, and with `"dev"` `exact build web` refuses these frames. |
 | `web_settings` | `{ namespace, version, slots }` | Root settings to import, share with another app on the origin or restart with a new `version`. `namespace` defaults to `app.id`. |

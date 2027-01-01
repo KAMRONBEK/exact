@@ -625,6 +625,61 @@ fn local_call_and_view_each_require_their_slice_grants_even_on_saved_plans() {
 }
 
 #[test]
+fn mac_provider_writes_need_separate_approval_from_temporary_files() {
+    let app = App::new();
+    std::fs::create_dir_all(app.0.join("modules/notes/apple")).unwrap();
+    app.write("modules/notes/apple/Notes.swift", "");
+    app.write(
+        "modules/notes/module.contract",
+        "module:\n  requires fs.write\n  async save() -> string\n",
+    );
+    app.write(
+        "app.contract",
+        r#"use save from "local/notes"
+component App:
+  mutation answer as shape string
+  action write:
+    send answer = save()
+  view:
+    button "Save" press=write
+"#,
+    );
+    let bare = "fs.write";
+    let scoped = "fs.write app:/tmp";
+    let manifest = |grants: &[&str]| {
+        app.manifest(&json!({
+            "app":{"id":"example.notes","name":"Notes"}, "packages":["local/notes"],
+            "host":{"macos":{}, "ios":{}}, "grants":grants
+        }))
+    };
+    let check = |target| contract::preflight(&app.0, target);
+    for grants in [&[][..], &[scoped], &["fs.write doc:/"]] {
+        manifest(grants);
+        for target in [Some("macos"), None] {
+            let errors = check(target).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.code == "manifest-grant-missing"
+                    && e.name.as_deref() == Some(bare)
+                    && e.remedy.contains("`fs.write` without a path")
+                    && e.remedy.contains("releasePickedFile")),
+                "{errors:?}"
+            );
+        }
+    }
+    manifest(&[bare]);
+    check(Some("macos")).unwrap();
+    for target in [Some("ios"), None] {
+        let errors = check(target).unwrap_err();
+        assert!(
+            errors.iter().any(|e| e.remedy.contains(scoped)),
+            "{errors:?}"
+        );
+    }
+    manifest(&[bare, scoped]);
+    check(None).unwrap();
+}
+
+#[test]
 fn a_local_reader_needs_one_file_grant_for_all_its_hosts() {
     let app = App::new();
     for host in ["apple", "android"] {

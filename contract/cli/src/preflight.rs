@@ -948,6 +948,18 @@ impl ModuleRequirements {
                         match grant {
                             GrantSpec::Capability { name: access }
                                 if name.starts_with("local/")
+                                    && access == "fs.write"
+                                    && targets.contains(&"macos") =>
+                            {
+                                if let Err(remedy) = local::check_macos_write(manifest, name) {
+                                    issues.grant("manifest-grant-missing", call, access, remedy);
+                                }
+                                if targets.iter().any(|t| matches!(*t, "ios" | "web")) {
+                                    check_temporary_files(issues, call, manifest, access);
+                                }
+                            }
+                            GrantSpec::Capability { name: access }
+                                if name.starts_with("local/")
                                     && !targets.is_empty()
                                     && targets.iter().all(|target| {
                                         matches!(

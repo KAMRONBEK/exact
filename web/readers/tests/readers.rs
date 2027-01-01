@@ -90,6 +90,32 @@ for (const name of names) {
     assert_eq!(found, expected);
 }
 
+/// The closing marks are data of the function that recognizes atoms. A reader without atoms
+/// that holds them has linked that function for nothing.
+#[test]
+fn only_a_reader_with_atoms_recognizes_them() {
+    for (name, bytes, atoms) in [
+        ("reader", readers::reader(), false),
+        ("mapped", readers::mapped(), false),
+        ("links", readers::links(), false),
+        ("editor", readers::editor(), false),
+        ("moves", readers::moves(), false),
+        ("handles", readers::handles(), false),
+        ("atoms", readers::atoms(), true),
+        ("atom_moves", readers::atom_moves(), true),
+        ("atom_handles", readers::atom_handles(), true),
+        ("plain", readers::plain(), true),
+        ("read_atoms", readers::read_atoms(), true),
+        ("editor_read", readers::editor_read(), true),
+        ("moves_read", readers::moves_read(), true),
+        ("handles_read", readers::handles_read(), true),
+    ] {
+        let marks = "、。〉》".as_bytes();
+        let found = bytes.windows(marks.len()).any(|part| part == marks);
+        assert_eq!(found, atoms, "{name}");
+    }
+}
+
 /// Cargo builds a package again when its features or those of a dependency differ.
 #[test]
 fn both_publishers_resolve_to_one_build() {

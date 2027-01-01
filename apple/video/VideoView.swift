@@ -152,8 +152,8 @@ final class SceneVideoView: UIView {
     accessibilityLabel = label.isEmpty ? nil : label
     isAccessibilityElement = !interactive && !label.isEmpty
 
-    let sourceChanged =
-      cutsChanged || !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
+    let fileChanged = !self.source.utf8.elementsEqual(source.utf8) || self.isBundled != bundled
+    let sourceChanged = cutsChanged || fileChanged
     let loopChanged = self.isLooping != loop
     let finishPass = loopChanged && playsPart(self) && player?.currentItem != nil
     let relooped = loopChanged && !finishPass && !preparingVideo(player)
@@ -169,10 +169,13 @@ final class SceneVideoView: UIView {
     let part = sourceChanged ? nil : changePart(self, paused: paused || self.isPaused)
     let positioned = position >= 0 && self.position != position
     let seeks = positioned || part != nil
+    let place = cutsChanged && !fileChanged && !positioned ? cutPosition(self) : nil
 
     (self.volume, authoredRate, self.position) = (volume, rate, position)
     if seeks && !sourceChanged { movePoster(self) }
-    if sourceChanged || positioned {
+    if let place {
+      requested = place.time
+    } else if sourceChanged || positioned {
       requested =
         position >= 0 ? CMTime(seconds: Double(position), preferredTimescale: 600) : .invalid
     } else if let part {
@@ -183,11 +186,13 @@ final class SceneVideoView: UIView {
     self.isMuted = muted
 
     if sourceChanged {
-      forgetPoster(self)
+      if fileChanged { forgetPoster(self) }
       self.source = source
       self.isBundled = bundled
-      rebuildPlayer(flags: flags, seekTo: position > 0 ? requested : nil, notify: position > 0)
-      if position > 0 { movePoster(self) }
+      let seek = fileChanged ? position > 0 : positioned
+      rebuildPlayer(
+        flags: flags, seekTo: seek ? requested : place?.time, notify: seek || place?.notify == true)
+      if seek { movePoster(self) }
     } else if relooped && !source.isEmpty && (player == nil || playsPart(self)) {
       rebuildPlayer(
         flags: flags, seekTo: seeks ? requested : resumeAt,
@@ -683,6 +688,7 @@ private func cancelCuts<T>(_: T) {}
 @MainActor private func takeCuts<T>(_: T, _ source: String, _: UInt32) -> (String, Bool) {
   (source, false)
 }
+@MainActor private func cutPosition<T>(_: T) -> (time: CMTime, notify: Bool)? { nil }
 @MainActor private func startCuts<T>(_: T, _: URL) -> AVQueuePlayer? { nil }
 @MainActor private func cutGoal<T>(_: T, _ time: CMTime, moving: Bool = true) -> CMTime { time }
 

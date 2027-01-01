@@ -39,6 +39,16 @@ impl Capability {
     }
 }
 
+/// What the renderer of a document asks about the reads of its engine.
+#[cfg(feature = "ssr")]
+#[derive(Default)]
+pub struct DocumentReads {
+    /// Why the last reply gave no value, with the message that the page does not show.
+    pub failure: Option<exact_core_plan::WorkFailure>,
+    /// The requests with an argument that is not finite.
+    non_finite: BTreeSet<Ticket>,
+}
+
 /// A committed clipboard text.
 #[cfg(feature = "clipboard-order")]
 pub struct ClipboardWrite {
@@ -134,6 +144,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         verdict
     }
 
+    /// Whether a released request has only finite arguments. A document must fail any other.
+    #[cfg(feature = "ssr")]
+    pub fn asks_finite(&self, cap: &Capability) -> bool {
+        let document = self.document.as_ref();
+        document.is_none_or(|document| !document.non_finite.contains(&cap.info.ticket))
+    }
+
     #[cfg(feature = "ssr")]
     pub fn deliver_reply_unlanded(&mut self, cap: &Capability, reply: Reply) -> Verdict {
         if !DATA {
@@ -202,6 +219,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         for mut issued in work {
             let mut cap = self.capability(issued.capability);
             cap.picture = issued.work.picture();
+            #[cfg(feature = "ssr")]
+            if let Some(document) = self.document.as_mut().filter(|_| !issued.work.finite) {
+                document.non_finite.insert(cap.info.ticket);
+            }
             if !issued.work.forced && issued.work.request.method == "GET" {
                 self.attach_validators(&cap, &mut issued.work.request.headers);
             }
@@ -938,6 +959,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .as_mut()
             .map(|r| core::mem::take(&mut r.decoder))
             .unwrap_or_default();
+        #[cfg(feature = "ssr")]
+        let status = http
+            && matches!(&reply, Some(Reply::Response { status, .. }) if !(200..300).contains(status));
         let answer = match (http, reply) {
             (true, Some(Reply::Response { status, body, .. })) if (200..300).contains(&status) => {
                 session.http_answer(cap.record, &body)
@@ -962,7 +986,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         .map_or_else(String::new, |failure| {
                             (failure.http_reason)(&self.plan, row, &body)
                         });
-                    let message = format!("{source}: HTTP {status} from {origin}");
+                    let named = exact_plan::authored_source(source);
+                    let message = format!("{named}: HTTP {status} from {origin}");
                     let code = if matches!(target, WorkTarget::Mutation { .. })
                         && matches!(status, 502 | 504)
                         && reason.is_empty()
@@ -1097,10 +1122,22 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 Err(WorkFailure::new("error", &why, ""))
             }
         };
+        // A message can name parts of the server. The browser builds the one of an HTTP status
+        // itself, from the declared source.
         #[cfg(feature = "ssr")]
-        {
-            self.reply_failure = answer.as_ref().err().cloned();
-        }
+        let answer = match &mut self.document {
+            Some(document) => {
+                document.failure = answer.as_ref().err().cloned();
+                answer.map_err(|failure| {
+                    if status {
+                        failure
+                    } else {
+                        failure.without_message()
+                    }
+                })
+            }
+            None => answer,
+        };
         #[cfg(exact_live_reads)]
         if let Some(reading) = &mut reading {
             let answer = answer.as_ref().ok();

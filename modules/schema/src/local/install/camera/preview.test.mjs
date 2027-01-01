@@ -141,3 +141,21 @@ test("shutter waits for both video dimensions", async () => {
   assert.deepEqual(log.at(-1), ["phase", "review"]);
   view.destroy();
 });
+
+test("losing the camera stops the shutter and reports only the current lens", async () => {
+  const {view, opened, log, element} = page();
+  opened[0].grant();
+  await view.ready;
+  view.setProps({front: true});
+  opened[1].grant();
+  await view.ready;
+  opened[0].track.onended?.();
+  assert.deepEqual(log.at(-1), ["phase", "live"]);
+  const video = element.child;
+  opened[1].track.onended?.();
+  view.command("shutter");
+  assert.deepEqual(log.at(-1), ["unavailable", "Camera unavailable"]);
+  assert.equal(video.srcObject, null);
+  assert.equal(element.child, video);
+  view.destroy();
+});

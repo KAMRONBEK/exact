@@ -7,6 +7,7 @@
 use crate::exact_runner::{DataError, DataSource, Event, Runner, Value};
 use crate::exact_runner::{Frame, Kernel, Offer};
 use crate::folder::Folder;
+use contract_syntax::{Attr, Expr, Node};
 use exact_kernel_style::{PropId, StyleId};
 
 struct NoData;
@@ -254,6 +255,55 @@ fn a_hand_written_swipes_content_in_an_if_is_the_grouped_row() {
     }
 }
 
+/// A scroll's class moves the row's insets to the scroll only where one of its arms sets a
+/// leading padding, as the same attributes written on the scroll do.
+#[test]
+fn a_hand_written_swipes_class_is_read_as_its_own_attributes() {
+    let tree = |attrs: &str| {
+        let list = WRITTEN.replacen("scroll ", &format!("scroll {attrs} "), 1);
+        let styles = "style Surface\n  background-color=\"transparent\"\nstyle Round = Surface with\n  border-radius=4\nstyle Padded\n  padding-left=8\nstyle Block\n  padding=\"2px 8px\"\nstyle Logical\n  padding-inline=8\nstyle Inner = Padded with\n  opacity=1\nstyle Trailing\n  padding-right=8\n\n";
+        let r = boot_source(&format!("{styles}{}", app(&list)));
+        let k = r.kernel();
+        let mut nodes = Vec::new();
+        let mut stack = vec![id(&r, "root").unwrap()];
+        while let Some(node) = stack.pop() {
+            let node = k.node(node).unwrap();
+            nodes.push(format!("{:?} {:?}", node.frame, node.style));
+            stack.extend(node.children());
+        }
+        let x = |t: &str| k.node(id(&r, t).unwrap()).unwrap().frame.x;
+        (nodes, x("title-1") - x("title-plain"))
+    };
+    for (class, own, leads) in [
+        ("Surface", "background-color=\"transparent\"", false),
+        (
+            "Round",
+            "background-color=\"transparent\" border-radius=4",
+            false,
+        ),
+        (
+            "(opened == \"\" ? Surface : none)",
+            "background-color=(opened == \"\" ? \"transparent\" : none)",
+            false,
+        ),
+        ("Trailing", "padding-right=8", false),
+        ("Padded", "padding-left=8", true),
+        ("Block", "padding=\"2px 8px\"", true),
+        ("Logical", "padding-inline=8", true),
+        ("Inner", "padding-left=8 opacity=1", true),
+        (
+            "(opened == \"\" ? Surface : Padded)",
+            "background-color=(opened == \"\" ? \"transparent\" : none) padding-left=(opened == \"\" ? none : 8)",
+            true,
+        ),
+    ] {
+        let (classed, offset) = tree(&format!("class={class}"));
+        let (written, _) = tree(own);
+        assert!(classed == written, "class={class} is not {own}");
+        assert!(leads || offset == 0.0, "class={class}: the label is {offset} off");
+    }
+}
+
 #[test]
 fn a_cells_delete_is_its_swipe() {
     let mut r = boot("list flex=1\n  for n in notes key=n.id\n    row id=`own-${n.id}` delete=remove(n.id) testId=`note-${n.id}`\n      text n.title");
@@ -400,28 +450,30 @@ fn a_cards_swipe_hides_orders_and_shades_with_the_card() {
     assert_eq!(shadow(&chosen, "note-1")[1], shadow(&chosen, "note-2")[0]);
 }
 
+/// The attributes of the element with the literal `testId` `id`.
+fn attrs_for<'a>(nodes: &'a [Node], id: &str) -> Option<&'a [Attr]> {
+    nodes.iter().find_map(|node| match node {
+        Node::Element {
+            attrs, children, ..
+        } => {
+            if attrs
+                .iter()
+                .any(|a| a.name == "testId" && matches!(&a.value, Expr::Str(v, _) if v == id))
+            {
+                Some(attrs.as_slice())
+            } else {
+                attrs_for(children, id)
+            }
+        }
+        _ => node
+            .child_lists()
+            .flatten()
+            .find_map(|n| attrs_for(std::slice::from_ref(n), id)),
+    })
+}
+
 #[test]
 fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
-    use contract_syntax::{Attr, Expr, Node};
-
-    fn attrs_for<'a>(nodes: &'a [Node], id: &str) -> Option<&'a [Attr]> {
-        nodes.iter().find_map(|node| match node {
-            Node::Element {
-                attrs, children, ..
-            } => {
-                if attrs
-                    .iter()
-                    .any(|a| a.name == "testId" && matches!(&a.value, Expr::Str(v, _) if v == id))
-                {
-                    Some(attrs.as_slice())
-                } else {
-                    attrs_for(children, id)
-                }
-            }
-            _ => None,
-        })
-    }
-
     for list in ["list", "list listStyle=\"inset-grouped\"\n  section"] {
         let row = "button press=open(\"1\") delete=remove(\"1\") disabled=true testId=\"locked\"\n  text \"Locked\"";
         let indent = if list.contains("section") {
@@ -451,6 +503,29 @@ fn an_embedded_rows_lock_belongs_only_to_its_delete_button() {
             a.name == "aria-label" && matches!(&a.value, Expr::Str(v, _) if v == "Delete")
         }));
     }
+}
+
+/// The content of a written swipe is expanded as the grouped row, whether the scroll's background
+/// is its class's or its own.
+#[test]
+fn a_classed_swipes_content_is_expanded_as_the_grouped_row() {
+    let content = |scroll: &str| {
+        let list = WRITTEN.replacen("scroll ", &format!("scroll {scroll} "), 1);
+        let list = list.replacen("testId=`note-${n.id}`", "testId=\"note\"", 1);
+        let source = format!(
+            "style Surface\n  background-color=\"transparent\"\nstyle Padded\n  padding-left=8\n\n{}",
+            app(&list)
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let expanded = contract_syntax::expand(&file).unwrap();
+        let view = contract_lower::expand_row_deletes(&expanded.root.view, &file.styles);
+        let attrs = attrs_for(&view, "note").unwrap();
+        attrs.iter().map(|a| a.name.clone()).collect::<Vec<_>>()
+    };
+    let row = content("background-color=\"transparent\"");
+    assert_eq!(content("class=Surface"), row);
+    assert_eq!(content("class=Padded"), content("padding-left=8"));
+    assert_ne!(content("class=Padded"), row);
 }
 
 #[test]

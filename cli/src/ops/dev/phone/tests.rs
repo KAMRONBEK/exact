@@ -235,7 +235,7 @@ fn phone_saves_on_the_standalone_host() {
     thread::sleep(Duration::from_secs(40));
     save("Hello again");
     let start = Instant::now();
-    phone.save(&request).unwrap();
+    phone.save(&request, || false).unwrap();
     eprintln!("saved past stale connections in {:?}", start.elapsed());
     drop(stale);
     let pid = launch.trim().split_once(": ").unwrap().1.parse().unwrap();
@@ -264,9 +264,9 @@ fn phone_saves_on_the_standalone_host() {
     drop(accept(&phone.pair).unwrap());
     let initial = label();
     save("Hello phone");
-    phone.save(&request).unwrap();
+    phone.save(&request, || false).unwrap();
     thread::sleep(Duration::from_secs(40));
-    phone.save(&request).unwrap();
+    phone.save(&request, || false).unwrap();
     assert!(super::super::pid_alive(pid));
     let displayed = label();
     assert_ne!(initial, displayed);
@@ -275,13 +275,13 @@ fn phone_saves_on_the_standalone_host() {
         source.replace("    text", "    column:\n      text"),
     )
     .unwrap();
-    let error = phone.save(&request).unwrap_err().to_string();
+    let error = phone.save(&request, || false).unwrap_err().to_string();
     eprintln!("{error}");
     assert!(error.contains("rebuild"));
     assert!(super::super::pid_alive(pid));
     assert_eq!(label(), displayed);
     save("Still running");
-    phone.save(&request).unwrap();
+    phone.save(&request, || false).unwrap();
     assert!(super::super::pid_alive(pid));
     assert_ne!(label(), displayed);
     eprintln!("applied both saves under PID {pid}");

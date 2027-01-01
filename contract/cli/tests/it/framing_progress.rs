@@ -278,8 +278,7 @@ fn a_stopped_compile_keeps_the_records_before_it() {
     assert!(!kept.contains("\"ended\":\"check\""), "{kept}");
 }
 
-/// The refusal needs neither the copies past the look ahead nor the checks after it. One of
-/// these walks each fill again without a limit, so it would not end at this depth. An error
+/// The refusal needs neither the copies past the look ahead nor the checks after it. An error
 /// found before the limit is still reported.
 #[test]
 fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {

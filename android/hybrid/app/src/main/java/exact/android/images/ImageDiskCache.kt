@@ -49,15 +49,16 @@ class ImageDiskCache(
     /** A stored image. Its bytes stay in the file until something reads them. */
     class CachedEntry(val meta: EntryMeta, private val path: File) {
         /** The file, at the first byte of the image, or null if the cache has dropped it since. */
-        fun open(): RandomAccessFile? {
+        fun open(unchanged: Boolean = false): RandomAccessFile? {
             val file = try {
                 RandomAccessFile(path, "r")
             } catch (_: IOException) {
                 return null
             }
-            // Another response for the address can have replaced it, with a header of another length.
+            // A decoder can use the latest picture at this address. A 304 belongs to the entry it validated.
             val found = try {
-                readMeta(file)?.url == meta.url
+                val current = readMeta(file)
+                if (unchanged) current == meta else current?.url == meta.url
             } catch (_: IOException) {
                 false
             }
@@ -68,8 +69,8 @@ class ImageDiskCache(
 
         val isKept get() = path.isFile
 
-        fun read(): ByteArray? = try {
-            open()?.use { ByteArray((it.length() - it.filePointer).toInt()).also(it::readFully) }
+        fun read(unchanged: Boolean = false): ByteArray? = try {
+            open(unchanged)?.use { ByteArray((it.length() - it.filePointer).toInt()).also(it::readFully) }
         } catch (_: IOException) {
             null
         }
@@ -150,7 +151,7 @@ class ImageDiskCache(
         if (closed.get() || encodedBytes.isEmpty() || encodedBytes.size > 16 * 1024 * 1024) return
         val meta = parseMeta(url, headers, encodedBytes.size, nowWallMs) ?: return
         executeIo {
-            writeAtomic(url, meta, encodedBytes)
+            writeAtomic(meta) { it.write(encodedBytes) }
             maybeSweepAfterWrite()
         }
     }
@@ -163,13 +164,23 @@ class ImageDiskCache(
     ) {
         if (closed.get()) return
         val merged = parseMeta(url, notModifiedHeaders, existing.meta.byteLen, nowWallMs, existing.meta)
-        if (merged == null) {
-            executeIo { entryFile(url).delete() }
-            return
-        }
         executeIo {
-            existing.read()?.let { writeAtomic(url, merged, it) }
-            maybeSweepAfterWrite()
+            if (merged == null) {
+                publish(entryFile(url), null, existing.meta)
+                return@executeIo
+            }
+            existing.open(unchanged = true)?.use { source ->
+                writeAtomic(merged, existing.meta) { output ->
+                    var offset = source.filePointer
+                    val end = offset + merged.byteLen
+                    while (offset < end) {
+                        val count = source.channel.transferTo(offset, end - offset, output.channel)
+                        if (count == 0L) throw IOException("Incomplete image")
+                        offset += count
+                    }
+                }
+                maybeSweepAfterWrite()
+            }
         }
     }
 
@@ -237,24 +248,23 @@ class ImageDiskCache(
         }
     }
 
-    private fun writeAtomic(url: String, meta: EntryMeta, body: ByteArray) {
+    private inline fun writeAtomic(
+        meta: EntryMeta,
+        expected: EntryMeta? = null,
+        writeBody: (FileOutputStream) -> Unit,
+    ) {
+        val target = entryFile(meta.url)
+        val tmp = File(dir, "${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
         try {
             dir.mkdirs()
-            val header = encodeHeader(meta)
-            val target = entryFile(url)
-            val tmp = File(dir, "${target.name}.${System.nanoTime()}.${Thread.currentThread().id}.tmp")
             FileOutputStream(tmp).use {
-                it.write(header)
-                it.write(body)
+                it.write(encodeHeader(meta))
+                writeBody(it)
             }
-            if (!tmp.renameTo(target)) {
-                target.delete()
-                if (!tmp.renameTo(target)) {
-                    tmp.delete()
-                }
-            }
+            if (publish(target, tmp, expected)) return
         } catch (_: Throwable) {
         }
+        tmp.delete()
     }
 
     private fun entryFile(url: String): File = File(dir, "${sha256Hex(url)}.exic")
@@ -263,6 +273,19 @@ class ImageDiskCache(
         private const val MAGIC = 0x43495845 // EXIC, little endian
         private const val VERSION: Short = 1
         private const val MAX_DELTA_SECONDS = Long.MAX_VALUE / 1000L
+
+        @Synchronized
+        internal fun publish(target: File, replacement: File?, expected: EntryMeta?): Boolean {
+            if (expected != null) {
+                val current = try {
+                    RandomAccessFile(target, "r").use(::readMeta)
+                } catch (_: IOException) {
+                    return false
+                }
+                if (current != expected) return false
+            }
+            return replacement?.renameTo(target) ?: target.delete()
+        }
 
         internal fun evictIfNeeded(files: Array<File>, maxBytes: Long) {
             var total = 0L

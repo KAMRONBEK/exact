@@ -96,6 +96,65 @@ fn an_outer_only_edit_counts_the_retained_window() {
 }
 
 #[test]
+fn appending_after_a_waiting_window_renders_only_the_new_rows() {
+    let source = r#"component App
+  state groups = [1, 2, 3]
+  state count = 64
+  state prefix = "group"
+  action edit(next: number[])
+    groups = next
+    count = count + 1
+  view
+    column position="relative" testId="groups"
+      for group in groups key=group
+        column position="relative" testId=`${prefix}-${group}`
+          if group == 1
+            list listStyle="none" virtualized=true estimated-item-height=24 height=96 width=120 testId="port"
+              for i in range(count) key=i
+                view height=24
+"#;
+    // An item key admits a surviving run. Reading the prefix requires the full order.
+    for key in ["group", "`${prefix}-${group}`"] {
+        let p = contract::compile(&source.replace("key=group", &format!("key={key}"))).unwrap();
+        let mut s = boot(&p);
+        let port = s.target("port").unwrap();
+        let mounted = rows(&s, port);
+        let mut count = 64;
+        for (keys, expected) in [
+            (&[1, 2, 3, 4, 5][..], 2),
+            (&[1, 2, 3, 5], 4),
+            (&[2, 1, 3, 5], 4),
+            (&[2, 4, 1, 3, 5], 5),
+            (&[6, 2, 4, 1, 3, 5], 6),
+            (&[6, 2, 4, 1, 3], 5),
+        ] {
+            drain(&mut s);
+            let before = s.core().table_work().read();
+            let next = Value::list(keys.iter().map(|&k| Value::Number(k as f64)).collect());
+            s.action(ActionsId(0), &[next]).unwrap();
+            let after = s.core().table_work().read();
+            count += 1;
+            assert_eq!(s.list(port).unwrap().len(), count);
+            assert_eq!(rows(&s, port), mounted);
+            let reader = s.reader();
+            let order = reader.child_order(s.target("groups").unwrap());
+            assert_eq!(order.len() as usize, keys.len());
+            for (index, group) in keys.iter().enumerate() {
+                assert_eq!(order.get(index as u32), s.target(&format!("group-{group}")));
+            }
+            if cfg!(debug_assertions) {
+                assert_eq!(
+                    after.rows_rendered - before.rows_rendered,
+                    expected,
+                    "{key} {keys:?}"
+                );
+                assert_eq!(after.ports_visited - before.ports_visited, 1);
+            }
+        }
+    }
+}
+
+#[test]
 fn an_eager_edit_does_not_prepare_a_removed_groups_window() {
     let p = contract::compile(
         r#"component App

@@ -372,8 +372,8 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
                     if !space_before(source, at, i == 0) {
                         continue;
                     }
-                    let prefix = at..at + c.len_utf8();
-                    if let Some((r, label)) = faced_token(source, prefix, range.end, chars, atoms) {
+                    if let Some((len, label)) = token(&text[i..], c.len_utf8(), chars, atoms) {
+                        let r = at..at + len;
                         if !overlaps(&r) {
                             candidates.push((2, r, kind, String::new(), label.into_owned()));
                         }
@@ -408,77 +408,83 @@ pub(crate) fn recognize(source: &str, content: &[B], out: &Out, atoms: &Atoms) -
     found
 }
 
-fn faced_token<'a>(
-    source: &'a str,
-    prefix: B,
-    line_end: usize,
-    chars: &[char],
-    atoms: &Atoms,
-) -> Option<(B, Cow<'a, str>)> {
-    let (end, label) = token(source, prefix.end, line_end, chars)?;
-    const PUNCTUATION: &[char] = &[
-        '.', ',', ';', ':', '!', '?', ')', ']', '}', '’', '”', '»', '…', '،', '؛', '؟', '。', '，',
-        '、', '；', '：', '！', '？', '）', '】', '」', '』',
-    ];
-    if source[end..]
-        .chars()
-        .next()
-        .is_some_and(|c| !c.is_whitespace() && !PUNCTUATION.contains(&c))
-    {
-        return None;
-    }
-    let whole = &source[prefix.start..end];
-    if atoms.faces.contains_key(whole) {
-        return Some((prefix.start..end, label));
-    }
-    // A file name can contain punctuation. Only retry a bare token whose suffix changed.
-    let bare = whole.trim_end_matches(PUNCTUATION);
-    let end = prefix.start + bare.len();
-    (bare.len() < whole.len() && end > prefix.end && atoms.faces.contains_key(bare))
-        .then(|| (prefix.start..end, Cow::Borrowed(&source[prefix.end..end])))
+/// The closing marks after which a space, the end of the line or another mark must come.
+const CLOSING: &str = ".,;:!?)]}\"'’”»›…،؛؟۔।॥";
+
+/// The closing marks of Chinese and Japanese, which the next word follows without a space.
+const FULL_WIDTH: &str = "、。〉》」』】〕〗〙〛〞〟！），．：；？］｝｠｡｣､";
+
+fn is_one_of(marks: &str, c: char) -> bool {
+    marks.chars().any(|mark| mark == c)
 }
 
-/// A token's end and default label from just after its prefix character:
-/// `"` … `"` with `\"` and `\\` escapes and no line break, or one or more
-/// code points that are not whitespace, a prefix character or `"`.
+/// Whether a token can end before `rest`, the text after it (LLP 1045.000,
+/// "Prefix tokens").
+fn ends(rest: &str) -> bool {
+    let next = rest.chars().find(|&c| !is_one_of(CLOSING, c));
+    next.is_none_or(|c| c.is_whitespace() || is_one_of(FULL_WIDTH, c))
+}
+
+/// The length and the default label of the token with a face that `line` starts
+/// with, whose prefix character has `prefix` bytes. After it comes a quoted
+/// string, or one or more code points that are not whitespace, a prefix
+/// character or `"`. A bare token is the longest face.
 fn token<'a>(
-    source: &'a str,
-    body: usize,
-    line_end: usize,
+    line: &'a str,
+    prefix: usize,
     chars: &[char],
+    atoms: &Atoms,
 ) -> Option<(usize, Cow<'a, str>)> {
-    let rest = &source[body..line_end];
+    let faced = |end: usize| atoms.faces.contains_key(&line[..end]);
+    let rest = &line[prefix..];
     if let Some(quoted) = rest.strip_prefix('"') {
-        let mut it = quoted.char_indices();
-        let mut label = String::new();
-        let mut start = 0;
-        while let Some((i, c)) = it.next() {
-            match c {
-                '"' => {
-                    let end = body + i + 2;
-                    if start == 0 {
-                        return Some((end, Cow::Borrowed(&quoted[..i])));
-                    }
-                    label.push_str(&quoted[start..i]);
-                    return Some((end, Cow::Owned(label)));
-                }
-                '\n' | '\r' => return None,
-                '\\' => {
-                    if let (at, '"' | '\\') = it.next()? {
-                        label.push_str(&quoted[start..i]);
-                        start = at;
-                    }
-                }
-                _ => {}
-            }
-        }
-        return None;
+        let (len, label) = unquote(quoted)?;
+        let end = prefix + 1 + len;
+        return (ends(&line[end..]) && faced(end)).then_some((end, label));
     }
     let len = rest
-        .char_indices()
-        .find(|&(_, c)| c.is_whitespace() || c == '"' || chars.contains(&c))
-        .map_or(rest.len(), |(i, _)| i);
-    (len > 0).then(|| (body + len, Cow::Borrowed(&rest[..len])))
+        .find(|c: char| c.is_whitespace() || c == '"' || chars.contains(&c))
+        .unwrap_or(rest.len());
+    let run = &rest[..len];
+    // Whether the token can end after the characters not yet visited.
+    let mut ended = ends(&rest[len..]);
+    let mut end = len;
+    for (i, c) in run.char_indices().rev() {
+        if ended && faced(prefix + end) {
+            return Some((prefix + end, Cow::Borrowed(&run[..end])));
+        }
+        ended = is_one_of(FULL_WIDTH, c) || ended && is_one_of(CLOSING, c);
+        end = i;
+    }
+    None
+}
+
+/// The length and the text of a quoted string, from after its first `"` to after
+/// its last, with `\"` and `\\` escapes and no line break.
+fn unquote(quoted: &str) -> Option<(usize, Cow<'_, str>)> {
+    let mut it = quoted.char_indices();
+    let mut label = String::new();
+    let mut start = 0;
+    while let Some((i, c)) = it.next() {
+        match c {
+            '"' => {
+                if start == 0 {
+                    return Some((i + 1, Cow::Borrowed(&quoted[..i])));
+                }
+                label.push_str(&quoted[start..i]);
+                return Some((i + 1, Cow::Owned(label)));
+            }
+            '\n' | '\r' => return None,
+            '\\' => {
+                if let (at, '"' | '\\') = it.next()? {
+                    label.push_str(&quoted[start..i]);
+                    start = at;
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 struct Reader<'a> {

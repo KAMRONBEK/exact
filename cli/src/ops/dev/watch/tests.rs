@@ -500,6 +500,106 @@ fn dev_watch_wakes_for_atomic_and_in_place_saves() {
     assert!(!wait(Duration::ZERO));
 }
 
+#[cfg(target_os = "linux")]
+#[test]
+fn dev_watch_wakes_for_a_save_in_any_folder_of_sources() {
+    let dir = tempfile::tempdir().unwrap();
+    let write = |path: &str| fs::write(dir.path().join(path), "new").unwrap();
+    for folder in ["src/view", "node_modules/pkg", ".exact/dev-web"] {
+        fs::create_dir_all(dir.path().join(folder)).unwrap();
+    }
+    let wait = idle(dir.path());
+    write("src/view/row.ts");
+    assert!(wait(Duration::ZERO));
+    for path in ["node_modules/pkg/index.ts", ".exact/dev-web/index.html"] {
+        write(path);
+    }
+    assert!(!wait(Duration::ZERO), "no source changed");
+    // A new folder can have files before it is watched.
+    fs::create_dir_all(dir.path().join("lib/deep")).unwrap();
+    assert!(wait(Duration::ZERO));
+    while wait(Duration::ZERO) {}
+    write("lib/deep/new.ts");
+    assert!(wait(Duration::ZERO));
+    // A save and a new folder can arrive together.
+    write("src/view/row.ts");
+    fs::create_dir(dir.path().join("late")).unwrap();
+    while wait(Duration::ZERO) {}
+    write("late/new.ts");
+    assert!(wait(Duration::ZERO));
+}
+
+#[cfg(unix)]
+#[test]
+fn dev_watch_notices_a_link_where_a_build_found_no_file() {
+    use std::os::unix::fs::symlink;
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().canonicalize().unwrap().join("app");
+    let shared = temp.path().join("shared");
+    for folder in [&app, &shared] {
+        fs::create_dir(folder).unwrap();
+    }
+    fs::write(shared.join("word.ts"), "one").unwrap();
+    let lookups = || ["word.ts", "lib/word.ts"].map(|path| app.join(path));
+    let mut inputs = InputWatch::new(&app);
+    let mut builds = |manual| {
+        let mut builds = 0;
+        inputs.rebuild(manual, |inputs| {
+            builds += 1;
+            inputs.observe(SourceTarget::Web, lookups().to_vec(), true);
+        });
+        builds
+    };
+    assert_eq!(builds(true), 1);
+    for (to, link) in [("../shared/word.ts", "word.ts"), ("../shared", "lib")] {
+        symlink(to, app.join(link)).unwrap();
+        // A link that is this new can cost a second build.
+        assert_ne!(builds(false), 0, "{link}");
+        assert_eq!(builds(false), 0, "{link}");
+    }
+    fs::write(shared.join("word.ts"), "three").unwrap();
+    assert_ne!(builds(false), 0, "the file behind the links");
+}
+
+#[test]
+fn the_walk_covers_only_what_it_would_report() {
+    let temp = tempfile::tempdir().unwrap();
+    let temp = temp.path().canonicalize().unwrap();
+    let app = temp.join("app");
+    for folder in ["app/src", "app/node_modules", "app/data", "shared"] {
+        fs::create_dir_all(temp.join(folder)).unwrap();
+    }
+    for file in ["src/row.ts", "src/file"] {
+        fs::write(app.join(file), "").unwrap();
+    }
+    let covered = [
+        "src/row.ts",
+        "src/row.js",
+        "new/index.ts",
+        "app.d.ts",
+        "v1.0",
+        "v1.0/index.ts",
+    ];
+    let mut missed = vec![
+        "src/row",
+        "src/.hidden.ts",
+        "node_modules/pkg/index.ts",
+        "data/words.json",
+        "src/file/index.ts",
+        "../shared/row.ts",
+    ];
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::symlink;
+        symlink("../shared", app.join("linked")).unwrap();
+        symlink("row.ts", app.join("src/alias.ts")).unwrap();
+        missed.extend(["linked/row.ts", "src/alias.ts"]);
+    }
+    let paths = covered.iter().chain(&missed).map(|path| app.join(path));
+    let missed: Vec<_> = missed.iter().map(|path| app.join(path)).collect();
+    assert_eq!(unwalked(&app, Some(&app.join("data")), paths), missed);
+}
+
 #[test]
 fn a_build_learns_which_inputs_changed() {
     let root = tempfile::tempdir().unwrap();

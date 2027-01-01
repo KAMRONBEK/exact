@@ -1526,6 +1526,46 @@ component App:
 
 A resource sends its request whenever the view needs the answer, so use one only for a `POST` that asks for no change, and send every other one from an action. `readonly` in the source says so, and [`keep`](#show-rows-without-a-connection) requires it.
 
+### Show another source until the first answer
+
+A resource can name a second source after `else`. Its answer shows until the first source answers, and stays if the first source fails. This works in the root, in a component and on a route’s screen, on all six platforms.
+
+```contract
+routes nav:
+  home "/" Home
+  about "/about" About
+
+source today() -> string:
+  url "https://menu.example/today"
+source standard() -> string:
+  url "https://menu.example/standard"
+
+component App:
+  view:
+    main:
+      outlet
+
+component Home:
+  resource menu = today() as shape string else standard()
+  action again:
+    refresh menu
+  view:
+    column:
+      text menu
+      if failed(menu):
+        button "Try again" press=again
+
+component About:
+  view:
+    text "Open every day"
+```
+
+- Exact sends both requests at the same time, also when [`keep`](#show-rows-without-a-connection) has an answer to show. With a `when`, both wait for it.
+- `pending`, `failed`, `failure`, `match` and `refresh` mean the first source. To show that the second one failed too, declare it as a resource of its own.
+- After the first answer, the second source’s answer never shows again while the resource stays open. A `null` from the first source counts as no answer.
+- Declare the first source with `source`. In `app.ts`, call the second function where the first one fails. The second source can be either. `exact check linux` refuses an `app.ts` function in a window that also reads a declared `source`, so declare both there.
+- The arguments of the second source are constants. A resource in a `for` row and a stream in `event_streams` can use only `else empty()`.
+
 ### Keep what loaded when a request fails
 
 A failed request leaves the last answer in `name`. Show it while `current(name)` is true and put the failure beside it, as `Reader` does. `match` draws one case at a time, so `Pending` and `Failed(e)` replace an answer that is already on the screen.

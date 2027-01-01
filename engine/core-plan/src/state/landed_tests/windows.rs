@@ -115,8 +115,7 @@ fn closing_the_first_siblings_conditional_window_keeps_the_second_sibling() {
 #[test]
 fn the_earlier_group_window_refuses_before_the_later_group_region() {
     use exact_core_eval::ReadSite;
-    let (plan, mut s) = list_regression(
-        r#"component App
+    let source = r#"component App
   state divisor = 1
   action zero
     divisor = 0
@@ -130,24 +129,27 @@ fn the_earlier_group_window_refuses_before_the_later_group_region() {
           column
             for i in [3, 5] key=(i / (group == 2 ? divisor : 1))
               view height=24
-"#,
-    );
-    let first = plan
-        .regions
-        .iter()
-        .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
-        .unwrap() as u32;
-    shown(&mut s);
-    let epoch = s.reader().epoch();
-    let refused = s.action(exact_plan::ActionsId(0), &[]).unwrap_err();
-    assert!(
-        matches!(refused, ActionError::Trap(Trap::Reader {
-        site: ReadSite::Region(region), ref cause,
-    }) if region == first && matches!(**cause, Trap::NonFiniteKey { .. })),
-        "{refused:?}"
-    );
-    assert_eq!(s.reader().epoch(), epoch);
-    assert!(s.take_revision().is_none());
+"#;
+    // The later group can be present already or arrive on the refusing turn.
+    for groups in ["[1, 2]", "(divisor == 1 ? [1] : [1, 2])"] {
+        let (plan, mut s) = list_regression(&source.replace("[1, 2]", groups));
+        let first = plan
+            .regions
+            .iter()
+            .position(|r| r.parent.is_some_and(|id| crate::lists::enabled(&plan, id)))
+            .unwrap() as u32;
+        shown(&mut s);
+        let epoch = s.reader().epoch();
+        let refused = s.action(exact_plan::ActionsId(0), &[]).unwrap_err();
+        assert!(
+            matches!(refused, ActionError::Trap(Trap::Reader {
+                site: ReadSite::Region(region), ref cause,
+            }) if region == first && matches!(**cause, Trap::NonFiniteKey { .. })),
+            "{refused:?}"
+        );
+        assert_eq!(s.reader().epoch(), epoch);
+        assert!(s.take_revision().is_none());
+    }
 }
 
 #[test]

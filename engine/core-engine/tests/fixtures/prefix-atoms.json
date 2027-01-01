@@ -4,5 +4,7 @@
   ["Hi @ada.", "Hi Ada."],
   ["Hi @ada\n", "Hi Ada"],
   ["Hi @ada there", "Hi Ada there"],
-  ["🐈 @ada, please", "🐈 Ada, please"]
+  ["🐈 @ada, please", "🐈 Ada, please"],
+  ["请找 @ada，谢谢", "请找 Ada，谢谢"],
+  ["連絡 @ada。次へ", "連絡 Ada。次へ"]
 ]

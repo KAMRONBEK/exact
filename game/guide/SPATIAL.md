@@ -934,6 +934,27 @@ cargo test --manifest-path game/Cargo.toml -p exact-game-android --features mode
 
 To use the [preview](../fixtures/model-preview/src/hosted.rs) in your own Android host, register `exact_game_model_preview::hosted_world` and set `hosted_with_assets` to `Some(exact_game_model_preview::hosted_world_with_assets)`. Call `make_with_assets` with the device’s capabilities. Pass `exact_game_model_preview::places` to `reserve_models` once, during preparation. The shader bake uses the same producers and reservation.
 
+**Two Android canvases with one game package.** To run two independent instances, give each a name in `app.json`. Keep `world` for the first. Use each name on only one visible canvas at a time. Saves and HUD records use that name. Both games use the same baked shaders.
+
+```json
+{"app":{"id":"org.exact.twogames","name":"Two games"},"worlds":{"world":"exact-game-drift","other":"exact-game-drift"}}
+```
+
+In `app.contract`, each canvas takes touches inside its own bounds. The last game touched gets the keys. Toggle removes or remounts the second game. Home suspends both and keeps their mounts. Both games receive the system bar and cutout insets of the whole window. For a canvas inside the safe area, place the HUD in the page to avoid applying those insets twice.
+
+```contract
+component App:
+  state both = true
+  action toggle:
+    both = !both
+  view:
+    column:
+      button "Toggle" press=toggle
+      canvas surface=world() width="100%" height=220
+      if both:
+        canvas surface=other() width="100%" height=220
+```
+
 **A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
 
 After `onReady`, run this on a worker with the mounted `ExactWorldSurface` and the bytes from `Converted::bundle()`. Use one worker per place to keep requests in order.

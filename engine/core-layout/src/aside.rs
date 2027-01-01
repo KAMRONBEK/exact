@@ -67,6 +67,9 @@ impl CoreLayoutDriver {
         }
         for id in boxes {
             self.restyle_slot(id)?;
+            // A version that is set aside had no natural width to measure.
+            #[cfg(exact_view_that_fits)]
+            self.forget_width(id);
             system_spacing! { self.mark_spacing(id); }
         }
         Ok(())

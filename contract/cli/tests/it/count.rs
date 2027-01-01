@@ -271,6 +271,21 @@ fn a_count_stands_after_the_title_of_a_links_row() {
     ] {
         assert_eq!(refused(&app(row, ""), None), [], "{row}");
     }
+    // A swipe's class takes the link out of the row's place only with a leading padding.
+    for (class, refusals) in [
+        ("Clear", 0),
+        ("(on ? Clear : none)", 0),
+        ("Padded", 1),
+        ("(on ? Clear : Padded)", 1),
+    ] {
+        let row = SWIPE.replacen("scroll", &format!("scroll class={class}"), 1);
+        let source = app(&row, "").replacen(
+            "component App",
+            "style Clear\n  background-color=\"transparent\"\nstyle Padded\n  padding-left=8\ncomponent App",
+            1,
+        );
+        assert_eq!(refused(&source, None).len(), refusals, "{class}");
+    }
     for (row, more) in [
         ("row\n  text \"A\"\n  Count(value=3)", ""),
         ("button press=flip\n  text \"A\"\n  Count(value=3)", ""),

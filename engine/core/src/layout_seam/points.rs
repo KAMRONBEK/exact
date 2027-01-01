@@ -81,6 +81,8 @@ pub struct OwnedTextRun {
     pub language: crate::style_ir::Language,
     /// Points before and after the text, which the padding of the elements around it adds.
     pub room: [f32; 2],
+    /// `room` begins at the right.
+    pub turned: bool,
     /// The size in 1/64 px and the line height it was authored with, for a paragraph that shrinks.
     #[cfg(exact_text_fit)]
     pub own: (i32, crate::style_ir::named::FontStart),

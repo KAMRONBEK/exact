@@ -1,0 +1,35 @@
+//! The refusal of a component whose task has no frame to own it.
+
+use crate::{components_frames, LowerError};
+use contract_syntax::{Component, File, Node, Span};
+use std::collections::BTreeMap;
+
+pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerError> {
+    let refusal = |c: &Component| {
+        let &span = uses.get(&c.name)?;
+        let remedy = if components_frames::placed_role(c) {
+            "Move `role` from the component to an element around this use, or move"
+        } else if alone(file, span) {
+            "Put the call inside an element such as `column:`, or move"
+        } else {
+            "Move"
+        };
+        Some(LowerError {
+            id: "syntax-child-request-place",
+            message: format!(
+                "`{}` owns task `{}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.",
+                c.declared_name(),
+                c.tasks[0].name
+            ),
+            span,
+        })
+    };
+    file.components.iter().filter_map(refusal).collect()
+}
+
+/// Whether the call at `span` is all that its component draws, so no element there can hold
+/// a frame.
+fn alone(file: &File, span: Span) -> bool {
+    let only = |c: &Component| matches!(c.view.as_slice(), [Node::Use { span: call, .. }] if *call == span);
+    file.components.iter().any(only)
+}

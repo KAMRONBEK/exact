@@ -532,9 +532,13 @@ fn scroll(parts: Parts, rows: Vec<Attr>, trailing: &str, span: Span, instance: u
 /// styled so and put in its swipe. A swipe written by hand (a `scroll`
 /// naming its row as `swipeContent`) is styled the same way: its row is
 /// the grouped row and the scroll takes the row's box in the card.
-/// `row` styles a row.
-pub(crate) fn grouped(node: &Node, row: &dyn Fn(&Node) -> Node) -> Node {
-    if let Some(styled) = written(node, row) {
+/// `row` styles a row, and `classed` gives the rows of an element's class.
+pub(crate) fn grouped(
+    node: &Node,
+    classed: &dyn Fn(&[Attr]) -> Vec<Attr>,
+    row: &dyn Fn(&Node) -> Node,
+) -> Node {
+    if let Some(styled) = written(node, classed, row) {
         return styled;
     }
     let mark = |name: &str| format!("{}{name}", crate::grouped::MARK);
@@ -567,7 +571,11 @@ pub(super) fn content_matcher(name: &Expr) -> impl Fn(&[Attr]) -> bool {
 /// `swipeContent` names one of its children. That child is styled as the
 /// row and the scroll takes the row's box in the card, the sheet's rows
 /// under the author's; `None` for any other node.
-pub(crate) fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> {
+pub(crate) fn written(
+    node: &Node,
+    classed: &dyn Fn(&[Attr]) -> Vec<Attr>,
+    row: &dyn Fn(&Node) -> Node,
+) -> Option<Node> {
     let Node::Element {
         tag,
         positional,
@@ -583,18 +591,15 @@ pub(crate) fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> 
     // such as `row-${n.id}` included): the same expression, where it is.
     let content = content_matcher(&last(attrs, "swipeContent")?.value);
     let named = |c: &Node| matches!(c, Node::Element { attrs, .. } if content(attrs));
-    // One content, and no leading inset of the author's on the scroll (the
-    // form that puts the row's insets there keeps them there); a class's
-    // rows are not read here, so a scroll with one keeps them too.
-    let padded = [
-        "padding",
-        "padding-left",
-        "padding-inline",
-        "padding-inline-start",
-        "class",
-    ]
-    .iter()
-    .any(|p| last(attrs, p).is_some());
+    // One content, and no leading inset of the author's on the scroll, its
+    // own or its class's in any arm (the form that puts the row's insets
+    // there keeps them there).
+    let leading = |a: &Attr| {
+        matches!(
+            a.name.as_str(),
+            "padding" | "padding-left" | "padding-inline" | "padding-inline-start"
+        )
+    };
     // The content may stand in a wrapper (a row holding leading actions and
     // the content, as Messages' inbox writes it), or in an `if` or `match`
     // arm, one at a time: it is found through elements and arms. In a `for`
@@ -614,7 +619,11 @@ pub(crate) fn written(node: &Node, row: &dyn Fn(&Node) -> Node) -> Option<Node> 
             })
             .sum()
     }
-    if tag != "scroll" || padded || count(children, &named) != 1 {
+    if tag != "scroll"
+        || count(children, &named) != 1
+        || attrs.iter().any(leading)
+        || classed(attrs).iter().any(leading)
+    {
         return None;
     }
     let mark = |name: &str| format!("{}{name}", crate::grouped::MARK);
@@ -1048,29 +1057,17 @@ impl At {
     fn expand<'a>(self, node: &'a Node, styles: &[StyleDecl]) -> Cow<'a, Node> {
         match node {
             Node::Element { tag, .. } if self == Self::Section && self.row(tag) => {
-                Cow::Owned(grouped(node, &|n| {
-                    crate::grouped::row(
-                        n,
-                        false,
-                        crate::grouped::ClassRows {
-                            rows: &|attrs| {
-                                crate::class::rows(
-                                    attrs,
-                                    &|name| {
-                                        styles
-                                            .iter()
-                                            .find(|s| s.name == name)
-                                            .map(|s| s.attrs.as_slice())
-                                    },
-                                    &[],
-                                )
-                            },
-                            without_inherited: &|_| None,
-                            inspect: false,
-                            cx: None,
-                            follow: crate::grouped::Follow::Never,
-                        },
-                    )
+                let rows =
+                    |attrs: &[Attr]| crate::class::rows(attrs, &crate::class::named(styles), &[]);
+                let class = crate::grouped::ClassRows {
+                    rows: &rows,
+                    without_inherited: &|_| None,
+                    inspect: false,
+                    cx: None,
+                    follow: crate::grouped::Follow::Never,
+                };
+                Cow::Owned(grouped(node, &|attrs| class.classed(attrs), &|n| {
+                    crate::grouped::row(n, false, class)
                 }))
             }
             Node::Element { tag, attrs, .. }
@@ -1081,12 +1078,12 @@ impl At {
             Node::Element { tag, attrs, .. }
                 if self == Self::Card && row_delete(tag, attrs).is_some() =>
             {
-                let style = |name: &str| {
-                    let style = styles.iter().find(|s| s.name == name)?;
-                    Some(style.attrs.as_slice())
-                };
                 let class = |attrs: &[Attr], fixed: &[_]| {
-                    Some(crate::class::rows(attrs, &style, fixed).ok()??.1)
+                    Some(
+                        crate::class::rows(attrs, &crate::class::named(styles), fixed)
+                            .ok()??
+                            .1,
+                    )
                 };
                 Cow::Owned(card(node, &class))
             }
@@ -1399,17 +1396,10 @@ fn drawn(attrs: &[Attr], styles: &[StyleDecl]) -> Vec<Attr> {
         .collect();
     let (sheet, own) = crate::grouped::split(&attrs);
     let attrs = own.as_deref().unwrap_or(&attrs);
-    let style = |name: &str| {
-        styles
-            .iter()
-            .find(|s| s.name == name)
-            .map(|s| s.attrs.as_slice())
-    };
-    let class = crate::class::rows(attrs, &style, &[]).ok().flatten();
     let own = attrs.iter().filter(|a| a.name != "class").cloned();
     sheet
         .into_iter()
-        .chain(class.map(|(_, rows)| rows).unwrap_or_default())
+        .chain(crate::class::classed(attrs, styles))
         .chain(own)
         .collect()
 }

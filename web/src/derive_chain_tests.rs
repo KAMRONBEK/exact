@@ -30,7 +30,7 @@ routes nav:
 component App:
   state n: number = 1
 {}  resource latest = posts(d{PROBED}) as shape Post[] else empty()
-  resource other = posts(n) as shape Post[] else posts(0)
+  resource other = undeclared(n) as shape Post[] else empty()
   action more:
     n = n + 1
   view:
@@ -51,7 +51,7 @@ component App:
 
     let (_temp, mut request) = fixture(&source);
     request.development = false;
-    let refusal = refused(&request, "use a constant else empty value");
+    let refusal = refused(&request, "App source undeclared needs a carrier");
     let line = refusal.range.unwrap().line as usize;
     let line = source.lines().nth(line - 1).unwrap();
     assert!(line.starts_with("  resource other"), "{line}");

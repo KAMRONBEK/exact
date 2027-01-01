@@ -13,6 +13,11 @@ public final class SurfaceView {
     private final SurfaceHolder holder = newHolder();
 
     public SurfaceView(Activity activity) {}
+    public boolean getClipBounds(android.graphics.Rect bounds) {
+        bounds.left = 2;
+        bounds.right = bounds.bottom = 10;
+        return true;
+    }
     public boolean performHapticFeedback(int kind) { return true; }
     public SurfaceHolder getHolder() { return holder; }
     public SurfaceHolder newHolder() {

@@ -195,3 +195,39 @@ fn the_accept_header_of_a_stream_selects_ndjson_and_nothing_else() {
         assert!(refusal.contains("`application/x-ndjson`"), "{refusal}");
     }
 }
+
+#[test]
+fn a_stream_with_a_second_source_is_refused_by_name() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        r#"source updates() -> string:
+  url "https://example.test/updates"
+source saved() -> string:
+  url "https://example.test/saved"
+component App:
+  resource value = updates() as shape string else saved()
+  state count = 0
+  action record:
+    count = count + 1
+  view:
+    text `${count} ${value}`
+"#,
+    );
+    app.write(
+        "app.json",
+        r#"{"app":{"id":"dev.exact.test","name":"Test"},
+          "event_streams":{"value":{"on_event":"record"}}}"#,
+    );
+    for target in ["web", "ios"] {
+        let mut args = PLAIN.to_vec();
+        args.extend(["--target", target]);
+        let errors = diagnostics(&app.run(&args), 1);
+        assert_eq!(errors[0]["line"], 6, "{errors:?}");
+        let message = errors[0]["message"].as_str().unwrap();
+        assert!(
+            message.contains("`value` has a second source after `else`"),
+            "{message}"
+        );
+    }
+}

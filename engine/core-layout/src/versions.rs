@@ -105,17 +105,19 @@ impl CoreLayoutDriver {
                     out.size[0] = LengthValue::Keyword(SizeKeyword::MaxContent);
                 }
             }
-            // A percentage would be of the box, whose own width comes from this one. It counts as in
-            // an intrinsic contribution (CSS Sizing 3 §5.2.1).
+            // Nothing here may follow the box, whose own width comes from this one. A percentage
+            // counts as in an intrinsic contribution (CSS Sizing 3 §5.2.1), and `fit-content`
+            // without a width to fit is `max-content`.
             let table = self.job.tree().calc_table();
-            let none = |value: &mut LengthValue| {
-                if value.reads_basis(table) {
-                    *value = LengthValue::Auto;
+            for limit in [&mut out.min_size[0], &mut out.max_size[0]] {
+                if *limit == LengthValue::Keyword(SizeKeyword::FitContent) {
+                    *limit = LengthValue::Keyword(SizeKeyword::MaxContent);
                 }
-            };
-            none(&mut out.min_size[0]);
-            none(&mut out.max_size[0]);
-            for value in &mut out.padding {
+            }
+            if out.max_size[0].reads_basis(table) {
+                out.max_size[0] = LengthValue::Auto;
+            }
+            for value in out.padding.iter_mut().chain([&mut out.min_size[0]]) {
                 if value.reads_basis(table) {
                     let zero = resolve_lengths([*value], [Some(LayoutUnit::ZERO)], table);
                     let px = zero.ok().and_then(|[px]| px).unwrap_or_default();

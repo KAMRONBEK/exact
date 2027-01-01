@@ -754,23 +754,46 @@ fn apple_picked_files_require_a_temporary_read_grant() {
 }
 
 #[test]
-fn mac_importers_cannot_request_general_temporary_writes() {
+fn mac_provider_writes_need_a_bare_grant_and_ios_needs_the_temporary_folder() {
     let app = App::new();
-    let required = [GrantSpec::Capability {
-        name: "fs.write".into(),
-    }];
-    for grant in ["fs.write", "fs.write app:/tmp"] {
+    app.file("modules/scanner/macos/Scanner.swift", "");
+    app.file(
+        "modules/scanner/module.contract",
+        "module:\n  requires fs.write\n  async save() -> string\n",
+    );
+    let release = |target, grants: &[&str]| {
+        let id = "local/scanner";
         app.file(
             "app.json",
-            &serde_json::json!({"grants":[grant]}).to_string(),
+            &serde_json::json!({"packages":[id], "grants":grants}).to_string(),
         );
-        let check = |target| apple_access(&app.0, "local/reader", target, &required);
-        let error = check(Target::Macos).err().unwrap().message;
-        for word in ["fs.write", "fs.read app:/tmp", "releasePickedFile"] {
+        release_for(&app.0, target, "notes", &[id])
+    };
+    let linked = release(Target::Macos, &["fs.write"]).unwrap();
+    assert!(linked.grants.contains(&GrantSpec::Capability {
+        name: "fs.write".into(),
+    }));
+    for grants in [
+        &[][..],
+        &["fs.read app:/tmp"],
+        &["fs.write app:/tmp"],
+        &["fs.write app:/"],
+        &["fs.write doc:/"],
+        &["fs.write app:/data\nfs.write"],
+    ] {
+        let error = release(Target::Macos, grants).unwrap_err();
+        for word in [
+            "`fs.write`",
+            "without a path",
+            "fs.read app:/tmp",
+            "releasePickedFile",
+        ] {
             assert!(error.contains(word), "{error}");
         }
-        assert_eq!(check(Target::Ios).is_ok(), grant == "fs.write app:/tmp");
     }
+    let error = release(Target::Ios, &["fs.write"]).unwrap_err();
+    assert!(error.contains("fs.write app:/tmp"), "{error}");
+    release(Target::Ios, &["fs.write app:/tmp"]).unwrap();
 }
 
 #[test]

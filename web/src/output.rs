@@ -96,7 +96,7 @@ pub(crate) fn holds_size(plan: &Plan, id: exact_plan::NodesId) -> bool {
 }
 
 /// Whether a page can lie under a modal: inert, but shown and still in the flow.
-fn has_overlay(plan: &Plan) -> bool {
+pub(crate) fn has_overlay(plan: &Plan) -> bool {
     crate::routes::split::declared_sheets(plan)
         || plan.bindings.iter().any(|b| {
             b.kind == exact_plan::BindingKind::Prop

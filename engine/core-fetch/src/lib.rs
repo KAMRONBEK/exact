@@ -6,7 +6,7 @@ use exact_core_data::{Answer, Failure, FetchLink, HttpRequest};
 use exact_js_value::{mended, PlanShapes, Shape};
 
 mod select;
-use exact_plan::{FetchesRow, Plan, TypesId, Value};
+use exact_plan::{authored_source, FetchesRow, Plan, TypesId, Value};
 pub use select::paged::{
     decode_bound_paged, decode_bound_paged_spelled, normalized_request_url, DecodedPage,
     PageFailure, PageReply,
@@ -52,7 +52,7 @@ fn request(
     args: &[Value],
     seal: Option<&str>,
 ) -> Result<HttpRequest, Failure> {
-    let source = plan.str(plan.sources[row.source.0 as usize].name);
+    let source = authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     if plan.str(row.origin) == Plan::SERVING_ORIGIN {
         return Err(Failure::new(
             "refused",
@@ -282,7 +282,7 @@ fn page_of<const REPORT: bool>(
             },
         )
     });
-    let source = || plan.str(plan.sources[row.source.0 as usize].name);
+    let source = || authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     let shape = |why: String| {
         let why = format!("{}: the answer does not fit its type: {why}", source());
         Failure::new("shape", &why, "")

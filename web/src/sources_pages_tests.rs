@@ -46,6 +46,26 @@ pageAnswer(r,r.active,{failure:['offline','tail','']});
     crate::tests::run_js(&script);
 }
 
+/// A context of NaN has not changed, so the answer on its way is not asked again.
+#[test]
+fn gates_take_a_number_that_is_not_finite_only_after_a_document_with_one() {
+    let mut runtime = crate::routes::select_template(SCALAR, "reread", true);
+    any_number(&mut runtime).unwrap();
+    let check = r#"
+let own='a',refused=0;
+const row={source:'stock',context:1,identity:null,active:null,gate:()=>true,inputs:()=>[own,0/0],request:()=>({url:'/stock'})};
+try{pageScalarGate(row,0,false);}catch{refused++;}
+if(!refused||row.active)throw Error('a client page took the argument');
+pageAny='1';
+if(!pageScalarGate(row,0,false)||pageScalarGate(row,0,false))throw Error('the same argument asked twice');
+row.active.capability=1;
+own='b';
+pageScalarGate(row,0,false);
+if(row.reread)throw Error('the same context is asked again');
+"#;
+    crate::tests::run_js(&format!("{}{runtime}{check}", crate::derive::equality()));
+}
+
 #[test]
 fn seeded_page_hooks_need_one_live_transaction_site() {
     let template = crate::mutation::full_transaction();

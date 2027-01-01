@@ -6,6 +6,11 @@ component App:
   state looping = false
   state cuts = "0:1"
   state previewPaused = true
+  state time = 0
+  action moved(seconds: number):
+    time = seconds
+  action arrived:
+    log = `${log} seeked`
   action preview:
     log = ""
     cuts = "0:0.5,1:1.5,3:4"
@@ -60,4 +65,8 @@ component App:
         play=ran, pause=halted, ended=finished
       )
       button "Preview" press=preview testId="preview"
-      video "assets/numbers.mp4" testId="cuts" -exact-video-cuts=cuts paused=previewPaused muted=true play=ran pause=halted ended=finished width=128 height=32
+      video(
+        src="assets/numbers.mp4", testId="cuts", -exact-video-cuts=cuts, paused=previewPaused,
+        muted=true, play=ran, pause=halted, ended=finished, timeupdate=moved, seeked=arrived,
+        width=128, height=32
+      )

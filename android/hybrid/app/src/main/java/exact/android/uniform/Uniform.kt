@@ -769,6 +769,7 @@ internal class UniformPage {
         scene.transforms.forEachSticky(slides)
         // The renderer gives a box with an animation a surface also while that rests.
         if (KEYFRAMES) for (id in scene.motionIds) if (scene.nodes[id]?.hasKeyframes == true) slides(id)
+        if (EXIT_MOTION) scene.exits.forEachReturning(slides)
         host.gestures.forEachMoved(slides)
         if (ExactPredictiveBack.ENABLED && host.renderRootOverride == 0) {
             val back = host.predictiveBack?.takeIf { it.isActive }

@@ -24,6 +24,37 @@ macro_rules! page {
 const PAGE: &str = page!();
 const UNCOVERED: &str = ":not([data-route-pane=\"\"][inert] *,[data-route-modal] *)";
 
+/// Whether a document scroller can stay in flow as the immediate presenter of a modal route.
+pub(crate) fn modal_presenter(plan: &Plan) -> bool {
+    selected(plan) && crate::output::has_overlay(plan) && !plan.facts.split_navigation
+}
+
+/// Selectors of the page that also find it in the presenter of a modal visit.
+pub(crate) fn presented(plan: &Plan, source: String) -> String {
+    if modal_presenter(plan) {
+        source.replace("[inert] *", "[inert]:not([data-route-presenter]) *")
+    } else {
+        source
+    }
+}
+
+/// Marks each covered route pane whose immediate next sibling is an active non-fullscreen modal.
+pub(crate) fn presenter_runtime(holds_leaving: bool) -> String {
+    let next = choose(
+        holds_leaving,
+        "stay(n.nextElementSibling)",
+        "n.nextElementSibling",
+    );
+    format!(
+        "function routePresenters(){{\
+         for(const n of r.querySelectorAll('[data-route-pane]')){{\
+         const m=n.inert&&n.getAttribute('data-route-pane')===''&&{next};\
+         n.toggleAttribute('data-route-presenter',\
+         !!(m&&m.hasAttribute('data-route-modal')&&!m.inert&&m.getAttribute('navigationpresentation')!=='fullscreen'));\
+         }}}}"
+    )
+}
+
 // The boxes around the page grow with it. A covered page keeps the window's size, so that it adds
 // nothing to the document and its own boxes keep their places.
 // A bar without a colour takes the one behind it, or the text would show through.
@@ -44,6 +75,79 @@ const DIALOG_FIXED: &str = concat!(
     page!(),
     ") dialog:modal{position:fixed!important}",
 );
+// The window belongs to the presenter while a modal visit is open.
+const MODAL_LOCK: &str = concat!(
+    "html:has([data-route-presenter] ",
+    page!(),
+    "){overflow:hidden}"
+);
+/// A modal visit over a document scroller, or over one such modal. Over any other page it keeps the
+/// place that its app gives it.
+macro_rules! modal {
+    () => {
+        ":is(:has([data-exact-scroll-document]):not([data-route-modal]),:has([data-exact-scroll-document]):not([data-route-modal])+[data-route-modal]:not([navigationpresentation=fullscreen]))+[data-route-modal]:not([navigationpresentation=fullscreen])"
+    };
+}
+// The modal is as high as the window at most, wherever its app puts it, and scrolls what does not fit.
+const MODAL_CSS: &str = concat!(
+    modal!(),
+    "{position:fixed!important}@layer{",
+    modal!(),
+    "{max-height:100dvh;overflow:auto}}"
+);
+
+/// Modal visits without a vertical place would open under the whole presenter, so they fill the
+/// window. One whose only edge is computed can lose it to `auto`. It then stands at the opposite
+/// edge, and the automatic margin leaves it at its own edge while that one has a length.
+fn unplaced_modals(plan: &Plan) -> String {
+    use StyleId::{Bottom, InsetBlockEnd, InsetBlockStart, Top};
+    let mut fill = Vec::new();
+    let mut computed_top = Vec::new();
+    let mut computed_bottom = Vec::new();
+    for (site, node) in plan.nodes.iter().enumerate() {
+        if !crate::routes::split::owns_modal_presentation(plan, site) {
+            continue;
+        }
+        // The literal of each edge that is not `auto`, or `None` for a computed one.
+        let edges = |ids: [StyleId; 2]| {
+            ids.into_iter()
+                .filter_map(|id| first_style(plan, &node, id))
+                .map(|edge| scalar_literal(plan, edge.expr))
+                .filter(|edge| {
+                    let word = edge.as_ref().and_then(Value::as_str);
+                    !matches!(word, Some("auto" | "unset"))
+                })
+                .collect::<Vec<_>>()
+        };
+        let sites = match (
+            &*edges([Top, InsetBlockStart]),
+            &*edges([Bottom, InsetBlockEnd]),
+        ) {
+            ([], []) => &mut fill,
+            ([None], []) => &mut computed_top,
+            ([], [None]) => &mut computed_bottom,
+            _ => continue,
+        };
+        sites.push(format!(
+            r#"[data-k=n{site}],[data-k^="n{site}["],[data-k^="n{site}:"]"#
+        ));
+    }
+    [
+        (fill, "inset:0;inset-block:0!important"),
+        (
+            computed_top,
+            "bottom:0!important;height:fit-content;margin-bottom:auto",
+        ),
+        (
+            computed_bottom,
+            "top:0!important;height:fit-content;margin-top:auto",
+        ),
+    ]
+    .into_iter()
+    .filter(|(sites, _)| !sites.is_empty())
+    .map(|(sites, place)| format!("@layer{{{}:is({}){{{place}}}}}", modal!(), sites.join(",")))
+    .collect()
+}
 
 /// Links to a part, focus and Page Down keep clear of the bar. The scroll margin puts the bar's own
 /// controls inside that area too, or focus on one of them would move the page.
@@ -129,19 +233,30 @@ pub(crate) fn css(plan: &Plan) -> String {
     }
     let dialog = |(_, node)| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog");
     let dialogs = plan.nodes.iter().enumerate().any(dialog);
-    let fixed = pick(dialogs, DIALOG_FIXED);
+    let presenter = modal_presenter(plan);
+    let fixed = format!(
+        "{}{}",
+        pick(dialogs, DIALOG_FIXED),
+        optional(presenter, || MODAL_CSS.to_owned() + &unplaced_modals(plan))
+    );
     let block = pick(blocks(plan), BLOCK_CSS);
-    if embedded(plan) {
+    let css = if embedded(plan) {
         // The app's own root stands for the body. The rest of the document is not the app's.
         let own = format!("{CSS}{fixed}")
             .replace("html{scrollbar-gutter:stable}", "")
             .replace("html:has", "body:has")
             .replace("body", "[data-exact-app]");
         let header = pick(headed(plan), EMBED_HEADER_CSS);
-        return format!("{own}{block}{header}");
-    }
-    let header = pick(headed(plan), HEADER_CSS);
-    format!("{CSS}{block}{header}{}{fixed}", pick(dialogs, DIALOG_CSS))
+        format!("{own}{block}{header}")
+    } else {
+        let header = pick(headed(plan), HEADER_CSS);
+        format!(
+            "{CSS}{block}{header}{}{}{fixed}",
+            pick(dialogs, DIALOG_CSS),
+            pick(presenter, MODAL_LOCK)
+        )
+    };
+    presented(plan, css)
 }
 
 /// Whether a box that holds a page can be a block box.
@@ -170,7 +285,8 @@ fn shows(plan: &Plan, at: usize, word: &str) -> bool {
 
 /// The part of a script that a plan with a page needs.
 pub(crate) fn select(plan: &Plan, choice: &str, source: &str) -> String {
-    select_template(source, choice, selected(plan)).replace("$page", PAGE)
+    let source = select_template(source, choice, selected(plan));
+    presented(plan, source.replace("$page", PAGE))
 }
 
 fn headed(plan: &Plan) -> bool {
@@ -194,8 +310,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
     {
         return;
     }
-    let script = HEADER_SCRIPT
-        .replace("$page", PAGE)
+    let script = presented(plan, HEADER_SCRIPT.replace("$page", PAGE))
         .replace("/*added*/", pick(live, ADDED))
         // The session adopts the page's boxes by their places, so it may not find a script there.
         + pick(live && !page.adopts, "document.currentScript.remove();");
@@ -211,7 +326,7 @@ pub(crate) fn embed_scripts(plan: &Plan) -> [String; 2] {
         .replace("/*added*/", &ADDED.replace(SCRIPT_ROOT, "r"));
     [
         pick(selected(plan), EMBED_PORT).into(),
-        optional(headed(plan), || bar),
+        optional(headed(plan), || presented(plan, bar)),
     ]
 }
 

@@ -115,6 +115,12 @@ internal class VideoAffine2D {
     }
 }
 
+/** A media surface takes a fade's end value, except while it replaces a departing picture. */
+internal fun SceneState.mediaOpacity(node: SceneNode, sample: GestureController.TransformState?): Float {
+    val opacity = if (EXIT_MOTION) exits.visual(node.id).opacityOr(node.opacity) else node.opacity
+    return opacity * (sample?.opacity ?: 1f)
+}
+
 /**
  * Project a media surface through the same ancestor transforms, scroll offsets and clips
  * as `ExactCanvasView`. A poster may attach to a box before a player exists.
@@ -136,7 +142,7 @@ internal fun projectMediaGeometry(
     val gtSelf = transformFor(node.id)
     val effH = gtSelf.heightOr(node.shownHeight)
     if (effH <= 0f) return null
-    var effAlpha = node.opacity * (gtSelf?.opacity ?: 1f)
+    var effAlpha = scene.mediaOpacity(node, gtSelf)
     if (effAlpha <= 0f) return null
 
     val chain = ArrayList<SceneNode>()
@@ -147,7 +153,7 @@ internal fun projectMediaGeometry(
         val p = scene.nodes[pid] ?: return null
         if (p.isCovered || p.isDialogRoot || p.opacity <= 0f) return null
         val pgt = transformFor(pid)
-        effAlpha *= p.opacity * (pgt?.opacity ?: 1f)
+        effAlpha *= scene.mediaOpacity(p, pgt)
         if (effAlpha <= 0f) return null
         chain.add(p)
         pid = p.parentId

@@ -291,13 +291,6 @@ open class ExactActivity : IconActivity() {
                 if (DISPLAY_CORNER) windowInsets.sendCorner(h, nowMs())
                 if (POINTERS) sendPointers(h, nowMs())
                 themeState.bootSession(h, bootPalette)
-                val initialWorld = worldHost.latestRecord()
-                if (initialWorld != null) {
-                    try {
-                        Native.setSurfaceRecord(h, "world", initialWorld)
-                    } catch (_: UnsatisfiedLinkError) {
-                    }
-                }
                 foldBridge?.latestGeometry?.takeIf { it.dualScreen }?.send(h)
                 sessionHandle = h
                 if (APP_HTTP) installAppHttp(h, applicationContext, waker)
@@ -435,7 +428,7 @@ open class ExactActivity : IconActivity() {
             },
             onWake = {
                 owner.execute {
-                    if (sessionHandle != 0L && worldPostQueue.isNotEmpty()) {
+                    if (sessionHandle != 0L) {
                         drainOwner()
                     }
                 }
@@ -1029,7 +1022,6 @@ open class ExactActivity : IconActivity() {
         val h = sessionHandle
         if (h == 0L) return DrainOutcome.IDLE
         if (EVENT_STREAMS) streams?.drain(h, nowMs())
-        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         val delta = themeState.drainScheme({ themeState.setDark(h, it, nowMs()) }) {
             if (SCREEN_WAKE) takeWakeDelta(h) else Native.takeDelta(h)
         }
@@ -1100,6 +1092,7 @@ open class ExactActivity : IconActivity() {
                 }
             }
         }
+        if (worldHost.answerMotion(h)) owner.scheduleDrain { drainOwner() }
         if (delta != null && syncViewportFit(h)) owner.scheduleDrain { drainOwner() }
         if (APP_CODE_DEV && delta != null && isPrimaryWindow) keptPage?.write(h)
         deadlineWake.syncOnOwner(h)

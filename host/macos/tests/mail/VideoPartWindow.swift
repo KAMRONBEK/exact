@@ -138,8 +138,14 @@ extension ExactMacAppDelegate {
       source: source + "\0" + "0:0.5,1:1.5,3:4", flags: 8192 | 16 | 4 | 1, fit: 0, label: "")
     precondition(preview.player != nil, "the same preview after stop")
     var failed = false
-    VideoReports.attach(preview) { event, _, _ in
-      if case .mediaerror = event { failed = true }
+    var events: [SceneNativeEvent] = []
+    VideoReports.attach(preview) { event, seconds, _ in
+      switch event {
+      case .mediaerror: failed = true
+      case .timeupdate where seconds == 0: events.append(event)
+      case .play, .seeked, .ended: events.append(event)
+      default: break
+      }
     }
     let list = source + "\0" + "1:2,3:3.5"
     func show(_ paused: Bool) {
@@ -163,7 +169,43 @@ extension ExactMacAppDelegate {
     preview.seek(to: 5)
     until("the last included frame") { preview.resumeAt == nil && frames.last == 104 }
     show(false)
-    until("replay from the first cut") { frames.last.map { (30...59).contains($0) } == true }
+    until("replay from the first cut") {
+      events.contains(.play) && frames.last.map { (30...59).contains($0) } == true
+    }
+
+    // An unchanged currentTime sets the opening position only once.
+    func edit(_ list: String, position: Float = 2.75, paused: Bool = false) {
+      frames = []
+      preview.configure(
+        source: source + "\0" + list, flags: 8192 | 16 | 4 | (paused ? 1 : 0), fit: 0, label: "",
+        position: position)
+    }
+    events = []
+    edit("0:1,2:3.5,3.6:4")
+    until("three seconds of the file") { (frames.last ?? 0) >= 90 && events.contains(.seeked) }
+    events = []
+    let here = frames.last!
+    edit("0:0.5,2:3.5,3.6:4")
+    until("play after trimming") { (frames.last ?? 0) >= here + 2 }
+    precondition((here...here + 2).contains(frames[0]), "trim at \(here): \(frames)")
+    edit("0:0.5,3.6:4")
+    until("play after removing the current cut") { (frames.last ?? 0) >= 110 }
+    precondition(frames[0] == 108, "removed cut: \(frames)")
+
+    until("end after editing") { events.contains(.ended) }
+    precondition(events == [.ended], "edited preview: \(events)")
+
+    events = []
+    edit("0:1,1.25:2", position: 1.5, paused: true)
+    until("a new position with the edit") { events.contains(.seeked) && !frames.isEmpty }
+    precondition(frames == [45] && events == [.seeked], "position: \(frames) \(events)")
+
+    events = []
+    edit("0:0.75,1.25:2", position: 0, paused: true)
+    edit("0:0.5,1.25:2", position: 0, paused: true)
+    until("the seek to zero across edits") { events.contains(.seeked) }
+    precondition(events == [.timeupdate, .seeked], "seek to zero: \(events)")
+
     preview.configure(
       source: source + "\0" + "1:2,1.5:3", flags: 8192 | 16 | 4, fit: 0, label: "")
     until("an error for overlapping cuts") { failed }

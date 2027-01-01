@@ -85,7 +85,10 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Check
             .collect::<Checked<Vec<_>>>()?;
         // An absent gate state is unevaluated; false is the engine's sleeping state.
         let source = optional(extended || !plan.refusals.is_empty(), || {
-            format!("source:{},", quote(plan.str(r.source)))
+            format!(
+                "source:{},",
+                quote(exact_plan::authored_source(plan.str(r.source)))
+            )
         });
         js.push_str(&format!("{{{source}value:{initial},pending:false,failed:false,failure:null,gate:{},decode:v=>{},{request}}},",crate::mutation::resource_gate(&gate,&initial),sources::decode_answer(plan,r,&sources::selected(plan,fetch.pointer,"v"),extended.then(|| plan.str(r.name)))?));
         let key = format!("resource {id}");

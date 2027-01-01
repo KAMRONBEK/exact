@@ -129,9 +129,19 @@ collection notes: Note key id origin:
         )
 }
 
+/// Compiles with the 8 MiB that the compiler's programs have: the sums of 60 arms are deep.
 fn compiled(target: &str, source: &str) -> contract::PortCompiled {
     let path = super::control_roles::app("", "", source);
-    contract::compile_path_ported_for_target(&path, target).unwrap()
+    std::thread::scope(|scope| {
+        std::thread::Builder::new()
+            .stack_size(8 << 20)
+            .spawn_scoped(scope, || {
+                contract::compile_path_ported_for_target(&path, target).unwrap()
+            })
+            .unwrap()
+            .join()
+            .unwrap()
+    })
 }
 
 fn for_target(target: &str, source: &str) -> Plan {

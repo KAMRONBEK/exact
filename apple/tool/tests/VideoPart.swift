@@ -533,6 +533,37 @@ func pendingItem(_ asset: AVURLAsset) -> AVPlayerItem {
 
     (frames, log) = ([], [])
     VideoReports.attach(view, record)
+    preview("0:1,2:3.5,3.6:4", paused: false)
+    view.seek(to: 2.75)
+    past(90)
+    let here = frames.last!.number
+    frames = []
+    log = []
+    preview("0:0.5,2:3.5,3.6:4", paused: false)
+    past(here + 2)
+    precondition((here...here + 2).contains(frames[0].number), "trim at \(here): \(runs())")
+    frames = []
+    preview("0:0.5,3.6:4", paused: false)
+    past(110)
+    precondition(frames[0].number == 108, "removed cut: \(runs())")
+    wait("end after editing") { log.contains("ended") && frames.last?.number == 119 }
+    precondition(log == ["ended"] && ends == [4], "edited preview: \(log) \(ends)")
+
+    // A second edit can arrive before the first composition is ready.
+    (frames, log) = ([], [])
+    preview("1:2,3:4", position: 1.5)
+    preview("1:1.75,3:4", position: 1.5)
+    wait("a paused edit during a seek") { log.contains("seeked") && !frames.isEmpty }
+    precondition(frames.map(\.number) == [45] && player.rate == 0, "\(runs())")
+    (frames, log) = ([], [])
+    preview("0:1,1.25:2", position: 1.5)
+    wait("a paused trim") { view.resumeAt == nil && !frames.isEmpty }
+    precondition(frames.map(\.number) == [45] && log.isEmpty, "\(runs()) \(log)")
+    preview("0:0.5,1.25:2", position: 0)
+    wait("a new position with the edit") { frames.last?.number == 0 && log == ["seeked"] }
+    view.stop()
+    VideoReports.attach(view, record)
+    (frames, log, ends, updates, durations) = ([], [], [], [], [])
     let cuts = "0:0.5,1:1.5,3:4"
     let leaving = SceneVideoView(frame: view.bounds)
     leaving.configure(

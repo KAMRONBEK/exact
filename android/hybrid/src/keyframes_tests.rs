@@ -452,15 +452,22 @@ component App:
         )
         .unwrap()
     };
-    // The last row that brings keyframes with a timeline, and the drag's node that it names.
-    let source = |bytes: &[u8]| {
+    let motions = |bytes: &[u8]| {
         let texts = (0..bytes.len().saturating_sub(4)).filter_map(|at| {
             let len = u32::from_le_bytes(bytes[at..at + 4].try_into().unwrap()) as usize;
             let text = std::str::from_utf8(bytes.get(at + 4..(at + 4).checked_add(len)?)?).ok()?;
             text.starts_with("RVhLQ")
                 .then(|| wire::decode_base64_wire(text).ok())?
         });
-        let timeline = texts.last().expect("no keyframes").timeline.unwrap();
+        texts.collect::<Vec<_>>()
+    };
+    // The last row that brings keyframes with a timeline, and the drag's node that it names.
+    let source = |bytes: &[u8]| {
+        let timeline = motions(bytes)
+            .pop()
+            .expect("no keyframes")
+            .timeline
+            .unwrap();
         assert_eq!((timeline.range, timeline.scope.len()), ([0., -64.], 0));
         (timeline.source, timeline.horizontal)
     };
@@ -474,9 +481,59 @@ component App:
         cards.next().unwrap()
     };
 
+    let press = |session: &mut crate::Session| {
+        let snap = session.snapshot();
+        let button = (snap.all_reading_order().into_iter())
+            .map(|key| snap.item(key).unwrap().node)
+            .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
+            .unwrap();
+        assert!(session.press(snap.header.revision, button.node, button.generation, 100));
+        session.take_and_acknowledge_delta().unwrap()
+    };
+
     let mut one = boot(CARD);
     let bytes = one.take_and_acknowledge_delta().unwrap();
     assert_eq!(source(&bytes), (node(&one), true));
+
+    #[cfg(exact_exit_motion)]
+    {
+        let mut fading = boot(&format!(
+            r#"{CARD}      text "Static" opacity=(on ? 1 : 0.5) -exact-exit-animation="show 2s linear reverse"
+      if !on:
+        text "Tooltip" -exact-exit-animation="show 2s linear reverse"
+        text "Saved" animation="show 1s both" animation-timeline="--grade" animation-range="0px 64px" -exact-exit-animation="show 2s linear reverse"
+"#
+        ));
+        let initial = motions(&fading.take_and_acknowledge_delta().unwrap());
+        assert_eq!(initial.len(), 1, "a full frame cannot resume an exit");
+        let patch = press(&mut fading);
+        let rows = motions(&patch);
+        assert_eq!(rows.len(), 2);
+        let saved = rows.iter().find(|r| !r.exit.is_empty()).unwrap();
+        assert_eq!(saved.timeline.as_ref().unwrap().source, node(&fading));
+        // The exit-only row has just the scale slot between the flags and the address.
+        let start = patch.windows(4).position(|w| w == b"MOTN").unwrap();
+        let mut bare = patch[start..]
+            .windows(60)
+            .enumerate()
+            .filter(|(_, w)| w[32..36] == 2048_u32.to_le_bytes() && w[36..] == [0; 24]);
+        let (at, header) = bare.next().expect("the new tip needs an address");
+        assert!(bare.next().is_none(), "repainting a mounted box needs none");
+        let id = u32::from_le_bytes(header[..4].try_into().unwrap());
+        let (_, wire) = fading
+            .snapshot()
+            .row::<exact_scene::KeyframeAnim>(id)
+            .unwrap();
+        let tip = wire::decode_base64_wire(wire)
+            .unwrap()
+            .exit_address
+            .unwrap();
+        assert_ne!(saved.exit_address.as_ref().unwrap(), &tip);
+        let bytes = &patch[start + at + header.len()..];
+        assert_eq!(bytes[..4], (tip.len() as u32).to_le_bytes());
+        assert_eq!(bytes[4..4 + tip.len()], tip);
+    }
+
     // Two drags of one name, or none, leave the name without a drag.
     for body in [&*CARD.repeat(2), ""] {
         let bytes = boot(body).take_and_acknowledge_delta().unwrap();
@@ -487,16 +544,6 @@ component App:
     let inner = format!("      {scope}\n  {CARD}");
     let bytes = boot(&inner).take_and_acknowledge_delta().unwrap();
     assert_eq!(source(&bytes).0, 0);
-
-    let press = |session: &mut crate::Session| {
-        let snap = session.snapshot();
-        let button = (snap.all_reading_order().into_iter())
-            .map(|key| snap.item(key).unwrap().node)
-            .find(|node| node.flags & exact_scene::flag::PRESSABLE != 0)
-            .unwrap();
-        assert!(session.press(snap.header.revision, button.node, button.generation, 100));
-        session.take_and_acknowledge_delta().unwrap()
-    };
 
     // The box hears of a drag that goes, though its own styles stay as they are.
     let mut going = boot(&format!("      if on:\n  {CARD}"));

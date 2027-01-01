@@ -3,6 +3,37 @@ use local::vision::PACKAGE_ID;
 use std::process::Command;
 
 #[test]
+fn mac_provider_writes_do_not_allow_removing_session_files() {
+    let (dir, _) = dictionary_app();
+    let app = dir.path();
+    let module = app.join("modules/dictionary");
+    fs::rename(module.join("ios"), module.join("apple")).unwrap();
+    let declaration = module.join("module.contract");
+    let source = fs::read_to_string(&declaration).unwrap();
+    fs::write(
+        &declaration,
+        source.replace("module:", "module:\n  requires fs.write"),
+    )
+    .unwrap();
+    let manifest = serde_json::json!({
+        "app":{"id":"example.reader","name":"Reader"}, "packages":["local/dictionary"],
+        "grants":["fs.read app:/tmp", "fs.write", "fs.write app:/tmp"]
+    });
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    let mac = packages_for(app, "macos");
+    assert!(mac.entitlements.is_empty());
+    assert!(mac.picked_files);
+    assert_eq!(mac.operations[0].grants, r#""fs.read""#);
+    let ios = packages_for(app, "ios");
+    assert!(ios.operations[0].grants.contains(r#""fs.write""#));
+
+    fs::write(declaration, source.replace("fs.read", "fs.write")).unwrap();
+    let writer = packages_for(app, "macos");
+    assert!(!writer.picked_files && !writer.temporary_files);
+    assert!(writer.operations[0].grants.is_empty());
+}
+
+#[test]
 fn provider_reads_only_its_sessions_picks_until_the_operation_ends() {
     let (dir, pkg) = dictionary_app();
     let root = root();

@@ -11,7 +11,6 @@ use exact_op::Verdict;
 #[cfg(unix)]
 use std::process::Stdio;
 use std::{
-    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     process::{Command, Output},
@@ -68,7 +67,7 @@ impl AndroidRunner {
         // An edit during the first build starts another.
         self.observe(inputs);
         self.device = Some(find_device(&self.app).map_err(refusal)?);
-        let launched = self.install(false);
+        let launched = self.install(None);
         self.observe(inputs);
         launched
     }
@@ -95,22 +94,21 @@ impl AndroidRunner {
         if !self.active {
             return Ok(());
         }
-        let reloaded = self.build_again(inputs.changed());
+        let reloaded = self.build_again(inputs);
         self.observe(inputs);
         reloaded
     }
 
-    /// `changed` is what a save touched, or `None` when a person asked for a build.
-    fn build_again(&mut self, changed: Option<&BTreeSet<PathBuf>>) -> Result<(), Refusals> {
-        let only_code = changed.is_some_and(|changed| {
+    fn build_again(&mut self, inputs: &mut InputWatch) -> Result<(), Refusals> {
+        let only_code = inputs.changed().is_some_and(|changed| {
             !changed.is_empty() && changed.iter().all(|path| self.code_files.contains(path))
         });
         if only_code {
-            if let Some(done) = self.reload_app_code() {
+            if let Some(done) = self.reload_app_code(inputs) {
                 return done.map_err(refusal);
             }
         }
-        self.install(true)
+        self.install(Some(inputs))
     }
 
     fn work(&self, device: &Device) -> PathBuf {
@@ -134,7 +132,7 @@ impl AndroidRunner {
     }
 
     /// `None` means that the edit needs a whole build.
-    fn reload_app_code(&mut self) -> Option<Result<(), String>> {
+    fn reload_app_code(&mut self, inputs: &mut InputWatch) -> Option<Result<(), String>> {
         let (device, installed) = (self.device.clone()?, self.installed.as_ref()?);
         let langs: Vec<_> = match app_code::detect_all_for(&self.app, app_code::Host::Android) {
             Ok(found) => {
@@ -203,6 +201,9 @@ impl AndroidRunner {
                 Err(why) => return Some(Err(why)),
             }
         };
+        if inputs.superseded() {
+            return Some(Ok(()));
+        }
         self.generation += 1;
         let name = format!("{}-{}.{ext}", std::process::id(), self.generation);
         let sent = device.send(&package, &artifact, &name, &file);
@@ -212,14 +213,20 @@ impl AndroidRunner {
         Some(sent)
     }
 
-    fn install(&mut self, again: bool) -> Result<(), Refusals> {
+    /// `saved` is there when the app is already open.
+    fn install(&mut self, saved: Option<&mut InputWatch>) -> Result<(), Refusals> {
+        let again = saved.is_some();
         let Some(device) = self.device.clone() else {
             return Ok(());
         };
         // Without a full success below, the next build is a whole one.
-        self.installed = None;
+        let installed = self.installed.take();
         let work = self.work(&device);
         let apk = self.build(device.abi, &work)?;
+        if saved.is_some_and(InputWatch::superseded) {
+            self.installed = installed;
+            return Ok(());
+        }
         let settings = exact_android_tool::hybrid_settings(&self.app, false).map_err(refusal)?;
         let package = settings.split(':').nth(1).unwrap_or_default();
         let package = package.replace('-', "_");

@@ -412,7 +412,9 @@ internal class CanvasAccessibility(
         if (NODE_VIEWS) nodeViews.clear()
         view.getLocationOnScreen(screenLoc)
         val hasActiveModal = scene.hasActiveModalEntry()
-        val covers = AccessibilityOcclusion(view.height / density, gestures::transformFor)
+        val covers = AccessibilityOcclusion(
+            view.height / density, if (EXIT_MOTION) view::restingTransform else gestures::transformFor,
+        )
         val onlyRoot = view.renderRootOverride
         if (onlyRoot != 0) {
             val root = scene.nodes[onlyRoot]
@@ -582,7 +584,7 @@ internal class CanvasAccessibility(
     ) {
         if ((NATIVE_CONTROLS && node.nativeControl) || node.isCovered || (node.isDialogRoot && !allowDialogRoot) || node.isAxHidden || node.id == gestures.hiddenReorderRowId) return
         if (node.inert && !hasActiveModal) return
-        val gt = gestures.transformFor(node.id)
+        val gt = if (EXIT_MOTION) view.restingTransform(node.id) else gestures.transformFor(node.id)
         if (gt != null && gt.collapsed) return
         val effAlpha = parentAlpha * node.foundOpacity(gt)
         if (effAlpha <= 0f) return
@@ -705,7 +707,7 @@ internal class CanvasAccessibility(
             yDp = yPx / density,
             viewW = view.width / density,
             viewH = view.height / density,
-            transformFor = gestures::transformFor,
+            transformFor = if (EXIT_MOTION) view::restingTransform else gestures::transformFor,
             hiddenReorderRowId = gestures.hiddenReorderRowId,
             renderRootOverride = view.renderRootOverride,
             nativeViewsEnabled = EXACT_NATIVE_VIEWS_ENABLED && (view.nativeViewAncestorCheck != null || scene.trackNativeViews),

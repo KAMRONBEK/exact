@@ -302,3 +302,125 @@ fn padding_follows_a_new_direction_of_the_text() {
     assert_eq!(page(ltr, &[rtl]), right);
     assert_eq!(page(rtl, &[ltr]), page(ltr, &[]));
 }
+
+/// The left padding is at the left of the words and the right one at their right, whatever the
+/// directions are (CSS 2.2 §8.6). Every letter is 16px wide. As in Chromium and Firefox.
+#[test]
+fn padding_stays_on_its_side_in_every_direction() {
+    let direction = |rtl| {
+        let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+        (P::DIRECTION, V::Direction(direction))
+    };
+    let edges = |rtl| [direction(rtl), (LEFT, px(8)), (RIGHT, px(24))];
+    for number in 0..32 {
+        let [text_rtl, rtl, hebrew, two, even] = [1, 2, 4, 8, 16].map(|bit| number & bit != 0);
+        let said = format!("text {text_rtl}, element {rtl}, Hebrew {hebrew}, two {two}, {even}");
+        let words = if hebrew {
+            ["\u{5d0}", "\u{5d1}"]
+        } else {
+            ["a", "b"]
+        };
+        let (mut session, root) = label_session();
+        let text = label(&mut session, root, "", [direction(text_rtl)]);
+        let [_, left, right] = edges(rtl);
+        let right = if even { (RIGHT, left.1) } else { right };
+        let element = label(&mut session, text, "", [direction(rtl), left, right]);
+        if two {
+            for word in words {
+                label(&mut session, element, word, [direction(rtl)]);
+            }
+        } else {
+            label(&mut session, element, &words.concat(), [direction(rtl)]);
+        }
+        let width = if even { 48. } else { 64. };
+        let start = if text_rtl { 165. - width } else { 0. };
+        let found: Vec<_> = lines(&session, text)[0].iter().map(|at| at.1).collect();
+        let right = found == [start + 8., start + 24.];
+        // Not cured: two texts that read against the direction of their element.
+        let known = two && hebrew != rtl && (!even || hebrew != text_rtl);
+        assert_eq!(right, !known, "{said}: {found:?}");
+        let part = session.run_fragments(text, &|id| id == element).unwrap();
+        let part = part[0].1[0];
+        assert_eq!([part.x, part.width], [start, width], "{said}");
+    }
+
+    // Rooms of two directions around one text: they stay where the direction of the text puts them.
+    let (mut session, root) = label_session();
+    let text = label(&mut session, root, "", []);
+    let outer = label(&mut session, text, "", [(LEFT, px(8))]);
+    let even = [direction(true), (LEFT, px(4)), (RIGHT, px(4))];
+    label(&mut session, outer, "ab", even);
+    label(&mut session, text, "c", []);
+    let wanted = [('a', 12.), ('b', 28.), ('c', 48.)];
+    assert_eq!(lines(&session, text), [wanted]);
+
+    // An element with a direction and no padding does not decide about the padding in it.
+    let (mut session, root) = label_session();
+    let text = label(&mut session, root, "", [direction(true)]);
+    let outer = label(&mut session, text, "", [direction(true)]);
+    label(&mut session, outer, "ab", edges(false));
+    assert_eq!(lines(&session, text), [[('a', 109.), ('b', 125.)]]);
+
+    // The element starts on the first line, with its right side if it goes from right to left. The
+    // rectangle of an element is within its border, and that of one in it within its padding too.
+    let border = |side, style, width: f32| {
+        let width = V::Factor(width.to_bits());
+        [(side, width), (style, V::Keyword(2))]
+    };
+    let borders = [
+        border(P::BORDER_WIDTH_LEFT, P::BORDER_STYLE_LEFT, 2.),
+        border(P::BORDER_WIDTH_RIGHT, P::BORDER_STYLE_RIGHT, 4.),
+    ];
+    let wrapped = |first, turns: &[bool]| {
+        let (mut session, root) = label_session();
+        let text = label(&mut session, root, "", []);
+        let rules = edges(first).into_iter().chain(borders.concat());
+        let element = label(&mut session, text, "", rules);
+        let inner = label(&mut session, element, "", []);
+        label(&mut session, inner, "abcdef gh", []);
+        for &turn in turns {
+            let value = Some(StyleOperand::Value(direction(turn).1));
+            session
+                .turn(|t| t.set_style_value(element, P::DIRECTION, value))
+                .unwrap();
+        }
+        let lines = lines(&session, text).into_iter();
+        let starts = lines.map(|line| line[0]).collect::<Vec<_>>();
+        let parts = session.run_fragments(text, &|id| [element, inner].contains(&id));
+        let parts = parts.unwrap().into_iter().map(|(_, parts)| {
+            let parts = parts.iter().map(|part| [part.x, part.width]);
+            parts.collect::<Vec<_>>()
+        });
+        (starts, parts.collect::<Vec<_>>())
+    };
+    let ltr = (
+        vec![('a', 10.), ('g', 0.)],
+        vec![vec![[2., 104.], [0., 56.]], vec![[10., 96.], [0., 32.]]],
+    );
+    let rtl = (
+        vec![('a', 0.), ('g', 10.)],
+        vec![vec![[0., 120.], [2., 40.]], vec![[0., 96.], [10., 32.]]],
+    );
+    assert_eq!(wrapped(false, &[]), ltr);
+    assert_eq!(wrapped(true, &[]), rtl);
+    assert_eq!(wrapped(false, &[true]), rtl);
+    assert_eq!(wrapped(true, &[false]), ltr);
+}
+
+/// An element that starts with a space has its padding before its first word, which moves the
+/// rectangle of that word and not that of the space.
+#[test]
+fn a_rectangle_starts_after_the_padding_beside_its_word() {
+    let (mut session, root) = label_session();
+    let text = label(&mut session, root, "", []);
+    label(&mut session, text, "a", []);
+    let element = label(&mut session, text, "", [(LEFT, px(8))]);
+    let words = [" ", "b"].map(|word| label(&mut session, element, word, []));
+    assert_eq!(lines(&session, text), [[('a', 0.), ('b', 40.)]]);
+    let parts = session.run_fragments(text, &|id| words.contains(&id));
+    let parts = parts.unwrap().into_iter().map(|(_, parts)| {
+        assert_eq!(parts.len(), 1);
+        [parts[0].x, parts[0].width]
+    });
+    assert_eq!(parts.collect::<Vec<_>>(), [[16., 16.], [40., 16.]]);
+}

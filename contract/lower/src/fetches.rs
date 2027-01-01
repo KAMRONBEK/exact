@@ -600,6 +600,7 @@ impl crate::Lowerer<'_> {
         let mut out = BTreeMap::new();
         for decl in &file.sources {
             let name = &decl.name;
+            let copy = contract_syntax::is_source_copy(name);
             let resolve = |t: &contract_syntax::TypeExpr| {
                 self.types
                     .shapes
@@ -638,7 +639,10 @@ impl crate::Lowerer<'_> {
             let mut fetch = match check(decl, &params) {
                 Ok(f) => f,
                 Err(e) => {
-                    errors.extend(e);
+                    // The source it copies has the same lines and reports them.
+                    if !copy {
+                        errors.extend(e);
+                    }
                     continue;
                 }
             };
@@ -699,12 +703,18 @@ impl crate::Lowerer<'_> {
                         .collect::<Vec<_>>()
                         .join(", ")
                 };
+                let written = |t: &Ty| match t {
+                    Ty::Option(inner) if copy => inner.to_string(),
+                    _ => t.to_string(),
+                };
                 errors.push(fail(
                     "type-source-declared",
                     format!(
-                        "`{name}` is declared `({}) as shape {shape}`, and called as `({}) as shape {answers}`: a call passes the declared parameters and declares the same shape",
+                        "`{name}` is declared `({}) as shape {}`, and called as `({}) as shape {}`: a call passes the declared parameters and declares the same shape",
                         list(&params),
-                        list(used)
+                        written(&shape),
+                        list(used),
+                        written(answers)
                     ),
                     decl.span,
                 ));

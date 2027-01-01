@@ -739,7 +739,7 @@ internal class ExactVideoHost(
     private fun drawInRow(node: SceneNode, canvas: Canvas, wPx: Float, hPx: Float) {
         val binding = bindings[node.id] ?: return
         val view = binding.view
-        val opacity = node.opacity * (canvasView.gestureTransform(node.id)?.opacity ?: 1f)
+        val opacity = scene.mediaOpacity(node, canvasView.gestureTransform(node.id))
         if (view.width == 0 || view.height == 0 || opacity <= 0f) return
         hasStretchedVideo = true
         binding.recorded = true

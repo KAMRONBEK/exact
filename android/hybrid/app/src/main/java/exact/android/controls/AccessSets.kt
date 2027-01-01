@@ -13,7 +13,6 @@ private const val ROLE_COLUMNHEADER = 17
 private const val ROLE_FEED = 28
 private const val ROLE_GRID = 35
 private const val ROLE_GRIDCELL = 36
-private const val ROLE_LISTITEM = 41
 private const val ROLE_RADIOGROUP = 59
 private const val ROLE_ROW = 61
 private const val ROLE_ROWHEADER = 63

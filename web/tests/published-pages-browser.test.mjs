@@ -1,6 +1,7 @@
 import {expect, test} from 'bun:test';
 import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
+import {modalPresenter} from './support/modal-presenter.mjs';
 import {foreignForms} from './support/foreign-forms.mjs';
 import {doubled, heading, press, prose, publishedPages, requested, rows, sections, tabbed} from './support/published-pages.mjs';
 
@@ -423,6 +424,8 @@ ${lines('              ')}
     await press('Leave');
     await page.waitForFunction(() => scrollY === 400);
   });
+
+modalPresenter(published);
 
 // The second address is known only when the link is followed.
 for (const [name, address] of [['', 'url'], [' of a chosen address', 'n > 1 ? "/about" : url']]) published(

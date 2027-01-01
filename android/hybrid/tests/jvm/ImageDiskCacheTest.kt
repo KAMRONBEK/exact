@@ -30,6 +30,7 @@ object ImageDiskCacheTest {
     fun main(args: Array<String>) {
         test304PreservesOmittedNoCacheAndPositiveMaxAge()
         test304AllowsExplicitPolicyReplacementAndNoStoreDeletion()
+        testLate304LeavesAReplacementAlone()
         test304PreservesOriginalPolicyMaxAgeAcrossPriorAgeAndReopen()
         testReopenOneEntryPerInstanceEnforcesDiskBudget()
         testEvictionReadsEachTimestampOnce()
@@ -37,7 +38,7 @@ object ImageDiskCacheTest {
         testAgeConsumesFreshnessAndStaleWhileRevalidateIndependently()
         testExicRejectsNewlineAndNulInjectionInUrlAndValidators()
         testDiskCacheOperationsAfterShutdownNeverThrowRejectedExecution()
-        println("ImageDiskCacheTest: all 9 cases passed")
+        println("ImageDiskCacheTest: all 10 cases passed")
     }
 
     private fun withTempDir(block: (File) -> Unit) {
@@ -189,6 +190,40 @@ object ImageDiskCacheTest {
                 requireTrue(!replaced.isKept && replaced.read() == null) { "a deleted entry has no bytes" }
             } finally {
                 cache.shutdown()
+            }
+        }
+    }
+
+    private fun testLate304LeavesAReplacementAlone() {
+        withTempDir { root ->
+            val cache = ImageDiskCache(root)
+            val other = ImageDiskCache(root)
+            try {
+                val url = "https://cdn.example/cover.png"
+                cache.storeAsync(url, listOf("ETag" to "\"v1\""), byteArrayOf(1), 1000)
+                check(cache.awaitIdle())
+                val first = checkNotNull(cache.get(url))
+                val target = root.walkTopDown().single { it.extension == "exic" }
+                val pending = target.copyTo(File(root, "refresh.tmp"))
+                val bytes = byteArrayOf(2)
+                other.storeAsync(url, listOf("ETag" to "\"v2\""), bytes, 2000)
+                check(other.awaitIdle())
+                val replacement = checkNotNull(other.get(url))
+                check(first.read(unchanged = true) == null)
+                check(first.read().contentEquals(bytes))
+                check(!ImageDiskCache.publish(target, pending, first.meta)) {
+                    "a replacement saved during the copy was overwritten"
+                }
+                for (policy in listOf("max-age=600", "no-store")) {
+                    cache.refreshMetadataAsync(url, first, listOf("Cache-Control" to policy), 3000)
+                    check(cache.awaitIdle())
+                    val current = checkNotNull(other.get(url)) { "$policy deleted the replacement" }
+                    requireEquals(replacement.meta, current.meta, "$policy after a replacement")
+                    check(current.read().contentEquals(bytes))
+                }
+            } finally {
+                cache.shutdown()
+                other.shutdown()
             }
         }
     }

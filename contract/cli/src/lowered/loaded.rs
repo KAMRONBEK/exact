@@ -167,6 +167,22 @@ pub(super) fn compile_loaded_once(
             &app_root.join("app.json"),
         ));
     }
+    let rows = manifest.json.get("event_streams");
+    if let (Some(rows), Some(root)) = (rows, file.components.first()) {
+        let split = |name: &str| {
+            let first = format!("{name}@first");
+            root.resources.iter().find(|r| r.name == first)
+        };
+        let mut names = rows.as_object().into_iter().flatten().map(|(name, _)| name);
+        if let Some((name, r)) = names.find_map(|name| Some((name, split(name)?))) {
+            let error = contract_lower::LowerError {
+                id: "source-line",
+                message: format!("Event stream `{name}` has a second source after `else`, which a stream cannot use. Write `else empty()`, and read the second source in a resource of its own."),
+                span: r.span,
+            };
+            return Err(vec![sources.resolve(error.into())]);
+        }
+    }
     if streams && native {
         manifest
             .event_streams(file.components.first())

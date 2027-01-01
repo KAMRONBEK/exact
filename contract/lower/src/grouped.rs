@@ -894,7 +894,7 @@ fn styled(node: &Node, separated: bool, class: ClassRows<'_>) -> Node {
             positional: positional.clone(),
             attrs: rows,
             children: if stack {
-                stack_lines(children, attrs)
+                stack_lines(children, &class.written(attrs))
             } else {
                 children.clone()
             },

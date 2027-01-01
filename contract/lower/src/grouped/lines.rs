@@ -2,7 +2,7 @@
 //! 1116.000 D3.2): a title in the row's size and colour, a later line the
 //! subheadline in the secondary colour.
 
-use super::{attr, hidden, m, n, s, with, Count, BODY, MARK, SECONDARY, SUBHEADLINE};
+use super::{attr, hidden, m, n, s, with, ClassRows, Count, BODY, MARK, SECONDARY, SUBHEADLINE};
 use contract_syntax::{Attr, Expr, Node};
 
 /// A stack of lines in a row that is not the subtitle cell, with `sheet`
@@ -12,14 +12,14 @@ use contract_syntax::{Attr, Expr, Node};
 /// unsaid, which is the platform's (LLP 1115): a text's own `font`,
 /// `font-size` or `color` replaces the row it names, as the author's rows
 /// replace the sheet's, and so does the stack's own (`stack_lines`).
-pub(super) fn stack_of_lines(node: &Node, sheet: Vec<Attr>) -> Node {
+pub(super) fn stack_of_lines(node: &Node, sheet: Vec<Attr>, class: ClassRows<'_>) -> Node {
     let Node::Element {
         attrs, children, ..
     } = node
     else {
         return node.clone();
     };
-    let lines = stack_lines(children, attrs);
+    let lines = stack_lines(children, &class.written(attrs));
     match with(node, sheet) {
         Node::Element {
             tag,
@@ -43,7 +43,7 @@ pub(super) fn stack_of_lines(node: &Node, sheet: Vec<Attr>) -> Node {
 /// A title over a subtitle: the platform's subtitle cell (UIKit's has 15
 /// above and below), the second line the subheadline in the secondary
 /// colour.
-pub(super) fn subtitle(node: &Node, padding: Expr) -> Node {
+pub(super) fn subtitle(node: &Node, padding: Expr, class: ClassRows<'_>) -> Node {
     let Node::Element {
         tag,
         positional,
@@ -56,7 +56,7 @@ pub(super) fn subtitle(node: &Node, padding: Expr) -> Node {
         return node.clone();
     };
     let at = *span;
-    let parts = stack_lines(children, attrs);
+    let parts = stack_lines(children, &class.written(attrs));
     let mut rows = vec![
         n("flex-grow", 1.0, at),
         n("min-width", 0.0, at),
@@ -78,15 +78,10 @@ pub(super) fn subtitle(node: &Node, padding: Expr) -> Node {
 
 /// A subtitle stack's lines: the title in the row's size and colour, the
 /// second line the subheadline in the secondary colour. A size or colour the
-/// stack's author wrote (`own`, its rows) reaches its lines, which the
-/// sheet's would otherwise replace; a class or a style may say either.
+/// stack's author wrote (`own`, its class's rows and its own) reaches its
+/// lines, which the sheet's would otherwise replace.
 pub(super) fn stack_lines(children: &[Node], own: &[Attr]) -> Vec<Node> {
-    let says = |names: &[&str]| {
-        own.iter().any(|a| {
-            names.contains(&a.name.as_str())
-                || matches!(a.name.as_str(), "class" | "className" | "style")
-        })
-    };
+    let says = |names: &[&str]| own.iter().any(|a| names.contains(&a.name.as_str()));
     let (size, colour) = (!says(&["font", "font-size"]), !says(&["color"]));
     let keep = move |a: &Attr| match a.name.strip_prefix(MARK) {
         Some("font-size") => size,

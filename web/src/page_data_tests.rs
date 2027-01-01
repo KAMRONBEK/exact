@@ -224,21 +224,16 @@ fn a_page_without_live_data_leaves_out_the_arm_of_no_route() {
 
 #[test]
 fn a_refusal_names_the_line_of_the_resource() {
-    let saved = "source saved() -> Post[]:\n  url \"https://api.example/saved\"\n";
     let routed = site(STREAM, RECORD, TITLES)
         .replace("\"/about\" render=build", "\"/about/:id\"")
         .replace("href=\"/about\"", "href=\"/about/1\"");
-    let placeholder = site(
-        &format!("{POSTS}{saved}"),
-        &LATEST.replace("empty()", "saved()"),
-        ROWS,
-    );
+    let undeclared = site(POSTS, &LATEST.replace("= posts(", "= undeclared("), ROWS);
     for (source, resource, why) in [
         (routed, "resource change", "The event stream `change`"),
         (
-            placeholder,
+            undeclared,
             "resource latest",
-            "use a constant else empty value",
+            "App source undeclared needs a carrier",
         ),
     ] {
         let (_temp, _, envelope) = published(&source);

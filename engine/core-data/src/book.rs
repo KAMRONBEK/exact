@@ -366,6 +366,13 @@ book! {
         Some(self.resources.get(family)?.family()?.live.work())
     }
 
+    #[cfg(not(exact_core_product))]
+    fn release_any_number(&mut self) {
+        for resource in &mut self.resources {
+            resource.any_number = true;
+        }
+    }
+
     fn resources(&self) -> ResourceRows<'_> {
         ResourceRows {
             rows: &self.resources,

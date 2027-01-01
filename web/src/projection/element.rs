@@ -595,6 +595,18 @@ pub(super) fn open(
                         collect_links = false;
                         if !shown || modal.is_some() {
                             attrs.push_if(!*split, " data-route-pane");
+                            if !*split
+                                && crate::page_scroll::modal_presenter(plan)
+                                && cold_presents_modal(
+                                    plan,
+                                    runner,
+                                    &node,
+                                    *outlet,
+                                    census.pattern_cover,
+                                )
+                            {
+                                attrs.push_str(" data-route-presenter");
+                            }
                             if node.props.bool(PropId::Inert) != Some(true) {
                                 interactive = false;
                                 attrs.push_str(" inert");
@@ -997,4 +1009,39 @@ pub(super) fn open(
         enabled,
         window,
     }))
+}
+
+/// Whether `node` is the immediate cold presenter of an active non-fullscreen modal sibling.
+fn cold_presents_modal(
+    plan: &Plan,
+    runner: &DevStyleSnapshot,
+    node: &SsrNode<'_>,
+    outlet: ColdOutlet<'_>,
+    pattern_cover: bool,
+) -> bool {
+    let Some(parent) = node.parent.and_then(|id| runner.view_node(id)) else {
+        return false;
+    };
+    let Some(next) = parent
+        .child_nodes()
+        .skip_while(|child| child.id != node.id)
+        .nth(1)
+    else {
+        return false;
+    };
+    let Some(site) = runner.view_site(next.id) else {
+        return false;
+    };
+    split::owns_modal_presentation(plan, site.0 as usize)
+        && matches!(
+            next.props.str(PropId::NavigationPresentation),
+            Some("modal" | "sheet")
+        )
+        && next.props.bool(PropId::Inert) != Some(true)
+        && !outlet.covers(
+            plan,
+            site,
+            next.props.str(PropId::NavigationKey),
+            pattern_cover,
+        )
 }

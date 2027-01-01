@@ -645,16 +645,29 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String) -> Result<String, String> {
     Ok(runtime)
 }
 
-/// Combine optional `mediaSyncAll()` with `routeSplitCommit()` and `documentHead()` after-patch hooks.
-pub(crate) fn after_patch(head_nonempty: bool, split: bool, media: bool) -> &'static str {
-    match (split, head_nonempty, media) {
-        (true, false, false) => "if(parent===r)routeSplitCommit();",
-        (true, true, false) => "if(parent===r){routeSplitCommit();documentHead();}",
-        (true, false, true) => "if(parent===r){routeSplitCommit();mediaSyncAll();}",
-        (true, true, true) => "if(parent===r){routeSplitCommit();mediaSyncAll();documentHead();}",
-        (false, false, true) => "if(parent===r)mediaSyncAll();",
-        (false, true, true) => "if(parent===r){mediaSyncAll();documentHead();}",
-        (false, _, false) => "",
+/// Combine optional `mediaSyncAll()` with `routeSplitCommit()`, `routePresenters()` and `documentHead()` after-patch hooks.
+pub(crate) fn after_patch(
+    head_nonempty: bool,
+    split: bool,
+    media: bool,
+    presenter: bool,
+) -> &'static str {
+    match (split, head_nonempty, media, presenter) {
+        (true, false, false, _) => "if(parent===r)routeSplitCommit();",
+        (true, true, false, _) => "if(parent===r){routeSplitCommit();documentHead();}",
+        (true, false, true, _) => "if(parent===r){routeSplitCommit();mediaSyncAll();}",
+        (true, true, true, _) => {
+            "if(parent===r){routeSplitCommit();mediaSyncAll();documentHead();}"
+        }
+        (false, false, false, true) => "if(parent===r)routePresenters();",
+        (false, true, false, true) => "if(parent===r){routePresenters();documentHead();}",
+        (false, false, true, true) => "if(parent===r){routePresenters();mediaSyncAll();}",
+        (false, true, true, true) => {
+            "if(parent===r){routePresenters();mediaSyncAll();documentHead();}"
+        }
+        (false, false, true, false) => "if(parent===r)mediaSyncAll();",
+        (false, true, true, false) => "if(parent===r){mediaSyncAll();documentHead();}",
+        (false, _, false, false) => "",
     }
 }
 

@@ -12,7 +12,6 @@ use std::ptr;
 
 const FN_NEW_DOUBLE_ARRAY: usize = 182;
 const FN_GET_LONG_ARRAY_REGION: usize = 204;
-const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_Native_gestureCreate(
@@ -234,7 +233,7 @@ session_jni!(Java_exact_android_Native_gestureSetClocks(
         return 0;
     }
     let get: extern "C" fn(JNIEnv, JDoubleArray, JSize, JSize, *mut JDouble) =
-        std::mem::transmute(env_fn(env, FN_GET_DOUBLE_ARRAY_REGION));
+        std::mem::transmute(env_fn(env, super::FN_GET_DOUBLE_ARRAY_REGION));
     get(env, rows, 0, values.len() as JSize, values.as_mut_ptr());
     u8::from(session.set_clocks(node_id as u64, Some(&values), now_s))
 });

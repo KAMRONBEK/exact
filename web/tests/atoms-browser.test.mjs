@@ -577,6 +577,25 @@ ${['fixed','live'].flatMap(mode=>prefixCases.map(([source],i)=>{
   expect(lines).toEqual([expected,expected]);
 },{app:{web_live_markdown:true}}),15000);
 
+for(const markdown of [false,true])test('a full-width mark ends a token while a person types in a field, markdown='+markdown,()=>textPage(`
+  state said = "请找 @cy，谢谢"
+  view:
+    textarea bind=said${markdown?' markup="markdown"':''} atoms="mention" atomFaces=[${look('@cy',{label:'Cy'})}] aria-label="To"
+`,async page=>{
+  const field=page.getByLabel('To'),pill=field.locator('[data-exact-atom]');
+  const read=()=>field.evaluate(n=>[n.value,n.selectionStart,n.textContent]);
+  await pill.waitFor();
+  await field.focus();
+  await field.evaluate(n=>n.setSelectionRange(6,6));
+  // A letter typed after the token makes another word.
+  await page.keyboard.insertText('n');
+  await pill.waitFor({state:'detached'});
+  expect(await read()).toEqual(['请找 @cyn，谢谢',7,'请找 @cyn，谢谢']);
+  await page.keyboard.press('Backspace');
+  await pill.waitFor();
+  expect(await read()).toEqual(['请找 @cy，谢谢',6,'请找 Cy，谢谢']);
+}),15000);
+
 // Labels in text that is known at build time and in text that changes in the page. A page with an
 // editor uses another reader module.
 const said='Ask [Ann](ref:1) about\\n\\n- [the plan](page:2)\\n- **[Bo](ref:3)** @cy now\\n\\n> by [Di](ref:4)';

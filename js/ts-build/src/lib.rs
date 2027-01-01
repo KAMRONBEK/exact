@@ -14,6 +14,7 @@ mod local;
 mod maps;
 pub use maps::{MapWriter, SourceMap};
 mod native;
+mod preload;
 pub use native::{
     actor_product, native_product, native_product_with_map, stateless_product_with_direct,
 };
@@ -379,9 +380,12 @@ impl From<BuildError> for String {
     }
 }
 
+/// The code of a refusal by the file system.
+const IO_ERROR: &str = "contract-ts-io";
+
 impl From<std::io::Error> for BuildError {
     fn from(e: std::io::Error) -> Self {
-        Self::new("contract-ts-io", e.to_string())
+        Self::new(IO_ERROR, e.to_string())
     }
 }
 
@@ -913,7 +917,12 @@ struct Input {
 #[derive(Deserialize)]
 struct InputImport {
     path: String,
+    #[serde(default)]
+    kind: String,
     original: Option<String>,
+    /// The source of a lazy import. Bun gives its output file as `path`.
+    #[serde(rename = "entryPoint")]
+    entry_point: Option<String>,
 }
 
 #[derive(Deserialize)]

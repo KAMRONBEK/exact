@@ -49,6 +49,26 @@ func cancelCuts(_ queue: AVQueuePlayer?) {
   (queue as? CutPlayer)?.preparation?.cancel()
 }
 
+func continuesCuts(_ old: AVPlayer?, _ new: AVPlayer?) -> Bool {
+  old is CutPlayer && new is CutPlayer
+}
+
+/// Before insertion a pending seek is in file seconds. Once it belongs to an
+/// item, it and the live playhead are on the old composition's clock.
+@MainActor func cutPosition(_ view: SceneVideoView) -> (time: CMTime, notify: Bool)? {
+  guard let player = view.player as? CutPlayer else { return nil }
+  let pending = view.resumeAt
+  let notify = pending != nil && view.pendingSeek?.notify == true
+  if let pending, view.pendingSeek?.item == nil { return (pending, notify) }
+  guard let last = player.cuts.last else { return nil }
+  let time = pending ?? player.currentTime()
+  guard time.isNumeric else { return nil }
+  guard !cutCapped(player), let cut = player.cuts.first(where: { time < $0.end }) else {
+    return (last.range.end, notify)
+  }
+  return (cut.range.start + max(.zero, time - cut.at), notify)
+}
+
 @MainActor func startCuts(_ view: SceneVideoView, _ url: URL) -> AVQueuePlayer? {
   guard let list = objc_getAssociatedObject(view, CutPlayer.key) as? String else { return nil }
   let player = CutPlayer()

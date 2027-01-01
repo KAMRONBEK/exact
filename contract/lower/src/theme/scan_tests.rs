@@ -26,3 +26,46 @@ fn a_colour_function_after_a_multi_byte_character_is_found() {
         ["rgb(eu.glow / 50%)"]
     );
 }
+
+/// The row that a swipe in a grouped list names yields its marked look (`row_look`), whose rows
+/// the scan does not keep, unless the scroll's class or the scroll itself sets a leading padding.
+#[test]
+fn a_classed_swipes_row_yields_its_look() {
+    let keeps_the_look = |scroll: &str| {
+        let source = format!(
+            r#"style Surface
+  background-color="transparent"
+style Padded
+  padding-left=8
+component App
+  state on = true
+  view
+    list listStyle="inset-grouped"
+      section
+        scroll swipeContent="body" {scroll}
+          row id="body" -exact-row-look="platform" padding-right="gap"
+            text "Updates"
+"#
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let read = super::Read::of(
+            &crate::cx::LowerCx::default(),
+            &file,
+            &file.components[0],
+            &Default::default(),
+            &crate::theme::rows::Typing::new(Default::default(), Default::default()),
+            &Default::default(),
+        );
+        read.rows.iter().any(|r| r.attr.name == "padding-right")
+    };
+    for (scroll, kept) in [
+        ("", false),
+        ("class=Surface", false),
+        ("class=(on ? Surface : none)", false),
+        ("class=Padded", true),
+        ("class=(on ? Surface : Padded)", true),
+        ("padding-left=8", true),
+    ] {
+        assert_eq!(keeps_the_look(scroll), kept, "{scroll}");
+    }
+}

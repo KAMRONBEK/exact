@@ -73,15 +73,20 @@ class CameraPreview {
       const stream = await mediaDevices.getUserMedia(constraints(this.front));
       if (this.video !== video) return stop(stream);
       video.srcObject = stream;
+      for (const track of stream.getTracks()) track.onended = () => this.fail(video);
       await video.play();
       if (this.video !== video) return;
       this.live = true;
       this.events.emit('phase', 'live');
     } catch {
-      if (this.video !== video) return;
-      this.close();
-      this.events.emit('unavailable', 'Camera unavailable');
+      this.fail(video);
     }
+  }
+
+  fail(video) {
+    if (this.video !== video) return;
+    this.close();
+    this.events.emit('unavailable', 'Camera unavailable');
   }
 
   command(name) {

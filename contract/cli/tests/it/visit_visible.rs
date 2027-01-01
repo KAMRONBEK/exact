@@ -185,6 +185,41 @@ fn a_role_in_a_timed_component_is_named() {
     contract::compile(&around).unwrap();
 }
 
+#[test]
+fn a_timed_component_alone_on_a_page_needs_an_element_around_it() {
+    let page = |call: &str| {
+        format!(
+            r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  view:
+    {call}
+component Clock:
+  state beats = 0
+  action beat:
+    beats = beats + 1
+  task clock mount:
+    every(1000, beat)
+  view:
+    text `${{beats}}`
+"#
+        )
+    };
+    let refused = contract::compile(&page("Clock()")).unwrap_err();
+    assert_eq!(refused.id, "syntax-child-request-place");
+    assert!(
+        refused
+            .message
+            .contains("inside an element such as `column:`"),
+        "{refused}"
+    );
+    contract::compile(&page("column:\n      Clock()")).unwrap();
+}
+
 const SCREEN: &str = r#"routes nav:
   reader "/" Reader
 component App:

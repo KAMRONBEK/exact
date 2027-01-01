@@ -664,6 +664,8 @@ impl<
                             picture: None,
                             #[cfg(exact_timeouts)]
                             timeout: plan.request_timeout(decl.source),
+                            #[cfg(not(exact_core_product))]
+                            finite: true,
                         })
                     })
             } else if CALLS {

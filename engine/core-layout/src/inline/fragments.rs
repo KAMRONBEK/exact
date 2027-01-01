@@ -83,10 +83,7 @@ impl CoreLayoutDriver {
             texts.insert(child, (number, top));
         }
         #[cfg(exact_run_room)]
-        let (rooms, rtl) = (
-            self.text_runs.get(&paragraph)?,
-            meta.style.direction == Direction::Rtl,
-        );
+        let rooms = self.text_runs.get(&paragraph)?;
         // The parts of the texts by their baseline, left and right, without hanging white space. What
         // stands beside a text is in them.
         let mut parts: Vec<Part> = Vec::new();
@@ -133,7 +130,7 @@ impl CoreLayoutDriver {
             };
             #[cfg(exact_run_room)]
             for side in [0, 1] {
-                narrow(&mut parts, at[side], side, rtl, room[side][0]);
+                narrow(&mut parts, at[side], side, rooms, room[side][0]);
             }
             let lang = self.language(meta.style.typography().language);
             let [top, bottom] = extent(&text_style(meta.kind, &meta.style, lang).font)?;
@@ -170,7 +167,7 @@ impl CoreLayoutDriver {
             placed.push((*run, list));
             #[cfg(exact_run_room)]
             for side in [0, 1] {
-                narrow(&mut parts, at[side], side, rtl, room[side][1]);
+                narrow(&mut parts, at[side], side, rooms, room[side][1]);
             }
         }
         Some(placed)
@@ -178,10 +175,11 @@ impl CoreLayoutDriver {
 }
 
 /// Takes what stands before a text from its first line (`side` 0), or what stands after it from its last
-/// (1), in the direction of the paragraph.
+/// (1), in the direction of the element that has the room.
 #[cfg(exact_run_room)]
-fn narrow(parts: &mut [Part], text: Option<usize>, side: usize, rtl: bool, by: i32) {
-    let own = |part: &&mut Part| Some(part.3) == text;
+fn narrow(parts: &mut [Part], text: Option<usize>, side: usize, rooms: &[OwnedTextRun], by: i32) {
+    let Some(text) = text else { return };
+    let own = |part: &&mut Part| part.3 == text;
     let mut lines = parts.iter_mut().filter(own).map(|part| part.0);
     let line = match side {
         0 => lines.next(),
@@ -192,7 +190,7 @@ fn narrow(parts: &mut [Part], text: Option<usize>, side: usize, rtl: bool, by: i
         .filter(own)
         .filter(|part| Some(part.0) == line);
     let by = LayoutUnit::from_raw(by);
-    if (side == 0) != rtl {
+    if (side == 0) != rooms[text].turned {
         let Some(part) = line.next() else { return };
         part.1 = part.1 + by;
     } else {

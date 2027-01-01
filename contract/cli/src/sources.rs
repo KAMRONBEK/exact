@@ -465,7 +465,11 @@ impl Loader<'_, '_> {
                     crate::modules::host_options(selected.as_ref().unwrap_or(&file), host)
                         .map_err(|errors| resolve(&self.sources, errors))?;
                 }
-                let normalized = contract_syntax::normalize_merged(&mut file);
+                let normalize = match self.cx.as_written {
+                    true => contract_syntax::normalize_authored,
+                    false => contract_syntax::normalize_merged,
+                };
+                let normalized = normalize(&mut file);
                 finish(&mut file, normalized).map_err(|all| resolve(&self.sources, all))?;
                 let selected = selected.and_then(|mut file| {
                     let normalized = contract_syntax::normalize_selected(&mut file);

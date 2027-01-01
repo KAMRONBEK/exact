@@ -218,6 +218,7 @@ fn a_late_answer_fails_the_read_and_a_late_page_is_not_sent() {
         assert_eq!(page.html.contains(">timeout:<"), status == 200);
         if status == 200 {
             assert_eq!(data(&page.html)["0"]["[\"7\"]"]["code"], "timeout");
+            assert_eq!(page.failures, ["item: timed out"]);
         }
     }
 }
@@ -311,7 +312,7 @@ fn a_page_without_a_host_for_its_source_leaves_the_read_to_the_browser() {
 }
 
 #[test]
-fn a_guard_that_reads_a_public_source_keeps_the_published_page() {
+fn a_guard_waits_for_the_answer_of_the_host() {
     let guarded = edit(&[
         (
             "render=request\n",
@@ -324,10 +325,49 @@ fn a_guard_that_reads_a_public_source_keeps_the_published_page() {
     ]);
     let app = format!("{APP}export async function access(): Promise<boolean> {{ return true; }}\n");
     let server = prepared(&guarded, &app, &["lookup", "access"]).unwrap();
-    let page = render_public(&server, "/details/7", LIMITS, no_get, |_| {
+    for allowed in [true, false] {
+        let asked = Mutex::new(Vec::new());
+        let page = ask(&server, LIMITS, |ask| {
+            asked.lock().unwrap().push(ask.source.to_owned());
+            Ok(match ask.source {
+                "access" => json!(allowed),
+                _ => json!({"title": "Lamp"}),
+            })
+        });
+        let asked = asked.into_inner().unwrap();
+        if allowed {
+            assert_eq!((page.status, &page.refusal), (200, &None));
+            assert!(page.html.contains(">Lamp</h1>"), "{page:?}");
+            assert_eq!(asked, ["access", "lookup"]);
+        } else {
+            assert_eq!((page.status, page.location.as_deref()), (302, Some("/")));
+            assert_eq!(asked, ["access"], "the item stays unread");
+        }
+    }
+    // Without an answer of the host the browser asks its guard.
+    assert!(render_interactive(&server, "/details/7", LIMITS, no_get).is_none());
+    let unnamed = prepared(&guarded, &app, &["lookup"]).unwrap();
+    let page = render_public(&unnamed, "/details/7", LIMITS, no_get, |_| {
         panic!("the browser asks its guard")
     });
     assert!(page.is_none());
+}
+
+/// The document holds the first page, and the browser asks `app.ts` for the next one.
+#[test]
+fn a_host_answers_the_first_page_of_a_list() {
+    let (paged, app) = paged();
+    let server = prepared(&paged, &app, &["lookup"]).unwrap();
+    let page = ask(&server, LIMITS, |ask| {
+        assert_eq!(ask.args, [json!("7")]);
+        Ok(json!({"title": "Lamp", "next": "two"}))
+    });
+    assert_eq!((page.status, &page.refusal), (200, &None));
+    assert!(page.html.contains(">Lamp</h1>"), "{page:?}");
+    assert!(page.left_out.is_empty());
+    let body = json!({"title": "Lamp", "next": "two"}).to_string();
+    let sent = json!({"0": {"[\"7\"]": {"status": 200, "body": body}}});
+    assert_eq!(data(&page.html), sent);
 }
 
 #[test]
@@ -338,9 +378,6 @@ fn preparation_refuses_a_name_that_a_host_cannot_answer() {
         ("component App:", "source lookup(id: string) -> Detail:\n  url \"https://shop.example/api/{id}\"\ncomponent App:"),
     ]);
     assert!(refusal(&http, "lookup").contains("only a function of app.ts"));
-    let (paged, app) = paged();
-    let error = prepared(&paged, &app, &["lookup"]).err().unwrap();
-    assert!(error.contains("the pages of lookup()"), "{error}");
     let live = live();
     let error = prepared_with(SHARED, &live, &[("app.ts", APP)], &["lookup"])
         .err()
@@ -466,7 +503,13 @@ fn published(manifest: &str, source: &str, files: &[(&str, &str)]) -> String {
     let app = app_of(manifest, source, files);
     let out = tempfile::tempdir().unwrap();
     crate::tests::publish(app.path(), out.path());
-    let mut pending = vec![out.path().to_owned()];
+    let text = texts(out.path());
+    assert!(text.contains("function readAnswers("));
+    text
+}
+
+fn texts(out: &std::path::Path) -> String {
+    let mut pending = vec![out.to_owned()];
     let mut text = String::new();
     while let Some(path) = pending.pop() {
         if path.is_dir() {
@@ -475,18 +518,21 @@ fn published(manifest: &str, source: &str, files: &[(&str, &str)]) -> String {
             text += &script;
         }
     }
-    assert!(text.contains("function readAnswers("));
     text
 }
 
-/// The reader finds the answers of a host, and lets the first turn ask again for the reads of a queue.
+/// The reader finds the answers of a host, lets the first turn ask again for the reads of a queue,
+/// and finds the first page of a list of `app.ts`.
 #[test]
 fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
     let reader = [
         "row.signature??row.lastKey",
         "row.lastKey=row.signature=row.previousArgs=null",
+        "JSON.stringify(entry.request.pageArgs)",
     ];
     let (paged, pages) = paged();
+    let source = "source lookup(id: string) -> Detail:\n  url \"https://shop.example/api/{id}\"\ncomponent App:";
+    let http = paged.replacen("component App:", source, 1);
     let live = live();
     let mut wrong = Vec::new();
     for (what, manifest, source, files, parts) in [
@@ -495,31 +541,32 @@ fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
             MANIFEST,
             FIXTURE,
             &[("app.ts", APP)][..],
-            [true; 2],
+            [true, true, false],
         ),
         (
             "dataActor",
             SHARED,
             &live,
             &[("app.ts", APP)],
-            [false, true],
+            [false, true, false],
         ),
         (
             "pages",
             MANIFEST,
             &paged,
             &[("app.ts", &*pages)],
-            [false; 2],
+            [false, false, true],
         ),
-        ("app.rs", MANIFEST, FIXTURE, &[("app.rs", RUST)], [false; 2]),
+        ("pages of a GET", MANIFEST, &http, &[], [false; 3]),
+        ("app.rs", MANIFEST, FIXTURE, &[("app.rs", RUST)], [false; 3]),
         (
             "modules/web",
             OWNED,
             &live,
             &[("modules/web/index.mjs", MODULE)],
-            [false; 2],
+            [false; 3],
         ),
-        ("package", PACKAGES, PACKAGE, &[], [false; 2]),
+        ("package", PACKAGES, PACKAGE, &[], [false; 3]),
     ] {
         let text = published(manifest, source, files);
         let found = reader.map(|part| text.contains(part));
@@ -528,6 +575,25 @@ fn an_app_publishes_only_the_parts_of_the_reader_that_its_reads_need() {
         }
     }
     assert_eq!(wrong, []);
+}
+
+/// A fragment opens no document with answers, so its gates are those of any other app.
+#[test]
+fn only_an_app_that_opens_documents_has_gates_for_a_number_that_is_not_finite() {
+    let (source, pages) = paged();
+    let app = app_of(MANIFEST, &source, &[("app.ts", &pages)]);
+    for (fragment, expected) in [(None, true), (Some("app".to_owned()), false)] {
+        let out = tempfile::tempdir().unwrap();
+        let mut options = crate::tests::options(app.path(), out.path());
+        options.fragment = fragment;
+        let built = crate::build(&options);
+        assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+        let text = texts(out.path());
+        assert!(text.contains("source argument is not finite"));
+        for part in ["pageAny", "pageSame("] {
+            assert_eq!(text.contains(part), expected, "{part}");
+        }
+    }
 }
 
 #[test]

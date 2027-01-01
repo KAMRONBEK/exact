@@ -366,6 +366,7 @@ pub(crate) fn symbols_in(
     let strings = crate::strings::load(&root, path);
     let tables = strings.as_ref().ok().cloned().flatten();
     let mut refused = sources::Refused::default();
+    cx.as_written = true;
     let (file, sources) = match sources::load_partial_in(cx, path, &src, &root, &mut refused) {
         Ok(loaded) => loaded,
         Err(all) => {

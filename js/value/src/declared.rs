@@ -514,7 +514,7 @@ impl Visit for GqlErrors {
 }
 
 fn project_dom(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
-    let source = plan.str(plan.sources[row.source.0 as usize].name);
+    let source = exact_plan::authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     let json: Json = serde_json::from_slice(body).map_err(|e| {
         Error::Data(
             format!("{source}: the reply is not JSON: {e}"),
@@ -544,7 +544,7 @@ pub fn project(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Resul
 }
 
 fn project_all(plan: &Plan, row: &FetchesRow, ty: TypesId, body: &[u8]) -> Result<Value, Error> {
-    let source = plan.str(plan.sources[row.source.0 as usize].name);
+    let source = exact_plan::authored_source(plan.str(plan.sources[row.source.0 as usize].name));
     let is_graphql = plan.str(row.body) == "graphql";
     let pointer = plan.str(row.pointer);
     // The tree handles selections that also need the same value for GraphQL

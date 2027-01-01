@@ -140,7 +140,7 @@ Open `hello-site/index.html` in your browser. You should see **Hello world**. Af
 
 ## Run the app
 
-Run `exact dev` in the app's directory. It builds the app, serves the web build at a local address such as `http://127.0.0.1:8765` and rebuilds after each saved change. Open pages reload when the site changes. Open the address to see **Hello world**. While it runs, press a key to open the app on another platform.
+Run `exact dev` in the app's directory. It builds the app, serves the web build at a local address such as `http://127.0.0.1:8765` and rebuilds after each saved change. Open pages reload when the site changes. If you save again during a build, the pages wait for the newest save. While saves keep coming, a version appears every few seconds. Open the address to see **Hello world**. While it runs, press a key to open the app on another platform.
 
 | Key | Action |
 | --- | --- |

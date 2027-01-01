@@ -132,7 +132,7 @@ pub struct Session {
     #[cfg(all(exact_native, exact_geometry_observers))]
     sizes: sizes::Sizes,
     /// The last answer of `take_shown_surfaces`.
-    #[cfg(all(exact_native, any(exact_android_surfaces, test)))]
+    #[cfg(all(exact_native, any(exact_android_surfaces, exact_android_world, test)))]
     shown_surfaces: Vec<u8>,
     #[cfg(test)]
     seed_drop_quiet_interval: bool,

@@ -736,6 +736,41 @@ fn rust_sources_watch_a_workspace_above_the_app() {
 }
 
 #[test]
+fn a_preload_needs_an_app_ts_that_the_page_bundles() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path().join("app");
+    copy_fixture(&app, RESOURCE);
+    let out = temp.path().join("out");
+    let publish_with = |modules: &str| {
+        let manifest = format!(
+            r#"{{"app":{{"id":"org.exact.fixture.data","name":"Letter count"}},{modules}"web_module_preload":["./letter"]}}"#
+        );
+        fs::write(app.join("app.json"), manifest).unwrap();
+        publish(&app, &out, false)
+    };
+    let refused = |modules: &str| {
+        let result = publish_with(modules);
+        let message = &result.findings[0].message;
+        let names = message.contains("web_module_preload") && message.contains("app-sources");
+        assert!(result.exit_code != 0 && names, "{message}");
+        assert!(!out.exists());
+    };
+    let trusted = r#""modules":["app-sources"],"#;
+    refused("");
+    let entry = app.join("modules/web/index.mjs");
+    fs::create_dir_all(entry.parent().unwrap()).unwrap();
+    fs::write(&entry, "export const countLetters = () => 3").unwrap();
+    refused(trusted);
+
+    fs::remove_dir_all(app.join("modules")).unwrap();
+    fs::write(app.join("letter.ts"), "export const letter = 'a'").unwrap();
+    let source = "export async function countLetters(text: string) { return text.split((await import('./letter')).letter).length }";
+    fs::write(app.join("app.ts"), source).unwrap();
+    let result = publish_with(trusted);
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+}
+
+#[test]
 fn seeded_app_sources_reject_unchecked_inputs_before_publication() {
     let temp = tempfile::tempdir().unwrap();
     let app = temp.path().join("app");

@@ -443,8 +443,10 @@ than the beta still needs that reason answered.
   iOS and macOS providers that borrow a read-only URL for one async
   operation and release a picked file passed to the call. This includes
   Finder drops on macOS. A macOS provider can also read a finished voice
-  note again until the session ends. General temporary writes stay
-  unavailable on macOS.
+  note again until the session ends. Under the same waiver the owner
+  released macOS providers that write their own files with the app’s
+  unscoped `fs.write` grant. Removing session files with `removeFile`
+  stays unavailable on macOS.
 
 - **Video recording on Android, iOS, macOS and the web** (LLP 1172.008.000 §3.5). The owner waiver of
   2026-12-23 covers `startVideoRecording` and `stopVideoRecording` in an

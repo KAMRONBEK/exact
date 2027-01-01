@@ -63,6 +63,9 @@ pub extern "C" fn parse(
             let style = |text| exact_markdown::style(text, None);
             #[cfg(editor)]
             let style = |text| {
+                // A captured table would link the recognizer into a reader without atoms.
+                #[cfg(not(read))]
+                let atoms = exact_markdown::Atoms::empty();
                 if cell {
                     exact_markdown::style_cell(text, atoms)
                 } else {

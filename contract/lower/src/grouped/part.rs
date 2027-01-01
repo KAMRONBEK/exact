@@ -330,7 +330,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
             // A control's lines are its label, in its own colour.
             match tag.as_str() {
                 "button" | "link" => with(child, margins),
-                _ => stack_of_lines(child, margins),
+                _ => stack_of_lines(child, margins, class),
             }
         }
         // The row's one part, a box the author laid its content out in (a button's face in a

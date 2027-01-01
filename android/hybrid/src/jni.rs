@@ -224,6 +224,8 @@ const FN_GET_FLOAT_ARRAY_REGION: usize = 205;
 #[cfg(any(not(exact_no_gestures), feature = "clipboard-writer", exact_wakelock))]
 const FN_SET_LONG_ARRAY_REGION: usize = 212;
 const FN_SET_FLOAT_ARRAY_REGION: usize = 213;
+#[cfg(any(exact_exit_motion, not(exact_no_gestures)))]
+const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
@@ -1066,11 +1068,25 @@ session_jni!(Java_exact_android_Native_setSurfaceRecord(
     u8::from(session.set_surface_record(&target, &payload))
 });
 
+#[cfg(all(exact_native, exact_android_world))]
+session_jni!(Java_exact_android_WorldMotionNative_shown(
+    env, session: &mut Session
+) -> JByteArray, fallback(ptr::null_mut()) {
+    match session.take_shown_surfaces() {
+        Some(rows) => new_byte_array(env, &rows),
+        None => ptr::null_mut(),
+    }
+});
+
 #[cfg(exact_android_world)]
-session_jni!(Java_exact_android_WorldMotionNative_pending(
+session_jni!(Java_exact_android_WorldMotionNative_target(
     _env, session: &Session
-) -> JBoolean, fallback(0) {
-    u8::from(session.engine.motion_target().is_some())
+) -> JLong, fallback(-1) {
+    match session.engine.motion_target() {
+        None => -1,
+        Some(None) => -2,
+        Some(Some(node)) => JLong::from(node),
+    }
 });
 
 #[cfg(exact_android_world)]

@@ -17,6 +17,7 @@ use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+mod kept;
 mod links;
 
 const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
@@ -26,6 +27,7 @@ const MAX_STAGE_CACHE_ENTRIES: usize = 2_048;
 #[derive(Default)]
 pub(super) struct StageCache {
     modules: HashMap<PathBuf, CachedModule>,
+    last: Option<kept::Stage>,
     #[cfg(test)]
     hits: usize,
     #[cfg(test)]
@@ -123,6 +125,8 @@ pub(super) struct CheckerWork {
     pub(super) table: bool,
     pub(super) runtime_table: bool,
     pub(super) mounts: SourceMounts,
+    /// Whether the next build may start from this stage.
+    pub(super) kept: bool,
     bytes: u64,
     expands_types: bool,
 }
@@ -290,10 +294,24 @@ pub(super) fn stage(
 pub(super) fn stage_cached(
     app: &Path,
     entry: &str,
-    roots: Option<&mut PackageRoots>,
-    probes: Option<&mut BTreeSet<PathBuf>>,
-    cache: Option<&mut StageCache>,
+    mut roots: Option<&mut PackageRoots>,
+    mut probes: Option<&mut BTreeSet<PathBuf>>,
+    mut cache: Option<&mut StageCache>,
 ) -> Result<Snapshot, BuildError> {
+    let kept = cache.as_ref().is_some_and(|cache| cache.last.is_some());
+    let first = stage_inner(
+        app,
+        entry,
+        None,
+        roots.as_deref_mut(),
+        probes.as_deref_mut(),
+        cache.as_deref_mut(),
+    );
+    if first.is_ok() || !kept || cache.as_ref().is_some_and(|cache| cache.last.is_some()) {
+        return first;
+    }
+    // The kept stage can be the cause, as when a folder took the name of a file or a name changed
+    // its case. That failure dropped it, so this starts an empty one.
     stage_inner(app, entry, None, roots, probes, cache)
 }
 
@@ -303,9 +321,13 @@ fn stage_inner(
     deps: Option<&Path>,
     roots: Option<&mut PackageRoots>,
     mut probes: Option<&mut BTreeSet<PathBuf>>,
-    cache: Option<&mut StageCache>,
+    mut cache: Option<&mut StageCache>,
 ) -> Result<Snapshot, BuildError> {
-    let stage = tempfile::tempdir()?;
+    let last = cache.as_mut().and_then(|cache| cache.last.take());
+    let (stage, staged_before) = match last {
+        Some(last) => (last.dir, last.files),
+        None => (tempfile::tempdir()?, BTreeMap::new()),
+    };
     let app = app.canonicalize()?;
     let dep_root = deps
         .map(|root| dependency_directory(root).canonicalize())
@@ -325,8 +347,10 @@ fn stage_inner(
         locals: BTreeMap::new(),
         work: CheckerWork {
             mounts,
+            kept: cache.is_some(),
             ..Default::default()
         },
+        staged_before,
         queue: VecDeque::new(),
         probes,
         arena: Allocator::default(),
@@ -335,30 +359,11 @@ fn stage_inner(
         digests,
     };
 
-    let entry_rel = normalize_relative(Path::new(entry))
-        .ok_or_else(|| bundle_error(format!("input {:?} is outside the staged sources", entry)))?;
-    if is_reserved_top_level(&entry_rel) || !stager.is_existing_file(&entry_rel) {
-        return Err(bundle_error(format!(
-            "input {:?} is outside the staged sources",
-            entry
-        )));
+    if let Err(error) = stager.stage_all(entry) {
+        return Err(stager.keep_refused(stage, error));
     }
-    stager.stage_app_package_jsons(&entry_rel)?;
-    stager.enqueue_file(&entry_rel)?;
-    stager.drain()?;
-    for (id, runtime) in &stager.locals {
-        // A standard declaration ships with the toolchain, not the app.
-        if let (Some(paths), true) = (&mut stager.probes, id.starts_with("local/")) {
-            paths
-                .extend(exact_module_schema::local::inputs(&stager.app, id).map_err(bundle_error)?);
-        }
-        crate::local::stage(
-            &stager.app,
-            &stager.stage,
-            id,
-            *runtime,
-            stager.digests.as_mut(),
-        )?;
+    if let (Some(files), false) = (&stager.digests, stager.staged_before.is_empty()) {
+        kept::remove_others(stage.path(), files)?;
     }
     Ok(Snapshot {
         dir: stage,
@@ -384,9 +389,36 @@ struct Stager<'a> {
     probe_buf: PathBuf,
     cache: Option<&'a mut StageCache>,
     digests: Option<BTreeMap<PathBuf, [u8; 32]>>,
+    /// The files that a kept stage has, with the digests of their contents.
+    staged_before: BTreeMap<PathBuf, [u8; 32]>,
 }
 
 impl Stager<'_> {
+    fn stage_all(&mut self, entry: &str) -> Result<(), BuildError> {
+        let entry_rel = normalize_relative(Path::new(entry)).ok_or_else(|| {
+            bundle_error(format!("input {:?} is outside the staged sources", entry))
+        })?;
+        if is_reserved_top_level(&entry_rel) || !self.is_existing_file(&entry_rel) {
+            return Err(bundle_error(format!(
+                "input {:?} is outside the staged sources",
+                entry
+            )));
+        }
+        self.stage_app_package_jsons(&entry_rel)?;
+        self.enqueue_file(&entry_rel)?;
+        self.drain()?;
+        for (id, runtime) in &self.locals {
+            // A standard declaration ships with the toolchain, not the app.
+            if let (Some(paths), true) = (&mut self.probes, id.starts_with("local/")) {
+                paths.extend(
+                    exact_module_schema::local::inputs(&self.app, id).map_err(bundle_error)?,
+                );
+            }
+            crate::local::stage(&self.app, &self.stage, id, *runtime, self.digests.as_mut())?;
+        }
+        Ok(())
+    }
+
     fn resolve_source_into(&self, rel: &Path, out: &mut PathBuf) -> Option<&Path> {
         out.clear();
         let mut comps = rel.components();
@@ -526,9 +558,6 @@ impl Stager<'_> {
             )));
         }
         let dest = self.stage.join(rel);
-        if let Some(parent) = dest.parent() {
-            fs::create_dir_all(parent)?;
-        }
         if let Ok(source_type) = SourceType::from_path(&dest) {
             let mut text = fs::read_to_string(&canonical)?;
             let refs = if let (Some(cache), Some(digests)) = (&mut self.cache, &mut self.digests) {
@@ -540,17 +569,18 @@ impl Stager<'_> {
                 self.arena.reset();
                 scan_module(&self.arena, &mut text, source_type)?
             };
-            fs::write(&dest, &text)?;
+            self.write(rel, &dest, text.as_bytes())?;
             self.work.account(text.len());
             self.work.expands_types |= refs.expands_types;
             Ok(Some(refs))
         } else if let Some(digests) = &mut self.digests {
             let bytes = fs::read(&canonical)?;
-            fs::write(&dest, &bytes)?;
-            self.work.bytes = self.work.bytes.saturating_add(bytes.len() as u64);
             digests.insert(rel.to_path_buf(), Sha256::digest(&bytes).into());
+            self.write(rel, &dest, &bytes)?;
+            self.work.bytes = self.work.bytes.saturating_add(bytes.len() as u64);
             Ok(None)
         } else {
+            fs::create_dir_all(dest.parent().expect("a file in the stage"))?;
             let copied = fs::copy(&canonical, &dest)?;
             self.work.bytes = self.work.bytes.saturating_add(copied);
             Ok(None)

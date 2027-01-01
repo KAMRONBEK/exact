@@ -234,6 +234,21 @@ Methods take positional arguments and may return promises. Contract checks the r
 
 A committed reply can feed a new read, even when the two reads change roles after navigation. Exact checks each key again before dispatch. Include the team or grant in the request key and check `current(read)` and the grant in the reply before using private data. Keep each chain of requests finite. A cycle through pending flags, page gates or derives still fails the order check. See [the stream and file tests](tests/app-data-browser.test.mjs).
 
+#### Download a lazy import early
+
+A helper behind `await import("./src/editor")` is downloaded when a source first calls it. If people are likely to need it soon after the page opens, name it in `app.json`:
+
+```json
+{
+  "modules": ["app-sources"],
+  "web_module_preload": ["./src/editor"]
+}
+```
+
+Once the page has loaded and is idle, or at most two seconds later, the browser downloads that file and the files it imports statically, at low priority. They run at the `import()`, as before. Write the import as `app.ts` does. If another file has the `import()`, give the path from the directory of `app.ts`. The build refuses a name that no `import()` has.
+
+Name only what most visits use, because the page downloads these files even if nobody needs them. With the browser's data saver on, the page downloads them at the `import()`. The setting needs lazy imports in files of their own. The build refuses it with account operations, `dataActor` or the `vision` package, which keep `app.ts` in one file, and with a `modules/web` entry.
+
 ### Read how a share ended
 
 Send `share` to a mutation of a string when the app has something to do afterwards. It takes the same arguments as the command, by name.
@@ -626,7 +641,7 @@ If the text or its faces change in the page, set `"web_live_markdown": true` as 
 
 ## Edit plain text with mentions
 
-Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.`, the period stays outside the pill. A face for the whole token wins, so you can also name a file such as `@src/lib.rs`.
+Declare a prefix and supply a face keyed by the full source token. In a Markdown `text` or a `textarea`, a token can start a line or follow whitespace. It needs no space after it. Here the page shows `Hi` followed by the pill `Ada`. In `Hi @ada.` and `请找 @ada，谢谢`, the punctuation [stays outside the pill](../docs/site/pages/contract-grammar.md#atoms). The longest face wins, so you can also name a file such as `@src/lib.rs`.
 
 ```contract
 atom mention prefix="@" role="none"

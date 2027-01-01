@@ -45,6 +45,14 @@ private final class UIKitPlacement: AppliedPlacement {
   var coast: (revision: UInt64, range: ClosedRange<Double>?)?
   private var shifted: [(layer: CALayer, position: CGPoint)] = []
 
+  // Keep the layer positions and the scroll offset in the same frame.
+  private func withoutRowActions(_ move: () -> Void) {
+    let previous = CATransaction.disableActions()
+    CATransaction.setDisableActions(true)
+    defer { CATransaction.setDisableActions(previous) }
+    move()
+  }
+
   // Move only the mounted content. UIKit positions the scroll indicator separately.
   func shiftRows(_ scroll: UIScrollView, _ host: SessionView, by shift: CGFloat) {
     guard shift != 0, shifted.isEmpty else { return }
@@ -64,9 +72,12 @@ private final class UIKitPlacement: AppliedPlacement {
       let limit = max(0, height - translation)
       if scroll.listSize != limit { scroll.listSize = limit }
     }
-    for layer in layers {
-      shifted.append((layer, layer.position))
-      if listAcross(scroll) { layer.position.x += shift } else { layer.position.y += shift }
+    let across = listAcross(scroll)
+    withoutRowActions {
+      for layer in layers {
+        shifted.append((layer, layer.position))
+        if across { layer.position.x += shift } else { layer.position.y += shift }
+      }
     }
   }
 
@@ -79,7 +90,9 @@ private final class UIKitPlacement: AppliedPlacement {
   func restoreRows() {
     translation = 0
     guard !shifted.isEmpty else { return }
-    for (layer, position) in shifted { layer.position = position }
+    withoutRowActions {
+      for (layer, position) in shifted { layer.position = position }
+    }
     shifted.removeAll(keepingCapacity: true)
   }
 

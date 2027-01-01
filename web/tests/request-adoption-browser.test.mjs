@@ -295,6 +295,52 @@ for (const session of ['public-paged', 'public-stream', 'public-shared']) test('
   assert.ok(await kept(page), 'the page keeps its nodes');
 }, {...details, session}), 30000);
 
+test('a list of the host opens with its first page, and app.ts answers the next one', () => visit(async (page, reads) => {
+  assert.equal(await page.evaluate(() => window.first.text), 'Host 7');
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+  await page.locator('[data-testid="more"]').click();
+  await reads('title', 'Host 7 Browser two');
+  await reads('more', 'End');
+}, {...details, session: 'public-pages'}), 30000);
+
+test('a guard has the answer of its host, and app.ts is not called', () => visit(async (page, reads) => {
+  assert.deepEqual(await page.evaluate(() => [window.first.text, window.first.opacity]), ['Host 7', '1']);
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('title', 'Host 7');
+  assert.ok(await kept(page), 'the page keeps its nodes');
+}, {...details, session: 'public-guarded'}), 30000);
+
+for (const [session, id, text, options = {}] of [
+  ['numbered', 'left', 'Ask in the shop'],
+  ['numbered-with', 'left', 'Ask in the shop'],
+  ['numbered-paged', 'left', 'Ask in the shop'],
+  ['numbered-pages', 'count', 'No reviews'],
+  ['public-numbered', 'cost', 'No price', details],
+  ['public-numbered-paged', 'cost', 'No price', details],
+  ['public-numbered-pages', 'cost', 'No price', details],
+]) test('the browser does not ask for a read that failed for its argument: ' + session, () => visit(async (page, reads) => {
+  await reads(id, text);
+  for (const saved of ['Saved', 'Save']) {
+    await page.locator('[data-testid="save"]').click();
+    await reads('save', saved);
+  }
+  await reads(id, text);
+  assert.ok(await kept(page), 'the page keeps its nodes');
+  assert.deepEqual(asked, []);
+}, {...options, session}), 30000);
+
+test('a press that asks with a number that is not finite is refused, and nothing is sent', () => visit(async (page, reads) => {
+  await page.locator('[data-testid="again"]').click();
+  await page.locator('[data-testid="save"]').click();
+  await reads('save', 'Saved');
+  await reads('left', '3 left');
+  assert.deepEqual(asked, []);
+}, {session: 'numbered-later'}), 30000);
+
 test('a page of another address calls app.ts', () => visit((_, reads) => reads('title', 'Browser 8'), {...details, address: '/details/8'}), 30000);
 
 const stale = html => html.replace(/ data-exact-plan="\w+"/, ' data-exact-plan="0"');

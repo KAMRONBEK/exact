@@ -7,7 +7,7 @@ use crate::tags::{self, AttrTarget};
 use crate::{err, LowerError, Lowerer};
 use contract_syntax::class::{self, ClassError};
 use contract_syntax::state::state_of;
-use contract_syntax::{Attr, Expr, Node, Span};
+use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use exact_kernel_style::StyleId;
 
 pub(super) fn omitted_style_rows(
@@ -159,6 +159,21 @@ pub fn rows<'s>(
     unwritten: &[(StyleId, Expr)],
 ) -> Result<Option<(String, Vec<Attr>)>, LowerError> {
     rows_mapped(attrs, &[], style, unwritten, &[], None, None)
+}
+
+/// Finds a style's rows among `styles` by its name.
+pub(crate) fn named<'s>(styles: &'s [StyleDecl]) -> impl Fn(&str) -> Option<&'s [Attr]> {
+    move |name| {
+        let style = styles.iter().find(|s| s.name == name)?;
+        Some(style.attrs.as_slice())
+    }
+}
+
+/// The rows that the class of `attrs` can give, of each arm of a choice. A
+/// class the build refuses gives none.
+pub(crate) fn classed(attrs: &[Attr], styles: &[StyleDecl]) -> Vec<Attr> {
+    let class = rows(attrs, &named(styles), &[]).ok().flatten();
+    class.map(|(_, rows)| rows).unwrap_or_default()
 }
 
 // Keep automatic side clearance when no overflow policy is authored, when only y

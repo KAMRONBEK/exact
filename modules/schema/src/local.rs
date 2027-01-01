@@ -248,6 +248,19 @@ pub fn permits_launch_file(manifest: &Value) -> bool {
     manifest["file_handlers"].get(0).is_some() && approves(manifest, "fs.read doc:/")
 }
 
+/// A path grant can constrain a host operation, but Swift writes directly as the app.
+pub fn check_macos_write(manifest: &Value, id: &str) -> Result<(), String> {
+    if grant_lines(manifest).any(|line| line == "fs.write") {
+        return Ok(());
+    }
+    Err(format!(
+        "Add `fs.write` without a path to grants in app.json for `{id}`. \
+         Exact cannot restrict a macOS provider’s own writes to a path. \
+         To release a picked file, replace `requires fs.write` with `requires fs.read`, \
+         grant `fs.read app:/tmp` and call `releasePickedFile`."
+    ))
+}
+
 /// Whether an app grants its provider access to the session's temporary files.
 pub fn permits_temporary_files(manifest: &Value, name: &str) -> bool {
     use exact_grants::{GrantSet, Operation};

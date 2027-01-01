@@ -61,7 +61,7 @@ impl Bindings {
             linked.hide_browser_entries(stage)?;
         } else {
             packages = TurnedOff::read(stage)?;
-            if packages.values().any(|package| !package.names.is_empty()) {
+            if TurnedOff::any(&packages) {
                 fs::write(stage.join(EMPTY), "module.exports = {};\n")?;
             }
         }
@@ -215,6 +215,11 @@ impl Bindings {
     }
 }
 
+/// Whether a `package.json` in `stage` makes [`Bindings::link`] write into the modules.
+pub(crate) fn turns_off(stage: &Path) -> Result<bool, BuildError> {
+    Ok(TurnedOff::any(&TurnedOff::read(stage)?))
+}
+
 /// What the `browser` field of a package sets to `false`.
 struct TurnedOff {
     names: BTreeSet<String>,
@@ -248,6 +253,10 @@ impl TurnedOff {
             );
         }
         Ok(packages)
+    }
+
+    fn any(packages: &BTreeMap<PathBuf, Self>) -> bool {
+        packages.values().any(|package| !package.names.is_empty())
     }
 
     /// Whether `file` of the package in `dir` gets nothing for its import `id`.

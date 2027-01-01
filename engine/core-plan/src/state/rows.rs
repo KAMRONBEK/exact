@@ -134,6 +134,18 @@ pub(crate) struct Patch {
     all_replaced: bool,
 }
 
+impl Patch {
+    fn appends_to(&self, kept: &[Kept]) -> bool {
+        let len = kept.len();
+        if let Some(runs) = &self.runs {
+            return runs.len > len && runs.runs == [(0, 0, len)];
+        }
+        self.order.as_ref().is_some_and(|order| {
+            order.len() > len && order[..len].iter().eq(kept.iter().map(|k| &k.identity))
+        })
+    }
+}
+
 pub(crate) enum Failure {
     Trap(Trap),
     Fault(CoreFault),
@@ -978,11 +990,14 @@ impl Rows {
                 }
             }
         }
+        let mut before_append = None;
         if let Some(hook) = program.hook {
-            // A changed order leaves the kept windows' document positions stale: the whole
-            // render visits each window in the new order.
+            // Only an append preserves every kept window's document position.
             if (patch.order.is_some() || patch.runs.is_some()) && hook.borrow().schedules() {
-                return Ok(None);
+                if !patch.appends_to(&self.kept) {
+                    return Ok(None);
+                }
+                before_append = Some(hook);
             }
             let mut under = Vec::new();
             for (keyed, index) in &render {
@@ -1070,6 +1085,11 @@ impl Rows {
             if let Some((hook, slot)) = program.hook.zip(old.and_then(|k| k.slots.first().copied()))
             {
                 hook.borrow().before_kept(p, slot, None, scope, turn)?;
+            } else if let Some(hook) = before_append.take() {
+                // The first new row has no slot yet. Charge earlier windows before its body runs.
+                let at = self.before + index as u32;
+                hook.borrow()
+                    .before_kept(p, parent, Some(at), scope, turn)?;
             }
             let (r, nested) = program.render(
                 p,

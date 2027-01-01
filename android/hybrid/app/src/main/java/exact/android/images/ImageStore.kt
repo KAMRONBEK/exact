@@ -711,7 +711,8 @@ class ImageStore(
                 }
                 if (reply.status == 304 && revalidating != null) {
                     // These headers can forbid to keep the file.
-                    val bytes = revalidating.read() ?: return@execute startNetworkFetch(flight, priority, null)
+                    val bytes = revalidating.read(unchanged = true)
+                        ?: return@execute startNetworkFetch(flight, priority, null)
                     diskCache.refreshMetadataAsync(flight.url, revalidating, reply.headers)
                     if (!enqueueDecode(priority) {
                             try {
