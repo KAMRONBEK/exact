@@ -887,7 +887,7 @@ fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
     let port = url
         .port_or_known_default()
         .ok_or_else(|| format!("no default port for `{}`", url.scheme()))?;
-    Ok(Origin::new(url.scheme(), host, port))
+    served(Origin::new(url.scheme(), host, port))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -941,7 +941,16 @@ fn origin(target: &str, wildcard: bool) -> Result<Origin, String> {
         .ok_or("invalid URL origin")?
         .parse()
         .map_err(|_| "invalid URL port")?;
-    Ok(Origin::new(scheme, host, port))
+    served(Origin::new(scheme, host, port))
+}
+
+/// No server has port 0 ([RFC 6335 §6](https://www.rfc-editor.org/rfc/rfc6335#section-6)). A client
+/// that takes it for a missing port would connect to one that no grant names.
+fn served(origin: Origin) -> Result<Origin, String> {
+    if origin.port == 0 {
+        return Err("no server has port 0".into());
+    }
+    Ok(origin)
 }
 
 /// Secret and storage scope names (Ibex's design record 0069 and 0070).
@@ -1416,5 +1425,26 @@ mod tests {
             Origin::new("https", "api.example", 443)
         );
         assert!(origin_of("https://..site.example").is_err());
+    }
+
+    #[test]
+    fn port_zero_names_no_server() {
+        for url in [
+            "ws://127.0.0.1:0",
+            "wss://[::1]:0/feed",
+            "https://api.example:00",
+        ] {
+            let why = origin_of(url).unwrap_err();
+            assert!(why.contains("port 0"), "{url}: {why}");
+        }
+        for grant in [
+            "net.websocket ws://127.0.0.1:0",
+            "net.fetch https://*.site.example:0",
+        ] {
+            assert!(GrantSet::parse(grant).is_err(), "{grant}");
+        }
+        // An empty port is the default one, and no URL has a larger one than 65535.
+        assert_eq!(origin_of("ws://api.example:").unwrap().port, 80);
+        assert!(origin_of("ws://api.example:65536").is_err());
     }
 }

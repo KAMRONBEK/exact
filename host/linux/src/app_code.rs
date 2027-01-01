@@ -522,11 +522,14 @@ impl AppCode {
                             grants,
                             cfg.clone(),
                         )?;
-                        let transfers = crate::library_http::open_transfers_with_grants(
-                            transfer_root.clone(),
-                            grants,
-                        )
-                        .ok();
+                        let transfers = cfg
+                            .identity
+                            .transfers
+                            .window(transfer_root.clone(), grants, make_client.clone())
+                            .ok()
+                            .map(|backend| {
+                                backend as Arc<dyn exact_service_http::BackgroundTransferBackend>
+                            });
                         let (make_http, http_closes) =
                             exact_library_session::network::Network::new_with_options(
                                 grants,

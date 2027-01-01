@@ -159,7 +159,7 @@ final class MacStatusItems: NSObject {
       sender.isEnabled, let generation = generations[id],
       host.snapshot?.acceptsTarget(id, generation: generation) == true
     else { return }
-    _ = host.performAccessiblePress(id)
+    _ = host.performAccessiblePress(id, nativeButton: true)
   }
 
   @objc private func selectRow(_ sender: NSMenuItem) {

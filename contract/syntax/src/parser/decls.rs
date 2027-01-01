@@ -83,7 +83,9 @@ impl Parser<'_> {
         if self.clause_ahead("refreshes", &mut continued) {
             self.bump();
             loop {
-                refreshes.push(self.ident()?);
+                let refreshed = self.ident()?;
+                self.not_of_a_store(&refreshed.0, "refreshes")?;
+                refreshes.push(refreshed);
                 if !self.eat_punct(",") {
                     break;
                 }

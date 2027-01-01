@@ -1,6 +1,6 @@
-check = "RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement --cfg exact_key_routes --cfg exact_app_library' cargo test -p exact-apple-session --features ibex-carrier --test core_product"
+check = "RUSTFLAGS='--cfg exact_core_product --cfg exact_core_dynamic --cfg exact_android_placement --cfg exact_key_routes --cfg exact_app_library' cargo test -p exact-apple-product-tests --features ibex-carrier --test core_product"
 gate = false
 platform = "macos"
-package = "exact-apple-session"
-paths = ["app-library/slab", "engine/core-engine/src/data.rs"]
+package = "exact-apple-product-tests"
+paths = ["apple/product-tests", "app-library/slab", "engine/core-engine/src/data.rs"]
 reason = "The engine of a release app presents the scenes that its host expects and shows the tables that compiled app code answers (LLP 1190 C8, LLP 1279 D4)."

@@ -39,13 +39,12 @@ final class MacTitleSegments: MacSegments {
     let menu = NSMenu()
     menu.autoenablesItems = false
     for (i, tab) in tabs.enumerated() {
-      let icon = tab.symbolName.flatMap {
-        macTemplateIcon($0, 17)
-          ?? NSImage(systemSymbolName: $0, accessibilityDescription: tab.title)
-      }
-      setLabel(icon == nil ? tab.title : "", forSegment: i)
+      let icon = tab.icon
+      // The overflow title includes the accessible name when the tab has no visible text.
+      let caption = icon == nil ? tab.title : tab.detail ?? ""
+      setLabel(caption, forSegment: i)
       setImage(icon, forSegment: i)
-      setToolTip(tab.toolTip ?? (icon == nil ? nil : tab.title), forSegment: i)
+      setToolTip(tab.toolTip ?? (caption.isEmpty ? tab.title : nil), forSegment: i)
       setEnabled(tab.enabled, forSegment: i)
       let choice = menu.addItem(
         withTitle: tab.title, action: #selector(chooseItem), keyEquivalent: "")

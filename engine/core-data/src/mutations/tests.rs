@@ -46,6 +46,64 @@ fn prepare_reserves_the_entire_release_and_cancellation_batch() {
     assert_eq!(Failure::option(Some(&Failure::retired())), Value::NONE);
 }
 
+/// An iterator can run again after it ended and after a reset replaced it, also in a link without
+/// calls.
+#[test]
+fn an_iterator_opens_again_for_the_next_ask() {
+    let mut builder = PlanBuilder::default();
+    builder.resource("feed", "read", &[], TypesId(0), None);
+    let plan = builder.plan();
+    let mut data: Data<false, false> = Data {
+        resources: vec![feed_row()],
+        next: 1,
+        ..Data::default()
+    };
+    let mut core = exact_core::CoreSession::new(7);
+    for ended in [true, false, true] {
+        let questions = [(
+            0,
+            Question::Ask {
+                args: Items::default(),
+                work: host_call("feed", "read", vec![]),
+                #[cfg(exact_shared_answers)]
+                taken: None,
+            },
+        )]
+        .into();
+        let book: &mut dyn Book = &mut data;
+        let prepared = core
+            .turn(|t| book.prepare(plan, t, questions, None, &|_| unreachable!()))
+            .unwrap();
+        book.install(prepared, 0.);
+        let cap = data.issued.last().unwrap().capability;
+        let book: &mut dyn Book = &mut data;
+        assert!(book.open_stream_read(cap, false));
+        book.confirm_sample(0, cap, 1);
+        if ended {
+            book.spent(cap, None, Ok(()));
+        }
+    }
+}
+
+fn feed_row() -> Resource {
+    Resource {
+        name: "feed".into(),
+        source: "read".into(),
+        ty: TypesId(0),
+        context: 0,
+        placeholder: Value::NONE,
+        baked: None,
+        args: Box::default(),
+        gate: None,
+        mount: None,
+        held: Default::default(),
+        family: None,
+        binding: 0,
+        sample: SampleKind::None.into(),
+        fetch: None,
+    }
+}
+
 fn check_release_and_retirement<const CALLS: bool>() {
     let mut builder = PlanBuilder::default();
     let feed = builder.resource("feed", "read", &[], TypesId(0), None);
@@ -54,22 +112,7 @@ fn check_release_and_retirement<const CALLS: bool>() {
     let plan = builder.plan();
     let call = || host_call("save", "read", vec![]);
     let mut data: Data<true, CALLS> = Data {
-        resources: vec![Resource {
-            name: "feed".into(),
-            source: "read".into(),
-            ty: TypesId(0),
-            context: 0,
-            placeholder: Value::NONE,
-            baked: None,
-            args: Box::default(),
-            gate: None,
-            mount: None,
-            held: Default::default(),
-            family: None,
-            binding: 0,
-            sample: SampleKind::None.into(),
-            fetch: None,
-        }],
+        resources: vec![feed_row()],
         mutations: vec![Mutation::default()],
         refresh_writers: vec![0],
         next: 1,

@@ -1044,13 +1044,14 @@ final class MacPresentedKeys: NSResponder {
 
 /// Only the current native popover may report a transient dismissal.
 final class MacPopoverHost: NSObject, NSPopoverDelegate {
-  private var active: [UInt32: (popover: NSPopover, onClose: (UInt32) -> Void)] = [:]
+  private var active:
+    [UInt32: (popover: NSPopover, onClose: (UInt32, Int?) -> Void, mouseDown: Int?)] = [:]
 
   typealias Anchor = (view: NSView, rect: NSRect)
   func show(
     _ id: UInt32, host: SessionView, content: NSView, anchor: Anchor, item: NSToolbarItem?,
     edge: NSRectEdge, transient: Bool,
-    onClose: @escaping (UInt32) -> Void
+    onClose: @escaping (UInt32, Int?) -> Void
   )
     -> Bool
   {
@@ -1069,7 +1070,7 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
     }
     guard pop.isShown else { return false }
     if let window = content.window { _ = MacPresentedKeys(host, window) }
-    active[id] = (pop, onClose)
+    active[id] = (pop, onClose, nil)
     return true
   }
 
@@ -1089,11 +1090,23 @@ final class MacPopoverHost: NSObject, NSPopoverDelegate {
 
   func close(_ id: UInt32) { active.removeValue(forKey: id)?.popover.performClose(nil) }
 
-  func popoverDidClose(_ notification: Notification) {
-    guard let pop = notification.object as? NSPopover,
-      let id = active.first(where: { $0.value.popover === pop })?.key
+  private func presented(_ notification: Notification) -> UInt32? {
+    guard let pop = notification.object as? NSPopover else { return nil }
+    return active.first { $0.value.popover === pop }?.key
+  }
+
+  // The closing animation can outlast the click.
+  func popoverWillClose(_ notification: Notification) {
+    guard let id = presented(notification), let event = NSApp.currentEvent,
+      event.type == .leftMouseDown
     else { return }
-    active.removeValue(forKey: id)?.onClose(id)
+    active[id]?.mouseDown = event.eventNumber
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    guard let id = presented(notification), let closed = active.removeValue(forKey: id)
+    else { return }
+    closed.onClose(id, closed.mouseDown)
   }
 }
 

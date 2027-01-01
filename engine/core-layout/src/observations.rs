@@ -1,7 +1,10 @@
 //! Local safe-area lengths settle against the same frames the host receives (LLP 1245.000 S3).
 use super::*;
 use crate::convert::{contains_fixed, POSITION};
-use exact_core::layout_seam::{driver::PaddingPath, OwnerBlock};
+use exact_core::{
+    layout_seam::{driver::PaddingPath, OwnerBlock},
+    style_ir::StyleValue,
+};
 
 #[derive(Clone, Copy, Default, PartialEq)]
 pub(super) struct PaneQuery {
@@ -715,11 +718,17 @@ impl CoreLayoutDriver {
             .filter(|_| floats && !state.owners.contains_key(&slot))
             .and_then(|key| self.job.accepted_fragment(key))
             .map(|around| self.job.arena().with(around, |f| f.size));
-        let place = around.map_or(local, |size| {
-            let [left, top, w, h] =
-                [at.x, at.y, size.width, size.height].map(|v| i64::from(v.raw()));
-            depths([-left, -top, w, h])
-        });
+        let place = match around {
+            Some(size) => {
+                let [left, top, w, h] =
+                    [at.x, at.y, size.width, size.height].map(|v| i64::from(v.raw()));
+                depths([-left, -top, w, h])
+            }
+            // Measured where it has moved the box, a length would hide the part of the band that it
+            // has cleared.
+            None if !floats => self.unmoved_box(node, parent).map_or(local, depths),
+            None => local,
+        };
         // A scroll view consumes its owner's overlap. Its children still have
         // their own UIKit margins, already in each child's coordinate space.
         if let Some(view) = state.views.get(&slot).filter(|v| v.edges != 0) {
@@ -1179,6 +1188,44 @@ impl CoreLayoutDriver {
         Some(entry)
     }
 
+    fn percent_basis(&self, key: NodeKey) -> [Option<LayoutUnit>; 2] {
+        let fragment = self.job.accepted_fragment(key);
+        fragment.map_or([None; 2], |fragment| {
+            let arena = self.job.arena();
+            let space = arena.with(fragment, |f| f.key.0);
+            arena.space(space).percent_basis
+        })
+    }
+
+    /// The border box of `node`, in flow, as `[left, top, width, height]` from its own corner, but
+    /// with each edge where it would be without the margin or relative offset that moves it inwards
+    /// and can read an inset. A negative margin is there to reach into the band, and stays.
+    fn unmoved_box(&self, node: &NodeMeta, parent: Option<NodeKey>) -> Option<[i64; 4]> {
+        let reads = |v: StyleValue| matches!(v, StyleValue::Math(_) | StyleValue::MathPx(..));
+        let margins = node.style.margin.map(reads);
+        let relative = POSITION[usize::from(node.style.position)] == Position::Relative;
+        let insets = node.style.insets.map(|v| relative && reads(v));
+        if margins == [false; 4] && insets == [false; 4] {
+            return None;
+        }
+        let key = node.key?;
+        let tree = self.job.tree();
+        let (style, calc) = (tree.style(key), tree.calc_table());
+        let basis = self.percent_basis(key);
+        let used = resolve_lengths(style.margin, [basis[0]; 4], calc).ok()?;
+        let writing = parent.map_or_else(Writing::default, |key| tree.style(key).writing);
+        let at = relative_offset(style.inset, basis, writing, calc).ok()?;
+        let offsets = [at.y, LayoutUnit::ZERO - at.x, LayoutUnit::ZERO - at.y, at.x];
+        let inwards = |v: LayoutUnit| i64::from(v.raw().max(0));
+        let [top, right, bottom, left] = core::array::from_fn(|i| {
+            let margin = used[i].filter(|_| margins[i]).map_or(0, inwards);
+            let offset = Some(offsets[i]).filter(|_| insets[i] || insets[(i + 2) % 4]);
+            margin + offset.map_or(0, inwards)
+        });
+        let [w, h] = [node.size.width, node.size.height].map(|v| i64::from(v.raw()));
+        Some([-left, -top, w + left + right, h + top + bottom])
+    }
+
     // Measure from the margin edge, which stays in flow even as the border
     // reaches into the band. Use the nearest reservation, including a box inside a scroll view.
     fn expansion_at(
@@ -1206,11 +1253,7 @@ impl CoreLayoutDriver {
         };
         let tree = self.job.tree();
         let y = y - i64::from(old.shift());
-        let basis = self.job.accepted_fragment(key).and_then(|fragment| {
-            let arena = self.job.arena();
-            let space = arena.with(fragment, |f| f.key.0);
-            arena.space(space).percent_basis[0]
-        });
+        let [basis, _] = self.percent_basis(key);
         let margins = resolve_lengths(tree.style(key).margin, [basis; 4], tree.calc_table())
             .map_err(|_| CoreFault::OutOfBounds)?;
         let gaps = owner.gaps(

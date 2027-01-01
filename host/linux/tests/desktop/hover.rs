@@ -114,7 +114,8 @@ impl Page {
 
     /// Give the window the keyboard.
     pub(super) fn focus(&self) {
-        self.input(&["windowmove", "%1", "0", "0", "windowfocus", "--sync", "%1"]);
+        super::semantics::wait_for_focus(&self.state.window);
+        self.input(&["windowmove", "%1", "0", "0"]);
     }
 
     pub(super) fn key(&self, key: &str) {

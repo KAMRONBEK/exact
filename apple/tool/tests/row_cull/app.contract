@@ -1,0 +1,16 @@
+component App:
+  state picked = -1
+  state rows: number[] = range(80)
+  action pick(row: number):
+    picked = row
+  action add:
+    rows = rows.concat([rows.length])
+  view:
+    column width="100%" height="100%":
+      row height=44 width="100%":
+        text `Picked ${picked}` flex=1 testId="picked"
+        button "Add" press=add testId="add"
+      list listStyle="none" scrollFollowEnd=true flex=1 min-height=0 testId="rows":
+        for row in rows key=row:
+          button appearance="none" press=pick(row) height=44 width="100%" background-color="#3060c0" aria-label=`Row ${row}` testId=`row-${row}`:
+            text `Row ${row}` color="#ffffff"

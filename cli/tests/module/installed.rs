@@ -137,6 +137,42 @@ export async function countFiles(): Promise<number> {
 }
 
 #[test]
+fn installed_files_checks_the_guide_source_on_six_hosts() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"example.files","name":"Files"},"grants":["storage.files","fs.read app:/tmp"]}"#,
+    )
+    .unwrap();
+    let install = ["module", "install", "files"].map(String::from);
+    let out = exact_cli::run(&install, app);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let guide = include_str!("../../../modules/AUTHORING.md");
+    let (_, section) = guide.split_once("`exact module install files`").unwrap();
+    let (_, source) = section.split_once("```ts\n").unwrap();
+    fs::write(app.join("app.ts"), source.split_once("```").unwrap().0).unwrap();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource header = saveClip(\"app:/data/sample\") as shape number\n  view:\n    text header\n",
+    )
+    .unwrap();
+    for host in ["macos", "ios", "android", "web", "linux", "windows"] {
+        let out = exact_cli::run(&["check".into(), host.into()], app);
+        let why = format!("{:?}", out.findings);
+        if host == "macos" {
+            assert_eq!(out.verdict, Verdict::Pass, "{why}");
+        } else {
+            assert_ne!(out.verdict, Verdict::Pass, "{host}");
+            assert!(
+                why.contains("local/files") && why.contains("macos"),
+                "{host}: {why}"
+            );
+        }
+    }
+}
+
+#[test]
 fn seeded_kv_storage_installs_checks_and_requires_storage_files_grant() {
     let tmp = tempfile::tempdir().unwrap();
     let app = tmp.path();

@@ -702,7 +702,7 @@ fn keep_content_layout(
     obs: &ColdObs,
 ) -> Option<bool> {
     let (arena, calc) = (ctx.arena, ctx.tree.calc_table());
-    let mut space = obs.content_space(arena);
+    let mut space = obs.content_space(arena, info.style);
     let solved = if info.has_leaf {
         let memos = &mut *cold.leaf_memos;
         solve_leaf_grid_item(ctx.tree, (ch, info), &mut space, false, memos, calc)

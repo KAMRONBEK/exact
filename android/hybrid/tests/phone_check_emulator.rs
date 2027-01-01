@@ -932,10 +932,8 @@ fn phone_check_runs_every_service_on_android_emulator() {
 }
 
 #[test]
-#[ignore = "tap the down-capture fixture on the emulator in EXACT_ANDROID_SERIAL"]
+#[ignore = "creates and deletes a fresh Android arm64 emulator to tap the down-capture fixture"]
 fn three_listeners_hear_the_down_before_the_button() {
-    let serial = std::env::var("EXACT_ANDROID_SERIAL").expect("set EXACT_ANDROID_SERIAL");
-    let serial = serial.as_str();
     let stage = tempfile::tempdir().unwrap();
     let apk = stage.path().join("cards.apk");
     let root = repo_root();
@@ -947,6 +945,9 @@ fn three_listeners_hear_the_down_before_the_button() {
         .status()
         .unwrap()
         .success());
+    let emu = OwnedEmulator::boot_fresh();
+    let serial = emu.serial.as_str();
+    let _ = adb(serial, &["shell", "svc", "power", "stayon", "true"]);
     let (ok, out, err) = adb(serial, &["install", "-r", apk.to_str().unwrap()]);
     assert!(ok, "install: {out} {err}");
     let (ok, out, err) = adb(
@@ -966,6 +967,7 @@ fn three_listeners_hear_the_down_before_the_button() {
         let deadline = Instant::now() + Duration::from_secs(15);
         loop {
             let nodes = dump_tree(serial);
+            dismiss_system_anr(serial, &nodes);
             if let Some(item) = find_by_id(&nodes, id) {
                 if item.has_area() && expected.is_none_or(|s| item.text == s) {
                     return item.clone();
@@ -1000,5 +1002,4 @@ fn three_listeners_hear_the_down_before_the_button() {
         tap(serial, x, y + row as i32 * height);
         wait("log", Some(expected));
     }
-    assert!(adb(serial, &["uninstall", "org.exact.downcapture"]).0);
 }

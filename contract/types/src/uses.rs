@@ -716,6 +716,8 @@ pub(crate) fn prefer_call_sites(
     let call_site_fault = !sites.errors.is_empty();
     for id in [
         "syntax-call-target",
+        "syntax-store-inject",
+        crate::stores::ARGUMENT,
         "type-action-signature",
         "type-action-prop-shape",
         "type-action-provide-shape",

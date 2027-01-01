@@ -67,8 +67,8 @@ pub(super) fn place_simple_abs_children(
         let mut abs = containing.resolve(cs, static_entry, tree.calc_table());
         let abs = abs.as_mut()?;
         let (cid, child_run, in_slot, child) = if !cinfo.children.is_empty() {
-            let is_grid = matches!(cs.display, Display::Grid | Display::GridLanes);
-            if cinfo.has_leaf || (is_grid && !non_scrolling_overflow(cs)) {
+            let lanes = cs.display == Display::GridLanes;
+            if cinfo.has_leaf || lanes && !non_scrolling_overflow(cs) {
                 return None;
             }
             // An automatic width with an automatic inset shrinks to fit the content.

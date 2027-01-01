@@ -31,6 +31,10 @@ private const val CALM_MS = 100L
 private const val HANDLE_MS = 4_000L
 /** For how many frames after the last one that was drawn the next is waited for. */
 private const val LINGERS = 3
+/** How long nothing is drawn before the window's buffers go. Android takes 10 to 15 ms of a processor to make them again. */
+private const val FREES_MS = 3_000L
+/** For how long after that the window can draw only because they went. */
+private const val FREED_MS = 500L
 /** How far a refresh can be from where Android expected it. The refresh before is further. */
 private const val EARLY_NS = 2_000_000L
 /**
@@ -54,8 +58,19 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** What the host draws for a whole frame goes nowhere: a page that shows one has nothing that the host draws. */
     private val nowhere = Canvas()
     private val nothing = RenderNode("edges")
-    /** Whether the window has drawn the page since its buffers were given back. */
+    /** Whether the window has drawn since its buffers were given back, and when that was. */
     private var drew = true
+    private var freed = 0L
+    /** When the window or a whole frame was drawn last, and whether [free] is to run. */
+    private var drawn = 0L
+    private var frees = false
+    private val free = object : Runnable {
+        override fun run() {
+            val wait = drawn + FREES_MS - SystemClock.uptimeMillis()
+            frees = wait > 0 && shows && main.postDelayed(this, wait)
+            if (!frees) freeWindow()
+        }
+    }
     private val field = FieldPlacement()
     /** The text fields in scrollers, of which a whole frame has pictures. */
     val fields = FieldPictures()
@@ -123,6 +138,11 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         selects = field?.hasSelection() == true
         if (now != caret && field != null) leave(HANDLE_MS)
         caret = now
+        // Also what Android draws over a whole frame, such as the ripple of a touch, takes buffers.
+        if (shows && SystemClock.uptimeMillis() > freed + FREED_MS) {
+            drew = true
+            freeLater()
+        }
         true
     }
 
@@ -188,6 +208,7 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     fun show() {
         shows = true
         refusals = 0
+        if (drew) freeLater()
     }
 
     /**
@@ -216,13 +237,14 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
      * screen, but Android keeps them. HWUI makes the window's surface again, with one buffer, when the colour mode changes:
      * https://android.googlesource.com/platform/frameworks/base/+/refs/heads/android16-release/libs/hwui/renderthread/CanvasContext.cpp
      */
-    fun freeWindow() {
+    private fun freeWindow() {
         val window = generateSequence(host.context) { (it as? ContextWrapper)?.baseContext }
             .firstNotNullOfOrNull { it as? Activity }?.window
         if (!shows || !drew || window == null || window.colorMode != ActivityInfo.COLOR_MODE_DEFAULT) return
         // Without it the other mode is the same one.
         if (!host.resources.configuration.isScreenWideColorGamut) return
         drew = false
+        freed = SystemClock.uptimeMillis()
         window.colorMode = ActivityInfo.COLOR_MODE_WIDE_COLOR_GAMUT
         host.viewTreeObserver.addOnPreDrawListener(object : ViewTreeObserver.OnPreDrawListener {
             // Nothing is drawn in that mode, as the whole screen would change to it for a moment.
@@ -233,6 +255,11 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
             }
         })
         host.redraw()
+    }
+
+    private fun freeLater() {
+        drawn = SystemClock.uptimeMillis()
+        if (!frees) frees = main.postDelayed(free, FREES_MS)
     }
 
     /** Asks for a frame at the end of this refresh of the screen, or of the next one. */

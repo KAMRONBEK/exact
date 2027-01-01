@@ -1,3 +1,5 @@
+mod support;
+
 use exact_game_drift as drift;
 use exact_game_host::*;
 use exact_game_hosted::{DeviceEvent, HostedWorld, VIEW};
@@ -672,22 +674,7 @@ fn seeded_swapped_shader_key_table_with_intact_manifest_is_refused_by_bundle_pin
 
 #[test]
 fn a_large_atlas_without_a_shelf_finishes_before_the_first_picture() {
-    let mut session = Session::new(0, 0);
-    session
-        .make(|| {
-            Ok(Origin::of::<window::Drift>(
-                window::IDENTITY,
-                data::encode(&window::Args::default()),
-                drift::SEED,
-                |renderer| {
-                    let atlas = exact_game_2d::Atlas::new([1024; 2], [4; 2], vec![255; 4 << 20]);
-                    renderer.add(exact_game_2d::Sprites::new(atlas));
-                    renderer.add(drift::meshes());
-                },
-            ))
-        })
-        .unwrap();
-    let mut world = HostedWorld::new(session, None).unwrap();
+    let mut world = support::drift_with_large_atlas();
     ready(&mut world, 1);
     for generation in [1, 2] {
         if generation == 2 {

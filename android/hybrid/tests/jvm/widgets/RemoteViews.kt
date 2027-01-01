@@ -22,6 +22,7 @@ class RemoteViews private constructor(val layout: String, val sizes: Map<SizeF, 
     fun setColorAttr(id: Int, method: String, attr: Int) { set[method] = listOf("attr") }
     fun setInt(id: Int, method: String, value: Int) { set[method] = listOf(value) }
     fun setFloat(id: Int, method: String, value: Float) { set[method] = listOf(value) }
+    fun setFloatDimen(id: Int, method: String, resource: Int) { set[method] = listOf("dimen", resource) }
     fun setString(id: Int, method: String, value: String) { set[method] = listOf(value) }
     fun setBoolean(id: Int, method: String, value: Boolean) { set[method] = listOf(value) }
     fun setTextViewText(id: Int, text: CharSequence) { set["text"] = listOf(text.toString()) }

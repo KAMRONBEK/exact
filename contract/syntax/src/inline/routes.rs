@@ -811,6 +811,12 @@ fn required(file: &File, c: &Component, input: &crate::Param) -> bool {
             .any(|b| b.name == input.name && (action || !file.is_preview_fallback(b)))
 }
 
+/// The same of a store, which a component can take and read no member of.
+fn required_store(file: &File, injected: &crate::stores::Injected) -> bool {
+    let mut provided = file.components[0].provides.iter();
+    !provided.any(|b| b.name == injected.alias)
+}
+
 /// A nearer provider closes the search for this name on its branch.
 fn needs_input(file: &File, screen: &Component, name: &str) -> bool {
     let drawing = std::cell::LazyCell::new(|| file.child_renderers());
@@ -823,6 +829,7 @@ fn needs_input(file: &File, screen: &Component, name: &str) -> bool {
         if c.injects
             .iter()
             .any(|p| p.name == name && required(file, c, p))
+            || (c.stores.injected.iter()).any(|i| i.alias == name && required_store(file, i))
         {
             return true;
         }
@@ -864,7 +871,9 @@ pub fn providing_parent(file: &File, routes: &RoutesDecl, row: &RouteDecl) -> Op
     let child = component(row)?;
     let provider = component(&routes.rows[parent])?;
     // The provider must also be able to initialize a draft on direct entry.
-    if provider.provides.is_empty() || provider.injects.iter().any(|p| required(file, provider, p))
+    if provider.provides.is_empty()
+        || provider.injects.iter().any(|p| required(file, provider, p))
+        || (provider.stores.injected.iter()).any(|i| required_store(file, i))
     {
         return None;
     }

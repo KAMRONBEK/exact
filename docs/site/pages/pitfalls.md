@@ -220,7 +220,7 @@ With four buttons in the `header`, an iPhone draws all four and leaves out the t
 
 ### Back ignores the Cancel button
 
-`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be enabled and in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
+`navigationBack` takes the `id` of a control, not the name of an action or a `testId`. The control must also be in the active route or outside every route. Otherwise Back falls back to the root's `navigate` handler, or to the router's Back, and skips your action. While the control is disabled, Back does nothing and the page stays open. Give the button the ID, as in `button id="close" press=cancel`, and write `navigationBack="close"` on the root. The compiler warns when no element has that ID (`lower-navigation-back-id`).
 
 ### A box with `role="dialog"` doesn't open as a sheet
 
@@ -657,7 +657,7 @@ If a constant removes a branch, the publisher first checks the full plan for err
 grep -E '"phase":"web_prepare"|"ended":"web_views"' progress.txt
 ```
 
-In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses `client_shell`, live replies or server-driven screens. In a release it also keeps them if the build splits a page into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
@@ -692,7 +692,38 @@ component Frame(wide: bool):
       children
 ```
 
-When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. This app has no `routes`, so the compiler expands each label once from the first pass. In an app with `routes`, the `href=none` call keeps both arms at first so the compiler can check the link’s destination.
+When each call chooses a layout, you can keep a separate class for each look. Here the first pass expands the Help link once, under `Small`. The compiler still checks the other classes at the lines where you wrote them. On the progress line, `sites` counts the link in every arm and `held` counts it once.
+
+```contract
+style Small:
+  padding=4
+style Wide:
+  padding=12
+style Standard:
+  padding=8
+
+component App:
+  view:
+    column:
+      Tabs(variant="scrollable", compact=true):
+        link href="/help":
+          text "Help"
+
+component Tabs(variant: string, compact: bool):
+  slot
+  view:
+    if variant == "scrollable" && compact:
+      view class=Small:
+        children
+    elif variant == "scrollable":
+      view class=Wide:
+        children
+    else:
+      view class=Standard:
+        children
+```
+
+When the two controls do different jobs, let each call say which one it needs. Here the first call draws a button and the second draws a link. Even in an app with `routes`, the first pass can expand each label once and still check the link’s destination.
 
 ```contract
 component App:
@@ -718,9 +749,9 @@ component Control(href: string?, onPress: action()):
         children
 ```
 
-A value from state can require both arms. The compiler also expands both when it needs to check a handler's event type, a link destination, the enclosing element's rules or a second component beside `children`.
+The compiler can share a label made of elements across these checks. A value from state can still require both arms. So can a component inside the label, a local ID, a second component beside `children` or a parent that restricts its children.
 
-When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
+When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many still expanded both arms in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 
 For other constant branches, the compiler checks both arms first. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 

@@ -5,6 +5,7 @@ use crate::{
     diagnostic::{refusal, STATIC},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[cfg(all(test, debug_assertions))]
 pub(crate) use crate::census_tests::RouterWork;
@@ -12,6 +13,10 @@ pub(crate) use crate::census_tests::RouterWork;
 pub(crate) use crate::census_tests::{record_visit, PublicationWork};
 
 type ActionSite = (exact_plan::ActionsId, Option<usize>);
+
+/// The records by item. Each worker, each document and each cached script has most items of a large
+/// app, so they share the names.
+pub(crate) type Records = BTreeMap<Arc<str>, Classes>;
 
 /// Where an item of the plan went, as a bit for each of [`Classes::NAMES`]. There is one of these
 /// for each binding and handler of an app.
@@ -225,9 +230,9 @@ pub(crate) struct Census {
     pub(crate) scripted: BTreeSet<usize>,
     pub(crate) expected: BTreeSet<String>,
     pub emitted_handlers: usize,
-    pub emitted: BTreeMap<String, Classes>,
+    pub emitted: Records,
     /// The handler records of the document being projected; `emitted` holds every document's.
-    pub document_handlers: BTreeMap<String, Classes>,
+    pub document_handlers: Records,
     #[cfg(test)]
     pub omit: Option<String>,
     #[cfg(test)]
@@ -256,8 +261,8 @@ pub(crate) struct WorkerCensusDelta {
     route_selectors: BTreeMap<(String, String), usize>,
     image_requests: BTreeSet<(String, usize)>,
     refusals: BTreeMap<(String, String, Option<ActionSite>), exact_diag::Diagnostic>,
-    emitted: BTreeMap<String, Classes>,
-    document_handlers: BTreeMap<String, Classes>,
+    emitted: Records,
+    document_handlers: Records,
     row_tables: BTreeSet<u32>,
     covered: BTreeSet<usize>,
     shared_buttons: BTreeSet<usize>,
@@ -887,6 +892,7 @@ impl Census {
         self.expected.insert(key);
     }
     pub fn record(&mut self, key: String, class: &'static str) {
+        let key: Arc<str> = key.into();
         if key.starts_with("handler ") {
             let classes = self.document_handlers.entry(key.clone()).or_default();
             classes.insert(class);
@@ -950,7 +956,7 @@ impl Census {
             return;
         }
         for key in sites(node_id, node) {
-            if !self.emitted.contains_key(&key) && !self.drops(&key) {
+            if !self.emitted.contains_key(key.as_str()) && !self.drops(&key) {
                 self.record(key, "build");
             }
         }
@@ -973,7 +979,7 @@ impl Census {
         });
         for (idx, node) in plan.nodes.iter().enumerate() {
             let node_id = exact_plan::NodesId(idx as u32);
-            if sites(node_id, &node).all(|key| self.emitted.contains_key(&key)) {
+            if sites(node_id, &node).all(|key| self.emitted.contains_key(key.as_str())) {
                 continue;
             }
             if !shows(&node) || !crate::regions::included(plan, node.parent, node.arm) {
@@ -981,7 +987,7 @@ impl Census {
             } else if !live || self.mixed {
                 for id in node.bindings.iter() {
                     let key = binding_key(node_id, id);
-                    if !self.emitted.contains_key(&key)
+                    if !self.emitted.contains_key(key.as_str())
                         && !active::reads_any(plan, plan.binding(id).expr, &written)
                     {
                         self.record(key, "build");
@@ -1017,7 +1023,7 @@ impl Census {
                     for id in node.bindings.iter() {
                         let key = binding_key(node_id, id);
                         let expr = plan.binding(id).expr;
-                        if !self.emitted.contains_key(&key)
+                        if !self.emitted.contains_key(key.as_str())
                             && !self.drops(&key)
                             && !(pages.iter())
                                 .any(|(_, (view, written))| active::reads_any(view, expr, written))
@@ -1035,7 +1041,7 @@ impl Census {
         let items = format!("Unaccounted plan items: {}", failures.join(", "));
         let mut lost = (plan.nodes.iter().enumerate()).filter(|(idx, node)| {
             sites(exact_plan::NodesId(*idx as u32), node)
-                .any(|key| !self.emitted.contains_key(&key))
+                .any(|key| !self.emitted.contains_key(key.as_str()))
         });
         let range = |site| crate::provenance::range(map, site, app).ok();
         let first = lost.next();
@@ -1060,7 +1066,7 @@ impl Census {
     /// The items that no document or script accounts for.
     fn failures(&self) -> Vec<String> {
         let unsettled = |key: &&String| {
-            self.emitted.get(*key).is_none_or(|c| {
+            self.emitted.get(key.as_str()).is_none_or(|c| {
                 c.iter().count() != 1 && !(self.mixed && c.iter().eq(["markup", "script"]))
             })
         };

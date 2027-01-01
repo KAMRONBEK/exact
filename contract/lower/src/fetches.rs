@@ -256,11 +256,7 @@ pub(crate) fn check(decl: &SourceDecl, params: &[Ty]) -> Result<Fetch, Vec<Lower
                     if url.contains('#') {
                         bad("the URL has no fragment (`#…`): a fragment never reaches the server".into());
                     }
-                    let server = url
-                        .strip_prefix('{')
-                        .and_then(|rest| rest.split_once('}'))
-                        .filter(|_| !socket && !serving && decl.profile == SourceProfile::Shape);
-                    let destination = if let Some((server, path)) = server {
+                    let destination = if let Some((server, path)) = decl.server_parameter(&url) {
                         match param(server) {
                             Some(i) if params[i] != Ty::String => Err(format!(
                                 "`{server}` is a `{}`. Declare it as a `string` that holds the address of a server",

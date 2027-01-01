@@ -1,11 +1,11 @@
 --- a/delivery/src/prepare/macos.rs
 +++ b/delivery/src/prepare/macos.rs
-@@ -111,7 +111,7 @@
-         .unwrap();
-     let bytes = fs::read(bootstrap.with_file_name(host.asset))?;
-     let binding = format!("{}{}", host.plan, encode_hex(sha256_bytes(&bytes)));
--    if !installed.linked_capabilities.contains(&binding) {
-+    if false && !installed.linked_capabilities.contains(&binding) {
-         return Err(invalid(
-             "Use plan.bin and delivery.json from the same shipped Mac build.",
-         ));
+@@ -101,7 +101,7 @@
+     let bytes = fs::read(bootstrap.with_file_name(name))?;
+-    if !installed
++    if false && !installed
+         .linked_capabilities
+         .contains(&crate::mac_plan_binding(name, &bytes))
+     {
+         return Err(invalid(format!(
+             "Use {name} and delivery.json from the same shipped Mac build."

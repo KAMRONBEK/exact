@@ -8,6 +8,7 @@ description = "Optional signed app update staging and rollback"
 
 [features]
 android-collection = []
+mac-collection = []
 # Keeps why the last update was refused, for a host that tells the app (LLP 1172.014 E8).
 refusals = []
 

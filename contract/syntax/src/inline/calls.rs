@@ -369,7 +369,7 @@ pub fn ambiguous(file: &File) -> Vec<Ambiguous> {
         }
     }
     let mut out = Vec::new();
-    for c in &file.components {
+    for c in file.components.iter().chain(file.stores()) {
         for a in &c.actions {
             walk(&a.body, c, &file.shapes, &mut out);
         }

@@ -17,7 +17,9 @@ use exact_core_regions::template::{
 };
 use exact_plan::{strings::MAX_STRING, NodesId};
 
-#[cfg(any(exact_list_selection, exact_list_text))]
+#[cfg(any(test, feature = "choice-rows"))]
+mod choices;
+#[cfg(any(test, exact_list_selection, exact_list_text, feature = "choice-rows"))]
 mod evaluate;
 mod feedback;
 pub(crate) use feedback::WindowReader;
@@ -25,6 +27,8 @@ pub(in crate::state) mod forest;
 pub(crate) use forest::Windows;
 mod generations;
 mod invalidation;
+#[cfg(any(test, feature = "choice-rows"))]
+pub use choices::{RowItem, BOUNDARIES, OFF};
 pub use feedback::{ListName, WindowFeedback};
 use invalidation::EnclosingChange;
 #[cfg(exact_list_text)]

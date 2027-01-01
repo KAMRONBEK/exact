@@ -4,6 +4,14 @@ import UIKit
   (control as? LinkFeedbackControl)?.tracksChildPress = tracking
 }
 
+#if UNIFORM
+  @MainActor func followHoldHook(_ host: SessionView, _ link: LinkFeedbackControl, _ node: UInt32) {
+    link.hold = { [weak host] on in
+      host.flatMap(UniformPages.of)?.state(.held, node, on, scales: true)
+    }
+  }
+#endif
+
 class LinkFeedbackControl: UIControl {
   var dimsLink = false {
     didSet {
@@ -15,9 +23,16 @@ class LinkFeedbackControl: UIControl {
       if tracksChildPress && !oldValue { layer.removeAnimation(forKey: "exact.link") }
     }
   }
+  #if UNIFORM
+    /// Hears when the link is held, which fades its view.
+    var hold: ((Bool) -> Void)?
+  #endif
   override var isHighlighted: Bool {
     didSet {
       guard dimsLink && !tracksChildPress else { return }
+      #if UNIFORM
+        hold?(isHighlighted)
+      #endif
       let now = layer.convertTime(CACurrentMediaTime(), from: nil)
       let fade = CABasicAnimation(keyPath: "opacity")
       fade.isAdditive = true

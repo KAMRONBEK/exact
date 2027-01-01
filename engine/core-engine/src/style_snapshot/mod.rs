@@ -1061,7 +1061,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .links()
                 .style_column
                 .map_or(0., exact_core_plan::vocab::safe_area_padding),
-            false,
+            // The markup of a request names a row by its key and ordinal.
+            request.is_some(),
         )
     }
 

@@ -1,0 +1,13 @@
+check = "cargo test -p exact-apple-tool --test resident_sources interactive_http::ios_game_bundle_matches_the_stamped_app -- --ignored --exact"
+
+builds = "Link a release app for the simulator and build the development host that is stamped with the same app."
+exclusive = ["build-directory", "cache:apple-simulator", "build:apple-catalogue", "build:apple-session"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple", "scene", "engine", "session/host"]
+requires = ["xcrun --find swiftc", "xcrun --sdk iphonesimulator --show-sdk-path"]
+
+reason = "A game's linked app and its stamped development app have the same Game Mode and frame rate settings and the same resource files."

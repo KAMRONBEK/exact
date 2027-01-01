@@ -879,7 +879,7 @@ export async function load(): Promise<number> {
     let call = r#"fetch("https://api.example.test").length"#;
     let actor = source.replace(
         call,
-        r#"(await fetch("https://api.example.test", {})).status"#,
+        r#"(await fetch("https://api.example.test", {exactTimeout: 5000})).status"#,
     );
     assert_ne!(actor, source);
     std::fs::write(&entry, actor).unwrap();

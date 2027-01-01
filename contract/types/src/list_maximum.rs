@@ -33,7 +33,7 @@ pub(super) fn declared_in(file: &File) -> bool {
             .sources
             .iter()
             .any(|s| bounded(&s.shape) || s.params.iter().any(param))
-        || file.components.iter().any(|c| {
+        || file.components.iter().chain(file.stores()).any(|c| {
             c.props.iter().chain(&c.injects).any(param)
                 || c.actions.iter().flat_map(|a| &a.params).any(param)
                 || c.resources

@@ -36,7 +36,7 @@ fn surfaces(map: &contract::SourceMap, plan: &Plan) -> Result<Option<Surfaces>, 
     if plan.surfaces.is_empty() {
         return Ok(None);
     }
-    let surfaces = Surfaces::new(map, plan)?;
+    let surfaces = Surfaces::new(map, plan, false)?;
     if exact_core_plan::uses_canvas_capture(plan) {
         let mut config = contract::Manifest::read(map.compiled_app_root())?;
         if let Some(grants) = config.json["grants"].as_array_mut() {

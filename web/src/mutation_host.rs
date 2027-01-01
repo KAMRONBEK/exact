@@ -613,7 +613,6 @@ impl Inspector {
         self,
         files: &mut BTreeMap<String, Vec<u8>>,
         scripts: BTreeMap<Arc<String>, Vec<String>>,
-        reader: bool,
     ) {
         fn asset(files: &mut BTreeMap<String, Vec<u8>>, tag: &str, js: String) -> String {
             let path = format!("regions/{}.js", crate::chunk_api::digest(js.as_bytes()));
@@ -636,9 +635,7 @@ impl Inspector {
                 .and_then(|s| s.split_once('>'))
                 .filter(|(tag, _)| matches!(*tag, "<script" | "<script data-exact-route-requests"))
             {
-                // The standalone reader policy requires an inline script digest.
-                let share =
-                    !reader && body.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE;
+                let share = body.len().saturating_mul(documents.len() - 1) >= LARGE_TABLE;
                 if share || !table.is_empty() {
                     let body = if table.is_empty() {
                         body.to_owned()

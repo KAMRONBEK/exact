@@ -65,6 +65,10 @@ exact-library-session = { path = "../../app-library/session" }
 [target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
+[target.'cfg(exact_actor_sockets)'.dependencies]
+exact-grants = { path = "../../grants" }
+exact-service-sockets = { path = "../../services/sockets" }
+
 [target.'cfg(all(exact_app_library, exact_app_sockets))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["sockets"] }
 exact-service-sockets = { path = "../../services/sockets" }
@@ -360,6 +364,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_app_streams)',
   'cfg(exact_app_refresh)',
   'cfg(exact_app_sockets)',
+  'cfg(exact_actor_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
   'cfg(exact_app_upload)',
@@ -471,10 +476,6 @@ path = "tests/orientation_requests.rs"
 [[test]]
 name = "kotlin_packages_emulator"
 path = "tests/kotlin_packages_emulator.rs"
-
-[[test]]
-name = "kotlin_table_bench_emulator"
-path = "tests/kotlin_table_bench_emulator.rs"
 
 [[test]]
 name = "kotlin_phone_check_emulator"

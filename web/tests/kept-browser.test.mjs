@@ -932,6 +932,80 @@ test('an unsaved storage refusal waits for its owner to return',()=>visit(async(
   assert.equal(await page.evaluate(()=>window.events[0].outcome.failure.code),'storage');
 },{init:()=>Object.defineProperty(window,'indexedDB',{value:undefined})}),15000);
 
+// The page submits a send whose server argument is invalid with its failure and no request.
+const refuse=page=>page.evaluate(()=>window.adapter.submit({type:'Send',queue:true,failure:{code:'error',message:'no server',reason:''},
+  record:{id:crypto.randomUUID(),mutation:'bought',owner:''}}));
+const ends=page=>page.evaluate(()=>window.events.map(e=>e.outcome.failure?.code??e.outcome.type));
+const answer=state=>{state.mode='success';state.held.splice(0).forEach(res=>res.end('{"id":"receipt"}'));};
+const started=async page=>{await page.evaluate(()=>window.send({queue:true}));await wait(page,()=>window.starts.length===1);};
+test('a refused send is told between the sends around it',()=>visit(async(page,state)=>{
+  await started(page);await refuse(page);await page.evaluate(()=>window.send({queue:true}));
+  assert.deepEqual(await ends(page),[]);
+  answer(state);await tells(page,'Done',2);
+  assert.deepEqual(await ends(page),['Done','error','Done']);
+},{mode:'hold'}),15000);
+test('forgetting the queue drops a refused send that waits',()=>visit(async(page,state)=>{
+  await started(page);await refuse(page);await page.evaluate(()=>window.forget());
+  answer(state);await page.evaluate(()=>window.send({queue:true}));await tells(page,'Done',2);
+  assert.deepEqual(await ends(page),['Done','Done']);
+},{mode:'hold'}),15000);
+for(const clear of ['keep','forget here','forget in another tab'])test('a reply switches owner with a queued refusal, then '+clear,()=>visit(async(page,state,open)=>{
+  await started(page);await refuse(page);
+  await page.evaluate(()=>{
+    const adapter=window.adapter, tell=adapter.config.tell;
+    window.firstKeeper=adapter.keeper;
+    adapter.config.tell=(record,outcome)=>{
+      tell(record,outcome);
+      if(outcome.type==='Done')window.setOwner('other');
+      else window.readyAtFailure=adapter.keeper.ready;
+    };
+  });
+  answer(state);
+  await wait(page,()=>window.adapter.owner==='other'&&!window.firstKeeper.ready);
+  assert.deepEqual(await ends(page),['Done']);
+  if(clear==='forget in another tab'){
+    const other=await open();
+    await wait(other,()=>window.adapter.keeper.ready&&window.operations[0]?.record.seen);
+    await other.evaluate(()=>window.forget());
+    await wait(other,()=>!window.adapter.keeper.disk.size);
+    await other.close();
+  }
+  await page.evaluate(forget=>{window.setOwner('');if(forget)window.forget();},clear==='forget here');
+  await wait(page,()=>window.adapter.keeper.ready&&!window.adapter.keeper.inputs.length);
+  if(clear==='keep'){
+    await tells(page,'Failed');
+    assert.ok(await page.evaluate(()=>window.readyAtFailure),'the returning owner read the queue first');
+    assert.deepEqual(await ends(page),['Done','error']);
+  }else assert.deepEqual(await ends(page),['Done']);
+  assert.equal(state.requests.length,1);
+},{mode:'hold'}),15000);
+test('a refused send releases the lock while its owner is away and is told in its turn',()=>visit(async(page,state)=>{
+  await started(page);await refuse(page);await page.evaluate(()=>window.setOwner('other'));
+  answer(state);
+  await wait(page,()=>window.adapter.keeper.ready);
+  const held=()=>page.evaluate(async()=>(await navigator.locks.query()).held.map(l=>l.name.split(':').at(-1)));
+  const end=Date.now()+5000;while((await held()).includes('["bought",""]')&&Date.now()<end)await page.waitForTimeout(20);
+  assert.deepEqual(await held(),['["bought","other"]']);
+  assert.deepEqual(await ends(page),[]);
+  const idle=await page.evaluate(()=>{
+    const retired=[...window.adapter.keepers].find(k=>k.retired);
+    const epoch=retired.epoch;
+    dispatchEvent(new Event('resume'));
+    return retired.epoch===epoch;
+  });
+  assert.ok(idle,'resume left the waiting owner asleep');
+  await page.evaluate(()=>window.setOwner(''));await tells(page,'Failed');
+  assert.deepEqual(await ends(page),['Done','error']);
+},{mode:'hold'}),15000);
+test('a refused send keeps its turn when the store fails under the send before it',()=>visit(async(page,state)=>{
+  await started(page);await refuse(page);
+  await page.evaluate(()=>{const open=IDBDatabase.prototype.transaction;
+    IDBDatabase.prototype.transaction=function(){IDBDatabase.prototype.transaction=open;throw new DOMException('closing','InvalidStateError');};});
+  answer(state);await wait(page,()=>window.adapter.keeper.readFailed);await refuse(page);
+  await tells(page,'Failed',2);
+  assert.deepEqual(await ends(page),['Done','error','error']);
+},{mode:'hold'}),15000);
+
 test('local queued actions keep their order while taking the lock',()=>visit(async(page,state,open)=>{
   const other=await open();const last=await other.evaluate(()=>{window.send({queue:true});window.forget();return window.send({queue:true});});
   await tells(other,'Done');await wait(other,()=>window.adapter.keeper.calls.size===0&&window.adapter.keeper.inputs.filter(i=>i.type==='Send').length===0);

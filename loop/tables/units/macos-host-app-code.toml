@@ -1,0 +1,16 @@
+check = "cargo test -p exact-macos --test app_code_combine -- --ignored --nocapture --test-threads=1"
+
+builds = "Build Mac apps with app.rs, with app.ts and with a Swift module of their own."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-macos"
+paths = ["host/macos", "apple", "app-library", "delivery", "engine", "scene"]
+requires = [
+    "xcrun --find swiftc",
+    'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc" || test -x "$root/node_modules/@typescript/typescript-darwin-arm64/lib/tsc"; }',
+]
+
+reason = "Run app.rs in Mac apps beside a collection, a data actor, signed updates and the app's own store. An open window shows a signed update, and a collection takes the replies of Swift and TypeScript, the rows between WebSocket frames and both kinds of compiled stream."

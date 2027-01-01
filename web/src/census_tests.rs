@@ -472,7 +472,7 @@ component App:
             .map(|(url, file)| (url.to_owned(), file.to_owned()));
         let mut census = Census::default();
         prepare_recorded(&request, &mut census).unwrap();
-        census.emitted.remove(&key);
+        census.emitted.remove(key.as_str());
         let lost = census.finish(&plan, true, &documents, &map, &request.app);
         assert_eq!(lost.is_err(), refused, "{own} {development} {lost:?}");
         if !refused {

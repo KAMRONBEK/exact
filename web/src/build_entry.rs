@@ -106,14 +106,27 @@ impl DevSession {
         out: &Path,
         path: &Path,
     ) -> Option<(String, Vec<PathBuf>)> {
+        let tag = path.file_stem()?.to_str()?;
+        let (_, paths) = self.publish_translation_files(old, out, path)?;
+        Some((tag.into(), paths))
+    }
+
+    /// Return the languages whose published messages changed, including any that
+    /// borrow an edited base message, and the inputs to keep watching.
+    pub fn publish_translation_files(
+        &mut self,
+        old: &Path,
+        out: &Path,
+        path: &Path,
+    ) -> Option<(Vec<String>, Vec<PathBuf>)> {
         if std::env::var_os("EXACT_EMIT_PLAN").is_some() {
             return None;
         }
         let mut edit = self.cache.site.translation.take()?;
-        let tag = edit.publish(old, out, path, &self.cache.assets)?;
+        let tags = edit.publish(old, out, path, &self.cache.assets)?;
         let paths = edit.paths.clone();
         self.cache.site.translation = Some(edit);
-        Some((tag, paths))
+        Some((tags, paths))
     }
 
     /// Call this when the last build is not published. The next edit then needs a whole build.
@@ -463,7 +476,7 @@ fn publish(
     let absent = control::admission::absent();
     control::admission::mark(&mut outcome.text, &mut outcome.result, absent);
     let mut input = json!({
-        "app": options.app, "out": options.out, "dev": options.development,
+        "app": options.app.to_string_lossy(), "out": options.out.to_string_lossy(), "dev": options.development,
         "fragment": options.fragment, "inputs_sha256": hash,
     });
     if let Some(digest) = wasm {

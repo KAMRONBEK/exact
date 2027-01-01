@@ -408,6 +408,9 @@ mod selection_tests;
 #[path = "words_tests.rs"]
 mod words_tests;
 
+#[path = "choices_tests.rs"]
+mod choices_tests;
+
 fn pinned(source: &str, session: u64) -> (Session, SlotId) {
     let mut links = crate::tests::DYNAMIC.in_column(crate::StyleColumn::Ios);
     links.native = Some(&crate::native_tables::NativeTables::UIKIT_TEST);

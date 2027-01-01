@@ -166,7 +166,7 @@ impl Server {
             let mut list = Vec::new();
             for s in symbols.definitions.iter().filter(|s| s.file == file) {
                 let kind = match s.kind.as_str() {
-                    "component" => 5,
+                    "component" | "store" => 5,
                     "shape" => 23,
                     "action" | "fn" => 12,
                     "prop" => 7,
@@ -252,7 +252,7 @@ impl Server {
                     spans.insert((start, end));
                 } else if s.to.is_none()
                     || hit(s)
-                    || !matches!(def.kind.as_str(), "component" | "shape")
+                    || !matches!(def.kind.as_str(), "component" | "store" | "shape")
                 {
                     return None;
                 }

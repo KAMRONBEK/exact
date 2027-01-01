@@ -66,9 +66,23 @@ impl<C: Cipher> KeptFiles<C> {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String> {
+        self.write_while(name, seen, value, || Ok(()))
+    }
+
+    /// Take the owner's permission only around the directory change. The lease,
+    /// Keystore and file sync can all block while the owner resets.
+    pub(crate) fn write_while<G>(
+        &self,
+        name: &str,
+        seen: Option<Option<&str>>,
+        value: Option<&str>,
+        permit: impl Fn() -> Result<G, String>,
+    ) -> Result<bool, String> {
         let path = self.path(name)?;
         let _lease = self.hold()?;
         if let Some(seen) = seen {
+            // The owner may have left during the lease wait.
+            drop(permit()?);
             if self.read(name)?.as_deref() != seen {
                 return Ok(false);
             }
@@ -76,13 +90,18 @@ impl<C: Cipher> KeptFiles<C> {
         match value {
             Some(value) => {
                 let sealed = self.cipher.seal(name, value.as_bytes())?;
-                self.replace(&path, &sealed)?;
+                self.replace(&path, &sealed, permit)?;
             }
-            None => match fs::remove_file(&path) {
-                Ok(()) => self.sync_directory()?,
-                Err(e) if e.kind() == ErrorKind::NotFound => {}
-                Err(e) => return Err(format!("{IO}: forget a kept secret: {e}")),
-            },
+            None => {
+                let guard = permit()?;
+                let removed = fs::remove_file(&path);
+                drop(guard);
+                match removed {
+                    Ok(()) => self.sync_directory()?,
+                    Err(e) if e.kind() == ErrorKind::NotFound => {}
+                    Err(e) => return Err(format!("{IO}: forget a kept secret: {e}")),
+                }
+            }
         }
         Ok(true)
     }
@@ -99,7 +118,12 @@ impl<C: Cipher> KeptFiles<C> {
 
     /// Write `sealed` beside `path` and rename it over, so a reader or a crash finds the old
     /// value or the new one, never part of one.
-    fn replace(&self, path: &Path, sealed: &[u8]) -> Result<(), String> {
+    fn replace<G>(
+        &self,
+        path: &Path,
+        sealed: &[u8],
+        permit: impl FnOnce() -> Result<G, String>,
+    ) -> Result<(), String> {
         let file_name = path
             .file_name()
             .and_then(|name| name.to_str())
@@ -107,10 +131,14 @@ impl<C: Cipher> KeptFiles<C> {
         let staged = self.directory.join(format!(".staged-{file_name}"));
         let written = File::create(&staged)
             .and_then(|mut file| file.write_all(sealed).and_then(|()| file.sync_all()))
-            .and_then(|()| fs::rename(&staged, path));
+            .map_err(|e| format!("{IO}: keep a secret: {e}"))
+            .and_then(|()| {
+                let _guard = permit()?;
+                fs::rename(&staged, path).map_err(|e| format!("{IO}: keep a secret: {e}"))
+            });
         if let Err(e) = written {
             let _ = fs::remove_file(&staged);
-            return Err(format!("{IO}: keep a secret: {e}"));
+            return Err(e);
         }
         self.sync_directory()
     }
@@ -161,7 +189,7 @@ mod installed {
     type Seal = dyn Fn(bool, &str, &[u8]) -> Result<Option<Vec<u8>>, String> + Send + Sync;
 
     /// The Keystore cipher that Kotlin installs before the first window opens.
-    struct Keystore(Arc<Seal>);
+    pub(crate) struct Keystore(Arc<Seal>);
 
     impl Cipher for Keystore {
         fn seal(&self, name: &str, value: &[u8]) -> Result<Vec<u8>, String> {
@@ -203,7 +231,7 @@ mod installed {
         carrier.with_secret_store(Arc::new(files()?))
     }
 
-    fn files() -> Result<KeptFiles<Keystore>, String> {
+    pub(crate) fn files() -> Result<KeptFiles<Keystore>, String> {
         let (directory, seal) = INSTALL.get().ok_or_else(|| {
             "secret EUNAVAILABLE: the Keystore store was not installed".to_owned()
         })?;
@@ -225,6 +253,8 @@ pub(crate) use installed::install;
 pub(crate) use installed::keep;
 #[cfg(all(exact_app_secrets, exact_rust_sources))]
 pub use installed::query_secrets;
+#[cfg(all(exact_app_secrets, feature = "data-actor", exact_local_calls))]
+pub(crate) use installed::{files, Keystore};
 
 #[cfg(any(test, exact_rust_sources))]
 mod live {

@@ -119,6 +119,14 @@ fn emit_checked(
             page.disabled_fieldset = outer || !exempt;
         }
         // A complete static list needs item roles, but no rail or script to place its rows.
+        let items = items
+            && window.is_none_or(|w| {
+                w.between.is_none()
+                    || context
+                        .runner
+                        .view_site(child.id)
+                        .is_some_and(|site| context.plan.node(site).parent.is_none())
+            });
         page.html.push_if(
             items,
             if widget.is_some() {
@@ -161,7 +169,23 @@ fn emit_window(
         .collection(node.id)
         .ok_or_else(|| unsupported("A baked window needs its list snapshot"))?;
     let total = collection.count;
-    if total == 0 {
+    let marks = |page: &mut Page, context: &mut Context<'_>, before: bool| {
+        if let Some(order) = window.between {
+            page.html.push_str("<div>");
+            for (i, child) in node.child_nodes().enumerate() {
+                let Some(id) = runner.view_site(child.id) else {
+                    continue;
+                };
+                let site = context.plan.node(id);
+                if site.parent.is_some() && (site.order < order) == before {
+                    emit(child, i, page, context, collect_links, interactive, None);
+                }
+            }
+            page.html.push_str("</div>");
+        }
+    };
+    marks(page, context, true);
+    if total == 0 && window.between.is_none() {
         return Ok(());
     }
     let mut gap = window
@@ -182,6 +206,8 @@ fn emit_window(
     } else {
         format!("{}px", total as f64 * window.pitch)
     };
+    // Adoption skips the rail and its siblings even when the first page has no rows.
+    page.window_baked = true;
     page.keyed += 1;
     page.html.push_str(&format!(
         "<div data-k=\"window-rail\" style=\"position:relative;overflow-anchor:none;flex:none;{size}:{length}{gap}\">"
@@ -189,7 +215,6 @@ fn emit_window(
     let mut occurrences = BTreeMap::new();
     let limit = window.cold_count(collection);
     for row in collection.rows.iter().take_while(|row| row.index < limit) {
-        page.window_baked = true;
         let index = row.index;
         let child = runner
             .view_node(row.root)
@@ -246,5 +271,6 @@ fn emit_window(
         page.html.push_str("</div>");
     }
     page.html.push_str("</div>");
+    marks(page, context, false);
     Ok(())
 }

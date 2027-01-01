@@ -282,6 +282,8 @@ pub use state::{with_facts, CAPS_LOCK, NUM_LOCK, PLACEMENT_PIXEL, PLACES, POINTE
 pub use state::{DevelopmentLaunch, OwnedState, RowKeys};
 #[cfg(exact_list_text)]
 pub use state::{HeldRows, RowText};
+#[cfg(feature = "choice-rows")]
+pub use state::{RowItem, BOUNDARIES, OFF};
 
 /// Internal command carrying the dialog that follows a committed blur.
 #[cfg(any(exact_modal_blur, not(exact_core_product)))]

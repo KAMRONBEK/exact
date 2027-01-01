@@ -351,6 +351,39 @@ test "dialog":
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
 
+/// LLP 1035.005.004 D2: a test reads a member of a store by the name that a component does.
+#[test]
+#[ignore = "compares a browser publication with the hostless driver"]
+fn a_test_reads_the_members_of_a_store_in_the_root() {
+    let app = r#"type Note = { text: string, tags: string[4] }
+store Desk(title: string):
+  state draft = title
+  state note = Note(text="first", tags=["a", "b"])
+  derive long = draft.length > 3
+  action edit(value: string):
+    draft = value
+component App:
+  state other = "Lamp"
+  store desk = Desk("Tea")
+  view:
+    input value=desk.draft input=desk.edit aria-label="Title" testId="title"
+"#;
+    let suite = r#"test "members":
+  expect state desk.draft == "Tea"
+  expect state desk.long == false
+  expect state desk.note.text == "first"
+  expect state desk.note.tags.1 == "b"
+  expect state desk.note.tags.length == 2
+  type "title" "Lamp"
+  expect state desk.draft == "Lamp"
+  expect state desk.draft == state other
+  expect state desk.long == true
+  expect state desk.draft == "Tea" // wrong
+  expect state desk.missing == "Tea" // wrong
+"#;
+    only_the_wrong_lines_fail(MANIFEST, app, "", suite);
+}
+
 /// A browser is asked with a real right click or a real key, so what it reports is what the
 /// hostless driver must report.
 #[test]

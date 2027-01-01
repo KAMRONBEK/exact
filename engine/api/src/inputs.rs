@@ -136,7 +136,7 @@ impl ContactEdge {
     /// Whether a disabled or an inert element can name it. A press also ends on an element that
     /// the app disabled or covered since.
     pub fn reaches_all(self) -> bool {
-        self.ends() || self == Self::Early
+        self.ends() || matches!(self, Self::Early | Self::EarlyUp | Self::EarlyCancel)
     }
 }
 
@@ -230,6 +230,11 @@ pub enum ContactEdge {
     /// A press anywhere in the window, before the element that holds it hears its `Down`. The
     /// contact names any element near it, which can be disabled.
     Early,
+    /// The end of a press that began with `Early`. The engine tells the innermost element that hears
+    /// the pointer, if the host tells it no `Up`, as it does with a disabled one.
+    EarlyUp,
+    /// As `EarlyUp`, when the system ended the press.
+    EarlyCancel,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

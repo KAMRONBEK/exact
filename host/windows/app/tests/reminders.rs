@@ -589,9 +589,13 @@ fn two_windows_share_the_reminders_of_their_app() {
     let shown = first.lock().unwrap()["42"].0.clone();
     assert!(shown.contains("<text>Open</text>"), "{shown}");
     let [first, mut second] = windows;
+    assert_eq!(active.connected_windows(), 2);
     drop(first);
+    assert_eq!(active.connected_windows(), 1);
     assert!(active.press(launch(&shown), "").unwrap());
     second.says("Note 42");
+    drop(second);
+    assert_eq!(active.connected_windows(), 0);
 }
 
 #[cfg(feature = "toast-activation")]

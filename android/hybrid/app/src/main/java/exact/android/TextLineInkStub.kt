@@ -26,6 +26,7 @@ internal inline fun SceneState.lineInksOf(
 internal inline fun SceneState.runLineInks(
     text: SceneNode, ink: Int, density: Float, font: (SceneNode) -> Pair<Float, Float>,
 ): TreeMap<Int, LineInks?>? = null
+internal inline fun Paint.underlineThickness() = underlineThickness
 internal inline fun Canvas.drawOuterLines(inks: LineInks?, left: Float, right: Float, baseline: Float, paint: Paint) {}
 internal inline fun Layout.drawInked(canvas: Canvas) = draw(canvas)
 internal inline fun Canvas.drawInkedLines(

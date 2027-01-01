@@ -385,14 +385,25 @@ impl<
         (self.companion).names_popover(&self.snapshot, node, open, stack, covered)
     }
 
-    /// Whether a window drops the press on `node` that has closed the open menu, because it would
-    /// open the menu again. A button that only shows the menu does open it again.
+    /// For a button that opens the current system menu, whether a press leaves it open.
     #[cfg(feature = "status-item")]
-    pub fn reopens_menu(&self, node: u32) -> bool {
+    pub fn keeps_menu(&self, node: u32) -> Option<bool> {
         let popover = self.companion.node(node).and_then(|m| m.popover.as_ref());
-        let open = self.menus.stack.last();
-        !popover.is_some_and(|p| p.hide || p.show)
-            && open.is_some_and(|open| self.toggles(open, node))
+        let open = self.menus.stack.last()?;
+        if popover.is_some_and(|p| p.hide) || !self.toggles(open, node) {
+            return None;
+        }
+        Some(popover.is_some_and(|p| p.show))
+    }
+
+    /// A show button still runs its action while the system tracks the same menu.
+    #[cfg(feature = "status-item")]
+    pub fn press_menu_show(&mut self, serial: u64, button: u32) -> Result<(), String> {
+        if self.menus.serial == serial && self.keeps_menu(button) == Some(true) {
+            self.focus_by_press(button);
+            self.press(button)?;
+        }
+        Ok(())
     }
 
     /// The box beside which the open system menu asks to stand. An action can name one.

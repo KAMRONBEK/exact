@@ -21,6 +21,7 @@ ChosenHoursStubKt.class
 CollectionStubKt.class
 CompositionStubKt.class
 ContextPressStubKt.class
+DataActorStubKt.class
 DeliveryStubKt.class
 DescriptionStubKt.class
 DialPaintsKt.class

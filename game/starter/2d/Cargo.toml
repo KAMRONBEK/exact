@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+# What an app that shows this game reads: the shaders come from examples/bake_shaders.rs.
+[package.metadata.exact.world]
+renderer = "baked"
+
 [lib]
 crate-type = ["rlib", "cdylib"]
 
@@ -14,10 +18,16 @@ exact-game-render-core.workspace = true
 exact-game-web.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+exact-game-hosted.workspace = true
 exact-game-input.workspace = true
+exact-game-session.workspace = true
+exact-gpu-device.workspace = true
 
 [target.'cfg(not(any(target_arch = "wasm32", target_os = "android", target_os = "ios")))'.dependencies]
 exact-game-native.workspace = true
 
 [dev-dependencies]
 exact-game-scenario.workspace = true
+
+[target.'cfg(any(target_os = "macos", target_os = "linux"))'.dev-dependencies]
+exact-game-bake.workspace = true

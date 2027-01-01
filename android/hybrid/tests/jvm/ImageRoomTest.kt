@@ -3,6 +3,7 @@ package exact.android
 import android.content.ContextWrapper
 import android.graphics.Bitmap
 import exact.android.images.IMAGE_LOAD
+import exact.android.images.ImageDiskCache
 import exact.android.images.ImageResults
 import exact.android.images.ImageStore
 import exact.android.images.shrunk
@@ -14,7 +15,6 @@ import java.nio.file.Files
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
 import javax.imageio.ImageIO
 
 /** After random scrolls, the boxes that were kept say the same of each picture as a whole look at the scene. */
@@ -91,7 +91,6 @@ internal object ImageRoomTest {
             ImageIO.write(BufferedImage(FILE_SIDE, FILE_SIDE, BufferedImage.TYPE_INT_RGB), "png", it)
         }.toByteArray()
         val asked = ConcurrentHashMap<String, Int>()
-        val replied = AtomicInteger()
         val transport = HttpTransport(object : HttpBackend {
             override fun execute(
                 method: String, url: String, headers: List<Pair<String, String>>, body: ByteArray,
@@ -99,7 +98,6 @@ internal object ImageRoomTest {
             ): HttpCallHandle {
                 asked.merge(url, 1, Int::plus)
                 onDone(HttpReply(200, listOf("Cache-Control" to "max-age=600"), photo))
-                replied.incrementAndGet()
                 return object : HttpCallHandle {
                     override fun cancel() {}
                 }
@@ -108,6 +106,9 @@ internal object ImageRoomTest {
         val ready = LinkedBlockingQueue<Unit>()
         val store = ImageStore(context, context.assets, transport, { it }) { ready.add(Unit) }
         try {
+            fun field(name: String) = ImageStore::class.java.getDeclaredField(name).apply { isAccessible = true }.get(store)
+            val flights = field("flights") as Map<*, *>
+            val disk = field("diskCache") as ImageDiskCache
             val scene = SceneState()
             val loads = HashSet<Int>()
             store.results = ImageResults(scene) { _, request, settle ->
@@ -139,10 +140,15 @@ internal object ImageRoomTest {
             fun show(): List<Int> {
                 page.height = screen.toFloat() * SIDE
                 val arrived = ArrayList<String>()
-                do {
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+                while (true) {
                     syncSceneImageDemands(scene, store, 1f, page.width, page.height)
                     store.drainReadyUrls(arrived)
-                } while (ready.poll(1, TimeUnit.SECONDS) != null)
+                    // A worker posts its last batch before it removes the flight. Removal itself has no callback.
+                    if (flights.isEmpty() && ready.isEmpty()) break
+                    check(System.nanoTime() < deadline) { "still loading ${flights.keys}, received $arrived" }
+                    ready.poll(50, TimeUnit.MILLISECONDS)
+                }
                 return arrived.map { it.substringAfterLast('/').removeSuffix(".png").toInt() }
             }
             fun here() = (1..PICTURES).filter { id ->
@@ -153,6 +159,7 @@ internal object ImageRoomTest {
             check(show().sorted() == listOf(1, 2, 3, 4)) { "within two screens ${here()}" }
             check(loads == (1..PICTURES).toSet()) { "a picture that was not decoded had no load: $loads" }
             check(asked.size == PICTURES && asked.values.all { it == 1 }) { "$asked" }
+            check(disk.awaitIdle()) { "pictures have not reached the disk cache" }
             check(show().isEmpty()) { "the page at rest decoded a picture again" }
             page.scrollY = SIDE.toFloat()
             check(show() == listOf(5)) { "after a scroll by a screen ${here()}" }

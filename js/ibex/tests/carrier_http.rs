@@ -119,6 +119,8 @@ function parts(url) {
             throw new Error("sent an unreadable body");
         }
     }
+    try { fetch(url, { method: "POST", body: bytes, exactTimeout: 500 }); return "sent without its deadline"; }
+    catch (e) { if (!String(e.message).startsWith("exactTimeout needs a source")) throw e; }
     try {
         for (const body of [bytes.buffer, bytes.subarray(1, 3), new DataView(bytes.buffer, 2, 1), "é", "語🌐"]) {
             fetch(url, { method: "POST", body });
@@ -1028,6 +1030,7 @@ async function get(name) {
     const url = "https://api.example.test/run";
     try {
         if (name === "open") { response = await fetch(url, {}, true); return "open"; }
+        if (name === "timeout") await fetch(url, {exactTimeout: 100}, true);
         if (name === "file") await fetch(url, {exactBodyTo:"app:/data/out"}, true);
         if (name === "pull") return "" + (await readBody(response)).byteLength;
         if (name === "guess") { readBody(1, true); return "done"; }
@@ -1038,6 +1041,11 @@ async function get(name) {
 export { get };"#;
     let (mut actor, start) = actor_get(Default::default(), source);
     let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    let timeout = start(&mut actor, "timeout");
+    assert_eq!(
+        actor.take_replies(),
+        [(timeout, answer("Use exact:http for exactTimeout"))]
+    );
     let file = start(&mut actor, "file");
     assert_eq!(
         actor.take_replies(),
@@ -1052,7 +1060,7 @@ export { get };"#;
         actor.take_replies(),
         [(
             local,
-            answer("Run exact:fetch in a Linux app or a standalone Apple development app")
+            answer("Run exact:fetch in a Linux app, a standalone Android app or a standalone Apple development app")
         )]
     );
 
@@ -1133,4 +1141,150 @@ fn an_update_requires_the_installed_http_binding() {
     IbexAppCarrier::verify_update_load::<false, true>(bytes).unwrap_err();
     IbexAppCarrier::verify_update_load::<true, false>(bytes).unwrap();
     IbexAppCarrier::verify_update_load::<true, true>(bytes).unwrap();
+}
+
+#[test]
+fn actor_timeout_retires_the_hop_and_discards_a_late_success() {
+    struct Late(Arc<HttpCalls<()>>);
+    impl HttpTransport for Late {
+        fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+            Echo.resolve_ips(host)
+        }
+        fn send_hop(
+            &self,
+            req: &HttpRequest,
+            ip: IpAddr,
+            reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+        ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+            let (tx, rx) = std::sync::mpsc::channel::<()>();
+            let owner = Arc::downgrade(&self.0);
+            let _hop = HttpCalls::start(&owner, || tx, |_| {}).map_err(CarrierError::Transport)?;
+            assert!(matches!(
+                rx.recv_timeout(Duration::from_secs(3)),
+                Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
+            ));
+            assert!(HttpCalls::start(&owner, || (), |_| {}).is_err());
+            Echo.send_hop(req, ip, reserve)
+        }
+    }
+    let source = r#"import { fetch } from "exact:http";
+async function get(name) {
+  try {
+    await fetch("https://api.example.test/", {exactTimeout: Number(name)});
+    return "ok";
+  } catch (e) { return e.kind || "invalid"; }
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), source);
+    for (ms, expected) in [
+        ("0", "invalid"),
+        ("1.5", "invalid"),
+        ("30001", "invalid"),
+        ("100", "Timeout"),
+        ("30000", "ok"),
+    ] {
+        let ticket = start(&mut actor, ms);
+        if expected != "invalid" {
+            let owner = Arc::new(HttpCalls::default());
+            owner.issue(0, ());
+            let transport: Arc<dyn HttpTransport> = if expected == "ok" {
+                Arc::new(Echo)
+            } else {
+                Arc::new(Late(owner.clone()))
+            };
+            actor
+                .take_fetch()
+                .unwrap()
+                .dispatch(transport, owner, |reply| actor.complete_fetch(reply));
+        }
+        assert_eq!(
+            actor.take_replies(),
+            [(ticket, Reply::Called(Ok(Value::str(expected).to_bytes())))]
+        );
+        assert!(actor.take_fetch().is_none());
+    }
+}
+
+struct Held(std::sync::mpsc::Sender<std::sync::mpsc::Sender<()>>);
+impl HttpTransport for Held {
+    fn resolve_ips(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let (release, held) = std::sync::mpsc::channel();
+        self.0.send(release).unwrap();
+        held.recv_timeout(Duration::from_secs(5)).unwrap();
+        Echo.resolve_ips(host)
+    }
+    fn send_hop(
+        &self,
+        req: &HttpRequest,
+        ip: IpAddr,
+        reserve: &mut dyn FnMut(usize) -> Result<(), CarrierError>,
+    ) -> Result<HttpResponse<Box<dyn std::io::Read>>, CarrierError> {
+        Echo.send_hop(req, ip, reserve)
+    }
+}
+#[test]
+fn a_timed_out_resolver_keeps_its_place_until_it_returns() {
+    let source = r#"import { fetch } from "exact:http";
+async function get(name) {
+    try {
+        await fetch("https://api.example.test/", {exactTimeout: 250});
+        return "ok";
+    } catch (e) { return e.kind || e.message; }
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), source);
+    let ticket = start(&mut actor, "");
+    let request = actor.take_fetch().unwrap();
+    let (tx, rx) = std::sync::mpsc::channel();
+    let (sent, held) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || {
+        request.dispatch(Arc::new(Held(sent)), Arc::default(), |reply| {
+            tx.send(reply).unwrap()
+        });
+    });
+    let release = held.recv_timeout(Duration::from_secs(3)).unwrap();
+    actor.complete_fetch(rx.recv_timeout(Duration::from_secs(3)).unwrap());
+    let answer = |s: &str| Reply::Called(Ok(Value::str(s).to_bytes()));
+    assert_eq!(actor.take_replies(), [(ticket, answer("Timeout"))]);
+    for _ in 0..7 {
+        start(&mut actor, "");
+    }
+    let ninth = start(&mut actor, "");
+    let replies = actor.take_replies();
+    release.send(()).unwrap();
+    worker.join().unwrap();
+    assert_eq!(
+        replies,
+        [(
+            ninth,
+            answer("dataActor has 8 requests out. Await one before starting another")
+        )]
+    );
+    start(&mut actor, "");
+    assert!(actor.take_replies().is_empty());
+}
+
+#[test]
+fn scripted_actor_replies_follow_the_driver_clock() {
+    let source = r#"import { fetch } from "exact:http";
+async function get(name) {
+    try {
+        await fetch("https://api.example.test/", {exactTimeout: 100});
+        return "ok";
+    } catch (e) { return e.kind; }
+}
+export { get };"#;
+    let (mut actor, start) = actor_get(Default::default(), source);
+    let ticket = start(&mut actor, "");
+    let request = actor.take_fetch().unwrap();
+    let (sent, held) = std::sync::mpsc::channel();
+    let worker = std::thread::spawn(move || request.send(Arc::new(Held(sent))));
+    let release = held.recv_timeout(Duration::from_secs(3)).unwrap();
+    std::thread::sleep(Duration::from_millis(150));
+    release.send(()).unwrap();
+    actor.complete_fetch(worker.join().unwrap());
+    assert_eq!(
+        actor.take_replies(),
+        [(ticket, Reply::Called(Ok(Value::str("ok").to_bytes())))]
+    );
 }

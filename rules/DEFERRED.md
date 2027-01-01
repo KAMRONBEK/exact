@@ -274,6 +274,8 @@ than the beta still needs that reason answered.
   `exact test` runs it. Under the same waiver the owner released retained
   sources with grant-scoped HTTP and awaited module calls in standalone
   Android APKs built from source.
+  Development APKs add WebSockets and secrets protected by Android Keystore.
+  Release APKs refuse both grants by name.
   Under the same waiver the owner released a session actor beside a device-local
   Mac collection, including WebSockets and app-managed Keychain credentials.
   In macOS account apps and iOS account development builds, the owner
@@ -288,8 +290,8 @@ than the beta still needs that reason answered.
   Neither `exact check` nor `exact build` can detect a missing reset.
   The owner waiver of 2026-12-23 opens standalone macOS releases, including
   Mac App Store builds, with this reset requirement and secure WebSockets.
-  Both Apple hosts refuse `delivery.json`. An iOS release still requires
-  qualification on a physical iPhone.
+  Android and both Apple hosts refuse `delivery.json`. A release for iOS or Android
+  still requires qualification on a physical phone.
   The owner waiver of 2026-12-23 covers eight asynchronous requests at
   a time under the actor’s `net.fetch` grants. In these standalone Apple
   apps the owner also released incremental response reads for chat replies.
@@ -308,8 +310,8 @@ than the beta still needs that reason answered.
   Actor resources can return async iterators on the web, on Linux, in standalone Android APKs, standalone iOS
   development apps, standalone macOS apps and `exact test` (LLP 1209.001 D1).
   Under the same waiver the owner released reads of app-owned module streams
-  in the actor in standalone macOS apps and iOS development apps without
-  collections (LLP 1172.008.003 D3).
+  in the actor in macOS apps with or without device collections and in iOS
+  development apps without collections (LLP 1172.008.003 D3).
   Other new globals, durable state and heap migration remain deferred.
 
 - **Foreground-started iOS location recording** (LLP 1207 D8, LLP 1172.008.003 D2,

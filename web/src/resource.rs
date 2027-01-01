@@ -1064,6 +1064,9 @@ impl<'a> NodeContext<'a> {
             let mut shell_children = None;
             let content = match content {
                 Content::Inline(content) => content,
+                Content::Children(children) if window.is_some_and(|w| w.between.is_some()) => {
+                    children
+                }
                 Content::Children(children) => {
                     let children =
                         crate::drawing::children(plan, &node, id, scope, census, children);
@@ -1314,6 +1317,31 @@ fn finish(
         rows.push((sl.order, format!("{spread}($s?$s({key}):[])")));
     }
     rows.sort_by_key(|r| r.0);
+    // Keep a lazy array or the actual fill intact. Spreading it among the marks would
+    // materialize every row and give the list a different array on every turn.
+    if census.list_windows.marks && rows.len() > 1 {
+        if let Some(order) = parent.and_then(|list| crate::list_window::pitch(plan, list)?.between)
+        {
+            let at = rows
+                .iter()
+                .position(|r| r.0 == order)
+                .ok_or("missing window loop")?;
+            fn mark(row: &(u32, String)) -> &str {
+                &row.1
+            }
+            let before = rows[..at].first().map_or("", mark);
+            let after = rows[at + 1..].first().map_or("", mark);
+            let body = &rows[at].1;
+            let body = if direct {
+                body.clone()
+            } else {
+                format!("[{body}]")
+            };
+            return Ok(format!(
+                "children:{body},windowBefore:[{before}],windowAfter:[{after}]"
+            ));
+        }
+    }
     let root = parent.is_none() && arm.is_none();
     let rows = rows
         .into_iter()

@@ -102,6 +102,15 @@ impl super::SourceDecl {
             })
     }
 
+    /// The leading parameter and the rest of a URL that can take its server from an argument.
+    pub fn server_parameter<'a>(&self, url: &'a str) -> Option<(&'a str, &'a str)> {
+        let parts = url.strip_prefix('{')?.split_once('}')?;
+        (self.profile == SourceProfile::Shape
+            && !self.is_socket()
+            && !self.lines.iter().any(|line| line.key == "origin"))
+        .then_some(parts)
+    }
+
     /// A message names the source of the connection, independent of its URL.
     pub fn socket_target(&self) -> Option<&str> {
         let line = self

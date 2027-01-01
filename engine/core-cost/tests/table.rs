@@ -882,8 +882,8 @@ fn the_laws_refuse_each_seeded_excess() {
     );
 }
 
-/// The Rows plan with one count that every row shows, so that a press renders every row: the
-/// press laws refuse it.
+/// The Rows plan with one count in the label of every row's button, so that a press renders every
+/// row: the press laws refuse it. A count in a row's text changes the text alone.
 fn whole_region_plan() -> Vec<u8> {
     let src = include_str!("../../cost/src/rows.contract");
     let (app, _) = src.split_once("component Counter:").unwrap();
@@ -895,7 +895,7 @@ fn whole_region_plan() -> Vec<u8> {
         ),
         (
             "        Counter(item=item)\n",
-            "        button press=increment testId=`row-${item.id}`:\n          text `${item.title} ${count}`\n",
+            "        button press=increment testId=`row-${item.id}` aria-label=`${item.title} ${count}`:\n          text item.title\n",
         ),
     ] {
         assert_eq!(seeded.matches(from).count(), 1, "{from:?} is an anchor");

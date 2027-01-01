@@ -803,8 +803,19 @@ fn windows_test_links_the_picture_cache_runner() {
 #[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
     let source = contract::root::checkout();
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    fs::create_dir_all(root.join("modules/meter/rust")).unwrap();
+    fs::write(root.join("app.json"), r#"{"packages":["local/meter"]}"#).unwrap();
+    fs::write(root.join(MODULE), READ).unwrap();
+    fs::write(root.join("modules/meter/rust/lib.rs"), "").unwrap();
+    let target = exact_module_schema::Target::Windows;
+    let schema = exact_module_schema::local::load(root, "local/meter", target).unwrap();
     let main = |portable, images, decoder| {
         let mut stage = super::Stage::default();
+        assert!(stage
+            .load(&schema, target, "digest", "exact_windows_app::modules")
+            .unwrap());
         stage.provider_images = images;
         let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
         let (files, manifest) = super::program(
@@ -828,6 +839,9 @@ fn portable_program_includes_only_its_own_package_and_libraries() {
     assert!(!main(false, false, Some("meter")).contains("include_bytes!"));
     let code = main(true, true, Some("meter"));
     syn::parse_file(&code).unwrap();
+    let (startup, window) = code.split_once("main(Runner::").unwrap();
+    assert!(startup.contains("let library0 = exact_windows_app::modules::shared_library("));
+    assert!(window.contains("provider0::package(&library0()?)"));
     for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
         assert!(
             code.contains(&format!("include_bytes!({file:?})")),

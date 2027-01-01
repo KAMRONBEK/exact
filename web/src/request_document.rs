@@ -34,6 +34,7 @@ pub(super) struct Shell {
     classes: Vec<crate::css_sheet::Class>,
     keys: crate::tab_keys::Selection,
     pattern: bool,
+    row_paths: bool,
     place_boxes: bool,
     /// The published script that hides a guarded page.
     guarded: Option<&'static str>,
@@ -92,6 +93,7 @@ impl Recipe {
     ) -> Result<Page, String> {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
+        census.drawings.clone_from(&source.facts.drawings);
         census.mode_css.clone_from(&self.mode_css);
         census.tab_keys.clone_from(&shell.keys);
         census.pattern_cover = shell.pattern;
@@ -99,8 +101,10 @@ impl Recipe {
         census.request_placement = shell.place_boxes;
         census.answered = answered;
         census.css_sheet = crate::css_sheet::Sheet::of(&shell.classes);
+        let mut plan = Plan::for_projection(&source, view.plan());
+        plan.facts.variable_address = shell.row_paths;
         let page = projection::project_plan(
-            Plan::for_projection(&source, view.plan()),
+            plan,
             view,
             None,
             documents,
@@ -154,9 +158,10 @@ impl Shell {
             keys: shared.keys.get(file).cloned().unwrap_or_default(),
             pattern: shared.shells.contains(file)
                 || !plan.query_params.is_empty() && !url.contains('?'),
+            row_paths: shared.row_paths.contains(file),
             guarded,
         };
-        let view = plan.boot(url).map_err(|d| d.message)?;
+        let view = plan.boot_document(url, true).map_err(|d| d.message)?;
         let page = recipe.page(&view, &shared.routes, &shell, false)?;
         let (head, rest) =
             output::before_metadata(head, census.pointer.sheets().1).ok_or_else(whole)?;
@@ -188,11 +193,30 @@ impl Shell {
         documents: &[(String, String)],
         (requested, url): (&str, &str),
         answers: Answers,
+        language: Option<&str>,
     ) -> Result<Answer, Answer> {
         let page = recipe
             .page(settled, documents, self, true)
             .map_err(Answer::refused)?;
         let [title, images, metadata, markup, scripts] = &self.parts;
+        let localized;
+        let title = if let Some(tag) = non_base_language(settled.plan(), language) {
+            let dir = pick(settled.plan().direction_in(tag) == "rtl", r#" dir="rtl""#);
+            let (_, rest) = title
+                .split_once("><head>")
+                .ok_or_else(|| Answer::refused("Missing document head"))?;
+            localized = format!(r#"<!doctype html><html lang="{tag}"{dir}><head>{rest}"#);
+            &localized
+        } else {
+            title
+        };
+        let visible;
+        let markup = if language.is_some() {
+            visible = markup.replacen(crate::texts::HIDE, "", 1);
+            &visible
+        } else {
+            markup
+        };
         let hides = self.guarded.map(|head| hides_elsewhere(head, requested));
         let html: [&str; 11] = [
             title,
@@ -204,7 +228,7 @@ impl Shell {
             hides.as_deref().unwrap_or_default(),
             markup,
             &page.html,
-            &answers.script(&recipe.digest, url),
+            &answers.script(&recipe.digest, url, language),
             scripts,
         ];
         Ok(Answer {
@@ -334,13 +358,16 @@ impl Answers {
             .insert(request.address().to_owned(), sent);
     }
 
-    fn script(&self, digest: &str, url: &str) -> String {
+    fn script(&self, digest: &str, url: &str, language: Option<&str>) -> String {
+        let lang = language
+            .map(|tag| format!(r#" data-exact-language="{tag}""#))
+            .unwrap_or_default();
         let indices = crate::resource::comma(self.replies.keys()).replace(',', " ");
         let data = json!(self.replies).to_string();
         // The opening script cannot tell what it does not start, so it asks for the whole page.
         let rest = pick(!self.left_out.is_empty(), r#" data-exact-rest="1""#);
         format!(
-            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}>{}</script>"#,
+            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}{lang}>{}</script>"#,
             request_answers::MARK,
             projection::escape(url),
             self.waves,

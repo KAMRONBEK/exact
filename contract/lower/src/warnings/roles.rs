@@ -219,7 +219,7 @@ pub(super) fn keys(
             host,
             Some("macos" | "ios" | "linux" | "windows" | "android")
         )
-        && !virtualized
+        && (!virtualized || written == "listbox" && matches!(host, Some("linux" | "windows")))
         && !has(attrs, "aria-activedescendant");
     let takes = match host {
         Some("linux") => Takes::PressBox,

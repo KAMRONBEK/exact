@@ -151,7 +151,11 @@ mod tests {
         let letter = text.rasterize("H", &FACE).unwrap();
         assert_eq!(
             alpha(&letter).len(),
-            letter.size.map(|side| side as usize).iter().product()
+            letter
+                .size
+                .map(|side| side as usize)
+                .iter()
+                .product::<usize>()
         );
         assert!(alpha(&letter).contains(&255));
         assert_eq!(letter.top, letter.size[1] as i32, "an H has no descender");

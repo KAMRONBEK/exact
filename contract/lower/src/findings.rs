@@ -138,6 +138,7 @@ impl Reading<'_> {
             return None;
         }
         contract_syntax::hygiene(&mut expanded, &file);
+        expanded.own_layouts();
         let types = Cow::Borrowed(&checked.types);
         let types = crate::components_frames::project(full, types, &expanded, None).ok()?;
         let mut view = Checked {

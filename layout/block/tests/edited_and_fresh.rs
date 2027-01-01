@@ -22,6 +22,8 @@ mod buttons;
 mod contained_edits;
 #[path = "edited_and_fresh/content_heights.rs"]
 mod content_heights;
+#[path = "edited_and_fresh/content_over_ratio.rs"]
+mod content_over_ratio;
 #[path = "edited_and_fresh/declined.rs"]
 mod declined;
 #[path = "edited_and_fresh/edges.rs"]
@@ -64,6 +66,8 @@ mod held_items;
 mod held_widths;
 #[path = "edited_and_fresh/images.rs"]
 mod images;
+#[path = "edited_and_fresh/images_in_boxes.rs"]
+mod images_in_boxes;
 #[path = "edited_and_fresh/kept_rows.rs"]
 mod kept_rows;
 #[path = "edited_and_fresh/least_sizes.rs"]
@@ -104,6 +108,8 @@ mod root_sizes;
 mod scene;
 #[path = "edited_and_fresh/scrolled_rows.rs"]
 mod scrolled_rows;
+#[path = "edited_and_fresh/scrolling_grids.rs"]
+mod scrolling_grids;
 #[path = "edited_and_fresh/shown_again.rs"]
 mod shown_again;
 #[path = "edited_and_fresh/shown_items.rs"]
@@ -256,7 +262,8 @@ fn boxes(
 ) {
     let id = job.published_child(id);
     let children: Vec<_> = job.arena().with(id, |f| {
-        out.push((f.node, at, f.size, (f.overflow, f.baselines)));
+        let reach = f.scroll.as_ref().map_or(f.overflow, |s| s.overflow);
+        out.push((f.node, at, f.size, (reach, f.baselines)));
         placed.push((f.node, id));
         f.children.iter().copied().collect()
     });

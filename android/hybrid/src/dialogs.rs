@@ -58,9 +58,9 @@ pub struct DialogHostState {
     pub(crate) popovers: BTreeSet<u32>,
     #[cfg(any(exact_popovers, all(exact_android_canvas, not(exact_core_product))))]
     pub(crate) changed_panels: BTreeSet<u32>,
-    /// The button that opened each popover, with its generation.
+    /// Source and generation, and whether an action named the source explicitly.
     #[cfg(exact_popover_anchor)]
-    pub(crate) openers: std::collections::BTreeMap<u32, (u32, u32)>,
+    pub(crate) openers: std::collections::BTreeMap<u32, ((u32, u32), bool)>,
     #[cfg(all(exact_context_events, exact_popover_anchor))]
     pub(crate) points: std::collections::BTreeMap<u32, [u32; 2]>,
     /// Live commanded dialog root IDs currently marked `FLAG_DIALOG_ROOT` on the wire (`P1`).
@@ -395,6 +395,14 @@ impl DialogHostState {
     }
 
     #[cfg(exact_popover_anchor)]
+    fn area(&self, engine: &crate::core_engine::CoreEngine, popover: u32) -> Option<u32> {
+        // An action without a source sends an empty placement so the window
+        // moves back to the center even if it was previously anchored.
+        let action = self.openers.get(&popover).is_none_or(|&(_, named)| named);
+        engine.popover_area(popover, action)
+    }
+
+    #[cfg(exact_popover_anchor)]
     fn place(
         &self,
         engine: &crate::core_engine::CoreEngine,
@@ -405,13 +413,18 @@ impl DialogHostState {
         if let Some(&[x, y]) = self.points.get(&popover) {
             return Some([POINT, x, y]);
         }
-        let area = engine.popover_area(popover)?;
+        let area = self.area(engine, popover)?;
         let anchor = snapshot.row::<DialogPart>(popover);
-        let anchor = anchor.filter(|(part, _)| part.part == 5);
-        let opener = self.openers.get(&popover).filter(|&&(node, generation)| {
-            let item = snapshot.item(node);
-            item.is_some_and(|i| i.node.generation == generation)
-        });
+        let named = self.openers.get(&popover).is_some_and(|&(_, named)| named);
+        let anchor = anchor.filter(|(part, _)| part.part == 5 && !named);
+        let opener =
+            self.openers
+                .get(&popover)
+                .map(|(source, _)| source)
+                .filter(|&&(node, generation)| {
+                    let item = snapshot.item(node);
+                    item.is_some_and(|i| i.node.generation == generation)
+                });
         // The press that removed the box can also close the popover, one frame later.
         let mut waiting = self.deferred_invokers.iter();
         let closes = waiting.any(|i| {
@@ -686,7 +699,7 @@ pub(crate) fn encode_dialog_tail(
     #[cfg(exact_popover_anchor)]
     if let Some(tail) = &state.last_tail {
         let turned = |row: &DialogTailRow| {
-            let turned = |area| Some(area) != engine.popover_area(row.node);
+            let turned = |area| Some(area) != state.area(engine, row.node);
             (row.place).is_some_and(|[from, _, area]| from != POINT && turned(area))
         };
         state.projection_dirty |= tail.dialogs.iter().any(turned);
@@ -1036,7 +1049,15 @@ impl crate::Session {
                 crate::core_engine::core(&mut self.engine),
                 &ids,
             );
+            #[cfg(exact_popover_anchor)]
+            self.report_popover_openers();
         }
+    }
+
+    #[cfg(exact_popover_anchor)]
+    fn report_popover_openers(&mut self) {
+        self.engine
+            .report_popover_openers(|id| self.dialogs.openers.get(&id).copied());
     }
 
     pub(crate) fn apply_dialog_commands(&mut self, commands: &[DialogCommand]) -> bool {
@@ -1053,44 +1074,46 @@ impl crate::Session {
             }
             let source = cmd.popover.and_then(|popover| popover.source);
             let opener = source.map_or(0, |(node, _)| node);
-            match cmd.action {
-                DialogAction::ShowModal | DialogAction::Show => {
-                    self.dialogs.closed_in_pending_turn.remove(&cmd.target);
-                    if self.dialogs.open_dialog(
-                        &self.snapshot,
-                        cmd.target,
-                        cmd.action == DialogAction::Show,
-                    ) {
-                        changed = true;
-                        let hidden = self.hide_popovers_for(cmd.target, opener);
-                        heard.extend(self.transitions(&hidden, Some(cmd.target)));
-                        closed_targets.extend(hidden);
-                    }
+            let open = self.dialogs.is_open(cmd.target);
+            let showing = match cmd.action {
+                DialogAction::ShowModal | DialogAction::Show => true,
+                DialogAction::Toggle => !open,
+                DialogAction::Close | DialogAction::Hide => false,
+            };
+            if !showing {
+                self.dialogs.closed_in_pending_turn.insert(cmd.target);
+                if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
+                    changed = true;
+                    heard.extend(self.transitions(&closed, None));
+                    closed_targets.extend(closed);
                 }
-                DialogAction::Close | DialogAction::Hide => {
-                    self.dialogs.closed_in_pending_turn.insert(cmd.target);
-                    if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
-                        changed = true;
-                        heard.extend(self.transitions(&closed, None));
-                        closed_targets.extend(closed);
-                    }
+                continue;
+            }
+            let popover = cmd.action != DialogAction::ShowModal;
+            let opened = self
+                .dialogs
+                .open_dialog(&self.snapshot, cmd.target, popover);
+            #[cfg(exact_popover_anchor)]
+            if popover && self.dialogs.is_popover(cmd.target) && (opened || open) {
+                if let Some(source) = source {
+                    self.dialogs.openers.insert(cmd.target, (source, true));
+                } else {
+                    self.dialogs.openers.remove(&cmd.target);
                 }
-                DialogAction::Toggle => {
-                    if self.dialogs.is_open(cmd.target) {
-                        self.dialogs.closed_in_pending_turn.insert(cmd.target);
-                        if let Some(closed) = self.dialogs.close_dialog(cmd.target) {
-                            changed = true;
-                            heard.extend(self.transitions(&closed, None));
-                            closed_targets.extend(closed);
-                        }
-                    } else if self.dialogs.open_dialog(&self.snapshot, cmd.target, true) {
-                        self.dialogs.closed_in_pending_turn.remove(&cmd.target);
-                        changed = true;
-                        let hidden = self.hide_popovers_for(cmd.target, opener);
-                        heard.extend(self.transitions(&hidden, Some(cmd.target)));
-                        closed_targets.extend(hidden);
-                    }
+                #[cfg(exact_context_events)]
+                self.dialogs.points.remove(&cmd.target);
+                self.dialogs.projection_dirty = true;
+                self.dialogs.pending_tail_sync = true;
+                if !opened {
+                    self.report_popover_openers();
                 }
+            }
+            if opened {
+                self.dialogs.closed_in_pending_turn.remove(&cmd.target);
+                changed = true;
+                let hidden = self.hide_popovers_for(cmd.target, opener);
+                heard.extend(self.transitions(&hidden, Some(cmd.target)));
+                closed_targets.extend(hidden);
             }
         }
         if changed {
@@ -1123,12 +1146,20 @@ impl crate::Session {
                 #[cfg(all(exact_context_events, exact_popover_anchor))]
                 if let Some(point) = item.point.filter(|_| self.dialogs.is_open(item.target)) {
                     self.dialogs.points.insert(item.target, point);
+                    self.dialogs
+                        .openers
+                        .insert(item.target, (item.opener, false));
+                    if !opened {
+                        self.report_popover_openers();
+                    }
                     self.dialogs.projection_dirty = true;
                     self.dialogs.pending_tail_sync = true;
                 }
                 if opened {
                     #[cfg(exact_popover_anchor)]
-                    self.dialogs.openers.insert(item.target, item.opener);
+                    self.dialogs
+                        .openers
+                        .insert(item.target, (item.opener, false));
                     let hidden = self.hide_popovers_for(item.target, item.opener.0);
                     self.after_transition(&hidden, Some(item.target), now_ms);
                 }

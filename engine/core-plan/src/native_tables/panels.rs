@@ -1,7 +1,12 @@
 //! The panels and anchored popovers of a plan, for the hosts that place them.
 use super::is_popover_hide_action;
 use crate::sites::{node_bindings, BindingKey};
-use exact_plan::{BindingsRow, NodesRow, Opcode, Plan, StrId};
+use alloc::{borrow::Cow, string::String, vec::Vec};
+use exact_plan::bytecode::{instructions_of, Instruction};
+use exact_plan::{
+    BindingsRow, Code, ComponentDefsId, ComponentUsesId, ComponentUsesRow, DerivesId, NodesRow,
+    Opcode, Plan, Stdlib, StrId,
+};
 use exact_schema::{NodeType, PropId};
 
 /// Whether a popover stands beside a box that `position-anchor` names.
@@ -89,8 +94,8 @@ pub fn uikit_panel_mode(mode: &str) -> bool {
 }
 
 pub struct PanelCommand<'a> {
-    pub target: &'a str,
-    pub source: Option<&'a str>,
+    pub target: Cow<'a, str>,
+    pub source: Option<Cow<'a, str>>,
     pub opens: bool,
     pub range: bool,
 }
@@ -106,11 +111,11 @@ pub fn panel_commands(
         #[cfg(not(exact_core_product))]
         modals,
         false,
-        |opens, count, args| {
+        |opens, count, [first, last]| {
             let (target, source) = match (opens, count) {
-                (true, 2) => (args[0]?, args[1]),
-                (true, 3 | 4) => (args[0]?, Some(args[1]?)),
-                (false, 1) => (args[1]?, None),
+                (true, 2) => (first?, last),
+                (true, 3 | 4) => (first?, Some(last?)),
+                (false, 1) => (last?, None),
                 _ => return None,
             };
             Some(PanelCommand {
@@ -123,57 +128,187 @@ pub fn panel_commands(
     )
 }
 
-/// AppKit only needs to prove the identities of range anchors.
-#[cfg(not(exact_core_product))]
-pub fn range_sources(plan: &Plan) -> Option<alloc::vec::Vec<&str>> {
-    collect_commands(plan, false, true, |opens, _, [target, source]| {
-        source.filter(|_| opens && target != source)
+/// Whether an action opens a popover at an element that it names. A call without a source ends
+/// with `none`, whatever its target is.
+pub fn names_popover_source(plan: &Plan) -> bool {
+    plan.actions.iter().any(|row| {
+        let mut none = false;
+        let mut code = exact_plan::bytecode::instructions_of(plan.code_at(row.body));
+        code.any(|ins| {
+            let Ok(ins) = ins else { return true };
+            let before = core::mem::replace(&mut none, ins.op == Opcode::None);
+            !before
+                && ins.op == Opcode::Command
+                && matches!(
+                    plan.str(StrId(ins.args[0] as u32)),
+                    "showPopover" | "togglePopover"
+                )
+        })
     })
 }
 
-#[derive(Clone, Copy)]
-enum Id<'a> {
-    Literal(Option<&'a str>),
-    Derive(u32),
+/// AppKit only needs to prove the identities of range anchors.
+#[cfg(not(exact_core_product))]
+pub fn range_sources(plan: &Plan) -> Option<alloc::vec::Vec<&str>> {
+    collect_commands(
+        plan,
+        false,
+        true,
+        |opens, _, [target, source]| match source {
+            Some(Cow::Borrowed(s)) if opens && target.as_deref() != Some(s) => Some(s),
+            _ => None,
+        },
+    )
 }
 
-/// Read both ids at the same call. A state read, a computed argument or an
-/// argument from a different frame proves nothing about the panel.
-fn each_pair<'a>(
+/// A string argument is a sequence of literal and prop fragments. Substitute
+/// both arguments at the same call before following a forwarding wrapper.
+#[derive(Clone, Copy)]
+enum Part<'a> {
+    Text(&'a str),
+    Prop(ComponentDefsId, u32),
+}
+
+type Word<'a> = Vec<Part<'a>>;
+
+fn push<'a>(
     plan: &'a Plan,
-    ids: [Id<'a>; 2],
-    mut visit: impl FnMut([Option<&'a str>; 2]) -> Option<()>,
+    stack: &mut Vec<Option<Word<'a>>>,
+    ins: &Instruction,
+    budget: &mut usize,
+    depth: usize,
 ) -> Option<()> {
-    let mut def = None;
-    let mut words = [None; 2];
-    let mut props = [None; 2];
-    for (i, id) in ids.into_iter().enumerate() {
-        match id {
-            Id::Literal(word) => words[i] = word,
-            Id::Derive(derive) => {
-                let (owner, index) = plan.component_prop(derive)?;
-                if *def.get_or_insert(owner) != owner {
+    *budget = budget.checked_sub(1)?;
+    let arg = ins.args[0] as u32;
+    let word = match ins.op {
+        Opcode::None => None,
+        Opcode::Str => Some(Vec::from([Part::Text(plan.str(StrId(arg)))])),
+        Opcode::LoadDerive => Some(if let Some((def, index)) = plan.component_prop(arg) {
+            Vec::from([Part::Prop(def, index)])
+        } else {
+            expression(plan, plan.derive(DerivesId(arg)).body, budget, depth + 1)?
+        }),
+        Opcode::Call if arg == Stdlib::ToString as u32 => {
+            stack.last()?.as_ref()?;
+            return Some(());
+        }
+        Opcode::Concat => {
+            let right = stack.pop()??;
+            stack.last_mut()?.as_mut()?.extend(right);
+            return Some(());
+        }
+        _ => return None,
+    };
+    stack.push(word);
+    Some(())
+}
+
+fn expression<'a>(
+    plan: &'a Plan,
+    code: Code,
+    budget: &mut usize,
+    depth: usize,
+) -> Option<Word<'a>> {
+    if depth > 64 {
+        return None;
+    }
+    let mut stack = Vec::new();
+    let mut steps = instructions_of(plan.code_at(code));
+    while let Some(step) = steps.next() {
+        let ins = step.ok()?;
+        if ins.op == Opcode::Return && stack.len() == 1 && steps.next().is_none() {
+            return stack.pop()?;
+        }
+        push(plan, &mut stack, &ins, budget, depth)?;
+    }
+    None
+}
+
+fn substitute<'a>(
+    plan: &'a Plan,
+    word: &[Part<'a>],
+    call: &ComponentUsesRow,
+    budget: &mut usize,
+) -> Option<Word<'a>> {
+    *budget = budget.checked_sub(word.len())?;
+    let mut out = Vec::new();
+    for &part in word {
+        match part {
+            Part::Text(_) => out.push(part),
+            Part::Prop(def, index) => {
+                if call.def != def {
                     return None;
                 }
-                props[i] = Some(index);
+                let arg = call.args.iter().nth(index as usize)?;
+                out.extend(expression(plan, plan.arg(arg).expr, budget, 0)?);
             }
         }
     }
-    let Some(def) = def else { return visit(words) };
-    let mut calls = plan
-        .component_uses
-        .iter()
-        .filter(|u| u.def == def)
-        .peekable();
-    calls.peek()?;
-    for call in calls {
-        for (i, prop) in props.iter().enumerate() {
-            if let Some(index) = prop {
-                let arg = call.args.iter().nth(*index as usize)?;
-                words[i] = Some(super::literal_string(plan, plan.arg(arg).expr)?);
-            }
+    Some(out)
+}
+
+fn text<'a>(word: &[Part<'a>]) -> Option<Cow<'a, str>> {
+    if let [Part::Text(s)] = word {
+        return Some(Cow::Borrowed(s));
+    }
+    let mut out = String::new();
+    for &part in word {
+        let Part::Text(s) = part else { return None };
+        if out.len().saturating_add(s.len()) > 4096 {
+            return None;
         }
-        visit(words)?;
+        out.push_str(s);
+    }
+    Some(Cow::Owned(out))
+}
+
+/// Resolve an ID from its innermost call out to the page.
+pub fn panel_id<'a>(plan: &'a Plan, code: Code, path: &[ComponentUsesId]) -> Option<Cow<'a, str>> {
+    let mut budget = 4096;
+    let mut word = expression(plan, code, &mut budget, 0)?;
+    for &call in path {
+        word = substitute(plan, &word, plan.component_use(call), &mut budget)?;
+    }
+    text(&word)
+}
+
+fn each_pair<'a>(
+    plan: &'a Plan,
+    ids: [Option<Word<'a>>; 2],
+    visit: &mut impl FnMut([Option<Cow<'a, str>>; 2]) -> Option<()>,
+) -> Option<()> {
+    let mut pending = Vec::from([ids]);
+    let mut budget = 1 << 20;
+    while let Some(ids) = pending.pop() {
+        let owner = ids.iter().flatten().flatten().find_map(|part| match part {
+            Part::Prop(def, _) => Some(*def),
+            _ => None,
+        });
+        if let Some(def) = owner {
+            let mut calls = plan
+                .component_uses
+                .iter()
+                .filter(|u| u.def == def)
+                .peekable();
+            calls.peek()?;
+            for call in calls {
+                let mut pair = [None, None];
+                for (i, word) in ids.iter().enumerate() {
+                    if let Some(word) = word {
+                        pair[i] = Some(substitute(plan, word, call, &mut budget)?);
+                    }
+                }
+                pending.push(pair);
+            }
+        } else {
+            let mut pair = [None, None];
+            for (i, word) in ids.iter().enumerate() {
+                if let Some(word) = word {
+                    pair[i] = Some(text(word)?);
+                }
+            }
+            visit(pair)?;
+        }
     }
     Some(())
 }
@@ -182,7 +317,7 @@ fn collect_commands<'a, T>(
     plan: &'a Plan,
     #[cfg(not(exact_core_product))] modals: bool,
     ranges_only: bool,
-    command: impl Fn(bool, u64, [Option<&'a str>; 2]) -> Option<T>,
+    command: impl Fn(bool, u64, [Option<Cow<'a, str>>; 2]) -> Option<T>,
 ) -> Option<alloc::vec::Vec<T>> {
     let mut commands = alloc::vec::Vec::new();
     let candidate = |name: &str| matches!(name, "showPopover" | "togglePopover" | "hidePopover");
@@ -193,42 +328,45 @@ fn collect_commands<'a, T>(
     }
     for row in plan.actions.iter() {
         let mut joins = alloc::collections::BTreeSet::new();
-        let mut args = [Id::Literal(None); 2];
+        let mut args: Vec<Option<Word>> = Vec::new();
+        let mut budget = 4096;
         for ins in exact_plan::bytecode::instructions_of(plan.code_at(row.body)) {
             let ins = ins.ok()?;
             if joins.remove(&ins.pc) {
-                args = [Id::Literal(None); 2];
+                args.clear();
+                budget = 4096;
             }
             let word = || plan.str(StrId(ins.args[0] as u32));
             match ins.op {
-                Opcode::Str | Opcode::None => {
-                    args = [args[1], Id::Literal((ins.op == Opcode::Str).then(word))];
-                    continue;
-                }
-                Opcode::LoadDerive => {
-                    args = [args[1], Id::Derive(ins.args[0] as u32)];
-                    continue;
-                }
                 Opcode::Jump | Opcode::JumpIfFalse | Opcode::JumpIfNone => {
                     joins.insert(ins.args[0] as usize);
                 }
                 Opcode::Command if (!ranges_only || ins.args[1] == 4) && candidate(word()) => {
                     #[cfg(not(exact_core_product))]
-                    if modals && !matches!(args[1], Id::Literal(Some(_))) {
+                    if modals
+                        && !matches!(args.last(), Some(Some(parts)) if matches!(&parts[..], [Part::Text(_)]))
+                    {
                         continue;
                     }
                     let opens = matches!(word(), "showPopover" | "togglePopover");
-                    if ins.args[1] == 1 {
-                        args[0] = Id::Literal(None);
-                    }
-                    each_pair(plan, args, |words| {
+                    let last = args.pop()?;
+                    // AppKit needs the editor even when the target is read from state.
+                    // UIKit also requires the first word for every sourced command.
+                    let first = if ins.args[1] == 1 {
+                        None
+                    } else {
+                        args.pop().flatten()
+                    };
+                    each_pair(plan, [first, last], &mut |words| {
                         commands.push(command(opens, ins.args[1], words)?);
                         Some(())
                     })?;
                 }
+                _ if push(plan, &mut args, &ins, &mut budget, 0).is_some() => continue,
                 _ => {}
             }
-            args = [Id::Literal(None); 2];
+            args.clear();
+            budget = 4096;
         }
     }
     Some(commands)
@@ -256,7 +394,10 @@ component Menu(panel: string, anchor: string):
     let plan = contract::compile(page).unwrap();
     assert_eq!(plan.component_uses.len(), 2);
     let ids = panel_commands(&plan, false).unwrap();
-    let mut pairs: Vec<_> = ids.iter().map(|c| (c.target, c.source, c.opens)).collect();
+    let mut pairs: Vec<_> = ids
+        .iter()
+        .map(|c| (c.target.as_ref(), c.source.as_deref(), c.opens))
+        .collect();
     pairs.sort();
     assert_eq!(
         pairs,

@@ -184,7 +184,10 @@ fn a_development_shell_splits_its_views_and_keeps_whole_languages() {
     let runtime = runtime.trim_start_matches('/');
     let script = fs::read_to_string(request.out.join(runtime)).unwrap();
     assert!(!script.contains("EN v1 0 "));
-    fs::write(&english, words.replace("EN v1 0 ", "Updated v1 0 ")).unwrap();
+    let words = words
+        .replace("EN v1 0 ", "Updated v1 0 ")
+        .replace("EN v2 1 ", "Fallback v2 1 ");
+    fs::write(&english, words).unwrap();
     let changed = temp.path().join("changed");
     let (tag, _) = session
         .publish_translation(&request.out, &changed, &english)
@@ -193,6 +196,9 @@ fn a_development_shell_splits_its_views_and_keeps_whole_languages() {
     assert!(fs::read_to_string(changed.join(file))
         .unwrap()
         .contains("Updated v1 0 "));
+    let fallback = fs::read_to_string(changed.join("exact-texts/de.json")).unwrap();
+    assert!(fallback.contains("Fallback v2 1 "));
+    assert!(!fallback.contains("Updated v1 0 "));
     assert_eq!(session.publication_work(), (1, 1));
     assert!(fs::read_to_string(changed.join(runtime)).unwrap() == script);
     request.out = temp.path().join("fresh");
@@ -210,4 +216,60 @@ fn a_development_shell_splits_its_views_and_keeps_whole_languages() {
     assert_eq!(tag, "de");
     let table = fs::read_to_string(edited.join("exact-texts/de.json")).unwrap();
     assert!(table.contains("NEU v1 0 "), "{table}");
+}
+
+#[test]
+fn a_single_script_leaves_a_large_base_table_in_its_file() {
+    let mut source = source("client");
+    for i in 1..VIEWS {
+        source = source.replace(&format!("  v{i} \"/v{i}\" render=client\n"), "");
+    }
+    source = source
+        .replace("  state count", "  state page = \"v0\"\n  state count")
+        .replace("if top(nav).name", "if page");
+    let mut table = english("");
+    let bytes: usize = table.iter().map(|(key, text)| key.len() + text.len()).sum();
+    table
+        .get_mut("shared")
+        .unwrap()
+        .push_str(&"x".repeat(super::LEAST - bytes - 1));
+    for large in [false, true] {
+        let files = publish(&source, &table);
+        assert_eq!(names(&files).contains("en.json"), large);
+        let script = files
+            .iter()
+            .find(|(name, _)| name.ends_with(".js"))
+            .unwrap()
+            .1;
+        assert_eq!(script.contains("EN v2 1"), !large);
+        if large {
+            let german: Value = serde_json::from_str(&files["exact-texts/de.json"]).unwrap();
+            assert_eq!(german["v2.1"], "EN v2 1");
+        }
+        table.get_mut("shared").unwrap().push('x');
+    }
+}
+
+#[test]
+fn deferred_request_regions_keep_their_base_in_the_script_only() {
+    let source = source("build").replace("/v2\" render=build", "/v2/:id\" render=request");
+    let files = publish(&source, &english(" and some more words"));
+    assert!(files.keys().any(|path| path.starts_with("regions/")));
+    assert_eq!(names(&files), BTreeSet::from(["de.json"]));
+    assert!(!files["exact-texts/de.json"].contains("EN v2 1 "));
+}
+
+#[test]
+fn a_linked_site_prepares_only_sparse_whole_language_files() {
+    let (_temp, request) = app(&source("build"), &english(" and some more words"));
+    let (compiled, _) = contract::compile_path_mapped(&request.app.join("app.contract")).unwrap();
+    let plan = crate::plan::Plan::new(&compiled);
+    let mut census = crate::census::Census::default();
+    census.tx_split = true;
+    assert!(super::heavy(&plan));
+    let mut files = BTreeMap::new();
+    crate::texts::assets(&plan, &census, &mut files);
+    let german: Value = serde_json::from_slice(&files["exact-texts/de.json"]).unwrap();
+    assert!(german.get("v2.1").is_none());
+    assert!(!files.contains_key("exact-texts/en.json"));
 }

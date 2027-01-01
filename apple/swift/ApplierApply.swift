@@ -121,6 +121,7 @@ extension SessionView {
       }
     #endif
     defer { refreshTextSelection(self) }
+    defer { cullAfterApply(self) }
     let header = revision.header
     let whole = header.whole != 0
     #if ACCESSIBILITY_HIDDEN
@@ -743,8 +744,9 @@ extension SessionView {
           if let scroll = scrollPort(previousParent) { scrolls.insert(UInt32(scroll.tag)) }
         #endif
         #if NAVIGATION && NATIVE_HINTS
-          if !whole && (orderSet.contains(id) || tailSet.contains(id)),
-            let outlet = navigation[id]?.view, let parent = outlet.superview
+          if !whole, case let at = entryByNode[id]?.outlet ?? id,
+            orderSet.contains(at) || tailSet.contains(at),
+            let outlet = navigation[at]?.view, let parent = outlet.superview, parent !== views[at]
           {
             worked("ordered", id)
             parent.bringSubviewToFront(outlet)
@@ -1030,6 +1032,7 @@ private func settleLinkedHosts(
 func applyTextAreaGate(_: some UIView, _: UIView, enabled: Bool, node: ExactSceneNode) {}
 @inline(__always) private func holdLeavingField<T>(_: T, _: Bool, _: [UInt32], _: [UInt32]) {}
 func nativeViewType(_: some UIView) -> UIView.Type? { nil }
+@MainActor func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
 private func nativeViewAnimations(_: some UIView, _: Bool) {}
 func hatchBindingLost(_: some UIView, _: UInt32, _: UIView) -> Bool { false }
 private func affectsNativeRootScroll(_: some UIView, _: UIView) -> Bool { false }
@@ -1099,6 +1102,7 @@ private func applyFoldLayout<T: UIView>(
   _: T, enabled: Bool, frames: [UInt32], replaced: Set<UInt32>, layout: () -> Void
 ) { layout() }
 
+private func cullAfterApply(_: some UIView) {}
 @inline(__always) private func joinsFieldResize(_: some UIView) -> Bool { false }
 private func publishesLayout(_: some UIView) -> Bool { false }
 private func resignHiddenEditor(_: some UIView, _: Snapshot, _: Set<UInt32>) {}

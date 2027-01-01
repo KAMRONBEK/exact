@@ -30,7 +30,7 @@ const nativeLink='/*region.native*/',
     depart.pending=navigation.currentEntry;
     let loaded=false;
     try{
-    const hold=(path,load)=>(held.add(path),load.finally(()=>held.delete(path)));
+    const hold=(path,load)=>/*escape{*/e.navigationType==='escape'?load:/*}else{*//*}escape*/(held.add(path),load.finally(()=>held.delete(path)));
     /*redirect{*/const get=path=>hold(path,read(path,rows[path],e.signal)),[clickPath,sourcePath]=need;
     const clicked=get(clickPath),current=sourcePath===clickPath?clicked:get(sourcePath);
     const continuation=get(need[2]);
@@ -44,3 +44,4 @@ const nativeLink='/*region.native*/',
 const warm=e=>{if(!e.isTrusted||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.key!='Enter'&&e.button!=0||navigator.connection?.saveData)return;try{const a=e.target.closest('a');if(a?.origin!==location.origin||a.matches(nativeLink)||a.closest('[hidden]')||!a.checkVisibility())return;/*external*/const name=target(a.pathname);/*redirect{*/const path=name?.[1];if(!path)return;const w=rows[path]=read(path);w.catch(()=>rows[path]=0)/*}else{*/if(!name)return;const w=name[2]=read(name[1]);w.catch(()=>name[2]=0)/*}redirect*/}catch{}};
 const press=m=>{if(typeof navigation!=='undefined')navigation[m]('navigate',door);r[m]('keydown',warm);r[m]('pointerdown',warm)};press('addEventListener');
 const first=globalThis.navigation?.activation?.entry;if(first?.index>=0&&first.index!==navigation.currentEntry.index&&first.url?.split('#')[0]!==location.href.split('#')[0])location.reload();
+/*escape{*/regionState.door=door;regionState.held?.();/*}else{*//*}escape*/

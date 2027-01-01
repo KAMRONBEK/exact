@@ -220,7 +220,7 @@ pub(crate) fn address(plan: &Plan, raw: &str) -> Result<String, String> {
             Err(error) => Err(error.to_string()),
         })
     } else {
-        exact_core_route::canonical_url(plan, Some(raw)).map_err(|e| e.to_string())
+        plan.canonical_address(raw)
     }
 }
 
@@ -749,15 +749,33 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             return Ok(());
         }
         let end = "})();</script>";
-        if let Some(body) = script.strip_suffix(end) {
-            let back = split::back_script(&selected);
+        // A large app's script has tens of megabytes, so these parts go into it in place.
+        if script.ends_with(end) {
+            let at = script.len() - end.len();
+            let loads = match census.tx_split {
+                true => split::BackLoads::Region {
+                    router: page.boot.nav.is_some(),
+                },
+                false => split::BackLoads::Nothing,
+            };
+            let back = split::back_script(&selected, loads);
+            if census.split_regions && plan.facts.cold_region.is_none() {
+                let edit = split::continued_back(&selected, census.literal_regions, &back);
+                page.region_edits.extend(
+                    edit.map(|(back, from, to)| crate::regions::Edit::at(at + back, from, to)),
+                );
+            }
             if !back.is_empty() {
                 page.boot.extend_tail(back.len());
-                script = format!("{body}{back}{end}");
+                script.reserve_exact(back.len());
+                script.insert_str(at, &back);
             }
         }
         if input(plan) && plan.facts.cold_region.is_none() {
-            let body = script.strip_suffix(end).ok_or("route script wrapper")?;
+            let body = script
+                .strip_suffix(end)
+                .ok_or("route script wrapper")?
+                .len();
             let scroll = crate::route_scroll::places(plan);
             let links = |deferred: bool| {
                 navigation_helpers(
@@ -775,15 +793,13 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
                 links(false)?
             };
             if census.split_regions {
-                page.region_edits.push(crate::regions::Edit::at(
-                    body.len(),
-                    &helpers,
-                    links(true)?,
-                ));
+                page.region_edits
+                    .push(crate::regions::Edit::at(body, &helpers, links(true)?));
             }
             page.boot.links = helpers.len();
             page.boot.extend_tail(helpers.len());
-            script = format!("{body}{helpers}{end}");
+            script.reserve_exact(helpers.len());
+            script.insert_str(body, &helpers);
         }
         page.activation = script.into();
         return Ok(());

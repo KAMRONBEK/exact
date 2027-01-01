@@ -122,7 +122,6 @@ impl PresentedApp {
                 .declared_widgets()
                 .is_some_and(|w| w.saves_values()),
         );
-        selected.archive_plan.script_streams = self.map.imports_module_stream();
         selected.rust_streams = self.packages.rust_streams();
         selected.module_launch = self.packages.launches();
         selected.picked_files = self.packages.calls && self.packages.picked_files;

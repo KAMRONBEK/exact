@@ -24,6 +24,7 @@ mod show_file;
 pub(crate) use show_file::{lends_files, shares_files};
 pub use show_file::{show_file, SHOW_FILE};
 pub mod command;
+pub mod data_actor;
 mod delivery;
 mod game;
 #[cfg(test)]

@@ -473,9 +473,11 @@ once and returns focus to the key window. Minimized windows stay minimized.
 Full-screen mode and the opening URL of a named window are omitted, except
 that Settings keeps its opening URL so a request for the same window leaves
 the restored pane in place. The installed-app checks
-`relaunch_after_cancel` and `relaunch_windows` use a signed release from
-a loopback origin. The latter closes the primary window before restart,
-reuses Settings and waits for the new release to become healthy.
+`relaunch_after_cancel`, `relaunch_windows` and `relaunch_collection` use a
+signed release from a loopback origin. `relaunch_windows` closes the primary
+window before restart, reuses Settings and waits for the new release to
+become healthy. `relaunch_collection` brings back two windows that share a
+local collection.
 
 ### D2. `scene/` ABI Fix, Explicit `exact_scene_colours` Control, and Host Admission (`P11`, `P13`, `P15`)
 
@@ -1022,10 +1024,15 @@ The scene accepts the field through its own header cover. Keep that exception lo
 A header's first `role="tablist"` becomes one `NSSegmentedControl` in the middle of the
 toolbar (LLP 1172.007 E7). The engine publishes each tab as an item of the bar that
 names its list, so a segment has the tab's label, tooltip, disabled state and input
-target. A tab without text shows its symbol. The accessible name of a segment is the
-tab's own. Another button in the list becomes a segment too, because the page no longer
-shows it. The host sets the selection from the published `aria-selected` alone. A press
-that the app declines leaves it in place.
+target. Show the tab's visible text beside its first visible symbol, including when a
+box holds both. Use that symbol's point size (LLP 1069.011.001 D1) in either selection
+state. Without a size, leave the system image unconfigured. The equal width and height
+form beside text applies to a fixed symbol directly in a native `button role="tab"`
+in that first list. `mail::bar::header_tab_symbol_sizes` compares the segment images
+with AppKit's at 16 points, 24 points and the system size in both engine modes.
+The accessible name of a segment is the tab's own. Another button in the list becomes
+a segment too, because the page no longer shows it. The host sets the selection from
+the published `aria-selected` alone. A press that the app declines leaves it in place.
 
 Keep the control in the toolbar while other items change, so that it keeps the keyboard
 focus. The arrow keys pass over disabled tabs. The overflow menu lists the same tabs. The
@@ -2570,8 +2577,20 @@ the plan already decoded for that window from the collection envelope.
 Route Swift calls to its module instances and ordinary calls to its
 worker. Settle each reply and its row writes through the collection engine
 before delivering the next reply. A cancelled turn discards only its own
-writes. A window without
-TypeScript needs no script carrier.
+writes. A window without TypeScript needs no script carrier.
+
+Link the Swift stream adapter and Rust iterator support only when the
+window runs TypeScript that imports a module stream. Send each pull and
+cancellation through the issuing window’s module inbox (LLP 1172.008.003 D3).
+Closing a window leaves the other windows’ readers live. On reset, each
+window requests its resources again when it hears the reset (LLP 1212.000 D4).
+
+The installed `local/files` provider uses the same app data and cache paths
+as `exact:http`. Read a pick through its session and mutate only the app's
+own files through directory descriptors that refuse links. Limit each byte
+array to 1 MiB and stream copies so a large file stays outside the actor.
+The `collection_files` window test checks a 250 MB upload in 10 MiB parts,
+including progress within a part and a retry of one failed part.
 
 When the manifest names actor sources, give each local collection window
 its own session actor. A row commit preserves the actor and its sockets.

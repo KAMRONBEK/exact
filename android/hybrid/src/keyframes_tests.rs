@@ -284,8 +284,11 @@ component App:
                 let len = word(take(4)) as usize;
                 let row = std::str::from_utf8(take(len)).unwrap();
                 let list = if tx == 0. {
-                    assert_eq!(rested().tracks(BOX + 1, 0., Some(row)), "@enter\n");
-                    row.strip_prefix(&format!("@{start}:")).expect(row)
+                    let list = row.strip_prefix(&format!("@{start}:")).expect(row);
+                    // The canvas adds the age before asking the player which tracks to await.
+                    let timed = format!("@{start}:0:{list}");
+                    assert_eq!(rested().tracks(BOX + 1, 0., Some(&timed)), "@enter\n");
+                    list
                 } else {
                     row
                 };

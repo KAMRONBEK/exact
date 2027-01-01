@@ -18,7 +18,7 @@ def host = tasks.register('hostSources', Sync) {
         include '**/*.kt'
         // tests/updates.rs compiles the host with updates. Ibex carries the app sources here.
         // tests/jvm_regressions.rs compiles FrameTabs, which needs androidx.webkit.
-        exclude '**/*Stub.kt', '**/LibraryTransfersUnused.kt', '**/delivery/**', '**/RustSources.kt', '**/QueryFolders.kt', '**/FrameTabs.kt'
+        exclude '**/*Stub.kt', '**/LibraryTransfersUnused.kt', '**/LibraryHttpUnused.kt', '**/delivery/**', '**/RustSources.kt', '**/QueryFolders.kt', '**/FrameTabs.kt'
         // The tests take the markdown text with inline atoms.
         exclude '**/atoms/MarkdownLabels.kt', '**/appcode/*Dev.kt'
         exclude '**/world/SurfaceKeyboard.kt', '**/world/ExactSurfaceHost.kt', '**/world/SurfaceNative.kt'

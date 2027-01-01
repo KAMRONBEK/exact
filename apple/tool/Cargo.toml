@@ -62,7 +62,7 @@ contract-types = { path = "../../contract/types" }
 exact-op = { path = "../../cli/op" }
 exact-session-host = { path = "../../session/host" }
 exact-diag = { path = "../../diag" }
-exact-delivery = { path = "../../delivery" }
+exact-delivery = { path = "../../delivery", features = ["mac-collection"] }
 exact-loader = { path = "../../loader" }
 exact-scene = { path = "../../scene", features = ["native_headers"] }
 exact-plan-kernel-helpers = { path = "../../plan/kernel-helpers" }

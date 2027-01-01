@@ -110,6 +110,7 @@ final class SceneScroll: SceneScrollBase {
   override func layoutSubviews() {
     super.layoutSubviews()
     if hasClipMask { host?.clip(UInt32(tag), self) }
+    cullRows(self)
   }
   #if FIELD
     // UIKit can move an edge effect and then remove it in one keyboard animation. Core Animation
@@ -217,6 +218,11 @@ class SceneBox: UIView {
     return bare ? nil : super.focusItemContainer
   }
 }
+@inline(__always) private func cullRows(_: some UIScrollView) {}
+@inline(__always) private func skipHiddenLayer(_: some UIView) -> Bool { false }
+@MainActor @inline(__always) private func hiddenForHit(_ view: some UIView) -> Bool {
+  view.isHidden
+}
 #if !VISUAL_STYLE
   @MainActor private func cssCanTraverse(_ view: UIView) -> Bool {
     view.isUserInteractionEnabled && !view.isHidden && view.alpha > 0.01
@@ -275,7 +281,7 @@ private let sceneScrollHitTest = class_getMethodImplementation(SceneScroll.self,
       if hit != sceneBoxHitTest && hit != sceneScrollHitTest { return true }
     }
   }
-  if view.isHidden { return false }
+  if hiddenForHit(view) { return false }
   if view.point(inside: point, with: event) { return true }
   if view.clipsToBounds { return false }
   if inScrollMargin(view, point) { return false }
@@ -308,6 +314,8 @@ func sceneHitOrder(_ count: Int, depth: (Int) -> CGFloat) -> [Int]? {
 
 @MainActor
 func sceneHit(_ view: UIView, _ point: CGPoint, _ event: UIEvent?) -> UIView? {
+  // Focus also uses cssCanTraverse and sees the row even when painting is suspended.
+  if skipHiddenLayer(view) { return nil }
   guard cssCanTraverse(view) || titleHit(view, point, event) else {
     // Keep a disabled boundary in the touch path without enabling its controls or children.
     return (disabledPanHit(view, event) || disabledCaptureHit(view, event))

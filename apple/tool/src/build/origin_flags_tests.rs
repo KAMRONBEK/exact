@@ -70,8 +70,9 @@ fn a_collection_links_script_parts_only_beside_its_script() {
 
 #[test]
 fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
-    let parts: [(fn(&mut CoreArchivePlan), &str); 29] = [
+    let parts: [(fn(&mut CoreArchivePlan), &str); 32] = [
         (|p| p.data_actor.push("read".into()), "exact_data_actor"),
+        (|p| p.script_streams = true, "exact_data_actor"),
         (|p| p.app_socket = true, "exact_app_socket"),
         (
             |p| {
@@ -115,6 +116,11 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
         (|p| p.list_selection = true, "exact_list_selection"),
         (|p| p.list_primary = true, "exact_list_primary"),
         (|p| p.bundle_version = true, "exact_bundle_version"),
+        (|p| p.mac_relaunch = true, "exact_mac_relaunch"),
+        (
+            |p| (p.mac_updates, p.mac_relaunch) = (true, true),
+            "exact_restoration_state",
+        ),
     ];
     for (select, flag) in parts {
         let mut plan = collection_plan("origin", true);
@@ -125,4 +131,26 @@ fn a_mac_app_with_a_collection_gets_the_parts_its_plan_selects() {
             "{flag}"
         );
     }
+}
+
+#[test]
+fn mac_collection_update_readers_follow_the_declared_evaluator() {
+    use crate::selection::OriginArchive;
+    let source = root().join("apple/tool/tests/origin/default-order/app.contract");
+    let app = contract::compile_path_collection_mapped(&source).unwrap();
+    let mut plan = collection_plan("origin", true);
+    plan.mac_updates = true;
+    plan.ibex_carrier = true;
+    let fixed = OriginArchive::for_target(&app.envelope, &plan).unwrap();
+    plan.any_expression = true;
+    let any = OriginArchive::for_target(&app.envelope, &plan).unwrap();
+    assert_eq!(any.code, fixed.code.with_any_expression());
+    let flags = origin_product::target_flags(&plan);
+    let directory = |archive| {
+        origin_product::target_directory(Path::new("work"), archive, false, &plan, &flags)
+    };
+    assert_ne!(directory(fixed), directory(any));
+    assert!(flags.contains(&"exact_update_script"));
+    plan.mac_updates = false;
+    assert!(!origin_product::target_flags(&plan).contains(&"exact_update_script"));
 }

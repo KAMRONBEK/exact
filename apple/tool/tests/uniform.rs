@@ -29,31 +29,43 @@ fn the_drawing_is_where_the_views_are() -> Result<()> {
         ("bar", "", include_str!("uniform/bar.contract")),
         ("notes", "", include_str!("uniform/notes.contract")),
     ] {
-        let fixture = tempfile::tempdir().map_err(|e| e.to_string())?;
-        let entry = fixture.path().join("app.contract");
-        fs::write(
-            fixture.path().join("app.json"),
-            format!(
-                r#"{{"app":{{"id":"org.example.uniform","name":"Uniform"}},{}"renderer":"uniform"}}"#,
-                scoped(needs)
-            ),
-        )
-        .map_err(|e| e.to_string())?;
-        fs::write(&entry, scoped(source)).map_err(|e| e.to_string())?;
-        let options = build::Options {
-            simulator: true,
-            development: false,
-            reference: false,
-        };
-        let product = build::build_app_from(options, "uniform", &entry)?;
-        let program = fs::read(&product.executable).map_err(|e| e.to_string())?;
-        let name = b"the uniform renderer";
-        assert!(program.windows(name.len()).any(|part| part == name));
-        observer::install(&device.id, &product.bundle)?;
-        let test = include_str!("uniform/Observe.swift")
-            .replace("BUNDLE_ID", &product.identifier)
-            .replace("CHECKS", checks);
-        observer::observe(&device.id, fixture.path(), &test, "UniformTests")?;
+        let test = include_str!("uniform/Observe.swift").replace("CHECKS", checks);
+        drive(&device, &scoped(needs), &scoped(source), &test)?;
     }
     Ok(())
+}
+
+/// UIKit moves a row that is dragged and the rows that make room for it, lifts what a menu is for, and
+/// shows an element for as long as it takes to leave. Each has its drawing with it.
+#[test]
+#[ignore = "builds a UIKit product and drives it on a fresh simulator"]
+fn what_uikit_moves_has_its_drawing() -> Result<()> {
+    let device = Simulator::fresh_named("uniform-moves")?;
+    let page = include_str!("uniform/moves.contract");
+    drive(&device, "", page, include_str!("uniform/Moves.swift"))
+}
+
+fn drive(device: &Simulator, needs: &str, source: &str, test: &str) -> Result<()> {
+    let fixture = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let entry = fixture.path().join("app.contract");
+    fs::write(
+        fixture.path().join("app.json"),
+        format!(
+            r#"{{"app":{{"id":"org.example.uniform","name":"Uniform"}},{needs}"renderer":"uniform"}}"#
+        ),
+    )
+    .map_err(|e| e.to_string())?;
+    fs::write(&entry, source).map_err(|e| e.to_string())?;
+    let options = build::Options {
+        simulator: true,
+        development: false,
+        reference: false,
+    };
+    let product = build::build_app_from(options, "uniform", &entry)?;
+    let program = fs::read(&product.executable).map_err(|e| e.to_string())?;
+    let name = b"the uniform renderer";
+    assert!(program.windows(name.len()).any(|part| part == name));
+    observer::install(&device.id, &product.bundle)?;
+    let test = test.replace("BUNDLE_ID", &product.identifier);
+    observer::observe(&device.id, fixture.path(), &test, "UniformTests").map(drop)
 }

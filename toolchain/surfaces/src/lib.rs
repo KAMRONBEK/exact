@@ -133,9 +133,19 @@ pub fn package(app: &toml::Value, krate: &str) -> String {
 /// The checkout by the path that the crate in `dir` gives it, for Cargo takes two paths to
 /// one crate as two crates.
 pub fn engine(root: &Path, dir: &Path) -> Option<PathBuf> {
-    let path = dependency(&read_manifest(dir).ok()?, dir, "exact-gpu-surface")?;
-    let own = root.join("gpu/surface").canonicalize().ok()?;
-    let same = path.ends_with("gpu/surface") && path.canonicalize().ok()? == own;
+    engine_of(root, dir, "exact-gpu-surface", "gpu/surface")
+}
+
+/// As [`engine`], by the dependency on `package`, which the checkout has at `place`, two folders
+/// down.
+pub fn engine_of(root: &Path, dir: &Path, package: &str, place: &str) -> Option<PathBuf> {
+    let manifest = read_manifest(dir).ok()?;
+    let targets = manifest.get("target").and_then(toml::Value::as_table);
+    let path = std::iter::once(&manifest)
+        .chain(targets.into_iter().flat_map(|all| all.values()))
+        .find_map(|table| dependency(table, dir, package))?;
+    let own = root.join(place).canonicalize().ok()?;
+    let same = path.ends_with(place) && path.canonicalize().ok()? == own;
     same.then(|| path.ancestors().nth(2).unwrap().into())
 }
 

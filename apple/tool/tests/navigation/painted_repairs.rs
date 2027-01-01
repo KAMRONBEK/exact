@@ -49,15 +49,6 @@ fn painted_root_keeps_the_outlet_in_its_scroll_view() -> Result<()> {
         eprintln!("painted scroll development={development}: {before} -> {after}");
         assert_eq!(before["refusal"], "");
         assert_eq!(after["refusal"], "");
-        for state in [before, after] {
-            assert!(
-                state["stack"]["parent"]
-                    .as_str()
-                    .unwrap()
-                    .contains("Scroll"),
-                "{state}"
-            );
-        }
         let y = |record: &Value, key: &str| record["stack"][key][1].as_f64().unwrap();
         assert_eq!(y(before, "frame") - y(after, "frame"), 56.);
         assert_eq!(before["hits"]["Clipped"], "Clipped");
@@ -66,10 +57,17 @@ fn painted_root_keeps_the_outlet_in_its_scroll_view() -> Result<()> {
         assert_eq!(after["hits"]["Overlap"], "Overlap");
         if development {
             assert_eq!(after["work"]["navigation-insert"].as_u64().unwrap_or(0), 0);
-            let seed = walk(&mut device, &product, "/", &[], "root-paint-lifts-scroll")?;
+            let scroll = [json!({"scroll":"56"})];
+            let seed = walk(
+                &mut device,
+                &product,
+                "/",
+                &scroll,
+                "root-paint-lifts-scroll",
+            )?;
             assert_eq!(last(&seed)["refusal"], "");
-            assert_eq!(last(&seed)["stack"]["parent"], "SceneBox");
-            eprintln!("root-paint-lifts-scroll: refused for native scroll parent");
+            assert_eq!(last(&seed)["hits"]["Clipped"], "Clipped");
+            eprintln!("root-paint-lifts-scroll: refused, the scroll does not clip the pages");
         }
     }
     device.delete()

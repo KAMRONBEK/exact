@@ -31,6 +31,8 @@ gtk-video = []
 # The declared sounds in a window that plays them.
 window-sounds = []
 before-unload = []
+# The listbox and tree items of rows that a list has not mounted.
+choice-rows = []
 # The painted ranges of a field, for a host outside `exact_field_decorations`.
 field-decorations = []
 gtk-live = []

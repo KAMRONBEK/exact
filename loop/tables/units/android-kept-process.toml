@@ -8,4 +8,4 @@ platform = "macos"
 package = "exact-android"
 paths = ["android/hybrid", "engine/core-engine/src/kept_mutations.rs", "engine/kept"]
 requires = ["command -v adb", "command -v java"]
-reason = "End the process after saving and after a lost reply; present one server order after relaunch."
+reason = "End the process after saving and after a lost reply, also for want of memory; present one server order after relaunch."

@@ -4,6 +4,30 @@ use std::ffi::c_void;
 #[cfg(not(exact_core_product))]
 include!("../link_table.rs");
 
+/// A collection opens the dynamic engine. Its AppKit views still come from the shipped plan.
+#[cfg(not(exact_core_product))]
+pub fn check_mac_origin_update(
+    installed: &exact_plan::Plan,
+    candidate: &exact_plan::Plan,
+) -> Result<(), String> {
+    use exact_core_plan::{kinds, AdmissionHost, StyleColumn};
+    let required = |plan: &exact_plan::Plan| {
+        let links = exact_core_link::development(plan, StyleColumn::Web, false)
+            .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan));
+        let report = links.admit_update::<true, { u32::MAX }>(AdmissionHost::AppKit, plan)?;
+        Ok::<_, String>(kinds(plan, &report.used))
+    };
+    let own = required(installed)?;
+    for kind in required(candidate)? {
+        if own.binary_search(&kind).is_err() {
+            return Err(format!(
+                "The installed Mac app lacks {kind}. Ship a new executable."
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Selection record passed across the Apple C ABI before session construction.
 #[repr(C)]
 #[derive(Clone, Copy, Debug, Default)]

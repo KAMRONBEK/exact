@@ -1,0 +1,55 @@
+routes nav:
+  menu "/" Menu
+  cart "/cart" Cart
+
+source getCart() -> string:
+  url "https://requests.example/cart?q=cart"
+source putCart(dish: string) -> string:
+  method "POST"
+  url "https://requests.example/cart?q=save"
+  body json
+
+store Basket(owner: string):
+  state name = owner
+  state note = ""
+  resource cart = getCart() as shape string
+  mutation saved as shape string refreshes cart
+  action write(value: string):
+    note = value
+  action add(dish: string):
+    send saved = putCart(dish)
+
+component App:
+  store basket = Basket("Ada")
+  provide:
+    basket
+  view:
+    column:
+      text basket.cart testId="total"
+      Name()
+      outlet
+
+component Name:
+  inject:
+    basket: Basket
+  view:
+    text basket.name testId="name"
+
+component Menu:
+  inject:
+    basket: Basket
+  action open:
+    basket.add("soup")
+    nav = push(nav, path("cart"))
+  view:
+    column:
+      input value=basket.note input=basket.write aria-label="Note" testId="note"
+      button "Add" press=open testId="add"
+
+component Cart:
+  inject:
+    basket: Basket
+  view:
+    column:
+      text basket.note testId="kept-note"
+      button "More" press=basket.add("rice") testId="more"

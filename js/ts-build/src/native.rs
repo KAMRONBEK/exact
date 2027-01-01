@@ -134,11 +134,10 @@ pub(super) fn product(
         } else {
             b.manifest_json
         };
-        let esm = b
-            .bundle_mjs
-            .runtime_keys
-            .is_empty()
-            .then(|| b.bundle_mjs.to_string());
+        // The host of a confined actor takes its bytecode alone.
+        let alone = !b.bundle_mjs.runtime_keys.is_empty()
+            || bytes.starts_with(exact_js_api::CompiledModule::ACTOR_PROFILE);
+        let esm = (!alone).then(|| b.bundle_mjs.to_string());
         Ok((esm, manifest, bytes))
     };
     if map.is_some() {

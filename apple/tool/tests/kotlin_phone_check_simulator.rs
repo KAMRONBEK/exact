@@ -56,10 +56,7 @@ fn copy_bundle(src: &Path, dst: &Path) {
 #[test]
 #[ignore = "builds standalone release Kotlin/Native iOS Simulator + unsigned Device apps (dev.exact.appcode) in target/phone-check/ and verifies all 20 checks on a fresh Simulator"]
 fn kotlin_standalone_release_phone_check_on_ios_simulator() {
-    if exact_library_build::check_kotlin_native_tools(&[]).is_err() {
-        eprintln!("skipped: EXACT_KOTLIN_NATIVE_HOME (Kotlin/Native 2.5.0) is not configured");
-        return;
-    }
+    exact_library_build::check_kotlin_native_tools(&[]).unwrap();
 
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("phone-check-kotlin");

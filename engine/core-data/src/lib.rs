@@ -304,14 +304,14 @@ struct Asked {
     by: u64,
 }
 
+/// A session actor can answer any read with an iterator, also in a plan whose link has no calls.
+const ACTORS: bool = cfg!(any(exact_data_actor, not(exact_core_product)));
+
 impl Resource {
     fn stream<const CALLS: bool>(&self) -> Option<u64> {
         match self.sample.get() {
-            SampleKind::Stream(n) | SampleKind::Actor(n) | SampleKind::LosslessActor(n)
-                if CALLS =>
-            {
-                Some(n)
-            }
+            SampleKind::Stream(n) if CALLS => Some(n),
+            SampleKind::Actor(n) | SampleKind::LosslessActor(n) if CALLS || ACTORS => Some(n),
             _ => None,
         }
     }

@@ -238,7 +238,9 @@ fn capability_suite_matches_table_and_has_no_missing_or_orphan_programs() {
     check_suite_layout(&suite_root()).expect("suite layout matches capabilities.toml");
 }
 
-pub(crate) fn run_suite_for_languages(requested: &[&str]) {
+#[test]
+#[ignore = "compiles app code and runs browser suite; scheduled by app-library-suite"]
+fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
     check_suite_layout(&suite_root()).unwrap();
     let suite_hosts: Vec<Host> = Host::ALL
         .iter()
@@ -247,7 +249,7 @@ pub(crate) fn run_suite_for_languages(requested: &[&str]) {
         .collect();
     assert!(!suite_hosts.is_empty());
 
-    let languages: Vec<&str> = requested
+    let languages: Vec<&str> = SUITE_LANGUAGES
         .iter()
         .copied()
         .filter(|&lang| {
@@ -336,12 +338,6 @@ pub(crate) fn run_suite_for_languages(requested: &[&str]) {
         refused_checked, expected_refused,
         "expected {expected_refused} verified refused cells"
     );
-}
-
-#[test]
-#[ignore = "compiles app code and runs browser suite; scheduled by app-library-suite"]
-fn unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails() {
-    run_suite_for_languages(SUITE_LANGUAGES);
 }
 
 #[test]

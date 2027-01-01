@@ -47,6 +47,12 @@ pub(super) fn check_offline_with_app_code(
         {
             return refuse("app.ts network requests");
         }
+        if !exact_js_ibex::socket_grants(bytes)
+            .map_err(|e| e.to_string())?
+            .is_empty()
+        {
+            return refuse("the WebSockets of app.ts");
+        }
     }
     if super::push::used(plan) {
         return refuse("push notifications");

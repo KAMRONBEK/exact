@@ -40,7 +40,7 @@ use std::cell::{Ref, RefCell, RefMut};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 
-pub use catalog::{catalog, descriptor, shape_id};
+pub use catalog::{catalog, descriptor, installation_layout, shape_id};
 pub use exact_origin_state::Draws;
 pub use exact_plan::collection::notebook_write_stamps;
 pub use links::{

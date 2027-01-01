@@ -295,7 +295,7 @@ impl Calls for Standard {
     #[cfg(feature = "toast-activation")]
     fn connect_reminders(&mut self, window: exact_windows::modules::Opener) -> usize {
         self.activation
-            .as_ref()
+            .as_mut()
             .map_or(0, |active| active.connect(window))
     }
 
@@ -619,12 +619,14 @@ pub fn check(bytes: &[u8], runner: Runner) -> Result<(App, Plan, Standard), Stri
 }
 
 /// The package that this program runs. Every window of the app prepares its page from it.
-#[cfg(any(windows, test))]
+#[derive(Default)]
 struct Package<'a> {
     bytes: std::borrow::Cow<'a, [u8]>,
     /// The folder that holds the app's compiled code.
     dir: Option<PathBuf>,
     app_code: Option<&'a [u8]>,
+    #[cfg(feature = "app-code-http")]
+    identity: std::sync::OnceLock<exact_windows::app_code::AppIdentity>,
 }
 
 #[cfg(any(windows, test))]
@@ -643,6 +645,8 @@ impl<'a> Package<'a> {
                 bytes: bytes.into(),
                 dir: program.parent().map(PathBuf::from),
                 app_code,
+                #[cfg(feature = "app-code-http")]
+                identity: Default::default(),
             });
         }
         let path = named.unwrap_or_else(|| program.with_file_name(PACKAGE));
@@ -652,6 +656,8 @@ impl<'a> Package<'a> {
             bytes: bytes.into(),
             dir: path.parent().map(PathBuf::from),
             app_code: None,
+            #[cfg(feature = "app-code-http")]
+            identity: Default::default(),
         })
     }
 
@@ -661,8 +667,7 @@ impl<'a> Package<'a> {
         request: Request,
         link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
     ) -> Result<(App, Plan, Standard), String> {
-        let (dir, app_code) = (self.dir.as_deref(), self.app_code);
-        check_linked_for(&self.bytes, runner, request, dir, app_code, link)
+        check_linked_for(self, runner, request, link)
     }
 }
 
@@ -728,7 +733,7 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     let dll = dir.path().join(exact_windows_api::APP_CODE_FILE);
     std::fs::write(&dll, b"fake-dll-bytes").unwrap();
     let mut app = describe(dir.path(), false).unwrap();
-    let mut code = AppCode::new(false, vec!["greeting".into()]);
+    let mut code = AppCode::new(cfg!(feature = "app-code-http"), vec!["greeting".into()]);
     code.seal(&dll).unwrap();
     app.app_code = Some(code);
     let runner = admit(&plan, &app).unwrap();
@@ -763,6 +768,28 @@ fn portable_verify_checks_embedded_app_code_digest_without_unpacking() {
     .err()
     .unwrap();
     assert!(bad.contains("damaged"), "{bad}");
+
+    #[cfg(feature = "app-code-http")]
+    {
+        let package = Package {
+            bytes: bytes.into(),
+            dir: Some(dir.path().into()),
+            ..Default::default()
+        };
+        let open = || {
+            // The fixture reaches the loader but contains no executable code.
+            let error = package
+                .load(runner, Request::Open, |_, _, _| Ok(()))
+                .err()
+                .unwrap();
+            assert!(
+                error.contains("dlopen") || error.contains("LoadLibraryExW"),
+                "{error}"
+            );
+            package.identity.get().unwrap()
+        };
+        assert!(std::ptr::eq(open(), open()));
+    }
 }
 
 #[cfg(feature = "app-code-background")]
@@ -826,18 +853,40 @@ pub fn check_linked(
     runner: Runner,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    check_linked_for(bytes, runner, Request::Open, None, None, link)
+    let package = Package {
+        bytes: bytes.into(),
+        ..Default::default()
+    };
+    check_linked_for(&package, runner, Request::Open, link)
+}
+
+#[cfg(all(feature = "portable", feature = "app-code"))]
+fn open_embedded<T, G>(library: (PathBuf, G), open: impl FnOnce(&std::path::Path) -> T) -> T {
+    // Keep the cache read lock until the loader has acquired its own.
+    open(&library.0)
+}
+
+#[cfg(all(feature = "portable", feature = "app-code"))]
+#[test]
+fn compiled_code_holds_the_file_only_until_the_loader_returns() {
+    use std::sync::Arc;
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let guard = Arc::new(file.reopen().unwrap());
+    let held = Arc::downgrade(&guard);
+    open_embedded((file.path().to_owned(), guard), |path| {
+        assert_eq!(path, file.path());
+        assert!(held.upgrade().is_some());
+    });
+    assert!(held.upgrade().is_none());
 }
 
 fn check_linked_for(
-    bytes: &[u8],
+    package: &Package<'_>,
     runner: Runner,
     _request: Request,
-    _package_dir: Option<&std::path::Path>,
-    _embedded_app_code: Option<&[u8]>,
     link: impl FnOnce(&App, &Plan, &mut Standard) -> Result<(), String>,
 ) -> Result<(App, Plan, Standard), String> {
-    let (app, plan, _art) = exact_windows_api::decode(bytes, runner)?;
+    let (app, plan, _art) = exact_windows_api::decode(&package.bytes, runner)?;
     #[cfg(feature = "app-code-background")]
     if matches!(_request, Request::CleanBackground) {
         return Ok((app, plan, Standard::default()));
@@ -940,7 +989,7 @@ fn check_linked_for(
     #[cfg(feature = "app-code")]
     if let Some(code) = &app.app_code {
         let digest = code.digest_bytes()?;
-        if let Some(dll_bytes) = _embedded_app_code {
+        if let Some(dll_bytes) = package.app_code {
             use sha2::Digest;
             if sha2::Sha256::digest(dll_bytes)[..] != digest {
                 return Err(format!(
@@ -950,8 +999,11 @@ fn check_linked_for(
             }
         }
         if _request == Request::Verify {
-            if _embedded_app_code.is_none() {
-                let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
+            if package.app_code.is_none() {
+                let dir = package
+                    .dir
+                    .as_deref()
+                    .ok_or("Missing folder for exact_app_code.dll")?;
                 code.check(&dir.join(exact_windows_api::APP_CODE_FILE))?;
             }
             #[cfg(feature = "script-app-code")]
@@ -963,16 +1015,28 @@ fn check_linked_for(
                 )?;
             }
         } else {
-            let lib_path = if let Some(dll_bytes) = _embedded_app_code {
+            let identity = || {
+                exact_windows::app_code::AppIdentity::new(
+                    &app.id,
+                    _request == Request::Dev || app.dev,
+                )
+            };
+            #[cfg(feature = "app-code-http")]
+            let identity = || package.identity.get_or_init(identity).clone();
+            let open = |path: &std::path::Path| {
+                exact_windows::AppCode::open_file(path, Some(digest), &plan, code.http, identity())
+            };
+            let mut app_code = if let Some(dll_bytes) = package.app_code {
                 #[cfg(feature = "portable")]
                 {
-                    let (path, held) = modules::embedded_library(
-                        exact_windows_api::APP_CODE_FILE,
-                        digest,
-                        dll_bytes,
-                    )?;
-                    std::mem::forget(held);
-                    path
+                    open_embedded(
+                        modules::embedded_library(
+                            exact_windows_api::APP_CODE_FILE,
+                            digest,
+                            dll_bytes,
+                        )?,
+                        open,
+                    )?
                 }
                 #[cfg(not(feature = "portable"))]
                 {
@@ -980,21 +1044,14 @@ fn check_linked_for(
                     return Err("Embedded app code requires a portable Windows build.".into());
                 }
             } else {
-                let dir = _package_dir.ok_or("Missing folder for exact_app_code.dll")?;
+                let dir = package
+                    .dir
+                    .as_deref()
+                    .ok_or("Missing folder for exact_app_code.dll")?;
                 let path = dir.join(exact_windows_api::APP_CODE_FILE);
                 code.check(&path)?;
-                path
+                open(&path)?
             };
-            let mut app_code = exact_windows::AppCode::open_file(
-                &lib_path,
-                Some(digest),
-                &plan,
-                code.http,
-                exact_windows::app_code::AppIdentity::new(
-                    &app.id,
-                    _request == Request::Dev || app.dev,
-                ),
-            )?;
             if _request == Request::Dev && plan.router.is_some() {
                 app_code = app_code.with_dev_nav(folder(&app).ok());
             }

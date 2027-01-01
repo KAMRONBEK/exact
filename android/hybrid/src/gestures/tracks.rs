@@ -64,7 +64,9 @@ impl HybridGestureSession {
             return;
         };
         #[cfg(any(test, exact_android_animation_start))]
-        let wire = wire.split_once(':').map_or(wire, |(_, list)| list);
+        let Some((start, wire)) = crate::keyframes::split_start(wire) else {
+            return;
+        };
         let Ok(motion) = crate::keyframes::wire::decode_base64_wire(wire) else {
             return;
         };
@@ -73,6 +75,16 @@ impl HybridGestureSession {
         }
         for (index, spec) in motion.enter.iter().enumerate() {
             let animation = crate::keyframes::animation(spec);
+            #[cfg(any(test, exact_android_animation_start))]
+            if let Some((_, age)) = start {
+                entry(
+                    &spec.name,
+                    animation.paused,
+                    animation.end_time(),
+                    f64::from(age) / 1000.,
+                );
+                continue;
+            }
             let later = motion.enter[index + 1..]
                 .iter()
                 .filter(|a| a.name == spec.name)
@@ -292,6 +304,37 @@ mod tests {
             session.tracks(2, 0.55, Some(&wire)),
             "@pulse ended\n@pulse ended\n"
         );
+    }
+
+    #[test]
+    fn pending_entries_use_the_session_age_even_before_the_first_frame() {
+        let mut session = HybridGestureSession::new(8.);
+        let wire = row(&[("flash", false, false), ("pulse", false, false)]);
+        for (age, expected) in [
+            (250, "@flash\n@pulse\n"),
+            (450, "@flash ended\n@pulse ended\n"),
+        ] {
+            let timed = format!("@1000:{age}:{wire}");
+            assert_eq!(session.tracks(2, 0., Some(&timed)), expected);
+            session.play_keyframes(2, &timed, 0., false).unwrap();
+            assert_eq!(session.tracks(2, 0., None), expected);
+        }
+    }
+
+    #[test]
+    fn resuming_with_the_same_start_catches_up_to_the_session() {
+        let mut session = HybridGestureSession::new(8.);
+        for (paused, age, expected) in [
+            (true, 100, "@pulse inactive\n"),
+            (true, 400, "@pulse inactive\n"),
+            (false, 450, "@pulse ended\n"),
+        ] {
+            let wire = row(&[("pulse", false, paused)]);
+            let timed = format!("@1000:{age}:{wire}");
+            assert_eq!(session.tracks(2, 0., Some(&timed)), expected);
+            session.play_keyframes(2, &timed, 0., false).unwrap();
+            assert_eq!(session.tracks(2, 0., None), expected);
+        }
     }
 
     #[test]

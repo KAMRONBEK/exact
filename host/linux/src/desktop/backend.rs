@@ -501,6 +501,9 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
             #[cfg(feature = "custom-sidebar")]
             Action::Sidebar(sb) => self.set_custom_sidebar(Some(sb)),
             Action::Scroll(t, position) => self.report_scroll(t.node, position),
+            Action::Reach(owner, focused, stops, reach) => {
+                self.reach_native(owner.node, focused, &stops, &reach)
+            }
             Action::Hint(opener) => {
                 self.show_hint(opener.map(|t| t.node));
                 Ok(())

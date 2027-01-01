@@ -121,9 +121,9 @@ afterAll(async () => {
 });
 
 // Opens `path` and runs `check` with the page, the files that it asked for and its page loads.
-async function open(engine, {origin}, path, check) {
+async function open(engine, {origin}, path, check, locale) {
   const browser = await suiteBrowser(engine);
-  const context = await browser.newContext();
+  const context = await browser.newContext({locale});
   try {
     const page = await context.newPage();
     page.setDefaultTimeout(15_000);
@@ -232,6 +232,15 @@ component App:
           assert.deepEqual(seen.tables, ['/exact-texts/en.json']);
           await inspectCold(page, 'Published');
         });
+        await open(engine, server, '/', async (page, seen) => {
+          await shows(page, 'Veröffentlicht');
+          const german = '/exact-texts/de.json';
+          assert.deepEqual(seen.tables, [german]);
+          writeFileSync(join(server.app, 'strings/de.json'), JSON.stringify({title: 'Gespeichert'}));
+          await shows(page, 'Gespeichert');
+          assert.deepEqual(seen.tables, [german, german]);
+          assert.equal(seen.loads, 1);
+        }, 'de-DE');
       } finally {
         await server.stop();
       }
@@ -270,11 +279,18 @@ component App:
           dispatchEvent(new Event('languagechange'));
         });
         await shows(page, 'Ab 3');
+        // This base edit leaves the German file unchanged.
+        await page.evaluate(() => {
+          window.notice = new Promise(done => addEventListener('exact-texts', () => done(), {once: true}));
+        });
+        en.title = 'Limit {n}';
+        save();
+        await page.evaluate(() => window.notice);
         en.rows = en.rows.replace('rows', 'results');
         save();
         await shows(page, '3 results');
         assert.equal(await field.inputValue(), 'keep me');
-        assert.deepEqual(seen.tables, [base, base, '/exact-texts/de.json', base]);
+        assert.deepEqual(seen.tables, [base, base, '/exact-texts/de.json', '/exact-texts/de.json']);
         assert.deepEqual(seen.scripts, scripts);
         await press(page, 'Page 2');
         await shows(page, 'Detail 2.1');

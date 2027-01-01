@@ -113,7 +113,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `expect name "increment" == "Add one"` | Checks a control's full accessible name by test ID. Both strings must be nonblank. |
 | `expect focused "search"` | Checks that the node with this test ID has keyboard focus. |
 | `expect tree has "id"`, `expect tree missing "id"` | Checks that the node is or is not on screen. |
-| `expect state count == 2` | Checks a state, derive or resource. Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
+| `expect state count == 2` | Checks a state, derive or resource of the root. Write `desk.draft` for a member of its [store](contract.md#keep-one-feature-in-a-store). Use `!=` for inequality, as in `expect state rooms != []` or `expect state count != state previous`. Numbers also take `>=` and `<=`. |
 | `clock until state rooms == ["Tea"] within 1000` | Waits up to 1,000 real milliseconds for that value. The app clock stays still. List order matters. Write a present optional as its value and an absent one as `null`. |
 | `call tool "joinRoom" with {"name":"Tea"} returns 1` | Runs a [declared tool](agents.md#declare-tools-in-your-app) without a host. Add `expect failure` before `returns` to check a failure. Omit `returns` to check just the outcome. |
 | `expect disabled "id"`, `expect enabled "id"` | Checks a control's `disabled`. |

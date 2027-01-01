@@ -195,7 +195,7 @@ pub(super) fn file_by_file(
         let (shapes, left_out) = declared(&file, strings);
         let types = Types {
             shapes,
-            components: Vec::new(),
+            ..Types::default()
         };
         let hidden: Vec<_> = hidden.into_iter().map(|h| (id as u32, h)).collect();
         graph.index.clear();

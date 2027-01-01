@@ -287,6 +287,8 @@ A video plays on under an opaque box, so you can show the box until `playing`. A
 - `user-select="text"` inside a `button`. Put selectable text outside the button. A paragraph with a run hidden from TalkBack offers TalkBack no selection.
 - An SVG shape with a computed `transition`, a `transition` of another value than `stroke-dashoffset`, or a spring, `steps()`, `step-start`, `step-end` or `linear()` easing. A new outline, color or dash list shows at once. Bind a changing `stroke-width`, `stroke-opacity`, `stroke-dasharray` or `stroke-dashoffset` on each shape, not on its `g`.
 
+An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-android) with `dataActor` needs a build from a clone of the Exact repository. Its WebSockets and secrets work only in a development build.
+
 For a static drawing, put the SVG file under `assets/` and give its path to `image`. With `assets/home.svg` and `assets/work.svg`, this app shows both badges.
 
 ```contract

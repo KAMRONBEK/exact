@@ -22,12 +22,28 @@ struct State {
     received: bool,
     pending: Vec<Post>,
     /// The windows of the app, in the order in which they opened.
-    windows: Vec<Opener>,
+    windows: std::collections::BTreeMap<u64, Opener>,
+    next: u64,
 }
 
 /// One per app session. The app holds the exclusive lock on its folder.
-#[derive(Clone, Default)]
-pub struct Activation(Arc<Inbox>);
+#[derive(Default)]
+pub struct Activation(Arc<Inbox>, Option<u64>);
+
+// A clone shares the inbox. Only the page that connects owns the registration.
+impl Clone for Activation {
+    fn clone(&self) -> Self {
+        Self(self.0.clone(), None)
+    }
+}
+
+impl Drop for Activation {
+    fn drop(&mut self) {
+        if let Some(id) = self.1 {
+            self.0.state.lock().unwrap().windows.remove(&id);
+        }
+    }
+}
 
 #[derive(Default)]
 struct Inbox {
@@ -86,13 +102,22 @@ impl Activation {
         open.then(listen).transpose()
     }
 
-    pub fn connect(&self, window: Opener) -> usize {
+    pub fn connected_windows(&self) -> usize {
+        self.0.state.lock().unwrap().windows.len()
+    }
+
+    pub fn connect(&mut self, window: Opener) -> usize {
         let mut state = self.0.state.lock().unwrap();
         let queued = state.pending.len();
         for click in state.pending.drain(..) {
             click.deliver(&window);
         }
-        state.windows.push(window);
+        state.next += 1;
+        let id = state.next;
+        if let Some(old) = self.1.replace(id) {
+            state.windows.remove(&old);
+        }
+        state.windows.insert(id, window);
         queued
     }
 
@@ -199,8 +224,8 @@ impl Activation {
         prepare(file, &tickets)?
             .persist(file)
             .map_err(|e| e.to_string())?;
-        state.windows.retain(Opener::live);
-        if let Some(window) = state.windows.first() {
+        state.windows.retain(|_, window| window.live());
+        if let Some(window) = state.windows.values().next() {
             click.deliver(window);
         } else {
             state.pending.push(click);

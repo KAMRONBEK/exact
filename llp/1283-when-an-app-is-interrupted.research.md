@@ -37,7 +37,7 @@ This document collects what standards, platforms, research and working code say,
 | The system ends the app | `persist`. On Android, a write waits until `persist` values are on disk. Screens return on iOS and Android. A kept mutation goes on after a relaunch. `exact verify` ends the app at each of its steps, and other tests kill real processes | An outbox for the writes of a collection (LLP 1172.009 E15, LLP 1209.000 D1 and §3) | — |
 | Update, then rollback | Return to the last good release after two failed launches. Publishing checks collections and shared `persist` states in both directions | Migrations (LLP 1172.014 E4) | — |
 | Sign-out | Late replies are dropped. Collections and, in some apps, `persist` values are kept per account. A kept mutation waits for its owner to return | Waiting writes are counted for the person before sign-out (LLP 1209.000 D1) | — |
-| Low memory | Image caches shrink on a warning. `exitReasons` reports the kill. A test on an iPhone SE (3rd generation) and an iPad takes memory until the system ends the app, and finds one order after the relaunch | Memory readings from phones in use (LLP 1172.006 E13) | The same on an Android phone, and a scheduled run |
+| Low memory | Image caches shrink on a warning. `exitReasons` reports the kill. A test on an iPhone SE (3rd generation), an iPad, a Pixel 5, a Galaxy Note 9 with Android 10 and an Android emulator takes memory until the system ends the app, and finds one order after the relaunch | Memory readings from phones in use (LLP 1172.006 E13) | The same on an Android phone with little memory, and a scheduled run on phones |
 
 Two facts in the code matter most:
 
@@ -77,7 +77,7 @@ A connectivity API cannot stand in for this table. Apple says to attempt the con
 | Contract | `PlatformHttpEngineBackend.kt` | The body of a write refuses to be rewound |
 | Contract, before `HttpEngine` | `PooledUrlConnectionBackend` in `HttpTransport.kt` | The connection streams the body, also an empty one |
 
-A device test closes a kept connection under each request (`android/hybrid/tests/writes_once.rs`). With a body that can be rewound, `HttpEngine` on API 36 delivers a `POST` twice and reports one success. It also repeats an empty write that declares a length of 0, so such a write from Contract goes out in chunks.
+A device test closes a kept connection under each request (`android/hybrid/tests/writes_once.rs`). With a body that can be rewound, `HttpEngine` on API 36 delivers a `POST` twice and reports one success. It also repeats an empty write that declares a length of 0, so such a write from Contract goes out in chunks. `HttpURLConnection` on Android 10 repeats a write in the same way unless the connection streams the body. The test has run on a Pixel 5 and, for the clients without `HttpEngine`, on a Galaxy Note 9 with Android 10.
 
 The engine marks the requests of mutations, because the method does not tell a write from a read: a GraphQL read is a `POST`. A read may still be repeated, which hides a connection that closed while the phone was idle. A write in that case now fails, and the app cannot tell whether the server took it.
 
@@ -286,7 +286,7 @@ Steps 1, 2 and 4 to 6 are built as LLP 1283.000 describes, and step 3 in part:
 2. **Map host failures to `Unsent` only with proof**, using the table above. A mutation reports `unknown` whenever a host cannot tell. Each later step depends on this.
 3. **Keep `persist` state through an update.** Named reads and the plan comparison cover compatible record changes. Migrations remain unbuilt.
 4. **Give the author a word for the durable operation** of LLP 1172.000 E13. With `keep`, the author declares the write, how long to go on sending it, and the request that settles it. Exact makes the id, saves the record, sends, settles it after a relaunch, and exposes the states that the app shows.
-5. **Interrupt each step in `exact verify`**, and end real processes too. Tests do so on an Android emulator, an iOS simulator, a Mac and Windows. One also runs by hand on an iPhone SE (3rd generation) and an iPad, where the system ends the app for its memory. None has run on an Android phone.
+5. **Interrupt each step in `exact verify`**, and end real processes too. Tests do so on an Android emulator, an iOS simulator, a Mac and Windows. They have also run on an iPhone SE (3rd generation), an iPad, a Pixel 5 and a Galaxy Note 9 with Android 10. There and on the emulator, the system also ends the app for its memory. None has run on an Android phone with little memory.
 6. **Join the evidence.** One id leads from the person's screen to the attempts and the server's record, and the app can send it with `exitReasons` ([Send an order once](../docs/site/pages/orders.md#follow-one-order)).
 
 The record of step 4 has these fields:

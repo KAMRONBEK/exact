@@ -88,12 +88,6 @@ fn write_files(dir: &Path, files: &BTreeMap<String, String>, required: &[&str]) 
 }
 
 #[test]
-#[ignore = "compiles app.swift and app.kt across all capability suite rows in hostless and Chrome exact test"]
-fn swift_and_kotlin_suite_rows_pass_hostless_and_web() {
-    crate::app_code_suite::run_suite_for_languages(&["swift", "kotlin"]);
-}
-
-#[test]
 fn swift_and_kotlin_step5bc_suite_rows_pass_hostless_and_web() {
     let suite_root = repo_root().join("app-library/suite");
     let rows: &[(&str, bool)] = &[

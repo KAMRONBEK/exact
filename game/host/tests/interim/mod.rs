@@ -426,6 +426,7 @@ impl World<DeviceEvent> for Interim {
     }
     fn frame(&mut self, c: FrameClock, out: &mut Frame) -> Result<FrameAnswer, Failed> {
         let mut answer = FrameAnswer {
+            arrival_upload: false,
             next: Next::Rest,
             inputs: Counts::default(),
             occupancy: self.queue.occupancy(),

@@ -346,7 +346,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   /*scroll-keys{*/// A key that would scroll the list does something else in these.
   const fields='input:not([type=checkbox]),select,textarea,audio,video,[contenteditable]:not([contenteditable=false])';
   /*}else{*//*}scroll-keys*//*window-element{*/
-  const foot=()=>parseFloat(getComputedStyle(node).paddingBottom)||0;
+  const foot=()=>/*marks{*/(state.after?parseFloat(getComputedStyle(state.after).height)||0:0)+(/*}else{*//*}marks*/parseFloat(getComputedStyle(node).paddingBottom)||0/*marks{*/)/*}else{*//*}marks*/;
   /*}else{*//*}window-element*//*end-keys{*/
   let travel,pressed=[];
   if(port===node&&'onscrollend' in node){

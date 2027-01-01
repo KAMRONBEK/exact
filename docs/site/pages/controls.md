@@ -1201,7 +1201,20 @@ component App:
 
 On the web, in a [virtualized listbox](../../@main/web/ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), put `role="option"` on the root of each row. End and typing can reach options outside the visible window.
 
-Write the keys yourself for virtualized lists on native hosts and for virtualized trees on the web. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
+On Linux and Windows, the arrows, Home, End and typing also reach the rows that a virtualized list has not mounted, and the list scrolls to the item. Use one virtualized list in the group, without sections.
+
+```contract
+component App:
+  state town = "Town 1"
+  action pick(name: string):
+    town = name
+  view:
+    list role="listbox" aria-label="Towns" virtualized=true height=240 estimated-item-height=32:
+      for n in range(1000) key=n:
+        button `Town ${n}` role="option" height=32 aria-selected=(town == `Town ${n}`) press=pick(`Town ${n}`)
+```
+
+On macOS, iPad and Android, write the keys yourself for a virtualized list. On every host, write them for a virtualized tree whose rows give their depth in `aria-level`. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
 

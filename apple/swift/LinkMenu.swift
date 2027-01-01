@@ -186,7 +186,9 @@ extension SessionView: UIContextMenuInteractionDelegate {
     let plain = UIPreviewParameters()
     plain.backgroundColor = .clear
     let parameters = linkLiftParameters(scene, link.id, view) ?? plain
-    return UITargetedPreview(view: view, parameters: parameters, target: target)
+    let shown = UITargetedPreview(view: view, parameters: parameters, target: target)
+    liftPreview(self, link.id, shown)
+    return shown
   }
 
   func contextMenuInteraction(

@@ -104,7 +104,7 @@ pub(crate) fn swift_registry(bytes: &[u8]) -> Result<((String, String), bool)> {
     ))
 }
 
-fn open_collection(envelope: &[u8]) -> Result<CollectionPlan> {
+pub(crate) fn open_collection(envelope: &[u8]) -> Result<CollectionPlan> {
     CollectionPlan::decode_with_account(envelope, Admission::Open, CollectionPlan::decode)
         .map_err(|e| e.to_string().into())
 }

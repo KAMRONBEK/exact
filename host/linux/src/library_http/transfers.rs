@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, Ordering},
-        Arc, Mutex,
+        Arc, Mutex, Weak,
     },
     time::{Duration, Instant},
 };
@@ -45,30 +45,86 @@ struct ActiveTransfer {
     client: Arc<dyn AsyncHttpClient>,
 }
 
+type Listeners = Arc<BTreeMap<u64, OnTransferUpdate>>;
+
 struct State {
     store_file: PathBuf,
     records: BTreeMap<String, Record>,
     active: BTreeMap<String, ActiveTransfer>,
     shared_client: Option<Arc<dyn AsyncHttpClient>>,
-    listener: Option<OnTransferUpdate>,
+    listeners: Listeners,
     closed: bool,
 }
 
 /// Persisted desktop background transfer backend shared by Linux and Windows.
 pub struct DesktopTransferBackend {
-    state: Arc<Mutex<State>>,
-    make_client: Arc<dyn Fn() -> Result<Arc<dyn AsyncHttpClient>, String> + Send + Sync>,
+    owner: Arc<Owner>,
     session: Option<CapSecSession>,
-    next_hop_id: AtomicU64,
+    window: u64,
+}
+
+type MakeClient = dyn Fn() -> Result<Arc<dyn AsyncHttpClient>, String> + Send + Sync;
+
+struct Owner {
+    state: Arc<Mutex<State>>,
+    make_client: Arc<MakeClient>,
+    next_id: Arc<AtomicU64>,
+}
+
+/// Concurrent windows share recovery and running transfers. A launcher can
+/// outlive all windows, so only windows keep the transfer owner alive.
+#[derive(Default)]
+pub(crate) struct Journal(Mutex<Weak<Owner>>);
+
+impl std::fmt::Debug for Journal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Journal")
+    }
+}
+
+impl Journal {
+    pub(crate) fn window(
+        &self,
+        dir: PathBuf,
+        grants: &str,
+        make_client: Arc<MakeClient>,
+    ) -> Result<Arc<DesktopTransferBackend>, String> {
+        let session = fetch_session_from_grants(grants)?;
+        let mut slot = self.0.lock().unwrap();
+        let owner = if let Some(owner) = slot.upgrade() {
+            if owner.state.lock().unwrap().store_file.parent() != Some(dir.as_path()) {
+                return Err("Transfer folder changed during this app session.".into());
+            }
+            owner
+        } else {
+            let owner = Owner::open(dir, make_client)?;
+            *slot = Arc::downgrade(&owner);
+            owner
+        };
+        Ok(Arc::new(DesktopTransferBackend {
+            window: owner.next_id.fetch_add(1, Ordering::Relaxed),
+            owner,
+            session,
+        }))
+    }
+}
+
+// Take a snapshot under the journal lock and call the listeners outside it.
+// Only a second recipient needs a copy of an upload reply.
+fn publish(listeners: Listeners, update: TransferUpdate) {
+    let mut send = listeners.values();
+    if let Some(last) = send.next_back() {
+        for listener in send {
+            listener(update.clone());
+        }
+        last(update);
+    }
 }
 
 impl DesktopTransferBackend {
     /// Opens a transfer store at `store_dir` with optional `net.fetch` grants enforced across
     /// redirects. Reconciles orphaned active records to `Failed` and prunes expired terminal rows.
-    pub fn open(
-        store_dir: PathBuf,
-        make_client: Arc<dyn Fn() -> Result<Arc<dyn AsyncHttpClient>, String> + Send + Sync>,
-    ) -> Result<Arc<Self>, String> {
+    pub fn open(store_dir: PathBuf, make_client: Arc<MakeClient>) -> Result<Arc<Self>, String> {
         Self::open_with_grants(store_dir, "", make_client)
     }
 
@@ -76,8 +132,14 @@ impl DesktopTransferBackend {
     pub fn open_with_grants(
         store_dir: PathBuf,
         grants: &str,
-        make_client: Arc<dyn Fn() -> Result<Arc<dyn AsyncHttpClient>, String> + Send + Sync>,
+        make_client: Arc<MakeClient>,
     ) -> Result<Arc<Self>, String> {
+        Journal::default().window(store_dir, grants, make_client)
+    }
+}
+
+impl Owner {
+    fn open(store_dir: PathBuf, make_client: Arc<MakeClient>) -> Result<Arc<Self>, String> {
         fs::create_dir_all(&store_dir)
             .map_err(|e| format!("create transfer store {}: {e}", store_dir.display()))?;
         let store_file = store_dir.join("exact-bg-transfers.tsv");
@@ -100,19 +162,17 @@ impl DesktopTransferBackend {
         if dirty {
             let _ = persist_journal(&store_file, &records);
         }
-        let session = fetch_session_from_grants(grants)?;
         Ok(Arc::new(Self {
             state: Arc::new(Mutex::new(State {
                 store_file,
                 records,
                 active: BTreeMap::new(),
                 shared_client: None,
-                listener: None,
+                listeners: Default::default(),
                 closed: false,
             })),
             make_client,
-            session,
-            next_hop_id: AtomicU64::new(1),
+            next_id: Arc::new(AtomicU64::new(1)),
         }))
     }
 
@@ -133,9 +193,11 @@ impl DesktopTransferBackend {
         }
         Ok(st.shared_client.get_or_insert_with(|| created).clone())
     }
+}
 
+impl DesktopTransferBackend {
     fn launch_record(&self, rec: Record) -> Result<(), String> {
-        let client = self.get_or_open_client()?;
+        let client = self.owner.get_or_open_client()?;
         let method = HttpMethod::parse(&rec.method)
             .ok_or_else(|| format!("invalid transfer method {}", rec.method))?;
         let (body, dest, writes) = match rec.info.direction {
@@ -177,14 +239,12 @@ impl DesktopTransferBackend {
         };
 
         let runner = Arc::new(TransferRunner {
-            state: self.state.clone(),
+            state: self.owner.state.clone(),
             client: client.clone(),
             id: rec.info.id.clone(),
             direction: rec.info.direction,
             upload_total: rec.info.bytes_total,
-            next_hop_id: Arc::new(AtomicU64::new(
-                self.next_hop_id.fetch_add(16, Ordering::Relaxed),
-            )),
+            next_hop_id: self.owner.next_id.clone(),
             inner: Mutex::new(RunnerInner {
                 exchange,
                 admitted: None,
@@ -384,6 +444,9 @@ impl TransferRunner {
                     }
                     HeadAction::Continue(total) => {
                         let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+                        if st.closed {
+                            return;
+                        }
                         if let Some(r) = st.records.get_mut(&self.id) {
                             r.info.status = Some(status);
                             if total.is_some() {
@@ -413,7 +476,7 @@ impl TransferRunner {
                         false
                     }
                 };
-                let (listener, total_val, status_val) = {
+                let (listeners, total_val, status_val) = {
                     let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
                     let Some(r) = st.records.get_mut(&self.id) else {
                         return;
@@ -425,24 +488,26 @@ impl TransferRunner {
                     if let Some(t) = bytes_total {
                         r.info.bytes_total = Some(t);
                     }
+                    if !should_emit {
+                        return;
+                    }
                     let total_val = r.info.bytes_total;
                     let status_val = r.info.status;
-                    (st.listener.clone(), total_val, status_val)
+                    (st.listeners.clone(), total_val, status_val)
                 };
-                if should_emit {
-                    if let Some(cb) = listener {
-                        cb(TransferUpdate {
-                            id: self.id.clone(),
-                            kind: TransferEventKind::Progress,
-                            bytes_done,
-                            bytes_total: total_val,
-                            status: status_val,
-                            error: None,
-                            response_headers: Vec::new(),
-                            response_body: None,
-                        });
-                    }
-                }
+                publish(
+                    listeners,
+                    TransferUpdate {
+                        id: self.id.clone(),
+                        kind: TransferEventKind::Progress,
+                        bytes_done,
+                        bytes_total: total_val,
+                        status: status_val,
+                        error: None,
+                        response_headers: Vec::new(),
+                        response_body: None,
+                    },
+                );
             }
             HopEvent::Chunk { bytes, done } => {
                 if self.direction == TransferDirection::Upload {
@@ -623,8 +688,11 @@ fn finish_transfer(
     response_headers: Vec<(String, String)>,
     response_body: Option<Vec<u8>>,
 ) {
-    let (listener, update) = {
+    let (listeners, update) = {
         let mut st = state.lock().unwrap_or_else(|e| e.into_inner());
+        if st.closed {
+            return;
+        }
         st.active.remove(id);
         let Some(rec) = st.records.get_mut(id) else {
             return;
@@ -659,7 +727,7 @@ fn finish_transfer(
             _ => TransferEventKind::Progress,
         };
         (
-            st.listener.clone(),
+            st.listeners.clone(),
             TransferUpdate {
                 id: id.to_owned(),
                 kind,
@@ -672,9 +740,7 @@ fn finish_transfer(
             },
         )
     };
-    if let Some(cb) = listener {
-        cb(update);
-    }
+    publish(listeners, update);
 }
 
 fn is_active_state(state: TransferState) -> bool {
@@ -715,10 +781,16 @@ fn prune_terminal(records: &mut BTreeMap<String, Record>, now_ms: u64) -> bool {
 
 impl Drop for DesktopTransferBackend {
     fn drop(&mut self) {
+        let mut state = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::make_mut(&mut state.listeners).remove(&self.window);
+    }
+}
+
+impl Drop for Owner {
+    fn drop(&mut self) {
         let active = {
             let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
             st.closed = true;
-            st.listener = None;
             st.shared_client = None;
             std::mem::take(&mut st.active)
         };
@@ -730,10 +802,8 @@ impl Drop for DesktopTransferBackend {
 
 impl BackgroundTransferBackend for DesktopTransferBackend {
     fn set_listener(&self, on_update: OnTransferUpdate) {
-        self.state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner())
-            .listener = Some(on_update);
+        let mut state = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
+        Arc::make_mut(&mut state.listeners).insert(self.window, on_update);
     }
 
     fn start(&self, spec: TransferSpec) -> Result<TransferInfo, TransferOpError> {
@@ -772,7 +842,7 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
             updated_at_ms: now,
         };
         {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
             if st.closed {
                 return Err(TransferOpError::transfer("transfer backend is closed"));
             }
@@ -789,7 +859,7 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
             let _ = persist_journal(&st.store_file, &st.records);
         }
         if let Err(why) = self.launch_record(rec.clone()) {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+            let mut st = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
             st.active.remove(&id);
             st.records.remove(&id);
             let _ = persist_journal(&st.store_file, &st.records);
@@ -799,7 +869,7 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
     }
 
     fn list(&self) -> Result<Vec<TransferInfo>, TransferOpError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
         let now = now_epoch_ms();
         if prune_terminal(&mut st.records, now) {
             let _ = persist_journal(&st.store_file, &st.records);
@@ -808,13 +878,13 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
     }
 
     fn status(&self, id: &str) -> Result<Option<TransferInfo>, TransferOpError> {
-        let st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let st = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
         Ok(st.records.get(id).map(|r| r.info.clone()))
     }
 
     fn cancel(&self, id: &str) -> Result<bool, TransferOpError> {
-        let (cancelled_hop, listener, update) = {
-            let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let (cancelled_hop, listeners, update) = {
+            let mut st = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
             let Some(rec) = st.records.get_mut(id) else {
                 return Ok(false);
             };
@@ -831,7 +901,7 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
             let hop = st.active.remove(id);
             (
                 hop,
-                st.listener.clone(),
+                st.listeners.clone(),
                 TransferUpdate {
                     id: id.to_owned(),
                     kind: TransferEventKind::Cancelled,
@@ -847,14 +917,12 @@ impl BackgroundTransferBackend for DesktopTransferBackend {
         if let Some(item) = cancelled_hop {
             item.client.cancel(item.hop_id);
         }
-        if let Some(cb) = listener {
-            cb(update);
-        }
+        publish(listeners, update);
         Ok(true)
     }
 
     fn forget(&self, id: &str) -> Result<bool, TransferOpError> {
-        let mut st = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let mut st = self.owner.state.lock().unwrap_or_else(|e| e.into_inner());
         let Some(rec) = st.records.get(id) else {
             return Ok(false);
         };

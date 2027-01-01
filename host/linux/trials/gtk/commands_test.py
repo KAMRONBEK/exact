@@ -5,6 +5,7 @@ import sys
 from contextlib import contextmanager
 
 from desktop_test import find, interaction, spi, until
+from focus import give_focus
 
 
 @contextmanager
@@ -28,7 +29,7 @@ def window(executable):
                 "xdotool", "search", "--onlyvisible", "--pid", str(app.pid), "--name", "^Menu Commands$"
             ], text=True).splitlines()[-1]
             send("windowsize", "--sync", wid, 720, 820)
-            send("windowfocus", "--sync", wid)
+            give_focus(wid)
             yield app, get, wid
         finally:
             if app.poll() is None:
@@ -96,7 +97,7 @@ def check(executable):
             second("R")
             key("ctrl+shift+w")
             assert other.wait(timeout=5) == 0
-        send("windowfocus", "--sync", wid)
+        give_focus(wid)
         get("Mute")
         click(get("Details"))
         get("Flagged")

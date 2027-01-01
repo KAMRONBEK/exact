@@ -2,12 +2,17 @@
 //! (`LibrarySocketsFactory` / `LibrarySocketsPool`, LLP 1279 step 5b, P9, P12).
 
 use super::raw::{exception_pending, read_byte_array, throw_refusal};
+#[cfg(exact_actor_sockets)]
+use super::window::JniCallback;
 use super::{
     clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, new_jstring,
     JByteArray, JClass, JInt, JLong, JMethodId, JNIEnv, JObject, JValue, JavaVM, ScopedEnv,
     FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS,
     FN_NEW_DIRECT_BYTE_BUFFER, JNI_OK,
 };
+#[cfg(exact_actor_sockets)]
+use crate::data_actor::ActorRoute;
+#[cfg(exact_app_library)]
 use crate::Session;
 use exact_service_sockets::{
     AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
@@ -31,7 +36,9 @@ const WS_BINARY: i32 = 2;
 const WS_PING: i32 = 3;
 const WS_PONG: i32 = 4;
 
-struct WsPoolState {
+pub(super) struct WsPoolState {
+    #[cfg(exact_actor_sockets)]
+    pub(super) route: Option<ActorRoute>,
     sockets: Mutex<BTreeMap<u64, OnWsEvent>>,
 }
 
@@ -103,11 +110,16 @@ unsafe fn call_close_on_local(env: JNIEnv, obj: JObject, close_method: Option<JM
 }
 
 impl JniSocketsFactory {
-    fn open_client(&self) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
+    fn open_client(
+        &self,
+        #[cfg(exact_actor_sockets)] route: Option<ActorRoute>,
+    ) -> Result<Arc<dyn AsyncWebSocketClient>, String> {
         let guard = unsafe { ScopedEnv::attach(self.vm) }
             .ok_or("could not attach JVM thread for WebSocket pool")?;
         let env = guard.raw();
         let state = Arc::new(WsPoolState {
+            #[cfg(exact_actor_sockets)]
+            route,
             sockets: Mutex::default(),
         });
         let ctx_ptr = Arc::into_raw(state.clone());
@@ -510,6 +522,7 @@ impl Drop for JniSocketsClient {
 
 /// Reads a Kotlin `LibrarySocketsFactory` so that an open window and a headless background job
 /// share one WebSocket transport (`P11`).
+#[cfg(exact_app_library)]
 pub(crate) unsafe fn factory_from_jni(
     env: JNIEnv,
     factory: JObject,
@@ -546,9 +559,15 @@ pub(crate) unsafe fn factory_from_jni(
         factory_ref,
         open_method,
     });
-    Ok(Arc::new(move || factory.open_client()))
+    Ok(Arc::new(move || {
+        factory.open_client(
+            #[cfg(exact_actor_sockets)]
+            None,
+        )
+    }))
 }
 
+#[cfg(exact_app_library)]
 session_jni!(Java_exact_android_LibrarySocketsNative_install(
     env, session: &mut Session, factory: JObject,
 ) -> (), fallback(()) {
@@ -557,6 +576,34 @@ session_jni!(Java_exact_android_LibrarySocketsNative_install(
         Err(why) => throw_refusal(env, &why),
     }
 });
+
+/// Opens a client whose pool asks [`WsPoolState::route`] for the addresses that it may dial. Throws
+/// when `factory` is not a `LibrarySocketsFactory`.
+#[cfg(exact_actor_sockets)]
+pub(super) unsafe fn routed_sockets(
+    env: JNIEnv,
+    factory: JObject,
+) -> Option<impl Fn(ActorRoute) -> Result<Arc<dyn AsyncWebSocketClient>, String> + Send + Sync> {
+    let open = b"(J)Lexact/android/LibrarySocketsPool;\0";
+    let Some(held) = JniCallback::new(env, factory, b"open\0", open) else {
+        throw_refusal(env, "provide an Android LibrarySocketsFactory");
+        return None;
+    };
+    // The factory drops the global reference.
+    let held = std::mem::ManuallyDrop::new(held);
+    let factory = JniSocketsFactory {
+        vm: held.vm,
+        factory_ref: held.global_ref,
+        open_method: held.method,
+    };
+    Some(move |route| factory.open_client(Some(route)))
+}
+
+#[test]
+fn connect_spec_ends_after_the_protocols() {
+    let spec = encode_connect_spec("ws://a/", &[], &[]);
+    assert_eq!(spec, b"\x07\0\0\0ws://a/\0\0\0\0\0\0\0\0");
+}
 
 #[no_mangle]
 pub unsafe extern "C" fn Java_exact_android_LibrarySocketsNative_onEvent(

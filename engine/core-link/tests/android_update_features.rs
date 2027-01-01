@@ -231,3 +231,31 @@ fn only_a_strip_that_can_run_left_links_right_edge_placement() {
         );
     }
 }
+
+#[test]
+fn a_popover_action_links_the_anchor_presenter() {
+    let source = r#"component App:
+  action open:
+    showPopover("panel", source="source")
+  view:
+    column:
+      button "Open" id="source" press=open
+      column id="panel" popover="manual":
+        text "Note"
+"#;
+    for name in ["showPopover", "togglePopover"] {
+        let linked = features_of(&source.replace("showPopover", name));
+        assert!(linked.iter().any(|key| key == "--has-popover-anchor"));
+        let plain = source
+            .replace("showPopover", name)
+            .replace(", source=\"source\"", "");
+        // A panel that state names is centered too.
+        let computed = plain
+            .replace("  action open", "  state id = \"panel\"\n  action open")
+            .replace("(\"panel\")", "(id)");
+        for centered in [plain, computed] {
+            let linked = features_of(&centered);
+            assert!(!linked.iter().any(|key| key == "--has-popover-anchor"));
+        }
+    }
+}

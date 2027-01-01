@@ -2,7 +2,7 @@
 use super::core_archive::artifacts;
 use super::*;
 pub use exact_surface_build::{canvas_refusals, has_drawer, hears_surfaces};
-use exact_surface_build::{cargo, path_dependency};
+use exact_surface_build::{cargo, engine_of, path_dependency};
 pub(super) use exact_surface_build::{
     crate_name, dependency, drawer, engine, package, package_name, patches, refresh_lock,
     shader_file, Rows, APP_LOCK,

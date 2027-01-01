@@ -317,7 +317,12 @@ fn check_host_plan(app: &DeliveryBootstrap, manifest: &str) -> Result<()> {
     let Some(host) = hosts.find(|host| app.linked_capabilities.contains(host.name)) else {
         return Ok(());
     };
-    let (name, asset) = (host.name, host.asset);
+    let name = host.name;
+    let asset = if name == exact_delivery::MAC_HOST {
+        exact_delivery::mac_plan_name(&app.linked_capabilities)
+    } else {
+        host.asset
+    };
     let manifest: BundleManifest = serde_json::from_str(manifest)?;
     if !manifest.linked_capabilities.contains(name) {
         return Err(format!(

@@ -30,6 +30,7 @@ function keptMutationPrepare() {
     if (step.type !== 'Send' || step.record) continue;
     const {index, source, args, owner} = step, row = keptMutationRows[index];
     const now = Date.now(), id = operationId(now);
+    step.queue = row.queue;
     /*servers{*/let request;
     try {
       request = keptMutationSources[source](args, id);
@@ -42,7 +43,6 @@ function keptMutationPrepare() {
     request.mutation = row.name;
     const closing = row.closes === null ? null : keptMutationSources[row.closes]([], id);
     if (closing) closing.mutation = row.name;
-    step.queue = row.queue;
     step.record = {
       id, mutation: row.name, owner, place: 0, since: now,
       send_until: now + row.keep, close_until: now + row.within,

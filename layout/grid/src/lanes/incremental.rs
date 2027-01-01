@@ -536,7 +536,7 @@ fn try_append_grid_lanes(
     if prev_len == 0 || kids.len() - prev_len > MAX_APPEND_BATCH {
         return None;
     }
-    let mut run = LanesRun::resume(p, pf, rec, ctx, cold)?;
+    let mut run = LanesRun::resume(p, pf, rec, ctx, cold).filter(|run| run.contained)?;
     if changed_range(p, pf, &run.list, ctx, cold).0 < prev_len {
         return None;
     }

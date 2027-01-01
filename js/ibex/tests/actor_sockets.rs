@@ -53,6 +53,12 @@ export function many() {
   return caught(() => new WebSocket("wss://a.example.test/9"));
 }
 export async function wait() { return await new Promise(done => { socket.onmessage = ({ data }) => done(data); }); }
+export function waitClose() {
+  return new Promise(done => {
+    socket.onerror = () => socket.send("late");
+    socket.onclose = ({ code }) => done(String(code));
+  });
+}
 export function broken() { socket.onmessage = () => { throw Error("in a handler"); }; return ""; }
 export function __exactLocalPump() { return false; }
 "#;
@@ -61,8 +67,19 @@ fn app() -> Carrier {
     let mut plan = PlanBuilder::new(0, 0);
     let text = plan.primitive(TypeKind::String);
     for name in [
-        "read", "open", "plain", "talk", "amount", "close", "denied", "crowded", "wrong", "many",
-        "wait", "broken",
+        "read",
+        "open",
+        "plain",
+        "talk",
+        "amount",
+        "close",
+        "denied",
+        "crowded",
+        "wrong",
+        "many",
+        "wait",
+        "waitClose",
+        "broken",
     ] {
         plan.source(name, &[], text);
     }
@@ -281,6 +298,24 @@ fn an_error_in_a_handler_belongs_to_no_call() {
     assert!(fault.to_string().contains("in a handler"), "{fault}");
     // The listener still ran.
     assert_eq!(h.call("read"), "open1v1;m;");
+}
+
+#[test]
+fn a_failed_socket_still_has_a_close_turn() {
+    let mut h = Host::new();
+    let id = h.opened();
+    h.start("waitClose");
+    h.0.hear_socket(id, SocketEvent::Failed("offline".into()));
+    assert_eq!(h.answer(), "1006");
+    assert!(h.0.take_sockets().is_empty());
+
+    let id = h.opened();
+    h.start("wait");
+    h.0.hear_socket(id, SocketEvent::Failed("offline".into()));
+    let Some((_, Reply::Called(Err(error)))) = h.0.take_replies().pop() else {
+        panic!("the message can no longer arrive");
+    };
+    assert!(error.message.contains("[js:unsettled-microtask]"));
 }
 
 #[test]

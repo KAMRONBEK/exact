@@ -60,9 +60,10 @@ the variant's app id.
   under `host.ios.v1` and `exact.module.v1` (see
   [Sign an iOS update](#sign-an-ios-update)). Do not declare these names
   yourself.
-- On macOS, build from source without a host pack, collections or bundled
-  HTML pages to include the validated file. The build adds the host
-  features it linked to the bundled file's `linked_capabilities`, under
+- On macOS, build from source without a host pack, account collections,
+  served collections or bundled HTML pages to include the validated file.
+  The build adds the host features it linked to the bundled file's
+  `linked_capabilities`, under
   `host.macos.v1` and `exact.module.v1` (see
   [Sign a Mac update](#sign-a-mac-update)). Do not declare these names
   yourself.
@@ -467,7 +468,15 @@ To change text and calculations later, [allow new expressions](#let-updates-use-
 before you ship. Keep the original `delivery.json`, or the one from
 [renewing its root](#renew-the-root), in the app source and save the shipped
 `.app`. If you keep just the build records, keep
-`Contents/Resources/delivery.json` and `Contents/Resources/plan.bin` together.
+`delivery.json` and the plan together from `Contents/Resources`. The plan is
+`origin.plan` for a device-local collection and `plan.bin` otherwise.
+
+For a local collection, keep the app ID, collection name, row shape, key
+and order. The signed update carries the collection declaration and view
+in one file, along with the matching drawings and any TypeScript bytecode.
+The installed app opens the same records after an update or a rollback.
+`deliveryCheck()` and `relaunch()` work as in an app without a collection.
+Ship a new binary for a change to the record layout.
 
 After editing Contract or TypeScript, run these commands from the app
 directory with a CLI built from source on a Mac. Here the shipped release
@@ -560,7 +569,7 @@ in `app.json` as in the shipped build.
 
 `exact push macos --against` applies the style rules of `exact check macos`
 and checks which values the shipped app can read before signing.
-For values that need generated code, it verifies the shipped `plan.bin`
+For values that need generated code, it verifies the shipped plan
 against the digest in `delivery.json` and compares the two plans' style cases.
 The prepared release check with `--bootstrap`, `--recovery` and `--candidate`
 verifies the Mac manifest and files. It leaves plan decoding pending.
@@ -700,9 +709,9 @@ Use this workflow when a release operator has supplied all of the following.
   use a signed snapshot of the embedded generation.
 - `next/manifest.json` contains the proposed bundle manifest. Each generation
   has its own `blobs/<sha256>` files. Mobile manifests include `evolution.json`.
-  Mac manifests keep the shipped schema version and include `plan.bin`,
-  `vectors.bin` and any `app.ibc`. For Mac style checks, run
-  [`exact push macos --against`](#sign-a-mac-update) from source.
+  Mac manifests keep the shipped schema version and include `plan.bin`
+  (or `origin.plan` for a local collection), `vectors.bin` and any `app.ibc`.
+  For Mac style checks, run [`exact push macos --against`](#sign-a-mac-update) from source.
   Linux manifests list `app.exact` alone for next launch and also include
   the build's unchanged `evolution.json` for live updates.
 

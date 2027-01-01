@@ -293,28 +293,32 @@ The web, Android, Linux, Windows and standalone iOS and macOS apps run it. `exac
 
 When a name occurs twice, Exact pairs entries from the end of the list. Press Start, then Add while the pulse is running. The last pulse keeps its clock. Only the new 200 ms pulse delays `done`. Pressing Add again without changing the list runs `done` right away.
 
+On a fresh run, press Start and wait 3 seconds before pressing Extend. The pulse resumes about three quarters of the way through its new 4 seconds. Extending it starts no new wait, so the count goes up on the next turn. With `-exact-animation-start-time`, time counts even before the first visible frame.
+
 ```contract
 keyframes pulse:
   from opacity=0
   to opacity=1
 component App:
-  state playing = false
-  state added = false
+  state pulses = "none"
   state count = 0
   action start:
-    playing = true
-    added = false
+    pulses = "pulse 2s linear"
+  action extend:
+    pulses = "pulse 4s linear"
+    motion("card", then=done)
   action add:
-    added = true
+    pulses = "pulse 200ms linear, pulse 2s linear"
     motion("card", then=done)
   action done:
     count = count + 1
   view:
     column:
       box id="card" width=80 height=40 background-color="AccentColor"
-        animation=(added ? "pulse 200ms linear, pulse 2s linear" : playing ? "pulse 2s linear" : "none")
+        animation=pulses
       button "Start" testId="start" press=start
       button "Add" testId="add" press=add
+      button "Extend" press=extend
       text `Finished ${count}`
 ```
 

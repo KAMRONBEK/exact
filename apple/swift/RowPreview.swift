@@ -72,6 +72,7 @@ import UIKit
     objc_setAssociatedObject(preview, key, fill, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
   }
   host.holdRow(row, opening)
+  liftPreview(host, id, preview)
   return preview
 }
 

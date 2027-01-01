@@ -274,6 +274,7 @@ fn safe_area_insets_reach_world_view_facts_and_survive_resize() {
             _out: &mut exact_game_host::Frame,
         ) -> Result<exact_game_host::FrameAnswer, exact_game_host::Failed> {
             Ok(exact_game_host::FrameAnswer {
+                arrival_upload: false,
                 next: exact_game_host::Next::Rest,
                 inputs: exact_game_host::Counts::default(),
                 occupancy: exact_game_host::Occupancy::default(),

@@ -1,0 +1,41 @@
+keyframes stays:
+  from opacity=1
+  to opacity=1
+
+component App:
+  state rows = ["Alpha", "Beta", "Gamma"]
+  state shown = true
+  state aimed = false
+  action move(item: string, before: string?):
+    let rest = rows.filter(k => k != item)
+    let at = match before { case some(b) => rest.indexOf(b), case none => rest.length }
+    rows = rest.slice(0, at).concat([item]).concat(rest.slice(at, rest.length))
+  action aim:
+    aimed = true
+  action leave:
+    shown = false
+  view:
+    column width="100%" height="100%" padding-top=80 gap=20 background-color="#ffffff":
+      row height=80 gap=20:
+        button "Leave" press=leave testId="leave" width=200
+        if shown:
+          column width=160 height=80 background-color="#ff8000" -exact-exit-animation="stays 6s linear both":
+            text "Card"
+      list id="rows" virtualized=true reorderdrop=move width="100%" height=180 estimated-item-height=60:
+        for item in rows key=item:
+          row height=60 align-items="center" background-color=(item == "Alpha" ? "#0000ff" : item == "Beta" ? "#008080" : "#800080"):
+            box reorderFor="rows" touch-action="none" width=60 height=60 aria-label=`Move ${item}` testId=item
+            text item color="#ffffff"
+      box testId="card" contextmenu=aim contextPopover="menu" width=200 height=80 margin-left=20 background-color="#ff00ff":
+        text "Card with a menu"
+      link href="tel:0" testId="site" width=200 margin-left=20:
+        column width=200 height=80 background-color="#0000ff":
+          text "Site" color="#ffffff"
+      button commandfor="sheet" command="show-modal" testId="sheet-button" appearance="none" width=200 height=40 margin-left=20:
+        text "Open"
+      dialog id="sheet" aria-label="Sheet" width="100%" height=300 background-color="#00ffff":
+        text "In the sheet"
+        button "Close" commandfor="sheet" command="close" testId="close"
+      column id="menu" popover="auto" role="menu":
+        button press=aim popovertarget="menu" popovertargetaction="hide":
+          text "Delete"

@@ -64,7 +64,7 @@
       "name": "keyword.other.directive.contract"
     },
     "keyword": {
-      "match": "(?<![\\w.-])(collection|decoration|component|keyframes|fragment|mutation|redirect|resource|preview|provide|action|always|assert|chrome|closes|derive|expect|forget|inject|routes|source|within|after|empty|event|false|limit|match|never|order|pages|parts|props|query|retry|state|style|theme|where|atom|bind|case|data|elif|else|enum|font|from|keep|more|next|none|slot|some|task|test|true|type|uses|view|when|with|api|app|for|key|let|use|as|by|do|fn|if|in|is)(?![\\w-])",
+      "match": "(?<![\\w.-])(collection|decoration|component|keyframes|fragment|mutation|redirect|resource|preview|provide|action|always|assert|chrome|closes|derive|expect|forget|inject|routes|source|within|after|empty|event|false|limit|match|never|order|pages|parts|props|query|retry|state|store|style|theme|where|atom|bind|case|data|elif|else|enum|font|from|keep|more|next|none|slot|some|task|test|true|type|uses|view|when|with|api|app|for|key|let|use|as|by|do|fn|if|in|is)(?![\\w-])",
       "name": "keyword.control.contract"
     },
     "number": {

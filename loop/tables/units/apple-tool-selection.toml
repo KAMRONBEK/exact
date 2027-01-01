@@ -11,6 +11,7 @@ paths = [
     "apple/include/Session.h",
     "apple/kinds.rs",
     "apple/link_table.rs",
+    "apple/popover_ids.rs",
     "apple/popovers.rs",
     "apple/src/observation.rs",
     "apple/src/required_links.rs",

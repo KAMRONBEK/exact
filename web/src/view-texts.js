@@ -25,10 +25,12 @@
     async fill(l){for(let rest;(rest=late(l)).length;)await Promise.all(rest.map(id=>get(l,id)));},
     /*open{*/
     open:names=>Promise.all(['',...names].map(name=>texts.load(name))).catch(error=>{
+      /*fallback{*/
       if(texts.l===/*base*/)throw error;
       console.error('Exact texts did not load',texts.failed=texts.l,error);
       texts.l=/*base*/;
       return texts.open(names);
+      /*}else{*/throw error;/*}fallback*/
     })
     /*}else{*//*}open*/
   };

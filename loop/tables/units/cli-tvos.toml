@@ -1,0 +1,17 @@
+check = "cargo test -p exact-cli --test table platform::tvos_packages_the_generated_manifest_with_encoded_flags -- --ignored --exact"
+
+builds = "The command compiles a game world for the Apple TV simulator."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-cli"
+paths = ["cli", "apple", "game"]
+requires = [
+    "xcrun --sdk appletvsimulator --show-sdk-path",
+    "xcrun --find metal",
+    "rustup target list --installed | grep -qx aarch64-apple-tvos-sim",
+]
+
+reason = "`exact build tvos` names a missing tool, and packages a game with the version and build number of its app.json."

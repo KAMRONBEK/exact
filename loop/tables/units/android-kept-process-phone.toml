@@ -1,0 +1,17 @@
+check = "cargo test -p exact-android --test writes_once -- --ignored --exact kept_process::a_kept_order_survives_process_death_on_a_phone --nocapture"
+
+builds = "Build the Android kept-order app and relaunch it after each process death."
+exclusive = ["build-directory"]
+unavailable_exit = 77
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-android"
+paths = ["android/hybrid", "engine/core-engine/src/kept_mutations.rs", "engine/kept"]
+requires = [
+    "command -v java",
+    'test -n "$ANDROID_SERIAL" && test "$(adb get-state)" = device && test "$(adb shell getprop ro.boot.qemu)" != 1',
+]
+
+reason = "End the app on the connected Android phone that ANDROID_SERIAL names, also for want of memory; present one server order after relaunch."

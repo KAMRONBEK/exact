@@ -16,7 +16,6 @@ mod support;
 use crate::alignment::{share_prefix, Packing};
 use crate::distribution::factor;
 use crate::geometry::*;
-use crate::item::keeps_width_at_a_height;
 use crate::layout::loses_height;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
@@ -37,10 +36,10 @@ use record::record_flex_child_obs;
 use support::{
     block_has_only_abs_children, breaks_at_new_width, child_layout_space, content_minimum,
     fill_minimum, height_from_width, height_sets_width, held_max_content_width, is_fit_content,
-    leaf_widths, measure_item_leaf, ratio_minimum, ratio_transfer, root_container_is_simple,
-    row_item_content_width, sides_along, sized_by_ratio, stands_at_its_size,
-    validate_flex_children, ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem,
-    SimpleLine, ALLOW_ORDER, MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
+    leaf_widths, measure_item_leaf, ratio_transfer, root_container_is_simple,
+    row_item_content_width, sides_along, stands_at_its_size, validate_flex_children,
+    ContainerMetrics, OptU, PrebuiltGuard, SimpleBox, SimpleItem, SimpleLine, ALLOW_ORDER,
+    MAX_INLINE_ITEMS, MAX_VEC_INLINE_ITEMS,
 };
 
 #[inline(never)]
@@ -146,12 +145,8 @@ fn solve_simple_flex_items(
             cold_path();
             shares_baselines = true;
         }
-        let reads_ratio = || match has_kids {
-            true => sized_by_ratio(cs),
-            false => leaf_src.is_none(),
-        };
-        let pref_ratio = if cs.aspect_ratio.is_some() && reads_ratio() {
-            AspectRatio::preferred(cs.aspect_ratio).ok()?
+        let pref_ratio = if cs.aspect_ratio.is_some() {
+            line::item_ratio(cs, a, has_kids, leaf_src.is_some())?
         } else {
             None
         };
@@ -297,22 +292,9 @@ fn solve_simple_flex_items(
             }
         }
         if let Some(r) = pref_ratio {
-            cold_path();
-            it.set_has_ratio(!has_kids || cross_known.is_none());
-            if opt_base.is_none()
-                && cross_known.is_none()
-                && (has_kids
-                    || ratio_transfer(r, cs, edges, a, min[b]) > edges[a]
-                    || max[b].is_some())
-            {
-                return None;
-            }
-            if automatic_min {
-                min_content_main =
-                    ratio_minimum(r, cs, edges, a, cross_known, min[b], max, size[a]);
-            }
-            // A height given to the row later gives the box its width, or its least width.
-            proved &= a != 0 || !stretch || keeps_width_at_a_height(cs, false, opt_base.is_some());
+            let given = opt_base.is_some();
+            proved &=
+                line::least_by_ratio(&mut min_content_main, r, it, cs, a, automatic_min, given)?;
         }
         it.set_needs_auto_min(
             automatic_min && (has_kids || (leaf_src.is_some() && opt_base.is_some())),
@@ -356,17 +338,18 @@ fn solve_simple_flex_items(
                     it.set_obs_content_main(true);
                     grower = Some(n);
                 } else if a == 1 {
-                    // Measured only here, the boxes in it would be laid out twice at each level.
-                    let id = line::content_height_before(it, n, prev, m, space.env, ctx, cold)?;
-                    it.set_obs_content_main(true);
-                    it.set_needs_auto_min(false);
-                    it.set_reads_definite_main(info_may_read_basis(&cinfo, 1));
-                    it.take_layout(guard, n, id, cs);
-                    if it.prebuilt_proof == HeightProof::Unproved {
-                        return None;
-                    }
-                    let height = it.prebuilt_size[1];
-                    min_content_main = content_minimum(height, size[1], max[1], edges[1]);
+                    let at = (n, prev, space.env, depth);
+                    line::content_minimum_before(
+                        &mut min_content_main,
+                        pref_ratio,
+                        it,
+                        at,
+                        guard,
+                        m,
+                        ctx,
+                        cold,
+                        budget,
+                    )?;
                 } else {
                     min_content_main = line::auto_min_for_opt_base(
                         base, it, grows, m, space.env, ctx, cold, budget, depth,

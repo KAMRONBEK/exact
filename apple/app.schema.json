@@ -21,6 +21,11 @@
           "items": { "type": "string", "minLength": 1 },
           "description": "Declared world surfaces that receive two independent logical contacts from UIKit. Each contact keeps its slot through release or cancellation and in replay."
         },
+        "cullRows": {
+          "type": "boolean",
+          "default": false,
+          "description": "On iOS, hide far rows of vertical lists from Core Animation while keeping them mounted for accessibility and find."
+        },
         "launchLink": {
           "type": "boolean",
           "default": true,

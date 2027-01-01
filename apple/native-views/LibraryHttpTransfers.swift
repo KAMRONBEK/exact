@@ -813,6 +813,10 @@ final class ExactLibraryTransfersHost: NSObject, @unchecked Sendable {
   }
 }
 
+func defaultLibraryTransferIdentifier() -> String {
+  "exact.app.transfers.\(Bundle.main.bundleIdentifier ?? "app")"
+}
+
 func defaultLibraryTransferStoreDir() -> String {
   let appSupport =
     FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask).first
@@ -905,7 +909,7 @@ func openLibraryTransfers(
   let identifier =
     idPtr != nil && idLen > 0
     ? String(decoding: UnsafeBufferPointer(start: idPtr, count: idLen), as: UTF8.self)
-    : "exact.app.transfers.\(Bundle.main.bundleIdentifier ?? "app")"
+    : defaultLibraryTransferIdentifier()
   let storeDir =
     dirPtr != nil && dirLen > 0
     ? String(decoding: UnsafeBufferPointer(start: dirPtr, count: dirLen), as: UTF8.self)

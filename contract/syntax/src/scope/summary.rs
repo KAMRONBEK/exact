@@ -137,6 +137,12 @@ fn collect_component(
     sources: &mut HashSet<String>,
 ) {
     bound.extend(c.props.iter().chain(&c.injects).map(|p| p.name.clone()));
+    for used in c.stores.lines() {
+        bound.insert(used.alias.clone());
+        for arg in &used.args {
+            collect_expr(arg, bound, called);
+        }
+    }
     for b in &c.states {
         collect_expr(&b.expr, bound, called);
         bound.insert(b.name.clone());

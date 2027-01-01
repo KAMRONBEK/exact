@@ -72,7 +72,7 @@ pub(crate) fn check_fields(file: &File, shapes: &Shapes) -> Result<(), TypeError
     Ok(())
 }
 
-fn check_default(
+pub(crate) fn check_default(
     types: &Types,
     c: &Component,
     prop: &str,
@@ -81,7 +81,11 @@ fn check_default(
     inject: bool,
 ) -> Result<(), TypeError> {
     let component = c.declared_name();
-    let id = if inject { "type-provide" } else { "type-prop" };
+    let (id, kind) = match (inject, c.stores.declared) {
+        (true, _) => ("type-provide", "inject"),
+        (_, true) => (crate::stores::ARGUMENT, "parameter"),
+        _ => ("type-prop", "prop"),
+    };
     // Only a component declares actions, so no file-level value is one.
     if matches!(want, Ty::Action(_)) && !matches!(default, Expr::Hole(_)) {
         // Normalization has named the action behind a prop's `noop`.
@@ -101,14 +105,13 @@ fn check_default(
     let scope = Scope::default();
     let have = infer(default, &scope, &types.shapes).map_err(|mut e| {
         if let Some(name) = unknown_name(default, &e) {
-            const RULE: &str =
-                "a prop's default reads only file-level names (`data`, `fn` and enum cases)";
+            let rule = format!("a {kind}'s default reads only file-level names (`data`, `fn` and enum cases)");
             e.message = if inject {
                 format!("the default of `{prop}` cannot read `{name}`. Use a file-level name or provide `{prop}` in an ancestor of `{component}`")
             } else if contract_syntax::members::declared(c).any(|(n, ..)| n == name) {
-                format!("{RULE}, and `{name}` is declared in `{component}`. Read `{name}` in the body of `{component}`, or pass `{prop}` where `{component}` is used")
+                format!("{rule}, and `{name}` is declared in `{component}`. Read `{name}` in the body of `{component}`, or pass `{prop}` where `{component}` is used")
             } else {
-                format!("unknown name `{name}`: {RULE}. Pass `{prop}` where `{component}` is used to give it any other value")
+                format!("unknown name `{name}`: {rule}. Pass `{prop}` where `{component}` is used to give it any other value")
             };
         }
         e
@@ -116,7 +119,6 @@ fn check_default(
     if checks::accepts_expr(want, default, &have, &scope, &types.shapes) {
         return Ok(());
     }
-    let kind = if inject { "inject" } else { "prop" };
     crate::err_for_type(
         &have,
         id,

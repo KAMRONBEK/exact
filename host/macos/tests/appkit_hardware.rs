@@ -1093,3 +1093,31 @@ fn macos_only_patterned_borders_link_the_stroke_painter() {
         );
     }
 }
+
+#[test]
+#[ignore = "presses popover buttons in an offscreen AppKit window"]
+fn popover_buttons() {
+    let app = tempfile::tempdir().unwrap();
+    let source = include_str!("../../linux/tests/popover-buttons/app.contract");
+    let cases = include_str!("../../linux/tests/popover-buttons/cases.tsv");
+    std::fs::write(
+        app.path().join("app.json"),
+        r#"{"app":{"name":"Buttons","id":"org.example.buttons"},"host":{"macos":{"workerEngine":false}}}"#,
+    ).unwrap();
+    for kind in ["auto", "manual"] {
+        std::fs::write(
+            app.path().join("app.contract"),
+            source.replace("\"auto\"", &format!("\"{kind}\"")),
+        )
+        .unwrap();
+        exercise_window(
+            app.path(),
+            &workspace_root().join("target/macos-buttons"),
+            "Buttons",
+            &include_str!("menus/PopoverButtons.swift")
+                .replace("CASES", &serde_json::to_string(cases).unwrap())
+                .replace("IS_AUTO", if kind == "auto" { "true" } else { "false" }),
+            false,
+        );
+    }
+}

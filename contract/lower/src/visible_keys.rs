@@ -113,7 +113,7 @@ impl Lowerer<'_> {
         let reads = |r: &Reader| {
             Node::walk(self.reveal_view).any(|node| {
                 matches!(node, Node::Element { attrs, children, .. }
-                    if matches!(children.as_slice(), [Node::Each { span, .. }] if span == supplied)
+                    if matches!(contract_syntax::inline::window_body(children), [Node::Each { span, .. }] if span == supplied)
                         && attrs.iter().any(|a| a.name == "id"
                             && crate::routes::matches_id(&a.value, &r.target) == Some(true)))
             })

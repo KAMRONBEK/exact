@@ -55,7 +55,7 @@ extension MacToolbarHost {
     guard group.subitems.indices.contains(index), group.subitems[index].isEnabled,
       let host = accepting(group)
     else { return }
-    _ = host.performAccessiblePress(UInt32(group.subitems[index].tag))
+    _ = host.performAccessiblePress(UInt32(group.subitems[index].tag), nativeButton: true)
   }
 
   @MainActor @objc fileprivate func pressOverflow(_ row: NSMenuItem) {
@@ -63,7 +63,7 @@ extension MacToolbarHost {
       let group = toolbar.items.first(where: { $0.menuFormRepresentation?.submenu === menu }),
       let host = accepting(group)
     else { return }
-    _ = host.performAccessiblePress(UInt32(row.tag))
+    _ = host.performAccessiblePress(UInt32(row.tag), nativeButton: true)
   }
 }
 

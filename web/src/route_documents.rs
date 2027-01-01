@@ -44,8 +44,9 @@ pub(crate) struct Shared<'a> {
 }
 
 /// Whether a check can let each document go before it projects the next one. The steps after the
-/// projection read the documents only to publish them, except where a split or a page's policy
-/// can still refuse the app, and where equal scripts of a release decide which page logs input.
+/// projection read the documents only to publish them, except in two cases. The split of the
+/// published plan can fail, and equal scripts of a release decide which page logs input. A page
+/// policy reads only markup that the publisher wrote, so no app can make it fail.
 pub(crate) fn drops_documents(
     plan: &plan::Plan<'_>,
     options: &Build,
@@ -59,17 +60,17 @@ pub(crate) fn drops_documents(
         && !census.edit_only
         // The request renderer compares its first HTML with the published documents.
         && census.prepare_requests.is_none()
-        && !plan.facts.route_options.client_shell
-        && !plan.facts.replies.enabled()
         && !(census.sdui_document || census.split_regions || census.tx_split)
         && if census.data_regions {
             // Every failure of this split is one of the publisher, so only the published plan
-            // needs it.
-            census.unpublished
+            // needs it. A shell that the split leaves whole is emitted again in another form.
+            census.unpublished && !plan.facts.route_options.client_shell
         } else {
             !crate::tx_lazy::eligible_plan(plan, options, census)
         }
 }
+
+pub(crate) type Modules = BTreeMap<String, Arc<String>>;
 
 /// What projecting routes publishes, merged in route order.
 #[derive(Default)]
@@ -77,6 +78,8 @@ pub(crate) struct Out {
     pub(crate) files: BTreeMap<String, Vec<u8>>,
     pub(crate) statuses: BTreeMap<String, u16>,
     pub(crate) request_keys: BTreeMap<String, tab_keys::Selection>,
+    /// The documents with `variable_address`, for the request renderer.
+    pub(crate) request_row_paths: BTreeSet<String>,
     pub(crate) tabs_by_document: BTreeMap<String, tab_keys::Script>,
     pub(crate) document_files: BTreeSet<String>,
     pub(crate) mask_retries: BTreeMap<String, projection::props::artwork::Retry>,
@@ -85,7 +88,11 @@ pub(crate) struct Out {
     pub(crate) control_needs: BTreeMap<String, control::Needs>,
     pub(crate) elements: BTreeMap<String, exact_diag::Range>,
     pub(crate) region_links: BTreeMap<String, Vec<String>>,
+    /// The place of each document's script in the document.
     pub(crate) activations: BTreeMap<String, Range<usize>>,
+    /// The scripts that stand outside their documents until the split moves them to modules. Most
+    /// documents of a client shell have the same one. `activations` has an empty range there.
+    pub(crate) modules: Modules,
     pub(crate) region_scripts: BTreeMap<String, regions::Document>,
     pub(crate) long_list_hints: BTreeMap<String, list_hint::Hint>,
     pub(crate) tx_docs: Vec<region_tx::TxDoc>,
@@ -292,6 +299,8 @@ pub(crate) fn project(
     let pages = (selected.iter())
         .flat_map(|selected| selected.pages(whole, shared, census))
         .collect::<Vec<_>>();
+    // The different scripts in `Out::modules`.
+    let mut modules: Vec<Arc<String>> = Vec::new();
     let mut last_reader: Option<(Arc<String>, Arc<String>)> = None;
     // Parameterized pages share derive values and handler facts by route shape.
     let mut split_facts = std::collections::HashMap::new();
@@ -520,6 +529,9 @@ pub(crate) fn project(
                     projection_plan.facts.tx_split = true;
                     projection_plan.facts.variable_address = shared.shells.contains(file)
                         || crate::url_inputs::in_view(&projection_plan);
+                    if census.prepare_requests.is_some() && projection_plan.facts.variable_address {
+                        out.request_row_paths.insert(file.clone());
+                    }
                     let arms = &*route_arms;
                     let (derives, has_reactive_each, has_cold_handlers) =
                         split_facts.get(arms).cloned().unwrap_or_else(|| {
@@ -768,6 +780,12 @@ pub(crate) fn project(
             }
         }
         page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
+        // Such scripts hold no class that the publication still has to name.
+        let module = (!drops
+            && page.activation_module
+            && census.shell_codec.is_some()
+            && shared.routes.len() > 1)
+            .then(|| std::mem::take(&mut page.activation));
         let mut paint_tail = String::new();
         let html = if drops {
             // `project_again` still asks whether two documents have the same script.
@@ -795,10 +813,10 @@ pub(crate) fn project(
                 .as_ref()
                 .filter(|_| page.uniform_paint || routed_paint && page.turns)
             {
-                let (style, script) = paint.assets(&mut out.files);
-                page.host_head.push_str(&style);
+                let (head, script) = paint.assets(&mut out.files, page.initial_uniform_owner);
+                page.host_head.push_str(&head);
                 if routed_paint {
-                    // A route's import map must come before the browser starts loading a module.
+                    // Keep the route's import map ahead of module scripts.
                     page.fixed_script = true;
                     paint_tail = script;
                 } else {
@@ -814,6 +832,16 @@ pub(crate) fn project(
                 editable_sheet,
             )
         };
+        let inline = page.activation.len();
+        if let Some(module) = module {
+            let same = modules.iter().find(|known| **known == module);
+            let module = same.cloned().unwrap_or_else(|| {
+                modules.push(module.clone());
+                module
+            });
+            out.modules.insert(file.clone(), module.clone());
+            page.activation = module;
+        }
 
         if !options.development && options.fragment.is_none() && snapshot.is_none() {
             let mut record = native_route::RouteRecord::new(
@@ -858,7 +886,7 @@ pub(crate) fn project(
         }
         if (page.activation_module || shared.cache_session) && !page.activation.is_empty() {
             out.activations
-                .insert(file.clone(), html.len() - page.activation.len()..html.len());
+                .insert(file.clone(), html.len() - inline..html.len());
             if page.activation_module {
                 page.cold.deferred = page.boot.startup.is_some();
                 out.colds.insert(file.clone(), page.cold);
@@ -932,11 +960,7 @@ pub(crate) fn project_early(
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
     if let Some(inspector) = census.inspector.take() {
-        inspector.publish(
-            &mut out.files,
-            std::mem::take(&mut out.development_scripts),
-            plan.facts.replies.enabled(),
-        );
+        inspector.publish(&mut out.files, std::mem::take(&mut out.development_scripts));
     }
     out.finish_styles(census);
     let mut early = std::mem::take(&mut out.early);
@@ -994,6 +1018,7 @@ pub(crate) fn project_again(
     without_drawing: Option<&plan::Plan<'_>>,
     files: &mut BTreeMap<String, Vec<u8>>,
     activations: &mut BTreeMap<String, Range<usize>>,
+    modules: &mut Modules,
 ) -> Result<(), Box<Diagnostic>> {
     if !census.cold_documents.values().any(|cold| cold.media) {
         return Ok(());
@@ -1010,10 +1035,13 @@ pub(crate) fn project_again(
         colds.push(*cold);
     }
     for (docs, colds) in routes.into_values() {
-        let agree = |files: &BTreeMap<_, Vec<u8>>, activations: &BTreeMap<_, Range<usize>>| {
+        let agree = |files: &BTreeMap<_, Vec<u8>>,
+                     activations: &BTreeMap<_, Range<usize>>,
+                     modules: &Modules| {
             let mut scripts = docs.iter().map(|(_, file)| {
                 let range = activations.get(file)?;
-                Some(&files[file][range.clone()])
+                let module = modules.get(file).map(|script| script.as_bytes());
+                Some(module.unwrap_or_else(|| &files[file][range.clone()]))
             });
             let first = scripts.next().flatten();
             scripts.all(|script| script == first)
@@ -1026,7 +1054,7 @@ pub(crate) fn project_again(
         let choices = colds.iter().any(|cold| cold.choice_reader);
         let frames = colds.iter().any(|cold| cold.frames);
         for (logged, wanted) in [(true, logged), (false, frames)] {
-            if !wanted || agree(files, activations) {
+            if !wanted || agree(files, activations, modules) {
                 continue;
             }
             census.shared_log = logged.then_some(choices);
@@ -1046,9 +1074,11 @@ pub(crate) fn project_again(
                 &mut out.activations,
                 &mut census.boots,
             );
-            if agree(&out.files, &out.activations) == logged {
+            if agree(&out.files, &out.activations, &out.modules) == logged {
+                forget_scripts(&out.files, activations, modules);
                 files.extend(out.files);
                 activations.extend(out.activations);
+                modules.extend(out.modules);
                 census.cold_documents.extend(out.colds);
             }
         }
@@ -1210,6 +1240,19 @@ pub(crate) fn project_parallel(
     Ok(())
 }
 
+/// Before `pages` replace earlier ones. A page projected again can have no script left, as when the
+/// app is refused.
+fn forget_scripts(
+    pages: &BTreeMap<String, Vec<u8>>,
+    activations: &mut BTreeMap<String, Range<usize>>,
+    modules: &mut Modules,
+) {
+    for file in pages.keys() {
+        activations.remove(file);
+        modules.remove(file);
+    }
+}
+
 impl Out {
     fn finish_styles(&mut self, census: &mut census::Census) {
         census.css_sheet.finalize_files(
@@ -1222,9 +1265,11 @@ impl Out {
     }
 
     fn merge(&mut self, part: Self) {
+        forget_scripts(&part.files, &mut self.activations, &mut self.modules);
         self.files.extend(part.files);
         self.statuses.extend(part.statuses);
         self.request_keys.extend(part.request_keys);
+        self.request_row_paths.extend(part.request_row_paths);
         self.tabs_by_document.extend(part.tabs_by_document);
         self.document_files.extend(part.document_files);
         self.mask_retries.extend(part.mask_retries);
@@ -1234,6 +1279,7 @@ impl Out {
         self.elements.extend(part.elements);
         self.region_links.extend(part.region_links);
         self.activations.extend(part.activations);
+        self.modules.extend(part.modules);
         self.region_scripts.extend(part.region_scripts);
         self.long_list_hints.extend(part.long_list_hints);
         self.tx_docs.extend(part.tx_docs);

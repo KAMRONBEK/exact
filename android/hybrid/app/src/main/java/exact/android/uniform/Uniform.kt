@@ -91,7 +91,7 @@ internal object UniformNative {
         view: Long, revision: Long, width: Int, height: Int, scale: Float, dark: Boolean, ground: Int, moves: IntArray,
         pulled: Int, x: Float, y: Float, due: Long, by: Long, refresh: Long, preview: IntArray,
     ): Int
-    @JvmStatic external fun rest(view: Long): Boolean
+    @JvmStatic external fun rest(view: Long)
     @JvmStatic external fun letGo(view: Long): String?
     @JvmStatic external fun missing(view: Long): String?
     @JvmStatic external fun still(view: Long, node: Int, width: Int, height: Int): Boolean
@@ -280,14 +280,14 @@ internal class UniformPage {
             val wait = drawn + REST_MS - SystemClock.uptimeMillis()
             rests = wait > 0 && view != 0L && main.postDelayed(this, wait)
             if (rests || view == 0L) return
-            val covered = UniformNative.rest(view)
+            UniformNative.rest(view)
             letGo()
             givePixels(drawn)
             images?.rest()
             screen?.fields?.rest()
             controls.rest()
             page?.fieldHost?.settle()
-            if (hosts) letHostGo() else if (covered) screen?.freeWindow()
+            if (hosts) letHostGo()
         }
     }
 

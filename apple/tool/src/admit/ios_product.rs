@@ -240,6 +240,9 @@ pub fn check_ios_bundles(
             Err(message) => check(Some(("packages", &message))),
             Ok(false) => {}
         }
+        if manifest.handles_background_url_sessions() {
+            check(Some(("grants", "app.background-url-session needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
+        }
         if manifest.maps_spotlight() {
             check(Some(("grants", "app.spotlight needs a standalone iOS app. Remove the provider or build without collections, Canvas or a world.")));
         }

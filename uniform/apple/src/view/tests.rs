@@ -525,6 +525,59 @@ fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
 }
 
 #[test]
+fn a_part_that_ended_is_drawn_until_its_layer_leaves() {
+    use exact_scene::{Item, Node, Paint, Producer, Side, Tables};
+    use std::time::{Duration, Instant};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    let node = Node {
+        node: 1,
+        generation: 1,
+        width: 20.,
+        height: 20.,
+        ..Default::default()
+    };
+    scene.items.push(Item {
+        node,
+        children: vec![],
+    });
+    let paint = Paint {
+        node: 1,
+        background_light: 0xff00_00ff,
+        ..Default::default()
+    };
+    Paint::of_mut(&mut scene.sides).insert(1, (paint, String::new()));
+    let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
+    let mut view = View::open(CALayer::new()).unwrap();
+    view.apply(&scene).unwrap();
+    let size = Size {
+        width: 20,
+        height: 20,
+    };
+    let space = crate::display::srgb();
+    for stays in [true, false] {
+        let (around, root) = (CALayer::new(), CALayer::new());
+        around.addSublayer(&root);
+        view.part(1, Some([root.clone(), around.clone()]), false);
+        view.refresh(1, size, 1., Scheme::Light, None, &space);
+        view.draw();
+        let drawn = || unsafe { root.sublayers() }.map_or(0, |layers| layers.len());
+        assert_eq!(drawn(), 1);
+        if !stays {
+            root.removeFromSuperlayer();
+        }
+        view.part(1, None, false);
+        assert_eq!(drawn(), usize::from(stays));
+        root.removeFromSuperlayer();
+        let end = Instant::now() + Duration::from_secs(5);
+        while view.tidy() && Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!((drawn(), view.closing.len()), (0, 0));
+    }
+}
+
+#[test]
 fn a_view_casts_the_shadow_of_what_scrolls_in_it() {
     use exact_scene::{
         Acknowledgement, BoxShadow, Item, Node, Paint, Producer, Side, Tables,

@@ -118,32 +118,50 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         at: (f32, f32),
         keys: Held,
     ) -> Result<(), String> {
-        self.end_hold(None)?;
-        self.end_pan(None)?;
         if self.bar_at(x, y).is_some() {
+            self.end_hold(None)?;
+            self.end_pan(None)?;
             return self.pointer_down(x, y);
         }
+        self.begin_press((x, y), at, keys, true)
+    }
+
+    /// The primary button went down in the field that has the focus. The field moves its own caret
+    /// and selects its text, so the press moves no focus and presses nothing.
+    pub fn field_down_with(
+        &mut self,
+        hit: (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+    ) -> Result<(), String> {
+        self.begin_press(hit, at, keys, false)
+    }
+
+    fn begin_press(
+        &mut self,
+        (x, y): (f32, f32),
+        at: (f32, f32),
+        keys: Held,
+        presses: bool,
+    ) -> Result<(), String> {
+        self.end_hold(None)?;
+        self.end_pan(None)?;
         self.pointer_leave();
         let dialogs = self.companion.open_modals.len();
         // Before the press moves the focus and closes a popover.
         let heard = self.hear_early((x, y), at, keys)?;
         // The focus stays in a dialog that a listener opened.
-        if self.companion.open_modals.len() <= dialogs {
+        if presses && self.companion.open_modals.len() <= dialogs {
             self.pointer_down(x, y)?;
         }
-        // Windows gives the mouse to the field that has the focus, and this press moves it there.
-        let field = self.pressed.is_some_and(|node| self.editable(node));
-        if field {
-            return Ok(());
-        }
-        // A press on a slider is the slider's alone.
-        let slider = self.slider_position().map(|(node, _)| node);
+        // A drag in a field selects text, and one on a slider moves its thumb.
+        let field = !presses || self.pressed.is_some_and(|node| self.editable(node));
+        let pans = !field && self.slider_position().is_none();
         // An action can have moved the page. The press is on the frame that the window shows.
         let pan = self.pointer_target(x, y, |p| p.pan).map(|(node, _)| node);
-        let holder = self
-            .pointer_target(x, y, PointerHandlers::listens)
-            .filter(|(node, _)| slider.is_none_or(|s| s == *node));
-        // An element that heard the down also hears the end, unless one inside it holds the press.
+        let holder = self.pointer_target(x, y, PointerHandlers::listens);
+        // The engine finds a disabled element too. It hears the end, unless one inside it holds the
+        // press.
         let down = heard.flatten().filter(|down| {
             let holds = |(node, _)| node == *down || self.inside(node, *down);
             !holder.is_some_and(holds)
@@ -152,7 +170,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         if let Some((node, corner)) = down.or(holder) {
             self.hold(node, corner, at, keys, heard.is_none())?;
         }
-        if slider.is_none() {
+        if pans {
             self.begin_pan(pan, at);
         }
         self.offer_slider()?;

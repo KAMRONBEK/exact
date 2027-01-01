@@ -397,7 +397,7 @@ EXACT_EXPORT(Rooms, title, ticks);
 }
 
 #[test]
-fn a_collection_refuses_the_update_manifest_before_linking() {
+fn a_collection_refuses_a_malformed_update_manifest_before_linking() {
     let app = login_notes();
     let dir = app.path();
     fs::write(dir.join("delivery.json"), "{}").unwrap();
@@ -406,7 +406,10 @@ fn a_collection_refuses_the_update_manifest_before_linking() {
     let error = crate::admit::check_macos_product(&plan, dir, Some(&map), true, false, true, true)
         .unwrap_err();
     let message = &error[0].message;
-    assert!(message.contains("Remove delivery.json"), "{message}");
+    assert!(
+        message.contains("fix the signed root or delivery.json fields"),
+        "{message}"
+    );
     let build = compile_presented_app(dir, None, true).err().unwrap();
     assert!(build.to_string().contains(message), "{build}");
 }

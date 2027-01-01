@@ -376,3 +376,47 @@ fn kept_pending_blocks_send_when_storage_tells_in_the_same_poll() {
     );
     assert_eq!(memory.records().len(), 1);
 }
+
+#[test]
+fn a_reply_that_switches_owner_leaves_the_invalid_server_for_the_returning_owner() {
+    let source = servers().replace("action thanks:", "action thanks:\n    owner = \"other\"");
+    let memory = Memory::new(17);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let mut window = Window::new(app(&source, &memory), 1, clock);
+    window.action("valid");
+    let first = window.work();
+    window.action("buy");
+    window
+        .engine
+        .deliver_reply(&first.capability, reply(r#"{"id":"first"}"#));
+    window.until(|e| seen(&memory) && !e.kept_storage_waits());
+    assert_eq!(result(&window.engine), "done ");
+    window.action("back");
+    assert_eq!(result(&window.engine), "done error ");
+}
+
+#[test]
+fn a_failed_save_wakes_the_window_for_the_next_invalid_server() {
+    let memory = Memory::new(17);
+    memory.fail(true);
+    let clock = Arc::new(AtomicI64::new(1_800_000_000_000));
+    let source = servers().replace(
+        "  action buy:",
+        "  action buy:\n    send bought = shop.buy(\"https://one.example\")",
+    );
+    let mut window = Window::new(app(&source, &memory), 1, clock);
+    window.action("buy");
+    while result(&window.engine).is_empty() {
+        window.wakes.recv_timeout(Duration::from_secs(5)).unwrap();
+        window.engine.poll_kept();
+    }
+    assert_eq!(result(&window.engine), "storage ");
+    window
+        .wakes
+        .try_recv()
+        .expect("wake for the queued failure");
+    window.engine.poll_kept();
+    assert_eq!(result(&window.engine), "storage error ");
+    assert!(window.engine.released_http().is_empty());
+    assert!(memory.records().is_empty());
+}

@@ -20,8 +20,8 @@
 
 use crate::ast::vnext::{FragmentDecl, VNextSyntax, STYLE_LIST_ATTR};
 use crate::ast::{
-    Action, Attr, Component, Expr, Field, File, Node, Param, ResourceDecl, ShapeDecl, Stmt,
-    StyleDecl, TypeExpr, NOOP,
+    Action, Attr, Component, Expr, Field, File, MutationDecl, Node, Param, ResourceDecl, ShapeDecl,
+    Stmt, StyleDecl, TypeExpr, NOOP,
 };
 use crate::parser::SyntaxError;
 use crate::Nodes;
@@ -30,10 +30,13 @@ use std::collections::{BTreeMap, BTreeSet};
 mod bind;
 pub(crate) mod fallback;
 mod outcome;
+mod root;
 pub(crate) mod sizing;
 mod view;
 use bind::{desugar_binds, ComponentPairs};
+pub(crate) use outcome::hoist_gate;
 use outcome::rewrite_component_outcomes;
+pub(crate) use root::root_first;
 use view::normalize_view_nodes;
 pub use view::{STYLE_PROPS, STYLE_SHORTHANDS};
 
@@ -73,11 +76,14 @@ pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
+    root_first(file)?;
+    crate::stores::lift(file)?;
+    // While each request still has its own `when`.
+    crate::inline::visit_visible::declare(file);
     normalize_syntax(file, whole, split)?;
     if split {
         bind::task_callbacks(file);
     }
-    crate::inline::visit_visible::declare(file);
     Ok(())
 }
 
@@ -153,35 +159,18 @@ fn resolve_split_defaults(file: &mut File) -> Result<(), SyntaxError> {
 }
 
 fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
+    let stores = file.components.iter().any(|c| c.stores.declared);
     file.components
         .iter_mut()
         .for_each(crate::dependencies::order_states);
-    let has_vnext = file.names.vnext.is_some()
+    let has_vnext = stores
+        || file.names.vnext.is_some()
         || file.styles.iter().any(style_needs_normalization)
         || file.components.iter().any(component_needs_normalization);
     if !has_vnext {
         resolve_split_defaults(file)?;
         crate::inline::routes::normalize_stack_splits(file);
         return crate::scope::local_ids::expand(file, whole);
-    }
-
-    // 1. Explicit `app RootComponent uses [...]` reorders the root to index 0.
-    if let Some(app) = file.names.vnext().and_then(|v| v.app.clone()) {
-        if let Some(idx) = file.components.iter().position(|c| c.name == app.root) {
-            if idx != 0 {
-                let root = file.components.remove(idx);
-                file.components.insert(0, root);
-            }
-        } else {
-            return Err(SyntaxError {
-                id: "syntax-app-unknown-root",
-                message: format!(
-                    "`app {}` names no component declared in this file",
-                    app.root
-                ),
-                span: app.span,
-            });
-        }
     }
 
     // 2. Record declared `source` shapes so `resource`/`mutation` can resolve `TypeExpr::Infer`.
@@ -252,10 +241,7 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         }
     }
 
-    let operation_declared = file.fns.iter().any(|f| f.name == "operation")
-        || file.components.iter().any(|c| c.name == "operation")
-        || file.shapes.iter().any(|s| s.name == "operation")
-        || file.modules.iter().any(|m| m.name == "operation");
+    let operations = outcome::Operations::of(file);
 
     // 6. Normalize each component: `TypeExpr::Infer`,
     //    view normalization (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`),
@@ -268,20 +254,26 @@ fn normalize_syntax(file: &mut File, whole: bool, split: bool) -> Result<(), Syn
         shapes: &file.shapes,
         fns: &file.fns,
     };
-    for comp in &mut file.components {
+    let members = crate::stores::injected_members(&file.components);
+    for (comp, members) in file.components.iter_mut().zip(members) {
         normalize_component(
             comp,
+            members,
             (declared, &mut optional),
             vnext,
             &styles_map,
             &pairs,
             route_comps.contains(&comp.name),
-            operation_declared,
+            &operations,
         )?;
     }
     fallback::copy_sources(&mut file.sources, &optional);
-
+    // While the stores are still among the components.
     crate::scope::fill_shape_field_defaults(file);
+    if stores {
+        crate::stores::settle(file)?;
+    }
+
     declare_noops(file);
     crate::inline::routes::normalize_stack_splits(file);
     crate::scope::local_ids::expand(file, whole)
@@ -981,17 +973,9 @@ pub(super) fn merge_attrs(base: &[Attr], overrides: &[Attr]) -> Vec<Attr> {
     out
 }
 
-fn normalize_component(
-    c: &mut Component,
-    (declared, optional): (fallback::Declared<'_>, &mut BTreeSet<String>),
-    vnext: &VNextSyntax,
-    styles: &BTreeMap<String, StyleDecl>,
-    pairs: &ComponentPairs,
-    is_route: bool,
-    operation_declared: bool,
-) -> Result<(), SyntaxError> {
-    // 1. Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
-    for r in &mut c.resources {
+/// Resolve `TypeExpr::Infer` on resources from `source_shapes` or built-in host shapes (`LLP 1259.004`).
+fn infer_shapes(resources: &mut [ResourceDecl], vnext: &VNextSyntax) -> Result<(), SyntaxError> {
+    for r in resources {
         if let TypeExpr::Infer(span) = r.shape {
             if let Some(inferred) = vnext.source_shapes.get(&r.source) {
                 r.shape = inferred.clone();
@@ -1011,6 +995,22 @@ fn normalize_component(
             }
         }
     }
+    Ok(())
+}
+
+fn normalize_component(
+    c: &mut Component,
+    // Those of the stores that the component injects, by the names it reads them by.
+    (mut read, sent): (Vec<ResourceDecl>, Vec<MutationDecl>),
+    (declared, optional): (fallback::Declared<'_>, &mut BTreeSet<String>),
+    vnext: &VNextSyntax,
+    styles: &BTreeMap<String, StyleDecl>,
+    pairs: &ComponentPairs,
+    is_route: bool,
+    operations: &outcome::Operations,
+) -> Result<(), SyntaxError> {
+    infer_shapes(&mut c.resources, vnext)?;
+    infer_shapes(&mut read, vnext)?;
 
     // 2. Normalize view nodes (`style=[...]`, `list` `@section`s, `with style` validation, `Empty`).
     c.view = normalize_view_nodes(&c.view, styles)?;
@@ -1068,9 +1068,11 @@ fn normalize_component(
 
     // 3. Hoist gated resource `when cond` into declaring component's `derives` (`__gate_<r>`),
     //    then run lexically hygienic `Outcome` rewriting (`.ok`/`.err`/`is`/match subjects).
-    let requests = fallback::requests(c, declared);
-    rewrite_component_outcomes(c, declared.shapes, &requests, operation_declared);
-    fallback::split(c, &requests, optional);
+    let mut requests = fallback::requests(&c.resources, declared);
+    let own = requests.clone();
+    requests.extend(fallback::requests(&read, declared));
+    rewrite_component_outcomes(c, declared.shapes, &requests, operations, (&read, &sent));
+    fallback::split(c, &own, optional);
 
     Ok(())
 }

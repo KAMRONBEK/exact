@@ -208,6 +208,18 @@ private func materialMountTargetHook(_: some UIView, _ view: UIView) -> UIView {
   return still.map { UIImage(cgImage: $0, scale: scale, orientation: .up) }
 }
 
+/// UIKit is about to put up a dialog.
+@MainActor func sheetComesHook(_ host: SessionView) { UniformPages.of(host)?.expectSheet() }
+
+private let previewLift = NSObject()
+
+/// Has the view of an element show its drawing for as long as UIKit has this preview of it.
+@MainActor func liftPreview(_ host: SessionView, _ node: UInt32, _ preview: NSObject) {
+  let key = Unmanaged.passUnretained(previewLift).toOpaque()
+  let lift = UniformLift(host, [node], now: true)
+  objc_setAssociatedObject(preview, key, lift, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+}
+
 @MainActor func uniformLook(_ host: SessionView, _ view: UIView, _ last: UniformLook?)
   -> UniformLook
 {

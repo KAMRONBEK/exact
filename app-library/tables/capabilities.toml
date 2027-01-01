@@ -3192,8 +3192,8 @@ windows = { status = "works", tests = ["cli/tests/app_code_suite_services.rs::st
 
 [capability.cells.swift]
 hostless = { status = "works" }
-macos = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
-ios = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
+macos = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+ios = { status = "works", tests = ["apple/tool/tests/swift_phone_check_simulator.rs::swift_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
@@ -3205,7 +3205,7 @@ hostless = { status = "works" }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator"] }
 watchos = { status = "refused", sentence = "watchOS cannot build app.kt because the Kotlin kit lacks Watch bindings. Use app.swift on watchOS." }
-android = { status = "works", tests = ["cli/tests/app_code_swift_kotlin.rs::swift_and_kotlin_suite_rows_pass_hostless_and_web"] }
+android = { status = "works", tests = ["android/hybrid/tests/kotlin_phone_check_emulator.rs::kotlin_standalone_release_phone_check_on_android_emulator"] }
 web = { status = "refused", sentence = "A web page cannot open raw TCP or UDP sockets; use WebSockets or HTTP on the web, or run raw sockets on a native host." }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct"] }

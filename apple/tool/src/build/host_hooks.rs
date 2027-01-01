@@ -221,20 +221,6 @@ extension FocusGroup {
         }
     }
 
-    pub(in crate::build) fn link_script_sources(
-        &self,
-        dir: &std::path::Path,
-        registry: &mut String,
-    ) -> Result<(), String> {
-        let native = if self.app_code {
-            crate::build::app_code::sources(dir)?.join(" ")
-        } else {
-            String::new()
-        };
-        writeln!(registry, "private let deliveryNativeSources = {native:?}").unwrap();
-        Ok(())
-    }
-
     pub(super) fn emit_host_hooks(&self, out: &mut String) {
         gesture_hooks::emit_host_hooks(out, self);
         if self.platform_paint {
@@ -673,9 +659,10 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             library_http && !library_transfers,
             crate::build::LIBRARY_TRANSFERS_STUB,
         );
-        out.when(
+        crate::build::http_links::background_session_delegate(
+            out,
             library_transfers,
-            crate::build::LIBRARY_TRANSFERS_APP_DELEGATE,
+            self.module_background_sessions,
         );
         out.when(
             library_transfers,

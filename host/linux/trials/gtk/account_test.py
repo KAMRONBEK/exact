@@ -11,6 +11,7 @@ from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from desktop_test import close, display, find, interaction, spi, until
+from focus import give_focus
 
 APP = "com.exact.notebookauth"
 INSTALLED = f"/usr/lib/{APP}/app"
@@ -195,7 +196,7 @@ def window(executable, env, label):
                 ["xdotool", "search", "--onlyvisible", "--all", "--pid", str(app.pid),
                  "--name", "^Notes$"], text=True, timeout=5
             ).strip()
-            send("windowfocus", "--sync", handle)
+            give_focus(handle)
             yield app, get, click, send
             close(app, display.Display(), handle)
         finally:

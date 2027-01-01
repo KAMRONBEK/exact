@@ -77,6 +77,8 @@ pub(super) struct Sockets {
     grants: GrantSet,
     /// The bytes that the network has not taken, by socket.
     open: BTreeMap<u64, usize>,
+    // A failed socket can no longer send, but its close handler can still settle a call.
+    close_pending: bool,
     last: u64,
     requests: VecDeque<(u64, SocketRequest)>,
 }
@@ -88,7 +90,7 @@ impl Sockets {
     }
 
     pub(super) fn waiting(&self) -> bool {
-        !self.open.is_empty()
+        self.close_pending || !self.open.is_empty()
     }
 
     /// The host closes what it opened for an actor that ended.
@@ -244,6 +246,7 @@ impl IbexActorRuntime {
         }
         if matches!(event, SocketEvent::Closed { .. } | SocketEvent::Failed(_)) {
             sockets.open.remove(&id);
+            sockets.close_pending = matches!(event, SocketEvent::Failed(_));
         }
         drop(sockets);
         let instance = self.instance();
@@ -253,6 +256,7 @@ impl IbexActorRuntime {
             SocketEvent::Closed { code, reason } => Heard::Close(code, reason),
             SocketEvent::Failed(why) => {
                 self.run_local(Input::Socket(id, Heard::Error(why)));
+                self.sockets.borrow_mut().close_pending = false;
                 if self.instance != instance {
                     return Some(instance);
                 }

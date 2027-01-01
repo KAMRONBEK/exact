@@ -39,6 +39,10 @@ fn a_routes_projection_shares_the_facts_that_read_the_plan_alone() {
     let (shared, own) = (&plan.facts, &route.facts);
     assert!(std::rc::Rc::ptr_eq(&shared.effects, &own.effects));
     assert!(std::rc::Rc::ptr_eq(&shared.indexed, &own.indexed));
+    assert!(std::rc::Rc::ptr_eq(
+        &shared.id_declarations,
+        &own.id_declarations
+    ));
     assert!(std::rc::Rc::ptr_eq(&shared.url_input, &own.url_input));
     assert!(std::ptr::eq(plan.viewport_reads(), route.viewport_reads()));
 }

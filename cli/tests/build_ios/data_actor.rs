@@ -268,20 +268,41 @@ export async function count() {
         );
         assert_eq!(android(dir), [""; 0]);
     }
-    write(
-        "app.ts",
-        r#"export const grants = "secret.keep token"
+    // A release APK gives the actor HTTP alone.
+    for (grant, script) in [
+        (
+            "secret.keep",
+            r#"export const grants = "secret.keep token"
 export function count() { return 1 }"#,
-    );
-    refused(dir, "android", "secret.keep");
-    write(
-        "app.ts",
-        r#"export const grants = "net.websocket wss://api.example.test";
+        ),
+        (
+            "net.websocket",
+            r#"export const grants = "net.websocket wss://api.example.test";
 export function count() { return 1 }"#,
-    );
-    assert!(findings(dir, &["check", "android"])
-        .iter()
-        .any(|s| s.contains("net.websocket")));
+        ),
+        (
+            "secret.keep",
+            r#"import { read } from "exact:secrets";
+export const grants = "secret.keep token";
+export async function count() { return ((await read("token")) ?? "").length }"#,
+        ),
+        (
+            "net.websocket",
+            r#"export const grants = "net.websocket wss://api.example.test";
+export function count() { return new WebSocket("wss://api.example.test").readyState }"#,
+        ),
+    ] {
+        write("app.ts", script);
+        if cfg!(windows) {
+            continue;
+        }
+        assert_eq!(android(dir), [""; 0], "{grant}");
+        for verb in ["check", "build"] {
+            let release = findings(dir, &[verb, "android", "--release"]);
+            let named = |why: &String| why.contains("release APK") && why.contains(grant);
+            assert!(release.iter().any(named), "{verb} {grant}: {release:?}");
+        }
+    }
     write("app.ts", "export function count() { return 1 }");
     assert_eq!(findings(dir, &["check", "linux"]), [""; 0]);
     // Another system refuses a release build before it reads the app.

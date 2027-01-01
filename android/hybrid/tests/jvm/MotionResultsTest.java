@@ -411,7 +411,70 @@ final class MotionResultsTest {
         shorter.quiet();
     }
 
+    private static void keepsTheAgeOfASurvivingEntry() {
+        var extended = new MotionResultsTest();
+        plays("@pulse ended");
+        extended.update(() -> plays("@pulse"), 7, CARD);
+        same(List.of("7 finished at 2"), extended.frame(), "extending pulse starts nothing");
+        extended.quiet();
+
+        var longer = new MotionResultsTest();
+        plays("@pulse ended");
+        longer.update(() -> plays("@flash", "@pulse"), 7, CARD);
+        plays("@flash ended", "@pulse");
+        longer.frame();
+        same(List.of("7 finished at 2"), longer.frame(), "only flash delays the answer");
+        longer.quiet();
+
+        var covered = new MotionResultsTest();
+        covered.page.setFlags(FLAG_COVERED);
+        long before = SystemClock.elapsedRealtime();
+        try {
+            SystemClock.setElapsedRealtimeForTest(1400);
+            covered.update(() -> covered.styled("@1000:pulse"), 8, CARD);
+            SystemClock.setElapsedRealtimeForTest(1450);
+            covered.update(() -> covered.styled("@1000:flash,pulse"));
+            same("@1000:450:flash,pulse", MotionResultsNative.starting, "the pending list keeps its age");
+            covered.page.setFlags(0);
+            covered.update(() -> plays("@flash", "@pulse ended"));
+            same(List.of("8 finished at 4"), covered.frame(), "the original wait follows only pulse");
+        } finally {
+            SystemClock.setElapsedRealtimeForTest(before);
+        }
+    }
+
+    private static void onlyANewExplicitStartReplacesTheWait() {
+        var restarted = new MotionResultsTest();
+        restarted.styled("@1000:pulse");
+        plays("@pulse ended");
+        restarted.update(() -> {
+            restarted.styled("@1500:pulse");
+            plays("@pulse");
+        }, 7, CARD);
+        same(List.of(), restarted.frame(), "a new start opens a new wait");
+        plays("@pulse ended");
+        restarted.frame();
+        same(List.of("7 finished at 2"), restarted.frame(), "the restarted pulse ended");
+        restarted.quiet();
+
+        var running = new MotionResultsTest();
+        running.update(() -> {
+            running.styled("@1000:pulse");
+            plays("@pulse");
+        }, 7, CARD);
+        running.update(() -> running.styled("pulse"), 8, CARD);
+        same(List.of("8 finished at 3"), running.frame(), "clearing the start keeps the original wait");
+        running.update(() -> running.styled("@1000:pulse"), 9, CARD);
+        same(List.of("7 cancelled at 4"), running.frame(), "setting the start again replaces the wait");
+        plays("@pulse ended");
+        running.frame();
+        same(List.of("9 finished at 4"), running.frame(), "the new wait follows the new start");
+        running.quiet();
+    }
+
     static void run() {
+        onlyANewExplicitStartReplacesTheWait();
+        keepsTheAgeOfASurvivingEntry();
         eachEntryKeepsItsOwnEnd();
         removingACardFromASheetCancelsItsMotion();
         refusesTheTicketWithTheScene();
@@ -441,7 +504,11 @@ final class MotionResultsNative {
         if (handle != player) return "";
         starting = waits;
         var tracks = new ArrayList<>(playing.getOrDefault(node, List.of()));
-        if (waits != null && !waits.isEmpty()) tracks.add("@" + waits);
+        if (waits != null && !waits.isEmpty()) {
+            // The test list spells out the names that the native player decodes from EXKA.
+            String names = waits.substring(waits.lastIndexOf(':') + 1);
+            for (String name : names.split(",")) tracks.add("@" + name);
+        }
         return String.join("\n", tracks);
     }
 }

@@ -4,6 +4,7 @@ import subprocess
 import gi
 
 from desktop_test import close, display, find, interaction, spi, until
+from focus import give_focus
 
 gi.require_version("Gtk", "4.0")
 gi.require_version("Gdk", "4.0")
@@ -39,7 +40,7 @@ def drive(app):
     card = locate("Peak")
     destination = locate("Drop here").parent
     main = window("Exact Transfer")
-    send("windowfocus", main)
+    give_focus(main)
     x11 = display.Display()
     origin = until(app, "the link layout", lambda: center(card))
     target = until(app, "the drop view", lambda: center(destination))
@@ -144,7 +145,7 @@ def drive(app):
             get("Empty")
         finally:
             greedy.destroy()
-        send("windowfocus", main)
+        give_focus(main)
         drag(rook, target, trail + "SE")
         get("Events " + trail + "SESDE")
         get(ended + "none;move;")
@@ -203,7 +204,7 @@ def drive(app):
         until(app, "foreign drag completion", lambda: pump() or completed)
     finally:
         peer.destroy()
-    send("windowfocus", main)
+    give_focus(main)
     get("Empty")
     drag(origin, target, "SDESESDESESE", "PCDpPCDpPCcp")
     get("Events SDESESDESESESDE")

@@ -435,6 +435,15 @@ it loads the file. The window and the library meet at a versioned C interface, a
 1231.000 D11). The surface draws on a Vulkan device of its own, on its own thread, and hands the window
 a copy of the pixels in the canvas's physical size. A surface at rest hands over nothing.
 
+The app's own games are in the same library: each name under `worlds`, unless `world` alone names a
+game of the toolchain (LLP 1231.000 D14). The library has only the types and games that a canvas of
+the Linux entry names. The build bakes a game's shaders and assets with the game's
+own `bake_shaders` example, as for iOS and Android, and the library makes each game through the
+`hosted_world` function that those hosts call. A message of the page is a recorded input, and the
+game's record goes to `exactSurface`. A game gets pointer, wheel, key and focus inputs, and a hidden
+canvas suspends it. At rest it draws nothing until an input. It has no sound, no saved state and no
+places for models.
+
 An app may have such canvases beside its live Rust queries (LLP 1231.000 D28), its own modules (LLP
 1231.000 D29) or a device-local collection. A change to the collection's rows leaves the surfaces as they
 are: each lives as long as its canvas. An account's collection has none yet, because its window shows

@@ -87,7 +87,7 @@ public func installForTest(_ worker: UnsafeMutableRawPointer) -> Bool { installI
 "#;
 
 /// The library and the folder its app files lie in.
-fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
+fn load_sender(module: &str, owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
     let dir = std::env::temp_dir().join(format!(
         "exact-http-sender-{}-{:?}",
         std::process::id(),
@@ -108,7 +108,7 @@ fn load_sender(owner: &Arc<HttpCalls<()>>) -> (Sender<()>, std::path::PathBuf) {
             "-emit-library",
             "-parse-as-library",
             "-module-name",
-            "HttpSenderCheck",
+            module,
         ])
         .arg("-import-objc-header")
         .arg(&header)
@@ -250,12 +250,20 @@ fn answer_with_address(listener: TcpListener) -> std::thread::JoinHandle<()> {
     })
 }
 
+// Distinct Swift module names keep the Objective-C class registrations separate.
+#[cfg(feature = "data-actor")]
+#[test]
+fn actor_deadline_closes_the_first_hop_or_its_redirect() {
+    let (sender, home) = load_sender("ActorDeadlineCheck", &Arc::default());
+    crate::mac_calls::actor_tests::deadlines(&sender, accept, read_head);
+    let _ = std::fs::remove_dir_all(home);
+}
+
 #[test]
 fn swift_sender_honors_the_selected_address_and_heap_limit() {
-    // Loading the Swift class twice registers duplicate names with the Objective-C runtime.
     let owner = Arc::new(HttpCalls::default());
     owner.issue(0, ());
-    let (sender, home) = load_sender(&owner);
+    let (sender, home) = load_sender("HttpSenderCheck", &owner);
     #[cfg(all(not(feature = "data-actor"), not(exact_core_product)))]
     cancellation_stops_a_hop_before_the_reply(&sender);
     each_hop_reaches_the_address_the_carrier_selected(&sender);

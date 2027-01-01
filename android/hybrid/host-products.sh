@@ -40,6 +40,7 @@ else:
     inputs.extend([kotlin, home / "bin" / kotlin.name, *sorted((home / "lib").glob("*.jar"))])
 if kind == "dex":
     inputs.extend([Path(r8), recipe / "app/proguard-rules.pro", recipe / "app/proguard-ibex.pro",
+                   recipe / "app/proguard-data-actor.pro",
                    recipe / "app/proguard-app-code.pro", recipe / "app/proguard-app-code-dev.pro",
                    recipe / "app/proguard-app-code-kotlin.pro", recipe / "app/proguard-app-code-kotlin-dev.pro",
                    recipe / "app/proguard-hrefs.pro",

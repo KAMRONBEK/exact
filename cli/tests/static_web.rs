@@ -903,3 +903,22 @@ fn web_build_and_dev_report_the_compiler_budget() {
         assert!(!app.path().join("site/index.html").exists());
     }
 }
+
+#[cfg(unix)]
+#[test]
+fn a_path_that_is_not_utf8_is_refused_by_name() {
+    use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
+    let temp = tempfile::tempdir().unwrap();
+    let app = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../apps/hello");
+    let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+        .args(["--static-web", "build"])
+        .arg(app)
+        .arg("--out")
+        .arg(temp.path().join(OsStr::from_bytes(b"site-\xff")))
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    let text = String::from_utf8([output.stdout, output.stderr].concat()).unwrap();
+    assert!(text.contains("site-\u{fffd}"), "{text}");
+    assert_eq!(temp.path().read_dir().unwrap().count(), 0);
+}

@@ -27,7 +27,7 @@ internal class MotionResults(
     private val sheet: (SceneNode) -> ExactCanvasView?,
 ) {
     /** What one update starts on an element. [before] is what the element already played. */
-    private class Awaited(val ticket: Int, val id: Int, val before: Set<String>) {
+    private class Awaited(val ticket: Int, val id: Int, val before: Set<String>, var start: String?) {
         /** Null until every change of the update is in. */
         var left: Set<String>? = null
         var outcome: String? = null
@@ -48,7 +48,17 @@ internal class MotionResults(
     /** The old tree still identifies each element's canvas and layout target. */
     fun begin(tickets: List<Pair<Int, Int>>) {
         look()
-        if (tickets.isNotEmpty()) pending = tickets.map { (ticket, id) -> Awaited(ticket, id, tracks(id) - EXIT) }
+        if (tickets.isNotEmpty()) pending = tickets.map { (ticket, id) ->
+            // Lengthening a finished animation keeps its name and rank. A transition can start anew.
+            val before = tracks(id).mapNotNullTo(HashSet()) {
+                when {
+                    it == EXIT -> null
+                    it.startsWith('@') || it.startsWith("gesture @") -> it.removeSuffix(ENDED)
+                    else -> it
+                }
+            }
+            Awaited(ticket, id, before, start(id))
+        }
     }
 
     fun reset() {
@@ -76,9 +86,20 @@ internal class MotionResults(
         for (motion in awaited) if (motion.outcome == null) {
             val playing = tracks(motion.id)
             val left = motion.left
-            if (left == null) motion.left = playing.filterNotTo(HashSet()) { it.endsWith(ENDED) || it in motion.before }
-            // The engine already forgets an exit that a later update ends. A track can also end during this update.
-            else if (left.any { it != EXIT && it !in playing && it + ENDED !in playing }) motion.end("cancelled", shown)
+            // A new explicit start replaces the box's animations. Clearing the start lets them continue.
+            val start = start(motion.id)
+            val restart = start != null && start != motion.start
+            motion.start = start
+            if (left == null) {
+                motion.left = playing.filterTo(HashSet()) {
+                    !it.endsWith(ENDED) && (it !in motion.before || restart && it.startsWith('@'))
+                }
+            } else if (left.any {
+                // The engine forgets a replaced exit. A track can also end during this update.
+                (restart && it.startsWith('@')) || (it != EXIT && it !in playing && it + ENDED !in playing)
+            }) {
+                motion.end("cancelled", shown)
+            }
         }
         look()
         schedule(page)
@@ -110,6 +131,12 @@ internal class MotionResults(
             motion.left = left
             if (left.isEmpty()) motion.end("finished", shown)
         }
+    }
+
+    private fun start(id: Int): String? {
+        if (!ANIMATION_START) return null
+        val node = scene.nodes[id] ?: return null
+        return (sheet(node) ?: page).gestures.animationStart(id)
     }
 
     /** What the element plays, and with [ENDED] what it has played to the end. */

@@ -45,6 +45,18 @@ pub(crate) fn root_type(plan: &Plan, name: &str) -> Option<TypesId> {
         .or_else(|| resource().map(|r| r.ty))
 }
 
+/// The root state, derive or resource that `path` begins with. A member of a store is named with
+/// the store's alias, as in `desk.draft`.
+pub(crate) fn root_name<'a>(plan: &Plan, path: &'a str) -> &'a str {
+    let mut dots = path.match_indices('.').map(|(at, _)| at);
+    let first = dots.next().unwrap_or(path.len());
+    let member = &path[..dots.next().unwrap_or(path.len())];
+    match root_type(plan, member) {
+        Some(_) => member,
+        None => &path[..first],
+    }
+}
+
 enum Observed<'a> {
     Found(Cow<'a, Value>),
     Missing(String),
@@ -81,8 +93,9 @@ fn resolve<'a>(engine: &'a impl Committed, path: &str, sent: bool) -> Result<Obs
             None => Ok(Observed::Found(Cow::Owned(Value::Number(count as f64)))),
         };
     }
+    let root = root_name(plan, path);
     let mut parts = path.split('.');
-    let root = parts.next().unwrap_or_default();
+    parts.nth(root.matches('.').count());
     let ty = root_type(plan, root).ok_or_else(|| format!("no root observation named {root:?}"))?;
     follow(plan, ty, engine.root(root), parts)
 }

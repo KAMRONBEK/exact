@@ -9,7 +9,7 @@
 //! cache hits. Route workers share one cache. A worker that needs a script another one is
 //! computing waits for it.
 
-use crate::census::{Census, Classes};
+use crate::census::{Census, Records};
 use crate::plan::{Facts, Plan};
 use crate::projection::{styles::LayoutDefaults, Page};
 use std::cell::Cell;
@@ -59,8 +59,8 @@ struct ActivationOutput {
     ink_order: &'static str,
     route_selectors: BTreeMap<(String, String), usize>,
     mode_css: BTreeMap<(String, usize), String>,
-    emitted: BTreeMap<String, Classes>,
-    document_handlers: BTreeMap<String, Classes>,
+    emitted: Records,
+    document_handlers: Records,
     emitted_handlers: usize,
     local_insets: u32,
     row_tables: BTreeSet<u32>,
@@ -122,12 +122,22 @@ fn script_flags(facts: &Facts) -> ScriptFlags<&Cell<bool>> {
     ]
 }
 
+#[derive(Clone, Default)]
+struct Bounded {
+    /// The finished scripts from the oldest on.
+    order: VecDeque<ActivationInput>,
+    /// The bytes of their text.
+    bytes: usize,
+    /// The bytes of the longest script so far, or none before the first one is finished.
+    longest: Option<usize>,
+}
+
 #[derive(Default)]
 pub(crate) struct ActivationCache {
     /// `None` while a worker computes the script.
     entries: HashMap<ActivationInput, Option<Arc<ActivationOutput>>>,
-    /// In a check, the finished scripts from the oldest on and the bytes of their text.
-    bounded: Option<(VecDeque<ActivationInput>, usize)>,
+    /// The limits of a check, which keeps no document that could hold the scripts as well.
+    bounded: Option<Bounded>,
     #[cfg(test)]
     pub(crate) hits: usize,
     #[cfg(test)]
@@ -167,7 +177,9 @@ impl Drop for Claim<'_> {
 }
 
 /// The most text that a check keeps for documents that can repeat a script. A document past it
-/// prints its script again, with the same findings.
+/// prints its script again, with the same findings. Printing takes several times the memory of the
+/// script, so the workers of a check also print no more text than this at once, judged by the
+/// longest script so far.
 const CHECK_BYTES: usize = 64 << 20;
 
 impl SharedActivationCache {
@@ -201,13 +213,18 @@ impl SharedActivationCache {
     /// The output for `key`, or the right to compute it.
     fn output(&self, key: ActivationInput) -> Result<Arc<ActivationOutput>, Claim<'_>> {
         let mut cache = self.lock();
-        while let Some(entry) = cache.entries.get(&key) {
-            if let Some(output) = entry.clone() {
-                #[cfg(test)]
-                {
-                    cache.hits += 1;
+        loop {
+            match cache.entries.get(&key) {
+                Some(Some(output)) => {
+                    let output = Arc::clone(output);
+                    #[cfg(test)]
+                    {
+                        cache.hits += 1;
+                    }
+                    return Ok(output);
                 }
-                return Ok(output);
+                None if cache.can_print() => break,
+                _ => {}
             }
             #[cfg(test)]
             {
@@ -226,10 +243,26 @@ impl SharedActivationCache {
 }
 
 impl ActivationCache {
+    /// Whether another worker can print a script now.
+    fn can_print(&self) -> bool {
+        let Some(bounded) = &self.bounded else {
+            return true;
+        };
+        let printing = self.entries.len() - bounded.order.len();
+        let longest = bounded.longest.unwrap_or(CHECK_BYTES);
+        printing == 0 || (printing + 1) * longest <= CHECK_BYTES
+    }
+
     fn keep(&mut self, key: &ActivationInput, output: ActivationOutput) {
-        if let Some((order, bytes)) = &mut self.bounded {
+        if let Some(Bounded {
+            order,
+            bytes,
+            longest,
+        }) = &mut self.bounded
+        {
             order.push_back(key.clone());
             *bytes += output.activation.len();
+            *longest = (*longest).max(Some(output.activation.len()));
             while *bytes > CHECK_BYTES && order.len() > 1 {
                 let oldest = order.pop_front().expect("more than one script");
                 if let Some(Some(old)) = self.entries.remove(&oldest) {
@@ -328,13 +361,7 @@ impl ActivationCache {
         }
         let printed = crate::resource::script(plan, page, census);
         let own = std::mem::replace(&mut census.emitted, emitted);
-        for (key, classes) in &own {
-            census
-                .emitted
-                .entry(key.clone())
-                .or_default()
-                .extend(*classes);
-        }
+        include(&mut census.emitted, &own);
         printed?;
         if census.refusals.is_empty() {
             claim.output = Some(ActivationOutput {
@@ -379,6 +406,21 @@ impl ActivationCache {
     }
 }
 
+/// Adds the records of one script. Each page that repeats a script adds most records of the app
+/// again, so this walks the two sorted tables side by side instead of searching for each record.
+fn include(into: &mut Records, from: &Records) {
+    let mut known = into.iter_mut().peekable();
+    let mut new = Vec::new();
+    for (key, classes) in from {
+        while known.next_if(|(other, _)| *other < key).is_some() {}
+        match known.next_if(|(other, _)| *other == key) {
+            Some((_, own)) => own.extend(*classes),
+            None => new.push((key.clone(), *classes)),
+        }
+    }
+    into.extend(new);
+}
+
 fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &ActivationOutput) {
     page.activation = Arc::clone(&out.activation);
     census.css_sheet.replay_uses(&out.css_uses_delta);
@@ -409,18 +451,8 @@ fn apply_output(plan: &Plan, page: &mut Page, census: &mut Census, out: &Activat
             census.mode_css.insert(k.clone(), v.clone());
         }
     }
-    for (dst, src) in [
-        (&mut census.emitted, &out.emitted),
-        (&mut census.document_handlers, &out.document_handlers),
-    ] {
-        for (k, set) in src {
-            if let Some(s) = dst.get_mut(k) {
-                s.extend(*set);
-            } else {
-                dst.insert(k.clone(), *set);
-            }
-        }
-    }
+    include(&mut census.emitted, &out.emitted);
+    include(&mut census.document_handlers, &out.document_handlers);
     census.emitted_handlers += out.emitted_handlers;
     census.local_insets |= out.local_insets;
     census.row_tables.extend(out.row_tables.iter().copied());

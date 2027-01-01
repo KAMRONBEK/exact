@@ -241,10 +241,12 @@ internal open class LibraryHttpFactory(
     open fun cachesDir(): String = appContext.cacheDir.absolutePath
 }
 
+/** The port that the address names, 0 included, or else the port of its scheme. */
+internal val URL.portOrDefault get() = if (port >= 0) port else defaultPort
+
 internal fun originKeyOf(urlText: String): String = runCatching {
     val u = URL(urlText)
-    val port = if (u.port > 0) u.port else u.defaultPort
-    "${u.protocol.lowercase()}://${u.host.lowercase()}:$port"
+    "${u.protocol.lowercase()}://${u.host.lowercase()}:${u.portOrDefault}"
 }.getOrDefault(urlText)
 
 internal fun classifyNetError(t: Throwable?, timedOut: Boolean): Int {
@@ -589,7 +591,7 @@ internal class AndroidLibraryHttpPool(
                 val proxies = runCatching { ProxySelector.getDefault()?.select(uri) }.getOrNull()
                 val directOnly = proxies.isNullOrEmpty() || proxies.all { it.type() == Proxy.Type.DIRECT }
                 if (directOnly && !closed.get()) {
-                    val port = if (u.port > 0) u.port else 443
+                    val port = u.portOrDefault
                     val raw = Socket()
                     activeProbeSockets.add(raw)
                     try {

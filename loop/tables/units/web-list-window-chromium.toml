@@ -1,4 +1,4 @@
-check = "EXACT_WINDOW_BROWSER=chromium bun test --timeout 60000 --concurrent --max-concurrency=4 web/tests/list-window-browser.test.mjs web/tests/list-end-browser.test.mjs web/tests/horizontal-list-browser.test.mjs web/tests/leftward-list-browser.test.mjs web/tests/list-padding-browser.test.mjs web/tests/snapping-strip-browser.test.mjs web/tests/scroll-start-browser.test.mjs web/tests/scroll-zoom-browser.test.mjs web/tests/orientation-lock-browser.test.mjs web/tests/text-fit-browser.test.mjs web/tests/view-that-fits-browser.test.mjs web/tests/image-decoder-browser.test.mjs web/tests/embed-files-browser.test.mjs web/tests/image-fade-browser.test.mjs"
+check = "EXACT_WINDOW_BROWSER=chromium bun test --timeout 60000 --concurrent --max-concurrency=4 web/tests/list-window-browser.test.mjs web/tests/list-end-browser.test.mjs web/tests/horizontal-list-browser.test.mjs web/tests/leftward-list-browser.test.mjs web/tests/list-padding-browser.test.mjs web/tests/shared-window-browser.test.mjs web/tests/snapping-strip-browser.test.mjs web/tests/scroll-start-browser.test.mjs web/tests/scroll-zoom-browser.test.mjs web/tests/orientation-lock-browser.test.mjs web/tests/text-fit-browser.test.mjs web/tests/view-that-fits-browser.test.mjs web/tests/image-decoder-browser.test.mjs web/tests/embed-files-browser.test.mjs web/tests/image-fade-browser.test.mjs web/tests/uniform-browser.test.mjs"
 
 build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
 
@@ -14,4 +14,4 @@ paths = ["web", "engine/core-plan/src/state/list/reveal.csv", "engine/core-plan/
 
 requires = ["command -v bun", "rustup target list --installed | grep -qx wasm32-unknown-unknown"]
 
-reason = "Published windows check first-paint spacing, realized rows, retained position and focus, paging, and work bounds in both publication modes."
+reason = "Published windows check first-paint spacing, realized rows, retained position and focus, paging, and work bounds in both publication modes. A box the Uniform module paints shows its fill, and CSS paints it when the context is refused or lost."

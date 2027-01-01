@@ -80,14 +80,18 @@ fn adb() -> Command {
     command
 }
 
-fn require_http_engine() {
+fn android_level() -> u32 {
     let level = adb()
         .args(["shell", "getprop", "ro.build.version.sdk"])
         .output();
     let level = level.map_or(String::new(), |out| {
         String::from_utf8_lossy(&out.stdout).into()
     });
-    if level.trim().parse::<u32>().unwrap_or(0) < 34 {
+    level.trim().parse().unwrap_or(0)
+}
+
+fn require_http_engine() {
+    if android_level() < 34 {
         tools::unavailable("no device with API 34, or several without ANDROID_SERIAL");
     }
 }
@@ -95,7 +99,10 @@ fn require_http_engine() {
 #[test]
 #[ignore = "sends requests on a connected Android device"]
 fn a_write_whose_connection_closes_is_not_sent_again() {
-    require_http_engine();
+    let level = android_level();
+    if level < 29 {
+        tools::unavailable("no device with API 29, or several without ANDROID_SERIAL");
+    }
     let jdk = tools::Jdk::resolve(&["java"]);
     let android_jar = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);
@@ -131,7 +138,11 @@ fn a_write_whose_connection_closes_is_not_sent_again() {
         .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect", "-nowarn"])
         .arg("-cp")
         .arg(std::env::join_paths([&android_jar, &stdlib]).unwrap());
-    let cases = std::iter::once((0, "", "", "")).chain(FAULTS);
+    // Without HttpEngine, `WritesOnce.kt` sends from the older clients only.
+    let faults = FAULTS.into_iter().filter(|(_, case, ..)| {
+        level >= 34 || case.starts_with("Pooled") || case.starts_with("LibraryUrl")
+    });
+    let cases = std::iter::once((0, "", "", "")).chain(faults);
     for (i, (source, _, from, to)) in cases.clone().enumerate() {
         let found = sources[source].matches(from).count();
         assert!(i == 0 || found == 1, "{from}: {found} places");
@@ -155,7 +166,7 @@ fn a_write_whose_connection_closes_is_not_sent_again() {
         .arg("-cp")
         .arg(&d8)
         .arg("com.android.tools.r8.D8")
-        .args(["--min-api", "34", "--lib"])
+        .args(["--min-api", "29", "--lib"])
         .arg(&android_jar)
         .arg("--output")
         .args([&dex, &jar, &stdlib]));

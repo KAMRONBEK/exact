@@ -1393,7 +1393,7 @@ impl Drop for Worker {
 }
 
 #[cfg(all(test, feature = "data-actor"))]
-mod actor_tests;
+pub(crate) mod actor_tests;
 
 #[cfg(exact_app_secrets)]
 mod secret_unlocks;

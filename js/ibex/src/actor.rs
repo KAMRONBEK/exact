@@ -102,7 +102,7 @@ struct Realm {
     local: Option<Rc<RefCell<Host>>>,
     /// The guest function that runs a timer or takes an event of a socket.
     run: Rc<OnceCell<HostRoot>>,
-    _binding: Option<turn_host::BoundCall>,
+    binding: Option<turn_host::BoundCall>,
     pending: Vec<Pending>,
     http: Option<Arc<std::sync::Mutex<http::Exchanges>>>,
     /// Refuses what leaves the actor with a secret that this instance read or wrote.
@@ -325,7 +325,7 @@ impl IbexActorRuntime {
             system_clock,
             local,
             run,
-            _binding: binding,
+            binding,
             pending: Vec::new(),
             http,
             secrets,
@@ -545,6 +545,14 @@ impl IbexActorRuntime {
                     realm.pending[i].reader.as_mut().unwrap().waiting = true;
                 }
             } else if matches!(input, Input::Close) {
+                // return() runs guest code. Revoke the retiring realm's access before it runs.
+                if let Some(secrets) = &realm.secrets {
+                    secrets.set_open(false);
+                }
+                if let Some(http) = &realm.http {
+                    *http.lock().unwrap() = http::Exchanges::default();
+                }
+                realm.binding = None;
                 for (i, pending) in realm.pending.iter().enumerate() {
                     if pending.reader.is_some() {
                         turn.close(base + i * 2)?;

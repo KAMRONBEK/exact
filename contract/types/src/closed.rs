@@ -134,6 +134,7 @@ fn is_closed_candidate(
         && c.provides.is_empty()
         && c.exposes.is_empty()
         && c.injects.is_empty()
+        && c.stores.injected.is_empty()
         && c.params.list.is_empty()
         && c.anatomy.is_empty()
         && c.requires.is_empty()

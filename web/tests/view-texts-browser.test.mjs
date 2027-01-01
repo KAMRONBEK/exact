@@ -68,7 +68,7 @@ async function publish(name, form, { edit, renamed, contract = source(form, rena
   const app = join(work, name + '-app'), out = join(work, name);
   mkdirSync(join(app, 'strings'), { recursive: true });
   writeFileSync(join(app, 'app.json'), JSON.stringify({
-    name: 'Views', app: { id: 'dev.exact.web.views', name: 'Views' }, web_routes: { client_shell: form === 'client' },
+    name: 'Views', app: { id: 'dev.exact.web.views', name: 'Views' }, web_routes: { client_shell: form === 'client' || form === 'whole' },
   }));
   writeFileSync(join(app, 'app.contract'), contract);
   for (const tag of languages) writeFileSync(join(app, 'strings', tag + '.json'), JSON.stringify(catalog(tag, edit)));
@@ -76,12 +76,26 @@ async function publish(name, form, { edit, renamed, contract = source(form, rena
   const text = await new Response(build.stdout).text();
   expect(await build.exited, text).toBe(0);
   writeFileSync(out + '.json', text);
-  expect(JSON.parse(text).result.route_loading.separate).toEqual(expect.arrayContaining(views.map(v => 'v' + v)));
+  if (form === 'whole') {
+    const files = JSON.parse(text).result.files.map(row => row.file);
+    expect(files.filter(name => name.endsWith('.js'))).toHaveLength(1);
+  } else if (forms.includes(form)) expect(JSON.parse(text).result.route_loading.separate).toEqual(expect.arrayContaining(views.map(v => 'v' + v)));
   return staticPublication(out);
 }
 
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'exact-view-texts-'));
+  const whole = source('client').replace('derive page = top(nav).name', 'state page = "v1"')
+    .replace(/^  v[2-7] .*\n/gm, '').replace(/^        link .*\n/gm, '');
+  const plain = `component App:
+  state count = 1
+  action more:
+    count = count + 1
+  view:
+    column:
+      button press=more aria-label=t("menu_1") testId="more":
+        text t("menu_0")
+${views.map(v => lines.map(i => `      text t("v${v}_${i}"${i ? '' : ', count=count.toString()'})\n`).join('')).join('')}`;
   const rename = table => {
     for (const i of lines) table['new_v3_' + i] = table['v3_' + i].replace('v3', 'new v3');
     for (const i of lines) delete table['v3_' + i];
@@ -89,6 +103,8 @@ beforeAll(async () => {
   const correct = table => { table.v3_1 += ' corrected'; };
   await Promise.all([
     Promise.all(engines.map(engine => suiteBrowser(engine))).then(all => { browsers = all; }),
+    publish('plain-now', 'plain', { contract: plain }).then(site => { sites['plain now'] = site; }),
+    publish('whole-now', 'whole', { contract: whole }).then(site => { sites['whole now'] = site; }),
     publish('live-now', 'client', { contract: live }).then(site => { sites['live now'] = site; }),
     ...forms.flatMap(form => [
       ['now', {}], ['corrected', { edit: correct }], ['renamed', { edit: rename, renamed: true }],
@@ -324,3 +340,47 @@ test('a clock, a guard and a language change of the browser use the texts that a
     expect(tables('en')).toEqual([]);
   });
 }, 60000);
+
+test('a shell with one script draws only after its chosen language arrives', () =>
+  each('whole', 'de', async ({page, origin, held, asked, shows, choose}) => {
+    const table = '/exact-texts/de.json', wait = Promise.withResolvers();
+    held.set(table, wait);
+    const opening = page.waitForRequest('**' + table);
+    await page.goto(origin);
+    await opening;
+    expect(await page.getByTestId('view').isVisible()).toBe(false);
+    wait.resolve();
+    await shows('de', 1);
+    expect(await page.getByTestId('month').textContent()).toBe('Dezember');
+    const files = () => asked.filter(path => path.startsWith('/exact-texts/'));
+    expect(files()).toEqual([table]);
+    await choose('ar');
+    await shows('ar', 1);
+    expect(await page.locator('html').getAttribute('dir')).toBe('rtl');
+    await choose('de');
+    await shows('de', 1);
+    expect(files()).toEqual([table, '/exact-texts/ar.json']);
+    await page.reload();
+    await shows('de', 1);
+    expect(files()).toEqual([table, '/exact-texts/ar.json', table]);
+  }), 60000);
+
+test('a shell keeps its published label when the opening file is gone', () =>
+  each('whole', 'de', async ({page, origin, shows}) => {
+    await page.route('**/exact-texts/de.json', route => route.fulfill({status: 404}));
+    const failed = page.waitForEvent('console', message => message.text().includes('Exact texts did not load'));
+    await page.goto(origin);
+    await failed;
+    expect(await page.getByTestId('view').isVisible()).toBe(true);
+    await shows('en', 1);
+  }), 60000);
+
+test('a page without routes redraws the opening text in the browser language', () =>
+  each('plain', 'de', async ({ page, origin, asked }) => {
+    await page.goto(origin, { waitUntil: 'networkidle' });
+    expect(asked).toContain('/exact-texts/de.json');
+    expect(await page.locator('html').getAttribute('lang')).toBe('de');
+    const button = page.getByTestId('more');
+    expect(await button.innerText()).toBe(word('de', 'menu 0'));
+    expect(await button.getAttribute('aria-label')).toBe(word('de', 'menu 1'));
+  }), 30000);

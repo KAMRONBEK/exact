@@ -914,7 +914,20 @@ fn emit_record(out: &mut String, r: &RecordIr, ir: &AppIr) {
                 ctor_fields.push(format!("val {kf}: {kty}"));
             }
         }
-        let _ = writeln!(out, "data class {ty}({}) {{", ctor_fields.join(", "));
+        if ctor_fields.is_empty() {
+            // Kotlin refuses a data class without a constructor parameter. The parameters of an
+            // app's routes are a record without fields when no path has one.
+            let _ = writeln!(
+                out,
+                "class {ty} {{\n\
+                 \x20   override fun equals(other: Any?): Boolean = other is {ty}\n\
+                 \x20   override fun hashCode(): Int = 0\n\
+                 \x20   override fun toString(): String = {}",
+                kt_str(&format!("{ty}()"))
+            );
+        } else {
+            let _ = writeln!(out, "data class {ty}({}) {{", ctor_fields.join(", "));
+        }
     }
 
     let companion_supers = if r.table.is_some() {

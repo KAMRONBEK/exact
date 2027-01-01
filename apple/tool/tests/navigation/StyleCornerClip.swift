@@ -53,7 +53,7 @@ struct ExactSceneSnapArea {
 }
 typealias SceneControlBase = UIControl
 typealias PlatformControl = SceneControl
-enum SceneKind: UInt32 { case box }
+enum SceneKind: UInt32 { case box, pressable }
 func selectedViewType(_: SessionView, _: ExactSceneNode) -> UIView.Type? { SceneControlLabel.self }
 extension SceneBox { func refreshScopedPaint(after _: UITraitCollection?) {} }
 func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
@@ -61,6 +61,11 @@ func isSceneScrollSurface(_ view: UIView) -> Bool { view is SceneScroll }
 func hasGestureBridge(_ view: UIView) -> Bool { false }
 func argument(_: String) -> String? { nil }
 
+struct ExactSceneEffect {
+  var opacity: Float = 1
+  var interactive: UInt32 = 1
+  var disabled_styled: UInt32 = 0
+}
 struct ExactScenePaintOrder {
   var node: UInt32 = 0
   var rank: Int32 = 0
@@ -108,9 +113,10 @@ struct ExactScenePaint {
 }
 enum SceneTable: UInt32 {
   case scrollpolicy, chrome, authored, snaparea, snapport, scrollextent, node
-  case paintorder, cliprect, slop, textcolour, paint, scrollplacement
+  case effect, paintorder, cliprect, slop, textcolour, paint, scrollplacement
 }
 enum SceneFlag {
+  static let disabled: UInt32 = 1 << 2
   static let layoutRtl: UInt32 = 1 << 18
   static let scrollCompletion: UInt32 = 1 << 26
   static let fieldReadonly: UInt32 = 1 << 9
@@ -152,10 +158,12 @@ final class Snapshot {
   var policy: ExactSceneScrollPolicy?
   var nodes: [UInt32: ExactSceneNode] = [:]
   var clips: [UInt32: ExactSceneClipRect] = [:]
+  var effects: [UInt32: ExactSceneEffect] = [:]
   var paints: [UInt32: ExactScenePaint] = [:]
   func node(_ id: UInt32) -> ExactSceneNode? { nodes[id] }
   func row<T>(_ id: UInt32, _ table: SceneTable) -> T? {
     switch table {
+    case .effect: return effects[id] as? T
     case .paintorder: return id == 12 ? ExactScenePaintOrder(node: 12, rank: 1) as? T : nil
     case .snapport: return port as? T
     case .scrollextent:
@@ -221,10 +229,11 @@ final class SessionView: UIView {
   var paintOrderNodes = Set<UInt32>()
   var snappedRoute: CGRect?
   var snappedPort: CGRect?
+  weak var boxParent: UIView?
   func placement(_ id: UInt32) -> (UIView, CGRect)? {
     if id == 7, let snappedRoute { return (self, snappedRoute) }
     if id == 1, let snappedPort { return (self, snappedPort) }
-    return snapshot?.node(id).map { (self, $0.frame) }
+    return snapshot?.node(id).map { (boxParent ?? self, $0.frame) }
   }
   func takePooledLayer() -> CALayer? { nil }
   func poolRemovedLayer(_ layer: CALayer) { layer.removeFromSuperlayer() }

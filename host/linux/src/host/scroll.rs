@@ -375,6 +375,9 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         #[cfg(feature = "list-seek")]
         self.aimed
             .retain(|aim| !matches!(aim, Aim::Row(_, Some(check)) if check.list.0 == _list));
+        #[cfg(feature = "focus-groups")]
+        self.aimed
+            .retain(|aim| !matches!(aim, Aim::Item(_, list, true) if *list == _list));
     }
 
     /// Returns whether a scroll report will run on the next turn.

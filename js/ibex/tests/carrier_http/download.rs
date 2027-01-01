@@ -105,6 +105,7 @@ fn cut() -> Box<dyn Read> {
 const SOURCE: &str = r#"import { fetch } from "exact:http";
 const url = "https://api.example.test/clip";
 const calls = {
+    timed: { exactTimeout: 100, exactBodyTo: "app:/tmp/clip" },
     save: { exactBodyTo: "app:/tmp/clip" },
     post: { method: "POST", body: "x", exactBodyTo: "app:/tmp/clip" },
     head: { method: "HEAD", exactBodyTo: "app:/tmp/clip" },
@@ -186,6 +187,12 @@ fn an_actor_saves_a_reply_while_it_answers_others() {
         .replace("= fetch(", "= await fetch(");
     let code = module(&source, &[ORIGIN, FILES]);
     let (mut actor, start) = actor_of(app_of(code, &files, EngineConfig::default()));
+    start(&mut actor, "timed");
+    assert!(actor.take_fetch().is_none());
+    assert_eq!(
+        said(&mut actor),
+        "TypeError: Omit exactTimeout when using exactBodyTo"
+    );
     let mut save = || {
         start(&mut actor, "save");
         let sent = actor.take_fetch().unwrap().send(files.clone());

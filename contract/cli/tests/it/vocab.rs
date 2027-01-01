@@ -958,6 +958,7 @@ fn the_grammars_words_each_answer_in_under_a_kilobyte() {
         "persist",
         "props",
         "inject",
+        "store",
         "derive",
         "action",
         "resource",

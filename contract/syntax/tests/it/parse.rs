@@ -424,7 +424,7 @@ fn unknown_declarations_name_atom_among_expected_forms() {
         concat!(
             "expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, ",
             "`keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, ",
-            "`component`, or `members`, found `banana`"
+            "`component`, `store`, or `members`, found `banana`"
         )
     );
 }

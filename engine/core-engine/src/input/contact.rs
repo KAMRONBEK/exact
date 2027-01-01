@@ -2,6 +2,20 @@
 use super::*;
 use exact_engine_api::{Contact, ContactEdge, PointerType, TextSelection};
 
+/// A press that the capture listeners heard.
+#[derive(Clone, Copy)]
+pub(crate) struct HeardPress {
+    /// What was under it.
+    inner: SlotId,
+    /// Where in the window it was.
+    client: [f32; 2],
+    /// The innermost element that hears a pointer and its generation, until it hears the end. None if
+    /// the holder hears it.
+    keeper: Option<(SlotId, u32)>,
+    /// The element that holds the press, and whether the press belongs to the keeper instead.
+    holder: Option<(u32, bool)>,
+}
+
 /// By [`PointerType`].
 const POINTERS: [&str; 3] = ["mouse", "touch", "pen"];
 
@@ -16,17 +30,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         contact: &Contact,
     ) -> Option<(SlotId, EventKind, Value)> {
         if contact.edge == ContactEdge::Down && self.reads_points() {
-            // A press that its holder never heard leaves this, and a second finger has none.
-            let heard = self.view.measured.as_mut().and_then(|m| m.heard.take());
-            let heard = heard.filter(|(_, client)| *client == contact.at.client);
-            let under = contact.aim.and_then(|aim| match heard {
-                Some((inner, _)) => Some(inner),
-                None => self.under(node, aim),
-            });
+            let heard = self.hold_heard(node, contact.at.client);
+            let under = contact
+                .aim
+                .and_then(|aim| heard.or_else(|| self.under(node, aim)));
             self.view.measured.get_or_insert_default().pressed = Some((node, under));
             if heard.is_some() {
                 return None;
             }
+        }
+        if let Some(event) = self.heard_elsewhere(node, contact) {
+            return event;
         }
         let (session, id) = self.mounted_node(node)?;
         let reader = session.reader();
@@ -35,7 +49,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         let kinds: &[EventKind] = match edge {
-            ContactEdge::Early => return None,
+            ContactEdge::Early | ContactEdge::EarlyUp | ContactEdge::EarlyCancel => return None,
             ContactEdge::Down => &[EventKind::Pointerdown],
             ContactEdge::Move | ContactEdge::Over => &[EventKind::Pointermove],
             ContactEdge::Up => &[EventKind::Pointerup],
@@ -66,6 +80,82 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             ),
         );
         Some((id, kind, record))
+    }
+
+    /// Let an element hold the press that the capture listeners heard. The result is what was under
+    /// it. A second finger has another place, and no such press.
+    fn hold_heard(&mut self, node: u32, client: [f32; 2]) -> Option<SlotId> {
+        let heard = self.view.measured.as_ref()?.heard?;
+        if heard.client != client || heard.holder.is_some() {
+            return None;
+        }
+        // The keeper can be a disabled element inside the holder, which the host tells nothing.
+        let holder = self.mounted_node(node).map(|(_, id)| id);
+        let keeper = heard.keeper.filter(|(keeper, _)| {
+            let reader = self.session.as_ref().map(|session| session.reader());
+            Some(*keeper) != holder
+                && reader
+                    .is_some_and(|r| r.ancestor(*keeper, |slot| Some(slot) == holder).is_some())
+        });
+        self.view.measured.as_mut()?.heard = Some(HeardPress {
+            keeper,
+            holder: Some((node, keeper.is_some())),
+            ..heard
+        });
+        Some(heard.inner)
+    }
+
+    /// The event of a contact whose press belongs to its keeper, and not to the element that the
+    /// host names. The outer `None` is any other contact.
+    #[allow(clippy::option_option)]
+    fn heard_elsewhere(
+        &mut self,
+        node: u32,
+        contact: &Contact,
+    ) -> Option<Option<(SlotId, EventKind, Value)>> {
+        use ContactEdge::{Cancel, EarlyCancel, EarlyUp, Move, Up};
+        let early = matches!(contact.edge, EarlyUp | EarlyCancel);
+        let heard = self.view.measured.as_ref().and_then(|m| m.heard);
+        let Some(heard) = heard else {
+            return early.then_some(None);
+        };
+        if !early && heard.holder != Some((node, true)) {
+            return None;
+        }
+        let kinds: &[EventKind] = match contact.edge {
+            Up | EarlyUp => &[EventKind::Pointerup],
+            Cancel | EarlyCancel => &[EventKind::Pointercancel, EventKind::Pointerup],
+            Move => return Some(None),
+            _ => return None,
+        };
+        // The holder still sends its own end after an early one.
+        let left = HeardPress {
+            keeper: None,
+            ..heard
+        };
+        self.view.measured.as_mut()?.heard = early.then_some(left);
+        // The app can have removed it since.
+        let lives = |(slot, generation): &_| self.slot_generation(*slot) == Some(*generation);
+        Some(heard.keeper.filter(lives).and_then(|(keeper, _)| {
+            let session = self.session.as_ref()?;
+            let kind = *kinds
+                .iter()
+                .find(|k| session.handler(keeper, **k).is_some())?;
+            let border = contact.at.border.unwrap_or_default();
+            let under = match contact.pointer {
+                PointerType::Touch => Some(heard.inner),
+                _ => self.under(node, border),
+            };
+            let press = down_route::Press {
+                pointer: POINTERS[contact.pointer as usize],
+                pressure: 0.,
+                border,
+                client: contact.at.client,
+                modifiers: contact.at.modifiers,
+            };
+            let record = self.press_record(node, &press, &self.points(), keeper, under, 0.)?;
+            Some((keeper, kind, record))
+        }))
     }
 
     /// The target of a contact. `None` is a point outside the page.
@@ -113,8 +203,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         self.view.measured.get_or_insert_default().heard = None;
         let heard = self.hear_press(node, &press, deliver)?;
-        self.view.measured.get_or_insert_default().heard =
-            heard.map(|heard| (heard.inner, press.client));
+        self.view.measured.get_or_insert_default().heard = heard.map(|heard| HeardPress {
+            inner: heard.inner,
+            client: press.client,
+            keeper: heard
+                .keeper
+                .and_then(|slot| Some((slot, self.slot_generation(slot)?))),
+            holder: None,
+        });
         Ok(heard.is_some())
     }
 

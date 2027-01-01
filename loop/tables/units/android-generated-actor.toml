@@ -1,0 +1,25 @@
+check = '''
+set -e
+root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"
+tools="$PWD/target/android-generated-actor"
+rm -rf "$tools"
+mkdir -p "$tools"
+cargo build --locked -p exact-js-ts-build --bin exact-ts-build
+ln -s "$root"/* "$tools"
+rm "$tools/bin"
+mkdir "$tools/bin"
+ln -s "$root"/bin/* "$tools/bin"
+ln -sf "${CARGO_TARGET_DIR:-$PWD/target}/debug/exact-ts-build" "$tools/bin"
+EXACT_TS_TOOLS_DIR="$tools" RUSTFLAGS='--cfg exact_native --cfg exact_local_calls' cargo test -p exact-android --features data-actor --test all -- --ignored data_actor::modules::
+'''
+
+builds = "Build the TypeScript compiler of this checkout and the Android session with native module calls."
+exclusive = ["build-directory", "target/android-generated-actor"]
+
+gate = false
+platform = "linux"
+package = "exact-android"
+paths = ["js/ts-build", "contract", "modules/packages/clipboard", "modules/packages/location"]
+requires = ['root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }']
+
+reason = "An app.ts that exact-ts-build compiled calls the packages of an Android app. A call before the first await carries the press, and bytes reach Kotlin."

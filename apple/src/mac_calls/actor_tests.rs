@@ -411,8 +411,9 @@ fn seeded_data_actor_shared_promise_outlives_its_first_caller() {
 /// `join` shares the first request to `/wait`, `own` sends another and `pair` two at once. A
 /// test answers them through `waiting`.
 fn http_code() -> Vec<u8> {
-    use exact_js_ibex_compile::{compile_bundle, BundleInput};
-    let source = r#"import { fetch } from "exact:http";
+    http_program(
+        8000,
+        r#"
 let n = 0, shared;
 async function get(path) { return (await fetch("http://127.0.0.1:8000" + path, {})).status + n++; }
 function count(input) {
@@ -420,8 +421,19 @@ function count(input) {
   if (input === "pair") return Promise.all([get("/wait"), get("/wait")]).then(([a, b]) => a + b);
   return get(input === "own" ? "/wait" : "/");
 }
-function plain() { return 1; }
-export { count, plain };"#;
+"#,
+    )
+}
+
+fn http_program(port: u16, functions: &str) -> Vec<u8> {
+    use exact_js_ibex_compile::{compile_bundle, BundleInput};
+    let source = format!(
+        r#"import {{ fetch }} from "exact:http";
+{functions}
+function plain() {{ return 1; }}
+export {{ count, plain }};"#
+    );
+    let source = source.as_str();
     let range = source.rfind("export").unwrap()..source.len();
     let names = ["count", "plain"].map(|name| (name.into(), name.into()));
     let input = BundleInput::admit(source, range.clone(), &names)
@@ -429,7 +441,7 @@ export { count, plain };"#;
         .with_http();
     compile_bundle("app.bundle.mjs", &input, Some(range))
         .unwrap()
-        .with_fetch_grants(&["net.fetch http://127.0.0.1:8000".into()])
+        .with_fetch_grants(&[format!("net.fetch http://127.0.0.1:{port}")])
         .bytes
 }
 
@@ -1291,4 +1303,78 @@ fn reset_alone_retires_an_open_from_an_earlier_epoch() {
         requests.try_recv().is_err(),
         "reset already retires this reader"
     );
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn deadlines(
+    sender: &url_session::Sender<()>,
+    accept: fn(&std::net::TcpListener) -> std::net::TcpStream,
+    read_head: fn(&mut std::net::TcpStream) -> String,
+) {
+    use std::io::{Read, Write};
+    use std::time::Duration;
+    let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = server.local_addr().unwrap().port();
+    let code = http_program(
+        port,
+        &format!(
+            r#"
+async function count() {{
+  try {{
+    await fetch("http://127.0.0.1:{port}/start", {{ exactTimeout: 1000 }});
+    return 0;
+  }} catch (e) {{ return e.kind === "Timeout" ? 1 : 2; }}
+}}
+"#
+        ),
+    );
+    for redirect in [false, true] {
+        let (wake, _woken) = signal();
+        let mut worker = Worker::start(
+            BootBytes::from(plan().as_slice()),
+            code.clone(),
+            String::new(),
+            wake,
+            actor::Sources::new("count"),
+        )
+        .unwrap();
+        assert!(unsafe {
+            exact_http_sender_install(
+                (&mut worker as *mut Worker).cast(),
+                sender.start,
+                sender.control,
+            )
+        });
+        let mut calls = host(1, SOURCE).batch;
+        calls.retain(|c| c.source == "count");
+        worker.exchange(|_, _| Ok(calls.clone())).unwrap();
+        let mut socket = accept(&server);
+        assert!(read_head(&mut socket).starts_with("GET /start "));
+        if redirect {
+            // Each wait fits a fresh second. Together they exceed one deadline.
+            assert!(matches!(
+                worker.replies.recv_timeout(Duration::from_millis(600)),
+                Err(mpsc::RecvTimeoutError::Timeout)
+            ));
+            write!(
+                socket,
+                "HTTP/1.1 302 Found\r\nLocation: http://127.0.0.1:{port}/next\r\n\
+                 Content-Length: 0\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            socket = accept(&server);
+            assert!(read_head(&mut socket).starts_with("GET /next "));
+            socket
+                .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nx")
+                .unwrap();
+        }
+        let wait = if redirect {
+            Duration::from_millis(800)
+        } else {
+            Duration::from_secs(3)
+        };
+        let answers = worker.replies.recv_timeout(wait).unwrap();
+        assert_eq!(answers[0].1, value(1.));
+        assert_eq!(socket.read(&mut [0]).unwrap(), 0);
+    }
 }

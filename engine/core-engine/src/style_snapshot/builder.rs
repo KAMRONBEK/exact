@@ -170,7 +170,7 @@ impl<'a> Builder<'a> {
             exact_kernel_style::style::theme::bind(&bridge::theme_table_at(self.plan, tuple))
         });
         let mut roots = Vec::new();
-        self.collect_children_into(None, None, tuple, None, &mut roots);
+        self.collect_children_into(None, None, tuple, None, None, &mut roots);
         self.ops
             .extend(roots.into_iter().map(|id| Op::AttachRoot { id }));
         bridge::set_tuple(prev_tuple);
@@ -182,6 +182,7 @@ impl<'a> Builder<'a> {
         arm: Option<ArmsId>,
         tuple: u32,
         use_id: Option<ComponentUsesId>,
+        window: Option<ViewId>,
         out: &mut Vec<ViewId>,
     ) {
         let items = self.index.children(parent, arm);
@@ -196,7 +197,10 @@ impl<'a> Builder<'a> {
                 .map(|r| (r, r.begin(), out.len()));
             match item.unpack() {
                 Site::Node(id) => out.push(self.emit_node(NodesId(id), tuple, use_id)),
-                Site::Branch(id) => self.emit_region(RegionsId(id), tuple, use_id, out),
+                Site::Branch(id) => match window {
+                    Some(view) => self.emit_window(RegionsId(id), view, tuple, use_id, out),
+                    None => self.emit_region(RegionsId(id), tuple, use_id, out),
+                },
                 Site::Use(id) => {
                     let cid = ComponentUsesId(id);
                     let u = self.plan.component_use(cid);
@@ -219,12 +223,13 @@ impl<'a> Builder<'a> {
                     self.init_arm_slots(def.arm);
                     self.slot_links
                         .push((u.def, slot_arm, caller_frames, use_id));
-                    self.collect_children_into(None, Some(def.arm), tuple, Some(cid), out);
+                    self.collect_children_into(None, Some(def.arm), tuple, Some(cid), None, out);
                     self.slot_links.pop();
                     self.pop_frame();
                 }
                 Site::Slot(id) => self.fill(id, |this, fill, caller_use| {
-                    this.collect_children_into(None, Some(fill), tuple, caller_use, out);
+                    let window = window.filter(|_| this.index.window_fills.contains_key(&fill));
+                    this.collect_children_into(None, Some(fill), tuple, caller_use, window, out);
                 }),
             }
             if let Some((reads, start, first)) = scope {
@@ -365,7 +370,7 @@ impl<'a> Builder<'a> {
                     });
                     self.enter("", idx as u32);
                     self.init_arm_slots(arm);
-                    self.collect_children_into(None, Some(arm), tuple, use_id, out);
+                    self.collect_children_into(None, Some(arm), tuple, use_id, None, out);
                     self.pop_frame();
                 }
             }
@@ -383,7 +388,7 @@ impl<'a> Builder<'a> {
                     let at = (place, &mut keys);
                     self.push_row_frame(region_id, r.key, item, index, &mut counts, at);
                     self.init_arm_slots(arm);
-                    self.collect_children_into(None, Some(arm), tuple, use_id, out);
+                    self.collect_children_into(None, Some(arm), tuple, use_id, None, out);
                     self.pop_frame();
                 }
             }
@@ -628,11 +633,18 @@ impl<'a> Builder<'a> {
 
         let mut children = Vec::new();
         let around = std::mem::replace(&mut self.ink, ink);
-        if node_type == NodeType::List {
-            self.emit_list_children(node_id, id, row.arm, tuple, use_id, &mut children);
-        } else {
-            self.collect_children_into(Some(node_id), row.arm, tuple, use_id, &mut children);
-        }
+        let window = node_type == NodeType::List
+            && (self.index.window_regions.contains_key(&node_id)
+                || !self.index.window_fills.is_empty()
+                    && exact_core_plan::lists::enabled(self.plan, node_id));
+        self.collect_children_into(
+            Some(node_id),
+            row.arm,
+            tuple,
+            use_id,
+            window.then_some(id),
+            &mut children,
+        );
         self.ink = around;
         if !children.is_empty() {
             self.ops.push(Op::SetChildren { id, children });
@@ -643,50 +655,10 @@ impl<'a> Builder<'a> {
         id
     }
 
-    fn emit_list_children(
-        &mut self,
-        node_id: NodesId,
-        list_view: ViewId,
-        arm: Option<ArmsId>,
-        tuple: u32,
-        use_id: Option<ComponentUsesId>,
-        children: &mut Vec<ViewId>,
-    ) {
-        if let Some(&region) = self.index.window_regions.get(&node_id) {
-            let site = (Some(node_id), None);
-            return self.emit_window(region, site, list_view, tuple, use_id, children);
-        }
-        let slot = match self.index.children(Some(node_id), None) {
-            [only] if exact_core_plan::lists::enabled(self.plan, node_id) => match only.unpack() {
-                Site::Slot(id) => Some(id),
-                _ => None,
-            },
-            _ => None,
-        };
-        let Some(slot) = slot else {
-            self.collect_children_into(Some(node_id), arm, tuple, use_id, children);
-            return;
-        };
-        let place = self.place();
-        self.step(
-            place,
-            Some(node_id),
-            self.index.children(Some(node_id), None),
-            0,
-        );
-        self.fill(slot, |this, fill, caller_use| {
-            if let Some(&region) = this.index.window_fills.get(&fill) {
-                let site = (None, Some(fill));
-                this.emit_window(region, site, list_view, tuple, caller_use, children);
-            }
-        });
-    }
-
-    /// Emit the first rows of the windowed loop `region_id`, which is alone at `site`.
+    /// Only the loop contributes rows to the collection. Its siblings stay in the list.
     fn emit_window(
         &mut self,
         region_id: RegionsId,
-        site: (Option<NodesId>, Option<ArmsId>),
         list_view: ViewId,
         tuple: u32,
         use_id: Option<ComponentUsesId>,
@@ -704,17 +676,13 @@ impl<'a> Builder<'a> {
                 rows.reserve(cap);
                 children.reserve(cap);
                 let mut counts = self.row_ordinals.then(HashMap::new);
-                let sites = self.index.children(site.0, site.1);
-                let rows_at = |site: &PackedSite| site.unpack() == Site::Branch(region_id.0);
-                let position = sites.iter().position(rows_at).unwrap_or_default();
-                self.step(self.place(), site.0, sites, position);
                 let (place, mut keys) = (self.place(), RowKeys::default());
                 for (index, item) in items.iter().take(cap).enumerate() {
                     let at = (place, &mut keys);
                     self.push_row_frame(region_id, r.key, item, index, &mut counts, at);
                     self.init_arm_slots(row_arm);
                     let before = children.len();
-                    self.collect_children_into(None, Some(row_arm), tuple, use_id, children);
+                    self.collect_children_into(None, Some(row_arm), tuple, use_id, None, children);
                     self.pop_frame();
                     if let Some(&root) = children.get(before) {
                         rows.push(SsrCollectionRow { index, root });

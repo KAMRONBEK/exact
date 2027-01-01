@@ -675,6 +675,7 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut candidates = BTreeMap::new();
     let mut images = BTreeMap::new();
     let web = options.web_target.then_some(options.web_mounted_references);
+    let panels = std::cell::LazyCell::new(|| crate::components_frames::panel_parts(file));
     let around = std::cell::LazyCell::new(|| Around::new(file, !options.android_target, web));
     let signatures = std::cell::LazyCell::new(|| {
         crate::components_frames::bare_signatures(file, types, expanded, &around.tied)
@@ -696,7 +697,8 @@ pub(crate) fn prepare_with_expanded_tier(
             crate::components_frames::min_uses(c, false)
         };
         let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
-        if count < min_count {
+        if count < min_count || web == Some(false) && count == 2 && panels.contains(c.name.as_str())
+        {
             if let Some(cs) = census.as_deref_mut() {
                 cs.reject(
                     &c.name,

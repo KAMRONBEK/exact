@@ -1226,3 +1226,113 @@ fn compiled_background_and_press_hook_typechecks_against_ios_simulator_sdk_with_
         );
     }
 }
+
+#[test]
+fn background_url_session_has_one_delegate_for_both_owners() {
+    let mut manifest = contract::Manifest::default();
+    manifest.json = serde_json::json!({"grants":["app.launch","app.background-url-session"]});
+    let dir = tempfile::tempdir().unwrap();
+    for transfers in [false, true] {
+        let mut hooks = SwiftHooks {
+            app_code: transfers,
+            app_http: transfers,
+            app_modules: true,
+            ..Default::default()
+        };
+        hooks.app_services.transfers = transfers;
+        hooks
+            .prepare_background(
+                dir.path(),
+                "org.example.photos",
+                &manifest,
+                &sample_plan(),
+                None,
+                true,
+                None,
+                &mut String::new(),
+                &mut Vec::new(),
+            )
+            .unwrap();
+        let mut links = String::new();
+        hooks.emit(&mut links);
+        assert_eq!(
+            links.matches("handleEventsForBackgroundURLSession").count(),
+            1
+        );
+        assert!(links.contains("ExactBackgroundURLSession"));
+        assert_eq!(
+            links.contains("exactHandleLibraryTransferEvents"),
+            transfers
+        );
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn background_url_session_claim_is_exclusive_and_completion_runs_once() {
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let source = dir.path().join("Probe.swift");
+    let exe = dir.path().join("probe");
+    let mut swift = String::from("class UIApplication {}\n@MainActor class AppDelegate {}\n");
+    crate::build::http_links::background_session_delegate(&mut swift, true, true);
+    swift.push_str(r#"
+import Foundation
+@MainActor final class Observer: NSObject {
+  var done: (@MainActor () -> Void)?
+  var seen = 0
+  @objc func receive(_ note: Notification) {
+    seen += 1
+    guard note.object as? String == "photos",
+      let claim = note.userInfo?["claim"] as? @MainActor () -> (@MainActor () -> Void)?,
+      let finish = claim() else { return }
+    precondition(claim() == nil)
+    done = finish
+  }
+}
+
+@MainActor func probe(_ delegate: AppDelegate, _ app: UIApplication) {
+  var completed = 0
+  func wake(_ id: String) {
+    delegate.application(app, handleEventsForBackgroundURLSession: id) { completed += 1 }
+  }
+  wake("removed")
+  precondition(completed == 1)
+  let observers = [Observer(), Observer()]
+  for observer in observers {
+    NotificationCenter.default.addObserver(observer, selector: #selector(Observer.receive),
+      name: .init("ExactBackgroundURLSession"), object: nil)
+  }
+  wake("photos")
+  precondition(completed == 1)
+  wake("unknown")
+  precondition(completed == 2)
+  wake("library")
+  precondition(completed == 3 && observers.allSatisfy { $0.seen == 2 })
+  let held = observers.compactMap { $0.done }
+  precondition(held.count == 1)
+  held[0]()
+  held[0]()
+  precondition(completed == 4)
+}
+func defaultLibraryTransferIdentifier() -> String { "library" }
+func exactHandleLibraryTransferEvents(_ owner: AnyObject, identifier: String, completionHandler: @escaping () -> Void) -> () -> Void {
+  precondition(identifier == "library")
+  completionHandler()
+  return {}
+}
+@main struct Probe {
+  static func main() { probe(AppDelegate(), UIApplication()) }
+}
+"#);
+    fs::write(&source, swift).unwrap();
+    assert!(Command::new("xcrun")
+        .args(["swiftc", "-parse-as-library"])
+        .arg(source)
+        .arg("-o")
+        .arg(&exe)
+        .status()
+        .unwrap()
+        .success());
+    assert!(Command::new(exe).status().unwrap().success());
+}

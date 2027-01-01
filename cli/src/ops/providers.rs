@@ -126,14 +126,14 @@ impl Stage {
             _ => "None".into(),
         };
         let file = format!("{:?}", library.file());
-        let file = if target == Target::Windows {
-            format!("&crate::library({file})?")
+        let (parameter, file) = if target == Target::Windows {
+            ("file: &std::path::Path", "file".to_owned())
         } else {
-            file
+            ("", file)
         };
         let package = format!(
             r#"use {host}::Package;
-pub fn package() -> Result<Package, String> {{
+pub fn package({parameter}) -> Result<Package, String> {{
     Package::library(include_bytes!("schema.json"), {file}, {}, {window})
 }}
 "#,

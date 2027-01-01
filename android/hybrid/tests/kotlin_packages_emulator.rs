@@ -2,6 +2,9 @@
 //! five widely-used Android Maven/Gradle packages plus an Exact-overlap version conflict, and
 //! running each APK on a freshly created and deleted arm64-v8a Android emulator (LLP 1279 D6).
 
+#[path = "../../../tools/browser/cargo.rs"]
+mod cargo;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -367,26 +370,22 @@ fn run_apk_and_wait_marker(emu: &OwnedEmulator, apk: &Path, pkg_id: &str, name: 
 fn five_real_android_packages_and_exact_overlap_run_in_release_apks_on_emulator() {
     let root = repo_root();
     // Prebuild host-dev tools once so build-app-code and build.sh reuse them.
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--offline",
-            "--manifest-path",
-            root.join("Cargo.toml").to_str().unwrap(),
-            "--profile",
-            "host-dev",
-            "--bins",
-            "-p",
-            "exact-android-tool",
-            "-p",
-            "contract",
-            "-p",
-            "exact-core-link",
-        ])
-        .status()
-        .expect("cargo build host-dev tools");
-    assert!(status.success(), "building host-dev tools failed");
-    let tool_bin = root.join("target/host-dev/exact-android-tool");
+    let tools = cargo::artifacts(Command::new("cargo").args([
+        "build",
+        "--offline",
+        "--manifest-path",
+        root.join("Cargo.toml").to_str().unwrap(),
+        "--profile",
+        "host-dev",
+        "--bins",
+        "-p",
+        "exact-android-tool",
+        "-p",
+        "contract",
+        "-p",
+        "exact-core-link",
+    ]));
+    let tool_bin = &tools["exact-android-tool"];
 
     let base_contract = "component App:\n  resource status = checkPkg() as shape string\n  view:\n    text status\n";
     let webkit_contract = "component App:\n  resource status = checkPkg() as shape string\n  view:\n    column:\n      text status\n      iframe src=\"https://example.com\" partition=\"persist:tab1\"\n";
@@ -703,7 +702,7 @@ val exactApp = exactExport(::PkgApp, "checkPkg")
         eprintln!("=== Building release APK for {} ===", case.name);
         build_release_apk(
             &root,
-            &tool_bin,
+            tool_bin,
             &app_dir,
             &work_dir,
             &apk_path,

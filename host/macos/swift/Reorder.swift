@@ -212,7 +212,9 @@ extension SessionView {
   func reorderImage(_ id: UInt32, _ size: CGSize, in host: SessionView) -> CALayer? {
     guard let row = host.views[id], let pixels = row.bitmapImageRepForCachingDisplay(in: row.bounds)
     else { return nil }
+    let restore = stillMacUniform(host, row, id)
     row.cacheDisplay(in: row.bounds, to: pixels)
+    restore()
     let layer = CALayer()
     layer.contents = pixels.cgImage
     return layer

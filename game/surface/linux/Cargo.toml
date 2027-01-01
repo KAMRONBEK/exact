@@ -5,6 +5,14 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# Draws the games of `worlds` in `app.json` beside the surfaces.
+games = ["dep:exact-game-core", "dep:exact-game-hosted", "dep:exact-game-input", "dep:exact-game-os-text", "dep:exact-game-session", "dep:exact-gpu-painter"]
+
+[[test]]
+name = "games"
+required-features = ["games"]
+
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 exact-game-host.workspace = true
 exact-game-surface = { path = ".." }
@@ -18,9 +26,21 @@ windows = { version = "0.62.2", features = ["Win32_Graphics_Direct2D_Common", "W
 windows-numerics = "0.3.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+exact-game-core = { workspace = true, optional = true }
+exact-game-hosted = { workspace = true, optional = true }
+exact-game-input = { workspace = true, optional = true }
+exact-game-os-text = { workspace = true, optional = true }
+exact-game-session = { workspace = true, optional = true }
+exact-gpu-painter = { workspace = true, optional = true }
 pangocairo = "0.21"
 
 [target.'cfg(any(target_os = "linux", windows))'.dev-dependencies]
 exact-gpu-bake = { path = "../../../gpu/bake", features = ["vulkan"] }
 exact-gpu-cells = { path = "../../../gpu/cells" }
 meter-view = { path = "../../../apps/surface-meter" }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+chronobounce = { path = "../../fixtures/chronobounce" }
+exact-game-starter-2d = { path = "../../starter/2d" }
+exact-game-web.workspace = true
+exact-game-bake.workspace = true

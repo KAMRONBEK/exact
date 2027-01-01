@@ -668,7 +668,7 @@ fn app_rs_beside_a_client_knows_whether_its_window_is_active() {
         let other = Hand::opened("Elsewhere").await;
         hand.shows("Background now").await;
         other.0.close();
-        hand.run(&["windowfocus", "--sync", "%1"]).await;
+        hand.take_focus().await;
         hand.click("1", "Come").await;
         hand.shows("Foreground now").await;
         hand.0.close();

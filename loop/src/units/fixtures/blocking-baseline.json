@@ -374,7 +374,7 @@
   },
   {
     "id": "default:exact-delivery",
-    "check": "cargo test -p exact-delivery --features refusals",
+    "check": "cargo test -p exact-delivery --features refusals,mac-collection",
     "package": "exact-delivery"
   },
   {

@@ -121,6 +121,12 @@ pub(super) struct Editor {
     busy: Cell<bool>,
     /// The last press on the page, in case it gives a field the focus.
     click: Cell<Option<(i32, i32)>>,
+    /// The field repeats a press that the page has heard.
+    #[cfg(feature = "pointers")]
+    repeats: Cell<bool>,
+    /// The field holds the mouse in a press that the page hears too.
+    #[cfg(feature = "pointers")]
+    pressed: Cell<bool>,
     /// What the next edit pastes, for a field that hears of it.
     copied: RefCell<Option<Copied>>,
     /// The focused field and its selection when the Edit menu opened.
@@ -276,6 +282,10 @@ impl Editor {
             )
             .0));
         }
+        #[cfg(feature = "pointers")]
+        if let Err(error) = self.tell(port, &open, msg, w, l) {
+            return Some(Err(error));
+        }
         let window = Window { port, editor: self };
         let outer = !self.busy.replace(true);
         let result = open.control.handle(&window, msg, WPARAM(w), LPARAM(l));
@@ -289,6 +299,51 @@ impl Editor {
             }
             Ok(v.0)
         }))
+    }
+
+    /// Whether `hwnd` is the field, and the mouse still holds the press that the page heard. The
+    /// field takes the mouse over and tells its end, or the window keeps the mouse and does.
+    #[cfg(feature = "pointers")]
+    pub unsafe fn takes_over(&self, hwnd: isize) -> bool {
+        let field = self
+            .current()
+            .is_some_and(|o| o.control.hwnd.0 as isize == hwnd);
+        field && GetKeyState(VK_LBUTTON.0.into()) < 0
+    }
+
+    /// Tell the page of a press in the field, which Windows sends to the field alone.
+    #[cfg(feature = "pointers")]
+    unsafe fn tell(&self, port: &Port, open: &Open, msg: u32, w: usize, l: isize) -> Result<()> {
+        use crate::Input;
+        let post = |input| port.post_field(port.targets.capture(input));
+        let area = open.control.area.get();
+        let (x, y) = (
+            l as i16 as i32 + area.left,
+            (l >> 16) as i16 as i32 + area.top,
+        );
+        match msg {
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK if self.repeats.get() => {
+                // A released press is over for the page too.
+                self.pressed.set(GetKeyState(VK_LBUTTON.0.into()) < 0);
+            }
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
+                super::shell::begin(port, (x, y));
+                self.pressed.set(true);
+                post(Input::FieldDown(x, y, super::message_keys()))?;
+            }
+            WM_MOUSEMOVE if self.pressed.get() => super::shell::follow(port, (x, y), w),
+            WM_LBUTTONUP if self.pressed.take() => {
+                super::shell::lift(port, (x, y), w);
+                post(Input::Lift(x, y, super::message_keys()))?;
+            }
+            // The field takes the mouse again for its own drag.
+            WM_CAPTURECHANGED if l == open.control.hwnd.0 as isize => (),
+            WM_CAPTURECHANGED | WM_KILLFOCUS | WM_CANCELMODE if self.pressed.take() => {
+                post(Input::Cancel)?;
+            }
+            _ => (),
+        }
+        Ok(())
     }
 
     /// The driver posts to the parent even when the editor holds the mouse.
@@ -711,7 +766,11 @@ impl Editor {
         let click = self.click.get();
         if let Some(at) = click.filter(|&at| open.active.borrow().takes(at)) {
             self.click.take();
+            #[cfg(feature = "pointers")]
+            self.repeats.set(true);
             open.press(at);
+            #[cfg(feature = "pointers")]
+            self.repeats.set(false);
         }
         open.commands
             .install(commands, open.control.store().is_composing());

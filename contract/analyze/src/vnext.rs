@@ -141,7 +141,7 @@ pub(crate) fn check_capabilities(
             let Some(SourceWord::Quoted(url) | SourceWord::Bare(url)) = line.words.first() else {
                 continue;
             };
-            match reached(url, url.starts_with('{')) {
+            match reached(url, source.server_parameter(url).is_some()) {
                 Ok(norm) => {
                     let any = norm.starts_with(ANY_HTTPS) && http_origins.contains(ANY_HTTPS);
                     if !any && !http_origins.contains(&norm) {
@@ -200,7 +200,8 @@ pub(crate) fn check_capabilities(
         }
     };
 
-    for comp in file.components.iter().chain(std::iter::once(expanded_root)) {
+    let stores = file.stores();
+    for comp in (file.components.iter().chain(stores)).chain(std::iter::once(expanded_root)) {
         for task in &comp.tasks {
             if matches!(
                 task.kind,

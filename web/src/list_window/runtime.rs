@@ -156,6 +156,7 @@ pub(crate) fn runtime(
             ("section-roles", selection.project_sections),
             ("work", development),
             ("glides", selection.glides),
+            ("marks", selection.marks),
             ("padded", selection.padded || selection.loose),
             ("artwork", adoption.artwork),
             ("cold", adoption.cold),

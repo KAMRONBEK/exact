@@ -2,7 +2,7 @@
 use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
-use exact_core_engine::SsrInstanceStep;
+use exact_core_engine::{DevStyleSnapshot, SsrInstanceStep, SsrViewId};
 use exact_kernel_style::PropId;
 use exact_plan::{bytecode::Instruction, ArmsId, Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -73,7 +73,7 @@ type MountedView = (exact_core_engine::SsrViewId, Vec<SsrInstanceStep>);
 #[derive(Default)]
 pub(crate) struct MountedIds {
     pub(super) references: Vec<(String, NodesId, PropId)>,
-    pub(super) names: BTreeMap<String, (usize, NodesId, PropId)>,
+    names: BTreeMap<String, Declaration>,
     pub(super) first_alert: BTreeMap<usize, exact_core_engine::SsrViewId>,
     pub(crate) views: MountedViews,
 }
@@ -127,40 +127,9 @@ impl MountedViews {
     }
 }
 
-impl MountedIds {
-    // A reference can precede its target, including in another root.
-    pub(crate) fn check(
-        &self,
-        runner: &exact_core_engine::DevStyleSnapshot,
-        census: &mut crate::census::Census,
-    ) {
-        for (name, &(count, site, id)) in &self.names {
-            if count > 1 {
-                census.refuse(
-                    property_owner(runner, site, id),
-                    format!("id {name:?} matches {count} elements; give each target a distinct id"),
-                );
-            }
-        }
-        for (name, site, id) in &self.references {
-            if !self.names.contains_key(name) {
-                census.refuse(property_owner(runner, *site, *id), nonconstant());
-            }
-        }
-    }
-
-    // A shared declaration can print once per call. Generated alert IDs
-    // have no declaration in the plan, even on a page without shared calls.
-    pub(super) fn declare(&mut self, plan: &Plan, name: String, site: NodesId, id: PropId) {
-        // An empty id names no target, even when many calls use the same default.
-        if !name.is_empty()
-            && !plan.facts.mounted_refs
-            && (!plan.component_defs.is_empty() || name.starts_with(ALERT_PREFIX))
-        {
-            self.names.entry(name).or_insert((0, site, id)).0 += 1;
-        }
-    }
-}
+#[path = "mounted_ids.rs"]
+mod mounted;
+use mounted::Declaration;
 
 pub(crate) fn arms(plan: &Plan, site: usize) -> Vec<exact_plan::ArmsId> {
     let node = plan.node(NodesId(site as u32));
@@ -369,7 +338,9 @@ fn possible_id(plan: &Plan, site: usize, name: &str) -> bool {
         return matches_edges(name, prefix, suffix);
     }
     let key = (site, plan.facts.derive_cache.get());
-    ids.choices
+    plan.facts
+        .id_lookups
+        .choices
         .borrow_mut()
         .entry(key)
         .or_insert_with(|| row_choices(plan, site))
@@ -383,7 +354,7 @@ fn existing_target(
 ) -> Result<usize, String> {
     let ids = declarations(plan);
     // Candidate names depend on the declarations. Visibility depends on the caller.
-    let mut cache = ids.candidates.borrow_mut();
+    let mut cache = plan.facts.id_lookups.candidates.borrow_mut();
     let candidates = cache.entry(name.to_owned()).or_insert_with(|| {
         let mut sites = ids.constants.get(name).cloned().unwrap_or_default();
         // A row key used as its own ID looks unconstrained after lowering.
@@ -507,10 +478,17 @@ struct KeyedId {
     fixed: std::cell::OnceCell<Option<BTreeSet<String>>>,
 }
 
+/// What the references of one page found. Finding it can select helpers for the page's script, so
+/// each page looks for itself.
 #[derive(Default)]
-pub(crate) struct Declarations {
+pub(crate) struct Lookups {
     choices: std::cell::RefCell<BTreeMap<(usize, bool), BTreeSet<String>>>,
     candidates: std::cell::RefCell<BTreeMap<String, Vec<usize>>>,
+}
+
+/// The ids that the plan declares. They read the plan alone, so its pages share them.
+#[derive(Default)]
+pub(crate) struct Declarations {
     keyed: BTreeMap<usize, KeyedId>,
     dynamic: Vec<usize>,
     row_ids: usize,
@@ -1143,13 +1121,23 @@ pub(crate) fn target_site(plan: &Plan, from: Option<usize>, name: &str) -> Resul
     Ok(site)
 }
 
+fn panel_control(plan: &Plan, site: usize, id: PropId) -> bool {
+    id == PropId::Popovertarget
+        || id == PropId::Commandfor
+            && literal(plan, site, PropId::Command)
+                .is_some_and(|cmd| exact_core_plan::native_tables::is_popover_command(&cmd))
+}
+
 pub(super) fn reference_target(
     plan: &Plan,
     site: usize,
     id: PropId,
     name: &str,
 ) -> Result<usize, String> {
-    if id == PropId::Commandfor && literal(plan, site, id).is_none() {
+    if id == PropId::Commandfor
+        && !panel_control(plan, site, id)
+        && literal(plan, site, id).is_none()
+    {
         let binding = binding(plan, site, id).ok_or("reference binding is absent")?;
         if text_constant(plan, site, binding.expr).is_some() {
             let target = unique_constant(plan, name)?;
@@ -1283,6 +1271,23 @@ pub(super) fn expression(
                     return Err(why);
                 }
                 Err(_) => {
+                    if panel_control(plan, site, id) {
+                        let proof = plan.unselected();
+                        let calls = plan
+                            .node(NodesId(site as u32))
+                            .arm
+                            .and_then(Scope::id_calls(&proof));
+                        if let Some(names) =
+                            calls.and_then(|calls| call_texts(&proof, &calls, binding.expr))
+                        {
+                            for name in names.keys() {
+                                if resolve(name)? != quote(name) {
+                                    return Err(nonconstant());
+                                }
+                            }
+                            return Ok(super::script_attribute(name, &retained()?));
+                        }
+                    }
                     let template =
                         keyed_template(plan, site, binding.expr).ok_or_else(nonconstant)?;
                     if id == PropId::AccessibilityControls
@@ -1328,7 +1333,8 @@ fn computed_ids_keep_all_choices_or_none_for_each_derive_mode() {
         assert!(!possible_id(&plan, open, "partial"));
         assert!(possible_id(&plan, row, "row-0-label"));
         assert!(!possible_id(&plan, row, "row-0"));
-        assert_eq!(ids.choices.borrow().len(), if cached { 4 } else { 2 });
+        let choices = plan.facts.id_lookups.choices.borrow();
+        assert_eq!(choices.len(), if cached { 4 } else { 2 });
     }
 }
 

@@ -1,8 +1,7 @@
 #![cfg(target_os = "macos")]
 
-//! Automated iOS Simulator regression tests for Wave 2 Apple host fixes (`LLP 1245`):
-//! compiles the real production Swift files for `iphonesimulator` and runs them on a real
-//! iOS Simulator via `xcrun simctl spawn`, each paired with a W1 negative control seed:
+//! Wave 2 iOS host regressions (LLP 1245).
+//! Each runs the host code and a seeded fault on an iOS simulator.
 //! 1. `NativeAppearance.swift`: `cssCanTraverse` and `cssCanReceive` safely return `false`
 //!    when a view's node was removed from the snapshot instead of force-unwrapping `s.node(id)!`.
 //!    An editor takes focus through a pass-through ancestor and no other disabled one.
@@ -34,6 +33,8 @@ mod native_appearance;
 mod own_simulator;
 #[path = "navigation/readout_bar_seeds.rs"]
 mod readout_bar_seeds;
+#[path = "navigation/row_cull.rs"]
+mod row_cull;
 #[path = "navigation/spring_link.rs"]
 mod spring_link;
 #[path = "typography/text_measurement.rs"]

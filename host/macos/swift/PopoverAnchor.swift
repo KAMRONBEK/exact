@@ -84,5 +84,6 @@ private final class MacNamedPlace: NSObject, NSPopoverDelegate {
     !atBox || view?.window != nil || popovers?.popovers.contains(popover) != true
   }
 
+  func popoverWillClose(_ notification: Notification) { popovers?.popoverWillClose(notification) }
   func popoverDidClose(_ notification: Notification) { popovers?.popoverDidClose(notification) }
 }

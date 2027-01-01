@@ -313,6 +313,7 @@ pub(super) fn split_drafts(
             }
             None => Some(emit_dynamic(dynamic_url)?),
         };
+        let escape = crate::routes::split::cold_escape(&selected_plan);
         if !literal_build
             && script.is_none()
             && !url.contains('?')
@@ -322,6 +323,7 @@ pub(super) fn split_drafts(
             let shell = format!("routes/{index}.html");
             let mut code = emit_dynamic(true)?;
             cold::attach_stack(plan, index, runner.as_ref(), &mut code, true, false)?;
+            code.code.push_str(&escape);
             carries_timers |= !timers.is_empty();
             outcome.shells.push((file.clone(), shell.clone()));
             let copy = files[file].clone();
@@ -346,6 +348,7 @@ pub(super) fn split_drafts(
                 dynamic_url,
                 literal_build,
             )?;
+            code.code.push_str(&escape);
             carries_timers |= !timers.is_empty();
             // A dynamic URL prelude or split paint sheet already installs pane visibility rules.
             let needs_cover = joined

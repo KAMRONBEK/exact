@@ -189,8 +189,8 @@ pub struct View {
     casters: Vec<u32>,
     /// What parts that ended drew with, for the next parts.
     spare: Vec<Tiles>,
-    /// The same, while the GPU still draws their last frames.
-    closing: Vec<(Layers, Tiles)>,
+    /// The parts that ended, while the GPU still draws their last frames or the host still shows them.
+    closing: Vec<Surface>,
     scrollers: HashMap<u32, Scroller>,
     /// What states change in the scene, and the elements that are in them.
     looks: Vec<Look>,
@@ -590,14 +590,12 @@ impl View {
     /// Shows the node `top` and what is in it in a layer of its own from now on, and leaves it out
     /// of the part around it. `moves` says whether the platform turns or scales that layer. The second
     /// layer is that of the view that has the node. Without layers, leaves out what moves while it is far
-    /// from the screen, and ends any other part.
+    /// from the screen, and ends any other part. That shows what it does until the host removes its layer.
     pub fn part(&mut self, top: u32, layers: Option<[Retained<CALayer>; 2]>, moves: bool) {
         let mut was_apart = self.far.remove(&top);
-        if let Some(mut closed) = self.surfaces.remove(&top) {
+        if let Some(closed) = self.surfaces.remove(&top) {
             was_apart = true;
-            closed.layers.clear();
-            closed.cast(&self.scene, None, Scheme::Light);
-            self.closing.push((closed.layers, closed.tiles));
+            self.closing.push(closed);
             self.end_closed();
         }
         if let Some([root, whole]) = layers {
@@ -1044,12 +1042,18 @@ impl View {
             return;
         }
         let done = self.gpu.poll();
-        for (mut layers, mut tiles) in std::mem::take(&mut self.closing) {
-            layers.hear(&mut tiles, done);
-            if layers.is_drawing() {
-                self.closing.push((layers, tiles));
+        for mut closed in std::mem::take(&mut self.closing) {
+            closed.layers.hear(&mut closed.tiles, done);
+            let stays = closed.layers.is_up();
+            if !stays {
+                closed.layers.clear();
+                closed.cast(&self.scene, None, Scheme::Light);
+            }
+            if stays || closed.layers.is_drawing() {
+                self.closing.push(closed);
                 continue;
             }
+            let (mut layers, mut tiles) = (closed.layers, closed.tiles);
             layers.let_go(&mut self.gpu);
             self.gpu.end(&tiles.clear());
             self.gpu.submit(tiles.forget().commands);

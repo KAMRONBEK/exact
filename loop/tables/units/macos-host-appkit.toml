@@ -13,6 +13,7 @@ EXACT_MAIL_VISIBLE=0 EXACT_MAIL_OUT="$PWD/target/macos-mail" cargo test -p exact
   --skip geometry::vertical_preview_remeasures_its_columns \
   --nocapture --test-threads=1
 EXACT_INBOX_APPKIT_REPORT="$PWD/target/macos-mail/offscreen.json" bun test web/tests/workloads/native/mail-report.test.mjs
+cargo test -p exact-macos --test app_code_combine collection_files -- --ignored --nocapture
 """
 
 builds = "Build the AppKit fixtures and verify the mailbox report from this run."
@@ -38,6 +39,7 @@ paths = [
     "modules/packages/vision/tests/sideways.jpg",
     "modules/packages/vision/tests/visitor/app.ts",
     "modules/schema/src/local/install/fit-actions",
+    "modules/schema/src/local/install/files",
     "modules/schema/src/local/install/reading-text",
     "engine",
     "scene",

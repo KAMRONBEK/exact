@@ -33,7 +33,7 @@ pub fn visible_prop<'a>(c: &'a Component, name: &str, locals: &[&str]) -> Option
 
 mod ahead;
 mod arms;
-mod ascribe;
+pub(crate) mod ascribe;
 pub mod calls;
 mod counts;
 mod derives;
@@ -53,6 +53,7 @@ mod shared_calls;
 pub(crate) mod status;
 #[cfg(test)]
 mod status_tests;
+pub(crate) mod store;
 mod subst;
 #[cfg(test)]
 mod tests;
@@ -65,7 +66,8 @@ use arms::{inline_match, inline_when, Expansion, Places};
 pub use derives::resolved_derives;
 use owned::Gate;
 pub use owned::{
-    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, Refusal, COPIES,
+    draws_window_rows, inlines_shared_calls, or_shared, switches_window_rows, window_body, Refusal,
+    COPIES,
 };
 pub use rename::attribute_values;
 pub(crate) use rename::map_attr_value;
@@ -195,6 +197,9 @@ pub struct Expanded {
     /// Whether places share the nodes of a fill, with one set of names and instances. Lowering
     /// expands such a page again, because each place needs its own.
     pub repeats: bool,
+    /// Whether the arms of a settled layout share its children, which hold no instance. See
+    /// [`Self::own_layouts`].
+    pub settled_layouts: bool,
     /// Whether the page has so many `thunks` that an expansion for the checks, which do not read
     /// them, has none.
     pub thunks_left_out: bool,
@@ -502,6 +507,7 @@ fn expand_once<'a>(
         params: source.params.clone(),
         anatomy: source.anatomy.clone(),
         members: Default::default(),
+        stores: Default::default(),
         span: source.span,
     };
     let app_root = !matches!(root_kind, Root::Body(_));
@@ -544,6 +550,7 @@ fn expand_once<'a>(
     }
     let mut counter = 0u32;
     let records = record_constructors(file);
+    let store_calls = file.store_function_calls().map(|(_, span)| span).collect();
     let discarded_slots = use_node::discarded_slots(file);
     let mut component_index: HashMap<&str, usize> = HashMap::with_capacity(file.components.len());
     for (idx, c) in file.components.iter().enumerate() {
@@ -580,6 +587,7 @@ fn expand_once<'a>(
         resolved_derives_cache: HashMap::new(),
         placed_views: HashMap::new(),
         records: &records,
+        store_calls: &store_calls,
         discarded_slots: &discarded_slots,
         counter: &mut counter,
         depth: 0,
@@ -646,9 +654,11 @@ fn expand_once<'a>(
         shared: Default::default(),
         repeated: 0,
         repeats: false,
+        settled_layouts: false,
         thunks_left_out: false,
         popover_child: false,
         in_element: false,
+        checking_wrapper: false,
         wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
@@ -738,6 +748,7 @@ fn expand_once<'a>(
         too_large: false,
         certain: ctx.certain,
         repeats: ctx.repeats,
+        settled_layouts: ctx.settled_layouts,
         thunks_left_out: ctx.thunks_left_out,
         times: ctx.times,
         shared: ctx.shared,
@@ -769,6 +780,8 @@ struct Ctx<'a> {
     resolved_derives_cache: HashMap<&'a str, Rc<Vec<(&'a Binding, Expr)>>>,
     /// The file's record constructors (`record_constructors`).
     records: &'a BTreeSet<String>,
+    /// The calls in stores that no action of an owner takes (`File::store_function_calls`).
+    store_calls: &'a BTreeSet<crate::Span>,
     /// Slot components whose views cannot reach their supplied fill.
     discarded_slots: &'a BTreeSet<String>,
     counter: &'a mut u32,
@@ -886,6 +899,10 @@ struct Ctx<'a> {
     popover_child: bool,
     /// Whether the current site is a child of an element of the same component and region arm.
     in_element: bool,
+    /// [`Expanded::settled_layouts`].
+    settled_layouts: bool,
+    /// Only check the enclosing elements here. Another arm expands their child list.
+    checking_wrapper: bool,
     wrapper_parent: vnext::WrapperParent,
     reach: std::cell::OnceCell<arms::Reach<'a>>,
     /// Every instantiation so far, the root first (LLP 1035.005 D3).
@@ -1024,6 +1041,8 @@ fn inline_children(
     out
 }
 
+const MAX_SITE_DEPTH: usize = 256;
+
 /// Inline each of `nodes`. The stack holds this frame under every view site,
 /// so what makes a node is in functions of its own.
 fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) -> Vec<Node> {
@@ -1033,15 +1052,19 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         if let Some(view) = checked {
             ctx.checked = Some(view.get(out.len()..).unwrap_or_default());
         }
-        let (n, owned_arm) = match n {
+        let (n, choice) = match n {
+            Node::Children { .. } if ctx.checking_wrapper => {
+                ctx.count_outlet();
+                continue;
+            }
             Node::When { .. } if ctx.fill.is_some() => arms::wrapper(n, subst, ctx),
-            _ => (n, None),
+            _ => (n, arms::Choice::Both),
         };
         let is_site = !matches!(
             n,
             Node::Use { .. } | Node::Children { .. } | Node::Slot { .. } | Node::Empty(_)
         );
-        if is_site && ctx.site_depth >= 256 {
+        if is_site && ctx.site_depth >= MAX_SITE_DEPTH {
             ctx.refuse_depth(n.span());
             continue;
         }
@@ -1125,20 +1148,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             } => vnext::inline_element(
                 tag, positional, attrs, children, *span, subst, ctx, &mut out,
             ),
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                span,
-                ..
-            } => {
-                let arms: (&[Node], &[Node]) = match owned_arm {
-                    Some(true) => (then, &[]),
-                    Some(false) => (&[], otherwise),
-                    None => (then, otherwise),
-                };
-                inline_when(cond, arms.0, arms.1, *span, subst, ctx, &mut out)
-            }
+            Node::When { .. } => inline_when(n, choice, subst, ctx, &mut out),
             Node::Each { .. } => owned::inline_each(n, subst, ctx, &mut out),
             Node::Match {
                 subject,

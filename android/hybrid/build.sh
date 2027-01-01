@@ -444,22 +444,24 @@ has_app_upload=0
 has_app_download=0
 has_app_secrets=0
 has_app_direct=0
+has_actor_sockets=0
 if [ "$app_ibc" = "1" ]; then
     if [ ! -s "$stage/assets/app.ibc" ]; then
         echo "error: app sources require nonempty assets/app.ibc" >&2
         exit 1
     fi
-    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" >> "$stage/providers.meta"
+    host_tool exact-android-tool ibex-features "$stage/assets/app.ibc" "$app_dir" "$profile" >> "$stage/providers.meta"
     has_app_http=$(provider_flag app_http)
     has_app_upload=$(provider_flag app_upload)
     has_app_download=$(provider_flag app_download)
     has_app_secrets=$(provider_flag app_secrets)
     has_app_direct=$(provider_flag app_direct)
+    has_actor_sockets=$(provider_flag actor_sockets)
 else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
-[ "$app_code_http" != 1 ] || has_app_http=1
+[ "$app_code_http" != 1 ] && [ "$has_actor_sockets" != 1 ] || has_app_http=1
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
 if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1; fi
 if [ "$app_vectors" = "1" ]; then
@@ -775,6 +777,9 @@ fi
 if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
 fi
+if [ "${has_actor_sockets:-0}" = 1 ]; then
+    rustflags="--cfg exact_actor_sockets --cfg exact_app_sockets $rustflags"
+fi
 if [ "$has_app_upload" = 1 ]; then
     rustflags="--cfg exact_app_upload $rustflags"
 fi
@@ -847,6 +852,7 @@ has_library_http=0
 [ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
+[ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
 has_library_services=0
 if [ "${has_app_code:-0}" = 1 ] && [ "${app_code_timers:-0}${app_code_life:-0}${app_code_secrets:-0}${app_code_files:-0}${app_code_background:-0}${app_code_packages:-0}${app_code_platform:-0}${app_code_streams:-0}${app_code_refresh:-0}" != 000000000 ]; then
     has_library_services=1
@@ -871,6 +877,7 @@ for option in \
     "$has_reminder_clicks:reminder-clicks:Java_exact_android_ReminderClicks_*;" \
     "$has_local_calls:calls:Java_exact_android_LocalCalls_*;" \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
+    "${has_actor_sockets:-0}:data-actor:Java_exact_android_DataActorNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
     "$has_library_sockets:library-sockets:Java_exact_android_LibrarySocketsNative_*;" \
     "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
@@ -1196,13 +1203,6 @@ fi
 
 echo "[3/6] Compiling Kotlin/Java sources..." >&3
 widget_painters
-has_ibc=$app_ibc has_app_http=$app_http has_app_upload=$app_upload has_app_download=$app_download
-has_ibex_http=0
-[ "$has_app_http$has_ibc" != 11 ] || has_ibex_http=1
-has_library_http=0
-[ "$has_app_http$has_app_code" != 11 ] || has_library_http=1
-has_library_sockets=0
-[ "${app_code_sockets:-0}$has_app_code" != 11 ] || has_library_sockets=1
 set --
 host_dir="$root/android/hybrid/app/src/main/java/exact/android"
 . "$root/android/hybrid/host-sources.sh"
@@ -1458,7 +1458,7 @@ else
     if [ -f "$r8_jar" ]; then
         set -- --release --min-api "$api_level" --lib "$android_jar" \
             --pg-conf "$root/android/hybrid/app/proguard-rules.pro" --output "$stage/dex" "$@"
-        for option in "$has_ibc:ibex" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
+        for option in "$has_ibc:ibex" "${has_actor_sockets:-0}:data-actor" "$has_app_code:app-code" "$app_code_dev:app-code-dev" "$app_code_kotlin:app-code-kotlin" "$app_code_kotlin_dev:app-code-kotlin-dev" "$has_hrefs:hrefs" "$has_delivery:delivery" "$has_widgets:widgets" "$has_world_models:world-models"; do
             if [ "${option%%:*}" = 1 ]; then
                 set -- "$@" --pg-conf "$root/android/hybrid/app/proguard-${option#*:}.pro"
             fi

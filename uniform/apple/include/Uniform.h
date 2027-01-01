@@ -93,7 +93,8 @@ void exact_uniform_arrives(void *view, uint32_t node, float seconds);
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For
 // what the platform moves apart from the page: a page of a navigation, a sheet. `moves` says that it
 // also turns or scales the layer. `whole` is the layer of the view that the node has. Null ends it, or with
-// `moves` leaves the part out while it is far from the screen.
+// `moves` leaves the part out while it is far from the screen. A part that ended shows what it did until
+// its layer leaves the one around it.
 void exact_uniform_part(void *view, uint32_t top, void *layer, void *whole, bool moves);
 
 // Returns the nodes that the platform moves, animates or continues into the safe area and those with a

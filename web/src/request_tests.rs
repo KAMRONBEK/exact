@@ -138,11 +138,9 @@ fn compiled_route_reuses_the_publication_but_never_a_previous_answer() {
 #[test]
 fn a_request_document_uses_the_base_tables_language_and_direction() {
     let dir = app(&edit(r#"text "List""#, r#"text t("list")"#));
-    std::fs::write(
-        dir.path().join("app.json"),
-        MANIFEST.replacen('{', r#"{"strings":{"base":"ur"},"#, 1),
-    )
-    .unwrap();
+    let manifest = dir.path().join("app.json");
+    let config = MANIFEST.replacen('{', r#"{"strings":{"base":"ur"},"#, 1);
+    std::fs::write(&manifest, &config).unwrap();
     let strings = dir.path().join("strings");
     std::fs::create_dir(&strings).unwrap();
     std::fs::write(strings.join("ur.json"), r#"{"list":"فہرست"}"#).unwrap();
@@ -156,6 +154,15 @@ fn a_request_document_uses_the_base_tables_language_and_direction() {
         document(answer),
         (200, "7 first-answer second-answer فہرست".into())
     );
+
+    std::fs::write(manifest, config.replacen('{', r#"{"lang":"ur-PK","#, 1)).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let target = Target {
+        url: DETAIL,
+        languages: &["ja"],
+    };
+    let answer = render_compiled(&server, target, LIMITS, |get| answers(get.url)).unwrap();
+    assert!(answer.html.contains(r#"<html lang="ur-PK" dir="rtl">"#));
 }
 
 #[test]

@@ -95,7 +95,7 @@ internal fun validateUtf8Strict(bytes: ByteArray, offset: Int = 0, len: Int = by
 }
 
 internal fun isValidWireCloseCode(code: Int): Boolean =
-    (code in 1000..1003) || (code in 1007..1011) || (code in 3000..4999)
+    (code in 1000..1003) || (code in 1007..1014) || (code in 3000..4999)
 
 internal fun encodeWsClosePayload(code: Int, reason: String): ByteArray {
     if (code == 1005) return ByteArray(0)

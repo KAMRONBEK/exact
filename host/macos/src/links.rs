@@ -198,7 +198,7 @@ class MacMenuView: SceneSelectView {
     }
     let vectors = selected.vectors || selected.template_icons;
     updates::emit_checks(selected, delivery, &mut header, &mut swift);
-    updates::emit(&mut swift, delivery, ibex, framed, vectors);
+    updates::emit(&mut swift, delivery, ibex, framed, vectors, selected.origin);
     updates::emit_workspace_check(selected, delivery, &mut header, &mut swift);
     crate::launch::emit(&selected.launch, selected.module_launch, &mut swift);
     let settings = selected.archive_plan.root_settings && selected.account.is_none();

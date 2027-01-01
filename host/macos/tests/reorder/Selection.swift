@@ -36,10 +36,12 @@ extension ExactMacAppDelegate {
           windowNumber: window.windowNumber, context: nil, characters: characters,
           charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
     }
-    func effect(_ row: String) -> CABasicAnimation? {
+    func moved(_ row: String) -> NSView? {
       let handle: ExactSceneReorder = host.snapshot!.row(find("grip-" + row)!, .reorder)!
-      let layer = host.views[handle.row_node]?.layer
-      return layer?.animation(forKey: "exact.reorder") as? CABasicAnimation
+      return host.views[handle.row_node]
+    }
+    func effect(_ row: String) -> CABasicAnimation? {
+      moved(row)?.layer?.animation(forKey: "exact.reorder") as? CABasicAnimation
     }
     func shift(_ row: String) -> CGFloat? {
       guard let effect = effect(row), effect.keyPath == "position.y" else { return nil }
@@ -66,6 +68,9 @@ extension ExactMacAppDelegate {
       abs((shift("A") ?? 0) - 108) < 0.5 && abs((shift("C") ?? 0) - 64) < 0.5
     }
     require(hidden("B") && hidden("D") && effect("E") == nil)
+    until("rows that move with their views") {
+      ["A", "B", "C", "D"].allSatisfy { movesAlone(moved($0)) }
+    }
     guard let held = lift(), let other = held.sublayers?.first, held.sublayers?.count == 1,
       let root = host.layer
     else { fatalError("the lift holds no second row") }

@@ -4,7 +4,7 @@
 //! one edit here. A pass that rebuilds a tree, or that treats a kind
 //! differently, keeps its own match.
 
-use crate::ast::{Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
+use crate::ast::{Action, Attr, EnumMatchArm, Expr, Node, Stmt, TemplatePart, ViewMatchArm};
 use crate::stack::Stack;
 use crate::Nodes;
 
@@ -359,6 +359,22 @@ impl Node {
             }
             return Some(node);
         })
+    }
+}
+
+impl Action {
+    /// Every expression the action holds, in `requires` and at any depth of its body, without
+    /// the operands of each.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let mut exprs: Vec<&Expr> = self.requires.iter().map(|r| &r.expr).collect();
+        let mut blocks = vec![&self.body[..]];
+        while let Some(block) = blocks.pop() {
+            for stmt in block {
+                exprs.extend(stmt.exprs());
+                blocks.extend(stmt.blocks());
+            }
+        }
+        exprs.into_iter()
     }
 }
 

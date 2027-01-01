@@ -943,6 +943,7 @@ fn check_sibling_hits(walk: &Value) -> Result<()> {
         states[0]["stack"]["navigationFrame"].is_array(),
         "navigation view is absent"
     );
+    assert!(states.iter().all(|s| s["hits"]["Beside"] != "Route"));
     for state in &states[1..] {
         assert_eq!(
             state["stack"]["navigationFrame"],
@@ -958,13 +959,10 @@ fn check_sibling_hits(walk: &Value) -> Result<()> {
 #[ignore = "checks hit order around a stationary navigation view on UIKit"]
 fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
     prepare_native()?;
-    let source = source_with(
-        include_str!("navigation/stationary_siblings.contract"),
-        "stationary-siblings",
-        "",
-        false,
-        false,
-    );
+    let bare = include_str!("navigation/stationary_siblings.contract");
+    let beside = include_str!("navigation/stationary_neighbours.contract");
+    // The accent color gives the outlet a UIView of its own.
+    let tinted = &beside.replace("height=240", "height=240 accent-color=\"#336699\"");
     let mut device = Simulator::named(&format!("phase-siblings-{}", std::process::id()))?;
     let steps = [
         json!({"press":"Move"}),
@@ -972,7 +970,14 @@ fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
         json!({"press":"Move"}),
     ];
     let mut findings = Vec::new();
-    for development in [true, false] {
+    for (contract, development) in [
+        (bare, true),
+        (bare, false),
+        (beside, true),
+        (tinted, true),
+        (tinted, false),
+    ] {
+        let source = source_with(contract, "stationary-siblings", "", false, false);
         let product = build::build_app_from(
             Options {
                 simulator: true,
@@ -984,9 +989,9 @@ fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
         )?;
         let row = walk_capturing(&mut device, &product, "/", &steps, "", |_| false)?;
         if let Err(why) = check_sibling_hits(&row) {
-            findings.push(format!("development={development}: {why}"));
+            findings.push(format!("development={development}: {why}\n{contract}"));
         }
-        if development {
+        if development && contract == bare {
             let seed = walk_capturing(
                 &mut device,
                 &product,
@@ -1004,7 +1009,7 @@ fn two_sibling_reorders_preserve_a_stationary_navigation_view() -> Result<()> {
         }
     }
     assert!(findings.is_empty(), "{}", findings.join("\n"));
-    eprintln!("stationary siblings: 8/8 presented checkpoints");
+    eprintln!("stationary siblings: 20/20 presented checkpoints");
     device.delete()
 }
 

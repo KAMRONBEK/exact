@@ -25,7 +25,7 @@ const main = (argv, options = {}) => command(argv, { ...apart, ...options }), sc
 
 const GAINED = ['Cargo.lock', 'engine', 'rust-toolchain.toml'];
 /** The files of the 2D starter that O1's list names; every other is copied byte for byte. */
-const REWRITTEN = ['Cargo.toml', 'examples/drive.rs', 'examples/schema.rs', 'page.mjs', 'src/lib.rs', 'src/main.rs', 'tests/game.rs', 'web/index.html'];
+const REWRITTEN = ['Cargo.toml', 'examples/bake_shaders.rs', 'examples/drive.rs', 'examples/schema.rs', 'page.mjs', 'src/lib.rs', 'src/main.rs', 'tests/game.rs', 'web/index.html'];
 const read = (...path) => readFileSync(join(...path), 'utf8'), toml = (...path) => Bun.TOML.parse(read(...path));
 const root = scratch('new'), state = stateOf(), STARTER = join(ENGINE, 'game/starter/2d');
 afterAll(root.remove);
@@ -75,7 +75,7 @@ function manifestOf(starter, name, workspace, commit) {
     ? Object.fromEntries(Object.entries(value).map(([dep, spec]) => [dep, spec?.workspace === true ? through(workspace.workspace.dependencies[dep]) : spec]))
     : value !== null && typeof value === 'object' && !Array.isArray(value) ? tables(value) : value]));
   const manifest = tables(toml(starter, 'Cargo.toml'));
-  manifest.package = { ...manifest.package, name, metadata: { 'exact-game': { engine: commit } } };
+  manifest.package = { ...manifest.package, name, metadata: { ...manifest.package.metadata, 'exact-game': { engine: commit } } };
   return { ...manifest, workspace: { exclude: ['engine'], resolver: '2', package: workspace.workspace.package }, profile: workspace.profile };
 }
 

@@ -142,6 +142,7 @@ impl Host {
                 if self.fault == Some(Fault::SwallowFailure) {
                     return Ok((
                         FrameAnswer {
+                            arrival_upload: false,
                             next: Next::Rest,
                             inputs: failed.inputs,
                             occupancy: self.occupancy,

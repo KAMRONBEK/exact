@@ -324,7 +324,7 @@ pub(crate) fn lookup_for(
             None
         }
         "command.showPopover" | "command.togglePopover" | "command.hidePopover"
-            if !apple && !windows_fields =>
+            if !apple_canvas && !windows_fields =>
         {
             None
         }

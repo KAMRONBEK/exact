@@ -98,6 +98,9 @@ pub fn check_plain_app(app: &Path) -> Result<()> {
     if config.get("event_streams").is_some() {
         return Err("An Android host pack has no reader for event_streams. Build the app with an Exact checkout and without --host-pack.".into());
     }
+    if !contract::Manifest::read(app)?.data_actor().is_empty() {
+        return Err("An Android host pack has no worker for dataActor. Build the app with an Exact checkout and without --host-pack.".into());
+    }
     Ok(())
 }
 

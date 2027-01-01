@@ -112,7 +112,12 @@ test('Shop Uniform paints the routed search background while the native input ke
       const html = readFileSync(join(uniformSite, file), 'utf8');
       const map = html.indexOf('type="importmap"');
       expect(map).toBeGreaterThanOrEqual(0);
-      expect(html.indexOf('src="/assets/uniform.')).toBeGreaterThan(map);
+      const painter = /<script type="module" src="(\/assets\/uniform\.[a-f0-9]+\.mjs)">/.exec(html)?.[1];
+      expect(painter).toBeDefined();
+      expect(html.indexOf(`src="${painter}"`)).toBeGreaterThan(map);
+      const preload = `<link rel="preload" as="script" crossorigin fetchpriority="low" href="${painter}">`;
+      const head = html.slice(0, html.indexOf('</head>'));
+      expect(head.includes(preload)).toBe(file === 'search/index.html');
     }
     browser = await suiteBrowser('chromium');
     let expected;
@@ -123,6 +128,9 @@ test('Shop Uniform paints the routed search background while the native input ke
     });
     await visitShop(browser, uniform, '/search', reply, async page => {
       await backplate(page).and(page.locator(ready)).waitFor();
+      const transfers = await page.evaluate(() => performance.getEntriesByType('resource')
+        .filter(({name, transferSize}) => transferSize > 0 && new URL(name).pathname.startsWith('/assets/uniform.')).length);
+      expect(transfers).toBe(1);
       expect(await backplate(page).evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
       expect(await pixels(backplate(page))).toEqual(expected);
     });

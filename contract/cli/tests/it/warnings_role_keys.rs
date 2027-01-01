@@ -281,18 +281,30 @@ fn a_web_list_or_tree_without_items_is_told_which_role_they_need() {
 }
 
 #[test]
-fn only_a_virtualized_tree_lacks_keys_on_the_web() {
-    for virtualized in [true, false] {
-        let src = source(&format!(
-            "list virtualized={virtualized} role=\"tree\" height=96\n  for i in range(200) key=i\n    text i.toString() role=\"treeitem\""
-        ));
-        let report = contract::CompileSession::new().check_path_source_for_target(
-            std::path::Path::new("app.contract"),
-            &src,
-            Some("web"),
-        );
-        assert!(report.ok, "{:?}", report.diagnostics);
-        let warned = (report.diagnostics.iter()).any(|d| d.error.id == "lower-role-keys");
-        assert_eq!(warned, virtualized);
+fn virtualized_listboxes_and_trees_lack_keys_on_some_hosts() {
+    for (host, lacks) in [
+        ("web", &["tree"][..]),
+        ("linux", &["tree"]),
+        ("windows", &["tree"]),
+        ("macos", &["listbox", "tree"]),
+        ("ios", &["listbox", "tree"]),
+        ("android", &["listbox", "tree"]),
+    ] {
+        for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
+            for virtualized in [true, false] {
+                let src = source(&format!(
+                    "list virtualized={virtualized} role=\"{group}\" height=96\n  for i in range(200) key=i\n    button i.toString() role=\"{item}\""
+                ));
+                let report = contract::CompileSession::new().check_path_source_for_target(
+                    std::path::Path::new("app.contract"),
+                    &src,
+                    Some(host),
+                );
+                assert!(report.ok, "{:?}", report.diagnostics);
+                let warned = (report.diagnostics.iter()).any(|d| d.error.id == "lower-role-keys");
+                let expected = virtualized && lacks.contains(&group);
+                assert_eq!(warned, expected, "{group} on {host}");
+            }
+        }
     }
 }

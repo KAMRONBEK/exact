@@ -199,7 +199,7 @@ impl CapSecResolver {
                     if let Some(options) = args.get(1).copied().filter(|v| v.is_object()) {
                         let url = url.into_owned();
                         let (method, headers, body, to) =
-                            http_options(vm, options, binding.files, binding.replies)?;
+                            http_options(vm, options, binding.files, binding.replies, false)?;
                         let limit = http_headroom(vm);
                         let began = Instant::now();
                         let answer = binding
@@ -482,6 +482,7 @@ pub(crate) fn http_options(
     options: JsValue,
     files: Result<upload::Read, &str>,
     replies: Result<download::Read, &str>,
+    timed: bool,
 ) -> Result<HttpOptions, JsValue> {
     use ibex_seam::views::ArrayView;
     let mut scope = vm.root_scope();
@@ -520,6 +521,11 @@ pub(crate) fn http_options(
         Ok(read) => Some(read(vm, to, &method)?),
         Err(why) => return Err(vm.make_type_error(why)),
     };
+    // The actor reads its own. A call that waits here for the reply has no deadline.
+    if !timed && !field(vm, "exactTimeout")?.is_undefined() {
+        let why = "exactTimeout needs a source in dataActor.sources. Leave it out here";
+        return Err(vm.make_type_error(why));
+    }
     let headers = field(vm, "headers")?;
     if headers.is_undefined() {
         return Ok((method, Vec::new(), body, to));
@@ -566,7 +572,7 @@ fn an_oversized_body_is_refused_before_reading_headers() {
         let options =
             wrap_frozen_binding(&mut vm, &[("body", body), ("headers", JsValue::FALSE)]).unwrap();
         vm.heap.max_heap_bytes = vm.heap.charged_bytes() + 8192;
-        let exception = http_options(&mut vm, options, Err(""), Err("")).unwrap_err();
+        let exception = http_options(&mut vm, options, Err(""), Err(""), true).unwrap_err();
         let name = vm.roots.atoms.intern("name");
         let kind = get_prop_result(&mut vm, exception, name, None).unwrap();
         assert_eq!(js_str(&vm, kind).as_deref(), Some("RangeError"));

@@ -55,17 +55,33 @@ struct Fragment {
 
 // What is drawn of a quad, on the screen. `hull` has the pixels that it touches. `fs_core` draws
 // a cross of them: whole pixels that are all inside the quad and what cuts it, in the rows between
-// its corners and in the columns between them. In order, `x` and `y` are where the hull starts, the
-// cross, its narrower part, and where those three end. Each is a whole number, so that no pixel's
-// centre is near an edge of the triangles.
+// its corners and in the columns between them. `x` and `y` say where those start and end.
 struct Span {
     outer: vec4f,
     clip: vec4f,
     round: u32,
     inner: vec4f,
     hull: vec4f,
-    x: array<f32, 6>,
-    y: array<f32, 6>,
+    x: Stops,
+    y: Stops,
+}
+
+// Of one axis, where the hull starts, the cross and its narrower part; and where the narrower part ends, the
+// cross and the hull. Each is a whole number, so that no pixel's centre is near an edge of the triangles.
+//
+// They are not an array. An Adreno 620's driver keeps 2 MB for each pipeline whose shader picks from one, and
+// the compiler of a PowerVR D-Series (a Pixel 10 Pro XL, driver 6794074) reads the wrong element where that
+// of another array is the index.
+struct Stops {
+    starts: vec3f,
+    ends: vec3f,
+}
+
+// One of the six, in that order.
+fn stop(stops: Stops, at: u32) -> f32 {
+    let three = select(stops.starts, stops.ends, at >= 3u);
+    let nth = at % 3u;
+    return select(select(three.x, three.y, nth == 1u), three.z, nth == 2u);
 }
 
 // How far from each corner its curve goes along a side. A negative radius is that of a continuous
@@ -80,13 +96,13 @@ fn between_corners(edges: vec4f, ry: vec4f) -> vec4f {
     return edges + vec4f(0.0, max(y.x, y.y), 0.0, -max(y.z, y.w));
 }
 
-// Of one axis: where the hull starts, and so on. The corners at either end reach in by `corners`.
-fn stops(box: vec2f, corners: vec2f, limit: vec2f, hull: vec2f) -> array<f32, 6> {
+// The corners at either end reach in by `corners`.
+fn stops(box: vec2f, corners: vec2f, limit: vec2f, hull: vec2f) -> Stops {
     let start = clamp(ceil(max(box.x, limit.x)), hull.x, hull.y);
     let end = clamp(floor(min(box.y, limit.y)), start, hull.y);
     let narrow = clamp(ceil(box.x + corners.x), start, end);
     let narrow_end = clamp(floor(box.y - corners.y), narrow, end);
-    return array<f32, 6>(hull.x, start, narrow, narrow_end, end, hull.y);
+    return Stops(vec3f(hull.x, start, narrow), vec3f(narrow_end, end, hull.y));
 }
 
 fn span(quad: Quad) -> Span {
@@ -157,10 +173,10 @@ fn vs_main(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
     return exact(quad, span, on_screen(select(span.hull.xy, span.hull.zw, far)));
 }
 
-// One of 24 digits, from the left. In place of an array: the compiler of a PowerVR D-Series (a Pixel 10
-// Pro XL, driver 6794074) reads the wrong stop where one array's element is the index into another.
+// One of 24 digits, from the left.
 fn digit(digits: vec3<u32>, at: u32) -> u32 {
-    return (digits[at / 8u] >> (28u - 4u * (at % 8u))) & 15u;
+    let eight = select(select(digits.x, digits.y, at >= 8u), digits.z, at >= 16u);
+    return (eight >> (28u - 4u * (at % 8u))) & 15u;
 }
 
 // The hull without the cross, for `fs_box` and `fs_main`. The cross is that of the hole if there is
@@ -168,11 +184,11 @@ fn digit(digits: vec3<u32>, at: u32) -> u32 {
 // the cross's.
 @vertex
 fn vs_edge(@builtin(vertex_index) vertex: u32, quad: Quad) -> Fragment {
-    var span = span(quad);
+    let span = span(quad);
     let at = vertex % 24u;
     let x = digit(vec3<u32>(0x22335354u, 0x54533322u, 0x02010102u), at);
     let y = digit(vec3<u32>(0x01010222u, 0x33535454u, 0x53332202u), at);
-    return exact(quad, span, on_screen(vec2f(span.x[x], span.y[y])));
+    return exact(quad, span, on_screen(vec2f(stop(span.x, x), stop(span.y, y))));
 }
 
 struct Core {
@@ -188,11 +204,11 @@ struct Core {
 // ten for what its columns have below them and above.
 @vertex
 fn vs_core(@builtin(vertex_index) vertex: u32, quad: Quad) -> Core {
-    var span = span(quad);
+    let span = span(quad);
     let x = digit(vec3<u32>(0x14142323u, 0x32232300u, 0x00000000u), vertex);
     let y = digit(vec3<u32>(0x22333344u, 0x41112200u, 0x00000000u), vertex);
     var out: Core;
-    out.position = on_screen(vec2f(span.x[x], span.y[y]));
+    out.position = on_screen(vec2f(stop(span.x, x), stop(span.y, y)));
     out.mask = quad.mask;
     out.texel = -vec2<i32>(floor(span.outer.xy));
     out.colour = floor(quad.colour * 255.0 + 0.5);
@@ -207,7 +223,14 @@ fn vs_core(@builtin(vertex_index) vertex: u32, quad: Quad) -> Core {
 // Whole steps of 1/255, multiplied in integers. A blend of whole steps is a multiple of 1/255 of a
 // step, and 255 is odd, so no device has a tie to round its own way.
 fn shade(ink: vec4<u32>, alpha: u32) -> vec4f {
-    return vec4f((ink * alpha + 127u) / 255u) / 255.0;
+    return vec4f(per_255(ink * alpha)) / 255.0;
+}
+
+// `product / 255`, rounded, for a product of two numbers of steps. GPUs have no instruction that divides whole
+// numbers.
+fn per_255(product: vec4<u32>) -> vec4<u32> {
+    let more = product + 128u;
+    return (more + (more >> vec4<u32>(8u))) >> vec4<u32>(8u);
 }
 
 // The same as `fs_main` where that is all inside, in much less of a GPU's time.
@@ -217,7 +240,7 @@ fn fs_core(in: Core) -> @location(0) vec4f {
     let texel = textureLoad(texels, vec2<i32>(in.position.xy) + in.texel, 0);
     if in.mask == PICTURE { return texel; }
     let covered = u32(texel.r * 255.0 + 0.5);
-    let alpha = (covered * u32(in.colour.a) + 127u) / 255u;
+    let alpha = per_255(vec4<u32>(covered * u32(in.colour.a))).x;
     return shade(vec4<u32>(vec3<u32>(in.colour.rgb), 255u), alpha);
 }
 
@@ -228,44 +251,48 @@ fn box_coverage(centre: vec2f, box: vec4f) -> f32 {
     return part.x * part.y;
 }
 
-// How far a side of this length stands in, `reach` past the centre of a corner's curve toward its end.
-fn inset(reach: f32, across: f32, along: f32, side: f32) -> f32 {
-    let radius = abs(along);
-    if radius == 0.0 { return 0.0; }
-    let part = min(reach / radius, 1.0);
-    var by = 0.0;
-    if part > 0.0 { by = 1.0 - sqrt(1.0 - part * part); }
-    if along < 0.0 {
-        // Core Animation's continuous corner stands in further, by at most 1.7 % of its radius. This is
-        // within 0.2 % of it. Less of it is left on a side shorter than three radii, and none on one of two.
-        let at = clamp((0.55 - part) / 1.05, 0.0, 1.0);
-        let rest = 1.0 - at;
-        by += 0.4756 * at * at * rest * rest * rest * clamp(side / radius - 2.0, 0.0, 1.0);
-    }
-    return abs(across) * by;
+// How much of its radius a circle stands in at four places, each `reach` past its centre toward its end.
+fn circle(reach: vec4f, radius: f32) -> vec4f {
+    let part = clamp(reach / radius, vec4f(0.0), vec4f(1.0));
+    return 1.0 - sqrt(1.0 - part * part);
+}
+
+// How much further Core Animation's continuous corners stand in than their circles at height `y`: at most 1.7 %
+// of their radius, and within 0.2 % of it. First the left side, whose corners are the first and the last, and
+// then the right one. Less of it is left on a side shorter than three radii, and none on one of two.
+fn further(y: f32, box: vec4f, rx: vec4f, ry: vec4f, radius: vec4f) -> vec2f {
+    let past = (abs(ry) + vec4f(box.yy - y, y - box.ww)) / radius;
+    let at = clamp((0.55 - past) / 1.05, vec4f(0.0), vec4f(1.0));
+    let rest = 1.0 - at;
+    let whole = clamp((box.w - box.y) / radius - 2.0, vec4f(0.0), vec4f(1.0));
+    let by = 0.4756 * at * at * rest * rest * rest * whole * max(-rx, vec4f(0.0));
+    return max(by.xy, by.wz);
 }
 
 // The covered part of the pixel by Gauss's four-point rule over y. Each sample's extent in x
-// is exact. It is accurate where a side's inset changes slowly with y: a side nearer upright
-// than level.
+// is exact for a circle, and what a continuous corner adds changes evenly in the pixel. It is accurate where a
+// side's inset changes slowly with y: a side nearer upright than level. A loop over the four would be an array
+// for an Adreno 620's driver, as in `Stops`.
 fn strips(centre: vec2f, box: vec4f, rx: vec4f, ry: vec4f) -> f32 {
     let top = max(centre.y - 0.5, box.y);
-    let height = min(centre.y + 0.5, box.w) - top;
-    if height <= 0.0 { return 0.0; }
-    var at = array<f32, 4>(0.069431844, 0.330009478, 0.669990522, 0.930568156);
-    var weight = array<f32, 4>(0.173927423, 0.326072577, 0.326072577, 0.173927423);
-    var area = 0.0;
-    let side = box.w - box.y;
-    let along = abs(ry);
-    for (var i = 0u; i < 4u; i++) {
-        let y = top + height * at[i];
-        let left = box.x + max(
-            inset(box.y + along.x - y, rx.x, ry.x, side), inset(y - box.w + along.w, rx.w, ry.w, side));
-        let right = box.z - max(
-            inset(box.y + along.y - y, rx.y, ry.y, side), inset(y - box.w + along.z, rx.z, ry.z, side));
-        area += weight[i] * clamp(min(centre.x + 0.5, right) - max(centre.x - 0.5, left), 0.0, 1.0);
-    }
-    return area * height;
+    let height = max(min(centre.y + 0.5, box.w) - top, 0.0);
+    // A corner that has no radius along this side has no curve.
+    let round = ry != vec4f(0.0);
+    let radius = select(vec4f(1.0), abs(ry), round);
+    let wide = select(vec4f(0.0), abs(rx), round);
+    let first = further(top, box, rx, ry, radius);
+    let more = further(top + height, box, rx, ry, radius) - first;
+
+    let part = vec4f(0.069431844, 0.330009478, 0.669990522, 0.930568156);
+    let y = top + height * part;
+    let left = box.x + first.x + more.x * part + max(
+        wide.x * circle(box.y + abs(ry.x) - y, radius.x), wide.w * circle(y - box.w + abs(ry.w), radius.w));
+    let right = box.z - first.y - more.y * part - max(
+        wide.y * circle(box.y + abs(ry.y) - y, radius.y), wide.z * circle(y - box.w + abs(ry.z), radius.z));
+    let inside = clamp(
+        min(vec4f(centre.x + 0.5), right) - max(vec4f(centre.x - 0.5), left), vec4f(0.0), vec4f(1.0));
+    let area = inside * vec4f(0.173927423, 0.326072577, 0.326072577, 0.173927423);
+    return (area.x + area.y + area.z + area.w) * height;
 }
 
 // The cell of a mask for one at `cell` when some are repeated: the column and the row that are, and
@@ -284,8 +311,9 @@ fn coverage(centre: vec2f, box: vec4f, rx: vec4f, ry: vec4f) -> f32 {
                   centre.x - box.z + wide.z, box.x + wide.w - centre.x) + 0.5;
     let y = vec4f(box.y + high.x - centre.y, box.y + high.y - centre.y,
                   centre.y - box.w + high.z, centre.y - box.w + high.w) + 0.5;
-    let near = (x > wide - reaches(rx)) & (y > high - reaches(ry))
-        & (wide > vec4f(0.0)) & (high > vec4f(0.0));
+    // A continuous corner's curve starts half a radius before its circle.
+    let near = (x > min(rx * 0.5, vec4f(0.0))) & (y > min(ry * 0.5, vec4f(0.0)))
+        & (rx != vec4f(0.0)) & (ry != vec4f(0.0));
     if !any(near) { return box_coverage(centre, box); }
     // The curve's normal, from the gradient of its ellipse: strips cross the side it faces.
     let across = select(vec4f(1.0), rx, near);
@@ -384,6 +412,9 @@ fn is_inside(in: Fragment) -> bool {
 
 // The same as `fs_main` for boxes, and for pictures that have their box's pixels. Some GPUs work out every
 // branch of a shader, taken or not, and these are most of what `fs_core` leaves.
+//
+// It should not grow. An Adreno 620 took an eighth longer for every frame once about 50 more instructions of
+// SPIR-V were in it, also when no pixel reached them.
 @fragment
 fn fs_box(in: Fragment) -> @location(0) vec4f {
     let centre = in.position.xy;
@@ -449,7 +480,7 @@ fn fs_main(in: Fragment) -> @location(0) vec4f {
             part = 1.0;
         } else {
             let covered = select(loaded.r, 255u - loaded.r, inset);
-            part = f32((covered * u32(in.colour.a * 255.0 + 0.5) + 127u) / 255u) / 255.0;
+            part = f32(per_255(vec4<u32>(covered * u32(in.colour.a * 255.0 + 0.5))).x) / 255.0;
         }
     }
     if !inside {

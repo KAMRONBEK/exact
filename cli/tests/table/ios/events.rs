@@ -578,7 +578,10 @@ fn select_reports_formats_on_the_web_and_linux() {
     }
     let refused = check("windows", source).findings;
     let mut messages = refused.iter().map(|f| &f.message);
-    assert!(messages.any(|m| m.contains("event Select")), "{refused:?}");
+    assert!(
+        messages.any(|m| m.contains("event `select`")),
+        "{refused:?}"
+    );
 }
 
 #[test]

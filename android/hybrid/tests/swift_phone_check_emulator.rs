@@ -9,6 +9,9 @@
 //! created and deleted arm64-v8a Android emulator, and runs all 12 `app-library/fixtures/net_rules.rs`
 //! rules plus the full `exact-library-swift-fixture` suite natively on the same Android emulator.
 
+#[path = "../../../tools/browser/cargo.rs"]
+mod cargo;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::PathBuf;
@@ -395,27 +398,23 @@ const APP_SWIFT: &str = include_str!("fixtures/swift_phone_check.swift");
 #[ignore = "builds standalone release Swift Android APK (dev.exact.appcode) in target/phone-check/android-swift and verifies all 20 checks plus all 12 net_rules and fixture tests on a fresh emulator"]
 fn swift_standalone_release_phone_check_and_net_rules_on_android_emulator() {
     let root = repo_root();
-    let status = Command::new("cargo")
-        .args([
-            "build",
-            "--offline",
-            "--manifest-path",
-            root.join("Cargo.toml").to_str().unwrap(),
-            "--profile",
-            "host-dev",
-            "--bins",
-            "-p",
-            "exact-android-tool",
-            "-p",
-            "contract",
-            "-p",
-            "exact-core-link",
-            "-p",
-            "exact-js-ts-build",
-        ])
-        .status()
-        .expect("build host-dev tools");
-    assert!(status.success(), "building host-dev tools failed");
+    let tools = cargo::artifacts(Command::new("cargo").args([
+        "build",
+        "--offline",
+        "--manifest-path",
+        root.join("Cargo.toml").to_str().unwrap(),
+        "--profile",
+        "host-dev",
+        "--bins",
+        "-p",
+        "exact-android-tool",
+        "-p",
+        "contract",
+        "-p",
+        "exact-core-link",
+        "-p",
+        "exact-js-ts-build",
+    ]));
 
     let dir = tempfile::tempdir().unwrap();
     let app_dir = dir.path().join("phone-check-swift");
@@ -482,7 +481,7 @@ let package = Package(
         }
     }
     fs::copy(
-        root.join("target/host-dev/exact-ts-build"),
+        &tools["exact-ts-build"],
         ts_tools_dir.join("bin/exact-ts-build"),
     )
     .expect("stage exact-ts-build");

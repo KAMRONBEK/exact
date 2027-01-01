@@ -471,6 +471,7 @@ export async function* single() {
     }
     fs::write(dir.path().join("app.contract"), with_notes(page)).unwrap();
     passes(dir.path(), suite);
+    passes_on(dir.path(), suite, Some("macos"));
 }
 
 fn with_notes(page: &str) -> String {
@@ -565,6 +566,7 @@ fn the_guides_examples_pass() {
     let collection = with_notes(&page);
     let collected = app(&collection, &script, &module);
     passes(collected.path(), &suite);
+    passes_on(collected.path(), &suite, Some("macos"));
 
     let rows = section("Follow a stream in each row");
     let keyed = app(&block(rows, "contract"), &script, &module);

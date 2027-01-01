@@ -54,6 +54,12 @@ fn widget_package(
 }
 
 impl Packages {
+    /// Only a window running app.ts needs the Swift adapter and the Rust iterator.
+    pub fn select_mac_streams(&mut self, archive: &mut crate::build::CoreArchivePlan) {
+        self.script_streams &= archive.ibex_carrier;
+        archive.script_streams = self.script_streams;
+    }
+
     pub(super) fn select_mac_handlers(
         &mut self,
         app: &Path,

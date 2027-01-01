@@ -216,6 +216,63 @@ fn a_wrapping_column_keeps_the_lines_by_its_ratio_in_a_row() {
     );
 }
 
+/// A minimum in pixels that decides an item's width keeps the lines and the percentage gap by its
+/// ratio, as a width in pixels does, in a row that its own column gives the same height, and not in a
+/// higher one. A minimum below the width does not in a centred row, nor does a percentage in a row
+/// that is a line of a wrapping column. Both browsers lay it out so.
+#[test]
+fn an_item_at_its_minimum_width_keeps_the_layout_by_its_ratio() {
+    let sized = |width, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), px(height)];
+        node(s, vec![])
+    };
+    let of_basis = |basis, minimum| {
+        let mut s = flex(FlexDirection::Column);
+        s.aspect_ratio = Some(AspectRatio::new(3., 1.));
+        s.flex_basis = px(basis);
+        s.min_size[0] = minimum;
+        s
+    };
+    let mut stretched = flex(FlexDirection::Column);
+    stretched.size = [px(51.), px(100.)];
+    let mut centred = stretched.clone();
+    centred.align_items = AlignItems::Center;
+    let last = |around: &BoxStyle, item: &BoxStyle, kids: Vec<Node>, beside| {
+        let row = vec![node(item.clone(), kids), sized(3., beside)];
+        let root = node(around.clone(), vec![node(flex(FlexDirection::Row), row)]);
+        let [cold, general, turn] = LAYOUTS.map(|solve| boxes(&solve(&root)));
+        assert_eq!(cold, general);
+        assert_eq!(turn, general);
+        general[general.len() - 2]
+    };
+    let wrapped = |around: &BoxStyle, mut item: BoxStyle, beside| {
+        item.flex_wrap = FlexWrap::Wrap;
+        let first = node(style(Display::Block), vec![sized(8., 16.)]);
+        let kids = vec![first, node(style(Display::Block), vec![])];
+        last(around, &item, kids, beside)
+    };
+    let mut at_maximum = of_basis(30., px(20.));
+    at_maximum.max_size[0] = px(20.);
+    for around in [&stretched, &centred] {
+        for item in [&of_basis(10., px(20.)), &at_maximum] {
+            assert_eq!(wrapped(around, item.clone(), 5.), [14., 0., 6., 0.]);
+            assert_eq!(wrapped(around, item.clone(), 40.), [0., 16., 20., 0.]);
+            let mut gap = item.clone();
+            gap.gap[1] = LengthValue::Percent(0.5);
+            let kids = || vec![sized(8., 4.), sized(8., 4.)];
+            assert_eq!(last(around, &gap, kids(), 5.)[1], 7.328125);
+            assert_eq!(last(around, &gap, kids(), 40.)[1], 24.);
+        }
+    }
+    let below = of_basis(20., px(0.));
+    assert_eq!(wrapped(&centred, below, 5.), [0., 16., 20., 0.]);
+    let mut lines = stretched.clone();
+    lines.flex_wrap = FlexWrap::Wrap;
+    let percentage = of_basis(10., LengthValue::Percent(0.4));
+    assert_eq!(wrapped(&lines, percentage, 5.)[..2], [0., 16.]);
+}
+
 /// A percentage gap between an item's lines follows the height by the item's ratio, 13⅓px here. The
 /// item keeps it where it is already as high as the row gets, at a percentage width too if the row
 /// has a given width. Both browsers lay it out so.

@@ -213,7 +213,7 @@ fn seeded_a_menu_stands_at_its_named_box_and_then_at_its_button() {
     let buttons: Vec<_> = menu
         .buttons
         .iter()
-        .map(|(_, b)| [b.x, b.y, b.w, b.h])
+        .map(|(_, b, _)| [b.x, b.y, b.w, b.h])
         .collect();
     assert_eq!(buttons, [[x, y, w, h]]);
     // The box leaves while the menu is open.

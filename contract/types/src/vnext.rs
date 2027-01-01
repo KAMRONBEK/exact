@@ -88,6 +88,7 @@ pub(crate) fn check_root(
     for (c, ct) in file.components.iter().zip(&types.components).skip(1) {
         let scope = types.component_scope(c, ct);
         uses::walk_uses(&c.view, &scope, types, file, &index, true, sink);
+        crate::stores::check_arguments(file, c, &scope, types, sink);
     }
     routes::check_params(file, types, &index, sink);
     let independent = sink.errors.len();
@@ -136,6 +137,7 @@ pub(crate) fn check_root(
     });
     let root = &file.components[0];
     uses::walk_uses(&root.view, &scope, types, file, &index, true, sink);
+    crate::stores::check_arguments(file, root, &scope, types, sink);
     for b in root.provider_bindings() {
         sink.keep(infer(&b.expr, &scope, &types.shapes));
     }

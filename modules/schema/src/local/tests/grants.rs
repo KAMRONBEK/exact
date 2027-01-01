@@ -1181,3 +1181,31 @@ fn process_speech_needs_playback_and_speech_only_on_mac() {
         );
     }
 }
+
+#[test]
+fn background_url_session_needs_an_approved_ios_launch_provider() {
+    let app = App::new();
+    let grant = "app.background-url-session";
+    let both = format!("{grant}\n  requires app.launch");
+    let mut doc = serde_json::json!({"packages":["local/scanner"], "grants":[grant,"app.launch"]});
+    let error = provider_release(&app, grant, &doc).unwrap_err();
+    assert!(error.contains("requires app.launch"), "{error}");
+    provider_release(&app, &both, &doc).unwrap();
+    for target in Target::ALL {
+        if target != Target::Ios {
+            let error = load(&app.0, "local/scanner", target).unwrap_err();
+            assert!(
+                error.contains("app.background-url-session requires iOS"),
+                "{error}"
+            );
+        }
+    }
+    let error = provider_release(&app, "app.launch", &doc).unwrap_err();
+    assert!(
+        error.contains("Remove app.background-url-session"),
+        "{error}"
+    );
+    doc["grants"] = serde_json::json!(["app.launch"]);
+    let error = provider_release(&app, &both, &doc).unwrap_err();
+    assert!(error.contains("Add app.background-url-session"), "{error}");
+}

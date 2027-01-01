@@ -36,6 +36,17 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
         base_now,
         b"swift-v1",
     );
+    let mut cfg: HostConfig = serde_json::from_slice(&cfg).unwrap();
+    let script = b"embedded";
+    fs::write(cfg.embedded_dir.join("app.ibc"), script).unwrap();
+    cfg.embedded_assets.insert(
+        "app.ibc".into(),
+        Blob {
+            sha256: sha256(script),
+            bytes: script.len() as u64,
+        },
+    );
+    let cfg = serde_json::to_vec(&cfg).unwrap();
     let v2 = build_signed_bundle(&keys, 2, base_now + 100, b"swift-v2");
     let v2_meta = SignedUpdateMetadata {
         root_chain: v2.root_chain.clone(),
@@ -100,7 +111,7 @@ fn swift_delivery_host_streams_bounded_update_refuses_redirects_and_rolls_back()
     let updates = [
         signed_v3,
         signed_v4,
-        build_signed_bundle(&keys, 5, base_now + 110, b"unlinked"),
+        build_release(&keys, 5, base_now + 110, b"unlinked", Some(b"new")),
         build_release(&keys, 6, base_now + 110, b"linked", Some(b"good")),
         build_release(&keys, 7, base_now + 110, b"unlinked", Some(b"new")),
         build_release(&keys, 8, base_now + 110, b"new plan", Some(b"throws")),
@@ -576,7 +587,7 @@ public func exactSwiftVerifyDelivery(
   if let missingIbcHost = try? DeliveryHost(configJSON: cfg) {
     let pairOwner = NSObject()
     DeliveryHost.attach(missingIbcHost, to: pairOwner)
-    guard DeliveryHost.loadPlanAndAsset(attachedTo: pairOwner, planName: "app.plan", assetName: "app.ibc") == nil,
+    guard DeliveryHost.loadPlanAndAsset(attachedTo: pairOwner, planName: "app.plan", assetName: "missing.ibc") == nil,
       DeliveryHost.attached(to: pairOwner) == nil
     else { return -47 }
   } else { return -48 }
@@ -625,7 +636,11 @@ public func exactSwiftVerifyDelivery(
     DeliveryHost.attach(candidate, to: owner)
     defer { DeliveryHost.detach(from: owner) }
     if index == 0 {
-      guard DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == finalAsset,
+      var pinned: Data?
+      guard DeliveryHost.originPlanPath(attachedTo: owner, name: "app.plan", withScript: true,
+        pinScript: { pinned = $0 }) == nil, pinned == nil,
+        !candidate.runsStaged,
+        DeliveryHost.loadPlan(attachedTo: owner, name: "app.plan") == finalAsset,
         DeliveryHost.attached(to: owner) === candidate
       else { return -63 }
       continue

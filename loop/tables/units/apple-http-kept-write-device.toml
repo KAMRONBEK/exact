@@ -1,0 +1,18 @@
+check = "cargo test -p exact-apple-session --test failed_write -- --ignored --exact kept::ios_device_kept_writes --nocapture"
+
+builds = "Compile and sign the UIKit app that the test kills."
+exclusive = ["build-directory"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-session"
+paths = ["apple/transport", "apple/tests/failed_write.rs", "apple/tests/failed_write"]
+requires = [
+    "xcrun --find devicectl",
+    'test -n "$EXACT_TEST_IPHONE"',
+    'test -n "$EXACT_TEST_SIGN_IDENTITY"',
+    'test -f "$EXACT_TEST_PROVISIONING_PROFILE"',
+]
+
+reason = "Kill the app on a connected iPhone or iPad while it keeps a write, and check what the next launch finds. Start it in the Mac's desktop session, where codesign can use the login keychain."

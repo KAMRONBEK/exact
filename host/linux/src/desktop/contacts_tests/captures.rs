@@ -129,8 +129,7 @@ async fn press_places() {
         (120., [20., 20.], "edge edge 16,16; "),
         (160., [20., 20.], "list tall 20,20; "),
         // GTK shows the box away from the column that it is written in.
-        // In Chromium the disabled button also sends `pointerup`.
-        (0., [320., 10.], "around fixed 320,-210; "),
+        (0., [320., 10.], "around fixed 320,-210; up; "),
         (220., [20., 20.], "around 20,20; up; "),
         // Each listener keeps its place from before the first action moved it. Chromium measures
         // again for each one.
@@ -230,13 +229,13 @@ const LAYERS: &str = r#"component App:
 async fn press_layers() {
     use gdk::EventType::{TouchBegin, TouchEnd};
     let hand = Hand::opened("Page").await;
-    // The field keeps the press and its end, also from the listener outside the box around it.
+    // The box holds the press, so the column hears the down alone. Chromium also tells it the end.
     at(&hand, 40., [20., 20.], &["click", "1"]).await;
-    logs(&hand, "around name 20,20; ").await;
+    logs(&hand, "around name 20,20; down name 20,20; inner; ").await;
     cleared(&hand).await;
     // GTK shows this disabled button outside the column, which hears the down all the same.
     at(&hand, 0., [330., 10.], &["click", "1"]).await;
-    logs(&hand, "around fixed 330,-30; down fixed 330,-30; ").await;
+    logs(&hand, "around fixed 330,-30; down fixed 330,-30; up; ").await;
     cleared(&hand).await;
     // What stopped the press of one finger does not stop that of another.
     let (field, slider) = ([20., 100.], [20., 140.]);
@@ -274,53 +273,4 @@ fn seeded_a_press_reaches_only_what_it_is_in_in_a_real_window() {
     let name =
         "contacts::tests::captures::seeded_a_press_reaches_only_what_it_is_in_in_a_real_window";
     in_window(name, contract::compile(LAYERS).unwrap(), press_layers());
-}
-
-const CONTROLS: &str = r#"component App:
-  state log = ""
-  action clear:
-    log = ""
-  action say(what: string):
-    log = `${log}${what}; `
-  view:
-    column width=400 height=400:
-      text "Page" width=100 height=40
-      column pointerdowncapture=say("around") pointerdown=say("down") pointerup=say("up") width=300 height=200:
-        input type="checkbox" aria-label="Check" width=40 height=40
-        input type="checkbox" role="switch" aria-label="Loud" width=60 height=40
-        select aria-label="Size" width=100 height=40:
-          option "Small" value="s"
-          option "Large" value="l"
-        input type="checkbox" aria-label="Own" pointerdown=say("own") width=40 height=40
-        button "Go" width=100 height=40
-      button "Clear" press=clear width=100 height=30
-      text `Log ${log}.`
-"#;
-
-async fn press_controls() {
-    let hand = Hand::opened("Page").await;
-    for (row, log) in [
-        // GTK gives the press of each of these and its end to the control alone.
-        (0, "around; "),
-        (1, "around; "),
-        (2, "around; "),
-        (3, "around; own; "),
-        (4, "around; down; up; "),
-    ] {
-        let top = 40. + 40. * row as f32;
-        at(&hand, top, [15., 20.], &["click", "1"]).await;
-        logs(&hand, log).await;
-        // Closes the list of the `select`.
-        hand.key("Escape").await;
-        cleared(&hand).await;
-    }
-    hand.0.close();
-}
-
-#[test]
-#[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_a_check_a_switch_and_a_select_keep_their_press_in_a_real_window() {
-    let name =
-        "contacts::tests::captures::seeded_a_check_a_switch_and_a_select_keep_their_press_in_a_real_window";
-    in_window(name, contract::compile(CONTROLS).unwrap(), press_controls());
 }

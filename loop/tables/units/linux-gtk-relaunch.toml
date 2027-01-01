@@ -1,6 +1,7 @@
 check = '''
+set -e
+dbus-run-session -- xvfb-run -a cargo test --locked -p exact-linux --test desktop --features documents,local,sends,tray,commands -- --ignored --test-threads=1 relaunch::
 dbus-run-session -- xvfb-run -a sh -ec '
-cargo test --locked -p exact-linux --test desktop --features documents,local,sends,tray,commands -- --ignored --test-threads=1 relaunch::
 cargo test --locked -p exact-linux --lib --features documents,origin,script-actor,tray,signed-network,desktop-script-app-code,app-code-life,app-code-timers -- --include-ignored --test-threads=1 actor::tests::a_second_launch actor::tests::a_first_launch actor::tests::a_launch_connects actor::tests::app_rs_beside actor::tests::a_client_signs_in_and_out_beside_a_document_store actor::tests::an_update_without updates::tests::a_launch_that_cannot updates::tests::an_update_shows updates::tests::a_presenter_refuses
 cargo test --locked -p exact-linux --lib --features app-code,commands,query-motion,reads -- --include-ignored --test-threads=1 app_code::tests entry::tests::verify_refuses
 cargo test --locked -p exact-linux --lib --features documents-host,app-code,script-actor documents::a_presenter_without

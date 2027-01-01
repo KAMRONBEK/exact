@@ -17,6 +17,8 @@ use std::path::Path;
 /// Returns `Some(sources)` when compiled app code is packed in the APK, or `None` otherwise.
 pub(super) fn check(
     options: &HybridVerifyOptions,
+    // The WebSockets of `dataActor` use the client of a compiled library.
+    actor_sockets: bool,
     plan: &Plan,
     entries: &HashMap<&str, &[u8]>,
     dex: &HashSet<String>,
@@ -38,7 +40,7 @@ pub(super) fn check(
             "APK without compiled app code leaked exact.android.LibraryServicesNative in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibraryServicesStubKt") =>
             "DEX leaked compile-only exact.android.LibraryServicesStubKt");
-        reject_if!(dex.contains("exact.android.LibrarySocketsNative") =>
+        reject_if!(!actor_sockets && dex.contains("exact.android.LibrarySocketsNative") =>
             "APK without compiled app code leaked exact.android.LibrarySocketsNative in DEX (violates P9)");
         reject_if!(dex.contains("exact.android.LibrarySocketsStubKt") =>
             "DEX leaked compile-only exact.android.LibrarySocketsStubKt");
@@ -179,39 +181,49 @@ mod tests {
         let no_dex = HashSet::new();
         let no_exports = HashSet::new();
         assert_eq!(
-            check(&options, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
+            check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
             None
         );
 
         let leaked_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
+        assert!(check(
+            &options,
+            false,
+            &plan,
+            &empty,
+            &leaked_dex,
+            &no_exports,
+            &tools
+        )
+        .unwrap_err()
+        .contains("violates P9"));
+
+        let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
         assert!(
-            check(&options, &plan, &empty, &leaked_dex, &no_exports, &tools)
+            check(&options, false, &plan, &empty, &no_dex, &leaked_jni, &tools)
                 .unwrap_err()
                 .contains("violates P9")
         );
 
-        let leaked_jni = HashSet::from(["Java_exact_android_AppCodeNative_install"]);
-        assert!(check(&options, &plan, &empty, &no_dex, &leaked_jni, &tools)
-            .unwrap_err()
-            .contains("violates P9"));
-
         let dev = HashSet::from([DEV_CLASS.to_owned()]);
-        assert!(check(&options, &plan, &empty, &dev, &no_exports, &tools)
-            .unwrap_err()
-            .contains("development build"));
+        assert!(
+            check(&options, false, &plan, &empty, &dev, &no_exports, &tools)
+                .unwrap_err()
+                .contains("development build")
+        );
         let shared = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             host_dev: true,
             ..Default::default()
         };
-        assert!(check(&shared, &plan, &empty, &dev, &no_exports, &tools).is_err());
+        assert!(check(&shared, false, &plan, &empty, &dev, &no_exports, &tools).is_err());
         let edits = HybridVerifyOptions {
             app_dir: options.app_dir.clone(),
             expect_app_code_dev: true,
             ..Default::default()
         };
-        assert!(check(&edits, &plan, &empty, &dev, &no_exports, &tools).is_ok());
-        assert!(check(&edits, &plan, &empty, &no_dex, &no_exports, &tools).is_err());
+        assert!(check(&edits, false, &plan, &empty, &dev, &no_exports, &tools).is_ok());
+        assert!(check(&edits, false, &plan, &empty, &no_dex, &no_exports, &tools).is_err());
 
         // With app.rs: missing libexact_app_code.so fails when plan uses it, passes when plan
         // uses none of its sources; valid lib + DEX + JNI passes.
@@ -221,24 +233,36 @@ mod tests {
         )
         .unwrap();
         assert_eq!(
-            check(&options, &unused_plan, &empty, &no_dex, &no_exports, &tools).unwrap(),
+            check(
+                &options,
+                false,
+                &unused_plan,
+                &empty,
+                &no_dex,
+                &no_exports,
+                &tools
+            )
+            .unwrap(),
             None
         );
-        assert!(check(&options, &plan, &empty, &no_dex, &no_exports, &tools)
-            .unwrap_err()
-            .contains("missing"));
+        assert!(
+            check(&options, false, &plan, &empty, &no_dex, &no_exports, &tools)
+                .unwrap_err()
+                .contains("missing")
+        );
 
         let with_lib = HashMap::from([(LIB, &b"elf"[..])]);
         let with_dex = HashSet::from([NATIVE_CLASS.to_owned()]);
         let with_jni = HashSet::from(JNI_EXPORTS);
         assert_eq!(
-            check(&options, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
+            check(&options, false, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap(),
             Some(vec!["greeting".into()])
         );
         // Non-Kotlin APK must not carry the Kotlin DEX loader class (P9).
         let leaked_kt_dev = HashSet::from([NATIVE_CLASS.to_owned(), KOTLIN_DEV_CLASS.to_owned()]);
         assert!(check(
             &options,
+            false,
             &plan,
             &with_lib,
             &leaked_kt_dev,
@@ -255,6 +279,7 @@ mod tests {
         };
         assert!(check(
             &options,
+            false,
             &plan,
             &with_lib,
             &with_dex,
@@ -271,8 +296,10 @@ mod tests {
             "val exactApp = exactExport(::Notes, \"greeting\")\n",
         )
         .unwrap();
-        let missing_keep =
-            check(&options, &plan, &with_lib, &with_dex, &with_jni, &tools).unwrap_err();
+        let missing_keep = check(
+            &options, false, &plan, &with_lib, &with_dex, &with_jni, &tools,
+        )
+        .unwrap_err();
         assert!(missing_keep.contains("JniBridge"), "{missing_keep}");
         let kotlin_dex = HashSet::from([
             NATIVE_CLASS.to_owned(),
@@ -281,7 +308,16 @@ mod tests {
             "ExactAppEntry".to_owned(),
         ]);
         assert_eq!(
-            check(&options, &plan, &with_lib, &kotlin_dex, &with_jni, &tools).unwrap(),
+            check(
+                &options,
+                false,
+                &plan,
+                &with_lib,
+                &kotlin_dex,
+                &with_jni,
+                &tools
+            )
+            .unwrap(),
             Some(vec!["greeting".into()])
         );
     }

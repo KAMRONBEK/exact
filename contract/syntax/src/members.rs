@@ -52,6 +52,26 @@ impl Splice {
             sequences: c.sequences.len(),
         }
     }
+
+    /// Where this place is once `block` is spliced in at `at`. `below` says that this line stands
+    /// below the block's, which the counts cannot where no member is between the two.
+    fn shift(&mut self, at: Splice, block: &Component, below: bool) {
+        let sizes = Splice::after(block);
+        for (own, at, size) in [
+            (&mut self.states, at.states, sizes.states),
+            (&mut self.persist, at.persist, sizes.persist),
+            (&mut self.derives, at.derives, sizes.derives),
+            (&mut self.resources, at.resources, sizes.resources),
+            (&mut self.mutations, at.mutations, sizes.mutations),
+            (&mut self.actions, at.actions, sizes.actions),
+            (&mut self.tasks, at.tasks, sizes.tasks),
+            (&mut self.sequences, at.sequences, sizes.sequences),
+        ] {
+            if *own > at || (below && *own == at) {
+                *own += size;
+            }
+        }
+    }
 }
 
 /// A component's members files and the names they share (D5).
@@ -115,10 +135,20 @@ pub fn declared(c: &Component) -> impl Iterator<Item = (&str, bool, Span)> {
         .chain(c.resources.iter().map(|r| plain((&r.name, r.span))))
         .chain(c.mutations.iter().map(|m| plain((&m.name, m.span))))
         .chain(c.actions.iter().map(|a| (a.name.as_str(), true, a.span)))
+        .chain((c.stores.owned.iter()).map(|s| plain((&s.alias, s.span))))
 }
 
-/// Insert `block`'s members into `host` where `at` says. Lines are spliced
-/// last first, so each `at`, counted among the host's own members, holds.
+/// Insert the members of the file that `line` of `host`'s `members` lines names. Lines are
+/// spliced last first, so each place, counted among the host's own members, holds.
+pub fn splice_line(host: &mut Component, line: usize, block: Component) {
+    let at = host.members.lines[line].at;
+    for used in &mut host.stores.owned {
+        used.at.shift(at, &block, used.below > line);
+    }
+    splice(host, at, block);
+}
+
+/// Insert `block`'s members into `host` where `at` says.
 pub fn splice(host: &mut Component, at: Splice, block: Component) {
     fn put<T>(into: &mut Vec<T>, at: usize, items: Vec<T>) {
         into.splice(at..at, items);

@@ -887,7 +887,9 @@ pub(super) fn open(
         .as_ref()
         .filter(|paint| !*live || paint.routed())
     {
-        page.uniform_paint |= paint.mark(plan, site.0 as usize, &mut attrs);
+        let marked = paint.mark(plan, site.0 as usize, &mut attrs);
+        page.uniform_paint |= marked;
+        page.initial_uniform_owner |= marked && hero_visible;
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {

@@ -205,3 +205,53 @@ fn a_scrollbar_that_takes_more_than_an_item_has_does_not_enlarge_it() {
         }
     }
 }
+
+/// A grid whose scrollbars take no room is laid out as one that hides what does not fit, and
+/// scrolls as far: 20px beyond its width and 10px beyond its height.
+#[test]
+fn a_grid_without_room_for_scrollbars_scrolls_as_a_hidden_one() {
+    type Around = fn(BoxStyle, Vec<Node>) -> Node;
+    let around: [Around; 4] = [
+        |grid, items| node(style(Display::Block), vec![node(grid, items)]),
+        |grid, items| node(style(Display::Flex), vec![node(grid, items)]),
+        |grid, items| node(columns(Display::Grid, &[100.]), vec![node(grid, items)]),
+        |mut grid, items| {
+            grid.position = Position::Absolute;
+            let mut around = style(Display::Block);
+            around.position = Position::Relative;
+            node(around, vec![node(grid, items)])
+        },
+    ];
+    for (which, around) in around.into_iter().enumerate() {
+        let page = |overflow| {
+            let mut grid = columns(Display::Grid, &[60., 60.]);
+            grid.size = [px(100.), px(20.)];
+            grid.overflow = overflow;
+            let mut item = style(Display::Block);
+            item.size[1] = px(30.);
+            around(grid, vec![node(item.clone(), vec![]), node(item, vec![])])
+        };
+        let hidden = solve_and_charge(&page([Overflow::Hidden; 2]), u32::MAX).1;
+        for overflow in [
+            [Overflow::Auto; 2],
+            [Overflow::Auto, Overflow::Hidden],
+            [Overflow::Hidden, Overflow::Scroll],
+        ] {
+            let page = page(overflow);
+            for layout in LAYOUTS {
+                let tree = layout(&page);
+                let root = &tree.fragments[tree.root.0 as usize];
+                let child = root.children.iter().next().unwrap();
+                let grid = &tree.fragments[child.fragment.0 as usize];
+                let extent = grid.scroll.as_ref().unwrap().overflow;
+                assert_eq!(
+                    [extent.width, extent.height],
+                    [120, 30].map(units),
+                    "{which}"
+                );
+            }
+            let charges = solve_and_charge(&page, u32::MAX).1;
+            assert_eq!(charges, hidden, "declined {which} {overflow:?}");
+        }
+    }
+}

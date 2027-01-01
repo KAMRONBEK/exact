@@ -721,6 +721,7 @@ fn next_is_continued_attr_only(lines: &[&str], start: usize, parent_indent: usiz
             | "for"
             | "empty"
             | "component"
+            | "store"
             | "source"
             | "api"
             | "test"

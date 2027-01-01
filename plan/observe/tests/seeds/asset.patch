@@ -1,11 +1,11 @@
 --- a/delivery/src/lib.rs
 +++ b/delivery/src/lib.rs
-@@ -775,7 +775,7 @@
+@@ -850,7 +850,7 @@
  pub fn plan_asset_names(manifest: &BundleManifest) -> impl Iterator<Item = &'static str> + '_ {
      FEATURE_HOSTS
          .iter()
 -        .filter(|h| h.target == manifest.target)
 +        .filter(|h| h.target == manifest.target && manifest.target != "android-arm64")
-         .map(|h| h.asset)
-         .chain(
-             ["hello.plan", "origin.plan"]
+         .map(|h| {
+             if h.name == MAC_HOST {
+                 mac_plan_name(&manifest.linked_capabilities)

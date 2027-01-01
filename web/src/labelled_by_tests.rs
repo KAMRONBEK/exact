@@ -1274,3 +1274,139 @@ fn repeated_alert_actions_do_not_need_scoped_ids() {
     let plan = crate::plan::Plan::new(&compiled);
     assert!(!crate::projection::nodes::scoped_ids(&plan));
 }
+
+#[test]
+fn duplicate_ids_name_the_mounted_calls_or_rows() {
+    let component = r#"component Item(value: string):
+  view:
+    text value id=`menu-${value}`
+component Box(names: string[]):
+  slot
+  view:
+    column:
+      for name in names key=name:
+        children
+"#;
+    for (body, lines) in [
+        ("Item(value=\"one\")\n      Item(value=\"one\")", [4, 5]),
+        (
+            r#"Box(names=["a"]):
+        Item(value="one")
+      Box(names=["b"]):
+        Item(value="one")"#,
+            [4, 6],
+        ),
+        (
+            r#"Box(names=["a"]):
+        Item(value="one")
+        Item(value="one")
+      Box(names=["b"]):
+        Item(value="two")"#,
+            [5, 6],
+        ),
+        (
+            r#"Box(names=["a", "b"]):
+        Item(value="one")
+      Box(names=["c"]):
+        Item(value="two")"#,
+            [10, 10],
+        ),
+    ] {
+        let source = format!("component App:\n  view:\n    column:\n      {body}\n{component}");
+        let (_temp, request) = fixture(&source);
+        let result = crate::build_unmeasured(&request);
+        let finding = result
+            .findings
+            .iter()
+            .find(|d| d.message.contains("id \"menu-one\" matches 2 elements"))
+            .unwrap_or_else(|| panic!("{source}: {:?}", result.findings));
+        assert_eq!(
+            [
+                finding.range.as_ref().unwrap().line,
+                finding.related[0].range.line
+            ],
+            lines,
+            "{source}"
+        );
+        if lines[0] == lines[1] {
+            assert!(finding.related[0].note.contains(r#"Rows "a" and "b""#));
+        }
+        assert!(!request.out.exists());
+    }
+}
+
+#[test]
+fn an_id_that_nothing_refers_to_can_stand_on_several_elements() {
+    for body in [
+        "if on:\n        text \"One\" id=\"menu\"\n      else:\n        text \"Two\" id=\"menu\"",
+        "for item in [\"a\", \"b\"] key=item:\n        text item id=\"menu\"",
+        "text \"One\" id=\"menu\"\n      text \"Two\" id=\"menu\"",
+    ] {
+        let app = |user: &str| {
+            let source = format!("component App:\n  state on = true\n  view:\n    column:\n      button \"Go\"{user}\n      {body}\n");
+            let (_temp, request) = fixture(&source);
+            crate::build_unmeasured(&request).findings
+        };
+        assert_eq!(app(""), [], "{body}");
+        let refused = app(" aria-controls=\"menu\"");
+        assert!(!refused.is_empty(), "{body}");
+    }
+}
+
+#[test]
+fn local_commands_keep_their_row_targets_and_sources_distinct() {
+    let source = r#"component App:
+  action edit:
+    showPopover("tip", source="anchor")
+    setRangeText("entry", "x")
+    setSelectionRange("entry", 0, 1)
+    scrollBy("box", 0, 20)
+  view:
+    column:
+      for item in ["first", "second"] key=item:
+        button item id="anchor" press=edit
+        input id="entry" aria-label="Entry"
+        scroll id="box" height=60:
+          text item
+        column id="tip" popover="manual":
+          text item
+"#;
+    let (_dir, request) = fixture(source);
+    let site = prepare(&request).unwrap();
+    let page = String::from_utf8_lossy(&site.files["index.html"]);
+    for name in ["tip", "anchor", "entry", "box"] {
+        assert_eq!(
+            page.matches(&format!(r#"id="{name}@"#)).count(),
+            2,
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn context_popovers_and_computed_commands_use_the_invoking_row() {
+    let source = r#"component App:
+  state target = "entry"
+  state panel = "tip"
+  action edit:
+    focus(target)
+    showPopover(panel, source=target)
+  view:
+    column:
+      for item in ["first", "second"] key=item:
+        button item contextPopover="menu"
+        column id="menu" popover="manual":
+          text item
+      for item in ["first", "second"] key=item:
+        button item press=edit
+        input id="entry" aria-label="Entry"
+        column id="tip" popover="manual":
+          text item
+"#;
+    let (_dir, request) = fixture(source);
+    let site = prepare(&request).unwrap();
+    let page = String::from_utf8_lossy(&site.files["index.html"]);
+    for name in ["menu", "entry", "tip"] {
+        assert_eq!(page.matches(&format!(r#"id="{name}@"#)).count(), 2);
+    }
+}

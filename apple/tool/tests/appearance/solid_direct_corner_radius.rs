@@ -272,7 +272,7 @@ fn opacity_composites_box_paint_and_contents_once() {
     let link = include_str!("../../../controls/LinkFeedbackControl.swift");
     let reorder = include_str!("../../../motion/AppleReorder.swift");
     let preview = &reorder[reorder
-        .find("@MainActor final class ReorderPreview")
+        .find("/// The uniform renderer has its own in place of this.")
         .unwrap()
         ..reorder
             .find("  func cancel(_ session: GestureSessionHost)")

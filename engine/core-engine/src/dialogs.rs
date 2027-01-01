@@ -31,6 +31,25 @@ enum Turnover {
     Opening,
 }
 
+struct Presentation {
+    node: Node,
+    #[cfg(all(exact_android_canvas, exact_popover_anchor))]
+    opener: Option<((Node, u32), bool)>,
+}
+
+#[derive(Default)]
+pub(super) struct Presented(Vec<Presentation>);
+
+impl Presented {
+    pub(super) fn iter(&self) -> impl Iterator<Item = &Node> {
+        self.0.iter().map(|p| &p.node)
+    }
+
+    pub(super) fn contains(&self, node: &Node) -> bool {
+        self.iter().any(|id| id == node)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct DialogState {
     pub(super) selected: bool,
@@ -40,7 +59,7 @@ pub(super) struct DialogState {
     #[cfg(exact_invokers)]
     pub(super) openers: Vec<Opener>,
     pub(super) in_flight: Option<(Acknowledgement, Vec<DialogCommand>)>,
-    pub(super) presented: Vec<Node>,
+    pub(super) presented: Presented,
     turnovers: Vec<(Node, Turnover)>,
     #[cfg(test)]
     pub(super) bind_checks: core::cell::Cell<usize>,
@@ -67,7 +86,7 @@ impl DialogState {
         #[cfg(exact_invokers)]
         self.openers.clear();
         self.in_flight = None;
-        self.presented.clear();
+        self.presented.0.clear();
         self.turnovers.clear();
         #[cfg(all(exact_canvas_pans, exact_dialogs))]
         {
@@ -322,8 +341,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // Keep a distinct fallback until a window show or a confirmed presentation.
         let mut open: Vec<_> = dialogs
             .presented
+            .0
             .iter()
-            .map(|&id| (id, None, None))
+            .map(|panel| {
+                #[cfg(all(exact_android_canvas, exact_popover_anchor))]
+                let opener = panel.opener;
+                #[cfg(not(all(exact_android_canvas, exact_popover_anchor)))]
+                let opener = None;
+                (panel.node, opener, None)
+            })
             .collect();
         // A close also withdraws an opening that the host still holds back.
         let waiting = turnovers.iter().filter(|(_, t)| *t == Turnover::Opening);
@@ -342,7 +368,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     }
                 }
             }
-            let source = command.popover.and_then(|p| p.source);
+            let source = command.popover.and_then(|p| p.source).map(|id| (id, true));
             let pos = open.iter().position(|&(node, ..)| node == id);
             // A preceding command can reopen the same node in the other mode.
             if let Some(i) = pos.filter(|_| is_panel(scene, id)) {
@@ -373,7 +399,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 (Show, Some(i)) if command.popover.is_some_and(|p| p.source_rect.is_some()) => {
                     open[i].1 = source
                 }
-                (Show, Some(i)) if open[i].1.is_none() || open[i].1 == source => return false,
+                (Show, Some(i))
+                    if open[i].1 == source
+                        || (open[i].1.is_none()
+                            && !cfg!(all(exact_android_canvas, exact_popover_anchor))) =>
+                {
+                    return false
+                }
                 (Show, Some(i)) => open[i].1 = source,
                 (_, None) => {
                     open.push((id, source, Some(command.action == DialogAction::ShowModal)))
@@ -617,6 +649,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         d.pending.iter().chain(fl).any(|c| c.action == s)
     }
 
+    /// Match a repeated show against the placement the host actually accepted.
+    /// A button or context menu can also move a panel without a command.
+    #[cfg(all(exact_android_canvas, exact_popover_anchor))]
+    pub fn report_popover_openers(&mut self, opener: impl Fn(Node) -> Option<((Node, u32), bool)>) {
+        for panel in &mut self.view.dialogs.presented.0 {
+            panel.opener = opener(panel.node);
+        }
+    }
+
     /// As `set_presented_dialogs`, for a companion that holds the `parked` inputs.
     pub fn present_dialogs<'a>(
         &mut self,
@@ -639,7 +680,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             true
         });
-        dialogs.presented = open.to_vec();
+        dialogs.presented.0 = open
+            .iter()
+            .map(|&node| Presentation {
+                node,
+                #[cfg(all(exact_android_canvas, exact_popover_anchor))]
+                opener: None,
+            })
+            .collect();
         self.retire_closes(&opened, parked);
         #[cfg(exact_visible_visits)]
         if DATA && ROUTES {

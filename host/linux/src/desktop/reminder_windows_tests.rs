@@ -68,12 +68,15 @@ fn heard_on(page: &'static str, events: &str) {
 /// The person goes to the window.
 #[track_caller]
 fn use_page(page: &'static str) {
-    until("focus", || {
-        let name = format!("^Clicks {page}$");
-        let focus = ["search", "--onlyvisible", "--name", &name, "windowfocus"];
-        let asked = std::process::Command::new("xdotool").args(focus).status();
-        asked.unwrap().success() && on_page(page, |w| w.is_active()) == Some(true)
+    let (tx, rx) = channel();
+    let asked = on_page(page, move |window| {
+        let (window, tx) = (window.clone(), tx.clone());
+        glib::spawn_future_local(async move {
+            let _ = tx.send(focus::give(&window).await);
+        });
     });
+    asked.unwrap();
+    rx.recv_timeout(focus::LIMIT + LIMIT).unwrap().unwrap();
 }
 
 #[test]

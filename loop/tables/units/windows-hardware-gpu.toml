@@ -1,5 +1,5 @@
 check = """cargo.exe test --locked --release -p exact-windows -p exact-windows-form \
-    --features exact-windows/player,exact-windows/quads,exact-windows/directwrite,exact-windows-form/gpu-fields \
+    --features exact-windows/player,exact-windows/video-feed,exact-windows/quads,exact-windows/directwrite,exact-windows-form/gpu-fields \
     --lib --bin exact-windows-form --test window_audio --test window_encoder --test shaders --test mixed -- --ignored --test-threads=1 \
     seeded_labels_match_hardware_readback seeded_native_text_resize_releases_the_composition_buffer \
     seeded_device_field_preserves_selection_geometry_and_ink paired_field_copy_cost \
@@ -8,7 +8,7 @@ check = """cargo.exe test --locked --release -p exact-windows -p exact-windows-f
     seeded_video_retains_one_pixel_lines_and_seeks_while_paused \
     process_loopback_stops_with_the_stream activation_failure_ends_the_stream \
     closing_during_activation_ends_the_stream_as_window_closed empty_silent_and_invalid_packets_are_released \
-    a_stalled_receiver_bounds_input_and_stop_drains_the_queue decode_a_requested_keyframe_during_capture"""
+    a_stalled_receiver_bounds_input_and_stop_drains_the_queue decode_a_requested_keyframe_during_capture hls_starts_with_the_largest_picture_that_fits hls_starts_at_what_the_last_clip_measured hls_goes_no_higher_than_its_box_shows a_new_source_hangs_up_on_the_old_one_and_a_refused_one_fails"""
 
 builds = "Run Windows Cargo from the Linux subsystem on a Windows host with hardware graphics."
 exclusive = ["build-directory", "windows-desktop"]
@@ -16,7 +16,7 @@ exclusive = ["build-directory", "windows-desktop"]
 gate = false
 daily = true
 platform = "linux"
-paths = ["host/windows", "modules/schema/src/local/install/window-capture", "host/linux/src"]
+paths = ["host/windows", "apple/tool/tests/video", "modules/schema/src/local/install/window-capture", "host/linux/src"]
 requires = [
     'test "$EXACT_WINDOWS_DESKTOP" = 1',
     'test "$EXACT_WINDOWS_GPU" = 1',
@@ -25,4 +25,4 @@ requires = [
     "rustc.exe -vV | grep -q 'host: .*windows-msvc'",
 ]
 
-reason = "Use a desktop with an H.264 decoder, hardware HEVC encoding and ffmpeg to check video seeks, frame detail, keyframes and encoder backpressure. Check process loopback on a message-only window. Check D3D11 readback and resize, Direct2D selection, repaint and display recovery in one signed-in session."
+reason = "Use a desktop with an H.264 decoder, hardware HEVC encoding and ffmpeg to check video seeks, frame detail, keyframes and encoder backpressure. Play streams from a local server and check which quality starts, how high it goes and that a new source closes the old connection; a metered network starts lower and fails the check. Check process loopback on a message-only window. Check D3D11 readback and resize, Direct2D selection, repaint and display recovery in one signed-in session."

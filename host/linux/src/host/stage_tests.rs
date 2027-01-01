@@ -306,6 +306,35 @@ component Page:
 }
 
 #[test]
+fn the_page_takes_presses_again_once_an_open_dialog_is_gone() {
+    let source = r#"component App:
+  state kept = true
+  state count = 0
+  action drop:
+    kept = false
+  action add:
+    count = count + 1
+  view:
+    column:
+      button "Add" press=add testId="add"
+      text `Count ${count}` testId="count"
+      if kept:
+        button "Open" commandfor="card" command="show-modal" testId="open"
+        dialog id="card" width=200:
+          button "Remove" press=drop testId="remove"
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut host = Host::boot(plan, "/", (), (), (300, 200)).unwrap();
+    host.frame().unwrap();
+    for button in ["open", "remove", "add"] {
+        host.press(host.find(button).unwrap()).unwrap();
+        host.frame().unwrap();
+    }
+    assert!(host.companion.open_modals.is_empty());
+    assert_eq!(host.text("count").as_deref(), Some("Count 1"));
+}
+
+#[test]
 fn a_box_around_a_modal_route_stays_enabled_in_a_dialog_over_an_inert_page() {
     let source = r#"routes nav:
   home "/":
@@ -934,5 +963,120 @@ fn a_still_update_changes_the_desktop_transition_list_once() {
         assert_eq!(list(previous, true), (expected, restore), "{action}");
         assert_eq!(list(companion.revision, true), (timed.clone(), None));
         host.frame().unwrap();
+    }
+}
+
+/// A key can come from an item whose row has left, before the page shows that.
+#[cfg(feature = "desktop")]
+#[test]
+fn a_key_from_a_row_that_left_reaches_its_neighbour_in_that_row() {
+    use exact_core_engine::{Reach, RowPlace, Stop};
+    let source = include_str!("../../tests/desktop/rows.contract");
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (360, 700), links).unwrap();
+    host.frame().unwrap();
+    let named = |host: &Host, name: &str| {
+        let mut nodes = host.companion.nodes.iter();
+        let node = nodes.find(|(_, meta)| meta.test_id.as_deref() == Some(name));
+        node.map(|(&node, _)| node)
+    };
+    for (from, reach, to) in [
+        ("Note 0", Reach::Previous, "Folder 0"),
+        ("Folder 0", Reach::Next, "Note 0"),
+        ("Note 0", Reach::Next, "Folder 1"),
+    ] {
+        let stop = |name| Stop {
+            node: named(&host, name).unwrap(),
+            place: RowPlace::Row(0),
+            named: false,
+        };
+        let stops = ["Folder 0", "Note 0"].map(stop);
+        let focused = named(&host, from).unwrap();
+        let parents = std::iter::successors(Some(focused), |&id| host.snapshot.parent(id));
+        let mut trees =
+            parents.filter(|&id| host.snapshot.role(id) == Some(exact_scene::Role::Tree));
+        let tree = trees.next().unwrap();
+        let quay = Reach::Typed("quay".into());
+        host.engine
+            .reach_item(tree, focused, &stops, &quay)
+            .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert!(named(&host, from).is_none());
+        let (reached, _) = host
+            .engine
+            .reach_item(tree, focused, &stops, &reach)
+            .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+        assert_eq!(named(&host, to), Some(reached), "{from} {reach:?}");
+        host.engine
+            .reach_item(tree, focused, &stops, &Reach::First)
+            .unwrap();
+        host.settle().unwrap();
+        host.frame().unwrap();
+    }
+}
+
+#[cfg(feature = "desktop")]
+#[test]
+fn a_key_after_the_list_lost_rows_reaches_a_row_that_it_has() {
+    use exact_core_engine::{Reach, RowPlace, Stop};
+    let source = r#"component App:
+  state count = 300
+  action fewer:
+    count = 100
+  view:
+    column:
+      button "Fewer" id="fewer" height=24 press=fewer
+      column role="listbox" id="towns" aria-label="Towns":
+        list virtualized=true height=100 estimated-item-height=24:
+          for n in range(count) key=n:
+            button `Town ${n}` id=`town-${n}` role="option" height=24
+        button "Other" id="other" role="option" height=24
+"#;
+    let plan = contract::compile(source).unwrap();
+    let links = exact_linux_api::desktop_links();
+    let mut host: Host = Host::boot_product(plan, "/", (), (), (360, 300), links).unwrap();
+    host.frame().unwrap();
+    let show = |host: &mut Host| {
+        host.settle().unwrap();
+        host.frame().unwrap();
+    };
+    let stop = |host: &Host, id: &str, place| Stop {
+        node: host.find(id).unwrap(),
+        place,
+        named: false,
+    };
+    let towns = host.find("towns").unwrap();
+    let other = stop(&host, "other", RowPlace::After);
+    let (last, _) = host
+        .engine
+        .reach_item(towns, other.node, &[other], &Reach::Previous)
+        .unwrap();
+    show(&mut host);
+    assert_eq!(host.find("town-299"), Some(last));
+    // The window still has the frame with the last of the 300 rows.
+    let stops = [
+        stop(&host, "town-298", RowPlace::Row(298)),
+        stop(&host, "town-299", RowPlace::Row(299)),
+        other,
+    ];
+    let fewer = host.find("fewer").unwrap();
+    host.press(fewer).unwrap();
+    show(&mut host);
+    assert!(host.find("town-299").is_none());
+    for (stops, from, reach, to) in [
+        (&stops[..2], last, Reach::Last, "town-99"),
+        (&stops[..2], last, Reach::Previous, "town-99"),
+        (&stops[..], last, Reach::Next, "other"),
+        (&stops[..], other.node, Reach::Previous, "town-99"),
+    ] {
+        let reached = host.engine.reach_item(towns, from, stops, &reach);
+        show(&mut host);
+        let reached = reached.map(|(node, _)| node);
+        assert_eq!(reached, host.find(to), "{reach:?}");
+        assert!(reached.is_some(), "{reach:?}");
     }
 }

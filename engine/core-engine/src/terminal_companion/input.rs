@@ -290,8 +290,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Tell the capture listeners around a press of the mouse, and then the nearest `pointerdown`.
-    /// The result is the element of that `pointerdown`, if it ran. The outer `None` is a press with
-    /// no capture listener around it, which the host tells the element that holds it.
+    /// The result is the innermost element that hears the pointer, and so the end of the press. The
+    /// outer `None` is a press with no capture listener around it, which the host tells the element
+    /// that holds it.
     #[cfg(feature = "pointer-events")]
     pub fn terminal_press(
         &mut self,
@@ -309,7 +310,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             engine.companion_dispatch_at(slot, event, None, &[record])
         })?;
         let number = |slot| self.view.numbers.held(slot);
-        Ok(heard.map(|heard| heard.down.and_then(number)))
+        Ok(heard.map(|heard| heard.keeper.and_then(number)))
     }
 
     /// Runs the action of a canvas for a text that its surface sent, or for why it ended.

@@ -1,10 +1,14 @@
-//! Draws an app's own `Surface` into pixels, for a library that a Linux or Windows window loads
-//! (LLP 1009, LLP 1231.000 D11).
+//! Draws an app's own `Surface` into pixels, and in a Linux window its own game, for a library that
+//! a Linux or Windows window loads (LLP 1009, LLP 1231.000 D11).
 #![deny(unsafe_code)]
 #![cfg(any(target_os = "linux", windows))]
 
 #[allow(unsafe_code)]
 pub mod ffi;
+#[cfg(all(feature = "games", target_os = "linux"))]
+mod game_text;
+#[cfg(all(feature = "games", target_os = "linux"))]
+pub mod games;
 #[cfg(target_os = "linux")]
 mod text;
 #[cfg(windows)]
@@ -22,7 +26,7 @@ use exact_gpu_device::{
 };
 use exact_gpu_surface::{self as surface, Edit, Link, Phase, Pointer, Surface, Typed};
 use exact_gpu_vulkan::{NoAdapter, VulkanAdapter, VulkanDevice};
-use ffi::Row;
+use ffi::{Kind, Row};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -55,10 +59,14 @@ pub fn make<S: Surface + 'static>(
     exact_game_surface::make::<S, _>(name, Some(shaders), wake, link, text::glyphs)
 }
 
-/// Writes the entry of the app's library, which opens the surfaces that the build found.
+/// Writes the entry of the app's library, which opens the surfaces that the build found, and the
+/// games after `games:`.
 #[macro_export]
 macro_rules! surface_table {
-    ($($name:literal => $drawer:path => $shaders:expr),* $(,)?) => {
+    (
+        $($name:literal => $drawer:path => $shaders:expr,)*
+        $(games: $($world:literal => $game:expr => $baked:expr,)*)?
+    ) => {
         /// # Safety
         /// As [`exact_linux_surface::ffi::open`].
         #[cfg_attr(windows, export_name = "exact_windows_surface_open_v2")]
@@ -69,8 +77,10 @@ macro_rules! surface_table {
             host: $crate::ffi::Host,
         ) -> *mut $crate::ffi::Session {
             // SAFETY: The build baked the shaders that it names here.
-            const ROWS: &[$crate::ffi::Row] =
-                &[$(unsafe { $crate::ffi::Row::new($name, $crate::make::<$drawer>, $shaders) }),*];
+            const ROWS: &[$crate::ffi::Row] = &[
+                $(unsafe { $crate::ffi::Row::new($name, $crate::make::<$drawer>, $shaders) },)*
+                $($(unsafe { $crate::ffi::Row::game($world, $game, $baked) },)*)?
+            ];
             // SAFETY: The caller's guarantees are passed on unchanged.
             unsafe { $crate::ffi::open(ROWS, name, len, host) }
         }
@@ -96,14 +106,41 @@ pub(crate) struct Report {
     pub reason: &'static str,
 }
 impl Report {
+    fn no_adapter(&mut self) {
+        let reason = match VulkanAdapter::absence() {
+            NoAdapter::Loader => "no-loader",
+            NoAdapter::Driver => "no-driver",
+            NoAdapter::Unsuitable(names) => {
+                self.adapter = names.join(", ");
+                "unsuitable"
+            }
+        };
+        self.at("adapter", reason);
+    }
     fn at(&mut self, step: &'static str, reason: &'static str) {
         (self.step, self.reason) = (step, reason);
     }
 }
 
+/// What draws a canvas.
+enum Drawer {
+    Surface(Box<dyn World<DeviceEvent>>),
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    Game(Box<games::Playing>),
+}
+impl Drawer {
+    fn world(&mut self) -> &mut dyn World<DeviceEvent> {
+        match self {
+            Self::Surface(world) => world.as_mut(),
+            #[cfg(all(feature = "games", target_os = "linux"))]
+            Self::Game(game) => game.as_mut(),
+        }
+    }
+}
+
 pub struct Canvas {
     pub(crate) report: Report,
-    world: Box<dyn World<DeviceEvent>>,
+    drawer: Drawer,
     gpu: VulkanDevice,
     /// Holds the messages and the description for the app.
     pub link: Link,
@@ -141,32 +178,33 @@ impl Canvas {
     ) -> Result<Self, String> {
         report.at("module", "no-drawer");
         let row = rows.iter().find(|row| row.name() == name).ok_or_else(|| {
-            format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\" in app.json.")
+            format!("surface {name:?} has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json.")
         })?;
         report.reason = "refused";
         let wake = NoticeWake::with_signal(move || signal());
-        let made = row.make(wake, link.clone()).map_err(why)?;
-        let (Made::Ready { mut world, .. }
-        | Made::SetAside {
-            fresh: mut world, ..
-        }) = made;
-        let adapter = VulkanAdapter::select(Capabilities::default(), None).inspect_err(|_| {
-            let reason = match VulkanAdapter::absence() {
-                NoAdapter::Loader => "no-loader",
-                NoAdapter::Driver => "no-driver",
-                NoAdapter::Unsuitable(names) => {
-                    report.adapter = names.join(", ");
-                    "unsuitable"
-                }
-            };
-            report.at("adapter", reason);
-        })?;
+        let (mut drawer, adapter) = match &row.kind {
+            Kind::Surface(make) => {
+                let made = make(row.name(), row.shaders, wake, link.clone()).map_err(why)?;
+                let (Made::Ready { world, .. } | Made::SetAside { fresh: world, .. }) = made;
+                let adapter = VulkanAdapter::select(Capabilities::default(), None);
+                let adapter = adapter.inspect_err(|_| report.no_adapter())?;
+                (Drawer::Surface(world), adapter)
+            }
+            // A game chooses its shaders and pictures by what the device can do.
+            #[cfg(all(feature = "games", target_os = "linux"))]
+            Kind::Game(game) => {
+                let (adapter, granted) = games::adapter().inspect_err(|_| report.no_adapter())?;
+                let playing = games::Playing::open(row.name(), game, row.shaders, granted);
+                (Drawer::Game(Box::new(playing.map_err(why)?)), adapter)
+            }
+        };
         report.adapter = adapter.name();
         report.at("device", "not-opened");
         let mut gpu = adapter.open()?;
         gpu.prefer_readback();
         report.reason = "shaders";
-        world
+        drawer
+            .world()
             .shaders(Format::Rgba8Unorm, gpu.generation(), &mut |bytes| {
                 row.register(&mut gpu, bytes)
             })
@@ -174,7 +212,7 @@ impl Canvas {
         report.at("first-frame", "refused");
         Ok(Self {
             report: report.clone(),
-            world,
+            drawer,
             gpu,
             link,
             serial: 0,
@@ -193,11 +231,19 @@ impl Canvas {
 
     pub fn post(&mut self, at: u64, text: &str) -> Result<(), String> {
         let at = HostTime(at);
-        self.world.admit(Input::Post { at, text }).map_err(why)
+        self.drawer
+            .world()
+            .admit(Input::Post { at, text })
+            .map_err(why)
     }
 
     /// Passes a press or a key at once, and joins the other steps until the next frame.
     pub fn input(&mut self, at: u64, input: surface::Input<'_>) -> Result<(), String> {
+        #[cfg(all(feature = "games", target_os = "linux"))]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.input(HostTime(at), input);
+            return Ok(());
+        }
         let event = match input {
             surface::Input::Pointer(p) if !matches!(p.phase, Phase::Hover | Phase::Leave) => {
                 DeviceEvent::Pointer(p)
@@ -206,7 +252,11 @@ impl Canvas {
             surface::Input::Edit(edit) => DeviceEvent::Edit(edit.clone()),
             surface::Input::Focus(focused) => {
                 let at = HostTime(at);
-                return self.world.admit(Input::Focus { at, focused }).map_err(why);
+                return self
+                    .drawer
+                    .world()
+                    .admit(Input::Focus { at, focused })
+                    .map_err(why);
             }
             step => {
                 self.link.step(step);
@@ -214,13 +264,27 @@ impl Canvas {
             }
         };
         let at = HostTime(at);
-        self.world.admit(Input::Device { at, event }).map_err(why)
+        self.drawer
+            .world()
+            .admit(Input::Device { at, event })
+            .map_err(why)
     }
 
     pub fn show(&mut self, shown: bool) -> Result<(), String> {
+        let now = match &mut self.drawer {
+            // A surface reads no wall clock.
+            Drawer::Surface(_) => WallTime(0),
+            #[cfg(all(feature = "games", target_os = "linux"))]
+            Drawer::Game(game) => {
+                // A game refuses a state that it is in already.
+                if std::mem::replace(&mut game.shown, shown) == shown {
+                    return Ok(());
+                }
+                games::now()
+            }
+        };
         let event = if shown { Event::Show } else { Event::Hide };
-        // A surface has no save file, so nothing reads the wall clock.
-        self.world.state(event, WallTime(0)).map_err(why)
+        self.drawer.world().state(event, now).map_err(why)
     }
 
     /// Draws if anything asks for it. Without a new picture no pixel leaves the GPU.
@@ -239,7 +303,7 @@ impl Canvas {
                 scale,
                 safe,
             };
-            if self.world.view(facts).map_err(why)? != size {
+            if self.drawer.world().view(facts).map_err(why)? != size {
                 self.report.reason = "no-room";
                 return Err("The window has no room for this canvas.".into());
             }
@@ -253,10 +317,12 @@ impl Canvas {
             target: HostTime(began.saturating_add(period)),
             period,
         };
-        let answer = self.world.frame(clock, &mut frame);
+        let answer = self.drawer.world().frame(clock, &mut frame);
         let answer = answer.map_err(|failed| why(failed.why))?;
         // The host has read the picture before this one.
         const READ: ReadbackId = ReadbackId::MAX;
+        #[cfg(all(feature = "games", target_os = "linux"))]
+        self.finish_overlay(&mut frame)?;
         if let Some(texture) = answer.picture {
             self.gpu
                 .return_readback(READ, std::mem::take(&mut self.pixels));
@@ -273,7 +339,7 @@ impl Canvas {
         }
         self.frame = frame;
         let mut record = String::new();
-        let told = self.world.record(&mut record).map_err(why)?;
+        let told = self.drawer.world().record(&mut record).map_err(why)?;
         if told.sequence.is_some() {
             self.record = Some(record);
         }
@@ -289,6 +355,26 @@ impl Canvas {
         Ok((answer.picture.map(|_| self.pixels.as_slice()), again))
     }
 
+    /// Submits what comes before the picture while the overlay of a game has more to add to it.
+    #[cfg(all(feature = "games", target_os = "linux"))]
+    fn finish_overlay(&mut self, frame: &mut Frame) -> Result<(), String> {
+        let Drawer::Game(_) = self.drawer else {
+            return Ok(());
+        };
+        while let Some(read) = games::marker(frame) {
+            self.submit(frame, Some(read))?;
+            frame.commands.clear();
+            frame.bytes.clear();
+            let Drawer::Game(game) = &mut self.drawer else {
+                break;
+            };
+            if !game.continues(frame).map_err(why)? {
+                break;
+            }
+        }
+        Ok(())
+    }
+
     /// The newest record, if nobody took it.
     pub fn take_record(&mut self) -> Option<String> {
         self.record.take()
@@ -299,8 +385,8 @@ impl Canvas {
         frame: &Frame,
         read: Option<ReadbackId>,
     ) -> Result<Option<Vec<u8>>, String> {
-        // A cold driver can compile the pipelines during the first submission.
-        let seconds = if self.serial == 0 { 30 } else { 5 };
+        // A cold driver can compile the pipelines until the first picture.
+        let seconds = if self.copies == 0 { 30 } else { 5 };
         let deadline = Instant::now() + Duration::from_secs(seconds);
         self.serial += 1;
         let id = SubmissionId(self.serial);
@@ -309,7 +395,7 @@ impl Canvas {
         let mut pixels = None;
         while !committed || pixels.is_some() != read.is_some() {
             let replies = self.gpu.poll();
-            self.world.replies(&replies);
+            self.drawer.world().replies(&replies);
             let idle = replies.is_empty();
             for reply in replies.into_iter().filter(|reply| reply.submission == id) {
                 match reply.body {

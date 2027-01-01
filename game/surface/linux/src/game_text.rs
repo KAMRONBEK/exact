@@ -1,4 +1,4 @@
-//! Per-window Pango shaping for the Linux game trial (LLP 1244 D1).
+//! Pango shaping of the system font for a game in a Linux window (LLP 1244 D1).
 #![forbid(unsafe_code)]
 
 use exact_game_host::OsTextBridge;

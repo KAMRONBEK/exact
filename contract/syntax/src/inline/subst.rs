@@ -8,7 +8,8 @@
 //! parent passes in can never be captured by a child's `match` or `let`.
 
 use crate::ast::{
-    EnumMatchArm, Expr, MatchPattern, OutcomeSubject, Stmt, StmtMatchArm, TemplatePart, VISIT,
+    Action, EnumMatchArm, Expr, MatchPattern, OutcomeSubject, ResourceDecl, ResourceEach, Stmt,
+    StmtMatchArm, TemplatePart, VISIT,
 };
 use crate::class::eval_const_bool;
 use crate::normalize_vnext::sizing;
@@ -73,6 +74,8 @@ pub(super) struct Subst<'m, T> {
     pub(super) value_only: &'m BTreeSet<String>,
     /// Declared constructors keep their head when called with named fields.
     records: &'m BTreeSet<String>,
+    /// Calls written in a store, which no action of the component that owns it takes.
+    kept: &'m BTreeSet<crate::Span>,
     /// What a called action's body is substituted with past its parameters'
     /// `let`s (LLP 1089 D2): nothing, when this substitution is of the
     /// caller's own names, which the callee never reads; the component's
@@ -88,6 +91,7 @@ pub(super) struct Subst<'m, T> {
 impl<'m, T: SubstitutionValue> Subst<'m, T> {
     pub(super) fn new(map: &'m BTreeMap<String, T>, records: &'m BTreeSet<String>) -> Self {
         static EMPTY: BTreeSet<String> = BTreeSet::new();
+        static NO_CALLS: BTreeSet<crate::Span> = BTreeSet::new();
         Subst {
             map,
             free: OnceCell::new(),
@@ -95,6 +99,7 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
             calls: true,
             value_only: &EMPTY,
             records,
+            kept: &NO_CALLS,
             callee: None,
             resources: None,
         }
@@ -149,6 +154,11 @@ impl<'m, T: SubstitutionValue> Subst<'m, T> {
 
     pub(super) fn with_value_only(mut self, names: &'m BTreeSet<String>) -> Self {
         self.value_only = names;
+        self
+    }
+
+    pub(super) fn with_kept(mut self, calls: &'m BTreeSet<crate::Span>) -> Self {
+        self.kept = calls;
         self
     }
 
@@ -242,6 +252,94 @@ pub(super) fn subst_request(
         s.leave();
     }
     (args, pages)
+}
+
+/// A resource moved into another component. An element of its list and the parameters of its
+/// pages are renamed where a replacement has their name.
+pub(super) fn subst_resource(r: &ResourceDecl, s: &mut Subst<'_, Expr>) -> ResourceDecl {
+    let gate = r.gate.as_ref().map(|g| subst_expr(g, s));
+    let each = r.each.as_ref().map(|each| {
+        let list = subst_expr(&each.list, s);
+        let read = r.args.iter().chain(&each.key);
+        let item = s.enter(&each.item, &|n| read.clone().any(|e| occurs(e, n)));
+        let key = each.key.as_ref().map(|k| subst_expr(k, s));
+        ResourceEach {
+            item,
+            list,
+            key,
+            span: each.span,
+        }
+    });
+    let (args, pages) = subst_request(r, s);
+    if each.is_some() {
+        s.leave();
+    }
+    ResourceDecl {
+        args,
+        pages,
+        each,
+        gate,
+        ..r.clone()
+    }
+}
+
+/// An action moved into another component, with its calls of sibling actions renamed. A
+/// parameter is renamed where a replacement has its name.
+pub(super) fn subst_action(
+    a: &Action,
+    s: &mut Subst<'_, Expr>,
+    names: &BTreeMap<String, String>,
+) -> Action {
+    fn calls(stmts: &mut [Stmt], names: &BTreeMap<String, String>) {
+        for stmt in stmts {
+            match stmt {
+                // A host command stays one. `calls::ambiguous` refuses an action of its name.
+                Stmt::Command { name, .. } if !crate::HOST_COMMANDS.contains(&name.as_str()) => {
+                    if let Some(to) = names.get(name) {
+                        name.clone_from(to);
+                    }
+                }
+                Stmt::If {
+                    then, otherwise, ..
+                } => {
+                    calls(then, names);
+                    calls(otherwise, names);
+                }
+                Stmt::Match { some, none, .. } => {
+                    calls(&mut some.1, names);
+                    calls(none, names);
+                }
+                Stmt::MatchArms { arms, .. } => {
+                    arms.iter_mut().for_each(|arm| calls(&mut arm.body, names))
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut params = a.params.clone();
+    for p in &mut params {
+        p.name = s.enter(&p.name, &|n| {
+            a.body.iter().any(|st| stmt_occurs(st, n))
+                || a.requires.iter().any(|r| occurs(&r.expr, n))
+                || a.params.iter().any(|p| p.name == n)
+        });
+    }
+    let mut requires = a.requires.clone();
+    for r in &mut requires {
+        r.expr = subst_expr(&r.expr, s);
+    }
+    let mut body = subst_stmts(&a.body, s, names);
+    calls(&mut body, names);
+    for _ in &params {
+        s.leave();
+    }
+    Action {
+        name: a.name.clone(),
+        params,
+        requires,
+        body,
+        span: a.span,
+    }
 }
 
 /// `e` with renamed locals substituted: every reference, but no call's name.
@@ -426,6 +524,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
                 || matches!(args.first(), Some(Expr::NamedArg(..)))
                 || s.value_only.contains(n)
                 || s.binds_call(n)
+                || s.kept.contains(span)
                 || (s.records.contains(n)
                     && crate::scope::record_call(&args, false, || s.map.contains_key(n)))
             {

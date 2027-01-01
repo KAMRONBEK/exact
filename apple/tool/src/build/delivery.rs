@@ -3,6 +3,10 @@ use exact_apple_stamp::drag_files::needs_drag_reads;
 use exact_core_link::StyleReader;
 use sha2::{Digest, Sha256};
 
+#[path = "delivery_mac.rs"]
+mod mac;
+pub use mac::*;
+
 pub const EXPRESSION_RECORD: &str = "linked-expressions.json";
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -367,9 +371,23 @@ pub fn prepare(
     Ok(Some(bytes))
 }
 
+fn has_delivery_file(path: &Path) -> Result<bool> {
+    match fs::symlink_metadata(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Ok(_) if path.is_file() => Ok(true),
+        _ => Err(format!(
+            "Supply a readable file at {} or remove it to disable signed updates.",
+            path.display()
+        )
+        .into()),
+    }
+}
+
 fn read(app_dir: &Path) -> Result<Option<exact_delivery::DeliveryBootstrap>> {
     let path = contract::delivery_file(app_dir);
-    return_if!(!path.is_file() => Ok(None));
+    if !has_delivery_file(&path)? {
+        return Ok(None);
+    }
     let file = path.display();
     let raw = fs::read(&path)
         .map_err(|e| format!("read {file}: {e}; supply a readable delivery.json"))?;
@@ -793,65 +811,12 @@ pub fn check_prepared_ios_update(
     }
 }
 
-/// Records the Mac host features a build linked in its bundled `delivery.json`, bound to the
-/// `plan.bin` and `vectors.bin` it ships. The installed app and the signer refuse an update
-/// whose list names a feature the installed executable lacks (LLP 1172.014 E2).
-pub fn record_mac_host<'a>(
-    bootstrap: &[u8],
-    linked: impl IntoIterator<Item = &'a str>,
-    bundle: &Path,
-    (source, plan): (&exact_plan::Plan, &[u8]),
-    vectors: &[u8],
-) -> Result<Vec<u8>> {
-    use exact_delivery::{DeliveryBootstrap, FEATURE_HOSTS, MAC_HOST, VECTORS};
-    let mut cfg: DeliveryBootstrap = serde_json::from_slice(bootstrap)?;
-    let caps = &mut cfg.linked_capabilities;
-    if caps.iter().any(|cap| cap.starts_with("host.macos.")) {
-        return Err("delivery.json cannot declare host.macos capabilities; the Mac build records the features it links".into());
-    }
-    caps.insert(MAC_HOST.into());
-    file_grants(caps, MAC_HOST, bundle, source)?;
-    caps.extend(linked.into_iter().map(|name| format!("{MAC_HOST}.{name}")));
-    let [host, _] = &FEATURE_HOSTS;
-    let files = [(host.asset, plan), (VECTORS, vectors)];
-    caps.extend(
-        host.plan_files(
-            &files
-                .map(|(name, bytes)| (name.to_owned(), blob(bytes)))
-                .into(),
-        ),
-    );
-    let bytes = serde_json::to_vec(&cfg).map_err(|e| format!("serialize delivery.json: {e}"))?;
-    DeliveryBootstrap::parse_and_validate(&bytes)
-        .map_err(|e| format!("generated delivery.json: {e}"))?;
-    Ok(bytes)
-}
-
 pub(crate) fn check_ios(
     plan: &exact_plan::Plan,
     linked: impl FnOnce() -> Result<bool>,
 ) -> Option<(&'static str, String)> {
     let (key, missing) = exact_apple_stamp::classify::unlinked_delivery(plan)?;
     check_request(plan, key, missing, linked)
-}
-
-pub fn check_mac(
-    plan: &exact_plan::Plan,
-    app_dir: &Path,
-    standalone: bool,
-) -> Option<(&'static str, String)> {
-    let (key, missing) = if exact_core_plan::calls_command(plan, exact_core_plan::MAC_RELAUNCH) {
-        ("command.relaunch", "To use relaunch() on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    } else {
-        (exact_core_plan::delivery_check_key(plan)?, "To use deliveryCheck() or checkStatus on macOS, add a signed delivery.json beside app.contract and build a standalone app.")
-    };
-    check_request(plan, key, missing, || {
-        if standalone {
-            configured(app_dir)
-        } else {
-            Ok(false)
-        }
-    })
 }
 
 fn check_request(
@@ -1042,6 +1007,7 @@ pub fn target_archive(plan: &CoreArchivePlan, script: bool, vectors: bool) -> Re
         Stage {
             refusals: plan.update_refusals,
             origin: false,
+            mac_collection: plan.piece == "origin",
             script,
             vectors,
         },
@@ -1129,6 +1095,8 @@ struct Stage {
     refusals: bool,
     /// The app opens `origin.plan`.
     origin: bool,
+    /// The same on macOS, whose manifest also names the collection.
+    mac_collection: bool,
     script: bool,
     vectors: bool,
 }
@@ -1138,6 +1106,7 @@ impl Stage {
         Self {
             refusals,
             origin: hooks.delivery != swift_hooks::DeliveryHooks::View,
+            mac_collection: false,
             script: hooks.checks_script(),
             vectors: hooks.vectors,
         }
@@ -1158,6 +1127,7 @@ fn archive_variant(
     let update_http = account.is_some_and(|a| a.update_script && a.origin.actor_http);
     let suffix: String = selected([
         (development, "-development"),
+        (stage.mac_collection, "-collection"),
         (kept, "-kept"),
         (
             stage.refusals || account.is_some_and(|a| a.archive.update_refusals),
@@ -1348,6 +1318,7 @@ fn archive_variant(
         for feature in selected([
             (stage.refusals, "refusals"),
             (stage.origin, "origin"),
+            (stage.mac_collection, "mac-collection"),
             (stage.script, "script"),
             (stage.vectors, "vectors"),
         ]) {

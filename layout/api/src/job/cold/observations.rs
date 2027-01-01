@@ -249,7 +249,7 @@ impl<T: LayoutTree> Asking<'_, T> {
             });
             let mut measured = || {
                 let arena = &self.state.arena;
-                let mut space = rec.content_space(arena);
+                let mut space = rec.content_space(arena, info.style);
                 let is_leaf = info.children.is_empty();
                 let in_grid = rec.parent_solver == Solver::Grid;
                 space.ignore_own_size[1] |= is_leaf && !in_grid;

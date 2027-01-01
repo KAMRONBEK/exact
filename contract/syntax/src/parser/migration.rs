@@ -11,6 +11,7 @@ pub(crate) fn shorten_optional_types(src: String) -> String {
     let (tokens, _) = Lexer::tokenize_recovering(&src, Span::point(1, 1));
     let mut parser = Parser::for_file(tokens, &src);
     parser.canonical_option_edits = Some(Vec::new());
+    parser.other_stores = true;
     let _ = parser.file_all_raw();
     match parser.canonical_option_edits {
         Some(edits) if !edits.is_empty() => crate::migrate::apply_edits(&src, edits),
@@ -53,6 +54,11 @@ impl<'src> Parser<'src> {
             cst: None,
             stop_before_strict_eq: false,
             namespaces: BTreeMap::new(),
+            declared_types: BTreeMap::new(),
+            used_names: Default::default(),
+            store_aliases: BTreeMap::new(),
+            other_stores: false,
+            store_called: false,
         }
     }
 
@@ -139,13 +145,14 @@ pub(crate) fn parsed_with_edits(
     src: &str,
     source_id: u32,
 ) -> (Result<File, Partial>, Vec<crate::migrate::Edit>) {
-    parsed_with_edits_mode(src, source_id, true)
+    parsed_with_edits_mode(src, source_id, true, false)
 }
 
 pub(crate) fn parsed_with_edits_mode(
     src: &str,
     source_id: u32,
     normalize: bool,
+    other_stores: bool,
 ) -> (Result<File, Partial>, Vec<crate::migrate::Edit>) {
     let (tokens, lexed) = Lexer::tokenize_recovering(
         src,
@@ -155,6 +162,7 @@ pub(crate) fn parsed_with_edits_mode(
         },
     );
     let mut p = Parser::for_file(tokens, src);
+    p.other_stores = other_stores;
     let mut parsed = if normalize {
         p.file_all()
     } else {
@@ -216,6 +224,7 @@ pub(crate) fn parsed_with_edits_mode(
     // A line the lexer refused parses as whatever it managed: not news.
     let bad: Vec<u32> = lexed.iter().map(|e| e.span.line).collect();
     let mut all: Vec<SyntaxError> = lexed.into_iter().map(SyntaxError::from).collect();
+    let stores = p.store_called || parsed.as_ref().is_err_and(|partial| partial.stores);
     let (parsed, hidden) = match parsed {
         Ok(_) => (Vec::new(), Vec::new()),
         Err(partial) => (partial.errors, partial.hidden),
@@ -226,6 +235,7 @@ pub(crate) fn parsed_with_edits_mode(
         file: None,
         errors: all,
         hidden,
+        stores,
     };
     (Err(partial), p.edits)
 }

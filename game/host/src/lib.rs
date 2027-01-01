@@ -85,6 +85,8 @@ pub enum Next {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct FrameAnswer {
     pub next: Next,
+    /// This frame uploads assets required before the first tick can take queued input.
+    pub arrival_upload: bool,
     pub inputs: Counts,
     /// The whole queue after this frame, restored input included. A host sets its reservation from this and adds each
     /// input it admits until the next frame; `inputs.admitted` counts live stamps only, so subtracting it is wrong after a restore.

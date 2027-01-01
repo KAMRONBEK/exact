@@ -201,3 +201,49 @@ fn a_panel_with_overflow_scrolls_and_a_native_menu_stays_a_menu() {
         assert_eq!(popover.unwrap().node_type, kind as u8, "{panel}");
     }
 }
+
+#[test]
+fn android_popover_guidance_points_to_the_whole_source() {
+    for key in [
+        "command.showPopover.sourceRect",
+        "command.togglePopover.sourceRect",
+        "command.showPopover.selectionStart",
+    ] {
+        let hint = format_refusal_guidance(key).1.unwrap();
+        assert!(hint.contains("Android") && hint.contains("omit"), "{hint}");
+    }
+}
+
+#[test]
+fn a_native_menu_does_not_stop_its_openers_column_from_scrolling() {
+    let source = r#"component App:
+  state on = false
+  action turn:
+    on = !on
+  view:
+    main:
+      column height=60 overflow-y="auto":
+        button "Open" popovertarget="details"
+        view height=120
+      column id="details" popover="auto" role="menu" max-height=300:
+        button "Turn" press=turn popovertarget="details" popovertargetaction="hide"
+"#;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let (mut plan, map) = contract::compile_path_source_mapped(&path, source).unwrap();
+    select_scroll_views(&mut plan, &map);
+    admit_ios_plan(&plan, dir.path(), false).unwrap();
+    let opener = plan
+        .nodes
+        .iter()
+        .find(|n| last_prop(&plan, n, PropId::Popovertarget).is_some())
+        .unwrap();
+    let column = plan.node(opener.parent.unwrap());
+    assert_eq!(column.node_type, NodeType::ScrollView as u8);
+    let menu = plan
+        .nodes
+        .iter()
+        .find(|n| last_prop(&plan, n, PropId::Popover).is_some())
+        .unwrap();
+    assert_eq!(menu.node_type, NodeType::View as u8);
+}

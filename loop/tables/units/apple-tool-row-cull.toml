@@ -1,0 +1,15 @@
+check = "cargo test -p exact-apple-tool --test row_cull -- --ignored --nocapture"
+
+builds = "Compile the generated core links of the list app in its product directory."
+exclusive = ["simulator", "build:apple-session"]
+simulator_slots = 1
+prebuilt = ["cache:apple-simulator"]
+
+gate = false
+daily = true
+platform = "macos"
+package = "exact-apple-tool"
+paths = ["apple/row-cull", "apple/scene", "apple/swift", "apple/tool/src/build", "apple/tool/src/build.rs", "apple/tool/tests/row_cull.rs", "apple/tool/tests/row_cull", "apple/tool/tests/dialog_access/Observe.xcodeproj", "apple/tool/tests/support/own_simulator.rs"]
+requires = ["xcrun --find simctl", "xcrun --find xcodebuild"]
+
+reason = "On a fresh simulator, XCTest finds the rows of a long list that are not drawn because they are far from the screen, and scrolls until they are drawn."

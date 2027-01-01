@@ -1295,7 +1295,7 @@ book! {
                         return;
                     }
                 }
-                if CALLS { row.reset_stream(); }
+                if CALLS || ACTORS { row.reset_stream(); }
                 row.held.active = None;
             }
             Target::Member { family, id } => {

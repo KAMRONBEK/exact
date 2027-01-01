@@ -95,6 +95,7 @@ extension SessionView {
     cancelFoldPaintTree(self, layer)
     layer.removeFromSuperlayer()
     guard pool.layers.count < 128, canPoolLayer(layer) else { return }
+    releaseRowCull(layer)
     (layer.sublayers, layer.mask, layer.backgroundColor, layer.borderColor) = (nil, nil, nil, nil)
     (layer.borderWidth, layer.cornerRadius, layer.zPosition) = (0, 0, 0)
     layer.maskedCorners = [
@@ -226,6 +227,7 @@ private func hasActiveHatch(_: some UIView, _: UIView) -> Bool { false }
 private func presentsTransforms(_: some UIView) -> Bool { false }
 private func resetRecycledMotion(_: some UIView, _: UInt32, _: UIView) {}
 private func resetRowPlacement(_: some UIView, _: CALayer) {}
+@inline(__always) private func releaseRowCull(_: some CALayer) {}
 private func resetPooledLayerMotion(_: some UIView, _: CALayer) {}
 
 private func resetRecycledSelectHook(_: some UIView, _: UIView) {}

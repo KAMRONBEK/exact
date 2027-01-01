@@ -49,7 +49,7 @@ function visibleRows(id,threshold,kind/*development{*/,mismatch/*}else{*//*}deve
     // The open page comes after the pages that it covers.
     const node=lists.findLast(n=>!n.closest('[inert]'))??lists.at(-1);
     /*}else{*/const node=r.querySelector('#'+CSS.escape(id));/*}repeated*/
-    const rail=node?.firstElementChild,box=rail?.dataset.k==='window-rail'?rail:node;
+    const rail=/*marks{*/node?.querySelector(':scope>[data-k="window-rail"]')/*}else{*/node?.firstElementChild/*}marks*/,box=rail?.dataset.k==='window-rail'?rail:node;
     if(node===list&&changes&&!changes.some(c=>c.target===box||c.target.parentNode===box))return;
     if(node!==list){[...rows.keys()].forEach(forget);if(list)seen.unobserve(list);list=node;}
     if(!list)return answer(null);

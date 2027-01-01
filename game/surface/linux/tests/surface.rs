@@ -400,7 +400,7 @@ fn a_panic_ends_the_surface_and_gives_its_reason() {
         ["last words", "The surface panicked: fell"]
     );
     let undeclared =
-        "surface \"terminal\" has no drawer. Name its Rust type under \"surfaces\" in app.json.";
+        "surface \"terminal\" has no drawer. Name its Rust type under \"surfaces\", or its game under \"worlds\", in app.json.";
     assert_eq!(run("terminal", "fell"), [undeclared]);
     assert_eq!(released.load(SeqCst), 2);
 }

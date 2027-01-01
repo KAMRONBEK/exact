@@ -154,15 +154,31 @@ impl DesktopLifePusher {
 }
 
 /// Identity of the desktop app opening compiled app code (`app.id` and `dev`).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug)]
 pub struct AppIdentity {
     pub id: String,
     pub dev: bool,
+    /// Desktop launchers clone this identity for each window of the same app.
+    #[cfg(feature = "app-code-http")]
+    pub(crate) transfers: Arc<crate::library_http::transfers::Journal>,
+}
+
+impl Eq for AppIdentity {}
+
+impl PartialEq for AppIdentity {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id && self.dev == other.dev
+    }
 }
 
 impl AppIdentity {
     pub fn new(id: impl Into<String>, dev: bool) -> Self {
-        Self { id: id.into(), dev }
+        Self {
+            id: id.into(),
+            dev,
+            #[cfg(feature = "app-code-http")]
+            transfers: Arc::default(),
+        }
     }
 }
 

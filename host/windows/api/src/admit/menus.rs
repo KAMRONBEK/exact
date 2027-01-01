@@ -318,9 +318,11 @@ impl Report<'_> {
             let target = text(PropId::Popovertarget);
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
-            let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
+            let opens = text(PropId::Popovertargetaction).is_some_and(|action| {
+                is_popover_show_action(action) || action.eq_ignore_ascii_case("toggle")
+            });
             let known = bound(plan, node, PropId::Popovertarget)
-                && match show {
+                && match opens {
                     true => menus.on_page(plan, target, false),
                     false => menus.named(plan, target, submenu),
                 };
@@ -334,7 +336,7 @@ impl Report<'_> {
                 let works = if closes {
                     !icon
                 } else if action {
-                    show && !icon && !submenu && button(plan, node)
+                    opens && !icon && !submenu && button(plan, node)
                 } else {
                     icon || button(plan, node)
                 };

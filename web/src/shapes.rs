@@ -34,7 +34,9 @@ pub(crate) struct Shapes {
 pub(crate) struct ViewFunctions {
     pending: Option<Vec<Declaration>>,
     bodies: Vec<String>,
-    interned: HashMap<(String, String), String>,
+    /// The name of each declared function and constant, by [`content_key`]. The bodies of a large
+    /// app take tens of megabytes, so a key holds no second copy.
+    interned: HashMap<[u8; 32], String>,
     action_uses: Option<HashMap<exact_plan::Code, usize>>,
     retained: bool,
     literals: bool,
@@ -104,11 +106,11 @@ impl Census {
             let name = match declaration {
                 Declaration::Function(params, body) => {
                     self.view_functions
-                        .intern(params, resolve(body, &names), false)
+                        .intern(&params, &resolve(body, &names), false)
                 }
                 Declaration::View(params, body) => {
                     self.view_functions
-                        .intern(params, resolve(body, &names), true)
+                        .intern(&params, &resolve(body, &names), true)
                 }
                 Declaration::Selector(test, arm, id) => {
                     let pair = (resolve(test, &names), resolve(arm, &names));
@@ -168,9 +170,17 @@ fn function_name(by_content: bool, at: usize, content: &[&str]) -> String {
     format!("j{}", &digest[..12])
 }
 
+fn content_key(params: &str, body: &str) -> [u8; 32] {
+    let mut digest = Sha256::new();
+    digest.update((params.len() as u64).to_le_bytes());
+    digest.update(params);
+    digest.update(body);
+    digest.finalize().into()
+}
+
 /// Where `interned` has the name of a constant. No function has an empty body, so the two differ.
-fn constant_key(value: &str) -> (String, String) {
-    (value.to_owned(), String::new())
+fn constant_key(value: &str) -> [u8; 32] {
+    content_key(value, "")
 }
 
 const FLAG_FACTORY: &str = "(k,$slot)=>";
@@ -313,7 +323,7 @@ impl ViewFunctions {
             pending.push(Declaration::Function(params.to_owned(), body.to_owned()));
             return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
         }
-        self.intern(params.to_owned(), body.to_owned(), false)
+        self.intern(params, body, false)
     }
 
     /// Declare what draws a route's view. The code around the view names it by its place among the
@@ -323,18 +333,17 @@ impl ViewFunctions {
             pending.push(Declaration::View(params.to_owned(), body.to_owned()));
             return format!("{REFERENCE}{}{REFERENCE}", pending.len() - 1);
         }
-        self.intern(params.to_owned(), body.to_owned(), true)
+        self.intern(params, body, true)
     }
 
     fn name(&self, at: usize, content: &[&str]) -> String {
         function_name(self.by_content, at, content)
     }
 
-    fn intern(&mut self, params: String, body: String, view: bool) -> String {
-        match self.interned.entry((params, body)) {
+    fn intern(&mut self, params: &str, body: &str, view: bool) -> String {
+        match self.interned.entry(content_key(params, body)) {
             Entry::Occupied(entry) => entry.get().clone(),
             Entry::Vacant(entry) => {
-                let (params, body) = entry.key();
                 let name = if view && self.by_content {
                     format!("jView{}", self.views)
                 } else {

@@ -63,6 +63,25 @@ pub fn shape_id(plan: &CollectionPlan) -> Result<u32, String> {
         .map_err(|e| format!("collection {:?}: {e:?}", declaration.name))
 }
 
+/// A replacement for an installed local collection must open the same partition,
+/// row layout and index. Resolve the order by name because plan indices can move.
+pub fn installation_layout(opened: &CollectionPlan) -> Result<String, String> {
+    let plan = opened.plan();
+    let declaration = opened.declaration();
+    if declaration.served.is_some() || opened.account_partition().is_some() {
+        return Err("Signed Mac updates require a device-local collection. Remove delivery.json or use a local origin.".into());
+    }
+    let order = opened
+        .projected_order()
+        .map(|(field, descending)| (plan.str(plan.field(field).name), descending));
+    Ok(format!(
+        "{:?} {:?} {} {order:?}",
+        plan.app_id,
+        declaration.name,
+        shape_id(opened)?
+    ))
+}
+
 /// The partition's catalog as the plan declares its one collection, under `app_id`: each
 /// field of the row shape by its kind, one or two primary fields, and the declared key
 /// order, projected origin order or reply-position order. The row carries the shape from [`shape_id`].

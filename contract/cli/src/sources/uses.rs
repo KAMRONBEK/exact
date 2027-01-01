@@ -76,6 +76,16 @@ impl Loader<'_, '_> {
             .map(|(_, m)| m)
     }
 
+    /// What unit `unit` declares as `name`, as a refusal says it.
+    fn what(&self, unit: usize, kind: Kind, name: &str) -> &'static str {
+        let declared = &self.units[unit].file.components;
+        let store = |c: &contract_syntax::Component| c.stores.declared && c.declared_name() == name;
+        match kind == Kind::Component && declared.iter().any(store) {
+            true => "store",
+            false => kind.what(),
+        }
+    }
+
     /// The fix for unit `index`, whose references `misses` name declarations
     /// of other files, in the order written.
     pub(super) fn use_fix(&self, index: usize, misses: Vec<(Missing, Elsewhere)>) -> UseFix {
@@ -166,7 +176,7 @@ impl Loader<'_, '_> {
         let mut message = format!(
             "`{}` is a {} declared in `{}`, which this file does not name",
             first.name,
-            first.kind.what(),
+            self.what(elsewhere.unit, first.kind, &first.name),
             elsewhere.file
         );
         if others > 0 {
@@ -232,7 +242,7 @@ impl Loader<'_, '_> {
                 note: format!(
                     "`{}` is a {} declared in `{}`",
                     m.name,
-                    m.kind.what(),
+                    self.what(e.unit, m.kind, &m.name),
                     e.file
                 ),
             });
@@ -508,7 +518,7 @@ pub(crate) fn use_fixes(
                 .map(|e| sources.resolve(e))
                 .collect::<Vec<_>>()
         };
-        let loaded = loader.load_source(&root_key, src, 0);
+        let loaded = loader.load_root(&root_key, src);
         if !loader.refused.errors.is_empty() {
             return Err(std::mem::take(&mut loader.refused.errors));
         }
@@ -873,7 +883,9 @@ impl Loader<'_, '_> {
                         .cloned()
                         .unwrap_or_default();
                     if u.namespace.is_some() {
-                        let other = found.first().map(|(kind, _)| kind.what());
+                        let other = found
+                            .first()
+                            .map(|(kind, _)| self.what(target, *kind, &n.name));
                         found.retain(|(kind, _)| *kind == Kind::Call);
                         if let Some(what) = other.filter(|_| found.is_empty()) {
                             return Err(name_error(
@@ -1069,7 +1081,9 @@ impl Loader<'_, '_> {
                     || local.bound.contains(alias)
                     || local.members_bound.contains(alias)
                     || (file.members.as_ref()).is_some_and(|block| block.members.binds(alias))
-                    || (file.components.iter()).any(|c| c.members.binds(alias))
+                    || (file.components.iter()).any(|c| {
+                        c.members.binds(alias) || c.stores.lines().any(|s| s.alias == *alias)
+                    })
                     || file.routes.as_ref().is_some_and(|r| r.slot == *alias)
                     || file.collections().iter().any(|c| c.name == *alias)
                     || file.sources.iter().any(|s| s.name == *alias)

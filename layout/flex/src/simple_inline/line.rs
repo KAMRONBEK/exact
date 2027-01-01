@@ -2,14 +2,16 @@
 //! are measured only where the line needs them.
 use super::grower::holds_zero_basis;
 use super::images::settle_images;
-use super::patch::earlier_layout;
+use super::patch::{earlier_layout, resolve_flex_child_container};
 use super::support::{
-    child_layout_space, fill_deferred_minimums, height_sets_width, resolve_line_flex,
-    reveal_held_bases, ContainerMetrics, OptU, SimpleItem, SimpleLine,
+    child_layout_space, fill_deferred_minimums, height_sets_width, ratio_minimum, ratio_transfer,
+    resolve_line_flex, reveal_held_bases, sized_by_ratio, ContainerMetrics, OptU, PrebuiltGuard,
+    SimpleItem, SimpleLine,
 };
 use crate::distribution::{factor, PhaseShares};
 use crate::geometry::*;
 use crate::intrinsic::content_width_over;
+use crate::item::keeps_width_at_a_height;
 use exact_layout::*;
 
 /// The automatic minimum of a row item whose flex base size is given, or `None` where the
@@ -28,7 +30,7 @@ pub(super) fn auto_min_for_opt_base(
     budget: &mut Budget,
     depth: u8,
 ) -> Option<U> {
-    debug_assert_eq!(m.a, 0, "a height is `content_height_before`");
+    debug_assert_eq!(m.a, 0, "a height is `content_minimum_before`");
     if it.is_container() && height_sets_width(m, ctx, cold, it.node) {
         return None;
     }
@@ -45,26 +47,122 @@ pub(super) fn auto_min_for_opt_base(
     (it.is_leaf() || !cold.edits()).then_some(min)
 }
 
-/// The layout of a column's item at its content height, where `prev`, the column's own layout at
-/// its content height, or the cache holds one.
+/// Whether an item of a column takes its height from its ratio, unless its automatic minimum is
+/// higher (CSS Sizing 4 §4.3). The height from the ratio sets the lines of a wrapping column,
+/// whose content then has no height of its own.
+pub(super) fn rises_over_ratio(s: &BoxStyle) -> bool {
+    s.display == Display::Flex && s.uses_ratio() && s.size[1].is_auto() && !wraps_as_column(s)
+}
+
+/// Whether such an item can be laid out without its ratio for the height of its content. Where that
+/// is its height, a wrapping column in it would keep the lines that it has without a height, and
+/// an edit would break them at that height.
+#[cold]
 #[inline(never)]
-pub(super) fn content_height_before(
+pub(super) fn shows_content_height(node: NodeKey, ctx: &StepContext<'_>) -> bool {
+    rises_over_ratio(ctx.tree.style(node)) && !holds_wrapping_column(ctx.tree, ctx.arena, node)
+}
+
+/// The ratio of an item, where its size along `a` can come from it. A leaf applies its own.
+#[cold]
+#[inline(never)]
+pub(super) fn item_ratio(
+    s: &BoxStyle,
+    a: usize,
+    has_kids: bool,
+    is_leaf: bool,
+) -> Option<Option<AspectRatio>> {
+    let reads = match has_kids {
+        true => sized_by_ratio(s) || a == 1 && rises_over_ratio(s),
+        false => !is_leaf,
+    };
+    if !reads {
+        return Some(None);
+    }
+    AspectRatio::preferred(s.aspect_ratio).ok()
+}
+
+/// Takes the least size of an item from its ratio, if that is `automatic`. Returns whether the
+/// item keeps its width at a height given to the row later, which gives the box its width, or its
+/// least width; `None` where the general solver has to answer.
+#[cold]
+#[inline(never)]
+pub(super) fn least_by_ratio(
+    least: &mut U,
+    r: AspectRatio,
     it: &mut SimpleItem,
-    idx: usize,
-    prev: Option<FragmentId>,
-    m: &ContainerMetrics,
-    env: EnvRevision,
-    ctx: &StepContext<'_>,
-    cold: &mut ColdContext<'_>,
-) -> Option<FragmentId> {
-    // A grid that became this column asked the same. It shows an item's own height.
-    if !it.is_container() || it.size[1].is_some() {
+    s: &BoxStyle,
+    a: usize,
+    automatic: bool,
+    given: bool,
+) -> Option<bool> {
+    let b = 1 - a;
+    let (cross, edges, min) = (it.cross_known.get(), it.edges, it.min[b]);
+    let max = [it.max[0].get(), it.max[1].get()];
+    it.set_has_ratio(!it.is_container() || cross.is_none());
+    if !given
+        && cross.is_none()
+        && (it.is_container() || ratio_transfer(r, s, edges, a, min) > edges[a] || max[b].is_some())
+    {
         return None;
     }
+    if automatic {
+        *least = ratio_minimum(r, s, edges, a, cross, min, max, it.size[a].get());
+    }
+    Some(a != 0 || !it.stretch() || keeps_width_at_a_height(s, false, given))
+}
+
+/// Raises `least`, the least height of a column's item, to its content height, if `prev`, the
+/// column's own layout at its content height, or the cache holds the item at that height. To
+/// measure it only here would lay out the boxes in it twice at each level. An item with a ratio
+/// `r` is measured all the same: its own layout does not show its content height, which counts up
+/// to the height that the ratio gives at the maximum width.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+pub(super) fn content_minimum_before(
+    least: &mut U,
+    r: Option<AspectRatio>,
+    it: &mut SimpleItem,
+    (idx, prev, env, depth): (usize, Option<FragmentId>, EnvRevision, u8),
+    guard: &mut PrebuiltGuard<'_>,
+    m: &ContainerMetrics,
+    ctx: &StepContext<'_>,
+    cold: &mut ColdContext<'_>,
+    budget: &mut Budget,
+) -> Option<()> {
     let info = ctx.tree.node_info(it.node);
     let mut space = child_layout_space(env, m, it, false, None);
-    space.percent_basis[1] = None;
-    earlier_layout(it, &info, idx, &space, prev, ctx, cold).ok()
+    let id = if r.is_some() {
+        if !shows_content_height(it.node, ctx) {
+            return None;
+        }
+        space.ignore_own_size[1] = true;
+        let calc = ctx.tree.calc_table();
+        resolve_flex_child_container(
+            it, &info, idx, &space, prev, None, ctx, calc, cold, budget, depth,
+        )?
+    } else {
+        // A grid that became this column asked the same. It shows an item's own height.
+        if !it.is_container() || it.size[1].is_some() {
+            return None;
+        }
+        space.percent_basis[1] = None;
+        earlier_layout(it, &info, idx, &space, prev, ctx, cold).ok()?
+    };
+    it.set_obs_content_main(true);
+    it.set_needs_auto_min(false);
+    it.set_reads_definite_main(info_may_read_basis(&info, 1));
+    it.take_layout(guard, idx, id, info.style);
+    if it.prebuilt_proof == HeightProof::Unproved {
+        return None;
+    }
+    let mut content = it.content_minimum(1, it.prebuilt_size[1]);
+    if let (Some(r), Some(max_width)) = (r, it.max[0].get()) {
+        content = content.min(ratio_transfer(r, info.style, it.edges, 1, max_width) - it.edges[1]);
+    }
+    *least = content.max(*least);
+    Some(())
 }
 
 /// The automatic minimum of an item where that is over `enough`, else a size from it to

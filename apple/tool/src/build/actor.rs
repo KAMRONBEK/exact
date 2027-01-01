@@ -23,12 +23,13 @@ pub fn check_module(
 }
 
 /// Android shares the check of an authored module with iOS. It supplies its
-/// own platform capabilities even when the compiler runs on a Mac.
+/// own platform capabilities even when the compiler runs on a Mac. The module
+/// it returns names the grants that the app uses.
 pub fn check_android_module(
     plan: &exact_plan::Plan,
     map: &contract::SourceMap,
     release: bool,
-) -> Result<(), String> {
+) -> Result<Option<Vec<u8>>, String> {
     app_bytecode::resolve_for_host(
         map.compiled_app_root(),
         plan,
@@ -38,7 +39,6 @@ pub fn check_android_module(
         false,
         "android",
     )
-    .map(drop)
 }
 
 /// Check the app's actor with all its declared sources. The sample has its own

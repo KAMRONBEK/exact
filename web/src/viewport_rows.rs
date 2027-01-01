@@ -652,6 +652,7 @@ pub(super) fn platform_wire(plan: &Plan, mut runtime: String) -> Checked<String>
         let item = include_str!("list-window-item.js");
         let watch = include_str!("list-window-intersection.js").replace("/*item*/", item);
         let development = plan.facts.development;
+        let watch = select_template(&watch, "marks", crate::list_window::marks(plan));
         let watch = select_template(&watch, "development", development);
         let mut ids = (0..plan.nodes.len()).filter_map(|site| idref::repeated_id(plan, site));
         let repeated = ids.any(|id| lists.contains(&id.as_str()));

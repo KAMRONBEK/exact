@@ -116,6 +116,14 @@ extension ExactMacAppDelegate {
   return reply
 }
 
+/// The folder that this launch named for its collection. The next one opens the same rows.
+private var collectionFolder: [String] {
+  let arguments = ProcessInfo.processInfo.arguments
+  guard let flag = arguments.firstIndex(of: "--exact-origin-dir"), flag + 1 < arguments.count
+  else { return [] }
+  return Array(arguments[flag...flag + 1])
+}
+
 @MainActor func macRelaunchAfterQuit(_ app: ExactMacAppDelegate) -> (() -> Void)? {
   guard MacRelaunch.state(app) == .quitting,
     let executable = Bundle.main.executableURL
@@ -137,7 +145,8 @@ extension ExactMacAppDelegate {
       try input.seek(toOffset: 0)
       let next = Process()
       next.executableURL = executable
-      next.arguments = [MacRelaunch.flag] + (ExactWindow.headless ? ["--exact-background"] : [])
+      next.arguments =
+        [MacRelaunch.flag] + (ExactWindow.headless ? ["--exact-background"] : []) + collectionFolder
       next.standardInput = input
       try next.run()
     } catch {

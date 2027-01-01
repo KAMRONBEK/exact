@@ -2,6 +2,7 @@ package exact.android
 
 import android.content.Context
 import android.content.ContextWrapper
+import android.os.Build
 import android.os.Looper
 import java.io.BufferedInputStream
 import java.io.Closeable
@@ -45,7 +46,7 @@ private class Server : Closeable {
             // Only an empty body comes in chunks here.
             if (length == null && head.contains("chunked", ignoreCase = true)) check(until("0\r\n\r\n") != null)
             val size = length?.groupValues?.get(1)?.toInt() ?: 0
-            check(input.readNBytes(size).size == size)
+            repeat(size) { check(input.read() >= 0) }
             if (" /warm " in head) {
                 warmed = true
             } else if (taken.incrementAndGet() == 1) {
@@ -105,7 +106,8 @@ private fun proveWrites() {
     val writes = listOf("POST", "PUT", "PATCH", "DELETE")
         .flatMap { method -> listOf(method to "a ticket", method to "") }
     var faults = 0
-    for (backend in listOf(PlatformHttpEngineBackend(context), PooledUrlConnectionBackend())) {
+    val engine = Build.VERSION.SDK_INT >= 34
+    for (backend in listOfNotNull(if (engine) PlatformHttpEngineBackend(context) else null, PooledUrlConnectionBackend())) {
         try {
             val cases = writes.map { Triple(it.first, it.second, true) } + Triple("GET", "", false)
             // `HttpURLConnection` repeats no body, so there a read that is a POST fails too.
@@ -126,7 +128,7 @@ private fun proveWrites() {
         Triple("file", LIB_HTTP_BODY_FILE, ""),
         Triple("none", LIB_HTTP_BODY_NONE, ""),
     )
-    for (native in listOf(true, false)) for ((kind, mode, body) in bodies) {
+    for (native in listOf(true, false).filter { engine || !it }) for ((kind, mode, body) in bodies) {
         val backend = LibraryFailureBackend(if (native) context else null, mode)
         try {
             for (method in listOf("POST", "PUT", "PATCH", "DELETE")) {

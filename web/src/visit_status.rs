@@ -17,10 +17,12 @@ fn told<'a>(plan: &'a Plan) -> impl Iterator<Item = (usize, usize, VisitStatus)>
 
 /// The resource that an action asks for again after `store`, which names the visit.
 pub(crate) fn asks(plan: &Plan, store: &Instruction) -> Option<u32> {
-    plan.visit_status()
-        .filter(|_| store.op == Opcode::StoreSlot)
-        .find(|row| u64::from(row.0 .0) == store.args[0] && row.2 == VisitStatus::Asks)
-        .map(|(_, resource, _)| resource.0)
+    // Every action asks this of each store, so look at that slot alone.
+    let slot = (store.op == Opcode::StoreSlot).then(|| &plan.slots[store.args[0] as usize])?;
+    let name = plan.str(slot.name);
+    let of = name.strip_prefix(VisitStatus::Asks.prefix())?;
+    let resource = plan.resources.iter().position(|r| plan.str(r.name) == of)?;
+    Some(resource as u32)
 }
 
 /// The gates of a family also ask again for the visit that an action names.

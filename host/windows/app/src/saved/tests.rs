@@ -90,3 +90,15 @@ fn forget_removes_the_file_after_pending_writes() {
     assert!(!path.exists());
     assert_eq!(open().load(&plan, id), None);
 }
+
+#[cfg(unix)]
+#[test]
+fn a_descriptor_inherited_at_fork_does_not_extend_a_claim() {
+    let dir = tempfile::tempdir().unwrap();
+    let claim = || Folder::open(dir.path().into()).unwrap();
+    let owner = claim().unwrap();
+    let _inherited = owner._lock.try_clone().unwrap();
+    assert!(claim().is_none());
+    drop(owner);
+    assert!(claim().is_some());
+}

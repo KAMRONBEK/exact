@@ -199,10 +199,36 @@ fn compile(
     Ok(*prepared.server.expect("request preparation selected"))
 }
 
+// The published head already has the base direction and the manifest's
+// language override, if the page allows one. Keep the table tag for activation.
+fn non_base_language<'a>(plan: &exact_plan::Plan, language: Option<&'a str>) -> Option<&'a str> {
+    language.filter(|&tag| {
+        plan.locales
+            .first()
+            .is_some_and(|base| plan.str(base.name) != tag)
+    })
+}
+
+/// The encoded path and query, with the reader's language tags in preference order.
+/// A path alone uses the app's base table.
+pub struct Target<'a> {
+    pub url: &'a str,
+    pub languages: &'a [&'a str],
+}
+
+impl<'a, T: AsRef<str> + ?Sized> From<&'a T> for Target<'a> {
+    fn from(url: &'a T) -> Self {
+        Self {
+            url: url.as_ref(),
+            languages: &[],
+        }
+    }
+}
+
 /// Compile for a single request. A long-lived host should use [`prepare`] and [`render_compiled`].
-pub fn render<R: Read>(
+pub fn render<'a, R: Read>(
     app: &Path,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Result<Option<Answer>, Vec<Diagnostic>> {
@@ -211,9 +237,9 @@ pub fn render<R: Read>(
 
 /// Render one origin-relative path and query. The host supplies a single-hop
 /// transport that observes the given deadline through the last body read.
-pub fn render_compiled<R: Read>(
+pub fn render_compiled<'a, R: Read>(
     server: &Server,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
@@ -222,9 +248,9 @@ pub fn render_compiled<R: Read>(
 
 /// Render the page as [`render_compiled`] does, with the scripts of the published page and the
 /// answers that settled it. The browser takes over the markup and fetches none of them again.
-pub fn render_interactive<R: Read>(
+pub fn render_interactive<'a, R: Read>(
     server: &Server,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
@@ -233,9 +259,9 @@ pub fn render_interactive<R: Read>(
 
 /// Render the page as [`render_interactive`] does. `resolve` answers the sources that
 /// [`prepare_public`] named, under the same limits, and can run on several threads at once.
-pub fn render_public<R: Read>(
+pub fn render_public<'a, R: Read>(
     server: &Server,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
     resolve: impl Fn(Ask<'_>) -> Result<Json, CallFailure> + Sync,
@@ -300,6 +326,16 @@ fn request_index(
 }
 
 impl Server {
+    /// The `render=request` routes that no interactive document can answer, each with the reason.
+    /// Every request for one answers 500. Log them at startup and serve their published pages.
+    pub fn refusals(&self) -> impl Iterator<Item = (&str, &str)> {
+        let routes = self.interactive.iter();
+        routes.filter_map(|(&route, (policy, _))| match policy {
+            Policy::Refuse(why) => Some((&*self.routes.table.routes[route].pattern, &**why)),
+            _ => None,
+        })
+    }
+
     pub(crate) fn from_publication(
         plan: &Plan,
         census: &Census,
@@ -307,8 +343,9 @@ impl Server {
         files: &BTreeMap<String, Vec<u8>>,
         openers: native_route::Openers,
         keys: BTreeMap<String, crate::tab_keys::Selection>,
+        row_paths: BTreeSet<String>,
     ) -> Result<Self, Box<Diagnostic>> {
-        let pages = Pages::new(shared, openers, keys)?;
+        let pages = Pages::new(shared, openers, keys, row_paths)?;
         Self::from_pages(plan, census, pages, files, false)
     }
 
@@ -440,15 +477,16 @@ impl Server {
         })
     }
 
-    fn respond<R: Read>(
+    fn respond<'a, R: Read>(
         &self,
-        url: &str,
+        target: impl Into<Target<'a>>,
         limits: Limits,
         fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
         resolve: Option<&Resolve<'_>>,
         now: impl Fn() -> Instant + Sync,
         interactive: bool,
     ) -> Option<Answer> {
+        let Target { url, languages } = target.into();
         let mut budget = Budget::new(limits, &now);
         budget.resolve = resolve;
         let routes = Routes::sharing(self.routes.clone());
@@ -484,6 +522,20 @@ impl Server {
             budget.check()?;
             let request = self.request.as_ref().expect("admitted request route");
             let mut engine = request.engine(snapshot::host()).map_err(Answer::refused)?;
+            // Choose before opening. Initializers, guards and the first GET can all read t().
+            let language = engine
+                .plan()
+                .resolve_languages(languages)
+                .filter(|_| !languages.is_empty())
+                .map(|id| engine.plan().str(id).to_owned());
+            if let Some(tag) = &language {
+                engine
+                    .try_update_host_facts(|facts| {
+                        facts.preferred_languages.push(tag.clone());
+                        Ok(())
+                    })
+                    .map_err(Answer::refused)?;
+            }
             engine
                 .open(&canonical)
                 .map_err(|e| Answer::refused(e.to_string()))?;
@@ -514,9 +566,21 @@ impl Server {
             let document = match (shell, answers) {
                 (Some(shell), Some(answers)) => {
                     let address = (url, canonical.as_str());
-                    shell.document(&self.recipe, &settled, &self.pages.routes, address, answers)?
+                    shell.document(
+                        &self.recipe,
+                        &settled,
+                        &self.pages.routes,
+                        address,
+                        answers,
+                        language.as_deref(),
+                    )?
                 }
-                _ => self.document(&settled, self.opened.contains(&route), atom_css)?,
+                _ => self.document(
+                    &settled,
+                    self.opened.contains(&route),
+                    atom_css,
+                    language.as_deref(),
+                )?,
             };
             budget.check()?;
             Ok(document)
@@ -530,6 +594,7 @@ impl Server {
         settled: &exact_core_engine::DevStyleSnapshot,
         opened: bool,
         atom_css: &str,
+        language: Option<&str>,
     ) -> Result<Answer, Answer> {
         let mut source = Plan::new(settled.plan());
         let _ = source.facts.view.page_scroll.set(self.page_scroll);
@@ -585,7 +650,10 @@ impl Server {
         .map_err(|d| Answer::refused(d.message))?;
         let html = output::open_document(
             &self.pages.title,
-            crate::texts::document(&source, self.lang.as_deref()),
+            non_base_language(&source, language).map_or_else(
+                || crate::texts::document(&source, self.lang.as_deref()),
+                |tag| (tag, source.direction_in(tag) == "rtl"),
+            ),
             &page,
             (census.ink_order, &sheets.root_css, self.pointer.sheets().1),
             &self.pages.viewport,
@@ -764,6 +832,38 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if let Some(why) = crate::request_answers::refusal(plan).filter(|_| interactive) {
         return Policy::Refuse(why.into());
     }
+    let select = || {
+        plan.boot(sample).map(|runner| {
+            let arms = crate::regions::selection(plan, &runner);
+            (runner, arms)
+        })
+    };
+    // A retained stack mounts covered visits too. Only the active route's name
+    // can rule out an editor here. Narrow the scroll offsets separately below.
+    let checked = if config.is_some_and(|c| c.export) && plan.facts.replies.editor {
+        let (runner, arms) = match select() {
+            Ok(pair) => pair,
+            Err(d) => return Policy::Refuse(d.message),
+        };
+        use exact_kernel_style::PropId;
+        let mut selected = plan.selection();
+        selected.facts.route_arms = Some(arms.clone()).into();
+        for (prop, feature) in [
+            (PropId::Atoms, "text fields with atoms"),
+            (PropId::Markup, "live Markdown"),
+        ] {
+            if selected.nodes.iter().enumerate().any(|(site, node)| {
+                projection::nodes::textarea(&selected, &node)
+                    && projection::props::has_prop(&selected, site, prop)
+                    && crate::regions::emitted_node(&selected, &node)
+            }) {
+                return Policy::Refuse(format!("--request-server cannot export {feature}"));
+            }
+        }
+        Some((runner, arms))
+    } else {
+        None
+    };
     // The published page already shows all of it, and has nothing to fetch.
     if interactive && !crate::request_answers::has_data(plan) {
         return Policy::Shell;
@@ -828,13 +928,10 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if crate::admission::auth::declared(plan) || script && !interactive {
         return Policy::Refuse("Serve the published shell for client state or timers".into());
     }
-    let runner = match plan.boot(sample) {
-        Ok(runner) => runner,
+    let (runner, mut arms) = match checked.map(Ok).unwrap_or_else(select) {
+        Ok(pair) => pair,
         Err(d) => return Policy::Refuse(d.message),
     };
-    let mut selected = plan.selection();
-    let mut arms = crate::regions::selection(plan, &runner);
-    // A retained stack also mounts the pages under the active visit.
     if interactive && crate::page_scroll::offset(plan) {
         if let Ok(name) = crate::regions::route_name(&runner) {
             let mut targets = crate::regions::RouteTargets::default();
@@ -842,6 +939,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
             arms.extend(targets.excluded(&name));
         }
     }
+    let mut selected = plan.selection();
     selected.facts.route_arms = Some(arms).into();
     if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
         return Policy::Refuse("Serve the published shell for a page with event handlers".into());

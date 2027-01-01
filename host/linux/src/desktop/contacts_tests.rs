@@ -5,6 +5,8 @@ use super::*;
 mod areas;
 #[path = "contacts_tests/captures.rs"]
 mod captures;
+#[path = "contacts_tests/controls.rs"]
+mod controls;
 #[path = "contacts_tests/menus.rs"]
 mod menus;
 #[path = "contacts_tests/rest.rs"]
@@ -147,11 +149,14 @@ async fn use_page() {
     hand.shows(&status(25, 0)).await;
     hand.run(&["mouseup", "1"]).await;
     cleared(&hand).await;
-    // The other buttons send nothing, and neither does a field or an element that hears it inside.
+    // The other buttons send nothing, and neither does an element that hears it inside.
     at(&hand, GRIP, [40., 10.], &["click", "3"]).await;
     cleared(&hand).await;
     hand.click("1", "Field").await;
     hand.focused("Field").await;
+    let field = "area:down 0 1 mouse true 50,50 0.5 false; area:up 0 0 50; ";
+    logs(&hand, field).await;
+    cleared(&hand).await;
     at(&hand, INSIDE, [5., 5.], &["click", "1"]).await;
     logs(&hand, "inside:down 0 1 mouse true 5,5 0.5 false; ").await;
     cleared(&hand).await;
@@ -473,7 +478,8 @@ async fn use_panes() {
     at(&hand, OVER, [150., 30.], &[]).await;
     let over = "inner:over; outer:over; ";
     logs(&hand, over).await;
-    // A checkbox, a date and a scroll bar keep their press. A release beside the date opens nothing.
+    // The row hears the press of its checkbox and its date, and the box none of its scroll bar. A
+    // release beside the date opens nothing.
     at(&hand, FORM, [15., 15.], &["click", "1"]).await;
     at(&hand, FORM, [100., 20.], &["mousedown", "1"]).await;
     at(&hand, 0., [300., 20.], &["mouseup", "1"]).await;
@@ -481,6 +487,7 @@ async fn use_panes() {
     at(&hand, 0., [197., 40.], &["mouseup", "1"]).await;
     // A finger scrolls what is under it, unless that has `touch-action="none"`.
     swipes(&hand, [50., STILL + 50.]).await;
+    let over = format!("{over}form:down mouse; form:down mouse; ");
     logs(&hand, &format!("{over}still:down touch; still:up; ")).await;
     assert_eq!(scrolled(&hand, [50., STILL + 30.]), 0.);
     let before = scrolled(&hand, [50., 30.]);
@@ -517,8 +524,8 @@ async fn use_panes() {
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_scrollers_and_controls_keep_their_press_in_a_real_window() {
-    let name = "contacts::tests::seeded_scrollers_and_controls_keep_their_press_in_a_real_window";
+fn seeded_scrollers_keep_their_press_from_a_box_in_a_real_window() {
+    let name = "contacts::tests::seeded_scrollers_keep_their_press_from_a_box_in_a_real_window";
     in_window(name, contract::compile(PANES).unwrap(), use_panes());
 }
 
@@ -1022,16 +1029,16 @@ async fn use_fixed_controls() {
     // Nor does the box hear a press that its fixed child ignores.
     hand.click("1", "Ignored").await;
     hand.click("3", "Ignored").await;
-    // The log would show the press of a control before this one.
+    // Each press of the primary button on a control, and this one.
     hand.click("1", "Outer").await;
-    logs(&hand, "down; ").await;
+    logs(&hand, &"down; ".repeat(9)).await;
     hand.0.close();
 }
 
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
-fn seeded_a_fixed_control_keeps_its_press_in_a_real_window() {
-    let name = "contacts::tests::seeded_a_fixed_control_keeps_its_press_in_a_real_window";
+fn seeded_a_box_hears_a_press_on_its_fixed_controls_in_a_real_window() {
+    let name = "contacts::tests::seeded_a_box_hears_a_press_on_its_fixed_controls_in_a_real_window";
     in_window(
         name,
         contract::compile(CONTROLS).unwrap(),

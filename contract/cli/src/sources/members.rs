@@ -5,7 +5,7 @@
 use super::{name_error, Loader};
 use crate::resolve::{resolve_reading_in, ResolveInputs};
 use crate::{CompileError, RelatedLocation};
-use contract_syntax::members::{declared, splice};
+use contract_syntax::members::{declared, splice_line};
 use contract_syntax::{File, Span};
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
@@ -299,8 +299,7 @@ impl Loader<'_, '_> {
                 let name = self.units[part.unit].file.names.name(block.span);
                 let c = &mut self.units[host].file.components[component];
                 self.sources.member_owners.push((name, c.name.clone()));
-                let at = c.members.lines[part.line].at;
-                splice(c, at, block);
+                splice_line(c, part.line, block);
             }
         }
         // Decide each deferred refusal with the actions from every file of a

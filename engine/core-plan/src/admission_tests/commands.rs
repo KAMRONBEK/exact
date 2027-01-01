@@ -108,3 +108,45 @@ fn a_caret_side_requires_an_apple_editor() {
         );
     }
 }
+
+#[test]
+fn android_popover_actions_take_an_element_but_no_rectangle_or_text_range() {
+    let source = r#"component App:
+  action open:
+    CALL
+  view:
+    column:
+      input id="source" aria-label="Draft"
+      button "Open" press=open
+      column id="panel" popover="manual":
+        text "Note"
+"#;
+    for (call, refusal) in [
+        (r#"showPopover("panel", source="source")"#, None),
+        (r#"togglePopover("panel", source="source")"#, None),
+        (r#"togglePopover("panel")"#, None),
+        (r#"hidePopover("panel")"#, None),
+        (
+            r#"showPopover("panel", source="source", sourceRect=DOMRect(x=0, y=0, width=8, height=8))"#,
+            Some("command.showPopover.sourceRect"),
+        ),
+        (
+            r#"togglePopover("panel", source="source", sourceRect=DOMRect(x=0, y=0, width=8, height=8))"#,
+            Some("command.togglePopover.sourceRect"),
+        ),
+        (
+            r#"showPopover("panel", source="source", selectionStart=0, selectionEnd=1)"#,
+            Some("command.showPopover.selectionStart"),
+        ),
+    ] {
+        let plan = contract::compile(&source.replace("CALL", call)).unwrap();
+        let missing = DYNAMIC
+            .admit_on(AdmissionHost::AndroidCanvas, &plan, |_, _| {})
+            .unwrap()
+            .missing;
+        assert_eq!(
+            missing.keys().map(String::as_str).collect::<Vec<_>>(),
+            refusal.into_iter().collect::<Vec<_>>()
+        );
+    }
+}

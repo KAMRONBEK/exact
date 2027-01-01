@@ -465,6 +465,12 @@ fn classify_compiled(
         if launch && !local {
             standalone("app_launch_unsupported", "app.launch support");
         }
+        if manifest.handles_background_url_sessions() {
+            standalone(
+                "app_launch_unsupported",
+                "app.background-url-session support",
+            );
+        }
         if manifest.maps_spotlight() {
             standalone("spotlight_unsupported", "app.spotlight support");
         }

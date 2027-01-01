@@ -1,7 +1,7 @@
-import {expect} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {press, publishedPages} from './support/published-pages.mjs';
 
-const {published, holdScripts} = publishedPages();
+const {published, holdScripts, publish, newPage} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
 
 const earlyMenu = `component App:
   state log = ""
@@ -121,3 +121,73 @@ component Tip(name: string, size: number):
     expect(await seen()).toEqual(
       {open: [false, true, false], text: ['First 0', 'Second 1', 'Third 1'], radius: [4, 5, 9]});
   }, [], {'app.json': JSON.stringify({app: {id: 'dev.exact.popovers', name: 'Popovers'}, web_mounted_references: true})});
+
+function controls(shared, target) {
+  const inside = target === 'inside';
+  const calls = ['one', 'two', 'three', 'four'];
+  const suffix = name => shared ? '' : name;
+  const body = name => `component Wrapper${suffix(name)}(value: string):
+  view:
+    row:
+      Item${suffix(name)}(name=value)
+component Item${suffix(name)}(name: string):
+  state count = 0
+  derive panel = \`menu-\${name}\`
+  action open:
+    count = count + 1
+    showPopover(panel, source=\`source-\${name}\`)
+  action close:
+    hidePopover(panel)
+  view:
+    column gap=8:
+      text \`\${name} \${count}\` color="#123456" testId=\`count-\${name}\`
+      button "Open" id=\`source-\${name}\` testId=\`open-\${name}\` ${inside ? 'press=open' : target} appearance="none"
+      button "Close" testId=\`close-\${name}\` press=close appearance="none"${inside ? `
+      column id=\`menu-\${name}\` popover="manual":
+        text name` : ''}`;
+  return `component App:
+  view:
+    column:
+${calls.map(name => `      Wrapper${suffix(name)}(value="${name}")`).join('\n')}
+${inside ? '' : calls.map(name => `      column id="menu-${name}" popover="manual":
+        text "${name}"`).join('\n')}
+${(shared ? ['one'] : calls).map(body).join('\n')}`;
+}
+
+for (const target of ['inside', 'press=open', 'popovertarget=panel', 'commandfor=panel command="show-popover"']) {
+  test(`shared popover controls match their copies with ${target}`, async () => {
+    const run = async shared => {
+      const {site} = publish(`panels-${shared}`, controls(shared, target));
+      const page = await newPage();
+      const errors = [];
+      page.on('pageerror', e => errors.push(e.message));
+      try {
+        const html = await Bun.file(site + '/index.html').text();
+        expect(/function _c\d+\(/.test(html)).toBe(shared);
+        await page.setContent(html);
+        const state = () => page.evaluate(() => [...document.querySelectorAll('[data-testid],[popover]')].map(node => {
+          const {x, y, width, height} = node.getBoundingClientRect();
+          const {color, display, fontSize} = getComputedStyle(node);
+          return [node.textContent, x, y, width, height, color, display, fontSize,
+            node === document.activeElement, node.matches(':popover-open')];
+        }));
+        const states = [await state()];
+        for (const [button, panels] of [['open-two', ['menu-two']], ['open-one', ['menu-one', 'menu-two']],
+          ['close-two', ['menu-one']], ['close-one', []]]) {
+          const control = page.getByTestId(button);
+          await control.focus();
+          await control.press('Enter');
+          await page.waitForFunction(ids =>
+            [...document.querySelectorAll(':popover-open')].map(n => n.id).join() === ids.join(), panels,
+            {timeout: 5000});
+          states.push(await state());
+        }
+        expect(errors).toEqual([]);
+        return states;
+      } finally {
+        await page.close();
+      }
+    };
+    expect(await run(true)).toEqual(await run(false));
+  }, 60000);
+}

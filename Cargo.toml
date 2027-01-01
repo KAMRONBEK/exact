@@ -10,6 +10,7 @@ members = [
     "android/tool",
     "android/widget",
     "apple",
+    "apple/product-tests",
     "apple/images",
     "apple/images-shown",
     "apple/image-reports",

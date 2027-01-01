@@ -12,21 +12,34 @@ use std::{
     time::{Duration, Instant},
 };
 
-/// The Vulkan library that holds an app's Rust drawers and their shaders (LLP 1009).
+/// The Vulkan library that holds an app's Rust drawers, its games and their shaders (LLP 1009).
 pub(super) struct Surfaces {
     pub(super) rows: std::collections::BTreeMap<String, String>,
     given: shared::GivenToSurfaces,
 }
 
 impl Surfaces {
-    pub(super) fn new(map: &contract::SourceMap, plan: &exact_plan::Plan) -> Result<Self, String> {
+    /// `games` says whether the host draws the games of `worlds`. Such a host links only the rows
+    /// that a canvas of `plan` names.
+    pub(super) fn new(
+        map: &contract::SourceMap,
+        plan: &exact_plan::Plan,
+        games: bool,
+    ) -> Result<Self, String> {
         let root = map.compiled_app_root();
         let manifest = contract::Manifest::read(root)?;
         let mut rows = shared::worlds(&manifest.json).map_err(|e| e.to_string())?;
-        // A game of `worlds` is another host's.
-        rows.retain(|_, row| row.contains("::"));
+        rows.retain(|_, row| games || row.contains("::"));
         if let Some(why) = shared::canvas_refusals(plan, &rows).into_iter().next() {
             return Err(why);
+        }
+        if games {
+            let mounted = plan.surfaces.iter();
+            rows.retain(|name, _| {
+                mounted
+                    .clone()
+                    .any(|surface| plan.str(surface.name) == name)
+            });
         }
         Ok(Self {
             rows,

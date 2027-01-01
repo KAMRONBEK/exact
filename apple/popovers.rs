@@ -13,10 +13,15 @@ use exact_core_plan::native_tables::{
 use exact_core_plan::{closed_string_words, BindingKey, Mounts};
 use exact_plan::{
     ArmsId, BindingsId, BindingsRow, ComponentDefsId, NodesId, NodesRow, Opcode, Plan, RegionKind,
-    Stdlib, StrId,
 };
 use exact_schema::{NodeType, PropId};
+use std::cell::LazyCell;
 use std::collections::{BTreeMap, BTreeSet};
+
+#[path = "popover_ids.rs"]
+mod popover_ids;
+pub use popover_ids::may_target;
+use popover_ids::{open_id_pattern, pattern_may_match, patterns_apart, ByWord, IdPiece};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
 pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. For a header menu, place the menu beside the header in the same navigation entry. Use show on the opener and hide on each action targeting that menu. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu row can start with one symbol or a picture under assets/. Use a fixed path or choose between fixed paths. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
@@ -50,9 +55,16 @@ pub fn single_constant_word(plan: &Plan, binding: &BindingsRow) -> Option<String
 }
 
 pub fn node_scope(plan: &Plan, node: NodesId) -> Option<TargetScope> {
+    scope_from(plan, node, Some(node), None)
+}
+
+fn scope_from(
+    plan: &Plan,
+    mut top: NodesId,
+    mut parent: Option<NodesId>,
+    mut arm: Option<ArmsId>,
+) -> Option<TargetScope> {
     let mut arms = Vec::new();
-    let mut top = node;
-    let (mut parent, mut arm) = (Some(node), None);
     // Each step discards one node or arm. A valid chain cannot be longer than the plan.
     for _ in 0..=plan.nodes.len() + plan.arms.len() {
         if let Some(n) = parent.take() {
@@ -70,166 +82,6 @@ pub fn node_scope(plan: &Plan, node: NodesId) -> Option<TargetScope> {
 }
 
 type TargetScope = (NodesId, Vec<ArmsId>);
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-enum IdPiece {
-    Lit(String),
-    Any,
-}
-
-const MAX_ID_PATTERN_BYTES: usize = 4096;
-const MAX_ID_PATTERN_PIECES: usize = 64;
-
-fn concat_id_pieces(mut left: Vec<IdPiece>, right: Vec<IdPiece>) -> Vec<IdPiece> {
-    for piece in right {
-        match (left.last_mut(), piece) {
-            (_, IdPiece::Lit(s)) if s.is_empty() => {}
-            (Some(IdPiece::Lit(a)), IdPiece::Lit(b)) => a.push_str(&b),
-            (Some(IdPiece::Any), IdPiece::Any) => {}
-            (_, piece) => left.push(piece),
-        }
-    }
-    left
-}
-
-/// Extract the alternating literal/wildcard pattern of a straight-line template `id`
-/// binding, returning `None` (unconstrained wildcard) for branches, unsupported flow,
-/// or expressions exceeding the allocation budget
-fn id_pattern_with_budget(
-    plan: &Plan,
-    binding: &BindingsRow,
-    mut rem_bytes: usize,
-    mut rem_pieces: usize,
-) -> Option<Vec<IdPiece>> {
-    use exact_plan::bytecode::instructions_of;
-    use Opcode as Op;
-    let (mut stack, mut locals): (Vec<Vec<IdPiece>>, Vec<Vec<IdPiece>>) = (Vec::new(), Vec::new());
-    let (body, _) = plan.read_code_at(binding.expr);
-    let mut code = instructions_of(body);
-    let charge = |rem_bytes: &mut usize, rem_pieces: &mut usize, bytes: usize, pieces: usize| {
-        *rem_bytes = rem_bytes.checked_sub(bytes)?;
-        *rem_pieces = rem_pieces.checked_sub(pieces)?;
-        Some(())
-    };
-    while let Some(ins) = code.next() {
-        let ins = ins.ok()?;
-        match ins.op {
-            Op::Str => {
-                let text = plan.str(StrId(u32::try_from(ins.args[0]).ok()?));
-                if text.is_empty() {
-                    stack.push(Vec::new());
-                } else {
-                    charge(&mut rem_bytes, &mut rem_pieces, text.len(), 1)?;
-                    stack.push(vec![IdPiece::Lit(text.to_owned())]);
-                }
-            }
-            Op::Concat => {
-                let (right, left) = (stack.pop()?, stack.pop()?);
-                let merge_bytes = match (left.last(), right.first()) {
-                    (Some(IdPiece::Lit(a)), Some(IdPiece::Lit(b))) => {
-                        a.len().saturating_add(b.len())
-                    }
-                    _ => 0,
-                };
-                charge(&mut rem_bytes, &mut rem_pieces, merge_bytes, right.len())?;
-                stack.push(concat_id_pieces(left, right));
-            }
-            Op::BindLocal => locals.push(stack.pop()?),
-            Op::LoadLocal => {
-                let local = locals.get(usize::try_from(ins.args[0]).ok()?)?;
-                let bytes = local
-                    .iter()
-                    .map(|p| if let IdPiece::Lit(s) = p { s.len() } else { 0 })
-                    .sum();
-                charge(&mut rem_bytes, &mut rem_pieces, bytes, local.len())?;
-                stack.push(local.clone());
-            }
-            Op::DropLocal => _ = locals.pop()?,
-            Op::Pop => _ = stack.pop()?,
-            Op::Return if stack.len() == 1 && code.next().is_none() => return stack.pop(),
-            op => {
-                let arity = match op {
-                    Op::Number
-                    | Op::Bool
-                    | Op::Unit
-                    | Op::None
-                    | Op::LoadSlot
-                    | Op::LoadDerive
-                    | Op::LoadResource
-                    | Op::LoadParam
-                    | Op::LoadItem
-                    | Op::LoadIndex
-                    | Op::LoadBound => 0,
-                    Op::Field | Op::Neg | Op::Not | Op::Some => 1,
-                    Op::Add
-                    | Op::Sub
-                    | Op::Mul
-                    | Op::Div
-                    | Op::Rem
-                    | Op::Eq
-                    | Op::Ne
-                    | Op::Lt
-                    | Op::Le
-                    | Op::Gt
-                    | Op::Ge => 2,
-                    Op::Call => u8::try_from(ins.args[0])
-                        .ok()
-                        .and_then(Stdlib::from_wire)?
-                        .arity(),
-                    _ => return None,
-                };
-                stack.truncate(stack.len().checked_sub(arity)?);
-                charge(&mut rem_bytes, &mut rem_pieces, 0, 1)?;
-                stack.push(vec![IdPiece::Any]);
-            }
-        }
-    }
-    None
-}
-
-fn open_id_pattern(plan: &Plan, binding: &BindingsRow) -> Vec<IdPiece> {
-    id_pattern_with_budget(plan, binding, MAX_ID_PATTERN_BYTES, MAX_ID_PATTERN_PIECES)
-        .unwrap_or_else(|| vec![IdPiece::Any])
-}
-
-/// Sound match check for strictly alternating non-empty `Lit` and `Any` segments
-fn pattern_may_match(pieces: &[IdPiece], mut word: &str) -> bool {
-    let mut slice = pieces;
-    if let Some((IdPiece::Lit(first), rest)) = slice.split_first() {
-        let_or_return!(Some(tail) = word.strip_prefix(first.as_str()) => false);
-        (word, slice) = (tail, rest);
-    }
-    if let Some((IdPiece::Lit(last), rest)) = slice.split_last() {
-        let_or_return!(Some(head) = word.strip_suffix(last.as_str()) => false);
-        (word, slice) = (head, rest);
-    }
-    return_if!(slice.is_empty() => word.is_empty());
-    slice.iter().all(|piece| match piece {
-        IdPiece::Any => true,
-        IdPiece::Lit(lit) => word.find(lit.as_str()).is_some_and(|pos| {
-            word = &word[pos + lit.len()..];
-            true
-        }),
-    })
-}
-
-/// Can the target and id have a common value, including in repeated content?
-pub fn may_target(plan: &Plan, target: &BindingsRow, id: &BindingsRow) -> bool {
-    let a = open_id_pattern(plan, target);
-    let b = open_id_pattern(plan, id);
-    !patterns_apart(&a, &b)
-        && !all_closed_words(plan, id, |s| !pattern_may_match(&a, s))
-        && !all_closed_words(plan, target, |s| !pattern_may_match(&b, s))
-}
-
-/// Whether the fixed text at either end keeps two patterns from naming the same id.
-fn patterns_apart(a: &[IdPiece], b: &[IdPiece]) -> bool {
-    use IdPiece::Lit;
-    matches!((a.first(), b.first()), (Some(Lit(a)), Some(Lit(b)))
-        if !a.starts_with(b.as_str()) && !b.starts_with(a.as_str()))
-        || matches!((a.last(), b.last()), (Some(Lit(a)), Some(Lit(b)))
-            if !a.ends_with(b.as_str()) && !b.ends_with(a.as_str()))
-}
 
 /// The loops around `start`, each with the number of frames from which code reads its row.
 /// Slot content reads the loops around its call. It cannot read those around the outlet.
@@ -493,6 +345,15 @@ fn menu_nodes(
     inactive_site: fn(&Plan, NodesId) -> bool,
     page_anchors: &mut BTreeSet<NodesId>,
 ) -> BTreeSet<NodesId> {
+    collect_menu_nodes(mounts, inactive_site, page_anchors, || {})
+}
+
+fn collect_menu_nodes(
+    mounts: &Mounts<'_>,
+    inactive_site: fn(&Plan, NodesId) -> bool,
+    page_anchors: &mut BTreeSet<NodesId>,
+    visit: impl Fn() + Copy,
+) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
     use exact_schema::StyleId;
     use PropId::*;
@@ -503,7 +364,11 @@ fn menu_nodes(
     let word = |n, key| prop(n, key).and_then(|b| single_constant_word(plan, &b));
     let has = |n, key| prop(n, key).is_some();
     let button = |id| is_button(plan, &plan.node(id)) && standalone(plan, &plan.node(id));
-    let ids = || (0..plan.nodes.len()).map(|i| NodesId(i as u32));
+    let ids = || {
+        (0..plan.nodes.len())
+            .map(|i| NodesId(i as u32))
+            .inspect(|_| visit())
+    };
     let (by_parent, shared) = menu_children(mounts);
     let child_ids = |id: NodesId| by_parent[id.0 as usize].as_slice();
     let children = |id| child_ids(id).iter().copied();
@@ -748,6 +613,26 @@ fn menu_nodes(
             && (holds(id) || plan.node(id).handlers.len == 0 && (button(id) || bare_button(id)))
     };
     let opener = |id, root| names(id, root) && opens(id);
+    let named = LazyCell::new(|| {
+        let holds_id = |b: BindingsRow| all_closed_words(plan, &b, |_| true);
+        let named = ids().filter(|&id| has(id, Popover) || prop(id, Id).is_some_and(holds_id));
+        let shown = named.filter(|&id| !inactive_site(plan, id));
+        ByWord::new(shown, |id| word(id, Id))
+    });
+    let opening = LazyCell::new(|| {
+        let keys = [Popovertarget, ContextPopover];
+        let opening = ids().filter(|&id| keys.iter().any(|&key| has(id, key)));
+        ByWord::new(opening, |id| {
+            let mut words = keys
+                .iter()
+                .filter(|&&key| has(id, key))
+                .map(|&key| word(id, key));
+            let first = words.next()??;
+            words
+                .all(|other| other.as_ref() == Some(&first))
+                .then_some(first)
+        })
+    });
     let may_have_id = |id, name: &[IdPiece]| {
         prop(id, Id).is_some_and(|b| {
             !all_closed_words(plan, &b, |s| !pattern_may_match(name, s))
@@ -908,11 +793,12 @@ fn menu_nodes(
             !mounts.ancestors(&plan.node(other)).contains(&entry)
                 && !mounts.can_mount_through(other, |at| !apart(at))
         };
-        return_if!(ids().any(|other| {
+        let fixed = match &name[..] {
+            [IdPiece::Lit(name)] => Some(name.as_str()),
+            _ => None,
+        };
+        return_if!(named.may_be(fixed, visit).any(|other| {
             other != root
-                && (has(other, Popover)
-                    || prop(other, Id).is_some_and(|b| all_closed_words(plan, &b, |_| true)))
-                && !inactive_site(plan, other)
                 && may_have_id(other, &name)
                 && !elsewhere(other)
                 && !node_scope(plan, other)
@@ -929,7 +815,8 @@ fn menu_nodes(
             entry.is_none_or(|entry| under(&|at| at == entry))
                 && under(&|at| node_scope(plan, at).is_some_and(|at| at.1.ends_with(&scope.1)))
         };
-        let openers = ids()
+        let mut openers = opening
+            .may_be(word(root, Id).as_deref(), visit)
             .filter(|&id| {
                 let link = || contextual(id) && names(id, ContextPopover);
                 let button = || {
@@ -948,6 +835,7 @@ fn menu_nodes(
                 !in_bar(id) && (link() || button()) && mounted_with(id) && (single || list())
             })
             .collect::<Vec<_>>();
+        openers.sort_unstable();
         (!openers.is_empty()).then_some(openers)
     };
     // Run the same placement rule as the mounted navigation bar. A button
@@ -995,6 +883,11 @@ fn menu_nodes(
             ..Default::default()
         })
     };
+    let backs = LazyCell::new(|| {
+        let rows = plan.bindings.unique_iter();
+        rows.filter(|b| b.is_prop(NavigationBack))
+            .collect::<Vec<_>>()
+    });
     'menus: for (at, node) in plan.nodes.iter().enumerate() {
         let root = NodesId(at as u32);
         if !menu(root) || inactive_site(plan, root) {
@@ -1159,11 +1052,8 @@ fn menu_nodes(
         }
         let is_back = |id| {
             has(id, Id)
-                && plan.bindings.iter().any(|b| {
-                    b.is_prop(NavigationBack)
-                        && !all_closed_words(plan, &b, |name| {
-                            word(id, Id).is_some_and(|s| s != name)
-                        })
+                && backs.iter().any(|b| {
+                    !all_closed_words(plan, b, |name| word(id, Id).is_some_and(|s| s != name))
                 })
         };
         let openers = shape
@@ -1196,9 +1086,8 @@ pub fn anchored<'p>(
     inactive_site: fn(&Plan, NodesId) -> bool,
 ) -> impl Fn(NodesId) -> bool + 'p {
     let plan = mounts.plan();
-    let menus =
-        std::cell::LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut BTreeSet::new()));
-    let panels = std::cell::LazyCell::new(move || panel_nodes(plan));
+    let menus = LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut BTreeSet::new()));
+    let panels = LazyCell::new(move || panel_nodes(plan));
     move |site| {
         exact_core_plan::native_tables::uikit_panel_box(&plan.node(site))
             && (menus.contains(&site) || panels.as_ref().is_some_and(|ids| ids.contains(&site)))
@@ -1238,118 +1127,9 @@ pub fn plain_editor(plan: &Plan, node: &NodesRow) -> bool {
 
 /// The engine resolves ordinary invocations by id. A repeated route or a
 /// second matching name needs the visit-aware menu resolver instead.
-fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
-    use exact_core_plan::native_tables::{uikit_panel_mode, uikit_panel_role};
-    use PropId::*;
-    let commands = panel_commands(plan, false)?;
-    let mut names = BTreeMap::new();
-    let mut open_ids = Vec::new();
-    let mut panels = BTreeMap::new();
-    let mut buttons = Vec::new();
-    for (index, node) in plan.nodes.iter().enumerate() {
-        let id = NodesId(index as u32);
-        let prop = |key| last_prop(plan, &node, key);
-        if let Some(binding) = prop(Id) {
-            if !closed_string_words(plan, &binding, |word| {
-                names
-                    .entry(word.to_owned())
-                    .or_insert_with(BTreeSet::new)
-                    .insert(id);
-            }) {
-                open_ids.push(open_id_pattern(plan, &binding));
-            } else if prop(Popover)
-                .is_some_and(|mode| all_closed_words(plan, &mode, uikit_panel_mode))
-                && prop(AccessibilityRole)
-                    .is_none_or(|role| all_closed_words(plan, &role, uikit_panel_role))
-                && prop(Popovertarget).is_none()
-            {
-                if let Some((name, (root, _))) = single_constant_word(plan, &binding)
-                    .zip(node_scope(plan, id))
-                    .filter(|(_, (_, arms))| arms.is_empty())
-                {
-                    panels.insert(name, (id, root));
-                }
-            }
-        }
-        // A custom button lowers to a pressable.
-        let button = is_button(plan, &node) || node.node_type == NodeType::Pressable as u8;
-        if prop(ContextPopover).is_some() || prop(Popover).is_some() || prop(Href).is_some() {
-            continue;
-        }
-        let action = prop(Popovertargetaction);
-        let add = |buttons: &mut Vec<_>, key, opens| {
-            if let Some(target) = prop(key).and_then(|b| single_constant_word(plan, &b)) {
-                buttons.push((id, target, opens));
-            }
-        };
-        if let Some(command) = prop(Command) {
-            if button
-                && prop(Popovertarget).is_none()
-                && action.is_none()
-                && all_closed_words(plan, &command, is_popover_command)
-            {
-                let opens =
-                    all_closed_words(plan, &command, |s| !s.eq_ignore_ascii_case("hide-popover"));
-                add(&mut buttons, Commandfor, opens);
-            }
-        } else if button
-            && prop(Commandfor).is_none()
-            && action.is_none_or(|a| {
-                all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
-            })
-        {
-            let opens = action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide"));
-            add(&mut buttons, Popovertarget, opens);
-        }
-    }
-    let mut accepted = BTreeSet::new();
-    let open_shadows = |name: &str| open_ids.iter().any(|pat| pattern_may_match(pat, name));
-    let unique_panel = |name: &str| {
-        panels
-            .get(name)
-            .filter(|_| names[name].len() == 1 && !open_shadows(name))
-    };
-    for command in commands {
-        let &(panel, owner) = unique_panel(command.target)?;
-        if let Some(source) = command.source {
-            let sites = names.get(source)?;
-            let id = *sites.first()?;
-            let binding = last_prop(plan, &plan.node(id), Id)?;
-            let (root, arms) = node_scope(plan, id)?;
-            if command.range && !plain_editor(plan, &plan.node(id))
-                || sites.len() != 1
-                || open_shadows(source)
-                || panel == id
-                || root != owner
-                || !arms.is_empty()
-                || single_constant_word(plan, &binding).as_deref() != Some(source)
-            {
-                return None;
-            }
-        }
-        if command.opens {
-            accepted.insert(panel);
-        }
-    }
-    let mut controls = Vec::new();
-    for (id, target, opens) in buttons {
-        let Some(&(panel, owner)) = unique_panel(&target) else {
-            continue;
-        };
-        if node_scope(plan, id).is_some_and(|(root, _)| root == owner) {
-            if opens {
-                accepted.insert(panel);
-            }
-            controls.push((id, panel));
-        }
-    }
-    for (button, panel) in controls {
-        if accepted.contains(&panel) {
-            accepted.insert(button);
-        }
-    }
-    Some(accepted)
-}
+#[path = "stamp/src/panels.rs"]
+mod panels;
+use panels::panel_nodes;
 
 #[derive(Default)]
 pub struct Admission {

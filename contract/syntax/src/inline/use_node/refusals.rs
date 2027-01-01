@@ -112,3 +112,37 @@ pub(super) fn refuse_missing_props(
         span,
     );
 }
+
+/// Refuse a use where the nearest binding with the name of an injected store is not that store,
+/// and return the names refused. A store further out with the name is another instance.
+pub(super) fn refuse_stores<'a>(
+    c: &'a Component,
+    span: crate::Span,
+    ctx: &mut Ctx<'a>,
+) -> Vec<&'a str> {
+    let mut refused = Vec::new();
+    for injected in &c.stores.injected {
+        let nearest = (ctx.provides.iter().rev()).find(|b| b.name == injected.alias);
+        let found = nearest.map(|b| crate::stores::store_of(&b.value));
+        if found == Some(Some(injected.store.as_str())) {
+            continue;
+        }
+        let (alias, name) = (&injected.alias, c.declared_name());
+        let store = ctx.file.store_name(&injected.store);
+        let why = match found {
+            None => format!("no component above this use provides one. Write `store {alias} = {store}(…)` and `provide: {alias}` in the root or in the screen that should own it"),
+            Some(None) => format!("the nearest `provide` of `{alias}` is a value, not a store. Rename one"),
+            Some(Some(other)) => format!("the nearest `provide` of `{alias}` is a `{}`. Rename one of the two", ctx.file.store_name(other)),
+        };
+        let message = format!("`{name}` injects `{alias}: {store}`, and {why}");
+        ctx.refuse("syntax-store-inject", message, span);
+        refused.push(alias.as_str());
+    }
+    refused
+}
+
+/// Whether the inject `name` is a read of one of the stores `absent`.
+pub(super) fn of_stores(c: &Component, absent: &[&str], name: &str) -> bool {
+    let stores = || (c.stores.injected.iter()).filter(|i| absent.contains(&i.alias.as_str()));
+    !absent.is_empty() && stores().any(|i| i.reads.iter().any(|read| read.name(&i.alias) == name))
+}

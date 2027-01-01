@@ -117,7 +117,7 @@ extension AppleShareDecoder {
       id, in: parent.layer.sublayers ?? [], view: { host.views[$0]?.layer },
       paint: { outerShadowLayers(host, $0) + [shareLayer(host, $0)].compactMap { $0 } }
     )
-    .filter { !$0.isHidden && $0.opacity > 0 }
+    .filter { !hiddenForPicture($0) && $0.opacity > 0 }
     .sorted { $0.zPosition < $1.zPosition }
     let scale = parent.traitCollection.displayScale
     let drawn = host.drawnPicture(id, frame.size, scale, whole: false)
@@ -138,6 +138,7 @@ extension AppleShareDecoder {
 
 /// Draws a layer where its superlayer shows it.
 @MainActor private func draw(_ layer: CALayer, in context: CGContext) {
+  showForPicture(layer)
   context.saveGState()
   defer { context.restoreGState() }
   let bounds = layer.bounds
@@ -156,6 +157,9 @@ extension AppleShareDecoder {
   }
   layer.render(in: context)
 }
+
+@inline(__always) private func hiddenForPicture(_ layer: some CALayer) -> Bool { layer.isHidden }
+@inline(__always) private func showForPicture(_: some CALayer) {}
 
 extension AppleShareDecoder.Request {
   @MainActor func activity(in host: SessionView, ticket: UInt64? = nil) -> (

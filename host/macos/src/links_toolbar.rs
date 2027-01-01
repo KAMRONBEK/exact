@@ -283,12 +283,33 @@ func refreshNavigationInsets(_ host: SessionView, route: UInt32? = nil) {
     let states = (scopes ? snapshot.children(id) : []).map {
       (snapshot.node($0)?.flags ?? 0) & (SceneFlag.disabled | SceneFlag.authoredInert)
     }
-    let item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
-      toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty || row.flags & macSegmentFlag != 0 && !title.isEmpty ? nil : symbol,
+    var item = MacToolbarHost.ItemSpec(identifier: "exact.chrome.\(id)", title: display,
+      toolTip: macAdvisoryTitle(snapshot, id), symbolName: symbol.isEmpty ? nil : symbol,
       nodeId: id, enabled: enabled, leading: (row.flags & 1) == 0,
-      flags: row.flags & (2048 | 512 | 1024 | macPriorityMask | macHeaderDefaultFlag | macSegmentFlag), detail: scopes ? "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" : nil,
+      flags: row.flags & (2048 | 512 | 1024 | macPriorityMask | macHeaderDefaultFlag | macSegmentFlag),
       hasMenu: snapshotContextMenuTarget(snapshot, id) != nil, symbolPoints: points)
-    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
+    if scopes { item.detail = "\(node.generation) \(title) \(states) \(Array(snapshot.text(id).utf8))" }
+"#,
+        optional(segments && selected.archive_plan.images, r#"    if item.flags & macSegmentFlag != 0, !symbol.isEmpty {
+      // Match the first visible symbol that chrome_item_spec chose for the tab.
+      func firstSymbol(_ parent: UInt32) -> UInt32? {
+        snapshot.withChildren(parent) { children in
+          for child in children where !snapshot.displayNone(child) {
+            if let image: ExactSceneImageSource = snapshot.row(child, .imagesource) {
+              if image.kind == 2 { return child }
+            } else if snapshot.row(child, .dialog) as ExactSceneDialog? == nil,
+              let found = firstSymbol(child) {
+              return found
+            }
+          }
+          return nil
+        }
+      }
+      item.detail = title
+      item.symbolPoints = firstSymbol(id).flatMap { snapshot.font($0) }
+    }
+"#),
+        r#"    return MacToolbarHost.Action(route: row.route, ordinal: row.ordinal, item: item)
   }
 "#,
         optional(selected.archive_plan.toolbar_changes, "  (th.savedToolbar as? MacSavedToolbar)?.reportPendingMode()\n"),

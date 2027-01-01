@@ -289,6 +289,12 @@ pub struct VNextSyntax {
     pub(crate) element_media: bool,
     /// Root resource selected after merging styles and expanding fragments.
     pub media_viewport: Option<String>,
+    /// A call `alias.name(…)` stands where `alias` can be a store.
+    pub store_calls: bool,
+    /// The members of the stores are in their owners.
+    pub(crate) stores_lifted: bool,
+    /// The `store` declarations, which no component is made of once their members are lifted.
+    pub stores: Vec<crate::Component>,
     /// Props and injects share a namespace and a file-scoped default per name.
     pub prop_defaults: BTreeMap<(String, String), Expr>,
     /// Where a component declares `style: sizing?`, by the component's name.
@@ -394,6 +400,8 @@ impl VNextSyntax {
     /// Merge another file's vNext metadata into this one.
     pub fn extend(&mut self, other: Self) {
         self.element_media |= other.element_media;
+        self.store_calls |= other.store_calls;
+        self.stores.extend(other.stores);
         self.prop_defaults.extend(other.prop_defaults);
         self.field_defaults.extend(other.field_defaults);
         self.byte_bounds.extend(other.byte_bounds);
@@ -809,6 +817,20 @@ impl crate::File {
                     .is_some_and(|root| root.name == c.name);
                 routes.slot == name && routes.visible_in(&c.name, root)
             })
+    }
+
+    /// The file data that `from` reads and `into` hides, by the names that no member can have.
+    pub(crate) fn hidden_data(
+        &self,
+        into: &Component,
+        from: &Component,
+        span: crate::Span,
+    ) -> Vec<(String, Expr)> {
+        let names = self.data_decls().iter().map(|d| &d.name);
+        names
+            .filter(|name| self.shadows_data(into, name) && !self.shadows_data(from, name))
+            .map(|name| (name.clone(), Expr::Ident(format!("{name}@"), span)))
+            .collect()
     }
 
     /// Preserve free file data reads when copying an expression into another

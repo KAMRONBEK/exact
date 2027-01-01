@@ -61,7 +61,10 @@ impl<'a> Expansion<'a> {
             Vec::new()
         };
         Self {
-            repeats: Node::repeated_lists(&expanded.root.view, expanded.repeats),
+            repeats: Node::repeated_lists(
+                &expanded.root.view,
+                expanded.repeats || expanded.settled_layouts,
+            ),
             owners: Some(&expanded.owners),
             file: Some(file),
             expanded: Some(expanded),

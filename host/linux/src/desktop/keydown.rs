@@ -227,6 +227,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         )
                     };
                     let moved = moves(false) == Some(true);
+                    let reach = inside.reach.take();
                     let Some((visit, node, _)) = target().filter(|at| moved || *at == owner) else {
                         continue;
                     };
@@ -236,6 +237,9 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         .is_err()
                     {
                         break;
+                    }
+                    if let Some(reach) = reach {
+                        let _ = input.send(reach);
                     }
                     // The worker drops a press that no element can hear any more.
                     let Ok(prevented) = prevented.await else {
@@ -591,29 +595,18 @@ component App:
             start().await;
             let elsewhere = Window::builder().title("Elsewhere").build();
             elsewhere.present();
-            xdotool(&["search", "--sync", "--onlyvisible", "--name", "Elsewhere"]).await;
-            hand.run(&["windowfocus", "--sync", "%1"]).await;
-            hand.eventually(|window| window.is_active()).await;
+            hand.take_focus().await;
             assert!(field.grab_focus());
             xdotool(&["keydown", "alt"]).await;
             let held = "Log in:Alt field:Alt+alt page:Alt+alt";
             hand.shows(held).await;
             xdotool(&["key", "Caps_Lock"]).await;
             hand.shows("Locked").await;
-            let away = [
-                "search",
-                "--name",
-                "Elsewhere",
-                "windowfocus",
-                "--sync",
-                "%1",
-            ];
-            xdotool(&away).await;
+            focus::give(&elsewhere).await.unwrap();
             hand.shows(&format!("{held} FIELD:Alt+caps PAGE:Alt+caps"))
                 .await;
             xdotool(&["key", "Caps_Lock"]).await;
-            hand.run(&["windowfocus", "--sync", "%1"]).await;
-            hand.eventually(|window| window.is_active()).await;
+            hand.take_focus().await;
             xdotool(&["keyup", "alt"]).await;
             hand.key("d").await;
             hand.shows(&format!(

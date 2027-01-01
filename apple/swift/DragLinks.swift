@@ -113,7 +113,9 @@ extension SessionView: UIDragInteractionDelegate {
       let view = drag.view, views[drag.id] === view, let target = linkPreviewTarget(view),
       let parameters = linkLiftParameters(scene, drag.id, view)
     else { return nil }
-    return UITargetedDragPreview(view: view, parameters: parameters, target: target)
+    let shown = UITargetedDragPreview(view: view, parameters: parameters, target: target)
+    liftPreview(self, drag.id, shown)
+    return shown
   }
 
   func postLinkDrag(

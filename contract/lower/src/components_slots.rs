@@ -246,14 +246,16 @@ pub(crate) fn check_window(
         }
         if Node::walk(&c.view).any(|node| {
             matches!(node, Node::Element { attrs: other, children, .. }
-                if matches!(&children[..], [Node::Children { .. }])
+                if matches!(contract_syntax::inline::window_body(children), [Node::Children { .. }])
                     && !same_window(attrs, other))
         }) {
             return Err("virtual-lists-differ");
         }
     }
-    let shared = matches!(children, [Node::Children { .. }])
-        && attrs.iter().any(|a| a.name == "estimated-item-height")
+    let shared = matches!(
+        contract_syntax::inline::window_body(children),
+        [Node::Children { .. }]
+    ) && attrs.iter().any(|a| a.name == "estimated-item-height")
         && !attrs.iter().any(|a| {
             matches!(
                 a.name.as_str(),
@@ -307,18 +309,22 @@ fn property(a: &Attr) -> &str {
     a.name.rsplit(' ').next().unwrap_or_default()
 }
 
-/// The components with a popover, a control that opens one, or an element that one can stand
-/// beside, and those with such a part in the `children` of a call or in a component they call.
-/// UIKit resolves a popover, its control and its source in the body that holds all three.
+/// Keep native menus, named anchors and range sources with their placement.
 fn popovers(file: &File) -> BTreeSet<&str> {
     let places = |name: &str, args: &[Expr]| {
-        matches!(name, "showPopover" | "togglePopover") && args.len() > 1
+        matches!(name, "showPopover" | "togglePopover") && args.len() > 2
     };
     let mut actions = file.components.iter().flat_map(|c| &c.actions);
     let sourced = actions.any(|a| contract_syntax::inline::any_command(&a.body, &places));
+    let menu = file.components.iter().any(|c| {
+        Node::walk(&c.view).any(|node| {
+            attrs_of(node)
+                .any(|a| a.name == "role" && matches!(&a.value, Expr::Str(r, _) if r == "menu"))
+        })
+    });
     let part = |a: &Attr| match a.name.as_str() {
-        "anchor-name" | "commandfor" | "contextPopover" | "interestfor" | "popover"
-        | "popovertarget" => true,
+        "anchor-name" | "contextPopover" | "interestfor" => true,
+        "commandfor" | "popovertarget" | "popover" => menu,
         "id" => sourced,
         _ => false,
     };

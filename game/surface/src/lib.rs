@@ -208,6 +208,7 @@ impl<S: Surface, E: HostEvent> World<E> for Hosted<S> {
         }
         let (memory, thermal) = self.pressure;
         Ok(FrameAnswer {
+            arrival_upload: false,
             next: match answer.next {
                 surface::Next::Rest => Next::Rest,
                 surface::Next::At(at) => {

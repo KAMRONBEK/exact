@@ -28,6 +28,7 @@ mod settings;
 pub use settings::environment_settings;
 pub(crate) use settings::resolve_test_addresses;
 mod static_data;
+mod stores;
 pub(crate) use static_data::check_text_inputs;
 mod tail;
 pub(crate) use tail::graph_base_from_compiled;
@@ -228,18 +229,21 @@ pub(crate) fn check_source_types(
     (contract_types::Types, Option<contract_syntax::Expanded>),
     Vec<contract_types::TypeError>,
 > {
+    if let Some(shown) = contract_types::stores::beside_a_root(file) {
+        let (mut types, _) = check_source_types(&shown, strings)?;
+        types.components.clear();
+        return Ok((types, None));
+    }
     if file.components.is_empty() {
         let shapes = contract_types::check_declarations(file, strings).map_err(|e| vec![e])?;
         if !shapes.refused.is_empty() {
             return Err(shapes.refused);
         }
-        return Ok((
-            contract_types::Types {
-                shapes,
-                components: Vec::new(),
-            },
-            None,
-        ));
+        let types = contract_types::Types {
+            shapes,
+            ..Default::default()
+        };
+        return Ok((types, None));
     }
     contract_syntax::inline::or_shared(file, |file| {
         contract_types::check_all(file, false, contract_lower::tags::style, strings.clone())
@@ -401,6 +405,8 @@ impl Loader<'_, '_> {
         let library = library::read(&self.sources, self.app_root);
         match self.scope(crate::dials::runtime(design.as_ref().map(|d| &*d.text))) {
             Ok((mut file, mut scopes)) => {
+                contract_syntax::stores::lift(&mut file)
+                    .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
                 if let Some(tokens) = &self.vars {
                     let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
                     if !inputs.refused.is_empty() {
@@ -433,13 +439,19 @@ impl Loader<'_, '_> {
                         if !escaped.is_empty() {
                             return Err(escaped.into_iter().map(CompileError::from).collect());
                         }
-                        crate::dials::expand(file, &scopes, dial_words)?;
-                        crate::share::name_sends(file, |span| self.shown(span.source_id as usize))?;
-                        crate::game_sends::name_sends(file);
-                        crate::placed::name_kinds(file)?;
-                        crate::modules::desugar(file, &scopes, clipboard_target)?;
-                        crate::modules::service_types(file, json)?;
-                        crate::modules::programs(file, json, target)
+                        stores::desugar(file, |file| {
+                            crate::dials::expand(file, &scopes, dial_words)?;
+                            crate::share::name_sends(file, |span| {
+                                self.shown(span.source_id as usize)
+                            })?;
+                            crate::game_sends::name_sends(file);
+                            crate::placed::name_kinds(file)?;
+                            crate::modules::desugar(file, &scopes, clipboard_target)?;
+                            crate::modules::service_types(file, json)?;
+                            crate::modules::programs(file, json, target)
+                        })?;
+                        contract_types::stores::type_injects(file);
+                        Ok(())
                     };
                 let mut launch = None;
                 if let Some((name, strings)) = preview {
@@ -683,7 +695,7 @@ pub(crate) fn graph_base_in(
     let root_key = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let mut loader = Loader::new(cx, app_root, path, root_key.clone(), src, &root_key);
     let loaded = loader
-        .load_source(&root_key, src, 0)
+        .load_root(&root_key, src)
         .and_then(|()| loader.load_inputs());
     // The components' params (LLP 1121 D15), named as the build names them
     // (an icon param naming another): an icon param's SVG is read too.
@@ -796,6 +808,10 @@ struct Loader<'a, 'b> {
     /// to read every file the others name ([`read_all`]).
     keep_going: bool,
     edge_errors: Vec<CompileError>,
+    /// Whether a name can be a store that another file declares ([`Loader::load_root`]).
+    other_stores: bool,
+    /// Whether a file took a name for one.
+    took_stores: bool,
     declaration_diagnostics: Vec<crate::PreflightDiagnostic>,
     declaration_files: crate::declaration::DeclarationFiles,
     /// Whether another target can make other package calls: a condition on the platform left out
@@ -882,6 +898,8 @@ impl<'a, 'b> Loader<'a, 'b> {
             refused: Refused::default(),
             keep_going: false,
             edge_errors: Vec::new(),
+            other_stores: true,
+            took_stores: false,
             declaration_diagnostics: Vec::new(),
             declaration_files: Default::default(),
             leaves_out_calls: false,
@@ -929,12 +947,10 @@ impl Loader<'_, '_> {
         // Every syntax refusal in this file, not only its first; what parsed
         // is still loaded and checked, unless the file's declarations
         // cannot be told apart.
-        let cached_parse = self
-            .cx
-            .try_parse_cached(&mut self.file_load, path, src, source_id);
-        let (mut file, cached_summary) = match cached_parse {
-            Some(Ok((file, summary))) => (file, Some(summary)),
-            Some(Err(partial)) => {
+        let (mut file, cached_summary) = match self.parse(path, src, source_id) {
+            Ok(parsed) => parsed,
+            Err(partial) => {
+                self.took_stores |= partial.stores;
                 let sources = &self.sources;
                 let errors = partial.errors.into_iter();
                 (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
@@ -948,24 +964,8 @@ impl Loader<'_, '_> {
                     }
                 }
             }
-            None => match contract_syntax::parse_source_partial_raw(src, source_id) {
-                Ok(file) => (file, None),
-                Err(partial) => {
-                    let sources = &self.sources;
-                    let errors = partial.errors.into_iter();
-                    (self.refused.errors).extend(errors.map(|e| sources.resolve(e.into())));
-                    let hidden = partial.hidden.into_iter();
-                    self.refused.hidden.extend(hidden.map(|h| (source_id, h)));
-                    match partial.file {
-                        Some(file) => (*file, None),
-                        None => {
-                            self.refused.whole = true;
-                            return Err(Vec::new());
-                        }
-                    }
-                }
-            },
         };
+        self.took_stores |= file.vnext().is_some_and(|v| v.store_calls);
         // Each component's identity, its file relative to its root and its
         // name (LLP 1121 D15): what its params are named by.
         let origin = &self.sources.origins[source_id as usize];
@@ -1149,6 +1149,7 @@ impl Loader<'_, '_> {
         }
         let files: Vec<&File> = self.units.iter().map(|unit| &unit.file).collect();
         contract_syntax::check_style_name(&files).map_err(|e| vec![e.into()])?;
+        contract_syntax::stores::check_type_names(&files).map_err(|e| vec![e.into()])?;
         let (unique, mut scopes) = match self.imports.take() {
             Some(imports) if imports.0.len() == self.units.len() => imports,
             _ => self.import_scopes()?,

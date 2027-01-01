@@ -46,6 +46,9 @@ fn build_kotlin_test_plans() -> ContractPlans {
     b.source("notes", &[], notes_list);
     b.source("filterOrders", &[orders_list, num], orders_list);
     b.source("roundtripDraft", &[draft], draft);
+    // The parameters of routes without a parameter.
+    let params = b.record("Params", &[]);
+    b.source("roundtripParams", &[params], params);
     b.source("crash", &[], string);
     let _ = total;
     let mut plans = ContractPlans::from_plan(b.finish().unwrap());
@@ -105,6 +108,8 @@ class TestApp {
 
     fun roundtripDraft(d: Draft): Draft = d
 
+    fun roundtripParams(p: Params): Params = p
+
     fun crash(): String {
         throw RuntimeException("asked for")
     }
@@ -135,6 +140,7 @@ val exactApp = exactExport(
     "notes",
     "filterOrders",
     "roundtripDraft",
+    "roundtripParams",
     "crash",
     direct = listOf("sumOrders", "echoOrders", "checkCode"),
 )
@@ -268,6 +274,8 @@ fun main() {{
     val editing = decodeJson(Draft, "{{\"text\":\"hi\",\"$\":\"Editing\"}}")
     if (clean != Draft.Clean || editing != Draft.Editing("hi")) fail("Draft decode", 13)
     if (decodeJson(Draft, encodeJson(Draft, editing)) != editing) fail("Draft roundtrip", 14)
+    if (decodeJson(Params, encodeJson(Params, Params())) != Params()) fail("Params roundtrip", 15)
+    if (Params.fromExactValue(Params.toExactValue(Params())) != Params()) fail("Params value", 16)
 
     println("KT_JVM_DRIVER_OK")
 }}

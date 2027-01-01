@@ -559,7 +559,7 @@ whatever
 ```
 
 ```text
-4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, or `members`, found `whatever`
+4:1 [syntax-expected-declaration] expected `routes`, `font`, `sound`, `type`, `enum`, `data`, `style`, `decoration`, `atom`, `keyframes`, `timeline`, `color-profile`, `theme`, `fn`, `source`, `use`, `component`, `store`, or `members`, found `whatever`
 ```
 
 ### `syntax-expected-expression`
@@ -1788,6 +1788,142 @@ component App:
 
 ```text
 statements nest more than … levels deep
+```
+
+### `syntax-store-access`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  provide:
+    desk
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    input bind=desk.draft aria-label="Title"
+```
+
+```text
+17:21 [syntax-store-access] `bind=desk.draft` changes a member of the store `desk`, which only the store's own actions can do. Write an action such as `setValue(value: string)` in the store, and pass `value=desk.draft` and `input=desk.setValue` here
+```
+
+### `syntax-store-arguments`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk()
+  view:
+    text desk.draft
+```
+
+```text
+5:3 [syntax-store-arguments] `Desk` needs a value for `id`
+```
+
+### `syntax-store-inject`
+
+```contract
+store Desk(id: string):
+  state draft = id
+  action edit(value: string):
+    draft = value
+
+component App:
+  store desk = Desk("7")
+  view:
+    Editor()
+
+component Editor:
+  inject:
+    desk: Desk
+  view:
+    text desk.draft
+```
+
+```text
+9:5 [syntax-store-inject] `Editor` injects `desk: Desk`, and no component above this use provides one. Write `store desk = Desk(…)` and `provide: desk` in the root or in the screen that should own it
+```
+
+### `syntax-store-member`
+
+```contract
+store Counter():
+  state count = 0
+  action tick:
+    count = count + 1
+  task clock when count < 10:
+    every(1s, tick)
+
+component App:
+  store counter = Counter()
+  view:
+    text `${counter.count}`
+```
+
+```text
+5:3 [syntax-store-member] a store cannot have a `task`. Write `task clock` in the component that owns `Counter`, and let it start an action of that component that calls the store's
+```
+
+### `syntax-store-name`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  state desk = "Oak"
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+6:3 [syntax-store-name] `App` already has a `desk`. Give the store another name
+```
+
+### `syntax-store-place`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  view:
+    Editor()
+
+component Editor:
+  store desk = Desk("7")
+  view:
+    text desk.draft
+```
+
+```text
+9:3 [syntax-store-place] `Editor` is neither the root component nor the screen of a route, so it cannot own a store. Write `store desk = Desk(…)` in the one that should keep it, add `provide: desk` there, and take it here with `inject:`
+```
+
+### `syntax-store-unknown`
+
+```contract
+component App:
+  store desk = Desk("7")
+  view:
+    text "Desk"
+```
+
+```text
+2:3 [syntax-store-unknown] `Desk` is not a store that this file declares or imports. A `store` line names a declaration that begins `store Name:`
 ```
 
 ### `syntax-stray-keyword`
@@ -4818,6 +4954,22 @@ component A:
 6:7 [type-stop-propagation] `stopPropagation()` takes no arguments: it stops the event that ran this action (a key, focus, the pointer's down or up, a wheel) at this handler, so no ancestor's handler hears it
 ```
 
+### `type-store-argument`
+
+```contract
+store Desk(id: string):
+  state draft = id
+
+component App:
+  store desk = Desk(7)
+  view:
+    text desk.draft
+```
+
+```text
+5:21 [type-store-argument] `id` of the store `Desk` is `string`, and this passes `number`
+```
+
 ### `type-strings-argument`
 
 ```text
@@ -7108,8 +7260,12 @@ the first collection is `…` at …; keep it and remove `…`
 ### `lower-collection-template`
 
 ```text
+A virtualized list needs one direct `for`. Put conditional content inside a row or move it outside the list.
+Beside a virtualized loop use an empty `view` with a positive numeric height, optionally with `intersect`, `testId` and `background-color`. Move other content into a row.
+For a fixed view beside the loop, use a vertical list with `height` and `listStyle="none"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.
+Only the web can place a fixed `view` beside the loop of a virtualized list. On …, remove the view and use `reachstart` or `reachend` on the list to load rows.
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
-a virtualized list holds exactly one direct `for` and nothing beside it; a header, footer, loading or streaming row is a row of that `for`'s collection, appended by a derive (`contract vocab long-lists`)
+tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.
 ```
 
 ### `lower-collection-unbounded`
@@ -10585,7 +10741,8 @@ notification action names must be nonempty, contain neither `,` nor `=`, and be 
 ### `contract-module-kind`
 
 ```text
-To read the stream `…` from `…` in app.ts on iOS or macOS, use a standalone app without collections.
+To read the stream `…` from `…` in app.ts on iOS, use a standalone app without collections.
+To read the stream `…` from `…` in app.ts on macOS, use a device collection or an app without collections.
 To read the stream `…` from `…` on Android, use a Contract resource or remove dataActor from app.json.
 Use `…` from `…` as a Contract resource. TypeScript can call only `async` operations….
 `…` is a send of `…`: a mutation sends it, `send m = …(…)`

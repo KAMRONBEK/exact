@@ -486,7 +486,7 @@ fn world_cargo(root: &Path, target: &str) -> Command {
 }
 
 /// Phase 1 (LLP 1225.002 D1/D2, LLP 1226.001 D3): bakes and verifies optional
-/// multi-family asset bundles (`assets = true`) and Metal shader bundles for
+/// multi-family asset bundles (`assets = true`) and shader bundles for
 /// every declared world whose policy is `WorldRendererPolicy::Baked`.
 fn bake_and_verify_world_shaders(
     root: &Path,
@@ -494,12 +494,27 @@ fn bake_and_verify_world_shaders(
     world_dirs: &BTreeMap<String, PathBuf>,
     target: &str,
     crate_dir: &Path,
-) -> Result<(
+) -> Result<Baked> {
+    let bake_target = world_audit::bake_target_name(target)?;
+    let cargo = || world_cargo(root, target);
+    bake_worlds(root, worlds, world_dirs, (bake_target, &cargo), crate_dir)
+}
+
+/// The file in the crate of each world's shaders and of its assets, and the bytes of them all.
+pub(super) type Baked = (
     BTreeMap<String, String>,
     BTreeMap<String, String>,
     Vec<Vec<u8>>,
-)> {
-    let bake_target = world_audit::bake_target_name(target)?;
+);
+
+/// Bakes for a target that `exact_game_bake::TargetKind` names, with the Cargo that `cargo` starts.
+pub(super) fn bake_worlds(
+    root: &Path,
+    worlds: &BTreeMap<String, String>,
+    world_dirs: &BTreeMap<String, PathBuf>,
+    (bake_target, cargo): (&str, &dyn Fn() -> Command),
+    crate_dir: &Path,
+) -> Result<Baked> {
     let mut baked = BTreeMap::new();
     let mut baked_assets = BTreeMap::new();
     let mut bundles = Vec::new();
@@ -526,7 +541,7 @@ fn bake_and_verify_world_shaders(
             dir.join("Cargo.toml")
         };
         let bake_command = |mode: &str| {
-            let mut cmd = world_cargo(root, target);
+            let mut cmd = cargo();
             cmd.args(["run", "--locked", "--manifest-path"])
                 .arg(&manifest_for_bake)
                 .args(["-p", package, "--example", "bake_shaders", "--", mode])
@@ -559,7 +574,7 @@ fn bake_and_verify_world_shaders(
             }
         }
 
-        reject_if!(!run(&mut bake)? => "baking Metal shaders for {package} ({bake_target}) failed");
+        reject_if!(!run(&mut bake)? => "baking shaders for {package} ({bake_target}) failed");
         world_audit::require_verifier_success(run(&mut verify)?, package, bake_target, &dest)?;
 
         let bytes = fs::read(&dest)

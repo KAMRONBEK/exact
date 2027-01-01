@@ -256,7 +256,8 @@ pub struct ChunkCapabilities {
 pub(crate) struct Workers {
     /// From a file of `modules/web`.
     pub own: bool,
-    /// From the text of a script whose digest the page pins, to run WebAssembly.
+    /// From the text of a script whose digest the page pins or whose address holds its digest, to run
+    /// WebAssembly.
     pub verified: bool,
 }
 

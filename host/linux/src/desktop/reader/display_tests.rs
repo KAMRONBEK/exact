@@ -148,8 +148,10 @@ async fn input(window: &Window, at: Option<(&Widget, f32, f32)>, args: &[&str]) 
         let x = (f64::from(place.x()) + dx).round().to_string();
         let y = (f64::from(place.y()) + dy).round().to_string();
         xdotool(&["mousemove", "--window", &id, &x, &y]).await;
-    } else {
-        xdotool(&["windowfocus", &id]).await;
+    } else if let Err(seen) = crate::desktop::focus::give(window).await {
+        // As in `until`, the closed window ends the test.
+        window.close();
+        panic!("{seen}");
     }
     xdotool(args).await;
 }

@@ -22,6 +22,7 @@ extension SessionView {
   }
   func hrefFace(_ id: UInt32) {
     guard let link = views[id] as? LinkFeedbackControl, let s = snapshot else { return }
+    followHoldHook(self, link, id)
     link.dimsLink =
       s.row(id, .href) as ExactSceneHref? != nil
       && s.row(id, .pressfeedback) as ExactScenePressFeedback? == nil
@@ -35,3 +36,5 @@ extension Snapshot {
 }
 
 private func selectingListRow(_: some UIView, _: UInt32) -> Bool { false }
+
+@MainActor private func followHoldHook(_: some UIView, _: UIControl, _: UInt32) {}

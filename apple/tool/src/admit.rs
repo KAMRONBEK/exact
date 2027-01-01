@@ -70,6 +70,9 @@ pub const TEXT_FIT_HINT: &str = r#"Put `text-fit` on a `text` without `markup`. 
 /// Maps well-known refused admission keys to concrete author guidance (`LLP 1258.003` D4.3).
 pub fn format_refusal_guidance(raw: &str) -> (Option<String>, Option<String>) {
     for (key, hint) in [
+        ("command.showPopover.sourceRect", "On Android, omit `sourceRect` and name the element in `source`."),
+        ("command.togglePopover.sourceRect", "On Android, omit `sourceRect` and name the element in `source`."),
+        ("command.showPopover.selectionStart", "On Android, omit `selectionStart` and `selectionEnd` to open the panel next to the whole field."),
         ("command.canOpenURL", "Check the link in a standalone iOS or macOS app or offer a web link here."),
         ("command.openURL.reply", "Use openURL(url, id) in a standalone iOS or macOS app or offer a web link here."),
         ("value.style.animation_timeline", r#"On iOS, use `animation-timeline="view()"` to follow the animated view. For insets, use `view-timeline="--card" view-timeline-inset="10%" animation-timeline="--card"`. To follow a scroller, put `scroll-timeline="--feed y"` on it and `animation-timeline="--feed"` on the animated view. On Android, an animation can follow only a drag, which `-exact-drag-timeline` names."#),
@@ -716,8 +719,12 @@ pub fn admit_ios_plan(
 
 /// Apply the same whole-plan checks to a scroll view for builds and target checks.
 pub fn select_scroll_views(plan: &mut Plan, map: &contract::SourceMap) {
-    map.select_native_scroll_views(plan, "ios", |p, linked| {
-        check_ios_plan(p, map.compiled_app_root(), false, linked)
+    map.select_presented_scroll_views(plan, "ios", |p, linked, site| {
+        let checked = check_ios_plan(p, map.compiled_app_root(), false, linked);
+        for refusal in checked.as_ref().err().into_iter().flatten() {
+            refusal.sites().for_each(|id| site(id, &refusal.message));
+        }
+        checked
     });
 }
 

@@ -302,9 +302,20 @@ pub fn draws_window_rows(c: &Component) -> bool {
     Node::walk(&c.view).any(window_outlet)
 }
 
+/// The loop or slot between optional fixed views. Lowering checks the views and the host.
+pub fn window_body(nodes: &[Node]) -> &[Node] {
+    let mark = |n: &Node| matches!(n, Node::Element { tag, .. } if tag == "view");
+    match nodes {
+        [first, middle @ .., last] if mark(first) && mark(last) => middle,
+        [first, rest @ ..] if mark(first) => rest,
+        [rest @ .., last] if mark(last) => rest,
+        _ => nodes,
+    }
+}
+
 fn window_outlet(node: &Node) -> bool {
     matches!(node, Node::Element { tag, attrs, children, .. }
-        if tag == "list" && matches!(children.as_slice(), [Node::Children { .. }])
+        if tag == "list" && matches!(window_body(children), [Node::Children { .. }])
             && attrs.iter().any(|a| a.name == "virtualized" && matches!(a.value, Expr::Bool(true, _))))
 }
 
@@ -926,7 +937,16 @@ pub(super) fn lift(
                         ), *at);
                         continue;
                     }
-                    Some(status::Request::Read(target, _)) => target.clone(),
+                    Some(status::Request::Read(target, _)) => {
+                        // Only a store's member has a dot in its name.
+                        if let Some((alias, _)) = target.split_once('.') {
+                            let written = format!("refreshes {r}");
+                            let e = crate::stores::outside(&written, alias, true, *at);
+                            ctx.refuse(e.id, e.message, e.span);
+                            continue;
+                        }
+                        target.clone()
+                    }
                     value => {
                         let at = match value {
                             Some(status::Request::Value(_, at)) => *at,

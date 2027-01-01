@@ -169,7 +169,7 @@ pub struct Sites {
     pub extents: std::collections::BTreeMap<Span, Span>,
     /// The expanded app followed by each shared body, whose root has no caller.
     pub instances: Vec<Instance>,
-    /// Calls finish after their slot fills. Keep the plan ID beside each call site.
+    /// Call sites in plan ID order, including calls in slot fills.
     pub component_uses: Vec<(Span, exact_plan::ComponentUsesId)>,
     /// Radio rows whose development presenter must report a fallback.
     pub required_segments: Vec<(u32, Span)>,

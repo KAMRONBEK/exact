@@ -81,7 +81,3 @@ path = "tests/host_copies.rs"
 [[test]]
 name = "idle_arraybuffer_release"
 path = "tests/idle_arraybuffer_release.rs"
-
-[[test]]
-name = "bench_10mb_bytes"
-path = "tests/bench_10mb_bytes.rs"

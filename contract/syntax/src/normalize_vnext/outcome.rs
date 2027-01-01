@@ -2,8 +2,8 @@
 
 use crate::ast::vnext::{OutcomeSubject, OutcomeVariant};
 use crate::ast::{
-    BinOp, Binding, Component, Expr, Node, PropertyForm, PropertyKind, ShapeDecl, Stmt,
-    TemplatePart, TypeExpr, UnOp,
+    BinOp, Binding, Component, Expr, File, MutationDecl, Node, PropertyForm, PropertyKind,
+    ResourceDecl, ShapeDecl, Stmt, TemplatePart, TypeExpr, UnOp,
 };
 use crate::scope::STATUS_CALLS;
 use crate::Span;
@@ -12,7 +12,7 @@ use std::collections::{BTreeMap, BTreeSet};
 /// A resource's name by the name of the request that its status means.
 type Requests = BTreeMap<String, String>;
 
-struct OutcomeCtx {
+struct OutcomeCtx<'a> {
     /// The first request of each resource with a second source (`fallback`).
     requests: Requests,
     component: String,
@@ -25,8 +25,71 @@ struct OutcomeCtx {
     res_shape_fields: BTreeMap<String, (bool, bool)>,
     muts: BTreeSet<String>,
     operation_declared: bool,
+    store_operations: &'a BTreeMap<Span, bool>,
     shadowed: BTreeSet<String>,
     used_gates: BTreeSet<String>,
+}
+
+/// Move the `when` of the resource `name` into a derive, unless it is in one.
+pub(crate) fn hoist_gate(c: &mut Component, name: &str) {
+    let gate = format!("__gate_{name}");
+    let mut hoisted = None;
+    for r in &mut c.resources {
+        // A second source makes two requests of one resource.
+        if r.name.split('@').next() != Some(name) {
+            continue;
+        }
+        if let Some(expr) = r.gate.replace(Expr::Ident(gate.clone(), r.span)) {
+            hoisted.get_or_insert((expr, r.span));
+        }
+    }
+    if let Some((expr, span)) = hoisted.filter(|_| !c.derives.iter().any(|d| d.name == gate)) {
+        c.derives.push(Binding {
+            name: gate,
+            expr,
+            span,
+        });
+    }
+}
+
+/// What declares the name `operation`, whose call reads the state of a kept mutation.
+pub(super) struct Operations {
+    /// Whether the file does.
+    declared: bool,
+    /// For each call in a store, whether the store does. The component that owns the store has
+    /// a copy of the call.
+    stores: BTreeMap<Span, bool>,
+}
+
+impl Operations {
+    pub(super) fn of(file: &File) -> Self {
+        let declared = file.fns.iter().any(|f| f.name == "operation")
+            || file.components.iter().any(|c| c.name == "operation")
+            || file.shapes.iter().any(|s| s.name == "operation")
+            || file.modules.iter().any(|m| m.name == "operation");
+        let stores = file.components.iter().filter(|c| c.stores.declared);
+        let calls = stores.flat_map(|store| {
+            let hidden = declared || declares_operation(store);
+            let exprs = crate::inline::store::exprs(store).into_iter();
+            exprs.flat_map(Expr::walk).filter_map(move |e| match e {
+                Expr::Call(name, _, span) if name == "operation" => Some((*span, hidden)),
+                _ => None,
+            })
+        });
+        Operations {
+            declared,
+            stores: calls.collect(),
+        }
+    }
+}
+
+fn declares_operation(c: &Component) -> bool {
+    let params = c.props.iter().chain(&c.injects).map(|p| &p.name);
+    let mut names = (params.chain(c.bindings().map(|b| &b.name)))
+        .chain(c.resources.iter().map(|r| &r.name))
+        .chain(c.mutations.iter().map(|m| &m.name))
+        .chain(c.actions.iter().map(|a| &a.name));
+    names.any(|name| name == "operation")
 }
 
 pub(super) fn reads_input_status(c: &Component) -> bool {
@@ -60,11 +123,12 @@ pub(super) fn rewrite_component_outcomes(
     c: &mut Component,
     shapes: &[ShapeDecl],
     requests: &Requests,
-    operation_declared: bool,
+    operations: &Operations,
+    (read, sent): (&[ResourceDecl], &[MutationDecl]),
 ) {
-    let res_gates: BTreeMap<String, Option<Expr>> = c
-        .resources
-        .iter()
+    // A store's resources and mutations are read here by the names of injects.
+    let resources = || c.resources.iter().chain(read);
+    let res_gates: BTreeMap<String, Option<Expr>> = resources()
         .map(|r| {
             let gate_ref = r
                 .gate
@@ -73,9 +137,7 @@ pub(super) fn rewrite_component_outcomes(
             (r.name.clone(), gate_ref)
         })
         .collect();
-    let res_shape_fields: BTreeMap<String, (bool, bool)> = c
-        .resources
-        .iter()
+    let res_shape_fields: BTreeMap<String, (bool, bool)> = resources()
         .filter(|r| r.pages.is_none())
         .filter_map(|r| {
             let TypeExpr::Named(shape_name, _) = &r.shape else {
@@ -87,7 +149,9 @@ pub(super) fn rewrite_component_outcomes(
             (has_ok || has_err).then(|| (r.name.clone(), (has_ok, has_err)))
         })
         .collect();
-    let muts: BTreeSet<String> = c.mutations.iter().map(|m| m.name.clone()).collect();
+    let muts: BTreeSet<String> = (c.mutations.iter().chain(sent))
+        .map(|m| m.name.clone())
+        .collect();
     if res_gates.is_empty() && muts.is_empty() && !reads_input_status(c) {
         return;
     }
@@ -98,15 +162,6 @@ pub(super) fn rewrite_component_outcomes(
         .map(|p| p.name.clone())
         .collect();
 
-    let operation_declared = operation_declared
-        || c.props
-            .iter()
-            .chain(&c.injects)
-            .any(|p| p.name == "operation")
-        || c.bindings().any(|b| b.name == "operation")
-        || c.resources.iter().any(|r| r.name == "operation")
-        || c.mutations.iter().any(|m| m.name == "operation")
-        || c.actions.iter().any(|a| a.name == "operation");
     let mut ctx = OutcomeCtx {
         requests: requests.clone(),
         component: c.name.clone(),
@@ -115,7 +170,8 @@ pub(super) fn rewrite_component_outcomes(
         res_gates,
         res_shape_fields,
         muts,
-        operation_declared,
+        operation_declared: operations.declared || declares_operation(c),
+        store_operations: &operations.stores,
         shadowed: BTreeSet::new(),
         used_gates: BTreeSet::new(),
     };
@@ -127,6 +183,9 @@ pub(super) fn rewrite_component_outcomes(
     }
     for d in &mut c.derives {
         rewrite_outcome_expr(&mut d.expr, &mut ctx);
+    }
+    for arg in c.stores.lines_mut().flat_map(|used| &mut used.args) {
+        rewrite_outcome_expr(arg, &mut ctx);
     }
     for r in &mut c.resources {
         if let Some(pages) = &mut r.pages {
@@ -233,7 +292,12 @@ pub(super) fn rewrite_component_outcomes(
     }
 }
 
-impl OutcomeCtx {
+impl OutcomeCtx<'_> {
+    /// Whether the call of `operation` at `span` is of something that its author declared.
+    fn hides_operation(&self, span: Span) -> bool {
+        (self.store_operations.get(&span).copied()).unwrap_or(self.operation_declared)
+    }
+
     /// The request whose status `name` asks for.
     fn request(&self, name: &str) -> String {
         self.requests.get(name).map_or(name, String::as_str).into()
@@ -443,8 +507,10 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                 rewrite_outcome_expr(a, ctx);
             }
         }
-        Expr::Call(name, args, _)
-            if name == "operation" && !ctx.operation_declared && !ctx.shadowed.contains(name) =>
+        Expr::Call(name, args, span)
+            if name == "operation"
+                && !ctx.hides_operation(*span)
+                && !ctx.shadowed.contains(name) =>
         {
             if let [Expr::Ident(target, at)] = args.as_slice() {
                 *e = Expr::Ident(crate::operation_slot(target), *at);

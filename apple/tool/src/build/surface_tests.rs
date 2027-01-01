@@ -180,6 +180,18 @@ fn a_linked_checkout_keeps_the_path_that_the_surface_crate_uses() {
     );
 }
 
+/// A game depends on the crate of its hosted world on native targets alone.
+#[cfg(unix)]
+#[test]
+fn a_linked_checkout_keeps_the_path_that_the_game_uses() {
+    let game = scratch("game-engine");
+    std::os::unix::fs::symlink(root(), game.path().join("engine")).unwrap();
+    let own = "[package]\nname = \"my-game\"\n[target.'cfg(not(target_arch = \"wasm32\"))'.dependencies]\nexact-game-hosted = { path = \"engine/game/hosted\" }\n";
+    fs::write(game.path().join("Cargo.toml"), own).unwrap();
+    let linked = engine_of(&root(), game.path(), "exact-game-hosted", "game/hosted");
+    assert_eq!(linked, Some(game.path().join("engine")));
+}
+
 /// Bakes a surface whose crate asks a registry for a package that only the app's patch has,
 /// and refuses it for a canvas that passes another argument.
 #[test]

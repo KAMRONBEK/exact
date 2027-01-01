@@ -469,7 +469,10 @@ async fn use_turned_controls() {
         let content = part(&list, "contents").unwrap();
         let row = labelled(&list, name).unwrap();
         assert_eq!(row.direction() == gtk4::TextDirection::Rtl, rtl);
-        assert!(content.width() > select.width());
+        until("the list has its width", || {
+            content.width() > select.width()
+        })
+        .await;
         let [open, shown] = [edges(&content), edges(&select)];
         let near = |a: f32, b: f32| (a - b).abs() <= 2.;
         assert_eq!(near(open[0], shown[0]), !rtl, "{open:?} {shown:?}");
@@ -525,6 +528,7 @@ async fn use_groups() {
     };
     // The rows of the menu stand in a surface of their own.
     let press = async |text: &str| {
+        hand.drawn().await;
         let row = labelled(popover, text).unwrap();
         let native = row.native().unwrap();
         let place = row.compute_bounds(&native).unwrap();
@@ -534,8 +538,9 @@ async fn use_groups() {
         let x = px + (place.x() + place.width() / 2.) as i32 + dx as i32;
         let y = py + (place.y() + place.height() / 2.) as i32 + dy as i32;
         let [x, y] = [x, y].map(|v| v.to_string());
-        hand.run(&["mousemove", "--window", "%1", &x, &y, "click", "1"])
-            .await;
+        hand.run(&["mousemove", "--window", "%1", &x, &y]).await;
+        hand.drawn().await;
+        hand.run(&["click", "1"]).await;
     };
     opened().await;
     let shown = [
@@ -1152,8 +1157,7 @@ async fn use_hidden_file_input() {
     closed().await;
     hand.focused("Import").await;
 
-    // Without a window manager, X gives the keyboard to no window after a dialog.
-    hand.run(&["windowfocus", "--sync", "%1"]).await;
+    hand.take_focus().await;
     hand.key("Return").await;
     opened("Import document")
         .await
@@ -1163,7 +1167,7 @@ async fn use_hidden_file_input() {
     hand.focused("Import").await;
 
     // The focus returns to the button that presented a menu.
-    hand.run(&["windowfocus", "--sync", "%1"]).await;
+    hand.take_focus().await;
     hand.click("1", "More").await;
     hand.focused("From menu").await;
     hand.key("Return").await;
@@ -1385,8 +1389,7 @@ async fn open_with_keys() {
         until("the picker is ready", || picker.cursor().is_none()).await;
         picker.close();
         until("the picker closes", || others().is_empty()).await;
-        // Without a window manager, X gives the keyboard to no window after a dialog.
-        hand.run(&["windowfocus", "--sync", "%1"]).await;
+        hand.take_focus().await;
     }
     hand.shows("HeardEscapexodc").await;
     hand.key("k").await;

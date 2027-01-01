@@ -130,7 +130,19 @@ extension ExactMacAppDelegate {
     _ = host.accessibilityChildren()
     let children = button.accessibilityChildren() ?? []
     guard button.accessibilityLabel() == "Panel", children.isEmpty else {
-      fatalError("a reader finds \(button.accessibilityLabel() ?? "no name"), and in it \(children)")
+      let name = button.accessibilityLabel() ?? "no name"
+      fatalError("a reader finds \(name), and in it \(children)")
     }
+    // The press took a box from the page. While it leaves it shows what was drawn of it.
+    func find(in layer: CALayer) -> CALayer? {
+      layer.name == "exact.exit" ? layer : layer.sublayers?.lazy.compactMap(find).first
+    }
+    guard let contents = find(in: host.layer!)?.contents else { fatalError("nothing leaves") }
+    let left = NSBitmapImageRep(cgImage: contents as! CGImage)
+    let inks = [0.25, 0.75].map { part in
+      left.colorAt(x: left.pixelsWide / 2, y: Int(CGFloat(left.pixelsHigh) * part))!
+    }
+    guard inks[0].blueComponent > 0.8, inks[0].alphaComponent == 1, inks[1].greenComponent > 0.8
+    else { fatalError("what leaves shows \(inks)") }
   }
 }

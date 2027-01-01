@@ -531,6 +531,17 @@ fn only_exclusive_windows_can_share_the_same_rows() {
             "  view:\n    column:",
             "  state late = false\n  action load:\n    late = !late\n  view:\n    column:",
         );
+    let marked = stateful
+        .replacen(
+            "        children",
+            "        view height=1\n        children",
+            1,
+        )
+        .replace(
+            "listStyle=\"none\":\n        children",
+            "listStyle=\"none\":\n        children\n        view height=1",
+        );
+    assert_eq!(feed_copied(&marked, true), None);
     // Each pair gives the first list `one` and the second `other`.
     let differ = |one: &str, other: &str| {
         source.replace("scrollFollowEnd=true", one).replace(

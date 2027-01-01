@@ -95,12 +95,16 @@ impl Loader<'_, '_> {
             return Err(vec![error]);
         }
         let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-        if (target == Some("android") && actor)
-            || (matches!(target, Some("ios" | "macos"))
-                && self.units.iter().any(|u| !u.file.collections().is_empty()))
-        {
+        let mut collections = self.units.iter().flat_map(|u| u.file.collections());
+        let refuse_stream = match target {
+            Some("android") => actor,
+            Some("ios") => collections.next().is_some(),
+            Some("macos") => collections.any(|c| c.partition.is_some()),
+            _ => false,
+        };
+        if refuse_stream {
             for bindings in names.values_mut() {
-                bindings.shared_session = true;
+                bindings.refuse_stream = true;
             }
         }
         self.load_packages(names, target)
@@ -535,17 +539,18 @@ impl Loader<'_, '_> {
             .collect();
         let read = |op: &str| imported.is_some_and(|b| b.reads(op)) || names.contains(op);
         if !compiled {
-            let shared = imported.is_some_and(|b| b.shared_session);
             if let Some(m) = file
                 .modules
                 .iter()
                 .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
-                if shared {
+                if imported.is_some_and(|b| b.refuse_stream) {
                     let message = if target == Some("android") {
                         format!("To read the stream `{}` from `{name}` on Android, use a Contract resource or remove dataActor from app.json.", m.declared)
+                    } else if target == Some("macos") {
+                        format!("To read the stream `{}` from `{name}` in app.ts on macOS, use a device collection or an app without collections.", m.declared)
                     } else {
-                        format!("To read the stream `{}` from `{name}` in app.ts on iOS or macOS, use a standalone app without collections.", m.declared)
+                        format!("To read the stream `{}` from `{name}` in app.ts on iOS, use a standalone app without collections.", m.declared)
                     };
                     return Err(vec![locate(
                         &m.declared,
@@ -857,15 +862,10 @@ fn imported(
         };
         let mut refusal = None;
         if let Some(export) = script.grants.as_ref().filter(|_| file == module) {
-            if android_actor && (!export.sockets.is_empty() || !export.secrets.is_empty()) {
-                let at = oxc_span::Span::new(export.range.start as u32, export.range.end as u32);
-                refusal = Some(("Android dataActor cannot use WebSocket or exact:secrets. Remove net.websocket and secret.keep grants or move those operations out of the app.".into(), at));
-            } else {
-                secret_lines.clone_from(&export.secrets);
-                *grants = crate::grants::FetchGrants::read(export, text);
-            }
+            secret_lines.clone_from(&export.secrets);
+            *grants = crate::grants::FetchGrants::read(export, text);
         }
-        if let Some(host) = target.filter(|_| refusal.is_none()) {
+        if let Some(host) = target {
             refusal = script
                 .options
                 .iter()
@@ -1095,7 +1095,7 @@ pub(super) struct ImportedNames {
     pub(super) members: BTreeSet<String>,
     /// True when scanned from compiled app code (`app.rs`/`app.c`) rather than `app.ts`.
     pub(super) compiled: bool,
-    pub(super) shared_session: bool,
+    pub(super) refuse_stream: bool,
     #[cfg(feature = "ts-imports")]
     pub(super) star: bool,
     /// One package can be imported by several files in the same directory.

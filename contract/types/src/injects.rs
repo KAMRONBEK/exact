@@ -570,6 +570,15 @@ fn check_inject_use<'a>(
             computed_action,
             ..
         } = provider;
+        if let Some(store) = contract_syntax::stores::store_of(&binding.expr) {
+            let (alias, name) = (&inject.name, target_c.declared_name());
+            let store = file.store_name(store);
+            return err(
+                "syntax-store-inject",
+                format!("`{name}` injects `{alias}: {want}`, and the nearest `provide` of `{alias}` is the store `{store}`, not a value. Write `{alias}: {store}` there and read a member, as in `{alias}.name`, or rename one of the two"),
+                inject.span,
+            );
+        }
         if action {
             super::uses::check_action_binding(
                 &binding.name,

@@ -58,13 +58,15 @@ fn dot_segment(s: &str) -> bool {
 fn named_host(host: &str) -> bool {
     let named = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-');
     let name = host.strip_suffix('.').unwrap_or(host);
-    // IDNA validation is outside the address grammar of a native product.
-    if name.split('.').any(|label| {
-        label.is_empty()
-            || label
-                .get(..4)
-                .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
-    }) {
+    if !name.bytes().all(named)
+        || name.split('.').any(|label| {
+            label.is_empty()
+                || label
+                    .get(..4)
+                    .is_some_and(|p| p.eq_ignore_ascii_case("xn--"))
+                    && (label.len() > 63 || punycode(&label[4..]).is_none())
+        })
+    {
         return false;
     }
     let last = name.rsplit('.').next().unwrap_or_default();
@@ -73,10 +75,57 @@ fn named_host(host: &str) -> bool {
         Some(hex) => hex.bytes().all(|b| b.is_ascii_hexdigit()),
         None => !last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()),
     };
-    match number {
-        true => host.parse::<Ipv4Addr>().is_ok(),
-        false => host.bytes().all(named),
+    !number || host.parse::<Ipv4Addr>().is_ok()
+}
+
+/// RFC 3492 §6.2. Check the encoded scalars without storing or reordering them.
+/// The caller checked the alphabet and the DNS label bound. A URL parser with
+/// IDNA tables can still refuse a scalar in context.
+fn punycode(payload: &str) -> Option<()> {
+    let (mut count, tail) = match payload.rsplit_once('-') {
+        Some(("", _)) => return None,
+        Some((basic, tail)) => (basic.len() as u32, tail),
+        None => (0, payload),
+    };
+    let mut digits = tail.bytes().peekable();
+    digits.peek()?;
+    let (mut n, mut i, mut bias) = (128u32, 0u32, 72u32);
+    while digits.peek().is_some() {
+        let old = i;
+        let mut weight = 1u32;
+        let mut k = 36u32;
+        loop {
+            let byte = digits.next()?;
+            let digit = if byte.is_ascii_digit() {
+                byte - b'0' + 26
+            } else {
+                byte.to_ascii_lowercase() - b'a'
+            } as u32;
+            i = i.checked_add(digit.checked_mul(weight)?)?;
+            let threshold = k.saturating_sub(bias).clamp(1, 26);
+            if digit < threshold {
+                break;
+            }
+            weight = weight.checked_mul(36 - threshold)?;
+            k += 36;
+        }
+        count += 1;
+        n = n.checked_add(i / count)?;
+        if n < 0xa0 || char::from_u32(n).is_none() {
+            return None;
+        }
+        // Adapt the bias for the next scalar (RFC 3492 §6.1).
+        let mut delta = (i - old) / if old == 0 { 700 } else { 2 };
+        delta += delta / count;
+        bias = 0;
+        while delta > 455 {
+            delta /= 35;
+            bias += 36;
+        }
+        bias += 36 * delta / (delta + 38);
+        i = i % count + 1;
     }
+    Some(())
 }
 
 /// The origin that the address `url` starts with.
