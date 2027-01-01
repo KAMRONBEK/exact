@@ -714,8 +714,33 @@ fn padding_stays_on_its_side_in_every_direction() {
     assert_eq!(wrapped(true, &[false]), ltr);
 }
 
+/// The padding has to fit after the word before the line can break at the space.
+#[test]
+fn an_empty_text_does_not_hide_padding_from_the_word_before_it() {
+    for empties in 0..3 {
+        for texts in [&[" abc "][..], &[" abc ", "ab"]] {
+            let (mut session, root) = label_session();
+            let text = label(&mut session, root, "", [(P::WIDTH, px(96))]);
+            label(&mut session, text, "ab abc", []);
+            for _ in 0..empties {
+                label(&mut session, text, "", []);
+            }
+            let element = label(&mut session, text, "", [(LEFT, px(8))]);
+            for part in texts {
+                label(&mut session, element, part, []);
+            }
+            let lines = lines(&session, text);
+            let words = lines.iter().map(|line| line.iter().map(|(c, _)| c));
+            let words: Vec<String> = words.map(Iterator::collect).collect();
+            assert_eq!(words[..2], ["ab", "abc"], "{empties} empty, {texts:?}");
+        }
+    }
+}
+
 /// An element that starts with a space has its padding before its first word, which moves the
 /// rectangle of that word and not that of the space.
+
+/// The padding of an element that starts with a space moves the rectangle of that space.
 #[test]
 fn a_rectangle_starts_after_the_padding_beside_its_word() {
     let (mut session, root) = label_session();
@@ -729,5 +754,99 @@ fn a_rectangle_starts_after_the_padding_beside_its_word() {
         assert_eq!(parts.len(), 1);
         [parts[0].x, parts[0].width]
     });
-    assert_eq!(parts.collect::<Vec<_>>(), [[16., 16.], [40., 16.]]);
+    assert_eq!(parts.collect::<Vec<_>>(), [[24., 16.], [40., 16.]]);
+}
+
+/// Both browsers lay out `<b> bc</b>` and `<b><i> </i>bc</b>` alike. Where the space is kept, the padding
+/// is before it, and stays on the first line when the line breaks there.
+#[test]
+fn padding_is_before_the_space_that_starts_its_element() {
+    let direction = |rtl| {
+        let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+        (P::DIRECTION, V::Direction(direction))
+    };
+    let draw = |before: &str, texts: &[&str], [rtl, own, nested]: [bool; 3], width| {
+        let (mut session, root) = label_session();
+        let room = Option::map(width, |width| (P::WIDTH, px(width)));
+        let text = label(
+            &mut session,
+            root,
+            "",
+            [direction(rtl)].into_iter().chain(room),
+        );
+        label(&mut session, text, before, []);
+        let edges = [direction(own), (LEFT, px(5)), (RIGHT, px(7))];
+        let mut element = label(&mut session, text, "", edges);
+        let outer = element;
+        if nested {
+            element = label(&mut session, element, "", [direction(own), (LEFT, px(3))]);
+        }
+        for part in texts {
+            label(&mut session, element, part, []);
+        }
+        label(&mut session, text, "d", []);
+        let parts = session.run_fragments(text, &|id| [element, outer].contains(&id));
+        (lines(&session, text), format!("{parts:?}"))
+    };
+    for number in 0..64 {
+        let [rtl, nested, spaced, hebrew, against, other] =
+            [1, 2, 4, 8, 16, 32].map(|bit| number & bit != 0);
+        let own = rtl != against;
+        for width in [None, Some(100), Some(80), Some(60), Some(45)] {
+            let before = ["a", "\u{5d0}"][usize::from(hebrew != other)];
+            let word = ["bc", "\u{5d1}\u{5d2}"][usize::from(hebrew)];
+            // A space between letters of both directions reads like the paragraph.
+            let space = if other { rtl } else { hebrew };
+            let before = &format!("{before}{}", if spaced { " " } else { "" });
+            let whole = format!(" {word}");
+            let [one, two, three] = [&[&*whole][..], &[" ", word], &[" ", " ", word]]
+                .map(|texts| draw(before, texts, [rtl, own, nested], width));
+            let said =
+                format!("rtl {rtl}, own {own}, nested {nested}, spaced {spaced}, Hebrew {hebrew} after other {other}, {width:?}");
+            if own == space {
+                assert_eq!(one, two, "{said}");
+                assert_eq!(two, three, "{said}");
+            } else if width.is_none() && !other {
+                // The padding stays at the word where the space reads against the element.
+                assert_eq!([&one.0; 2], [&two.0, &three.0], "{said}");
+            }
+        }
+    }
+    // A number reads like the letters before it.
+    for (before, own) in [("a", true), ("a", false), ("\u{5d0}", true)] {
+        let draw = |texts: &[&str]| draw(before, texts, [true, own, false], None).0;
+        assert_eq!(draw(&[" 12"]), draw(&[" ", "12"]), "{before} {own}");
+    }
+    let draw = |texts: &[&str]| draw("", texts, [true, true, false], None).0;
+    for words in [["12", "\u{5d0}"], ["a", "b"]] {
+        assert_eq!(draw(&[" ", words[0], words[1]]), draw(&words));
+    }
+
+    // The padding is between the letter before and the space, whatever the last word reads like.
+    for last in ["\u{5d2}", "c"] {
+        let (mut session, root) = label_session();
+        let text = label(&mut session, root, "", []);
+        label(&mut session, text, "\u{5d0}", []);
+        let element = label(&mut session, text, "", [direction(true), (RIGHT, px(7))]);
+        let space = label(&mut session, element, " ", []);
+        label(&mut session, element, "\u{5d1}", []);
+        label(&mut session, element, last, []);
+        let parts = session.run_fragments(text, &|id| id == space).unwrap();
+        let end = parts[0].1[0].x + parts[0].1[0].width;
+        let line = &lines(&session, text)[0];
+        let before = line.iter().find(|(c, _)| *c == '\u{5d0}').unwrap();
+        assert_eq!(before.1 - end, 7., "{last}");
+    }
+
+    // At the start of a paragraph the box around the space still has its own padding only.
+    let (mut session, root) = label_session();
+    let text = label(&mut session, root, "", []);
+    let element = label(&mut session, text, "", [(LEFT, px(8)), (RIGHT, px(3))]);
+    let edges = [(LEFT, px(24)), (RIGHT, px(3))];
+    let space = label(&mut session, element, "", edges);
+    label(&mut session, space, " ", []);
+    label(&mut session, element, "a", []);
+    assert_eq!(lines(&session, text), [[('a', 35.)]]);
+    let parts = session.run_fragments(text, &|id| id == space).unwrap();
+    assert_eq!([parts[0].1[0].x, parts[0].1[0].width], [8., 27.]);
 }

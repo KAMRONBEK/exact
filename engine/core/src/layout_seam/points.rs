@@ -65,7 +65,9 @@ pub struct OwnedTextRun {
     pub language: crate::style_ir::Language,
     /// Points before and after the text, which the padding of the elements around it adds.
     pub room: [f32; 2],
-    /// `room` begins at the right.
+    /// `room` in Exact's own lines.
+    pub placed: [f32; 2],
+    /// `placed` begins at the right.
     pub turned: bool,
     /// The width and the height of an image, for the lines that Exact breaks. `room` has the width
     /// too, for a host that measures the image as a letter.

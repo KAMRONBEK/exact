@@ -149,8 +149,8 @@ pub fn run_room(kind: LayoutKind, style: &ComputedStyle) -> [[i32; 2]; 2] {
 /// Whether the first letter goes from right to left. Signs and digits go with the letters around
 /// them.
 #[cfg(exact_run_room)]
-fn reads_left(text: &str) -> Option<bool> {
-    let letter = text.chars().find(|c| c.is_alphabetic())?;
+fn reads_left(mut text: impl Iterator<Item = char>) -> Option<bool> {
+    let letter = text.find(|c| c.is_alphabetic())?;
     Some(
         matches!(letter, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}'
         | '\u{FE70}'..='\u{FEFC}' | '\u{10800}'..='\u{10FFF}' | '\u{1E800}'..='\u{1EFFF}'),
@@ -180,6 +180,7 @@ impl Runs {
         let Some((first, last)) = found else {
             return;
         };
+        let start = own.clone().find(shown).unwrap_or(first);
         // Pango shapes the joiner as a rectangle. Its em is the image height, which an image has only
         // after its styles.
         #[cfg(target_os = "linux")]
@@ -194,23 +195,53 @@ impl Runs {
         // The first of several texts is at the start side of the element only if they read in its
         // direction. One text can have one direction for the rooms of all elements around it.
         let own = style.direction == crate::style_ir::Direction::Rtl;
-        let reads = |i: usize| reads_left(&self.list[i].text) == Some(own);
+        let reads = |i: usize| reads_left(self.list[i].text.chars()) == Some(own);
         let turned = match first == last || (reads(first) && reads(last)) {
             true => own,
             false => self.turned,
         };
-        for (i, side, units) in [(first, 0, before), (last, 1, after)] {
+        // In Exact's own lines the room is before the white space that starts the element, unless that
+        // space collapses or reads against the element. Between letters of both directions it reads
+        // like the paragraph (UAX #9, N1 and N2).
+        let moves = start < first && {
+            let texts = self.list[..start].iter().rev();
+            let mut before = texts.flat_map(|run| run.text.chars().rev()).peekable();
+            let beside = before.peek().copied();
+            let before = reads_left(before).unwrap_or(self.turned);
+            let texts = self.list[first..].iter();
+            let word = texts.flat_map(|run| run.text.chars());
+            let word = reads_left(word.skip_while(|c| !c.is_alphanumeric()).take(1));
+            let space = if word.is_none_or(|word| word == before) {
+                before
+            } else {
+                self.turned
+            };
+            let stays = match beside {
+                Some(beside) => !beside.is_ascii_whitespace(),
+                // At the start of a paragraph the lines place the box of a space like the letters
+                // after it.
+                None => word == Some(own),
+            };
+            stays && space == own
+        };
+        let (start, lead) = if moves { (start, own) } else { (first, turned) };
+        let sides = [
+            (first, start, 0, before, lead),
+            (last, last, 1, after, turned),
+        ];
+        for (i, at, side, units, turned) in sides {
             self.rooms[i].1[side] += if places_room() { units } else { 0 };
+            self.list[i].room[side] += points(units);
             if units == 0 {
                 continue;
             }
-            let run = &mut self.list[i];
-            if run.room == [0.; 2] {
+            let run = &mut self.list[at];
+            if run.placed == [0.; 2] {
                 run.turned = turned;
             } else if run.turned != turned {
                 run.turned = self.turned;
             }
-            run.room[side] += points(units);
+            run.placed[side] += points(units);
         }
     }
 }

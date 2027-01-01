@@ -382,6 +382,67 @@ fn a_place_can_wrap_with_the_box_it_opens() {
 }
 
 #[test]
+fn an_empty_box_does_not_separate_a_space_from_its_word() {
+    let lines = |empty: bool| {
+        let mut items = padded_items("X XX", Direction::Ltr, LayoutUnit::ZERO);
+        let mut add = |index, pattern: &str, padding_end| {
+            let node = NodeKey {
+                index,
+                generation: 1,
+            };
+            let start = ItemKind::InlineBoxStart {
+                node,
+                direction: Direction::Ltr,
+                continuation: false,
+                padding_start: LayoutUnit::ZERO,
+                border_start: LayoutUnit::ZERO,
+                margin_start: LayoutUnit::ZERO,
+                vertical_align: VerticalAlign::Baseline,
+                paint_only: pattern.is_empty(),
+            };
+            items.push(start, 4..4, 0);
+            if !pattern.is_empty() {
+                items.push_text(pattern, 4, 0);
+            }
+            let end = ItemKind::InlineBoxEnd {
+                node,
+                padding_end,
+                border_end: LayoutUnit::ZERO,
+                margin_end: LayoutUnit::ZERO,
+            };
+            items.push(end, 5..5, 0);
+        };
+        if empty {
+            add(0, "", LayoutUnit::ZERO);
+        }
+        add(1, " ", px(2.));
+        let image = ItemKind::AtomicInline {
+            node: NodeKey {
+                index: 2,
+                generation: 1,
+            },
+            width: px(10.),
+            height: px(10.),
+            baseline: px(10.),
+            vertical_align: VerticalAlign::Baseline,
+            out_of_flow: false,
+        };
+        items.push(image, 5..6, 0);
+        let mut shaper = DeterministicShaper { em: 10. };
+        let settings = Settings {
+            width: px(51.),
+            ..Default::default()
+        };
+        let p = Prepared::new(&items, &[TextStyle::default()], settings, &mut shaper).unwrap();
+        let lines = p.layout(&mut shaper, None);
+        let sources = lines.iter().map(|line| line.source.clone());
+        sources.collect::<Vec<_>>()
+    };
+    assert_eq!(lines(false), [0..5, 5..6]);
+    assert_eq!(lines(true), [0..5, 5..6]);
+}
+
+#[test]
 fn a_fitting_space_keeps_the_empty_box_before_a_newline() {
     use WhiteSpace::{BreakSpaces, PreWrap};
     for (mode, text, width, count, edge_line, x) in [

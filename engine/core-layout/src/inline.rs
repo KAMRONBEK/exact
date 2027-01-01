@@ -122,7 +122,7 @@ impl InlineState {
 /// its element and after it at the end side (CSS 2.2 §8.6).
 #[cfg(exact_run_room)]
 fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
-    let mut room = run.room;
+    let mut room = run.placed;
     if room == [0.; 2] && run.image.is_none() {
         return plain.clone();
     }

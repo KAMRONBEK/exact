@@ -123,7 +123,7 @@ impl CoreLayoutDriver {
             let meta = self.nodes.find(&slot_key(*run))?;
             #[cfg(exact_run_room)]
             let (at, room) = {
-                let has = |text: &usize, side: usize| rooms[*text].room[side] > 0.;
+                let has = |text: &usize, side: usize| rooms[*text].placed[side] > 0.;
                 let first = range.clone().find(|text| has(text, 0));
                 let last = range.clone().rfind(|text| has(text, 1));
                 (
