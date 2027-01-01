@@ -56,6 +56,7 @@ enum MacAccountSigning {
 
 let measurePlainTextMac: Void = ()
 func accountOriginRecord() -> String { "" }
+let macRestoringUpdate = false
 func exact_session_free(_ raw: UnsafeMutableRawPointer) { fatalError() }
 
 @MainActor func accountOriginAuthorize(
