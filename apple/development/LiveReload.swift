@@ -2,6 +2,33 @@ import Foundation
 import ObjectiveC
 import UIKit
 
+#if LINKED_LIVE
+  import CryptoKit
+
+  // The launcher replaces this file atomically after checking the native inputs.
+  private struct LinkedRevision: Decodable {
+    let origin: String
+    let plan: String
+    let sites: String
+    let ibc: String?
+
+    static func read() -> Self? {
+      guard let path = argument("--live-revision"),
+        let bytes = try? Data(contentsOf: URL(fileURLWithPath: path))
+      else { return nil }
+      return try? JSONDecoder().decode(Self.self, from: bytes)
+    }
+
+    func accepts(_ revision: LiveDevRevision) -> Bool {
+      func digest(_ data: Data) -> String {
+        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+      }
+      return plan == digest(revision.plan) && sites == digest(revision.sites)
+        && ibc == revision.ibc.map(digest)
+    }
+  }
+#endif
+
 /// One complete iOS development revision: a plan paired with any required bytecode.
 struct LiveDevRevision {
   let id: String
@@ -68,9 +95,13 @@ final class LiveDevReloader {
   var currentRevision: LiveDevRevision? { active }
 
   static func serverBaseURL(from bundle: Bundle = .main) -> URL? {
-    guard let raw = bundle.object(forInfoDictionaryKey: "ExactLiveDevServer") as? String,
-      !raw.isEmpty
-    else { return nil }
+    #if LINKED_LIVE
+      guard let raw = LinkedRevision.read()?.origin else { return nil }
+    #else
+      guard let raw = bundle.object(forInfoDictionaryKey: "ExactLiveDevServer") as? String else {
+        return nil
+      }
+    #endif
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     guard !trimmed.isEmpty else { return nil }
     let withScheme = trimmed.contains("://") ? trimmed : "http://\(trimmed)"
@@ -164,6 +195,9 @@ final class LiveDevReloader {
     guard let candidate = await fetchCompleteRevision(base: base, expectedRevision: rev) else {
       return false
     }
+    #if LINKED_LIVE
+      guard LinkedRevision.read()?.accepts(candidate) == true else { return false }
+    #endif
     let previous = active
     active = candidate
     if previous == nil && candidate.matchesBundle { return true }
@@ -220,12 +254,23 @@ extension ScreenController {
     sessions.removeAll()
     // A layout with no sessions would run launch handlers and deliver shared text again.
     for (index, old) in previous.enumerated() {
-      let current = old.interactiveLocation
+      #if LINKED_LIVE
+        let current =
+          old.session.map { session in stringBytes { exact_session_url(session, $0) } } ?? ""
+      #else
+        let current = old.interactiveLocation
+      #endif
       let path = current.isEmpty ? location : current
       prepareAppTransport(self, restartingAt: path)
-      mountSessions(index..<(index + 1), location: path) { _ in old.frame }
+      mountSessions(index..<(index + 1), location: path, launch: false) { _ in old.frame }
       let next = sessions[index]
-      if next.failure == nil { next.openInteractive(path, staging: true) }
+      if next.failure == nil {
+        #if LINKED_LIVE
+          next.open(path, launching: false, staging: true)
+        #else
+          next.openInteractive(path, staging: true)
+        #endif
+      }
       if next.session == nil || next.failure != nil {
         retire(sessions)
         sessions = previous

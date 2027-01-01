@@ -1118,7 +1118,7 @@ let package = Package(name: "MeterKit",
     let authored = provider.canonicalize().unwrap();
     let link = || {
         let product = exact_apple_tool::build::actor::link_interactive(dir, out.path()).unwrap();
-        assert!(ios::edit_key(&product.bundle).is_some());
+        assert!(ios::edit_key(&product.bundle, false).is_some());
         assert!(!snapshot.exists());
         let commands = fs::read_to_string(&database).unwrap();
         assert!(!commands.contains("swift-snapshot"), "{commands}");
@@ -1206,4 +1206,160 @@ fn ios_literal_save_keeps_the_process_and_a_new_tree_needs_a_key_or_a_new_launch
         .launched_pid
         .is_some_and(|new| new != pid && pid_alive(new)));
     assert_ne!(ios.running.as_ref(), Some(&original));
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a disposable EXACT_SIM, EXACT_DEV_EMIT_IOS=on-demand and a free loopback EXACT_IOS_LIVE_SERVER origin"]
+fn linked_simulator_follows_http_revisions() {
+    let origin = std::env::var("EXACT_IOS_LIVE_SERVER").unwrap();
+    assert_eq!(Resident::live_server(true, false), None);
+    assert_eq!(Resident::live_server(false, true), None);
+    let port = url::Url::parse(&origin).unwrap().port().unwrap();
+    let sim = std::env::var("EXACT_SIM").unwrap();
+    for standalone in [true, false] {
+        let app = tempfile::tempdir().unwrap();
+        let dir = app.path();
+        let module = dir.join("modules/meter");
+        fs::create_dir_all(module.join("ios")).unwrap();
+        fs::write(
+            dir.join("app.json"),
+            r#"{"app":{"id":"org.example.live","name":"Live"},"start_url":"/sheet","packages":["local/meter"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  view meter-label:\n    prop caption: string\n",
+        )
+        .unwrap();
+        let provider = module.join("ios/Meter.swift");
+        let output = tempfile::tempdir().unwrap();
+        let shown = output.path().join("label");
+        let swift = r#"import ExactAppModules
+import UIKit
+final class MeterModule: ExactModule {
+  override class var views: [String: ExactNativeFactory] {
+    [Label.tag: Label.factory { _, events in Label(events: events) }]
+  }
+}
+private final class VisibleLabel: UILabel {
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    record()
+  }
+  func record() {
+    if window != nil, let text {
+      try! text.write(toFile: "OUTPUT", atomically: true, encoding: .utf8)
+    }
+  }
+}
+private final class Label: LocalMeter_MeterLabel {
+  let label = VisibleLabel()
+  override var view: UIView { label }
+  override func update(_ props: Props) {
+    label.text = props.caption
+    label.record()
+  }
+}
+"#
+        .replace("OUTPUT", shown.to_str().unwrap());
+        fs::write(&provider, &swift).unwrap();
+        let entry = dir.join("app.contract");
+        let source = r#"use Display from "./display.contract" by platform
+routes nav:
+  home "/" Home:
+    sheet "/sheet" modal Sheet
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+component Home(visitId: string):
+  view:
+    text "Home"
+component Sheet(visitId: string):
+  resource word = words() as shape string
+  view:
+    Display(value=`${word}: label`)
+"#;
+        fs::write(&entry, source).unwrap();
+        fs::write(
+            dir.join("display.contract"),
+            "component Display(value: string):\n  view:\n    text value\n",
+        )
+        .unwrap();
+        let style = if standalone {
+            " text-wrap-style=\"balance\""
+        } else {
+            ""
+        };
+        fs::write(
+            dir.join("display.ios.contract"),
+            format!(
+                r##"use meter-label from "local/meter"
+component Display(value: string):
+  view:
+    column background-color="#eeeeee":
+      text value{style}
+      meter-label(caption=value, height=48)
+"##
+            ),
+        )
+        .unwrap();
+        let script = dir.join("app.ts");
+        fs::write(&script, "export const words = (): string => \"first\";").unwrap();
+        let mut server = DevServer::bind(dir.into(), Some(port), false, false).unwrap();
+        let mut runner = IosRunner::new(dir.into());
+        let host = runner.choose(Some(&sim), false, None).unwrap();
+        assert_eq!(
+            matches!(host, Some(InteractiveHost::Standalone(_))),
+            standalone
+        );
+        runner.stamp_and_launch(host).unwrap();
+        let pid = runner.launched_pid.unwrap();
+        let mut inputs = InputWatch::new(dir);
+        let mut save = |runner: &mut IosRunner, expected: &str| {
+            let build = server.rebuild();
+            assert!(build.passed, "{}", build.summary);
+            runner.reload(None).unwrap();
+            assert_eq!(runner.launched_pid, Some(pid));
+            let start = Instant::now();
+            while fs::read_to_string(&shown).ok().as_deref() != Some(expected) {
+                assert!(
+                    pid_alive(pid) && start.elapsed() < Duration::from_secs(60),
+                    "waiting for {expected}, saw {:?}",
+                    fs::read_to_string(&shown)
+                );
+                server.collect_ios(&mut inputs);
+                server.advance_ios(true);
+                thread::sleep(Duration::from_millis(50));
+            }
+        };
+        save(&mut runner, "first: label");
+        fs::write(&entry, source.replace(": label", ": changed")).unwrap();
+        save(&mut runner, "first: changed");
+        let changed = "export const words = (): string => JSON.stringify(2).normalize();";
+        fs::write(&script, changed).unwrap();
+        save(&mut runner, "2: changed");
+        fs::write(&script, "export const words = (").unwrap();
+        assert!(runner.reload(None).is_err());
+        assert!(pid_alive(pid));
+        assert_eq!(fs::read_to_string(&shown).unwrap(), "2: changed");
+        fs::write(&script, changed).unwrap();
+        fs::write(
+            provider,
+            swift.replace("= props.caption", "= props.caption.uppercased()"),
+        )
+        .unwrap();
+        runner.reload(None).unwrap();
+        assert_ne!(runner.launched_pid, Some(pid));
+        if !standalone {
+            fs::create_dir(module.join("ios/Frameworks")).unwrap();
+            runner.reload(None).unwrap();
+            assert!(runner.edit_key.is_none() && runner.listener.is_none());
+            let uncacheable = runner.launched_pid.unwrap();
+            fs::write(&entry, source).unwrap();
+            runner.reload(None).unwrap();
+            assert_ne!(runner.launched_pid.unwrap(), uncacheable);
+        }
+    }
 }

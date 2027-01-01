@@ -427,7 +427,11 @@ fn interactive<'a>(url: &'a str, edits: Option<&'a Path>) -> Result<Vec<&'a str>
     let mut arguments = vec!["--interactive", "--url", url];
     if let Some(path) = edits {
         arguments.extend([
-            "--edit-socket",
+            if path.ends_with("live.json") {
+                "--live-revision"
+            } else {
+                "--edit-socket"
+            },
             path.to_str().ok_or("invalid edit socket path")?,
         ]);
     }

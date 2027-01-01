@@ -796,7 +796,10 @@ final class SessionView: UIView {
       set { super.automationElements = newValue }
     }
   #endif
-  func open(_ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil) {
+  func open(
+    _ location: String, launching: Bool = false, restoring record: NSUserActivity? = nil,
+    staging: Bool = false
+  ) {
     guard let session else { return }
     #if CLOCK && !RESIDENT
       if !wake.live {
@@ -807,11 +810,15 @@ final class SessionView: UIView {
       }
     #endif
     #if VIEWPORT
-      let sampled = launching && samplesBeforeOpen
+      let sampled = (launching || staging) && samplesBeforeOpen
       if sampled, let error = prepareOpeningViewport() { return refuse(error) }
     #endif
     let opened = openAppSession(self, session, location, launching: launching)
     let refusal = opened ? nil : sessionError()
+    if let refusal, staging {
+      removeFromSuperview()
+      return refuse(refusal)
+    }
     if let refusal, launching {
       let root: StaticString = "/"
       guard exact_session_open(session, root.utf8Start, root.utf8CodeUnitCount)
@@ -823,12 +830,14 @@ final class SessionView: UIView {
         return refuse(refusal)
       #endif
     }
-    if launching { pumpAppTransport(self) }
+    if launching || staging { pumpAppTransport(self) }
     _ = pumpIbexCarrier(self)
     #if VIEWPORT
       if !sampled, let error = prepareOpeningViewport() { return refuse(refusal ?? error) }
     #endif
     failure = nil
+    // Measure in the window, then keep the first frame off the previous session's presenter.
+    if staging { removeFromSuperview() }
     // A successful restore takes the first revision itself.
     if record.map(restoreWindowActivity) != true { take() }
     if let refusal { refuse(refusal) }

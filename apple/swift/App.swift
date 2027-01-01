@@ -328,7 +328,7 @@ class ScreenController: WindowScreen {
   }
 
   @inline(__always) final func mountSessions(
-    _ indices: Range<Int>, location: String, frame: (Int) -> CGRect
+    _ indices: Range<Int>, location: String, launch: Bool = true, frame: (Int) -> CGRect
   ) {
     let appDelegate = UIApplication.shared.delegate as? AppDelegate
     let sharedApp = appDelegate?.sharedExactApp()
@@ -356,6 +356,7 @@ class ScreenController: WindowScreen {
       followWatchState(session)
       adoptLaunchedModules(self, session)
       #if !RESIDENT
+        guard launch else { continue }
         launchWhenMounted(self, session) { screen, session in
           let activity = i == 0 ? screen.restorationActivity : nil
           if activity != nil { screen.restorationActivity = nil }

@@ -321,7 +321,7 @@ pub(super) fn link_and_finalize(
         hooks.video, "video", "VideoView.swift and VideoResolution.swift" => ["SceneVideoView", "VideoResolution", "videoResolution"];
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
-        hooks.resident, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
+        hooks.resident || hooks.linked_live, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         hooks.app_http && (hooks.ibex_carrier || !hooks.app_code) && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
         hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame"];

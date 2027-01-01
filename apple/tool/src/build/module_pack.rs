@@ -415,6 +415,14 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
                 ),
                 ("linker".into(), sha256_hex(&fs::read(linker)?)),
             ]);
+            if simulator
+                && resident::Resident::live_server(map.preview_launch().is_some(), false).is_some()
+            {
+                fs::write(
+                    bundle.join(actor::EDIT_LINK),
+                    sha256_hex(&serde_json::to_vec(&inputs)?),
+                )?;
+            }
             if cache.restore(&inputs, bundle, &plist.executable_name)? {
                 packages.copy_bundles(bundle)?;
                 packages.write_receipt(&ctx)?;
