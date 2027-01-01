@@ -16,6 +16,15 @@ use std::{
 
 pub type Interim = CoreDrawing;
 
+// The live entry must accept the same session that the drawing host passes through C.
+#[cfg(exact_ios_development)]
+const _: unsafe extern "C" fn(
+    *const Session,
+    *const Session,
+    *mut c_void,
+    extern "C" fn(*mut c_void, u32, u32),
+) = crate::captured_session::exact_live_scroll_pairs;
+
 type WakeCallback = extern "C" fn(usize);
 type ReplyChannel = (DrawingCapability, Reply);
 

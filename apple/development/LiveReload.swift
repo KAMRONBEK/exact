@@ -316,9 +316,13 @@ extension ScreenController {
         return false
       }
     }
+    let positions = zip(previous, sessions).map { $0.scrollPositions(for: $1) }
     retire(previous)
     // didMoveToWindow attaches the navigation stacks and presents waiting sheets.
-    for session in sessions { view.addSubview(session) }
+    for (session, saved) in zip(sessions, positions) {
+      view.addSubview(session)
+      session.restoreScrollPositions(saved)
+    }
     return true
   }
 
@@ -327,5 +331,83 @@ extension ScreenController {
       session.dispose()
       session.removeFromSuperview()
     }
+  }
+}
+
+extension SessionView {
+  // UIKit owns the live offsets, including movement the engine has not heard about yet.
+  fileprivate func scrollPositions(for next: SessionView) -> [UInt32: CGPoint] {
+    guard let session, let replacement = next.session else { return [:] }
+    typealias Pairs = [(UInt32, UInt32)]
+    var pairs = Pairs()
+    withUnsafeMutablePointer(to: &pairs) { buffer in
+      exact_live_scroll_pairs(session, replacement, buffer) { context, from, to in
+        context!.assumingMemoryBound(to: Pairs.self).pointee.append((from, to))
+      }
+    }
+    var saved = [UInt32: CGPoint]()
+    for (from, to) in pairs {
+      guard let scroll = views[from] as? UIScrollView else { continue }
+      let range = scroll.liveRange
+      let at = scroll.contentOffset
+      let x = scrollsLeft(self, from) ? range.maxX - at.x : at.x - range.minX
+      saved[to] = CGPoint(
+        x: min(range.width, max(0, x)), y: min(range.height, max(0, at.y - range.minY)))
+    }
+    return saved
+  }
+
+  fileprivate func restoreScrollPositions(_ saved: [UInt32: CGPoint]) {
+    guard !saved.isEmpty else { return }
+    (window ?? self).layoutIfNeeded()
+    for (id, position) in saved {
+      guard let scroll = views[id] as? UIScrollView else { continue }
+      // A sheet can still have the full window's height until UIKit presents it.
+      if window != nil && scroll.window == nil {
+        let pending = LiveScrollAttachment()
+        pending.restore = { [weak self, weak scroll] in
+          guard let self, let scroll, self.views[id] === scroll, scroll.window != nil else {
+            return
+          }
+          self.restoreScrollPositions([id: position])
+        }
+        scroll.addSubview(pending)
+        continue
+      }
+      let range = scroll.liveRange
+      let x = min(position.x, range.width)
+      let target = CGPoint(
+        x: scrollsLeft(self, id) ? range.maxX - x : range.minX + x,
+        y: range.minY + min(position.y, range.height))
+      if target != scroll.contentOffset { scroll.setContentOffset(target, animated: false) }
+    }
+    #if REPORTS
+      // Materialize the rows at the new offset before committing the frame.
+      flushReports()
+    #endif
+  }
+}
+
+private final class LiveScrollAttachment: UIView {
+  var restore: (() -> Void)?
+
+  override func didMoveToWindow() {
+    super.didMoveToWindow()
+    guard window != nil, let restore else { return }
+    self.restore = nil
+    DispatchQueue.main.async {
+      self.removeFromSuperview()
+      restore()
+    }
+  }
+}
+
+extension UIScrollView {
+  fileprivate var liveRange: CGRect {
+    let inset = adjustedContentInset
+    return CGRect(
+      x: -inset.left, y: -inset.top,
+      width: max(0, contentSize.width - bounds.width + inset.left + inset.right),
+      height: max(0, contentSize.height - bounds.height + inset.top + inset.bottom))
   }
 }

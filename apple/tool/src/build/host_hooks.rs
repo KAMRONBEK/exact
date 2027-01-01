@@ -30,6 +30,9 @@ impl SwiftHooks {
         sources: &mut Vec<std::path::PathBuf>,
         header: &mut String,
     ) {
+        if self.resident || self.linked_live {
+            *header += "void exact_live_scroll_pairs(const void *, const void *, void *, void (*)(void *, uint32_t, uint32_t));\n";
+        }
         sources.swift(self.linked_live || saves, "development/SimulatorLaunch");
         if self.linked_live {
             sources.swift(true, "development/LiveReload");

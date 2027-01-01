@@ -168,3 +168,22 @@ macro_rules! return_if {
         }
     };
 }
+
+/// # Safety
+/// Both sessions are direct UIKit sessions, borrowed for this call. The visitor
+/// records the node numbers without reentering either session.
+#[cfg(exact_ios_development)]
+#[no_mangle]
+pub unsafe extern "C" fn exact_live_scroll_pairs(
+    old: *const crate::Session,
+    new: *const crate::Session,
+    context: *mut core::ffi::c_void,
+    visit: extern "C" fn(*mut core::ffi::c_void, u32, u32),
+) {
+    let (Some(old), Some(new)) = (&(*old).engine, &(*new).engine) else {
+        return;
+    };
+    for (from, to) in old.engine.live_scroll_pairs(&new.engine) {
+        visit(context, from, to);
+    }
+}

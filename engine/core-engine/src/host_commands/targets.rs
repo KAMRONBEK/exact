@@ -167,4 +167,78 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         let (node, generation) = found.unwrap_or((u32::MAX, 0));
         exact_engine_api::ContentOwnerId { node, generation }
     }
+
+    /// Pair only unambiguous mounts. A node number belongs to just one session.
+    #[cfg(any(exact_ios_development, test))]
+    pub fn live_scroll_pairs(&self, next: &Self) -> Vec<(u32, u32)> {
+        let mut old = self.live_scrolls();
+        next.live_scrolls()
+            .into_iter()
+            .filter_map(|(key, new)| Some((old.remove(&key)??, new?)))
+            .collect()
+    }
+
+    #[cfg(any(exact_ios_development, test))]
+    fn live_scrolls(&self) -> BTreeMap<ScrollPlace, Option<u32>> {
+        let mut scrolls = BTreeMap::new();
+        let Some(session) = &self.session else {
+            return scrolls;
+        };
+        let core = session.core();
+        let reader = session.reader();
+        let place = |slot, kind| {
+            let keys = row_scope(core, slot);
+            let mut path = Vec::new();
+            let mut at = slot;
+            // An unnamed scroller keeps its place relative to the nearest id or keyed row.
+            let id = loop {
+                let row = reader.get(at)?;
+                let id = row.properties.owned(StringProperty::Id).ok()?;
+                if let Some(id) = id.filter(|id| !id.is_empty()) {
+                    break Some(id);
+                }
+                let Some(parent) = row.layout.and_then(|layout| layout.parent) else {
+                    path.push(self.view.sites.roots.iter().position(|&root| root == at)?);
+                    break None;
+                };
+                if !keys.is_empty() && row_scope(core, parent) != keys {
+                    break None;
+                }
+                let siblings = reader.child_order(parent);
+                path.push((0..siblings.len()).position(|i| siblings.get(i) == Some(at))?);
+                at = parent;
+            };
+            Some(ScrollPlace {
+                kind,
+                id,
+                keys,
+                path,
+            })
+        };
+        for slot in self.mounted_slots(&reader) {
+            let Some((Kind::Scroll, site)) = self.view.sites.site(core, slot) else {
+                continue;
+            };
+            let Some(node) = self.view.numbers.held(slot).or_else(|| reader.number(slot)) else {
+                continue;
+            };
+            let Some(place) = place(slot, site.node_type) else {
+                continue;
+            };
+            scrolls
+                .entry(place)
+                .and_modify(|node| *node = None)
+                .or_insert(Some(node));
+        }
+        scrolls
+    }
+}
+
+#[cfg(any(exact_ios_development, test))]
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
+struct ScrollPlace {
+    kind: u8,
+    id: Option<String>,
+    keys: Vec<String>,
+    path: Vec<usize>,
 }
