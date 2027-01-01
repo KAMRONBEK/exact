@@ -670,6 +670,28 @@ fn a_box_with_a_ratio_and_both_sizes_has_one_content_width() {
     }
 }
 
+/// The block measures the grid and lays it out, and the general solver runs for each. The second run
+/// shares the number of the first only where `joins` allows it. Otherwise the records in the grid
+/// start again, and an edit of the text goes on to the boxes around the one that clips it.
+#[test]
+fn an_edit_in_a_box_measured_and_handed_over_ends_where_it_is_clipped() {
+    let (mut grid, ..) = declined_boxes().swap_remove(2);
+    grid.0.position = Position::Relative;
+    let mut card = sized(px(50.), px(30.));
+    card.overflow = [Overflow::Hidden; 2];
+    let mut inside = vec![node(card, vec![text(style(Display::Block), 1)])];
+    inside.resize(200, node(style(Display::Block), vec![]));
+    let absolute = BoxStyle {
+        position: Position::Absolute,
+        ..style(Display::Block)
+    };
+    grid.2.push(node(absolute, inside));
+    let root = node(flex(FlexDirection::Row), vec![block(vec![grid])]);
+    let edits = [8, 4].map(|words| Edit::Text(8, words));
+    let work = turns(&in_width(320), &root, &edits, Lay::HandedOver).1;
+    assert!(work[1] < 50 && work[2] < 50, "{work:?}");
+}
+
 /// A resize measures a growing block, then lays it out, and leaves the row in it to the general
 /// solver, for the width that a ratio gives. The first edit in that row ends there, as the next
 /// one does.

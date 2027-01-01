@@ -50,7 +50,7 @@ fn settled(tree: &dyn LayoutTree, node: NodeKey, around: Around) -> bool {
     if info.hints.unproven_natural_height == 0 {
         return true;
     }
-    if info.has_text || !is_listed(&info, around, tree.calc_table()) {
+    if !is_listed(&info, around, tree.calc_table()) {
         return false;
     }
     if info.has_leaf && !s.leaf_sizing.is_replaced() {

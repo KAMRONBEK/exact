@@ -135,6 +135,49 @@ fn the_fast_paths_leave_texts_where_the_general_solvers_do() {
     }
 }
 
+/// A wrapping column looks for its content width before its item has a width. The words in the item
+/// have a flex basis of zero there and break into more lines, so the column breaks at the height of
+/// fewer.
+#[test]
+fn a_wrapping_column_breaks_where_a_flex_basis_makes_its_words_shorter() {
+    let column = || BoxStyle {
+        flex_direction: FlexDirection::Column,
+        ..style(Display::Flex)
+    };
+    let whole = |mut s: BoxStyle| {
+        s.size[0] = LengthValue::Percent(1.);
+        s
+    };
+    let share = || BoxStyle {
+        flex_grow: 1.,
+        flex_basis: px(0.),
+        min_size: [px(0.), LengthValue::Auto],
+        ..style(Display::Block)
+    };
+    let words = Node(share(), Source::Lines, vec![]);
+    let row = node(
+        whole(style(Display::Flex)),
+        vec![node(share(), vec![]), words],
+    );
+    let wide = BoxStyle {
+        size: [px(400.), px(0.)],
+        ..style(Display::Block)
+    };
+    let wrapping = BoxStyle {
+        flex_wrap: FlexWrap::Wrap,
+        ..column()
+    };
+    let centered = BoxStyle {
+        align_items: AlignItems::Center,
+        ..whole(column())
+    };
+    let inner = node(wrapping, vec![row, node(wide, vec![])]);
+    let page = node(style(Display::Flex), vec![node(centered, vec![inner])]);
+    let [_, new, general] = laid_out(&page, [Some(500); 2].map(window));
+    assert_eq!(new, general);
+    assert_eq!(general[2].0[2], 500.);
+}
+
 /// Words of a column's own are an item. A child as high as the column is higher than its content
 /// beside them, and grows with the column. Chromium and Firefox do the same.
 #[test]
