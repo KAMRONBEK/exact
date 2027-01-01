@@ -43,9 +43,9 @@ fn replaced(edits: &[(&str, &str)]) -> String {
     })
 }
 
-fn render(
+fn render<'a>(
     server: &Server,
-    url: &str,
+    url: impl Into<Target<'a>>,
     limits: Limits,
     reply: impl Fn(&str) -> (u16, String) + Sync,
 ) -> Answer {
@@ -1009,4 +1009,54 @@ fn an_unconditional_choice_needs_no_answer_to_replay() {
     assert_eq!(page.status, 200);
     assert!(page.html.contains("r._picks="));
     assert!(!page.html.contains("p.request.answered"));
+}
+
+#[test]
+fn a_request_chooses_the_language_before_the_first_read() {
+    let source = replaced(&[
+        ("product(route.params.id)", "product(t(\"id\"))"),
+        (
+            "        SaveButton()",
+            "        text t(\"label\")\n        SaveButton()",
+        ),
+    ]);
+    let dir = app(FIXTURE);
+    let manifest = dir.path().join("app.json");
+    let config = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(manifest, config.replacen('{', r#"{"lang":"en-GB","#, 1)).unwrap();
+    let target = || Target {
+        url: "/products/7",
+        languages: &["ja"],
+    };
+    let plain = render(&prepare(dir.path()).unwrap(), target(), LIMITS, found);
+    assert!(plain.html.contains(r#"<html lang="en-GB">"#));
+    assert!(!plain.html.contains("data-exact-language"));
+
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let strings = dir.path().join("strings");
+    std::fs::create_dir(&strings).unwrap();
+    std::fs::write(
+        strings.join("en.json"),
+        r#"{"label":"English label","id":"1"}"#,
+    )
+    .unwrap();
+    std::fs::write(strings.join("ar.json"), r#"{"label":"مصباح","id":"2"}"#).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    let page = render(
+        &server,
+        Target {
+            url: "/products/7",
+            languages: &["ja", "ar-EG"],
+        },
+        LIMITS,
+        found,
+    );
+    assert_eq!(page.status, 200, "{:?}", page.refusal);
+    assert!(page.html.contains("Lamp 2"));
+    assert!(page.html.contains(r#"<html lang="ar" dir="rtl">"#));
+    assert!(page.html.contains("مصباح"));
+    assert!(!page.html.contains("English label"));
+    let base = render(&server, target(), LIMITS, found);
+    assert!(base.html.contains(r#"<html lang="en-GB">"#));
+    assert!(base.html.contains(r#"data-exact-language="en""#));
 }

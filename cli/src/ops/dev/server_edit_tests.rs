@@ -171,3 +171,33 @@ fn a_saved_view_reaches_the_open_pages_without_a_reload() {
     assert!(server.refresh().passed);
     assert_eq!(ask(&server, &forced.revision), None);
 }
+
+#[test]
+fn an_unchanged_language_sends_no_body_on_reload() {
+    let site = tempfile::tempdir().unwrap();
+    let words = site.path().join("exact-texts");
+    fs::create_dir(&words).unwrap();
+    let path = words.join("de.json");
+    fs::write(&path, "first").unwrap();
+    let server = serve_files(site.path());
+    let read = |headers| request(&server, "GET", "/exact-texts/de.json", headers);
+    let (code, headers, text) = read("");
+    assert_eq!((code, text.as_str()), (200, "first"));
+    assert!(headers.contains("Cache-Control: private, no-cache"));
+    let tag = headers
+        .lines()
+        .find_map(|s| s.strip_prefix("ETag: "))
+        .unwrap();
+    let header = format!("If-None-Match: {tag}\r\n");
+    let (code, headers, text) = read(&header);
+    assert_eq!((code, text.as_str()), (304, ""));
+    assert!(!headers.contains("Content-Length:"));
+    let repeated = format!("{header}If-None-Match: \"older\"\r\n");
+    for headers in [&header, &repeated] {
+        let (code, _, text) = request(&server, "GET", "/exact-texts/de.json?v=1", headers);
+        assert_eq!((code, text.as_str()), (304, ""), "{headers}");
+    }
+    fs::write(path, "other").unwrap();
+    let (code, _, text) = read(&header);
+    assert_eq!((code, text.as_str()), (200, "other"));
+}

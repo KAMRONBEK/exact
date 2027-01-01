@@ -92,7 +92,7 @@ with `--fragment`, `--embed` or `--agent-manifest`.
 
 The manifest supplies `name` and optional `lang`. The initial `<html lang>`
 defaults to the base `strings` table's locale, or `en` without tables. A live
-page with a `setLocale` picker always starts in the base language. A
+page with a `setLocale` picker uses the selected table’s language. A
 right-to-left base adds `dir="rtl"` even when the manifest overrides its
 language tag. A generated 404 page uses `lang` or `en` and omits `dir`.
 The compiler also requires its normal `app.id` and `app.name`. The document
@@ -436,8 +436,10 @@ and the count stays at **2 Dinge**. A page showing English skips this
 download.
 
 For an app with translations, `exact dev web` serves one file per language,
-including the base language. A page also takes edits to its base language
-because it supplies missing translations. You can reword a plural form if
+including the base language. Your browser loads only the chosen file. That
+file includes the base text for each missing key. A wording edit sends a
+new copy if it changes a message in that file. On reload, the browser
+revalidates the file and reuses its copy if the contents match. You can reword a plural form if
 you keep the same placeholders and rules for choosing the form.
 
 Adding or removing a key or language, changing a placeholder or changing
@@ -833,8 +835,10 @@ result is finite. State always stays.
 In a release with two or more languages and at least 4 KB of base texts, the
 [texts of a view](../docs/site/pages/contract.md#translated-text) load with it,
 in the language of the page. Texts that several views read can load at the
-start. An app that keeps one script, and a page that a server renders, keep the
-whole base table in it.
+start. A standalone app with one script uses the same 4,096-byte threshold,
+counting the keys and base texts the app uses. It loads the chosen language
+from `exact-texts/<locale>.json` before drawing. Smaller tables stay in the
+script unless the server renders the page with answers.
 
 A client shell with cookie or browser sign-in can split too. If a guard
 refuses the open page after the login changes, that page closes at once. The
@@ -993,6 +997,28 @@ path and query, `Limits` and a fetch function to `request::render_compiled` for 
 For a page with buttons, state or mutations, call `request::render_interactive` with the same arguments. It
 returns the page with its scripts and the answers. The browser keeps the elements on screen and
 fetches none of those answers again until a `refresh`.
+
+To select a language before the first read, pass a `request::Target` in place of the path.
+Give the host’s preferred tags in order. For example, a request for Austrian German with
+English as a second choice can use
+
+```rust
+let target = request::Target { url: "/products/7", languages: &["de-AT", "en"] };
+let answer = request::render_interactive(&server, target, limits, fetch);
+```
+
+The server tries `de-AT`, then `de`, then `en`, and falls back to the base table.
+The browser starts in the language the server selected. Without a picker,
+the base table keeps the document language set by `app.json`.
+
+A path alone uses the base table on the server and leaves the choice to the browser.
+If the browser chooses another language, the page hides the base text until the
+translation arrives. Otherwise the answer stays visible while the file loads.
+
+Publish the server and its static files together. The browser accepts only
+translations from the build that produced the page.
+If the opening translation file is missing or belongs to a different build,
+the page keeps its server-rendered text visible. Reload to try the current build.
 
 For a resource with `origin serving`, call `request::prepare_at(app, "https://shop.example")`
 instead. A source at `/api/item` then gives the callback `https://shop.example/api/item`.

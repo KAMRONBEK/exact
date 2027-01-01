@@ -32,9 +32,16 @@ beforeAll(async () => {
   assert.equal(build.exitCode, 0, build.stdout.toString() + build.stderr.toString());
   site = await listen(({url}, response) => {
     const {pathname} = new URL(url, 'http://site');
+    if (pathname.startsWith('/exact-texts/')) {
+      if (kind.endsWith('words')) asked.push(pathname);
+      const table = readFileSync(join(work, kind, pathname), 'utf8');
+      const body = edit(table);
+      if (body === null) return void response.writeHead(404).end();
+      return void response.writeHead(200, {'content-type':'application/json'}).end(body);
+    }
     if (pathname.endsWith('.wasm')) return void response.writeHead(200, {'content-type': 'application/wasm'}).end(readFileSync(join(work, kind, pathname)));
     if (pathname.endsWith('.wav')) return void response.writeHead(200, {'content-type': 'audio/wav'}).end(readFileSync(join(work, kind, pathname)));
-    if (/^\/(regions|assets|exact-pkg|exact-app-modules|exact-texts)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
+    if (/^\/(regions|assets|exact-pkg|exact-app-modules)\/|^\/exact-modules\./.test(pathname)) return void response.writeHead(200, {'content-type': 'text/javascript'}).end(edit(readFileSync(join(work, kind, pathname), 'utf8')));
     const [file, published] = pathname === '/' ? [kind + '/index.html', 'index.html'] : /^\/(products|details)\//.test(pathname) ? [kind + '-' + served + '.html', kind.startsWith('shell') ? 'index.html' : 'routes/1.html'] : [];
     if (pathname === '/picture.svg') return void response.writeHead(200, {'content-type': 'image/svg+xml'}).end('<svg xmlns="http://www.w3.org/2000/svg" width="1" height="1"/>');
     if (!file) return void response.writeHead(404).end();
@@ -71,6 +78,13 @@ async function visit(check, {scripts = true, session = 'component', page: docume
     await setup?.(context);
     const page = await context.newPage(), errors = [];
     page.on('pageerror', error => errors.push(String(error)));
+    if (session.endsWith('words')) await page.addInitScript(() => {
+      window.labels = [];
+      new MutationObserver(() => {
+        const label = document.querySelector('[data-testid=label]');
+        if (label && label.textContent !== window.labels.at(-1)) window.labels.push(label.textContent);
+      }).observe(document, {childList: true, subtree: true, characterData: true});
+    });
     await page.addInitScript(() => {
       window.blocked = [];
       document.addEventListener('securitypolicyviolation', event => window.blocked.push(event.effectiveDirective));
@@ -815,3 +829,88 @@ test('the seed "a view mounted anew" is refused', () => visit(async (page, reads
 
 test('the seed "a read that does not find its answer" calls app.ts', () => visit((_, reads) => reads('title', 'Browser 7'),
   {...details, seed: text => text.replace(String.raw`"[\"7\"]":`, String.raw`"[\"8\"]":`)}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  test(session + ' keeps the request language until the reader chooses another', () => visit(async (page, reads) => {
+    const languages = () => asked.filter(path => path.startsWith('/exact-texts/')).map(path => path.split('/')[2].split('.')[0]);
+    assert.deepEqual(await page.evaluate(() => window.labels), ['Deutscher Text']);
+    assert.ok(await page.getByTestId('label').isVisible());
+    assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+    assert.deepEqual([...new Set(languages())], ['de']);
+    assert.deepEqual(asked.filter(path => !path.startsWith('/exact-texts/')), []);
+    const press = name => page.getByRole('button', {name}).click();
+    await press('English');
+    await reads('label', 'English label');
+    const loaded = [...languages()];
+    assert.deepEqual([...new Set(loaded)], ['de', 'en']);
+    await press('Deutsch');
+    await reads('label', 'Deutscher Text');
+    assert.deepEqual(languages(), loaded);
+  }, {session}), 30000);
+}
+
+test('an opening page keeps the answered text if the language file has changed', () => visit(async page => {
+  assert.deepEqual(await page.evaluate(() => window.labels), ['Deutscher Text']);
+  assert.equal(await page.getByTestId('label').isVisible(), true);
+  assert.deepEqual(asked, ['/exact-texts/de.json']);
+}, {session: 'words', seed: text => {
+  if (!text.startsWith('{') || !text.includes('Deutscher Text')) return text;
+  return JSON.stringify({label: 'Later edition'});
+}}), 30000);
+
+test('an older request page refuses a language file from another build', () => visit(async (page, reads) => {
+  const failed = page.waitForEvent('console', message => message.text().includes('Exact texts did not load'));
+  await page.getByRole('button', {name: 'English'}).click();
+  await failed;
+  await reads('label', 'Deutscher Text');
+  assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+}, {session: 'words', seed: text => {
+  if (!text.startsWith('{') || !text.includes('English label')) return text;
+  return JSON.stringify({...JSON.parse(text), ['\x1fplan']: 'other'});
+}}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  test(session + ' shows the path-only answer when its language file is gone', () => visit(async page => {
+    assert.deepEqual(await page.evaluate(() => window.labels), ['English label']);
+    assert.ok(await page.getByTestId('label').isVisible());
+    assert.equal(asked.length, 1);
+    const retries = await page.evaluate(async () => {
+      const urls = [];
+      window.fetch = url => { urls.push(url); return new Promise(() => {}); };
+      dispatchEvent(new Event('online'));
+      await Promise.resolve();
+      return urls;
+    });
+    assert.deepEqual(retries, []);
+  }, {session, page: 'bare', seed: text => text.startsWith('{') ? null : text}), 30000);
+}
+
+test('a path-only answer stays visible on a language version mismatch', () => visit(async page => {
+  assert.deepEqual(await page.evaluate(() => window.labels), ['English label']);
+  assert.ok(await page.getByTestId('label').isVisible());
+  assert.deepEqual(asked, ['/exact-texts/en.json']);
+}, {session: 'words', page: 'bare', seed: text => text.startsWith('{') ? '{}' : text}), 30000);
+
+for (const session of ['words', 'shell-words', 'linked-words']) {
+  for (const tag of ['en', 'de']) {
+    test(session + ' shows a path-only answer during a language fetch only if it matches ' + tag, () => visit(async page => {
+      await page.waitForFunction(() => window.waiting);
+      assert.equal(await page.getByTestId('label').isVisible(), tag === 'en');
+    }, {session, page: 'bare', setup: context => context.addInitScript(tag => {
+      Object.defineProperty(navigator, 'languages', {value: [tag]});
+      const fetch = window.fetch;
+      window.fetch = (...args) => {
+        if (!String(args[0]).startsWith('/exact-texts/')) return fetch(...args);
+        window.waiting = true;
+        return new Promise(() => {});
+      };
+    }, tag)}), 30000);
+  }
+}
+
+test('a linked home page adopts the browser language', () => visit(async page => {
+  assert.equal(await page.locator('html').getAttribute('lang'), 'de');
+  assert.equal(await page.getByTestId('label').innerText(), 'Deutscher Text');
+}, {session: 'linked-words', address: '/', setup: context => context.addInitScript(() => {
+  Object.defineProperty(navigator, 'languages', {value: ['de']});
+})}), 30000);

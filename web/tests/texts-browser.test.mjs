@@ -12,7 +12,7 @@ const cli = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 let browser, work;
 
 beforeAll(async () => {
-  browser = await suiteBrowser();
+  browser = await suiteBrowser(process.env.EXACT_TEXTS_BROWSER);
   work = mkdtempSync(join(tmpdir(), 'exact-texts-'));
 });
 afterAll(async () => {
@@ -50,6 +50,10 @@ test('only the selected table loads and both labels survive a press', async () =
       ['de-AT', 'Sachen', 'Add', 'de-AT'],
     ]) {
       const page = await browser.newPage({ locale });
+      // WebKit can report de-DE for a context opened with de-AT.
+      if (await page.evaluate(() => navigator.languages[0]) !== locale) {
+        await page.addInitScript(tag => Object.defineProperty(navigator, 'languages', {value: [tag]}), locale);
+      }
       const requests = [];
       page.on('request', request => {
         if (request.resourceType() === 'fetch') requests.push(new URL(request.url()).pathname);
@@ -1003,6 +1007,8 @@ test('a page loads a language once, with its formats, and a switch keeps what th
   const languages = {
     en: { hi: 'Hello' }, de: { hi: 'Hallo SENTINEL-de' }, ar: { hi: 'SENTINEL-ar' }, ja: { hi: 'SENTINEL-ja' },
   };
+  // Keep the month on a fixed line height. A taller Arabic font can otherwise
+  // make the browser scroll to keep the focused draft in place.
   const app = localized('switch', {}, `routes nav:
   home "/" render=build
   detail "/detail" render=build
@@ -1021,7 +1027,7 @@ component App:
         link "Detail" href=path("detail")
       else:
         text t("hi") testId="hi"
-        text formatDate("2026-12-24", 0, "month") testId="month"
+        text formatDate("2026-12-24", 0, "month") line-height="20px" testId="month"
         text formatNumber(1234.5, "decimal") testId="number"
         input value=draft input=edit aria-label="Draft"
         for tag in ["de", "ar", "en"] key=tag:

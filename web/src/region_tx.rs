@@ -365,9 +365,11 @@ fn split_tx(
         .unwrap_or_default();
     let mut common_bound: Option<BTreeSet<String>> = None;
     // The loader declares these names, which a view reads from the session.
+    let split_texts = view_texts::heavy(plan);
+    let opening_texts = split_texts && crate::texts::requested(plan);
     let declared = format!(
         "let regionViews,regionLoads,regionNavSeq,regionLoad,regionContext,regionEnsureCss,regionValidators,regionRegisterValidators,regionRegisterMutations,regionUrlMap,regionNavPath,loadNav{};",
-        pick(view_texts::heavy(plan), ",$texts")
+        pick(split_texts && !opening_texts, ",$texts")
     );
     let mut any_written: BTreeSet<String> = BTreeSet::new();
     let mut seen_route_shapes: BTreeSet<(&str, bool, bool, bool)> = BTreeSet::new();
@@ -388,7 +390,7 @@ fn split_tx(
             "{}",
             1,
         );
-        let wrapped = format!("function _s(){{{probe}}}");
+        let wrapped = format!("async function _s(){{{probe}}}");
         let (bound, written) = chunk_api::session_names(&wrapped)?;
         any_written.extend(written);
         common_bound = Some(match common_bound {
@@ -611,7 +613,7 @@ fn split_tx(
     }
     let mut store_mod = |src| regions::chunk(files, src);
     let nav_path = closed_modules.remove(NAV_MODULE_KEY).map(&mut store_mod);
-    let mut texts = view_texts::heavy(plan).then(|| view_texts::Texts::new(plan));
+    let mut texts = split_texts.then(|| view_texts::Texts::new(plan));
     if let Some(texts) = &mut texts {
         for (name, source) in &closed_modules {
             let keys = texts.keys(source)?;
@@ -660,8 +662,15 @@ const loadNav=()=>navMod?Promise.resolve(navMod):(navLoad??=loadRegion(regionNav
             let own = texts.keys(&script)?;
             texts.add(view_texts::START, &own);
             let names = template_paths.keys().map(String::as_str);
-            let object = texts.object(names, Some(&own), census)?;
-            page_texts = format!("const $T={object},$texts=$T.tables;$T.now=$textsNow;");
+            // A request page needs the table before its first slot or data read. The
+            // hoisted loader knows the keys only after the script has been projected.
+            page_texts = if opening_texts {
+                let object = texts.object(names.chain([view_texts::START]), None, census)?;
+                format!("function $openingTexts(){{return {object}}}$T.now=$textsNow;")
+            } else {
+                let object = texts.object(names, Some(&own), census)?;
+                format!("const $T={object},$texts=$T.tables;$T.now=$textsNow;")
+            };
         }
         let boot = census
             .boots
@@ -817,10 +826,15 @@ fn extract_tx_script(html: &str) -> Result<&str, String> {
     let mark = html
         .find(TX_BOOT_MARK)
         .ok_or("Missing tx boot marker in cold document")?;
-    let start = html[..mark]
-        .rfind("<script>(()=>{")
-        .ok_or("Missing inline script opener before tx boot marker")?
-        + "<script>(()=>{".len();
+    let (_, script) = html[..mark]
+        .rsplit_once("<script>(")
+        .ok_or("Missing inline script opener before tx boot marker")?;
+    let body = script
+        .strip_prefix("async ")
+        .unwrap_or(script)
+        .strip_prefix("()=>{")
+        .ok_or("Missing transaction function")?;
+    let start = mark - body.len();
     let end = mark
         + html[mark..]
             .find("})();</script>")

@@ -188,11 +188,30 @@ impl Shell {
         documents: &[(String, String)],
         (requested, url): (&str, &str),
         answers: Answers,
+        language: Option<&str>,
     ) -> Result<Answer, Answer> {
         let page = recipe
             .page(settled, documents, self, true)
             .map_err(Answer::refused)?;
         let [title, images, metadata, markup, scripts] = &self.parts;
+        let localized;
+        let title = if let Some(tag) = non_base_language(settled.plan(), language) {
+            let dir = pick(settled.plan().direction_in(tag) == "rtl", r#" dir="rtl""#);
+            let (_, rest) = title
+                .split_once("><head>")
+                .ok_or_else(|| Answer::refused("Missing document head"))?;
+            localized = format!(r#"<!doctype html><html lang="{tag}"{dir}><head>{rest}"#);
+            &localized
+        } else {
+            title
+        };
+        let visible;
+        let markup = if language.is_some() {
+            visible = markup.replacen(crate::texts::HIDE, "", 1);
+            &visible
+        } else {
+            markup
+        };
         let hides = self.guarded.map(|head| hides_elsewhere(head, requested));
         let html: [&str; 11] = [
             title,
@@ -204,7 +223,7 @@ impl Shell {
             hides.as_deref().unwrap_or_default(),
             markup,
             &page.html,
-            &answers.script(&recipe.digest, url),
+            &answers.script(&recipe.digest, url, language),
             scripts,
         ];
         Ok(Answer {
@@ -334,13 +353,16 @@ impl Answers {
             .insert(request.address().to_owned(), sent);
     }
 
-    fn script(&self, digest: &str, url: &str) -> String {
+    fn script(&self, digest: &str, url: &str, language: Option<&str>) -> String {
+        let lang = language
+            .map(|tag| format!(r#" data-exact-language="{tag}""#))
+            .unwrap_or_default();
         let indices = crate::resource::comma(self.replies.keys()).replace(',', " ");
         let data = json!(self.replies).to_string();
         // The opening script cannot tell what it does not start, so it asks for the whole page.
         let rest = pick(!self.left_out.is_empty(), r#" data-exact-rest="1""#);
         format!(
-            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}>{}</script>"#,
+            r#"<script type="application/json" {}="{indices}" data-exact-plan="{digest}" data-exact-url="{}" data-exact-waves="{}"{rest}{lang}>{}</script>"#,
             request_answers::MARK,
             projection::escape(url),
             self.waves,

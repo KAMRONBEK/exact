@@ -79,7 +79,7 @@ impl Edit {
         out: &Path,
         path: &Path,
         assets: &assets::Cache,
-    ) -> Option<String> {
+    ) -> Option<Vec<String>> {
         if path.parent()? != self.root
             || path.extension()? != "json"
             || !path.symlink_metadata().ok()?.is_file()
@@ -93,7 +93,7 @@ impl Edit {
             .iter()
             .find(|row| self.plan.str(row.name) == tag)?;
         let source = format!("strings/{tag}.json");
-        let file = format!("exact-texts/{tag}.json");
+
         let bytes = fs::read(path).ok()?;
         let read = |bytes: &[u8]| serde_json::from_slice::<BTreeMap<String, String>>(bytes).ok();
         let before = read(self.inputs.get(&source)?)?;
@@ -102,9 +102,7 @@ impl Edit {
             return None;
         }
         let rows = &self.plan.texts[locale.texts.start as usize..][..locale.texts.len as usize];
-        let mut table: BTreeMap<String, serde_json::Value> =
-            serde_json::from_slice(&fs::read(old.join(&file)).ok()?).ok()?;
-        let mut replacements = Vec::new();
+        let mut replacements = BTreeMap::new();
         let mut used: BTreeSet<_> = self.plan.strings.iter().collect();
         for (key, text) in &after {
             let prev = &before[key];
@@ -128,13 +126,44 @@ impl Edit {
                 {
                     return None;
                 }
-                replacements.push((rows[i].text.0 as usize, text));
-                *table.get_mut(&key)? = text.into();
+                replacements.insert(key, (rows[i].text.0 as usize, text));
             }
         }
         // The caller drops this cache on any failure, including a failed link.
-        let changed = !replacements.is_empty();
-        for (id, text) in replacements {
+        let mut changed = BTreeMap::new();
+        let mut tags = Vec::new();
+        // Only a base edit can also change another file. Search its sorted
+        // keys before reading a file that may have all its own translations.
+        let base = locale.name == self.plan.locales[0].name;
+        for row in self
+            .plan
+            .locales
+            .iter()
+            .filter(|r| base || r.name == locale.name)
+        {
+            let own = &self.plan.texts[row.texts.start as usize..][..row.texts.len as usize];
+            let mut edits = replacements
+                .iter()
+                .filter(|(key, _)| {
+                    row.name == locale.name
+                        || own
+                            .binary_search_by_key(&key.as_str(), |t| self.plan.str(t.key))
+                            .is_err()
+                })
+                .peekable();
+            if edits.peek().is_none() {
+                continue;
+            }
+            let file = PathBuf::from(format!("exact-texts/{}.json", self.plan.str(row.name)));
+            let mut table: BTreeMap<String, serde_json::Value> =
+                serde_json::from_slice(&fs::read(old.join(&file)).ok()?).ok()?;
+            for (key, (_, text)) in edits {
+                *table.get_mut(key)? = (*text).into();
+            }
+            changed.insert(file, serde_json::to_vec(&table).ok()?);
+            tags.push(self.plan.str(row.name).to_owned());
+        }
+        for (id, text) in replacements.into_values() {
             self.plan.strings.set(id, text);
         }
         self.inputs.insert(source, bytes);
@@ -145,12 +174,9 @@ impl Edit {
             serde_json::from_slice(&fs::read(old.join("provenance.json")).ok()?).ok()?;
         provenance.inputs_sha256 = format!("{:x}", hash.finalize());
         let mut stage = tempfile::tempdir_in(out.parent()?).ok()?;
-        link(old, stage.path(), Path::new(""), Path::new(&file)).ok()?;
-        if changed {
-            fs::write(stage.path().join(file), serde_json::to_vec(&table).ok()?).ok()?;
-        } else {
-            // Only the provenance changes. The server recognizes an unchanged table by its link.
-            fs::hard_link(old.join(&file), stage.path().join(file)).ok()?;
+        link(old, stage.path(), Path::new(""), &changed).ok()?;
+        for (file, bytes) in changed {
+            fs::write(stage.path().join(file), bytes).ok()?;
         }
         fs::write(
             stage.path().join("provenance.json"),
@@ -159,18 +185,23 @@ impl Edit {
         .ok()?;
         fs::rename(stage.path(), out).ok()?;
         stage.disable_cleanup(true);
-        Some(tag.into())
+        Some(tags)
     }
 }
 
-fn link(old: &Path, out: &Path, dir: &Path, edited: &Path) -> std::io::Result<()> {
+fn link(
+    old: &Path,
+    out: &Path,
+    dir: &Path,
+    edited: &BTreeMap<PathBuf, Vec<u8>>,
+) -> std::io::Result<()> {
     for entry in fs::read_dir(old.join(dir))? {
         let entry = entry?;
         let name = dir.join(entry.file_name());
         if entry.file_type()?.is_dir() {
             fs::create_dir(out.join(&name))?;
             link(old, out, &name, edited)?;
-        } else if name != edited && name != Path::new("provenance.json") {
+        } else if !edited.contains_key(&name) && name != Path::new("provenance.json") {
             fs::hard_link(entry.path(), out.join(name))?;
         }
     }

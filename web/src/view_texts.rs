@@ -20,7 +20,7 @@ pub(crate) const START: &str = "";
 /// Where the script of a page has its texts.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
-    /// One table per language. The script embeds the base table unless the preview fetches it.
+    /// One table per language. The script embeds the base table when a separate file would cost more.
     Whole,
     /// The boot loads the texts before the activation. The data split chooses between this and
     /// `Whole` once it knows which documents it splits (`parts`).
@@ -46,12 +46,15 @@ pub(crate) fn form(plan: &Plan, boots: bool) -> Form {
 /// A development build has one file for each language, from which an open page takes a saved word.
 pub(crate) fn heavy(plan: &Plan) -> bool {
     let bytes = |row: &exact_plan::LocalesRow| -> usize {
-        let table = crate::texts::table(plan, row);
-        table.iter().map(|(key, text)| key.len() + text.len()).sum()
+        let rows = &plan.texts[row.texts.start as usize..][..row.texts.len as usize];
+        rows.iter()
+            .map(|t| plan.str(t.key).len() + plan.str(t.text).len())
+            .sum()
     };
     !plan.facts.development
         && crate::texts::loads(plan)
-        && plan.locales.first().is_some_and(|row| bytes(row) >= LEAST)
+        && (plan.locales.first().is_some_and(|row| bytes(row) >= LEAST)
+            || !plan.texts.is_empty() && crate::texts::requested(plan))
 }
 
 /// The parts of a data document's script that depend on whether the document was split.
@@ -67,6 +70,7 @@ pub(crate) struct Texts<'a> {
     /// The file of each view by name, the same in every language.
     pub(crate) ids: BTreeMap<String, String>,
     keys: BTreeMap<String, BTreeSet<&'a str>>,
+    edition: Option<String>,
 }
 
 impl<'a> Texts<'a> {
@@ -80,6 +84,7 @@ impl<'a> Texts<'a> {
             files: BTreeMap::new(),
             ids: BTreeMap::new(),
             keys: BTreeMap::new(),
+            edition: crate::texts::requested(plan).then(|| crate::web_keep::plan_digest12(plan)),
         }
     }
 
@@ -122,6 +127,9 @@ impl<'a> Texts<'a> {
             return;
         }
         let mut shape = format!("{formats:?}");
+        if let Some(edition) = &self.edition {
+            shape.push_str(edition);
+        }
         for key in keys {
             let text = self.base()[key];
             let names: BTreeSet<_> = exact_plan::strings::placeholders(text).collect();
@@ -182,15 +190,14 @@ impl<'a> Texts<'a> {
                 loads = format!("{{[{base}+{}]:true}}", quote(&format!("/{id}")));
             }
         } else {
-            let mut choice = "''".to_owned();
-            if crate::commands::selected(self.plan).locale {
-                let key = quote(&crate::texts::choice_key(census)?);
-                choice = format!("(()=>{{try{{return sessionStorage.getItem({key})??localStorage.getItem({key})}}catch{{}}}})()");
-            }
-            first = format!("of({choice})");
+            first = crate::texts::opening_choice(self.plan, census)?;
         }
-        let js =
-            crate::routes::select_template(include_str!("view-texts.js"), "open", own.is_none());
+        let js = crate::routes::select_template(
+            include_str!("view-texts.js"),
+            "fallback",
+            self.edition.is_none(),
+        );
+        let js = crate::routes::select_template(&js, "open", own.is_none());
         let js = js
             .replace("/*lookup*/", &crate::texts::lookup(self.plan))
             .replace("/*first*/", &first)
