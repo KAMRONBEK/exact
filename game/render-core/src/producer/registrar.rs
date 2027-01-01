@@ -371,6 +371,28 @@ impl Registrar<'_> {
         indices: Option<Vec<u32>>,
     ) -> GeometryId {
         let geometry = Geometry::new(self.registered.name, layout, vertices, indices);
+        self.register_geometry(geometry)
+    }
+
+    /// Borrows upload-ready vertices and optional indices through device loss.
+    /// Pass the index format, drawable count and little-endian bytes, including
+    /// two padding bytes after an odd number of 16-bit indices. The first edit
+    /// copies only the buffer it changes. Pass `None` to draw in vertex order.
+    ///
+    /// # Panics
+    /// For invalid vertices or indices as in [`Self::geometry`], a buffer of
+    /// 4 GiB or more, or a byte length inconsistent with the format and count.
+    pub fn static_geometry(
+        &mut self,
+        layout: &[VertexFormat],
+        vertices: &'static [u8],
+        indices: Option<(crate::IndexFormat, u32, &'static [u8])>,
+    ) -> GeometryId {
+        let geometry = Geometry::borrowed(self.registered.name, layout, vertices, indices);
+        self.register_geometry(geometry)
+    }
+
+    fn register_geometry(&mut self, geometry: Geometry) -> GeometryId {
         self.registered.geometry.push(geometry);
         GeometryId(
             self.registered.geometry.len() as u32 - 1,

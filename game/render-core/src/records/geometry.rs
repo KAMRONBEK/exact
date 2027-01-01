@@ -1,7 +1,7 @@
 //! Registered geometry buffers and per-view world geometry tracking.
 
 use crate::gpu::{Gpu, Writer};
-use crate::mirror::{Dirty, Mirror};
+use crate::mirror::{Dirty, GeometryMirror, Mirror};
 use crate::poses::{ScopeKey, ViewKey};
 use crate::renderer::{RenderCounters, RenderFault};
 use exact_game_core::data::{KeyMap, KeySet};
@@ -319,8 +319,8 @@ pub(crate) struct Geometry {
     /// Overlay scopes with a batch that draws this geometry.
     pub scopes: KeySet<ScopeKey>,
     pub layout: Vec<VertexFormat>,
-    pub vertices: Mirror,
-    pub indices: Option<Mirror>,
+    pub vertices: GeometryMirror,
+    pub indices: Option<GeometryMirror>,
     /// Number of drawable indices or vertices, excluding any upload padding.
     pub elements: u32,
     pub arrival: Option<Box<[Dirty; 2]>>,
@@ -330,7 +330,7 @@ pub(crate) struct Geometry {
     extremes: OnceCell<Extremes>,
 }
 
-fn index_binding(indices: &Mirror, elements: u32) -> (IndexFormat, u64) {
+fn index_binding(indices: &GeometryMirror, elements: u32) -> (IndexFormat, u64) {
     match indices.stride() {
         2 => (IndexFormat::Uint16, u64::from(elements) * 2),
         _ => (IndexFormat::Uint32, u64::from(elements) * 4),
@@ -353,10 +353,7 @@ impl Geometry {
         vertices: Vec<u8>,
         indices: Option<Vec<u32>>,
     ) -> Geometry {
-        let stride = Self::stride(producer, layout) as usize;
-        if stride == 0 || vertices.is_empty() || !vertices.len().is_multiple_of(stride) {
-            crate::refusal::geometry_vertices(producer, vertices.len(), stride);
-        }
+        let stride = Self::checked_stride(producer, layout, &vertices);
         let count = (vertices.len() / stride) as u32;
         let elements = indices.as_ref().map_or(count, |v| v.len() as u32);
         let indices = indices.map(|indices| {
@@ -372,10 +369,61 @@ impl Geometry {
             pack(&mut bytes, width, &indices);
             Mirror::of(width, bytes)
         });
+        Self::from_buffers(layout, Mirror::of(stride, vertices), indices, elements)
+    }
+
+    fn checked_stride(producer: &'static str, layout: &[VertexFormat], vertices: &[u8]) -> usize {
+        let stride = Self::stride(producer, layout) as usize;
+        if stride == 0 || vertices.is_empty() || !vertices.len().is_multiple_of(stride) {
+            crate::refusal::geometry_vertices(producer, vertices.len(), stride);
+        }
+        stride
+    }
+
+    pub fn borrowed(
+        producer: &'static str,
+        layout: &[VertexFormat],
+        vertices: &'static [u8],
+        indices: Option<(IndexFormat, u32, &'static [u8])>,
+    ) -> Geometry {
+        let stride = Self::checked_stride(producer, layout, vertices);
+        if vertices.len() > u32::MAX as usize {
+            crate::refusal::static_buffer(producer, "vertex", vertices.len());
+        }
+        let count = (vertices.len() / stride) as u32;
+        let elements = indices.map_or(count, |(_, n, _)| n);
+        let indices = indices.map(|(format, n, bytes)| {
+            if n == 0 {
+                crate::refusal::geometry_empty_indices(producer);
+            }
+            let width = match format {
+                IndexFormat::Uint16 => 2,
+                IndexFormat::Uint32 => 4,
+            };
+            let size = (u64::from(n) * width).next_multiple_of(4);
+            if size > u64::from(u32::MAX) || size != bytes.len() as u64 {
+                crate::refusal::static_buffer(producer, "index", bytes.len());
+            }
+            let mirror = Mirror::of(width as usize, bytes);
+            let highest = index_range(&mirror, 0, n).1;
+            if highest >= count {
+                crate::refusal::geometry_index(producer, highest, count);
+            }
+            mirror
+        });
+        Self::from_buffers(layout, Mirror::of(stride, vertices), indices, elements)
+    }
+
+    fn from_buffers(
+        layout: &[VertexFormat],
+        vertices: GeometryMirror,
+        indices: Option<GeometryMirror>,
+        elements: u32,
+    ) -> Geometry {
         Geometry {
             scopes: KeySet::new(),
             layout: layout.to_vec(),
-            vertices: Mirror::of(stride, vertices),
+            vertices,
             indices,
             elements,
             arrival: None,
@@ -516,9 +564,23 @@ fn join(a: (u32, u32), b: (u32, u32)) -> (u32, u32) {
     (a.0.min(b.0), a.1.max(b.1))
 }
 
+fn index_range(indices: &GeometryMirror, start: u32, end: u32) -> (u32, u32) {
+    let bytes = indices.bytes(start, end);
+    let fold = |reach, index| join(reach, (index, index));
+    if indices.stride() == 2 {
+        let words = bytes.as_chunks().0.iter();
+        words
+            .map(|w| u16::from_le_bytes(*w).into())
+            .fold(NONE, fold)
+    } else {
+        let words = bytes.as_chunks().0.iter();
+        words.map(|w| u32::from_le_bytes(*w)).fold(NONE, fold)
+    }
+}
+
 impl Extremes {
     /// `elements` leaves out the padding, which widening the indices drops.
-    fn of(indices: &Mirror, elements: u32) -> Extremes {
+    fn of(indices: &GeometryMirror, elements: u32) -> Extremes {
         let mut extremes = Extremes {
             blocks: vec![NONE; (elements / BLOCK) as usize],
             #[cfg(test)]
@@ -528,23 +590,13 @@ impl Extremes {
         extremes
     }
 
-    fn scan(&self, indices: &Mirror, start: u32, end: u32) -> (u32, u32) {
+    fn scan(&self, indices: &GeometryMirror, start: u32, end: u32) -> (u32, u32) {
         #[cfg(test)]
         self.read.set(self.read.get() + u64::from(end - start));
-        let bytes = indices.bytes(start, end);
-        let fold = |reach, index| join(reach, (index, index));
-        if indices.stride() == 2 {
-            let words = bytes.as_chunks().0.iter();
-            words
-                .map(|w| u16::from_le_bytes(*w).into())
-                .fold(NONE, fold)
-        } else {
-            let words = bytes.as_chunks().0.iter();
-            words.map(|w| u32::from_le_bytes(*w)).fold(NONE, fold)
-        }
+        index_range(indices, start, end)
     }
 
-    fn reach(&self, indices: &Mirror, start: u32, end: u32) -> (u32, u32) {
+    fn reach(&self, indices: &GeometryMirror, start: u32, end: u32) -> (u32, u32) {
         let (from, to) = (start.div_ceil(BLOCK), end / BLOCK);
         if from >= to {
             return self.scan(indices, start, end);
@@ -556,7 +608,7 @@ impl Extremes {
     }
 
     /// Reads again the whole blocks that hold the indices `start..end`.
-    fn refresh(&mut self, indices: &Mirror, start: u32, end: u32) {
+    fn refresh(&mut self, indices: &GeometryMirror, start: u32, end: u32) {
         let to = end.div_ceil(BLOCK).min(self.blocks.len() as u32);
         for block in start / BLOCK..to {
             let start = block * BLOCK;

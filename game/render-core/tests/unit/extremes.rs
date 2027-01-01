@@ -221,3 +221,78 @@ fn a_range_is_refused_exactly_when_it_leaves_the_geometry() {
         }
     }
 }
+
+#[test]
+fn static_geometry_borrows_through_replay_and_detaches_only_the_edited_buffer() {
+    use crate::gpu::{Gpu, Writer, TARGET_FORMAT};
+    use exact_gpu_device::IndexFormat::{Uint16, Uint32};
+    static V: [u8; 65_537 * 4] = [0; 65_537 * 4];
+    static SHORT: [u8; 8] = [1, 0, 2, 0, 255, 255, 0, 0];
+    static WIDE: [u8; 12] = [1, 0, 0, 0, 2, 0, 0, 0, 0, 0, 1, 0];
+    for (format, bytes, highest) in [(Uint16, &SHORT[..], 65_535), (Uint32, &WIDE[..], 65_536)] {
+        let mut registered = Registered::default();
+        crate::Registrar {
+            registered: &mut registered,
+        }
+        .static_geometry(&LAYOUT, &V, Some((format, 3, bytes)));
+        let g = &mut registered.geometry[0];
+        assert_eq!(g.elements, 3);
+        assert_eq!(g.reach(0, 3), (1, highest));
+        for generation in 1..=2 {
+            let mut gpu = Gpu::new(generation, false, TARGET_FORMAT);
+            let mut w = Writer::default();
+            g.replay();
+            g.allocate(&mut gpu, &mut w);
+            assert!(g.upload(&mut gpu, &mut w, usize::MAX));
+            assert_eq!(w.bytes, [&V[..], bytes].concat());
+            assert_eq!(g.index.unwrap().2, if format == Uint16 { 6 } else { 12 });
+            assert_eq!(g.vertices.get(0).as_ptr(), V.as_ptr());
+            assert_eq!(g.indices.as_ref().unwrap().get(0).as_ptr(), bytes.as_ptr());
+        }
+        let mut expected = [&V[..], bytes].concat();
+        if format == Uint16 {
+            expected[V.len() + 4..V.len() + 6].copy_from_slice(&4u16.to_le_bytes());
+            g.write_indices(2, &[4]);
+            assert_eq!(g.reach(0, 3), (1, 4));
+            assert_eq!(
+                g.indices.as_ref().unwrap().bytes(0, 4),
+                &[1, 0, 2, 0, 4, 0, 0, 0]
+            );
+            assert_eq!(g.vertices.get(0).as_ptr(), V.as_ptr());
+        } else {
+            expected[4..8].fill(7);
+            g.vertices.set_slice(1, &[7; 4]);
+            assert_eq!(g.vertices.get(1), &[7; 4]);
+            assert_eq!(g.indices.as_ref().unwrap().get(0).as_ptr(), bytes.as_ptr());
+        }
+        let mut gpu = Gpu::new(3, false, TARGET_FORMAT);
+        let mut w = Writer::default();
+        g.replay();
+        g.allocate(&mut gpu, &mut w);
+        assert!(g.upload(&mut gpu, &mut w, usize::MAX));
+        assert_eq!(w.bytes, expected);
+    }
+}
+
+#[test]
+fn static_geometry_refuses_malformed_buffers_before_registration() {
+    use exact_gpu_device::IndexFormat::{Uint16, Uint32};
+    let mut registered = Registered::default();
+    for (vertices, format, count, bytes) in [
+        (&[0; 3][..], Uint16, 1, &[0; 4][..]),
+        (&[0; 4], Uint16, 0, &[]),
+        (&[0; 4], Uint16, 1, &[0; 2]),
+        (&[0; 4], Uint32, 2, &[0; 4]),
+        (&[0; 4], Uint16, 1, &[1, 0, 0, 0]),
+        (&[0; 4], Uint32, 1, &[0, 0, 1, 0]),
+    ] {
+        assert!(catch_unwind(AssertUnwindSafe(|| {
+            crate::Registrar {
+                registered: &mut registered,
+            }
+            .static_geometry(&LAYOUT, vertices, Some((format, count, bytes)));
+        }))
+        .is_err());
+        assert!(registered.geometry.is_empty());
+    }
+}

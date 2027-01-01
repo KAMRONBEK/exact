@@ -120,7 +120,7 @@ pub use adding::Adding;
 pub use arrival::RetainedDraw;
 pub use clip::{ClipId, MAX_CLIPS};
 pub use depth_fit::{Fitted, FrameAt};
-pub use exact_gpu_device::{Filter, SampleCount, VertexFormat};
+pub use exact_gpu_device::{Filter, IndexFormat, SampleCount, VertexFormat};
 pub use frame::{EffectReport, LookReport, ParameterReport, Totals};
 pub use gpu::buffers::{FrameData, FramePosePair};
 pub use gpu::{HANDLE_BASE, LINEAR_FORMAT, MAX_READS, TARGET_FORMAT};
