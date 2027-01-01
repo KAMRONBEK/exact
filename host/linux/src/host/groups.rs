@@ -2,13 +2,17 @@
 //! itself (LLP 1271.002 D9).
 use super::focus::Mount;
 use super::*;
-use crate::focus_group::{boundary, radio_button, step, Group, Place};
+use crate::focus_group::{boundary, item_role, step, Choices, Group, Place, Typed};
 use exact_core_engine::recovery::{recovery_order, GroupKeys};
+use exact_scene::choices::Choice;
 use exact_scene::{state, Authored, Role};
 use std::collections::HashSet;
 
 /// The member that had the focus last, for each group that the focus has left.
 pub(super) type LastStops = Option<Box<HashMap<Mount, Mount>>>;
+
+/// What a person types in a listbox or a tree.
+pub(super) type TypedLabel = Option<Box<Typed>>;
 
 /// A stop before a revision that can take it away, and the members to try in its place.
 pub(super) struct HeldStop {
@@ -21,6 +25,7 @@ pub(super) struct HeldStop {
 
 struct Read {
     group: Group<Mount>,
+    choices: Option<Choices>,
     /// An action on or in the group hears the keys and supplies them.
     supplied: bool,
 }
@@ -36,16 +41,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     /// The kinds that a group moves between. Fields, selects and sliders keep their own keys.
-    fn group_member(&self, owner: Role, node: u32, role: Role) -> bool {
-        match owner {
-            Role::Radiogroup => self.kind(node).is_some_and(|kind| {
-                radio_button(role, kind, kind == Kind::Box && self.text_action(node))
-            }),
-            Role::Toolbar | Role::Grid => {
-                self.button(node) || matches!(self.kind(node), Some(Kind::Checkbox | Kind::Switch))
-            }
-            _ => false,
-        }
+    fn group_member(&self, group: &Group<Mount>, node: u32, role: Role) -> bool {
+        let Some(kind) = self.kind(node) else {
+            return false;
+        };
+        let member = self.button(node) || matches!(kind, Kind::Checkbox | Kind::Switch);
+        let presses = kind == Kind::Box && self.text_action(node);
+        group.accepts(role, kind, presses, member)
     }
 
     /// The nearest keyboard group around a member.
@@ -53,8 +55,11 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let above = |&id: &u32| self.snapshot.parent(id);
         let owner = std::iter::successors(self.snapshot.parent(node), above)
             .find(|&id| boundary(self.group_role(id)))?;
+        let role = self.group_role(owner);
+        let keyed = item_role(role).is_some()
+            || matches!(role, Role::Toolbar | Role::Grid | Role::Radiogroup);
         self.mount(owner)
-            .filter(|_| self.group_member(self.group_role(owner), node, self.group_role(node)))
+            .filter(|_| keyed && self.group_member(&Group::new(role), node, self.group_role(node)))
     }
 
     fn read_group(&self, owner: u32) -> Read {
@@ -89,7 +94,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
                 place = around.child(node, role, states & selected != 0, || {
                     (left, left + f64::from(item.node.width))
                 });
-                if !off && self.group_member(owner_role, node, role) && !self.inert(node) {
+                if !off && self.group_member(&group, node, role) && !self.inert(node) {
                     group.add(place, node, (node, item.node.generation), hidden);
                 }
             }
@@ -100,7 +105,20 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let children = item.children.iter().rev();
             stack.extend(children.map(|&child| (child, place, inside, off, hidden)));
         }
-        Read { group, supplied }
+        let mut choices = None;
+        if item_role(owner_role).is_some() && !supplied {
+            let rtl = self.engine.is_rtl(owner);
+            choices = Choices::read(&self.snapshot, &self.companion, owner, rtl);
+            supplied = choices.is_none();
+        }
+        if let Some(choices) = &choices {
+            group.choose(choices, |&stop| stop);
+        }
+        Read {
+            group,
+            choices,
+            supplied,
+        }
     }
 
     /// Before the focus moves, note it as the last stop of its group.
@@ -127,11 +145,13 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         for &owner in order {
             if !matches!(
                 self.group_role(owner),
-                Role::Toolbar | Role::Grid | Role::Radiogroup
+                Role::Toolbar | Role::Grid | Role::Radiogroup | Role::Listbox | Role::Tree
             ) {
                 continue;
             }
-            let Read { group, supplied } = self.read_group(owner);
+            let Read {
+                group, supplied, ..
+            } = self.read_group(owner);
             if supplied {
                 continue;
             }
@@ -153,8 +173,42 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         members
     }
 
+    /// The keys of a listbox or a tree. None leaves the key to the other groups.
+    fn item_key(&mut self, key: &str, held: Held, repeat: bool) -> Option<Result<(), String>> {
+        let focus = self.live_focus()?;
+        let (owner, _) = self.group_of(focus)?;
+        let plain = !(held.control || held.alt || held.meta);
+        item_role(self.group_role(owner)).filter(|_| plain)?;
+        let Read { group, choices, .. } = self.read_group(owner);
+        let shown = self.presented_nodes();
+        let stops = group
+            .stops
+            .into_iter()
+            .filter(|stop| shown.contains(&stop.0));
+        let mut typed = self.typed_label.take().unwrap_or_default();
+        let choice = choices?.press(stops, self.mount(focus)?, key, held.shift, &mut typed);
+        self.typed_label = Some(typed);
+        match choice {
+            Choice::Ignore => return None,
+            Choice::Focus(next) if next == focus => {}
+            Choice::Focus(next) => self.focus_by_key(next),
+            // A key that stays down opens a branch once.
+            Choice::Press if repeat => {}
+            Choice::Press => return Some(self.press(focus)),
+        }
+        Some(Ok(()))
+    }
+
     /// Move the focus within its group. False leaves the key to the page.
-    pub(super) fn group_key(&mut self, key: &str, held: Held) -> Result<bool, String> {
+    pub(super) fn group_key(
+        &mut self,
+        key: &str,
+        held: Held,
+        repeat: bool,
+    ) -> Result<bool, String> {
+        if let Some(done) = self.item_key(key, held, repeat) {
+            return done.map(|()| true);
+        }
         let control = Held {
             control: true,
             ..Held::default()
@@ -163,11 +217,14 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             let step = step(key).filter(|_| held == Held::default() || held == control)?;
             let focus = self.live_focus()?;
             let (owner, _) = self.group_of(focus)?;
-            let Read { group, supplied } = self.read_group(owner);
+            let Read {
+                group, supplied, ..
+            } = self.read_group(owner);
             let at = group.stops.iter().position(|stop| stop.0 == focus)?;
             let authored = self.snapshot.row::<Authored>(owner);
             let keys = match self.group_role(owner) {
                 _ if supplied => return None,
+                Role::Listbox | Role::Tree => return None,
                 Role::Grid => GroupKeys::Grid,
                 _ if authored.is_some_and(|(row, _)| row.state & state::VERTICAL != 0) => {
                     GroupKeys::Column

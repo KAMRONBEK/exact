@@ -171,6 +171,7 @@ struct Model {
     suspended: Option<Target>,
     /// The member of each toolbar and grid that had the focus last, by node and generation.
     stops: HashMap<(u32, u32), (u32, u32)>,
+    typed: crate::focus_group::Typed,
     /// How often the controls were searched for groups.
     #[cfg(test)]
     scans: std::cell::Cell<usize>,
@@ -252,6 +253,7 @@ impl Model {
             editor: None,
             suspended: None,
             stops: HashMap::new(),
+            typed: Default::default(),
             #[cfg(test)]
             scans: Default::default(),
             drafts: HashMap::new(),

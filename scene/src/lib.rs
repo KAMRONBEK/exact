@@ -111,7 +111,7 @@ pub mod stacking;
 pub use placed::Placed;
 #[cfg(not(exact_core_no_std))]
 pub use placement::{Mounted, Placement, Stand};
-#[cfg(exact_choice_keys)]
+#[cfg(any(exact_choice_keys, feature = "choice_keys"))]
 pub mod choices;
 #[cfg(exact_native)]
 mod positions;

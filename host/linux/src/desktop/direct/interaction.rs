@@ -1266,7 +1266,9 @@ impl Model {
                 return;
             }
         }
-        if self.editor.is_none() && !k.shift && self.move_in_group(k.symbol, k.control) {
+        if self.editor.is_none()
+            && (self.choose_item(&k, repeat) || !k.shift && self.move_in_group(k.symbol, k.control))
+        {
             return;
         }
         match k.symbol {

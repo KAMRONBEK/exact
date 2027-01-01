@@ -13,6 +13,8 @@ paths = [
     "host/linux/src",
     "host/linux/Cargo.toml",
     "host/linux/api",
+    "host/linux/tests/desktop/choices.contract",
+    "host/linux/tests/desktop/choices.json",
     "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
     "apps/apple-images",

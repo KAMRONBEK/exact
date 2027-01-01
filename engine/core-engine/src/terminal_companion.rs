@@ -412,6 +412,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 || text(columns, PropId::AccessibilityLive) != prev.live
                 || text(columns, PropId::AccessibilityControls) != prev.controls
                 || text(columns, PropId::AccessibilityActiveDescendant) != prev.active_descendant
+                || horizontal(columns) != prev.horizontal
                 || href(row) != prev.href
                 || string(row, StringProperty::ImageSource)
                     != prev.image_source

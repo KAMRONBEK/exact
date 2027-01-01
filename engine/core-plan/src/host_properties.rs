@@ -59,7 +59,7 @@ pub fn key_groups(plan: &Plan) -> bool {
         b.is_prop(crate::vocab::PropId::AccessibilityRole)
             && (!closed_words(plan, &b, |words| {
                 found |= words.split_ascii_whitespace().any(|word| {
-                    ["toolbar", "grid", "radiogroup"]
+                    ["toolbar", "grid", "radiogroup", "listbox", "tree"]
                         .iter()
                         .any(|role| word.eq_ignore_ascii_case(role))
                 });

@@ -294,7 +294,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                         replayed.remove(&code);
                     }
                     // An action around a toolbar or a grid hears its keys after the focus has moved.
-                    let moves = |allow_radio| {
+                    let repeat = stroke.repeat;
+                    let moves = |presses| {
                         let key = event.downcast_ref::<gdk::KeyEvent>()?;
                         let window = weak.upgrade()?;
                         let same = target().is_some_and(|(visit, ..)| visit == owner.0);
@@ -303,7 +304,7 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                                 &window,
                                 key.keyval(),
                                 event.modifier_state(),
-                                allow_radio,
+                                groups::By { presses, repeat },
                             ),
                         )
                     };
@@ -322,7 +323,8 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     let Ok(prevented) = prevented.await else {
                         continue;
                     };
-                    // A radio move presses a button. Give the app a chance to cancel it.
+                    // A radio move presses a button, and an arrow can press a branch of a tree.
+                    // Give the app a chance to cancel it.
                     if moved || prevented || target() != Some(owner) || moves(true) == Some(true) {
                         continue;
                     }

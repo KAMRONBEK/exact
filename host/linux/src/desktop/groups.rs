@@ -1,11 +1,14 @@
 //! One Tab stop and arrow keys in each keyboard group of a GTK window (LLP 1172.011 E6).
 use super::recovery::{mounted, read, Group};
 use super::*;
+use crate::focus_group::{Choices, Typed};
 use exact_core_engine::recovery::{recovery_order, GroupKeys};
+use exact_scene::choices::Choice;
 use glib::Propagation::{Proceed, Stop};
 use gtk4::prelude::GtkWindowExt;
 use gtk4::DirectionType;
 use std::collections::HashSet;
+use std::sync::Arc;
 
 /// What survives a change of page: the node and its generation.
 pub(super) type Node = (u32, u32);
@@ -18,6 +21,8 @@ pub(super) fn node(t: Target) -> Node {
 #[derive(Default)]
 pub(super) struct Facts {
     owners: Vec<(Target, GroupKeys, bool)>,
+    /// The items of the listboxes and the trees among them.
+    items: HashMap<Target, Arc<Choices>>,
     selected: HashSet<Target>,
     /// The sides of each control of a page with a grid, and the left edge of its content. A widget
     /// has none before its first layout.
@@ -35,6 +40,8 @@ impl Facts {
             true => HashSet::new(),
             false => controls.iter().filter(selected).map(|c| c.target).collect(),
         };
+        let items = controls.iter();
+        let items = items.filter_map(|c| Some((c.target, c.items.clone()?)));
         let mut sides = HashMap::new();
         if owners.iter().any(|(_, keys, _)| *keys == GroupKeys::Grid) {
             for c in controls {
@@ -45,6 +52,7 @@ impl Facts {
         }
         Self {
             owners,
+            items: items.collect(),
             selected,
             sides,
         }
@@ -55,6 +63,7 @@ impl Facts {
 pub(super) struct Shown {
     owner: Target,
     keys: GroupKeys,
+    items: Option<Arc<Choices>>,
     rtl: bool,
     pub(super) group: Group,
     /// The widgets of the stops of the group, and those of its hidden members.
@@ -95,6 +104,7 @@ pub(super) struct Groups {
     pub(super) shown: RefCell<Vec<Shown>>,
     /// An action of the app hears the keys first, and gives them to [`Groups::press`].
     pub heard: Cell<bool>,
+    typed: RefCell<Typed>,
     pub(super) places: places::Places,
     #[cfg(test)]
     pub scans: Cell<usize>,
@@ -119,7 +129,10 @@ impl Groups {
             return;
         }
         let live = controls.iter().filter(|c| c.enabled && !c.hidden);
-        let live: HashSet<_> = live.map(|c| node(c.target)).collect();
+        let mut live: HashSet<_> = live.map(|c| node(c.target)).collect();
+        for off in recovery::passed_items(controls) {
+            live.remove(&off);
+        }
         for group in shown.iter_mut() {
             let Some(last) = group.last.filter(|last| !live.contains(last)) else {
                 continue;
@@ -162,7 +175,11 @@ impl Groups {
                 let ((left, right), _) = facts.sides.get(&t).copied().unwrap_or_default();
                 (left.into(), right.into())
             };
-            let group = read(native, &nodes, selected, |t, _| sides(t));
+            let mut group = read(native, &nodes, selected, |t, _| sides(t));
+            let items = facts.items.get(&owner).cloned();
+            if let Some(items) = &items {
+                group.choose(items, |&t| node(t));
+            }
             let widget = |t: &Target| native::front(&widgets[t].widget).clone();
             let before = old.iter().position(|g| node(g.owner) == node(owner));
             let before = before.map(|at| old.swap_remove(at));
@@ -171,6 +188,7 @@ impl Groups {
             let mut next = Shown {
                 owner,
                 keys,
+                items: items.clone(),
                 rtl,
                 stops: group.stops.iter().map(widget).collect(),
                 hidden: group.hidden.iter().map(widget).collect(),
@@ -195,6 +213,7 @@ impl Groups {
                 Some(before) => Shown {
                     owner,
                     keys,
+                    items,
                     rtl,
                     behind,
                     ..before
@@ -216,28 +235,71 @@ impl Groups {
         }
     }
 
+    /// The keys of a listbox or a tree. None leaves the key to the other groups.
+    fn choose(&self, window: &Window, name: &str, held: gdk::ModifierType, by: By) -> Option<bool> {
+        let shift = held == gdk::ModifierType::SHIFT_MASK;
+        let focus = GtkWindowExt::focus(window).filter(|_| shift || held.is_empty())?;
+        let shown = self.shown.borrow();
+        let (group, at) =
+            (shown.iter()).find_map(|g| Some((g, g.stops.iter().position(|w| *w == focus)?)))?;
+        let items = group.items.as_ref()?;
+        let stops = &group.group.stops;
+        let nodes = stops.iter().map(|&t| node(t));
+        let choice = items.press(
+            nodes,
+            node(stops[at]),
+            name,
+            shift,
+            &mut self.typed.borrow_mut(),
+        );
+        let next = match choice {
+            Choice::Ignore => return None,
+            Choice::Focus(next) => {
+                let next = stops.iter().position(|t| t.node == next);
+                next.map(|i| group.stops[i].clone())
+            }
+            Choice::Press if !by.presses => return Some(false),
+            Choice::Press => None,
+        };
+        // A move of the focus reads the groups again.
+        drop(shown);
+        match next {
+            Some(next) => {
+                next.grab_focus();
+            }
+            // A key that stays down opens a branch once.
+            None if by.repeat => {}
+            None => native::press(&focus),
+        }
+        window.set_focus_visible(true);
+        Some(true)
+    }
+
     /// Moves the focus within its group. False leaves the key to the focused control.
     pub(super) fn press(
         &self,
         window: &Window,
         key: gdk::Key,
         mods: gdk::ModifierType,
-        allow_radio: bool,
+        by: By,
     ) -> bool {
         let Some(name) = keydown::editing_name(key) else {
             return false;
         };
+        let held = mods & gtk4::accelerator_get_default_mod_mask();
+        if let Some(done) = self.choose(window, &name, held, by) {
+            return done;
+        }
         let Some(step) = crate::focus_group::step(&name) else {
             return false;
         };
-        let held = mods & gtk4::accelerator_get_default_mod_mask();
         let control = held == gdk::ModifierType::CONTROL_MASK;
         let Some(focus) = GtkWindowExt::focus(window).filter(|_| control || held.is_empty()) else {
             return false;
         };
         // A move of the focus reads the groups again.
         let next: Option<(Vec<_>, bool)> = self.shown.borrow().iter().find_map(|group| {
-            if group.group.radio() && !allow_radio {
+            if group.items.is_some() || group.group.radio() && !by.presses {
                 return None;
             }
             let at = group.stops.iter().position(|w| *w == focus)?;
@@ -301,6 +363,15 @@ impl Groups {
     }
 }
 
+/// How a key comes to a group.
+#[derive(Clone, Copy)]
+pub(super) struct By {
+    /// The key can press an item or a radio button. An action of the app can first prevent that.
+    pub presses: bool,
+    /// The key stays down.
+    pub repeat: bool,
+}
+
 /// The keys that move the focus of a window.
 pub(super) struct Keys {
     pub groups: Rc<Groups>,
@@ -317,10 +388,21 @@ impl Keys {
         // A scroller around a grid takes Control+Home and Control+End.
         keys.set_propagation_phase(gtk4::PropagationPhase::Capture);
         let arrows = groups.clone();
-        keys.connect_key_pressed(move |keys, key, _, mods| {
+        let down = Rc::new(Cell::new(None));
+        let held = down.clone();
+        keys.connect_key_released(move |_, _, code, _| {
+            if held.get() == Some(code) {
+                held.set(None);
+            }
+        });
+        keys.connect_key_pressed(move |keys, key, code, mods| {
             let window = keys.widget().and_downcast::<Window>();
             let window = window.filter(|_| !arrows.heard.get());
-            match window.is_some_and(|w| arrows.press(&w, key, mods, true)) {
+            let by = By {
+                presses: true,
+                repeat: down.replace(Some(code)) == Some(code),
+            };
+            match window.is_some_and(|w| arrows.press(&w, key, mods, by)) {
                 true => Stop,
                 false => Proceed,
             }
@@ -393,6 +475,29 @@ pub(super) const RADIOS: &str = r#"component App:
         button "D" role="radio" aria-checked=false press=pick("D")
       text log
 "#;
+
+/// Listboxes and trees. Each step has keys by their web names, or `@` and what takes a click,
+/// then what has the focus after them, and what shows or goes.
+#[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
+pub(super) mod choices {
+    pub const PAGE: &str = include_str!("../../tests/desktop/choices.contract");
+
+    pub fn steps() -> Vec<Vec<String>> {
+        serde_json::from_str(include_str!("../../tests/desktop/choices.json")).unwrap()
+    }
+
+    /// The names that xdotool gives the keys.
+    pub fn keys(step: &[String]) -> Vec<&str> {
+        if step[0] == " " {
+            return vec!["space"];
+        }
+        let name = |key| match key {
+            "Enter" => "Return",
+            key => str::strip_prefix(key, "Arrow").unwrap_or(key),
+        };
+        step[0].split(' ').map(name).collect()
+    }
+}
 
 /// Each key in turn, and what has the focus after it.
 #[cfg(all(test, any(feature = "context-menus", feature = "wayland-desktop")))]
@@ -538,6 +643,91 @@ mod tests {
             hand.focused("Alpha").await;
             hand.0.close();
         });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn keys_move_in_listboxes_and_trees_on_gtk() {
+        let name = "groups::tests::keys_move_in_listboxes_and_trees_on_gtk";
+        in_window(name, contract::compile(choices::PAGE).unwrap(), async {
+            let hand = Hand::opened("Before").await;
+            hand.click("1", "Before").await;
+            hand.focused("Before").await;
+            for step in choices::steps() {
+                match step[0].strip_prefix('@') {
+                    Some(name) => hand.click("1", name).await,
+                    // The letters of a label follow each other without a pause.
+                    None => hand.run(&[&["key"], &*choices::keys(&step)].concat()).await,
+                }
+                if let Some(text) = step.get(2).filter(|text| !text.is_empty()) {
+                    hand.shows(text).await;
+                }
+                if let Some(text) = step.get(3) {
+                    let gone = |window: &Window| labelled(window.upcast_ref(), text).is_none();
+                    hand.eventually(gone).await;
+                }
+                hand.focused(&step[1]).await;
+            }
+            hand.0.close();
+        });
+    }
+
+    #[test]
+    #[ignore = "requires an isolated X11 display with xdotool"]
+    fn a_held_arrow_opens_a_branch_once_and_an_action_can_prevent_it_on_gtk() {
+        let source = r#"component App:
+  state opened = false
+  state turns = 0
+  state locked = false
+  state heard = ""
+  action toggle:
+    opened = !opened
+    turns = turns + 1
+  action lock:
+    locked = true
+  action hear(key: string):
+    heard = `${heard} ${key}`
+    if locked && key == "ArrowRight":
+      preventDefault()
+  view:
+    column HEAR:
+      button "Before"
+      column role="tree" aria-label="Files":
+        button "Folder" role="treeitem" aria-expanded=false press=toggle
+        button "Readme" role="treeitem"
+      button "Lock" press=lock
+      text `Turns ${turns}`
+      text `Heard${heard}`
+"#;
+        let name =
+            "groups::tests::a_held_arrow_opens_a_branch_once_and_an_action_can_prevent_it_on_gtk";
+        for hears in [false, true] {
+            let source = source.replace(" HEAR", if hears { " keydown=hear" } else { "" });
+            in_window(name, contract::compile(&source).unwrap(), async move {
+                let hand = Hand::opened("Before").await;
+                hand.click("1", "Folder").await;
+                hand.focused("Folder").await;
+                hand.shows("Turns 1").await;
+                hand.run(&["keydown", "Right"]).await;
+                // Longer than the delay before the display repeats a key.
+                glib::timeout_future(std::time::Duration::from_millis(1200)).await;
+                hand.run(&["keyup", "Right"]).await;
+                hand.shows("Turns 2").await;
+                hand.key("Down").await;
+                hand.focused("Readme").await;
+                hand.shows("Turns 2").await;
+                if hears {
+                    hand.click("1", "Lock").await;
+                    hand.click("1", "Folder").await;
+                    hand.shows("Turns 3").await;
+                    hand.key("Right").await;
+                    hand.key("Down").await;
+                    hand.focused("Readme").await;
+                    hand.shows("Turns 3").await;
+                }
+                hand.0.close();
+            });
+        }
     }
 
     #[test]

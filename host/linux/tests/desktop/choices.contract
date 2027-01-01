@@ -1,0 +1,64 @@
+component App:
+  state selected = "Code"
+  state opened = false
+  state tools: string[4] = ["Bold", "Italic", "Code", "Color"]
+  action pick(name: string):
+    selected = name
+    if name == "Code":
+      tools = tools.filter(tool => tool != name)
+  state stage = 0
+  action advance:
+    stage = stage + 1
+  action toggle:
+    opened = !opened
+  view:
+    column width=340:
+      button "Before"
+      column role="listbox" aria-label="Formatting":
+        for name in tools key=name:
+          button name testId=name role="option" aria-selected=(selected == name) disabled=(name == "Italic") press=pick(name)
+      column role="tree" aria-label="Files":
+        button "Folder" testId="Folder" role="treeitem" aria-expanded=opened press=toggle
+        if opened:
+          column role="group":
+            button "Notes" testId="Notes" role="treeitem" press=pick("Notes")
+        button "Readme" testId="Readme" role="treeitem" press=pick("Readme")
+      column role="listbox" id="results":
+        button "Apple" role="option" id="apple"
+        button "Pear" role="option" id="pear"
+      button "After"
+      input role="combobox" aria-label="Fruit" aria-expanded=true aria-controls="results" aria-activedescendant="apple"
+      text `Picked ${selected}`
+      list virtualized=true aria-label="Log" height=80 estimated-item-height=24:
+        for n in range(300) key=n:
+          text `Entry ${n}` height=24
+      button "Show" aria-controls="items" press=toggle
+      column role="tree" id="items":
+        button "Child" testId="Child" role="treeitem" press=toggle
+      column role="listbox" aria-activedescendant="other":
+        button "Other" id="other" testId="Other" role="option" press=toggle
+      scroll role="listbox" aria-orientation="horizontal" direction="rtl" height=90:
+        row:
+          button "One" testId="One" role="option" press=toggle
+          button "Two" testId="Two" role="option" press=toggle
+      column role="tree" direction="rtl":
+        button "Leaf" testId="Leaf" role="treeitem" disabled=(stage >= 1) press=advance
+        column role="group" aria-hidden=(stage >= 2):
+          button "Branch" testId="Branch" role="treeitem" press=advance
+          button "Skip" testId="Skip" role="treeitem" press=advance
+        column role="group" aria-hidden=(stage >= 3):
+          button "Hide" testId="Hide" role="treeitem" press=advance
+        button "Last" testId="Last" role="treeitem" press=toggle
+      text stage.toString() testId="stage"
+      column role="tree":
+        column role="treeitem" aria-selected=true:
+          column role="group":
+            button "Nested" testId="Nested" role="treeitem" press=advance
+        button "Peer" testId="Peer" role="treeitem" aria-selected=true press=advance
+      scroll height=60 width=200:
+        column role="listbox" aria-label="Lines":
+          for n in range(12) key=n:
+            button `Line ${n}` role="option" height=30
+      column role="listbox" aria-label="Own":
+        text "Heading" role="option"
+        button "Own" testId="Own" role="option" tabindex=-1

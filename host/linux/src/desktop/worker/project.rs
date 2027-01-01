@@ -1,5 +1,6 @@
 //! Turn one staged scene into the controls and the ground a presenter shows.
 use super::*;
+use crate::focus_group::Choices;
 
 fn material(palette: paint::Palette, meta: &exact_core_engine::TerminalNodeMeta) -> Option<u32> {
     let base = match meta.background_material.as_deref()? {
@@ -993,14 +994,24 @@ pub(super) fn project<const MOTION: bool>(
                 .is_none_or(|l| l.enabled(host.engine.plan(), &addresses));
         #[cfg(all(feature = "commands", feature = "origin"))]
         let routed = routed || link.is_some();
+        let mut items = None;
         let keys = {
             use exact_core_engine::recovery::GroupKeys::{Column, Grid, Row};
             let own = || keyed.get_or_init(|| recovery::keyed(scene, companion));
             match role {
-                Role::Toolbar | Role::Grid | Role::Radiogroup if own().contains(&node) => None,
+                Role::Toolbar | Role::Grid | Role::Radiogroup | Role::Listbox | Role::Tree
+                    if own().contains(&node) =>
+                {
+                    None
+                }
                 Role::Toolbar if authored.state & state::VERTICAL != 0 => Some(Column),
                 Role::Toolbar | Role::Radiogroup => Some(Row),
                 Role::Grid => Some(Grid),
+                Role::Listbox | Role::Tree => {
+                    let rtl = host.engine.is_rtl(node);
+                    items = Choices::read(scene, companion, node, rtl).map(std::sync::Arc::new);
+                    items.as_ref().map(|_| Column)
+                }
                 _ => None,
             }
         };
@@ -1081,6 +1092,7 @@ pub(super) fn project<const MOTION: bool>(
             role,
             written: scene.role(node).unwrap_or(Role::None),
             keys,
+            items,
             symbol,
             // On a scroller the flag says where its content starts.
             rtl: match keys {

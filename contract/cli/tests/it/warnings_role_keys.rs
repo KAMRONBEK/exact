@@ -210,11 +210,16 @@ fn a_group_is_named_by_what_an_aria_controls_can_evaluate_to() {
 }
 
 #[test]
-fn list_and_tree_keys_need_an_action_on_apple_hosts() {
+fn list_and_tree_keys_need_an_action_on_native_hosts() {
     for (group, item) in [("listbox", "option"), ("tree", "treeitem")] {
-        for action in ["", r#" press=keys("Bold")"#] {
+        for (element, action) in [
+            ("text \"Bold\"", ""),
+            ("text \"Bold\"", r#" press=keys("Bold")"#),
+            ("row aria-label=\"Bold\"", r#" press=keys("Bold")"#),
+            ("button \"Bold\"", ""),
+        ] {
             let src = source(&format!(
-                "column role=\"{group}\"\n  text \"Bold\" role=\"{item}\"{action}"
+                "column role=\"{group}\"\n  {element} role=\"{item}\"{action}"
             ));
             for host in ["web", "ios", "macos", "android", "windows", "linux"] {
                 let report = contract::CompileSession::new().check_path_source_for_target(
@@ -227,9 +232,19 @@ fn list_and_tree_keys_need_an_action_on_apple_hosts() {
                     .diagnostics
                     .iter()
                     .find(|d| d.error.id == "lower-role-keys");
-                let supplied =
-                    host == "web" || matches!(host, "ios" | "macos") && !action.is_empty();
-                assert_eq!(warning.is_none(), supplied, "{host} {group} {action}");
+                let text = element.starts_with("text");
+                let supplied = match host {
+                    "web" => true,
+                    "android" => false,
+                    // A text with `press` takes no focus there.
+                    "linux" => !text,
+                    _ => !text || !action.is_empty(),
+                };
+                assert_eq!(
+                    warning.is_none(),
+                    supplied,
+                    "{host} {group} {element} {action}"
+                );
                 if let Some(d) = warning {
                     assert!(d.error.message.contains(host), "{}", d.error.message);
                 }

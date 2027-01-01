@@ -325,6 +325,8 @@ pub struct Host<
     focus: Option<u32>,
     #[cfg(feature = "focus-groups")]
     last_stops: groups::LastStops,
+    #[cfg(feature = "focus-groups")]
+    typed_label: groups::TypedLabel,
     scroll: HashMap<u32, f32>,
     /// Each scroller's distance across from the start of its content. The engine reads one of the
     /// two axes, which [`CoreEngine::reports_scroll_x`] tells.

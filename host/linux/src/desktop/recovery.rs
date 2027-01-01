@@ -1,6 +1,6 @@
 //! Read the members and the cell positions of toolbars and grids from a Linux presentation.
 use super::*;
-use crate::focus_group::{boundary, radio_button, Place};
+use crate::focus_group::{boundary, item_role, radio_button, Place};
 use exact_core_engine::recovery::recovery_order;
 use exact_scene::Role;
 use std::collections::HashSet;
@@ -69,29 +69,29 @@ fn eligible(c: &Control) -> bool {
     c.enabled && !c.hidden && member(c.kind, c.pressed_box())
 }
 
+/// The items of listboxes and trees that their keys pass over.
+pub(super) fn passed_items(controls: &[Control]) -> HashSet<(u32, u32)> {
+    let items = controls.iter().filter_map(|c| c.items.as_deref());
+    items.flat_map(|items| items.off()).collect()
+}
+
+/// The controls that can take the place of one that goes.
+fn live(controls: &[Control]) -> HashSet<Target> {
+    let off = passed_items(controls);
+    let live = controls.iter().filter(|c| eligible(c)).map(|c| c.target);
+    live.filter(|&t| !off.contains(&groups::node(t))).collect()
+}
+
 /// The controls of a toolbar or a grid on this page.
 pub(super) type Group = crate::focus_group::Group<Target>;
 
 impl Group {
-    fn accepts(&self, role: Role, kind: Kind, presses: bool) -> bool {
-        if self.radio() {
-            radio_button(role, kind, presses)
-        } else {
-            member(kind, presses)
-        }
-    }
-
     fn candidates(
         self,
         focused: Target,
-        controls: &[Control],
+        live: HashSet<Target>,
     ) -> Option<impl Iterator<Item = Target>> {
         let at = self.stops.iter().position(|&t| t == focused)?;
-        let live: HashSet<_> = controls
-            .iter()
-            .filter(|c| eligible(c))
-            .map(|c| c.target)
-            .collect();
         Some(
             recovery_order(&self.cells, at)
                 .into_iter()
@@ -132,7 +132,9 @@ pub(super) fn read(
                     (!group.radio() || native.written == Role::Radio) && selected(target),
                     || sides(target, &widget),
                 );
-                if group.accepts(native.written, native.kind, native::pressed(&native.widget)) {
+                let presses = native::pressed(&native.widget);
+                let takes = member(native.kind, presses);
+                if group.accepts(native.written, native.kind, presses, takes) {
                     group.add(place, target.node, target, hidden);
                 }
             }
@@ -155,8 +157,12 @@ pub(super) fn replacements(
     let owner = std::iter::successors(current.parent, |p| old.get(p)?.parent)
         .find_map(|p| old.get(&p).filter(|n| boundary(n.written)))?;
     if !matches!(owner.written, Role::Grid | Role::Toolbar | Role::Radiogroup)
-        || controls.iter().any(|c| c.target == focused && eligible(c))
+        && item_role(owner.written) != Some(current.written)
     {
+        return None;
+    }
+    let live = live(controls);
+    if live.contains(&focused) {
         return None;
     }
     let sides = |_, cell: &Widget| {
@@ -165,7 +171,7 @@ pub(super) fn replacements(
                 (b.x() as f64, (b.x() + b.width()) as f64)
             })
     };
-    read(owner, &mounted(old), |_| false, sides).candidates(focused, controls)
+    read(owner, &mounted(old), |_| false, sides).candidates(focused, live)
 }
 
 /// The keyboard group around a control of the direct presenter.
@@ -178,7 +184,7 @@ pub(super) fn owner(controls: &[Control], member_of: Target) -> Option<&Control>
         .filter(|c| match c.written {
             Role::Radiogroup => radio_button(current.written, current.kind, current.pressed_box()),
             Role::Grid | Role::Toolbar => true,
-            _ => false,
+            role => item_role(role) == Some(current.written),
         })
 }
 
@@ -198,10 +204,14 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
         let place = parent.child(c.target.node, c.written, selected, || {
             (x as f64, x as f64 + c.rect.w as f64)
         });
-        if group.accepts(c.written, c.kind, c.pressed_box()) {
+        let takes = member(c.kind, c.pressed_box());
+        if group.accepts(c.written, c.kind, c.pressed_box(), takes) {
             group.add(place, c.target.node, c.target, c.hidden);
         }
         places.insert(c.target, (place, c.content_left(x)));
+    }
+    if let Some(items) = &owner.items {
+        group.choose(items, |&t| groups::node(t));
     }
     group
 }
@@ -209,7 +219,7 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
 #[cfg(feature = "wayland-desktop")]
 pub(super) fn direct(old: &[Control], focused: Target, controls: &[Control]) -> Option<Target> {
     let group = read_direct(old, owner(old, focused)?);
-    let next = group.candidates(focused, controls)?.next();
+    let next = group.candidates(focused, live(controls))?.next();
     next
 }
 

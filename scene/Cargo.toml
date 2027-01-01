@@ -13,6 +13,8 @@ build = "images/generator/build.rs"
 [features]
 default = []
 native_headers = []
+# The listbox and tree keys, for a host that reads its groups itself.
+choice_keys = []
 
 [dependencies]
 exact-sort = { path = "../kernel/sort" }

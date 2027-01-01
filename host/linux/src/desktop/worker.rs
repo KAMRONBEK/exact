@@ -95,8 +95,9 @@ pub(super) struct Control {
     pub role: Role,
     /// The role that the author wrote. A link keeps it for the keys of the grid around it.
     pub written: Role,
-    /// The keys that Exact supplies in a toolbar or a grid.
+    /// The keys that Exact supplies in a toolbar or a grid. A listbox or a tree has `items` too.
     pub keys: Option<exact_core_engine::recovery::GroupKeys>,
+    pub items: Option<std::sync::Arc<crate::focus_group::Choices>>,
     pub state: u32,
     pub value: u32,
     pub symbol: Option<&'static str>,

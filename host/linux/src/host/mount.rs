@@ -207,6 +207,8 @@ impl<
             focus: None,
             #[cfg(feature = "focus-groups")]
             last_stops: None,
+            #[cfg(feature = "focus-groups")]
+            typed_label: None,
             scroll: HashMap::new(),
             #[cfg(feature = "pointing")]
             across: HashMap::new(),

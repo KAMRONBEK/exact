@@ -12,6 +12,8 @@ paths = [
     "host/windows",
     "host/linux/api/tests/window-frames.contract",
     "host/linux/src/http_tests.rs",
+    "host/linux/tests/desktop/choices.contract",
+    "host/linux/tests/desktop/choices.json",
     "host/linux/tests/desktop/groups.contract",
     "host/linux/tests/photos/large.rs",
     "apps/apple-alerts",

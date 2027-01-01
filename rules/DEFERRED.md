@@ -53,7 +53,8 @@ than the beta still needs that reason answered.
   ([LLP 1231 §5](../llp/1231-linux-host-on-the-flipper-one-panel.rfc.md)).
   The owner waiver of 2026-12-23 for requested improvements covers GTK
   `keydown`, `keyup` and `keycapture` actions, explicit view stops with
-  `tabindex=0`, and one Tab stop, arrow keys and focus recovery in toolbars, grids and radio groups.
+  `tabindex=0`, and one Tab stop, arrow keys and focus recovery in toolbars, grids, radio groups,
+  listboxes and trees.
   LLP 1231.000 requires authoring and installation away from the build tree. The beta release criteria
   stay unchanged. Full desktop qualification still follows LLP 1209.010 D3.
 - **HarmonyOS NEXT.** The owner waiver of 2026-12-23 for requested improvements releases the engine,
@@ -535,7 +536,8 @@ than the beta still needs that reason answered.
   the shared CPU painter. Keep the hardware measurements and W1–W4 qualification
   requirements. The beta platforms and release criteria stay unchanged. Direct3D 12
   remains deferred. The owner waiver of 2026-12-23 for requested improvements covers one Tab
-  stop, arrow keys and focus recovery in toolbars, grids and radio groups (LLP 1271.002 D9).
+  stop, arrow keys and focus recovery in toolbars, grids, radio groups, listboxes and trees
+  (LLP 1271.002 D9).
 
 - **Optional layout pan cancellation** (owner waiver, LLP 1215.003 D1). A sheet can restore its
   last settled position when a recognized layout drag is interrupted.
