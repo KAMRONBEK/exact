@@ -458,6 +458,13 @@ pub(super) fn inline_fill(
         }
         ctx.begin_draw();
     }
+    let call = ctx.fill_call(&fill, slot_name, nodes);
+    if let Some(call) = &call {
+        if ctx.repeat_call(call, None, out) {
+            return;
+        }
+        ctx.begin_draw();
+    }
     let hidden = ctx.provides.split_off(fill.provider_depth);
     if slot_name.is_none() {
         ctx.provides.extend_from_slice(&fill.exposes);
@@ -482,6 +489,9 @@ pub(super) fn inline_fill(
     ctx.fill = outer_fill;
     ctx.instance = outer_instance;
     ctx.path = outer_path;
+    if let Some(call) = call {
+        ctx.end_call(call, &body);
+    }
     if let Some(draws) = &fill.draws {
         if let Some(drawn) = ctx.end_draw(&body) {
             draws

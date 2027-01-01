@@ -44,6 +44,24 @@ pub(super) fn check(
         .filter_map(|(n, at)| Some(((*n)?, *at)))
         .collect();
     let (count, all) = (plain.len(), sizes.len());
+    // Calls that are shared can write equal sizes at several places. If these could earn the
+    // warning, it is at each of them, and the view is read again with the calls apart.
+    let shared = checked.expanded.shared_calls();
+    let standing = sizes.values().map(|(_, at)| *at);
+    let standing: Vec<_> = standing.filter(|at| shared.stands(*at)).collect();
+    if !standing.is_empty() {
+        let most = shared
+            .alike(plain.iter().map(|(_, at)| *at).collect())
+            .len();
+        if most >= FEW && most > all - count {
+            out.extend(standing.into_iter().map(|span| LowerError {
+                id: "lower-fixed-text",
+                message: "The sizes at this place count at each call".into(),
+                span,
+            }));
+        }
+        return;
+    }
     let Some(&(size, span)) = plain.first().filter(|_| count >= FEW && 2 * count > all) else {
         return;
     };
@@ -57,20 +75,17 @@ pub(super) fn check(
 
 /// Each size among `attrs` by its place, with its number if it is a plain one.
 fn read(attrs: &[Attr], sizes: &mut BTreeMap<(u32, u32, u32), (Option<f64>, Span)>) {
+    let mut add = |at: Span, number: Option<f64>| {
+        sizes.insert((at.source_id, at.line, at.col), (number, at));
+    };
     for a in attrs {
         match a.name.as_str() {
             "font-size" => {
                 for leaf in style_leaves(a) {
-                    let at = leaf.span();
-                    sizes.insert(
-                        (at.source_id, at.line, at.col),
-                        (leaf.numeric_literal(), at),
-                    );
+                    add(leaf.span(), leaf.numeric_literal());
                 }
             }
-            "font" => {
-                sizes.insert((a.span.source_id, a.span.line, a.span.col), (None, a.span));
-            }
+            "font" => add(a.span, None),
             _ => {}
         }
     }

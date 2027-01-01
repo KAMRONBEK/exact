@@ -407,6 +407,16 @@ impl Copies {
         *copies >= MAX_COPIES
     }
 
+    /// Note that the scope of `instance` draws the fill at `span`, which a held draw counts as a
+    /// copy. Whether it is the first there, and so none.
+    pub(super) fn begin(&mut self, instance: u32, span: crate::Span) -> bool {
+        let first = self.drawn.insert((instance, span));
+        if let Some(copies) = self.copies.get_mut(&span).filter(|_| first) {
+            *copies -= 1;
+        }
+        first
+    }
+
     /// Whether these copies reach the limit.
     pub(super) fn passes(&self, more: &BTreeMap<crate::Span, usize>) -> bool {
         let so_far = |span| self.copies.get(span).copied().unwrap_or(0);

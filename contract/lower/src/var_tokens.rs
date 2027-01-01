@@ -396,15 +396,10 @@ fn carried_value(a: &Attr, file: &FileTokens<'_>) -> Option<(Expr, Rewritten)> {
 }
 
 /// Rewrite carried `var(--token)` calls on an already-expanded view in place
-/// (used for selective expansion after `components::prepare_with_expanded_tier`).
-pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
-    rewrite_element_attrs(view, Some(file), &mut |attrs| {
-        for a in attrs {
-            if let Some((written, _)) = carried_value(a, file) {
-                a.value = written;
-            }
-        }
-    });
+/// (used for selective expansion after `components::prepare_with_expanded_tier`), and return the
+/// calls in it whose fallback is not read.
+pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) -> Vec<(Span, String)> {
+    carry_rows(view, file, |_| ())
 }
 
 /// Whether [`carry`] changes `view`.
@@ -421,7 +416,18 @@ pub(crate) fn carries<'a>(mut view: impl Iterator<Item = &'a Node>, file: &FileT
 /// stay as written so `carried` refuses unknown tokens with their authored words and
 /// `let`-bound derives keep text semantics.
 pub(crate) fn carry(view: &mut [Node], file: &mut FileTokens<'_>) -> Vec<(Span, String)> {
-    let (mut carried_rows, mut fallbacks) = (Vec::new(), Vec::new());
+    let mut carried_rows = Vec::new();
+    let fallbacks = carry_rows(view, file, |row| carried_rows.push(row.clone()));
+    file.carried_rows = carried_rows;
+    fallbacks
+}
+
+fn carry_rows(
+    view: &mut [Node],
+    file: &FileTokens<'_>,
+    mut carried: impl FnMut(&Attr),
+) -> Vec<(Span, String)> {
+    let mut fallbacks = Vec::new();
     let mut said = std::collections::BTreeSet::new();
     let own = file.own_literals();
     rewrite_element_attrs(view, Some(file), &mut |attrs| {
@@ -430,7 +436,7 @@ pub(crate) fn carry(view: &mut [Node], file: &mut FileTokens<'_>) -> Vec<(Span, 
                 continue;
             };
             a.value = written;
-            carried_rows.push(a.clone());
+            carried(a);
             // Keep distinct calls in one literal, but count that literal only once
             // when expansion carries it into several rows.
             let start = fallbacks.len();
@@ -442,7 +448,6 @@ pub(crate) fn carry(view: &mut [Node], file: &mut FileTokens<'_>) -> Vec<(Span, 
             said.extend(fallbacks[start..].iter().map(|(span, _)| *span));
         }
     });
-    file.carried_rows = carried_rows;
     fallbacks
 }
 
@@ -498,6 +503,28 @@ pub fn fallback_warning(fallbacks: &[(Span, String)]) -> Option<LowerError> {
         message: format!("`{call}`: `{name}` is a token of the design, so the fallback is never used and is ignored (Exact never leaves a token undefined): write `var(--{name})`{others}"),
         span: *span,
     })
+}
+
+/// [`fallback_warning`] for a view whose calls share nodes as `shared` says. A call at a place that
+/// stands for others counts at each of them, so the warning is then at each such place, and the
+/// view is read again with these calls apart.
+pub(crate) fn fallback_warnings(
+    fallbacks: &[(Span, String)],
+    shared: &contract_syntax::inline::Shared,
+) -> Vec<LowerError> {
+    let Some(warning) = fallback_warning(fallbacks) else {
+        return Vec::new();
+    };
+    let at = |span| LowerError {
+        span,
+        ..warning.clone()
+    };
+    let spans = fallbacks.iter().map(|(span, _)| *span);
+    let standing: Vec<_> = spans.filter(|s| shared.stands(*s)).map(at).collect();
+    if standing.is_empty() {
+        return vec![warning];
+    }
+    standing
 }
 
 fn call_name(call: &str) -> &str {

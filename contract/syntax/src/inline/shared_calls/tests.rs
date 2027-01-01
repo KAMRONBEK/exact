@@ -167,6 +167,11 @@ fn calls_that_a_check_can_tell_apart_are_expanded() {
             "Show()\n      Show()",
             "component Show\n  view\n    button\n      text \"a\"\n",
         ),
+        // The same text is a heading in the header of a section and not elsewhere.
+        (
+            "Show()\n      Show()",
+            "component Show\n  view\n    row\n      text \"a\" aria-level=3\n",
+        ),
     ] {
         let source = format!(
             "component App\n  resource page = load() as shape string\n  view\n    column\n\
@@ -177,6 +182,138 @@ fn calls_that_a_check_can_tell_apart_are_expanded() {
         assert_eq!(held(&copies), held(&shared), "{view}");
         assert!(!shared.repeats, "{view}");
     }
+}
+
+const BARS: &str = "
+component Bar(title: string, pick: action)
+  state open = false
+  action flip
+    open = !open
+  view
+    column
+      Tap(title=title, go=pick)
+        row
+          Picture(src=\"/a.png\")
+          text \"Pick\"
+      Tap(title=\"More\", go=flip)
+        row
+          Picture(src=\"/b.png\")
+          text (open ? \"Less\" : \"More\")
+      Tap(title=\"Name\", go=flip)
+        row
+          Picture(src=\"/c.png\")
+          text title
+component Tap(title: string, go: action)
+  slot
+  view
+    TapCore(title=title, go=go)
+      children
+component TapCore(title: string, go: action)
+  slot
+  resource page = exactPage() as shape Page
+  state pressed = false
+  action down
+    pressed = true
+  view
+    button appearance=\"none\" press=go pointerdown=down aria-label=title
+      Effect(on=pressed)
+      column
+        text page.platform
+        children
+";
+
+/// [`page`] with calls that pass `children` on, and a fact of the device in the innermost one.
+fn bars(bars: usize) -> String {
+    let page = page(0).replace(
+        "component App",
+        "type Page = { platform: string }\ncomponent App",
+    );
+    let calls = (0..bars).map(|at| format!("      Bar(title=\"{at}\", pick=choose({at}))\n"));
+    page.replace(PARTS, &(calls.collect::<String>() + BARS + PARTS))
+}
+
+/// A call holds the nodes of an equal one with what it writes under it. Where only the component
+/// around them differs, the slot still holds the same nodes.
+#[test]
+fn equal_children_hold_the_same_nodes() {
+    let added = |which: usize| {
+        let [few, many] = [4, 12].map(|count| held(&expand(&bars(count))[which].0));
+        (many - few) / 8
+    };
+    assert_eq!(added(0), 31);
+    // The bar's column. The first call has its button, effect, column, text and the row that it
+    // writes, which holds the nodes below it. The second call is one node. The third writes the
+    // bar's title, so only its effect and picture hold others.
+    assert_eq!(added(1), 1 + 5 + 1 + 7);
+}
+
+/// Each instance has its own entry and number, also where another one wrote its children.
+#[test]
+fn shared_children_read_as_their_own_copies_do() {
+    let [(copies, before), (shared, after)] = expand(&bars(6));
+    assert!(before.is_empty() && after.is_empty(), "{after:?}");
+    assert!(shared.repeats);
+    assert!(written(&copies) == written(&shared));
+    assert_eq!(copies.instances, shared.instances);
+    assert_eq!(copies.use_parents, shared.use_parents);
+    assert_eq!(
+        shared.declarations(&shared.state_instances),
+        copies.state_instances.len()
+    );
+}
+
+/// What the compiler learns of a node belongs to its place in the source, and some checks read
+/// which component wrote the nodes around an element.
+#[test]
+fn children_that_a_check_can_tell_apart_are_expanded() {
+    let text = "      text \"\"\n".repeat(super::super::ahead::LOOK_AHEAD);
+    let two = "Use(of=\"a\")\n      Use(of=\"b\")";
+    let twice = "Box()\n        row\n          text \"a\"";
+    for (calls, children, shares) in [
+        (two, "row\n          text \"a\"", true),
+        (&*format!("{twice}\n      {twice}"), "", false),
+        (two, "row\n          text of", false),
+        (two, "row id=\"a\"\n          text \"a\"", false),
+        (two, "button\n          text \"a\"", false),
+        (two, "row\n          text \"a\" aria-level=3", false),
+        (two, "Ask()", false),
+        // The warning about this image names the calls that include it.
+        (two, "row\n          image \"/a.png\"", false),
+    ] {
+        let source = format!(
+            "component App\n  view\n    column\n{text}      {calls}\n\
+             component Use(of: string)\n  view\n    column aria-label=of\n      Box()\n        {children}\n\
+             component Box\n  slot\n  view\n    column\n      children\n\
+             component Ask\n  resource word = load() as shape string\n  view\n    text word\n"
+        );
+        let [(copies, before), (shared, after)] = expand(&source);
+        assert_eq!(before, after, "{children}");
+        let fewer = held(&shared) < held(&copies);
+        assert_eq!(fewer, shares, "{calls}: {children}");
+    }
+}
+
+/// Only the calls that differ at a span are expanded apart there.
+#[test]
+fn calls_are_apart_at_a_span_only() {
+    let mut file = crate::parse(&page(6)).unwrap();
+    let none = BTreeSet::new();
+    let nodes = |file: &_| held(&expand_checked_selective(file, true, &none, true).0);
+    let all = nodes(&file);
+    let (shared, _) = expand_checked_selective(&file, true, &none, true);
+    let spans: BTreeSet<_> = shared.shared_calls().spans.keys().copied().collect();
+    let Some(first) = spans.first() else {
+        panic!("equal calls are at several places")
+    };
+    let at = shared.shared_calls().alike(BTreeSet::from([*first]));
+    super::keep_calls_apart(&mut file, at.clone());
+    let apart = nodes(&file);
+    let (again, _) = expand_checked_selective(&file, true, &none, true);
+    assert!(at
+        .iter()
+        .all(|&span| again.shared_calls().standing(span, "").next().is_none()));
+    super::keep_calls_apart(&mut file, at);
+    assert!(all < apart && apart < nodes(&file), "{all} {apart}");
 }
 
 /// A smaller page holds each call apart, so lowering reads what the checks did.

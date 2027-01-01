@@ -6,7 +6,7 @@
 
 use crate::ast::{Action, Attr, Binding, Component, Expr, Node, Param, Stmt, TypeExpr};
 use crate::{Nodes, Span};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// The start of the name that the compiler gives the action behind `prop: action = noop`. The
 /// name of the prop follows, for messages.
@@ -347,6 +347,9 @@ pub struct VNextSyntax {
     /// Expand each call for the checks ([`crate::inline::Shared`]). Set for a page with a finding
     /// that could be needed at several calls.
     pub expand_all_calls: bool,
+    /// Expand each call for the checks whose arguments differ from those of an equal one in one of
+    /// these spans ([`crate::inline::Shared::alike`]).
+    pub calls_apart_at: BTreeSet<Span>,
     /// Limits shared only by copies of this loaded program.
     pub budget: Option<crate::budget::Budget>,
 }

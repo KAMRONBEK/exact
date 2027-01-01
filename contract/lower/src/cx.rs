@@ -102,6 +102,8 @@ pub struct LowerCapture {
     pub delays: Vec<contract_syntax::Task>,
     /// The calls that include each image and dialog that has no name, by its span and message.
     pub unnamed_calls: BTreeMap<(Span, String), Vec<Span>>,
+    /// What the places share in the view that the findings are from, if it came to these.
+    pub shared: Option<contract_syntax::inline::Shared>,
 }
 
 /// Inputs read during lowering, after source and manifest loading.
@@ -307,6 +309,7 @@ impl LowerCx {
             framing_census: self.framing_census.take(),
             delays: std::mem::take(&mut self.delays),
             unnamed_calls: std::mem::take(&mut self.unnamed_calls),
+            shared: None,
         }
     }
 }

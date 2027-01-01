@@ -90,6 +90,7 @@ pub use fetches::{header_secrets, send_using};
 mod disclosure;
 mod fields;
 mod fieldset;
+mod findings;
 mod font_axes;
 mod fonts;
 use fonts::{DeclaredFont, FontUse};

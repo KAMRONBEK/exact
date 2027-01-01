@@ -11,7 +11,7 @@ use super::owned::{framed_row, keyed_mount};
 use super::{arms::Places, Ctx, Expanded, Gate, Owner};
 use crate::{Node, Span};
 use std::cell::RefCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::rc::Rc;
 
@@ -51,7 +51,11 @@ pub(super) struct Drawn {
     pub(super) use_parents: Vec<u32>,
     /// [`Drawing::states`].
     pub(super) states: bool,
-    copies: BTreeMap<Span, usize>,
+    pub(super) copies: BTreeMap<Span, usize>,
+    /// [`Drawing::scopes`].
+    pub(super) scopes: BTreeSet<(u32, Span)>,
+    /// [`Drawing::stands`].
+    pub(super) stands: BTreeSet<(Span, Span)>,
 }
 
 /// A draw that later ones can repeat.
@@ -72,6 +76,10 @@ pub(super) struct Drawing {
     call: usize,
     /// How many copies of each fill another such draw would add.
     copies: BTreeMap<Span, usize>,
+    /// The instances before this draw in whose scope it draws a fill, with that fill.
+    scopes: BTreeSet<(u32, Span)>,
+    /// Each span in this draw that stands for another, with that one.
+    pub(super) stands: BTreeSet<(Span, Span)>,
 }
 
 /// The arms around a place, each with whether it is one of an `if` or a `match`.
@@ -97,7 +105,11 @@ fn exclude(a: &Path, b: &Path) -> bool {
 /// begins there and this is the first draw in that scope.
 pub(super) fn count(drawing: &mut [Drawing], instance: u32, span: Span, first: bool) {
     for draw in drawing {
-        if !first || (instance as usize) < draw.instance {
+        let older = (instance as usize) < draw.instance;
+        if older {
+            draw.scopes.insert((instance, span));
+        }
+        if !first || older {
             *draw.copies.entry(span).or_default() += 1;
         }
     }
@@ -114,7 +126,7 @@ impl Ctx<'_> {
         self.arms.last().copied().unwrap_or(Owner::Instance)
     }
 
-    fn place(&self) -> Place {
+    pub(super) fn place(&self) -> Place {
         let owner = self.owner();
         Place {
             flags: [
@@ -183,7 +195,7 @@ impl Ctx<'_> {
         if !drawn.paths.borrow().iter().all(|p| exclude(p, &path)) {
             return false;
         }
-        let Some(held) = self.hold(drawn, out) else {
+        let Some(held) = self.hold(drawn, &drawn.copies, &[], out) else {
             return false;
         };
         if held {
@@ -196,6 +208,7 @@ impl Ctx<'_> {
                 }
             }
             self.use_parents.extend_from_slice(&drawn.use_parents);
+            self.stand_in(drawn.stands.iter().copied());
             if self.sites >= self.count_at {
                 self.count(self.instances[self.instance as usize].call);
             }
@@ -205,10 +218,17 @@ impl Ctx<'_> {
 
     /// Take the nodes of `drawn`, and count what another expansion of them would. `None` if that
     /// passes a limit: the page is expanded further, so that it stops where it would without
-    /// this. `false` if the page was refused.
-    pub(super) fn hold(&mut self, drawn: &Drawn, out: &mut Vec<Node>) -> Option<bool> {
+    /// this. `false` if the page was refused. Each of `scopes` is a fill with the instance that
+    /// wrote it, and what `copies` has of it includes a first draw there.
+    pub(super) fn hold(
+        &mut self,
+        drawn: &Drawn,
+        copies: &BTreeMap<Span, usize>,
+        scopes: &[(u32, Span)],
+        out: &mut Vec<Node>,
+    ) -> Option<bool> {
         let deeper = self.depth > drawn.depth.0 || self.site_depth > drawn.depth.1;
-        if deeper || self.copies.passes(&drawn.copies) {
+        if deeper || self.copies.passes(copies) {
             return None;
         }
         let ahead = self.sites <= super::ahead::LOOK_AHEAD
@@ -216,10 +236,20 @@ impl Ctx<'_> {
         if ahead && self.look_ahead() {
             return Some(false);
         }
-        self.copies.add(&drawn.copies);
+        self.copies.add(copies);
         for draw in &mut self.drawing {
-            for (&span, copies) in &drawn.copies {
+            for (&span, copies) in copies {
                 *draw.copies.entry(span).or_default() += copies;
+            }
+        }
+        for &(instance, span) in scopes {
+            let first = self.copies.begin(instance, span);
+            for draw in &mut self.drawing {
+                if (instance as usize) < draw.instance {
+                    draw.scopes.insert((instance, span));
+                } else if first {
+                    *draw.copies.entry(span).or_default() -= 1;
+                }
             }
         }
         self.repeats = true;
@@ -245,6 +275,8 @@ impl Ctx<'_> {
             older: BTreeMap::new(),
             call: self.use_parents.len(),
             copies: BTreeMap::new(),
+            scopes: BTreeSet::new(),
+            stands: BTreeSet::new(),
         };
         self.drawing.push(drawing);
     }
@@ -272,6 +304,8 @@ impl Ctx<'_> {
             use_parents: self.use_parents[draw.call..].to_vec(),
             states: draw.states,
             copies: draw.copies,
+            scopes: draw.scopes,
+            stands: draw.stands,
         }))
     }
 }

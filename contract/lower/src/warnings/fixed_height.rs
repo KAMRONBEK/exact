@@ -60,6 +60,19 @@ pub(super) fn check(
         let lists = node.child_lists().filter(|list| once.first(list, || grows));
         stack.extend(lists.flatten().map(|n| (n, grows)));
     }
+    // Calls that are shared can write equal heights at several places. The warning is then at each
+    // of them, and the view is read again with the calls apart.
+    let shared = checked.expanded.shared_calls();
+    let standing = heights.values().map(|(_, at)| *at);
+    let standing: Vec<_> = standing.filter(|at| shared.stands(*at)).collect();
+    if !standing.is_empty() {
+        out.extend(standing.into_iter().map(|span| LowerError {
+            id: "lower-fixed-height",
+            message: "The heights at this place count at each call".into(),
+            span,
+        }));
+        return;
+    }
     let Some(&(height, span)) = heights.values().next() else {
         return;
     };

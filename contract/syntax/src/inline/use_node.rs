@@ -319,9 +319,13 @@ pub(super) fn fill_prop_defaults(file: &File, c: &Component, args: &mut Vec<Attr
 }
 
 #[inline(never)]
-fn split_slot_children(children: &[Node]) -> (Vec<Node>, BTreeMap<String, Vec<Node>>) {
-    let mut default_nodes = Vec::new();
-    let mut named: BTreeMap<String, Vec<Node>> = BTreeMap::new();
+fn split_slot_children(children: &Nodes) -> (Nodes, BTreeMap<String, Nodes>) {
+    let section = |node: &Node| matches!(node, Node::Section { .. });
+    if !children.iter().any(section) {
+        return (children.clone(), BTreeMap::new());
+    }
+    let mut default_nodes = Nodes::new();
+    let mut named: BTreeMap<String, Nodes> = BTreeMap::new();
     for ch in children {
         if let Node::Section {
             name,
@@ -468,11 +472,11 @@ fn prepare_use<'a>(
     // The child's own `state`, `derive`, and `action` (LLP 1017 P4c):
     // renamed apart with this use's number and lifted into the
     // root — a derive as an expression substituted at each read.
-    let call = (!grouped && !unknown && children.is_empty())
-        .then(|| ctx.call(index, args, &child_subst))
+    let call = (!grouped && !unknown)
+        .then(|| ctx.call(index, (args, children), &child_subst, subst))
         .flatten();
     if let Some(call) = &call {
-        if ctx.repeat_call(call, *span, out) {
+        if ctx.repeat_call(call, Some(*span), out) {
             return None;
         }
         ctx.begin_draw();

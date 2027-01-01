@@ -1038,46 +1038,50 @@ pub(crate) fn reachable_component_uses(
 /// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
 /// `selected`, which can be any of those that stand there.
 fn checked_instances(full: &Expanded, selected: &Expanded, pruned: bool) -> Vec<Vec<usize>> {
-    fn children(ex: &Expanded) -> Vec<BTreeMap<(&str, Span), Vec<usize>>> {
-        let mut children = vec![BTreeMap::<(&str, Span), Vec<usize>>::new(); ex.instances.len()];
-        for (i, site) in ex.instances.iter().enumerate().skip(1) {
-            if let Some(parent) = site.parent {
-                children[parent as usize]
-                    .entry((&site.component, site.call))
-                    .or_default()
-                    .push(i);
-            }
-        }
-        children
+    /// Every instance but the root with its parent and its call there, in the order of these.
+    fn calls(ex: &Expanded) -> Vec<((usize, &str, Span), usize)> {
+        let sites = ex.instances.iter().enumerate().skip(1);
+        let mut calls: Vec<_> = sites
+            .filter_map(|(i, site)| {
+                let parent = site.parent? as usize;
+                Some(((parent, site.component.as_str(), site.call), i))
+            })
+            .collect();
+        calls.sort_unstable();
+        calls
     }
 
-    let checked = children(full);
-    let remaining = children(selected);
+    let checked = calls(full);
+    let made = |call: (usize, &str, Span)| {
+        let rest = &checked[checked.partition_point(|(at, _)| *at < call)..];
+        let end = rest.partition_point(|(at, _)| *at == call);
+        rest[..end].iter().map(|&(_, i)| i)
+    };
     let mut corresponding = vec![Vec::new(); selected.instances.len()];
     corresponding[0].push(0);
-    for (parent, children) in remaining.iter().enumerate() {
-        for (component, siblings) in children {
-            let parents = &corresponding[parent];
-            let same = parents.iter().filter_map(|&at| checked[at].get(component));
-            let originals: Vec<usize> = same.flatten().copied().collect();
-            // Compare the number of places per parent. A retained loop
-            // can represent both outlets of a window, including all its descendants.
-            let kept: usize = siblings.iter().map(|&child| selected.times(child)).sum();
-            let complete = !parents.is_empty()
-                && parents.iter().all(|&at| {
-                    let places = checked[at].get(component).into_iter().flatten();
-                    let places: usize = places.map(|&child| full.times(child)).sum();
-                    places * selected.times(parent) == kept * full.times(at)
-                });
-            let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
-            // Projection checks that every possible owner agrees on each type.
-            let any = pruned || complete;
-            for (i, &child) in siblings.iter().enumerate() {
-                if paired {
-                    corresponding[child].push(originals[i]);
-                } else if any {
-                    corresponding[child].clone_from(&originals);
-                }
+    for siblings in calls(selected).chunk_by(|(a, _), (b, _)| a == b) {
+        let (parent, component, call) = siblings[0].0;
+        let parents = &corresponding[parent];
+        let made = |at| made((at, component, call));
+        let originals: Vec<usize> = parents.iter().flat_map(|&at| made(at)).collect();
+        // Compare the number of places per parent. A retained loop
+        // can represent both outlets of a window, including all its descendants.
+        let kept: usize = (siblings.iter())
+            .map(|&(_, child)| selected.times(child))
+            .sum();
+        let complete = !parents.is_empty()
+            && parents.iter().all(|&at| {
+                let places: usize = made(at).map(|child| full.times(child)).sum();
+                places * selected.times(parent) == kept * full.times(at)
+            });
+        let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
+        // Projection checks that every possible owner agrees on each type.
+        let any = pruned || complete;
+        for (i, &(_, child)) in siblings.iter().enumerate() {
+            if paired {
+                corresponding[child].push(originals[i]);
+            } else if any {
+                corresponding[child].clone_from(&originals);
             }
         }
     }

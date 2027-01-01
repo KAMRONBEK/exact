@@ -61,8 +61,9 @@ The last line with `components` and `fills` names the components with the most i
 the lines whose content was drawn most often. Its `sites` counts places on the page, and `held`
 counts those with nodes of their own. The expansion in `check` keeps one copy of a fill for the
 places that read it alike, so there `held` grows with the source while `sites` can double with
-each wrapper. Past 8,192 sites, equal calls of a component share their nodes too. All of these
-counts are provisional. The census follows if the compile finishes.
+each wrapper. Past 8,192 sites, equal calls of a component share their nodes too, with the children
+that they pass if these are written at one place. All of these counts are provisional. The census
+follows if the compile finishes.
 
 A page that would copy one fill more than 4,096 times is refused with `syntax-inline-copies`. A
 large page gets this refusal once an expansion has 8,192 sites, before the copies are built. The

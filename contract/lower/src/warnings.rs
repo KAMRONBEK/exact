@@ -351,7 +351,12 @@ pub(crate) fn with_text_styles(
             ));
         }
     }
-    crate::warning_rank::keep_first(&mut out);
+    let left = crate::warning_rank::keep_first(&mut out);
+    // One that stands for others is not counted at each of them yet. Kept, it makes the caller
+    // read the view again with these calls apart.
+    let shared = checked.expanded.shared_calls();
+    let stands = |w: &LowerError| shared.standing(w.span, &w.message).next().is_some();
+    out.extend(left.into_iter().filter(stands));
     out.extend(platform);
     crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &repeats, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);

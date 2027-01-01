@@ -71,7 +71,7 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
-pub use shared_calls::Shared;
+pub use shared_calls::{keep_calls_apart, Shared};
 pub use status::status_input;
 pub use subst::subst_values;
 use subst::{renamed_locals, subst_expr, subst_stmts, Subst};
@@ -1031,8 +1031,8 @@ struct Fill {
     local_ids: bool,
     /// What each slot drew first, when its component can draw it again.
     draws: Option<repeats::Draws>,
-    nodes: Vec<Node>,
-    named: BTreeMap<String, Vec<Node>>,
+    nodes: Nodes,
+    named: BTreeMap<String, Nodes>,
     subst: BTreeMap<String, Expr>,
     resources: subst::Resources,
     value_only: BTreeSet<String>,

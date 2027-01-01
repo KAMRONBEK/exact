@@ -7,7 +7,8 @@
 //!
 //! Equal arguments can be written at different places. The nodes then have the spans of the first
 //! call, which stand for those of the others. A finding at one of them could be needed at each
-//! ([`Shared::stands_in`]), so the page is then checked again with its calls apart.
+//! ([`Shared::standing`]), so the view is then expanded again with the calls apart that have
+//! these arguments ([`Shared::alike`]). The others stay shared.
 //!
 //! An argument can name a state, and each instance would have a state of its own. Instances whose
 //! declarations are equal therefore read the first one's ([`Ctx::declares`]). Each still has its
@@ -15,7 +16,8 @@
 //!
 //! What a check pairs by instance is always expanded: requests, tasks, IDs and what refers to
 //! them ([`Body::apart`]). So is a component that reports, a read of the status of an input's
-//! request, and a call that passes children. Lowering expands a page that shares a call again
+//! request. What a call writes under itself is compared with what it reads in the scope of its
+//! caller ([`written`]). Lowering expands a page that shares a call again
 //! ([`Expanded::repeats`]).
 
 use super::ahead::LOOK_AHEAD;
@@ -23,27 +25,61 @@ use super::arms::Places;
 use super::repeats::{Drawn, Place};
 use super::use_node::Origin;
 use super::{
-    is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded, Owner,
+    is_action, names_action, reads_device, status_input, untyped_leaf, Ctx, Expanded, Fill, Owner,
+    Subst,
 };
 use crate::ast::{Attr, Component, Expr, File, Param, LOCAL_ID_PATH};
-use crate::{Node, Span, VisitSpans};
+use crate::{Node, Nodes, Span, VisitSpans};
 use std::collections::hash_map::DefaultHasher;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::hash::{Hash, Hasher};
 use std::mem::discriminant;
 use std::rc::Rc;
 
 #[cfg(test)]
 mod tests;
+mod written;
 
 /// The calls and declarations of an expansion that later ones can share.
 #[derive(Default)]
 pub(super) struct Calls<'a> {
     bodies: HashMap<usize, Rc<Body<'a>>>,
     drawn: HashMap<u64, Vec<(Rc<Call>, Rc<Drawn>)>>,
+    /// The hashes of those in `drawn` that nothing has repeated yet.
+    fresh: Vec<u64>,
+    /// The hashes drawn more than once, whose draws stay.
+    often: HashSet<u64>,
+    /// The hashes of the draws that left `drawn`.
+    left: HashSet<u64>,
     declared: HashMap<u64, Vec<Declared>>,
     /// The components whose views are being expanded, those around a fill too.
     active: Vec<usize>,
+}
+
+/// The most draws to keep that nothing has repeated. Each holds copies of its outermost nodes, and
+/// in a large page most calls have an argument of their own.
+const FRESH: usize = 2_048;
+
+impl Calls<'_> {
+    fn keep(&mut self, hash: u64, call: Call, drawn: Rc<Drawn>) {
+        let calls = self.drawn.entry(hash).or_default();
+        calls.push((Rc::new(call), drawn));
+        if self.left.contains(&hash) {
+            self.often.insert(hash);
+        }
+        if self.often.contains(&hash) {
+            return;
+        }
+        self.fresh.push(hash);
+        if self.fresh.len() > FRESH {
+            for hash in self.fresh.drain(..) {
+                if !self.often.contains(&hash) {
+                    self.drawn.remove(&hash);
+                    self.left.insert(hash);
+                }
+            }
+        }
+    }
 }
 
 /// The first instance with these declarations.
@@ -62,7 +98,7 @@ struct Body<'a> {
     injects: BTreeSet<&'a str>,
     /// Whether a check can tell two equal calls apart.
     apart: bool,
-    /// Whether the look of a button here depends on the components around it.
+    /// Whether an element here is [`undecided`].
     looks: bool,
     /// The inputs that the component's own declarations read, unless it declares nothing that
     /// instances can share.
@@ -78,6 +114,13 @@ struct Values {
 }
 
 impl Values {
+    /// Each span here with the one in its place at `other`, where they differ.
+    fn spans(&self, other: &Self) -> Vec<(Span, Span)> {
+        let args = self.args.iter().copied().zip(other.args.iter().copied());
+        let inside = (self.others(other)).flat_map(|(a, b)| apart(a).1.into_iter().zip(apart(b).1));
+        args.chain(inside).filter(|(a, b)| a != b).collect()
+    }
+
     /// Each two expressions that are not the same with their spans.
     fn others<'e>(&'e self, other: &'e Self) -> impl Iterator<Item = (&'e Expr, &'e Expr)> {
         self.exprs.iter().zip(&other.exprs).filter(|(a, b)| a != b)
@@ -105,10 +148,12 @@ fn apart(expr: &Expr) -> (Expr, Vec<Span>) {
 /// All that an expansion of a call reads from outside.
 #[derive(PartialEq)]
 pub(super) struct Call {
-    component: usize,
-    /// The inputs, then what the providers give.
+    /// `None` for what a slot draws.
+    component: Option<usize>,
+    /// The inputs, what the providers give, then what the children read.
     values: Values,
     provides: Vec<(String, Origin)>,
+    written: written::Written,
     place: Place,
 }
 
@@ -119,32 +164,54 @@ pub struct Shared {
     nodes: Vec<(u32, u32)>,
     /// The same for declarations.
     declarations: Vec<(u32, u32)>,
-    /// The spans that stand for others.
-    spans: BTreeSet<Span>,
+    /// The spans that stand for others, each with these.
+    spans: BTreeMap<Span, BTreeSet<Span>>,
     /// The regions whose arms own a state that an earlier instance declares for this one.
     regions: BTreeSet<u32>,
 }
 
 impl Shared {
-    fn stand_in(&mut self, first: &Values, other: &Values) {
-        let args = first.args.iter().copied().zip(other.args.iter().copied());
-        let inside =
-            (first.others(other)).flat_map(|(a, b)| apart(a).1.into_iter().zip(apart(b).1));
-        let differ = args.chain(inside).filter(|(a, b)| a != b);
-        self.spans.extend(differ.map(|(first, _)| first));
+    /// Whether `at` stands for other spans.
+    pub fn stands(&self, at: Span) -> bool {
+        self.spans.contains_key(&at)
     }
 
-    /// Whether a finding at `span` with this `message` could be needed at another place too. A
-    /// message can name a line.
-    pub fn stands_in(&self, span: Span, message: &str) -> bool {
+    /// `at` with every span that stands for one of them or that one of them stands for. Calls
+    /// that differ in none of these have the same findings there.
+    pub fn alike(&self, mut at: BTreeSet<Span>) -> BTreeSet<Span> {
+        loop {
+            let before = at.len();
+            for (first, others) in &self.spans {
+                if at.contains(first) || others.iter().any(|other| at.contains(other)) {
+                    at.insert(*first);
+                    at.extend(others);
+                }
+            }
+            if at.len() == before {
+                return at;
+            }
+        }
+    }
+
+    /// The spans of a finding at `span` that stand for others. It could be needed at those too. A
+    /// `message` can name a line.
+    pub fn standing(&self, span: Span, message: &str) -> impl Iterator<Item = Span> + '_ {
         let number = |text: &str| {
             let end = text.find(|c: char| !c.is_ascii_digit());
             text[..end.unwrap_or(text.len())].parse::<u32>().ok()
         };
-        let mut lines = message.split("line ").skip(1).filter_map(number);
-        self.spans.contains(&span)
-            || lines.any(|line| self.spans.iter().any(|span| span.line == line))
+        let lines: Vec<_> = message.split("line ").skip(1).filter_map(number).collect();
+        let stands = move |at: &&Span| **at == span || lines.contains(&at.line);
+        self.spans.keys().filter(stands).copied()
     }
+}
+
+/// Expand the calls of `file` apart for the checks that differ at the spans `at`, or each call if
+/// a check with calls apart still has a finding that stands for others.
+pub fn keep_calls_apart(file: &mut File, at: BTreeSet<Span>) {
+    let names = file.names.vnext_mut();
+    names.expand_all_calls = !names.calls_apart_at.is_empty();
+    names.calls_apart_at = at;
 }
 
 /// The instance that `at` reads from, which is itself unless it is in `shared`.
@@ -227,15 +294,21 @@ const PAIRED: &[&str] = &[
     LOCAL_ID_PATH,
 ];
 
+/// Whether a view binds `name`, so that another place can give it to something else.
+fn binds_in_view(name: &str) -> bool {
+    name.contains("#view") || name.starts_with(['@', '?'])
+}
+
 fn pairs(node: &Node) -> bool {
     attrs(node).iter().any(|a| PAIRED.contains(&&*a.name))
 }
 
-/// Whether `node` is a button that leaves its look to the compiler, which reads the components
-/// around it.
+/// Whether `node` leaves to the compiler, which reads the components around it, how a button looks
+/// or whether a text with a level is a heading.
 fn undecided(node: &Node) -> bool {
-    matches!(node, Node::Element { tag, .. } if tag == "button")
-        && !attrs(node).iter().any(|a| a.name == "appearance")
+    let has = |name| attrs(node).iter().any(|a| a.name == name);
+    matches!(node, Node::Element { tag, .. } if tag == "button") && !has("appearance")
+        || has("aria-level") && !has("role")
 }
 
 /// The inputs that the initializers of `c` read, and the actions that its own actions call.
@@ -276,6 +349,25 @@ fn ordered<'e>(c: &Component, args: &'e [Attr]) -> Vec<&'e Attr> {
     c.props.iter().filter_map(given).collect()
 }
 
+/// Whether calls that differ in the spans of `pairs` have to be `apart`.
+fn keeps_apart(apart: Option<&BTreeSet<Span>>, pairs: &[(Span, Span)]) -> bool {
+    apart.is_some_and(|at| {
+        !at.is_empty() && pairs.iter().any(|(a, b)| at.contains(a) || at.contains(b))
+    })
+}
+
+fn hash(expr: &Expr, hasher: &mut impl Hasher) {
+    for e in expr.walk() {
+        discriminant(e).hash(hasher);
+        match e {
+            Expr::Ident(name, _) | Expr::Call(name, ..) | Expr::Str(name, _) => name.hash(hasher),
+            Expr::Number(value, _) => value.to_bits().hash(hasher),
+            Expr::Bool(value, _) => value.hash(hasher),
+            _ => {}
+        }
+    }
+}
+
 impl<'a> Ctx<'a> {
     /// Hash `exprs`, which `args` give. `None` if one reads a name that the view binds around this
     /// place: another place can give that name to something else.
@@ -285,23 +377,15 @@ impl<'a> Ctx<'a> {
         args: &[&Attr],
         hasher: &mut DefaultHasher,
     ) -> Option<Values> {
-        for e in exprs.iter().flat_map(Expr::walk) {
-            discriminant(e).hash(hasher);
-            match e {
-                Expr::Ident(name, _) => {
-                    let bound = name.contains("#view")
-                        || name.starts_with(['@', '?'])
-                        || self.binders.contains(name);
-                    if bound {
-                        return None;
-                    }
-                    name.hash(hasher);
-                }
-                Expr::Call(name, ..) | Expr::Str(name, _) => name.hash(hasher),
-                Expr::Number(value, _) => value.to_bits().hash(hasher),
-                Expr::Bool(value, _) => value.hash(hasher),
-                _ => {}
-            }
+        let bound = |e: &Expr| match e {
+            Expr::Ident(name, _) => binds_in_view(name) || self.binders.contains(name),
+            _ => false,
+        };
+        if exprs.iter().flat_map(Expr::walk).any(bound) {
+            return None;
+        }
+        for expr in &exprs {
+            hash(expr, hasher);
         }
         let args = args.iter().map(|a| a.span).collect();
         Some(Values { exprs, args })
@@ -309,82 +393,181 @@ impl<'a> Ctx<'a> {
 
     /// What tells instances of this component apart here, if the page is large enough to share.
     fn body_of(&mut self, index: usize) -> Option<Rc<Body<'a>>> {
-        let apart = self.file.vnext().is_some_and(|v| v.expand_all_calls);
-        // A screen can take the key and the path of the visit that draws it.
-        let screen = self.route_entry.as_ref().is_some_and(|visit| {
-            visit.parent_instance == self.instance && visit.depth == self.gates.len()
-        });
-        if self.mode.places() != Places::Checked || self.sites <= LOOK_AHEAD || apart || screen {
+        if !self.shares_calls() {
             return None;
         }
-        let body = self.calls.bodies.entry(index);
-        let body =
-            body.or_insert_with(|| Rc::new(Body::of(self.file, &self.component_index, index)));
-        let inside = self.calls.active.iter().any(|at| body.reaches.contains(at));
-        (!body.apart && !inside).then(|| body.clone())
+        Some(self.body(index)).filter(|body| !body.apart && !self.inside(body))
     }
 
-    /// This call, if another one can hold its nodes. `inputs` has the value of each input.
+    /// Whether the page is large enough to share, and this is not the view of a screen, which can
+    /// take the key and the path of the visit that draws it.
+    fn shares_calls(&self) -> bool {
+        let apart = || self.file.vnext().is_some_and(|v| v.expand_all_calls);
+        let screen = || {
+            (self.route_entry.as_ref()).is_some_and(|visit| {
+                visit.parent_instance == self.instance && visit.depth == self.gates.len()
+            })
+        };
+        self.mode.places() == Places::Checked && self.sites > LOOK_AHEAD && !apart() && !screen()
+    }
+
+    fn body(&mut self, index: usize) -> Rc<Body<'a>> {
+        let body = self.calls.bodies.entry(index);
+        body.or_insert_with(|| Rc::new(Body::of(self.file, &self.component_index, index)))
+            .clone()
+    }
+
+    /// Whether a component around this place is one that `body` reaches.
+    fn inside(&self, body: &Body<'_>) -> bool {
+        self.calls.active.iter().any(|at| body.reaches.contains(at))
+    }
+
+    /// This call, if another one can hold its nodes. `inputs` has the value of each input, and
+    /// `subst` is the scope of the `children`.
     #[inline(never)]
     pub(super) fn call(
         &mut self,
         index: usize,
-        args: &[Attr],
+        (args, children): (&[Attr], &Nodes),
         inputs: &BTreeMap<String, Expr>,
+        subst: &Subst<'_, Expr>,
     ) -> Option<(u64, Call)> {
         let body = self.body_of(index).filter(|body| !body.looks)?;
         let c = &self.file.components[index];
         let given = ordered(c, args);
-        if given.len() != args.len() {
+        let drawn = || c.slot && !self.discarded_slots.contains(&c.name);
+        if given.len() != args.len() || !children.is_empty() && !drawn() {
             return None;
         }
-        let provides = self.provides.iter();
-        let provides = provides.filter(|p| body.injects.contains(p.name.as_str()));
+        let mut read = self.written(children, subst)?;
         let inputs = c.props.iter().chain(&c.injects).map(|p| &inputs[&p.name]);
-        let values = inputs.chain(provides.clone().map(|p| &p.value));
+        let place = if children.is_empty() {
+            self.place_of_call()
+        } else {
+            self.place()
+        };
+        let values = inputs.cloned().collect();
+        read.bodies.push(body);
+        self.key(
+            Some(index),
+            (values, &given),
+            self.provides.len(),
+            read,
+            place,
+        )
+    }
+
+    /// The draw of `nodes` of `fill` here, if the draw of another call can hold its nodes. The
+    /// component around it can then differ.
+    #[inline(never)]
+    pub(super) fn fill_call(
+        &mut self,
+        fill: &Fill,
+        slot: Option<&str>,
+        nodes: &Nodes,
+    ) -> Option<(u64, Call)> {
+        // Each place has the outermost nodes for itself.
+        let holds =
+            |n: &Node| matches!(n, Node::Use { .. }) || n.child_lists().any(|l| !l.is_empty());
+        // A component with more than one place for its fill holds the first draw in the others.
+        if fill.draws.is_some() || !self.shares_calls() || !nodes.iter().any(holds) {
+            return None;
+        }
+        let read = self.written_in(fill, slot, nodes)?;
+        let place = self.place();
+        self.key(None, (Vec::new(), &[]), fill.provider_depth, read, place)
+    }
+
+    /// What tells a draw here apart that reads `inputs`, the first `providers` and `read`.
+    fn key(
+        &mut self,
+        component: Option<usize>,
+        (mut values, args): (Vec<Expr>, &[&Attr]),
+        providers: usize,
+        mut read: written::Read<'a>,
+        place: Place,
+    ) -> Option<(u64, Call)> {
+        let apart = |body: &Rc<Body<'_>>| body.apart || body.looks || self.inside(body);
+        if read.bodies.iter().any(apart) {
+            return None;
+        }
+        let asked =
+            |p: &super::Provided| (read.bodies.iter()).any(|b| b.injects.contains(p.name.as_str()));
+        let around = &self.provides[..providers];
+        let compared: Vec<_> = around.iter().map(asked).collect();
+        read.count_provided(&compared);
+        let provides = around.iter().zip(&compared);
+        let provides = provides.filter_map(|(p, compared)| compared.then_some(p));
         let mut hasher = DefaultHasher::new();
-        index.hash(&mut hasher);
+        component.hash(&mut hasher);
+        read.written.hash(&mut hasher);
+        values.extend(provides.clone().map(|p| p.value.clone()));
+        values.extend(read.values);
         let call = Call {
-            component: index,
-            values: self.values(values.cloned().collect(), &given, &mut hasher)?,
+            component,
             provides: provides.map(|p| (p.name.clone(), p.origin)).collect(),
-            place: self.place_of_call(),
+            values: self.values(values, args, &mut hasher)?,
+            written: read.written,
+            place,
         };
         Some((hasher.finish(), call))
     }
 
-    /// Hold the nodes of an equal call. The one here is at `span`.
+    /// Hold the nodes of an equal draw. The one here is a call at `span`, or what a slot draws.
     #[inline(never)]
     pub(super) fn repeat_call(
         &mut self,
         (hash, call): &(u64, Call),
-        span: Span,
+        span: Option<Span>,
         out: &mut Vec<Node>,
     ) -> bool {
-        let mut known = self.calls.drawn.get(hash).into_iter().flatten();
-        let Some((first, drawn)) = known.find(|(known, _)| *known.as_ref() == *call) else {
+        let apart = self.file.vnext().map(|v| &v.calls_apart_at);
+        let known = self.calls.drawn.get(hash).into_iter().flatten();
+        let Some((first, drawn, pairs)) = known
+            .filter(|(known, _)| *known.as_ref() == *call)
+            .map(|(first, drawn)| {
+                let pairs = first.values.spans(&call.values);
+                (first.clone(), drawn.clone(), pairs)
+            })
+            .find(|(.., pairs)| !keeps_apart(apart, pairs))
+        else {
             return false;
         };
-        let (first, drawn) = (first.clone(), drawn.clone());
-        match self.hold(&drawn, out) {
+        let start = drawn.instances.start;
+        let moved = (self.instances.len() - start) as u32;
+        // What an instance of the first call is here. Those before it wrote its children.
+        let here = |at: u32| {
+            if at as usize >= start {
+                return at + moved;
+            }
+            let mut callers = first.written.callers(&call.written);
+            callers.find(|(a, _)| *a == at).map_or(at, |(_, b)| b)
+        };
+        let scopes: Vec<_> = (drawn.scopes.iter())
+            .map(|&(at, span)| (here(at), span))
+            .collect();
+        match self.hold(&drawn, &drawn.copies, &scopes, out) {
             None => return false,
             Some(false) => return true,
             Some(true) => {}
         }
-        self.shared.stand_in(&first.values, &call.values);
+        self.calls.often.insert(*hash);
+        // What stands for a span of the first call stands for the one in its place here.
+        let moves: HashMap<Span, Span> = pairs.iter().copied().collect();
+        let moved_to = |span: &Span| *moves.get(span).unwrap_or(span);
+        let held = drawn.stands.iter();
+        let held = held.map(|(at, other)| (*at, moved_to(other)));
+        self.stand_in(held.chain(pairs.iter().copied()));
         if drawn.states {
             self.own_state(true);
         }
-        let first = drawn.instances.start;
-        let moved = (self.instances.len() - first) as u32;
         for at in drawn.instances.clone() {
             let mut instance = self.instances[at].clone();
-            if at == first {
+            instance.parent = instance.parent.map(here);
+            if let Some(span) = span.filter(|_| at == start) {
                 instance.parent = Some(self.instance);
                 instance.call = span;
                 instance.span = self.capture_callers.then_some(span);
-            } else {
-                instance.parent = instance.parent.map(|parent| parent + moved);
             }
             self.instances.push(instance);
             let at = at as u32;
@@ -396,16 +579,14 @@ impl<'a> Ctx<'a> {
             nodes.push((at + moved, earlier(nodes, at)));
             declarations.push((at + moved, earlier(declarations, at)));
         }
-        // A call without children draws no fill from before it.
-        debug_assert_eq!(drawn.times.len(), drawn.instances.len());
         let before = self.instances.len() - drawn.times.len();
         self.times.resize(before, 1);
         self.times
             .extend(drawn.times.iter().map(|&(_, times)| times));
-        let parents = drawn.use_parents.iter().map(|parent| parent + moved);
+        let parents = drawn.use_parents.iter().map(|&parent| here(parent));
         self.use_parents.extend(parents);
         if self.sites >= self.count_at {
-            self.count(span);
+            self.count(span.unwrap_or(self.instances[self.instance as usize].call));
         }
         true
     }
@@ -413,9 +594,11 @@ impl<'a> Ctx<'a> {
     /// Keep the nodes of a call for the equal ones after it.
     #[inline(never)]
     pub(super) fn end_call(&mut self, (hash, call): (u64, Call), nodes: &[Node]) {
-        if let Some(drawn) = self.end_draw(nodes) {
-            let calls = self.calls.drawn.entry(hash).or_default();
-            calls.push((Rc::new(call), drawn));
+        // A fill of its children can hold the nodes of a draw before it. An equal call has a draw
+        // of its own there.
+        let drawn = self.end_draw(nodes);
+        if let Some(drawn) = drawn.filter(|drawn| drawn.times.len() == drawn.instances.len()) {
+            self.calls.keep(hash, call, drawn);
         }
     }
 
@@ -448,11 +631,16 @@ impl<'a> Ctx<'a> {
         let instance = self.instances.len() as u32;
         let known = self.calls.declared.entry(hasher.finish()).or_default();
         let same = |d: &&Declared| d.component == index && d.reads == reads;
-        if let Some(first) = known.iter().find(same) {
-            self.shared.stand_in(&first.reads, &reads);
-            self.shared.declarations.push((instance, first.instance));
+        let apart = self.file.vnext().map(|v| &v.calls_apart_at);
+        let found = known.iter().filter(same).find_map(|first| {
+            let pairs = first.reads.spans(&reads);
+            (!keeps_apart(apart, &pairs)).then_some((first.number, first.instance, pairs))
+        });
+        if let Some((number, first, pairs)) = found {
+            self.stand_in(pairs);
+            self.shared.declarations.push((instance, first));
             self.repeats = true;
-            return (first.number, true);
+            return (number, true);
         }
         known.push(Declared {
             component: index,
@@ -472,6 +660,16 @@ impl<'a> Ctx<'a> {
         if let Owner::Arm { tag, .. } = owner {
             if known {
                 self.shared.regions.insert(tag);
+            }
+        }
+    }
+
+    /// Note that each first span stands for the second here.
+    pub(super) fn stand_in(&mut self, pairs: impl IntoIterator<Item = (Span, Span)>) {
+        for (at, other) in pairs.into_iter().filter(|(at, other)| at != other) {
+            self.shared.spans.entry(at).or_default().insert(other);
+            for draw in &mut self.drawing {
+                draw.stands.insert((at, other));
             }
         }
     }
