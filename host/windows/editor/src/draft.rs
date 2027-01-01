@@ -13,6 +13,8 @@ pub struct Sent {
     pub revision: u64,
     pub serial: u64,
     pub text: String,
+    /// The end of the last change, in UTF-16 units. The editor leaves its caret there.
+    pub caret: usize,
 }
 
 /// What the engine answers after each turn that involved the field.
@@ -190,6 +192,7 @@ impl Draft {
             revision: self.revision,
             serial: self.serial,
             text: self.text(),
+            caret: self.text.len() - self.waiting.last().map_or(0, |last| last.suffix),
         }
     }
 

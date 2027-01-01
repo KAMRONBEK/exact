@@ -3222,7 +3222,7 @@ The field’s `maxlength` limits the person, not this text. An insertion leaves 
 | `showPopover(id[, source=])`, `hidePopover(id)` | Opens and closes a popover. `source` is the ID of the element it opens beside. | Web, iOS, macOS, Windows, Linux |
 | `togglePopover(id[, source=])` | Opens a closed popover, or closes an open one. | Web, iOS, macOS, Windows, Linux |
 | `showPopover(id, source=, sourceRect=)`, `togglePopover(id, source=, sourceRect=)` | Points at a [rectangle in the source](interactions.md#popovers). Pass a `DOMRect` in points from the view's top left. | iOS, iPadOS, macOS, Windows |
-| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS |
+| `showPopover(id, source=, selectionStart=, selectionEnd=)` | Points at [words in a plain text field](interactions.md#popovers). Pass UTF-16 offsets. | iOS, iPadOS, macOS, Windows |
 | `openWindow(location[, reuse=])` | Opens a route in a window. It needs `routes`. | All five |
 | `close()` | Closes the window [that calls it](windows.md#what-each-host-does). | iOS, macOS, Android, Linux, Windows |
 | `showPane(route)`, `hidePane(route)` | Shows and [hides the list](navigation.md#hide-the-list) of a route with `split`. `route` is the literal name of that route, as in `hidePane("library")`. With three columns, only the first can hide. | Standalone iOS, macOS |

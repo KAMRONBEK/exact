@@ -243,6 +243,7 @@ pub(super) const COMMANDS: &[(&str, u64)] = &[
     ("showPopover", 2),
     ("togglePopover", 2),
     ("showPopover", 3),
+    ("showPopover", 4),
     ("togglePopover", 3),
     ("hidePopover", 1),
     ("hideWindow", 0),

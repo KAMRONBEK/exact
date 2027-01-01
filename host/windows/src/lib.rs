@@ -689,7 +689,7 @@ impl Program {
             #[cfg(feature = "shell")]
             ("showModal" | "close", 1) => false,
             #[cfg(feature = "tray")]
-            ("showPopover" | "togglePopover", 2 | 3) | ("hidePopover", 1) => false,
+            ("showPopover", 2..=4) | ("togglePopover", 2 | 3) | ("hidePopover", 1) => false,
             ("scrollIntoView", 7) if cfg!(feature = "list-seek") => false,
             #[cfg(feature = "range-text")]
             ("setRangeText", 2 | 4 | 5) if C::INPUTS != 0 => false,
@@ -1251,6 +1251,10 @@ impl<C: Sources> Display<C> {
         };
         #[cfg(any(feature = "fields", feature = "follow-end"))]
         let mut host = host;
+        #[cfg(all(windows, feature = "tray"))]
+        if let Some(labels) = labels.as_ref().filter(|_| host.points_at_text()) {
+            host.draws_text(Box::new(labels.measurer()));
+        }
         #[cfg(feature = "follow-end")]
         host.scroll_scale(dpi as f32 / 96.);
         Ok(Self {

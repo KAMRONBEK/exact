@@ -652,7 +652,9 @@ fn check_node_features(
             .collect();
         errors.push(error);
     }
-    if !matches!(target, "ios" | "macos") && exact_core_plan::native_tables::popover_range(plan) {
+    if !matches!(target, "ios" | "macos" | "windows")
+        && exact_core_plan::native_tables::popover_range(plan)
+    {
         let site = map.and_then(|map| {
             let actions = (0..plan.actions.len() as u32).map(ActionsId);
             map.call_sites(plan, actions, |op, id| {
@@ -671,6 +673,7 @@ fn check_node_features(
         error.file = site.map(|(file, _)| file.into());
         errors.push(error);
     }
+    errors.extend(caret_refusal(plan, target, map));
     errors.extend(value_refusals(plan, target, map));
     errors.extend(reorder_refusals(plan, target, map));
     errors.extend(status_place_refusals(plan, target, map));
@@ -705,6 +708,48 @@ fn check_node_features(
             errors.push(error);
         }
     }
+}
+
+/// A popover of iOS and macOS points at letters, so a range without one would open nothing.
+fn caret_refusal(plan: &Plan, target: &str, map: Option<&SourceMap>) -> Option<CompileError> {
+    use exact_plan_analysis::arguments::{forward, stack_effect};
+    if !matches!(target, "ios" | "macos") || !exact_core_plan::native_tables::popover_range(plan) {
+        return None;
+    }
+    // The number of each value on the stack, where it is written as one.
+    let join = |stack: &mut Vec<Option<f64>>, other: Vec<Option<f64>>| {
+        let pairs = stack.iter_mut().zip(other);
+        pairs.for_each(|(number, other)| *number = number.filter(|n| Some(*n) == other));
+        Some(())
+    };
+    let (id, pc) = plan.actions.iter().enumerate().find_map(|(id, action)| {
+        let code = exact_plan::bytecode::instructions_of(plan.code_at(action.body));
+        let mut found = None;
+        forward(code.map(Result::ok), join, |stack, op| {
+            let (taken, left) = stack_effect(plan, op)?;
+            let first = stack.len().checked_sub(taken)?;
+            if op.op == Opcode::Command
+                && plan.str(StrId(op.args[0] as u32)) == "showPopover"
+                && matches!(stack[first..], [Some(start), Some(end), _, _] if start == end)
+            {
+                found.get_or_insert(op.pc);
+            }
+            stack.truncate(first);
+            stack.extend(left.then(|| (op.op == Opcode::Number).then_some(op.number)));
+            Some(())
+        });
+        Some((ActionsId(id as u32), found?))
+    })?;
+    let site = map.and_then(|map| map.command(id, pc));
+    let mut error = CompileError::from(contract_lower::LowerError {
+        id: "type-popover-command",
+        span: site.map_or_else(Span::default, |(_, span)| span),
+        message: format!(
+            "On {target}, `showPopover` cannot point at the caret. Give it a `selectionStart` before its `selectionEnd`, or leave both out."
+        ),
+    });
+    error.file = site.map(|(file, _)| file.into());
+    Some(error)
 }
 
 pub(crate) fn check_saved_host_support(

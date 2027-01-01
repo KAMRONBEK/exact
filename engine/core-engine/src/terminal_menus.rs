@@ -72,6 +72,8 @@ pub struct Command {
     /// The part of its source beside which it stands: x, y, width and height from the source's
     /// upper left corner.
     pub part: Option<[f32; 4]>,
+    /// The UTF-16 range of the source's text that `part` is measured from.
+    pub range: Option<[u32; 2]>,
     /// Where that part last showed, in the window.
     pub shown: Option<[i32; 4]>,
 }
@@ -614,19 +616,24 @@ impl Menus {
                 return false;
             }
             if binding.opener == open.opener {
-                let part = binding.command.and_then(|c| c.part);
+                let Command { part, range, .. } = binding.command.unwrap_or_default();
                 let was = open.command.unwrap_or(Command {
                     before: open.returns(),
                     ..Command::default()
                 });
-                if was.part == part {
+                if (was.part, was.range) == (part, range) {
                     return false;
                 }
                 // Until the next frame it stands where the part before showed.
                 let shown = was.shown.filter(|_| part.is_some());
                 self.stack[i] = Binding {
                     parent: open.parent,
-                    command: Some(Command { part, shown, ..was }),
+                    command: Some(Command {
+                        part,
+                        range,
+                        shown,
+                        ..was
+                    }),
                     ..binding
                 };
                 return true;

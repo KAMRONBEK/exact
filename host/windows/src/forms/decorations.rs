@@ -7,11 +7,36 @@ pub(super) fn field<C: Sources>(
     node: u32,
     text: &str,
 ) -> Option<Box<[Decoration]>> {
-    let meta = host.companion().node(node)?;
-    let spans = meta.preferences.as_ref()?.decorations.as_deref()?;
     let palette = host.palette_at(node);
-    let value = host.given_value(node)?;
+    let inks = (palette.dark, palette.contrast().is_some());
     let several = multiline(host, node);
+    shown(host.companion(), node, text, inks, several)
+}
+
+/// The same for a part of the text that starts at `start`, where only the shape of the letters
+/// counts.
+#[cfg(all(windows, feature = "tray"))]
+pub(crate) fn shape(
+    view: &display::paint::View<'_>,
+    node: u32,
+    (part, start): (&str, usize),
+    several: bool,
+) -> Option<Box<[Decoration]>> {
+    let text = view.field_text(node);
+    let runs = shown(view.companion, node, text, (false, false), several)?;
+    visible(&runs, start, part, 255, false)
+}
+
+fn shown(
+    companion: &exact_core_engine::TerminalCompanion,
+    node: u32,
+    text: &str,
+    (dark, contrast): (bool, bool),
+    several: bool,
+) -> Option<Box<[Decoration]>> {
+    let meta = companion.node(node)?;
+    let spans = meta.preferences.as_ref()?.decorations.as_deref()?;
+    let value = meta.value.as_deref()?;
     let adjusted;
     let spans = if value == text {
         spans
@@ -19,16 +44,7 @@ pub(super) fn field<C: Sources>(
         adjusted = reconcile(value, text, several, spans);
         &adjusted
     };
-    Some(
-        runs(
-            text,
-            spans,
-            palette.dark,
-            palette.contrast().is_some(),
-            several,
-        )
-        .into_boxed_slice(),
-    )
+    Some(runs(text, spans, dark, contrast, several).into_boxed_slice())
 }
 
 /// Remove the same code units as fit before mapping a pending local edit.

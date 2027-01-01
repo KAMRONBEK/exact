@@ -330,6 +330,34 @@ component App:
       text state
 ```
 
+### Offer names at the caret
+
+Pass `selectionStart` and `selectionEnd` to `showPopover` to open a panel at words in an `input` or a `textarea`. Equal offsets point at the caret between two letters. Type `@` at the end of this note to choose a person:
+
+```contract
+component App:
+  state note = "Lunch with "
+  action write(v: string):
+    note = v
+    if v.endsWith("@"):
+      showPopover("people", source="note", selectionStart=v.length, selectionEnd=v.length)
+    else:
+      hidePopover("people")
+  action mention(name: string):
+    note = note + name + " "
+    hidePopover("people")
+  view:
+    column gap=12 padding=12:
+      textarea id="note" value=note input=write aria-label="Note" height=90
+      column id="people" popover="manual" padding=8 gap=4:
+        for name in ["Ana", "Sam"] key=name:
+          button name press=mention(name) retainFocus=true
+```
+
+`retainFocus` keeps the caret in the note while a person presses a name. The panel stands at the first line of the range that shows and follows it as the field or the page scrolls. It closes when the range scrolls out of view or the text no longer has it. Call `showPopover` again in `input` to move it with the text.
+
+The offsets count UTF-16 units, as [on the other platforms](../interactions.md#popovers). Password, search and color inputs, fields with `markup` and fields with `atoms` are refused.
+
 ## Add a menu bar
 
 Write `-exact-menu` on a button to repeat it in the window's menu bar:
@@ -782,7 +810,7 @@ $to.Dispose(); $copy.Dispose()
 | Video | [MP4 and HLS](#play-part-of-a-video), posters, playback of a part or a list of cuts, loops, `fastSeek`, and the events `play`, `playing`, `pause`, `seeked`, `ended`, `error`, `timeupdate`, `durationchange` and `ratechange` | Built-in controls and a separate `audio` element |
 | Documents | [`iframe`](#show-an-html-document) with an HTML file of the app, a `data:text/html` source or a [web page](#show-a-web-page), `reload`, `navigate`, `traverseHistory`, `stopLoading`, the [events of a web page](../contract-grammar.md#frames-and-canvases), and [messages](#exchange-messages-with-a-document) between a document's scripts and the app | The events of a web page on a document of the app, except `navigate` with `sandbox=""` |
 | Motion | `translate`, `rotate`, [`scale`](../motion.md#animate-a-change-with-transition), a 2D `transform` list and `transform-origin`. [`transition` and `keyframes`](#move-an-awning) play these transforms, [`visibility`](../motion.md#hide-a-panel-after-it-has-closed), `opacity` and `background-color`, also on exit. | Transitions and `keyframes` of other properties, `-exact-layout-transition`, `sharedElement`, 3D transforms, and `box-shadow`, `text-shadow` and `filter` without the [uniform renderer](#before-you-ship) |
-| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, fields, links and pictures other than a `symbol:` image in a button inside a system menu of the page, and `selectionStart` and `selectionEnd` in `showPopover` |
+| Dialogs | `dialog`, alerts, `showModal(id)`, `close(id)`, [hints](#show-a-hint), [panels, menus and submenus](#open-a-menu-from-a-button) from a button or with `showPopover`, `togglePopover` and `hidePopover`, their `toggle`, menus that `contextPopover` names, and menus of [icons](#put-an-icon-in-the-notification-area) | Submenus of an icon, and fields, links and pictures other than a `symbol:` image in a button inside a system menu of the page |
 | Commands | `copyText`, `openURL`, `saveFile` with text, [`showFile`](../../../@main/modules/BUILTINS.md#show-a-file) from a press, `setScheme`, [`setMode`](../forma.md#app-modes), [`setDial`](../forma.md#let-a-person-change-a-dial), [`setLocale`](../contract.md#translated-text), [`setSelectionRange` and `setRangeText`](../contract-grammar.md#focus-and-selection), `motion(id, then=action)`, `motion(transition="none")`, `focus`, `blur`, `scrollIntoView` with an `id` or with [the key of a row](../pitfalls.md#scrolling-to-a-row-does-nothing), `scrollBy`, `close()`, `hideWindow()`, `exitFullscreen()` and [`requestFullscreen()`](../windows.md#show-the-window-full-screen) for the window | `then=` in `scrollIntoView`, `setSelectionRange` with `then=` and `openWindow` |
 | Facts | `exactTime()`, `exactViewport()`, `exactPage()` (whose `platform` is `"windows"`), `exactFrames()` (`updates` and `late` are both `0`), `exactGeometry()` for `scroll.visibleKeys` alone, and `exactSurface()` in an app with a Rust `canvas` | `exactDelivery()`, `exactCanvasPerformance()`, `exactSurface()` without a Rust `canvas`, other `exactGeometry()` fields, and `prefersReducedResourceUsage` in `exactViewport()` |
 | Keys | [`keydown` and `keycapture`](../interactions.md#keyboard), [`focusin` and `focusout`](../contract-grammar.md#focus) from text fields, `aria-keyshortcuts`, [`tabindex`](../accessibility.md#focus), and the arrows in [toolbars and grids](../controls.md#toolbars-and-grids) and in [radio groups, listboxes and trees](../controls.md#tabs-and-segmented-choices) | `keyup` |

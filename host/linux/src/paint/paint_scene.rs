@@ -113,6 +113,7 @@ fn lift<const HARDWARE: bool>(
 }
 
 /// The visible part of the rectangle that an action named in its source, or where it last showed.
+/// A range of text that left the view has no place.
 pub fn part_of_source(
     command: &exact_core_engine::terminal_menus::Command,
     source: Rect,
@@ -127,7 +128,10 @@ pub fn part_of_source(
         Rect::snap(left, top, (x + w).ceil() - left, (y + h).ceil() - top),
     ];
     let mut parts = parts.into_iter().map(|part| part.intersect(visible));
-    let last = || command.shown.map(|[x, y, w, h]| Rect::new(x, y, w, h));
+    let last = || {
+        let shown = command.shown.filter(|_| command.range.is_none());
+        shown.map(|[x, y, w, h]| Rect::new(x, y, w, h))
+    };
     parts.find(|part| !part.is_empty()).or_else(last)
 }
 

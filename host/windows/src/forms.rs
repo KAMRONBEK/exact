@@ -56,6 +56,9 @@ pub struct Active {
     pub writing_suggestions: bool,
     /// Set for a field that hears `paste`: whether its action reads the HTML.
     pub pastes: Option<bool>,
+    /// The app opens a popover at a range of its text, so it has to hear how far a single line is
+    /// scrolled too.
+    pub points: bool,
     /// The page hears a key before this field. A password field never offers one.
     pub captures: bool,
     /// The visible part of the field's border box. A press on its padding
@@ -251,6 +254,8 @@ impl Forms {
                 }
             }
         }
+        #[cfg(feature = "tray")]
+        host.follow_ranges();
         Ok(())
     }
 
@@ -287,6 +292,8 @@ impl Forms {
             host.show_draft(node, self.fields[&node].ledger.text());
         }
         self.fields.retain(|_, form| mounted.contains(&form.field));
+        #[cfg(feature = "tray")]
+        host.forget_ranges(|node| self.fields.contains_key(&node));
         if *self.mounted != *mounted {
             self.mounted = mounted.into();
         }
@@ -347,6 +354,8 @@ impl Forms {
                 if let Some(form) = form.filter(|f| f.field == field && f.ledger.serial() == serial)
                 {
                     form.top = top;
+                    #[cfg(feature = "tray")]
+                    host.field_scrolled(field.node, top.at, top.hidden);
                     if let Some(caret) = caret.filter(|_| host.focused_field() == Some(field.node))
                     {
                         host.reveal_field_caret(field.node, caret);
@@ -494,6 +503,8 @@ impl Forms {
         if !fits(&sent.text, several) || sent.text.encode_utf16().count() > MOST {
             return Err("invalid text field edit".into());
         }
+        #[cfg(feature = "tray")]
+        host.field_edited(node, &sent.text, sent.caret);
         form.ledger.take(&sent);
         if marked {
             host.enter_marked(node, sent.text)?;
@@ -606,6 +617,7 @@ impl Forms {
             #[cfg(feature = "field-decorations")]
             decorations: decorations::field(host, node, &published.text),
             pastes: host.pastes(node),
+            points: points_at_text(host),
             published,
             outer: grid.rect(outer.rect.intersect(outer.clip)),
             clip,
@@ -725,6 +737,13 @@ impl Commands {
         }
         Ok(())
     }
+}
+
+fn points_at_text<C: Sources>(_host: &Host<C>) -> bool {
+    #[cfg(feature = "tray")]
+    return _host.points_at_text();
+    #[cfg(not(feature = "tray"))]
+    false
 }
 
 fn multiline<C: Sources>(host: &Host<C>, node: u32) -> bool {

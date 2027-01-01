@@ -114,6 +114,8 @@ pub struct PopoverCommand<'a> {
     pub source: Option<&'a str>,
     /// It names a part of its source.
     pub part: bool,
+    /// The part is a range of the text in a field.
+    pub range: bool,
 }
 
 pub fn opens_or_closes_popover(command: &str) -> bool {
@@ -145,6 +147,7 @@ pub fn popover_commands(plan: &Plan) -> Vec<PopoverCommand<'_>> {
                     target: names.next().flatten(),
                     source: names.next().flatten(),
                     part: taken > 2,
+                    range: taken > 3,
                 });
             }
             stack.truncate(first);

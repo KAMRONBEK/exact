@@ -966,7 +966,7 @@ pub(super) fn popover_args(
                             && infer(end, scope, shapes)? == Ty::Number
                             && offset(start)
                             && offset(end)
-                            && !matches!((start.as_ref(), end.as_ref()), (Expr::Number(a, _), Expr::Number(b, _)) if a >= b)
+                            && !matches!((start.as_ref(), end.as_ref()), (Expr::Number(a, _), Expr::Number(b, _)) if a > b)
                     }
                     [Expr::NamedArg(key, rect, _)] if key == "sourceRect" => {
                         super::frame_commands::is_dom_rect(infer(rect, scope, shapes)?)
@@ -981,7 +981,7 @@ pub(super) fn popover_args(
     }
     err(
         "type-popover-command",
-        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start < end <= text length."#,
+        r#"Use showPopover("definition"), togglePopover("definition") or hidePopover("definition"). To point at part of a source, use showPopover("definition", source="page", sourceRect=DOMRect(x=20, y=32, width=64, height=18)). Both showPopover and togglePopover accept source= alone or with sourceRect=. For a plain text editor, use showPopover("reading", source="sentence", selectionStart=start, selectionEnd=end) with integer UTF-16 offsets 0 <= start <= end <= text length. Equal offsets point at the caret on Windows, and iOS and macOS need start < end."#,
         span,
     )
 }

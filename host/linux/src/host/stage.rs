@@ -740,6 +740,8 @@ impl<
                         }
                     }
                     if self.focused_field() == Some(node) {
+                        #[cfg(feature = "field-ranges")]
+                        self.field_commanded(node, &command);
                         let generation = self.snapshot.item(node).unwrap().node.generation;
                         self.aimed.push(Aim::Focused(node, generation, command));
                     }

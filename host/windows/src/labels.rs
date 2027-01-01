@@ -8,6 +8,8 @@ mod kept;
 mod lines;
 #[cfg(exact_markdown_labels)]
 mod markdown;
+#[cfg(feature = "tray")]
+mod ranges;
 mod runs;
 #[cfg(feature = "forms")]
 mod scrolled;
@@ -244,6 +246,24 @@ pub(crate) fn line_box(
     Ok((height, lines[0].baseline + (height - natural) / 2.))
 }
 
+/// Give each line of a field the height and the baseline of `face`, whatever fonts it shows.
+fn even_lines(
+    measure: &Measurer,
+    layout: &IDWriteTextLayout,
+    face: &Face,
+    height: Option<f32>,
+) -> Result<f32> {
+    let (height, baseline) = line_box(
+        &measure.factory,
+        face,
+        height,
+        #[cfg(feature = "forms")]
+        measure.list(face)?.as_ref(),
+    )?;
+    unsafe { layout.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, height, baseline)? };
+    Ok(height)
+}
+
 // Split extra leading equally above and below the natural line.
 fn space_lines(layout: &IDWriteTextLayout, height: Option<f32>) -> Result<(Metrics, f32)> {
     let (height, gap) = height.map_or((None, 0.), exact_core::style_ir::named::line_and_room);
@@ -417,6 +437,11 @@ impl Labels {
         if self.layouts.len() > LAYOUTS {
             self.layouts.retain(|_, laid| laid.frame >= recent);
         }
+    }
+
+    #[cfg(feature = "tray")]
+    pub(crate) fn measurer(&self) -> Measurer {
+        self.measure.clone()
     }
 
     /// Use these metrics when creating the engine for this window.
@@ -640,15 +665,7 @@ impl Labels {
                 if label.field(view) {
                     // A hint in one line has the baseline of the text that replaces it.
                     let lead = if several { shown } else { face };
-                    let (height, baseline) = line_box(
-                        &self.measure.factory,
-                        &lead,
-                        style.height,
-                        #[cfg(feature = "forms")]
-                        self.measure.list(&lead)?.as_ref(),
-                    )?;
-                    let uniform = DWRITE_LINE_SPACING_METHOD_UNIFORM;
-                    layout.SetLineSpacing(uniform, height, baseline)?;
+                    even_lines(&self.measure, &layout, &lead, style.height)?;
                 }
                 if !body && !several {
                     layout.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;

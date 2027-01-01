@@ -60,7 +60,8 @@ pub struct Field {
     pub node: u32,
 }
 
-/// The first row a field shows. Text above it is scrolled out of view.
+/// The first row a field shows. Text above it is scrolled out of view. For a field of a single
+/// line, `hidden` is how much of the line is before the field's left edge.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Top {
     /// A UTF-16 position in that row.

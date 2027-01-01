@@ -780,6 +780,12 @@ impl Layout {
     }
 
     pub(super) fn top(&self) -> Result<Top> {
+        if let (None, [line]) = (self.wrap_width, self.paragraphs.as_slices().0) {
+            return Ok(Top {
+                at: 0,
+                hidden: -line.x / self.scale,
+            });
+        }
         let row = self.row(0.);
         let (cluster, _, _) = row.probe(0., 0.)?;
         // Font ascenders can put the hit box fractionally above the line.

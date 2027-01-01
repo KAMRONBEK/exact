@@ -86,9 +86,11 @@ fn a_popover_rect_needs_a_source_and_an_opening_command() {
 }
 
 #[test]
-fn popover_selection_requires_a_nonempty_editor_range() {
+fn popover_selection_requires_a_range_that_ascends() {
     let call = r#"showPopover("reading", source="sentence", selectionStart=v, selectionEnd=8)"#;
-    assert_eq!(refusal("number = 2", call), None);
+    for range in [call.into(), call.replace("=v", "=8")] {
+        assert_eq!(refusal("number = 2", &range), None, "{range}");
+    }
     let reversed = call.replace(
         "selectionStart=v, selectionEnd=8",
         "selectionEnd=8, selectionStart=v",
@@ -98,7 +100,6 @@ fn popover_selection_requires_a_nonempty_editor_range() {
         reversed.replace("=v", "=9"),
         call.replace("selectionStart=v, ", ""),
         call.replace(", selectionEnd=8", ""),
-        call.replace("=v", "=8"),
         call.replace("=v", "=-1"),
         call.replace("=v", "=2.5"),
         call.replace("=v", "=true"),

@@ -19,6 +19,27 @@ macro_rules! popover_page {
     };
 }
 
+/// The part of its source beside which an action opens a popover.
+#[cfg(feature = "popover-actions")]
+enum Part<'a> {
+    /// The fields of a `DOMRect`.
+    Area(&'a [Value]),
+    /// UTF-16 offsets into the text of a field.
+    #[cfg(feature = "field-ranges")]
+    Range([f64; 2]),
+}
+
+/// The rectangle of a `DOMRect` that has a place and a size.
+#[cfg(feature = "popover-actions")]
+fn record_area(fields: &[Value]) -> Option<[f32; 4]> {
+    let mut area = [0.; 4];
+    for (side, value) in area.iter_mut().zip(fields) {
+        *side = value.as_number()? as f32;
+    }
+    let [_, _, w, h] = area;
+    (w > 0. && h > 0. && area.iter().all(|side| side.is_finite())).then_some(area)
+}
+
 /// What `root` is as a panel. A GTK window without context menus admits none.
 fn panel(companion: &TerminalCompanion, root: u32) -> Option<&Panel> {
     let none = cfg!(all(feature = "desktop", not(feature = "context-menus")));
@@ -133,8 +154,12 @@ impl<
     /// Run `showPopover`, `hidePopover` or `togglePopover`.
     #[cfg(feature = "popover-actions")]
     pub(super) fn run_popover_command(&mut self, name: &str, arguments: &[Value]) {
-        let (area, arguments) = match arguments {
-            [Value::Record(area), rest @ ..] => (Some(area), rest),
+        let (part, arguments) = match arguments {
+            [Value::Record(area), rest @ ..] => (Some(Part::Area(area)), rest),
+            #[cfg(feature = "field-ranges")]
+            [Value::Number(start), Value::Number(end), rest @ ..] => {
+                (Some(Part::Range([*start, *end])), rest)
+            }
             _ => (None, arguments),
         };
         // The same action can have opened the dialog that holds the popover. The dialog takes
@@ -142,21 +167,35 @@ impl<
         self.show_dialogs();
         #[cfg(feature = "dialogs")]
         self.follow_dialogs();
-        let page = self.popover_page();
-        let (root, source) = match page.read(name, arguments) {
+        let (root, source) = match self.popover_page().read(name, arguments) {
             Some(Step::Show(root, source)) => (root, source),
             Some(Step::Close(depth)) => return self.dismiss_menu(depth),
             None => return,
         };
-        let part = area.map(|area| self.area(source?, area));
+        let mut range = None;
+        let part = part.map(|part| {
+            let source = source?;
+            let area = match part {
+                Part::Area(area) => record_area(area)?,
+                #[cfg(feature = "field-ranges")]
+                Part::Range(offsets) => {
+                    let whole = |at: f64| (at as u32 as f64 == at).then_some(at as u32);
+                    let [start, end] = offsets.map(whole);
+                    let offsets = [start?, end?];
+                    range = Some(offsets);
+                    self.range_part(source, offsets)?
+                }
+            };
+            self.area(source, area)
+        });
         if part == Some(None) {
             return;
         }
-        let Some(mut binding) = page.binding(root, source) else {
+        let Some(mut binding) = self.popover_page().binding(root, source) else {
             return;
         };
         if let Some(command) = &mut binding.command {
-            command.part = part.flatten();
+            (command.part, command.range) = (part.flatten(), range);
         }
         let around = self.focused_panel();
         let manual = |id| panel(&self.companion, id).is_some_and(|p| p.manual);
@@ -176,17 +215,9 @@ impl<
         self.told.ran(at, &before, &page);
     }
 
-    /// The rectangle of a `DOMRect` if some of it shows in `source`, by the painter's rounding.
+    /// `part` if some of it shows in `source`, by the painter's rounding.
     #[cfg(feature = "popover-actions")]
-    fn area(&self, source: u32, area: &[Value]) -> Option<[f32; 4]> {
-        let mut part = [0.; 4];
-        for (side, value) in part.iter_mut().zip(area) {
-            *side = value.as_number()? as f32;
-        }
-        let [_, _, w, h] = part;
-        if !(w > 0. && h > 0. && part.iter().all(|side| side.is_finite())) {
-            return None;
-        }
+    fn area(&self, source: u32, part: [f32; 4]) -> Option<[f32; 4]> {
         let (mut x, mut y) = (0., 0.);
         #[cfg(feature = "custom-sidebar")]
         let (w, h) = self.page_size();

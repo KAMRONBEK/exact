@@ -912,17 +912,18 @@ impl Editor {
         )
     }
 
-    /// Tell the painter where a field of several lines is scrolled to.
+    /// Tell the painter where a field of several lines is scrolled to. Tell an app that points at
+    /// text how far a single line is scrolled.
     unsafe fn report(&self, port: &Port, open: &Open) -> Result<()> {
         self.obey(port, open)?;
-        if !open.control.multiline {
+        if !open.control.multiline && !open.active.borrow().points {
             return Ok(());
         }
         let store = open.control.store();
         let Some(top) = store.top()? else {
             return Ok(());
         };
-        let caret = if open.follow.replace(false) {
+        let caret = if open.follow.replace(false) && open.control.multiline {
             store.field_caret()?
         } else {
             None

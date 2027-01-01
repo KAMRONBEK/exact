@@ -83,6 +83,8 @@ mod pictures;
 pub mod pointing;
 #[cfg(feature = "pull-refresh")]
 pub mod pull;
+#[cfg(feature = "field-ranges")]
+pub mod ranges;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -301,6 +303,9 @@ pub struct Host<
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "popover-actions")]
     told: popovers::Told,
+    /// Where the fields draw their text, in an app that opens a popover at a range of it.
+    #[cfg(feature = "field-ranges")]
+    ranges: Option<Box<ranges::Ranges>>,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.
