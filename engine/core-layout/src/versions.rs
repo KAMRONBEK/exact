@@ -609,6 +609,15 @@ impl CoreLayoutDriver {
         width: LayoutUnit,
         height: LayoutUnit,
     ) -> Result<Option<usize>, CoreFault> {
+        // While versions are stacked to be measured, the box can be taller than what it offers them.
+        let waiting = candidates.iter().find_map(|(id, _)| {
+            let version = self.versions()?.of.get(id)?;
+            match version.stand {
+                Stand::Wrapping(offered) => Some(offered),
+                _ => None,
+            }
+        });
+        let offered = waiting.unwrap_or(height);
         let mut first = candidates.len();
         let mut measuring = false;
         for (i, &(id, key)) in candidates.iter().enumerate() {
@@ -616,13 +625,11 @@ impl CoreLayoutDriver {
                 continue;
             };
             let tall = match version.wrapped {
-                Some((at, tall)) if at == [width, height] && version.stand == Stand::Hidden => tall,
+                Some((at, tall)) if at == [width, offered] && version.stand == Stand::Hidden => {
+                    tall
+                }
                 _ if matches!(version.stand, Stand::Shown | Stand::Wrapping(_)) => {
                     let tall = self.outer_size(id, key, width)?.height;
-                    let offered = match version.stand {
-                        Stand::Wrapping(before) => before,
-                        _ => height,
-                    };
                     let measurement = Some(([width, offered], tall));
                     if version.wrapped != measurement {
                         version.wrapped = measurement;
@@ -631,7 +638,7 @@ impl CoreLayoutDriver {
                     tall
                 }
                 _ => {
-                    version.stand = Stand::Wrapping(height);
+                    version.stand = Stand::Wrapping(offered);
                     self.stand(id, version)?;
                     measuring = true;
                     continue;

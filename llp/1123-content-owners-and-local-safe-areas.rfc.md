@@ -125,7 +125,8 @@ inset in two cases:
   opens. If it settles, the page keeps those
   insets. Where more than one inset fits the box, a page opened in the
   same window can settle on another, so turning a device and back can
-  leave such a box in another place.
+  leave such a box in another place. An edit beside such a box can show
+  the same difference.
 - Where a change elsewhere ends the loop without moving or resizing the
   box, it keeps its larger inset. A page opened in that state gives it a
   smaller one.

@@ -870,6 +870,27 @@ fn a_limit_of_a_version_does_not_follow_the_box() {
     }
 }
 
+/// The box is as high as the version that it shows, and higher while it measures the edited one. The
+/// other hidden version has not changed.
+#[test]
+fn an_edit_in_one_hidden_version_keeps_what_another_measured() {
+    let vertical = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(2));
+    for edited in [3, 4] {
+        let (mut s, ids) = blocks(&[
+            (0, LayoutKind::Container, &[vertical]),
+            (1, LayoutKind::Container, &[height(20)]),
+            (1, LayoutKind::Container, &[height(30)]),
+            (1, LayoutKind::Container, &[height(40)]),
+            (1, LayoutKind::Container, &[height(5)]),
+        ]);
+        let heights = |s: &CoreSession| [1, 2, 3, 4, 5].map(|i| rect(s, ids[i]).height / 64);
+        assert_eq!(heights(&s), [20, 20, 0, 0, 0]);
+        s.turn(|t| t.set_layout_style(ids[edited], site(&[height(50)])))
+            .unwrap();
+        assert_eq!(heights(&s), [20, 20, 0, 0, 0], "version {edited}");
+    }
+}
+
 #[test]
 fn a_peer_keeps_its_fallback_while_a_long_label_is_measured_again() {
     let group = (StylePropId::VIEW_THAT_FITS, StyleValue::Keyword(3));
