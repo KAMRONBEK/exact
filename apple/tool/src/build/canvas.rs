@@ -46,6 +46,7 @@ pub(super) struct Configuration {
     pub(super) accessibility_actions: bool,
     pub(super) access_focus: bool,
     pub(super) focus_pairs: bool,
+    pub(super) control_events: bool,
     pub(super) access_disabled: bool,
     pub(super) choice_keys: bool,
     pub(super) press_detail: bool,
@@ -141,12 +142,14 @@ impl Configuration {
         let press_detail = resident || plan.needs_press_detail();
         let box_transforms = resident || exact_core_link::plan_uses_box_lists(plan);
         let access_focus = crate::selection::accessibility_focus(plan);
+        let control_events = resident || crate::selection::control_events(plan);
         let pointer_events = resident || exact_core_plan::pointer_events(plan);
         let context_events = resident || crate::selection::context_events(plan);
         let field_events = press_detail
             || pointer_events
             || context_events
             || access_focus
+            || control_events
             || field_change
             || field_submit
             || field_keys
@@ -235,6 +238,7 @@ impl Configuration {
             accessibility_actions: exact_core_plan::accessibility_actions(plan),
             access_focus,
             focus_pairs: plan.reads_focus_pairs(),
+            control_events,
             access_disabled: crate::selection::access_disabled(plan),
         }
     }

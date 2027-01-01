@@ -406,6 +406,7 @@ impl swift_hooks::SwiftHooks {
 
     pub(super) fn reads_input_rows(&self) -> bool {
         self.press_detail
+            || self.control_events
             || self.alerts
             || self.hrefs
             || self.file_drops

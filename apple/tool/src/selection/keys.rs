@@ -18,12 +18,41 @@ pub(crate) fn custom_controls(plan: &Plan) -> bool {
         .any(|node| custom_control(plan, &node, native_kind(plan, &node)))
 }
 
+fn keyboard_control(plan: &Plan, node: &NodesRow) -> bool {
+    let kind = native_kind(plan, node);
+    matches!(kind, Some(Kind::Button | Kind::Checkbox | Kind::Switch))
+        || custom_control(plan, node, kind)
+}
+
 pub(crate) fn keyboard_controls(plan: &Plan, named: bool) -> bool {
+    plan.nodes
+        .iter()
+        .any(|node| (!named || has_prop(plan, &node, PropId::Id)) && keyboard_control(plan, &node))
+}
+
+/// A listener on a field beside a button cannot hear the button. Follow
+/// component calls and slot fills just as the admission check does.
+pub(crate) fn control_events(plan: &Plan) -> bool {
+    use EventKind::{Blur, Focus, Focusin, Focusout};
+    if !plan
+        .handlers
+        .iter()
+        .any(|h| matches!(h.event, Focus | Blur | Focusin | Focusout))
+    {
+        return false;
+    }
+    let mut cache = Default::default();
+    let mounts = exact_core_plan::Mounts::<{ u32::MAX }>::new(plan, &mut cache);
+    let bubbles = |node: &NodesRow| handles(plan, node, Focusin) || handles(plan, node, Focusout);
     plan.nodes.iter().any(|node| {
-        let kind = native_kind(plan, &node);
-        (!named || has_prop(plan, &node, PropId::Id))
-            && (matches!(kind, Some(Kind::Button | Kind::Checkbox | Kind::Switch))
-                || custom_control(plan, &node, kind))
+        keyboard_control(plan, &node)
+            && (handles(plan, &node, Focus)
+                || handles(plan, &node, Blur)
+                || bubbles(&node)
+                || mounts
+                    .ancestors(&node)
+                    .iter()
+                    .any(|&id| bubbles(&plan.node(id))))
     })
 }
 

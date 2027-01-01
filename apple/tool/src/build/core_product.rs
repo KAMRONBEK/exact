@@ -432,6 +432,8 @@ impl Selected {
         }
         self.config.uikit.control_focus =
             self.links_every_reader(resident) || selection::keyboard_controls(plan, false);
+        self.config.uikit.control_events =
+            self.links_every_reader(resident) || selection::control_events(plan);
         self.config.choice_keys = self.links_every_reader(resident) || selection::choice_keys(plan);
         self.config.apple_backdrop =
             super::scene_headers::holds_backdrops(plan, self.links_every_reader(resident));

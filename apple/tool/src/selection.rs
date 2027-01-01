@@ -1111,8 +1111,8 @@ pub use access::{
 };
 mod keys;
 pub(crate) use keys::{
-    canvas_keyboard, custom_controls, key_box, key_canvas, keyboard_controls, separator_base,
-    separator_keys, window_keys,
+    canvas_keyboard, control_events, custom_controls, key_box, key_canvas, keyboard_controls,
+    separator_base, separator_keys, window_keys,
 };
 
 fn appearance_none(plan: &Plan, node: &NodesRow) -> bool {

@@ -318,6 +318,7 @@ fn selected_archive_keeps_other_session_features_and_isolates_the_cache() {
             accessibility_actions: false,
             access_focus: false,
             focus_pairs: false,
+            control_events: false,
             access_disabled: false,
             choice_keys: mask & 4_194_304 != 0,
             press_detail: mask & 2048 != 0,
@@ -600,6 +601,7 @@ fn resident_rust_flags_match_the_uikit_host() {
             assert!(flags.contains("exact_popovers"));
             assert!(flags.contains("exact_advisory"));
             assert!(flags.contains("exact_access_focus"));
+            assert!(flags.contains("exact_control_events"));
             assert_eq!(flags.contains("exact_ios_development"), development);
             assert_eq!(flags.contains("exact_preview_clock"), development);
             assert_eq!(flags.contains("'exact_app_calls'"), kind.calls());
@@ -1331,4 +1333,29 @@ fn embedded_combobox_links_the_option_reader() {
         .required_sources
         .iter()
         .any(|p| p.ends_with("accessibility/Combobox.swift")));
+}
+
+#[test]
+fn session_archives_publish_pane_listeners_without_key_routes() {
+    for listener in ["", "focusin=enter"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state active = false
+  action enter:
+    active = true
+  view:
+    column {listener}:
+      button "Open" press=enter
+"#
+        ))
+        .unwrap();
+        let selected = SessionArchive::for_plan(&plan, false, None).unwrap_or_default();
+        for catalogue in ["rust-native", "rust-admission"] {
+            let (_, _, args) = selected.recipe("out", "aarch64-apple-ios", catalogue, "shown");
+            let flags = args.join(" ");
+            assert!(!flags.contains("exact_key_routes"));
+            assert_eq!(flags.contains("exact_control_events"), !listener.is_empty());
+            assert_eq!(flags.contains("-control-events"), !listener.is_empty());
+        }
+    }
 }

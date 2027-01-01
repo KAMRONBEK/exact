@@ -1,51 +1,76 @@
 import ObjectiveC
 import UIKit
 
-/// Names the other element of each focus event of a field, as its node and generation.
-///
-/// UIKit ends one editing session before it begins the next, in the same call. A loss waits for that
-/// gain, for the next input or for the end of the run loop turn.
+/// The editing delegate and the keyboard focus system can report the same move in either order.
+/// Keep the visit on the session and hold the loss only until the gain, next input or end of turn.
 @MainActor private final class FocusPairs {
   private static let key = unsafeBitCast(FocusPairs.self, to: UnsafeRawPointer.self)
-  /// The element that the focus just left, and the event that it still owes if it listens.
-  var left: (node: String, event: NativeTarget?)?
+
+  struct Visit: Equatable {
+    let id: UInt32
+    let generation: UInt32
+    let surface: Bool
+    var name: String { "\(id) \(generation)" }
+  }
+
+  private var active: Visit?
+  private var left: (visit: Visit, event: NativeTarget?)?
 
   static func of(_ host: SessionView) -> FocusPairs? {
     objc_getAssociatedObject(host, key) as? FocusPairs
   }
 
-  static func leave(_ host: SessionView, _ node: String, _ event: NativeTarget?) {
-    settleFocusLoss(host)
-    let pairs = of(host) ?? FocusPairs()
-    objc_setAssociatedObject(host, key, pairs, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
-    pairs.left = (node, event)
-    DispatchQueue.main.async { [weak host] in
-      if let host { settleFocusLoss(host) }
+  static func change(
+    _ host: SessionView, _ id: UInt32, _ event: NativeTarget?, _ kind: SceneNativeEvent,
+    surface: Bool = false
+  ) {
+    guard let node = host.snapshot?.node(id) else { return }
+    let visit = Visit(id: id, generation: node.generation, surface: surface)
+    let pairs: FocusPairs
+    if let existing = of(host) {
+      pairs = existing
+    } else {
+      pairs = FocusPairs()
+      objc_setAssociatedObject(host, key, pairs, .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    }
+    if kind == .focus {
+      pairs.enter(host, visit, event)
+    } else {
+      // A live responder may already be editing when observation starts. A late loss
+      // must not replace another visit or its pending exit.
+      let responder = surface || node.kind == SceneKind.field.rawValue
+      guard
+        pairs.active == visit
+          || responder && pairs.left == nil && (pairs.active == nil || pairs.active?.id == id)
+      else { return }
+      pairs.active = nil
+      pairs.left = (visit, event)
+      DispatchQueue.main.async { [weak host] in
+        if let host { settleFocusLoss(host) }
+      }
     }
   }
 
-  func settle(_ host: SessionView, to next: String? = nil) {
+  private func enter(_ host: SessionView, _ visit: Visit, _ event: NativeTarget?) {
+    guard active != visit else { return }
+    // When the gain arrives first, finish the live visit now. Its late loss cannot end this one.
+    if let previous = active, let scene = host.snapshot, let node = scene.node(previous.id),
+      host.views[previous.id]?.window != nil,
+      scene.acceptsTarget(previous.id, generation: previous.generation)
+    {
+      let heard = !previous.surface && node.flags & SceneFlag.fieldBlur != 0
+      left = (previous, heard ? scene.nativeTarget(previous.id) : nil)
+    }
+    active = visit
+    let from = left?.visit.name ?? ""
+    settle(host, to: visit.name)
+    if let event { host.nativeInput(event, .focus, value: from) }
+  }
+
+  func settle(_ host: SessionView, to next: String = "") {
     guard let left else { return }
     self.left = nil
-    if let event = left.event {
-      host.nativeInput(event, .blur, value: next ?? host.focusedNode(after: event.target.node))
-    }
-  }
-}
-
-extension SessionView {
-  fileprivate func focusNode(_ id: UInt32) -> String {
-    snapshot?.node(id).map { "\(id) \($0.generation)" } ?? ""
-  }
-
-  /// A fullscreen route detaches the session view. The field stays in the presented window.
-  fileprivate func focusedNode(after id: UInt32) -> String {
-    var view = (views[id]?.window ?? window).flatMap { KeyboardHost.firstResponder(in: $0) }
-    while let shown = view {
-      if let id = UInt32(exactly: shown.tag), views[id] === shown { return focusNode(id) }
-      view = shown.superview
-    }
-    return ""
+    if let event = left.event { host.nativeInput(event, .blur, value: next) }
   }
 }
 
@@ -53,26 +78,17 @@ extension SessionView {
   FocusPairs.of(host)?.settle(host)
 }
 
-/// Sends the focus event of a field with its other element. `target` is nil if nothing hears it.
 @MainActor func pairFocus(
   _ host: SessionView, _ id: UInt32, _ target: NativeTarget?, _ kind: SceneNativeEvent
 ) -> Bool {
-  let node = host.focusNode(id)
-  guard kind == .focus else {
-    FocusPairs.leave(host, node, target)
-    return true
-  }
-  let pairs = FocusPairs.of(host)
-  let from = pairs?.left?.node ?? ""
-  pairs?.settle(host, to: node)
-  if let target { host.nativeInput(target, .focus, value: from) }
+  FocusPairs.change(host, id, target, kind)
   return true
 }
 
-/// A canvas or box that takes keys gives up the focus. It hears no focus event of its own.
-@MainActor func leaveFocus(_ host: SessionView, _ view: UIView) {
+/// A key surface can be the other element, but receives no focus event of its own.
+@MainActor func surfaceFocus(_ host: SessionView, _ view: UIView, _ entered: Bool) {
   guard view.isFirstResponder, let id = UInt32(exactly: view.tag), host.views[id] === view else {
     return
   }
-  FocusPairs.leave(host, host.focusNode(id), nil)
+  FocusPairs.change(host, id, nil, entered ? .focus : .blur, surface: true)
 }

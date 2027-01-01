@@ -524,10 +524,10 @@ fn pane_focus_requires_non_editor_events() {
 
 component Pane(paneId: string, enter: action(string)):
   view:
-    column focusin=enter(paneId):
+    column focusin=enter(paneId) focusout=enter(""):
       button "Open" tabindex=0
 "#;
-    for host in ["web", "macos"] {
+    for host in ["web", "macos", "ios"] {
         let out = check_focus(host, app);
         assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
     }
@@ -536,20 +536,22 @@ component Pane(paneId: string, enter: action(string)):
         "button \"Open\" tabindex=0",
         "input aria-label=\"Filter\"\n      button \"Submit\"",
     );
-    for host in ["ios", "android", "linux", "windows"] {
+    for host in ["android", "linux", "windows"] {
         let out = check_focus(host, app);
-        assert!(
-            out.findings.iter().any(|f| f.message.contains("focusin")
-                && f.message.contains("press")
-                && f.range.as_ref().is_some_and(|r| r.line == 13)),
-            "{host} {:?}",
-            out.findings
-        );
-        if host != "windows" {
-            for form in [&field, &mixed] {
-                let out = check_focus(host, form);
-                assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
-            }
+        for name in ["focusin", "focusout"] {
+            assert!(
+                out.findings.iter().any(|f| f.message.contains(name)
+                    && f.message.contains("press")
+                    && f.range.as_ref().is_some_and(|r| r.line == 13)),
+                "{host} {:?}",
+                out.findings
+            );
+        }
+    }
+    for host in ["ios", "android", "linux"] {
+        for form in [&field, &mixed] {
+            let out = check_focus(host, form);
+            assert_eq!(out.verdict, Verdict::Pass, "{host} {:?}", out.findings);
         }
     }
 }

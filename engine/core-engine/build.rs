@@ -145,6 +145,7 @@ fn main() {
     println!("cargo:rustc-check-cfg=cfg(exact_mac_first_click)");
     println!("cargo:rustc-check-cfg=cfg(exact_choice_keys)");
     println!("cargo:rustc-check-cfg=cfg(exact_control_focus)");
+    println!("cargo:rustc-check-cfg=cfg(exact_control_events)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_key_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_focus_groups)");
     println!("cargo:rustc-check-cfg=cfg(exact_mac_swipes)");

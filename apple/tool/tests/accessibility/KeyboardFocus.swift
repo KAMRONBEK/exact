@@ -24,7 +24,7 @@ private final class GridPress: UIPress {
 
 extension AccessibilityChecks {
   func checkKeyboardFocus(_ host: SessionView, _ scene: Snapshot) {
-    if step == 33 {
+    if step == 34 {
       guard let titles = MainActor.assumeIsolated({ OpenMenu.of(host)?.items.map(\.title) })
       else { return poll() }
       if titles != ["Add"] { failures.append("Expected the Add menu") }
@@ -186,6 +186,11 @@ extension AccessibilityChecks {
             implementation, "q@:")
         }
       }
+      // The delegate may first report the end of an already active edit.
+      if let field = host.views.values.first(where: { $0 is UITextField }) as? TextInputView {
+        host.textInputFocus(field, focused: false)
+        MainActor.assumeIsolated { settleFocusLoss(host) }
+      }
       step = 1
       fallthrough
     case 1:
@@ -256,9 +261,50 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputHome, "Lose")
       press("Lose", key: " ")
     case 8:
+      let visits = scene.all.map { scene.text($0) }.first { $0.hasPrefix("Visits") }
+      if visits
+        != "Visits -edit>? outside +a<before -a>b* +b<a* -b>a* +a<b* -a>c* +c<a* -c>d inside"
+      {
+        failures.append("Unexpected pane focus events: \(visits ?? "none")")
+      }
       expect("Remain")
       if !individualStop("Remain", beside: "Skip") || host.gridCommands != nil {
         failures.append("Kept the Tab stop after the toolbar became a group")
+      }
+      guard let field = host.views.values.first(where: { $0 is UITextField }) as? TextInputView,
+        let box = host.views.values.compactMap({ $0 as? KeyBox }).first(where: {
+          $0.canBecomeFirstResponder
+        }),
+        focus("First")
+      else {
+        failures.append("Missing field, key box or first button")
+        return finish()
+      }
+      // Deliver the editing callbacks on either side of the keyboard move.
+      host.textInputFocus(field, focused: true)
+      if !focus("Second") { failures.append("Could not focus Second") }
+      host.textInputFocus(field, focused: false)
+      host.textInputFocus(field, focused: true)
+      host.textInputFocus(field, focused: false)
+      if !focus("First") { failures.append("Could not return to First") }
+      // Explicit blur must not start a visit on the button UIKit still remembers.
+      host.textInputFocus(field, focused: true)
+      host.textInputFocus(field, focused: false)
+      host.applyFocusCommand(3, 0)
+      if !focus("Second") { failures.append("Could not return to Second") }
+      if !box.becomeFirstResponder() { failures.append("The key box refused focus") }
+      if !box.resignFirstResponder() { failures.append("The key box refused to resign") }
+      MainActor.assumeIsolated { settleFocusLoss(host) }
+      waitingFor = scene.header.revision
+      step += 1
+      poll()
+    case 9:
+      let visits = scene.all.map { scene.text($0) }.first { $0.hasPrefix("Visits") }
+      let expected =
+        "-a>edit +edit<a -edit>b inside +b<edit -b>edit +edit<b -edit>a inside +a<edit"
+        + " -a>edit +edit<a -edit>? outside +b<? -b>pad inside"
+      if visits?.hasSuffix(expected) != true {
+        failures.append("Unexpected mixed focus events: \(visits ?? "none")")
       }
       priority("1", "3")
       guard focus("1"), let keys = window as? KeyWindow,
@@ -280,7 +326,7 @@ extension AccessibilityChecks {
       }
       expect("3")
       poll()
-    case 9:
+    case 10:
       let heard = scene.all.map { scene.text($0) }.first { $0.hasPrefix("ArrowRight") }
       if heard != "ArrowRightday-3" {
         failures.append("Expected one Right on day 3, heard \(heard ?? "nothing")")
@@ -332,7 +378,7 @@ extension AccessibilityChecks {
       move(UIKeyCommand.inputEnd, "6", .control)
       move(UIKeyCommand.inputUpArrow, "3")
       press("3")
-    case 10:
+    case 11:
       expect("6")
       expectLeft("5", of: "4")
       expectLeft("6", of: "5")
@@ -397,9 +443,9 @@ extension AccessibilityChecks {
         return finish()
       }
       fallthrough
-    case 11...15:
-      let name = ["Lock", "Fade", "Block", "Hide", "Disable", "Ungroup"][step - 10]
-      if step > 10 {
+    case 12...16:
+      let name = ["Lock", "Fade", "Block", "Hide", "Disable", "Ungroup"][step - 11]
+      if step > 11 {
         expect(name)
         paint(name, [255, 0, 0])
         if observer() != nil {
@@ -427,12 +473,12 @@ extension AccessibilityChecks {
         if control(name)?.focusEffect == nil { failures.append("Missing system ring on \(name)") }
       }
       press(name)
-    case 16:
+    case 17:
       if !individualStop("Ungroup", beside: "Disable") {
         failures.append("Kept the Tab group after the grid became a group")
       }
       press("Sheet")
-    case 17:
+    case 18:
       guard !host.dialogues.moving, focus("Cancel"), tab("Remove"), let remove = control("Remove")
       else { return poll() }
       if focus("Bold") { failures.append("Focus left the sheet") }
@@ -458,7 +504,11 @@ extension AccessibilityChecks {
       paint("Legal", [0, 255, 0])
       if !focus("Remove") { failures.append("Could not return to Remove") }
       press("Remove")
-    case 18:
+    case 19:
+      let visits = scene.all.map { scene.text($0) }.first { $0.hasPrefix("Visits") }
+      if visits?.contains("-cancel>remove*") != true {
+        failures.append("Unexpected sheet focus events: \(visits ?? "none")")
+      }
       expect("Done")
       if observer() != nil { failures.append("Kept the touch observer after removal") }
       guard focus("Cancel"), tab("Done"), let done = control("Done") else {
@@ -467,10 +517,10 @@ extension AccessibilityChecks {
       }
       line(done, -2, [0, 255, 255])
       press("Done")
-    case 19:
+    case 20:
       guard !host.dialogues.moving, focus("Action"), tab("Tile") else { return poll() }
       press("Show deck")
-    case 20:
+    case 21:
       guard let card = control("Card"), focus("Start"), tab("Card") else { return poll() }
       expect("Card")
       if card.focusGroupIdentifier == nil || card.focusGroupPriority == .ignored {
@@ -478,7 +528,7 @@ extension AccessibilityChecks {
       }
       removedControl = card
       press("Card", key: " ")
-    case 21:
+    case 22:
       if observer() != nil { failures.append("Kept the observer after removing Card") }
       if removedControl?.layer.animationKeys()?.contains(where: { $0.hasPrefix("exact.hover.") })
         == true
@@ -486,7 +536,7 @@ extension AccessibilityChecks {
         failures.append("Kept focus paint on the pooled card")
       }
       press("Start")
-    case 22:
+    case 23:
       for name in ["Apply", "Visible", "Enabled"] {
         if (control(name)?.focusGroupPriority ?? .ignored) == .ignored {
           failures.append("Missing Tab priority after revealing \(name)")
@@ -505,17 +555,17 @@ extension AccessibilityChecks {
       }
       move(UIKeyCommand.inputRightArrow, "Mark")
       press("Mark", key: " ")
-    case 23...26:
-      let status = "Mark \(step == 23) Mute \(step == 25)"
+    case 24...27:
+      let status = "Mark \(step == 24) Mute \(step == 26)"
       if !scene.all.contains(where: { scene.text($0) == status }) {
         failures.append("Expected \(status) at step \(step)")
       }
       switch step {
-      case 23: return press("Mark", key: "\r")
-      case 24:
+      case 24: return press("Mark", key: "\r")
+      case 25:
         move(UIKeyCommand.inputRightArrow, "Mute")
         return press("Mute", key: " ")
-      case 25: return press("Mute", key: "\r")
+      case 26: return press("Mute", key: "\r")
       default: break
       }
       guard let plain = control("Plain"), let finishButton = control("Finish") else {
@@ -561,14 +611,14 @@ extension AccessibilityChecks {
       step += 1
       move(" ", "Cola")
       poll()
-    case 27:
+    case 28:
       priority("Cola", "Coffee")
       move(UIKeyCommand.inputHome, "Tea")
       waitingFor = scene.header.revision
       step += 1
       move("\r", "Tea")
       poll()
-    case 28:
+    case 29:
       priority("Tea", "Cola")
       guard focus("Folder") else {
         failures.append("No tree focus")
@@ -578,14 +628,14 @@ extension AccessibilityChecks {
       step += 1
       move(UIKeyCommand.inputLeftArrow, "Folder")
       poll()
-    case 29:
+    case 30:
       move(UIKeyCommand.inputLeftArrow, "Notes")
       move(UIKeyCommand.inputRightArrow, "Folder")
       waitingFor = scene.header.revision
       step += 1
       move(UIKeyCommand.inputRightArrow, "Folder")
       poll()
-    case 30:
+    case 31:
       if !host.views.values.contains(where: {
         $0 is UITextField && $0.accessibilityLabel == "Fruit, suggestions, 1 result"
       }) {
@@ -601,7 +651,7 @@ extension AccessibilityChecks {
         return finish()
       }
       press("Stale")
-    case 31:
+    case 32:
       expect("Ready")
       if !focus("East") { failures.append("Could not focus East") }
       move(UIKeyCommand.inputLeftArrow, "Middle")

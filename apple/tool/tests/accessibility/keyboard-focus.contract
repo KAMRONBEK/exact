@@ -36,6 +36,14 @@ component Home(visitId: string):
   state start = 0
   state firstWeek = true
   state stage = 0
+  state visits = "Visits"
+  action enter(e: FocusEvent):
+    visits = visits + " +" + e.target + "<" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
+  action exitPane(e: FocusEvent):
+    visits = visits + " -" + e.target + ">" + (e.relatedTarget ?? "?") + (e.within ? "*" : "")
+  action outer(e: FocusEvent):
+    if e.target == "c" || e.target == "edit" || e.relatedTarget == some("pad"):
+      visits = visits + (e.within ? " inside" : " outside")
   action lose:
     missing = true
     focus("next")
@@ -80,28 +88,31 @@ component Home(visitId: string):
           input type="checkbox" switch bind=sound aria-label="Sound"
         if start < 3:
           link "Help" href="https://example.com"
-        button "Next" press=next
+        button "Next" id="before" press=next
       row role=(missing ? "group" : "toolbar") aria-label="Actions":
         if !missing:
           button "Lose" press=lose
         button "Skip" id="next" disabled=missing press=next
         button "Remain" press=next
-      row gap=10:
-        row role="toolbar" aria-label="History" direction="rtl":
+      text visits
+      row gap=10 focusout=outer:
+        row role="toolbar" aria-label="History" direction="rtl" focusin=enter focusout=exitPane:
           column inert=(start >= 1):
             button "Inert" press=next
           column opacity=(start >= 2 ? 0 : 1):
             button "Transparent" press=next
           button "Blocked" pointer-events=(start >= 3 ? "none" : "auto") press=next
           button "Hidden" display="none" press=next
-          button "First" press=next
+          button "First" id="a" press=next
           button "Unavailable" disabled=true press=next
-          button "Second" press=next
-          button "Third" press=next
+          button "Second" id="b" appearance="none" press=next
+          button "Third" id="c" press=next
         column role="toolbar" aria-label="Align" aria-orientation="vertical":
-          button "Top" press=next
+          button "Top" id="d" press=next
           button "Middle" press=next
           button "Bottom" press=next
+        input id="edit" aria-label="Search" width=60 focusin=enter focusout=exitPane
+        view id="pad" focusin=enter focusout=exitPane role="group" aria-label="Keys" width=28 height=30 tabindex=0 keydown=hear
       column role="grid" aria-label="Files" direction="rtl":
         row role="row":
           row role="gridcell":
@@ -163,13 +174,13 @@ component Home(visitId: string):
           :focus-visible:
             outline="thin solid #ff00ff"
       dialog id="sheet" aria-label="Choices" width="100%" height=280:
-        row padding=40 gap=16 color="#00ffff":
+        row padding=40 gap=16 color="#00ffff" focusout=exitPane:
           column role="listbox" aria-label="Paper":
             button "Letter" role="option" press=leave
             button "Legal" role="option" appearance="none" class=Tool press=leave
-          button "Cancel" press=leave
+          button "Cancel" id="cancel" press=leave
           if !hide:
-            button "Remove" appearance="none" width=96 height=44 press=hideButton:
+            button "Remove" id="remove" appearance="none" width=96 height=44 press=hideButton:
               :focus-visible:
                 background-color="light-dark(#00ff00, #0000ff)"
                 outline="4px solid light-dark(#ff00ff, #ffff00)"

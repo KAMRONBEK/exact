@@ -779,7 +779,7 @@ impl<const SELECT: u32> Sites<SELECT> {
         };
         #[cfg(exact_native)]
         let flags = if flags & exact_scene::flag::EDITABLE != 0
-            || cfg!(any(exact_mac_focus, exact_key_routes))
+            || cfg!(any(exact_mac_focus, exact_key_routes, exact_control_events))
                 && flags & exact_scene::flag::FOCUSABLE != 0
         {
             crate::submit::focus_flags(self, core, row, site, flags)

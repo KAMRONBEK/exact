@@ -1268,6 +1268,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             drag_results: bound,
             access_focus: bound,
             focus_pairs: bound,
+            control_events: bound,
             access_disabled: bound,
             images: bound,
             ..Default::default()
@@ -1312,6 +1313,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
             let dir = args.windows(2).find(|a| a[0] == "--target-dir").unwrap();
             // The name of the checkout can hold a suffix too.
             let dir = Path::new(&dir[1]).file_name().unwrap().to_str().unwrap();
+            assert_eq!(dir.contains("-control-events"), bound, "{dir}");
             for suffix in [
                 "-secrets",
                 "-localized",
@@ -1349,6 +1351,7 @@ fn origin_archives_select_their_readers_and_spacing_from_the_envelope() -> Resul
                 ("exact_drag_results", bound),
                 ("exact_access_focus", bound),
                 ("exact_focus_pairs", bound),
+                ("exact_control_events", bound),
                 ("exact_access_disabled", bound),
                 ("exact_native", bound),
                 ("exact_vectors", bound),

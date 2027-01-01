@@ -22,11 +22,13 @@ final class KeyCanvas: SceneCanvas, KeySurface, UITextInput {
   override func becomeFirstResponder() -> Bool {
     inputAssistantItem.leadingBarButtonGroups = []
     inputAssistantItem.trailingBarButtonGroups = []
-    return super.becomeFirstResponder()
+    guard super.becomeFirstResponder() else { return false }
+    keys.focus(true)
+    return true
   }
 
   override func resignFirstResponder() -> Bool {
-    keys.leaving()
+    keys.focus(false)
     keys.release()
     return super.resignFirstResponder()
   }

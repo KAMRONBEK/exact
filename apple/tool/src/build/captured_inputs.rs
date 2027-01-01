@@ -57,6 +57,7 @@ impl CapturedInputs {
             || exact_core_link::plan_uses_refresh(plan)
             || plan.handlers.iter().any(|h| match h.event {
                 Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
+                Focus | Blur | Focusin | Focusout => true,
                 Accessibilityfocuschange | ExactDetentChange | Selectionchange => true,
                 Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend | Load
                 | Error | Message | Atompress => true,

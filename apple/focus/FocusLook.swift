@@ -156,13 +156,6 @@ extension SessionView {
     }
   }
 
-  override func didUpdateFocus(
-    in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator
-  ) {
-    super.didUpdateFocus(in: context, with: coordinator)
-    updateKeyboardLook(context.nextFocusedItem, heading: context.focusHeading)
-  }
-
   func updateKeyboardLook(_ next: (any UIFocusItem)?, heading: UIFocusHeading) {
     if let look = keyboardLook, look.control !== next { look.clear() }
     // A focus command or recovery has no heading. Grid commands mark their move explicitly.

@@ -9,6 +9,7 @@ impl SwiftHooks {
         self.focus_pairs = reloadable || plan.reads_focus_pairs();
         self.custom_controls = reloadable || selection::custom_controls(plan);
         self.control_focus = reloadable || selection::keyboard_controls(plan, false);
+        self.control_events = reloadable || selection::control_events(plan);
         self.choice_keys = reloadable || selection::choice_keys(plan);
         self.toolbar_keys = self.control_focus && (reloadable || selection::page_toolbars(plan));
         self.grid_keys =
@@ -19,6 +20,17 @@ impl SwiftHooks {
         self.press_pointer = reads("MouseEvent", "pointerType");
         self.key_caps = reads("KeyboardEvent", caps);
         self.press_caps = reads("MouseEvent", caps);
+    }
+
+    pub(in crate::build) fn link_focus_pairs(
+        &self,
+        files: &mut Vec<std::path::PathBuf>,
+        key_surface: bool,
+    ) {
+        // UIKit can announce a field's gain before the old control's loss.
+        let mixed = self.control_events && self.field;
+        let pairs = self.focus_pairs && (self.field || self.control_events && key_surface);
+        files.swift(mixed || pairs, "focus/FocusPairs");
     }
 
     pub(in crate::build) fn link_control_focus(

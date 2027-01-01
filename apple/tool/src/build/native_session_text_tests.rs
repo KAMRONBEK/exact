@@ -354,6 +354,90 @@ component App:
 }
 
 #[test]
+fn only_keyboard_controls_with_a_listener_link_the_focus_observer() {
+    use crate::build::captured_inputs::CapturedInputs;
+    for (view, observes) in [
+        (r#"button "Open""#, false),
+        (r#"button "Open" focusin=go"#, true),
+        (
+            r#"column focusout=go:
+      button "Open" appearance="none""#,
+            true,
+        ),
+        (
+            r#"column focusin=go:
+      input aria-label="Name""#,
+            false,
+        ),
+        (
+            r#"column:
+      input aria-label="Name" focusin=go
+      button "Open""#,
+            false,
+        ),
+    ] {
+        let plan = plan(view);
+        let bindings = host_without("").emit(&plan).unwrap();
+        let linked = |name: &str| bindings.required_sources.iter().any(|s| s.ends_with(name));
+        assert_eq!(linked("ControlEvents.swift"), observes, "{view}");
+        assert_eq!(
+            bindings.required_cfgs.contains(&"exact_control_events"),
+            observes,
+            "{view}"
+        );
+        assert_eq!(
+            bindings.swift.contains("didUpdateFocus"),
+            observes,
+            "{view}"
+        );
+        if observes {
+            assert!(linked("NativeInput.swift"));
+            assert!(
+                CapturedInputs::for_plan(&plan, false, false, false, false)
+                    .unwrap()
+                    .shown
+            );
+        }
+    }
+}
+
+#[test]
+fn a_button_can_name_a_key_box_as_the_other_element_without_an_editor() {
+    for (other, pairs) in [
+        ("text \"Note\"", false),
+        ("view tabindex=0 keydown=hear", true),
+    ] {
+        let page = contract::compile(&format!(
+            r#"component App:
+  state last = ""
+  action left(e: FocusEvent):
+    last = e.relatedTarget ?? ""
+  action hear(key: string):
+    last = key
+  view:
+    column focusout=left:
+      button "Open"
+      {other}
+"#
+        ))
+        .unwrap();
+        let bindings = super::Host::default()
+            .heading()
+            .button()
+            .native_hints()
+            .accessibility()
+            .field_keys()
+            .command_drain()
+            .emit(&page)
+            .unwrap();
+        let linked = |name: &str| bindings.required_sources.iter().any(|s| s.ends_with(name));
+        assert!(linked("ControlEvents.swift"));
+        assert_eq!(linked("KeySurface.swift"), pairs);
+        assert_eq!(linked("FocusPairs.swift"), pairs);
+    }
+}
+
+#[test]
 fn embedded_plain_areas_use_the_same_lines_as_standalone_editors() {
     let field = || {
         super::Host::default()

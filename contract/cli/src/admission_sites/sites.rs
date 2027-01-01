@@ -507,7 +507,7 @@ impl SourceMap {
             ));
         }
         use exact_plan::EventKind::{Focusin, Focusout, Press};
-        if target != "macos"
+        if !matches!(target, "macos" | "ios")
             && plan
                 .handlers
                 .iter()
@@ -550,7 +550,7 @@ impl SourceMap {
                         .or_else(|| self.node(index).map(|(_, (s, _))| s))
                     {
                         errors.push(refusal("lower-attr-tag", span, format!(
-                                "`{target}` cannot deliver `{name}` from a non-field control. Select the pane explicitly with `press` or target macOS or web."
+                                "`{target}` cannot deliver `{name}` from a non-field control. Select the pane explicitly with `press` or target iOS, macOS or web."
                             )));
                     }
                 }

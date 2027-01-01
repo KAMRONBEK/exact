@@ -33,7 +33,7 @@ pub(super) fn emit_uikit(
     hover: bool,
     focus: bool,
     companion: bool,
-    content: bool,
+    hooks: &super::swift_hooks::SwiftHooks,
     files: &mut Vec<PathBuf>,
     header: &mut String,
     swift: &mut String,
@@ -47,6 +47,30 @@ pub(super) fn emit_uikit(
         );
     }
     files.swift(hover || focus, "hover/HoverLook");
+    if focus || hooks.control_events {
+        files.swift(hooks.control_events, "keyboard/ControlEvents");
+        for (class, host) in [("SessionView", "self."), ("SceneContent", "host?.")] {
+            if class == "SceneContent" && !hooks.scene_content {
+                continue;
+            }
+            *swift += &format!(
+                r#"extension {class} {{
+  override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {{
+    super.didUpdateFocus(in: context, with: coordinator)
+"#
+            );
+            if focus {
+                *swift += &format!("    {host}updateKeyboardLook(context.nextFocusedItem, heading: context.focusHeading)\n");
+            }
+            if hooks.control_events {
+                *swift += &format!(
+                    "    {host}controlFocusChanged(context, in: self, pairs: {})\n",
+                    hooks.focus_pairs
+                );
+            }
+            *swift += "  }\n}\n";
+        }
+    }
     if !focus {
         return;
     }
@@ -63,15 +87,6 @@ func focusFeedback(_ scene: Snapshot, _ id: UInt32, _ paint: UnsafeMutablePointe
 }}
 "#
     );
-    if content {
-        swift.push_str(r#"extension SceneContent {
-  override func didUpdateFocus(in context: UIFocusUpdateContext, with coordinator: UIFocusAnimationCoordinator) {
-    super.didUpdateFocus(in: context, with: coordinator)
-    host?.updateKeyboardLook(context.nextFocusedItem, heading: context.focusHeading)
-  }
-}
-"#);
-    }
 }
 
 pub fn emit(companion: bool, header: &mut String, swift: &mut String) {

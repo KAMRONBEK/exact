@@ -1559,7 +1559,9 @@ children sends both events. In the window, declare one
 Derive `canDuplicate` from the active selection alone. A read-only note
 disables Duplicate even when a writable folder remains selected. On hosts
 without row focus events, select the pane explicitly with `press`. On iOS,
-Android and Linux a listener on a group that contains both fields and
+the same pane listeners hear text fields and controls that take keyboard
+focus. Tapping a button sends no button focus event. On Android and Linux
+a listener on a group that contains both fields and
 buttons receives events from its fields only. Put a listener on each
 pane for a separate check of its targets. Windows rejects both events.
 
