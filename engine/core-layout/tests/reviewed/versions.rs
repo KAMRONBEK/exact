@@ -870,6 +870,28 @@ fn a_limit_of_a_version_does_not_follow_the_box() {
     }
 }
 
+/// Two boxes share a row. When the wide first version of one leaves, the other has room for its own.
+#[test]
+fn a_version_that_leaves_makes_room_in_the_box_beside_it() {
+    let row = (
+        StylePropId::DISPLAY,
+        StyleValue::Display(exact_core::style_ir::Display::Flex),
+    );
+    let (mut s, ids) = blocks(&[
+        (0, LayoutKind::Container, &[row]),
+        (1, LayoutKind::Container, &[CHOOSES]),
+        (2, LayoutKind::Container, &[width(60), height(10)]),
+        (2, LayoutKind::Container, &[height(5)]),
+        (1, LayoutKind::Container, &[CHOOSES]),
+        (5, LayoutKind::Container, &[width(200), height(10)]),
+        (5, LayoutKind::Container, &[width(40), height(5)]),
+        (5, LayoutKind::Container, &[height(5)]),
+    ]);
+    assert_eq!(rect(&s, ids[3]).height, 0);
+    s.turn(|t| t.remove(ids[6])).unwrap();
+    assert_eq!(rect(&s, ids[3]), in_px(0, 0, 60, 10));
+}
+
 /// The box is as high as the version that it shows, and higher while it measures the edited one. The
 /// other hidden version has not changed.
 #[test]

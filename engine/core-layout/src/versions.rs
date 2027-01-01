@@ -315,19 +315,31 @@ impl CoreLayoutDriver {
         settle: bool,
     ) -> Result<bool, CoreFault> {
         let mut changed = false;
+        let boxes = self.choosing();
+        let shows = |id| {
+            self.nodes
+                .find(&slot_key(id))
+                .is_some_and(|m| m.participates)
+        };
         // Both measurements stack versions. A sibling may get less room than it will
         // after the choice, so no choice in this layout binds the next one.
-        let measuring = self.versions().is_some_and(|state| {
+        let mut measuring = self.versions().is_some_and(|state| {
             state.of.iter().any(|(&id, version)| {
-                matches!(version.stand, Stand::Measured | Stand::Wrapping(_))
-                    && matches!(self.nodes.find(&slot_key(id)), Some(meta) if meta.participates)
+                matches!(version.stand, Stand::Measured | Stand::Wrapping(_)) && shows(id)
             })
+        });
+        // Nor beside a box whose first version has left: it gets the width of the next one.
+        measuring |= boxes.iter().any(|&(_, owner, key)| {
+            let first = self
+                .versions_of(key)
+                .first()
+                .and_then(|v| self.width_of(v.0));
+            self.versions().and_then(|s| s.boxes.get(&owner)) != Some(&first) && shows(owner)
         });
         let mut outdated = BTreeSet::new();
         // Whether a box has to choose after the version around it has left its natural width.
         let mut waiting = false;
         // Finish each group before an enclosing version reads its height.
-        let boxes = self.choosing();
         for level in boxes.chunk_by(|a, b| a.0 == b.0).rev() {
             let mut groups = BTreeMap::<_, Group>::new();
             for &(_, owner, key) in level.iter().rev() {
