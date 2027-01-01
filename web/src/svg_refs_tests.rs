@@ -206,6 +206,13 @@ component Sky(night: bool):
 "#;
     for development in [false, true] {
         let html = page(view, development);
+        let gradients: Vec<_> = html.split("<linearGradient ").skip(1).collect();
+        assert_eq!(gradients.len(), 4, "{html}");
+        for gradient in gradients {
+            let (_, id) = gradient.split_once("id=\"").unwrap();
+            let fill = format!("fill:url(#{});\"></rect>", id.split_once('"').unwrap().0);
+            assert_eq!(count(&html, &fill), 1, "{fill} in {html}");
+        }
         component_dom::run(
             &component_dom::extract_scripts(&html),
             r##"
@@ -276,6 +283,59 @@ fn a_clip_needs_a_clip_path_with_its_id() {
             panic!("{findings:?}")
         };
         assert!(why.contains(&format!("clip-path names {id:?}")), "{why}");
+    }
+}
+
+#[test]
+fn a_changing_reference_to_a_copy_refuses_a_script_address() {
+    let drawing = |href: &str| {
+        format!(
+            "      svg width=40 height=40:\n        path id=\"mark\" d=\"M0 0h10v40h-10z\"\n        use href={href}\n"
+        )
+    };
+    // The first drawing keeps the authored id, so only the second has a rewritten reference.
+    let view = format!(
+        "  state on = true\n  action turn:\n    on = !on\n  view:\n    column:\n      button \"Turn\" press=turn\n{}{}",
+        drawing("\"#mark\""),
+        drawing("(on ? \"#mark\" : \"javascript:alert(1)\")"),
+    );
+    for development in [false, true] {
+        let html = page(&view, development);
+        component_dom::run(
+            &component_dom::extract_scripts(&html),
+            r##"
+const all = node => [node, ...node.children.flatMap(all)];
+const links = () => all(root).map(node => node.getAttribute('href')).filter(Boolean);
+const before = links();
+if (before.length !== 2 || before[0] === before[1]) throw Error(before.join());
+buttons(root)[0].onclick(ev());
+if (links().join() !== before.join()) throw Error(links().join());
+"##,
+        );
+    }
+}
+
+#[test]
+fn only_a_definition_that_a_drawing_names_has_a_row_key_for_urls() {
+    let view = |fill: &str| {
+        format!(
+            r#"  state names = ["a"]
+  action turn:
+    names = ["b"]
+  view:
+    column:
+      button "Turn" press=turn
+      for name in names key=name:
+        svg width=40 height=40:
+          linearGradient id="wash":
+            stop offset=0 stop-color="red"
+          rect width=40 height=40 fill="{fill}"
+"#
+        )
+    };
+    for (fill, keys) in [("red", 0), ("url(#wash)", 2)] {
+        let html = page(&view(fill), false);
+        assert_eq!(count(&html, ".replaceAll('%',':')"), keys, "{html}");
     }
 }
 

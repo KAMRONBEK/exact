@@ -2,6 +2,7 @@
 use super::super::property_owner;
 use super::{binding, literal, Printer};
 use crate::{expr::Scope, plan::Plan, resource::quote};
+use exact_core_engine::SsrInstanceStep;
 use exact_kernel_style::PropId;
 use exact_plan::{bytecode::Instruction, ArmsId, Code, NodesId, Opcode, RegionKind, Value};
 use std::collections::{BTreeMap, BTreeSet};
@@ -59,10 +60,7 @@ pub(crate) fn reserved_alert_id(plan: &Plan, ids: &Scope, arm: Option<ArmsId>, c
     reserved
 }
 
-type MountedView = (
-    exact_core_engine::SsrViewId,
-    Vec<exact_core_engine::SsrInstanceStep>,
-);
+type MountedView = (exact_core_engine::SsrViewId, Vec<SsrInstanceStep>);
 
 #[derive(Default)]
 pub(crate) struct MountedIds {
@@ -76,11 +74,11 @@ pub(crate) struct MountedIds {
 pub(crate) struct MountedViews(std::cell::OnceCell<BTreeMap<usize, Vec<MountedView>>>);
 
 impl MountedViews {
-    /// The views of `target` in the rows and arms of `path`.
+    /// The views of `target` in the rows of `path`. A branch in a row can hold the target alone.
     pub(crate) fn around(
         &self,
         runner: &exact_core_engine::DevStyleSnapshot,
-        path: &[exact_core_engine::SsrInstanceStep],
+        path: &[SsrInstanceStep],
         target: usize,
     ) -> Vec<exact_core_engine::SsrViewId> {
         let by_site = self.0.get_or_init(|| {
@@ -92,7 +90,11 @@ impl MountedViews {
         });
         let views = by_site.get(&target).into_iter().flatten();
         views
-            .filter_map(|(view, scope)| path.starts_with(scope).then_some(*view))
+            .filter_map(|(view, scope)| {
+                let is_row = |step: &_| matches!(step, SsrInstanceStep::Row { .. });
+                let rows = scope.iter().rposition(is_row).map_or(0, |last| last + 1);
+                path.starts_with(&scope[..rows]).then_some(*view)
+            })
             .collect()
     }
 
@@ -219,7 +221,7 @@ pub(crate) fn row_id(plan: &Plan, from: usize, site: usize, name: &str) -> (Stri
         format!("encodeURIComponent(JSON.stringify({keys}))")
     };
     // A browser decodes `%` in the fragment of a URL but not in an id.
-    if crate::svg_refs::in_rows(plan, site) {
+    if crate::svg_refs::referred(plan, site) {
         key.push_str(".replaceAll('%',':')");
     }
     let site = crate::svg_refs::leader(plan, site);

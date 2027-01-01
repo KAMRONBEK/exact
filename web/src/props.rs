@@ -1026,11 +1026,6 @@ pub(crate) fn expression_scoped(
             return Ok(script_attribute("id", &crate::resource::quote(&copy)));
         }
     }
-    if id == PropId::Href && ns == super::nodes::SVG {
-        if let Some(href) = crate::svg_refs::live_href(plan, site, code) {
-            return Ok(script_attribute("href", &href));
-        }
-    }
     if id == PropId::AlertPart {
         let part: String =
             serde_json::from_str(value).map_err(|_| "alertPart needs a compiler literal")?;
@@ -1045,7 +1040,12 @@ pub(crate) fn expression_scoped(
     {
         return Ok(String::new());
     }
-    let mut value = if inert(id) {
+    let copy = (id == PropId::Href && ns == super::nodes::SVG)
+        .then(|| crate::svg_refs::live_href(plan, site, code))
+        .flatten();
+    let mut value = if let Some(href) = copy {
+        href
+    } else if inert(id) {
         value.to_owned()
     } else {
         retained()?

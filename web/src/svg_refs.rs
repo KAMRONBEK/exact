@@ -247,8 +247,13 @@ pub(crate) fn clip(plan: &Plan, name: &str) -> Result<String, String> {
 }
 
 /// Whether rows give this element of a drawing an id each.
-pub(crate) fn in_rows(plan: &Plan, site: usize) -> bool {
+fn in_rows(plan: &Plan, site: usize) -> bool {
     drawn(plan, site) && idref::repeated_site(plan, site)
+}
+
+/// Whether a drawing refers to this element.
+pub(crate) fn referred(plan: &Plan, site: usize) -> bool {
+    definitions(plan).leaders.contains_key(&site)
 }
 
 /// Whether a drawing refers to a definition that each row has.
