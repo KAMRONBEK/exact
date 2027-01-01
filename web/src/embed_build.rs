@@ -720,8 +720,8 @@ const __url=id=>'url("#'+CSS.escape(__named(id))+'")';
 const __drawing=el=>{
   const href=el.ownerSVGElement&&el.getAttribute('href');
   if(href?.startsWith('#')){
-    const next='#'+__named(href.slice(1));
-    if(next!==href)el.setAttribute('href',next);
+    const id=href.slice(1),next=__named(id);
+    if(next!==id)el.setAttribute('href','#'+next);
   }
   const css=el.getAttribute('style');
   if(css?.includes('url(')){

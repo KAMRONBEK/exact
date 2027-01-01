@@ -1181,7 +1181,7 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-Declare a `font` outside any component. Exact checks every declaration. The plan includes every face of each family a style can select. A drawing surface can request any declared family by name, so its plan keeps them all.
+Declare a `font` outside any component. Exact checks every declaration and ships every face of it, also when no style selects the family: a canvas, a module or your own style sheet can ask for it by name. Remove the declaration to leave its files out.
 
 Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 

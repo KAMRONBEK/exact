@@ -484,7 +484,7 @@ fn lower_with_sites(
     types: &contract_types::Types,
     full_ex: &contract_syntax::Expanded,
     carried_rows: &[Attr],
-    (asset_root, targets, original): (Option<&Path>, Vec<icons::Target>, Option<&Plan>),
+    (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
     capture: CaptureSites,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
@@ -643,19 +643,10 @@ fn lower_with_sites(
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
             l.anchors.check()?;
-            // A drawing surface can request any declared face by name.
-            if !l.b.plan().surfaces.is_empty() {
-                for font in &file.fonts {
-                    l.single_family(&font.name);
-                }
-            } else if let Some(full) = original {
-                // A caller can exclude a view arm. Keep the fonts of every
-                // checked arm so an edit can reuse their published files.
-                for family in &full.families {
-                    if family.faces.len > 0 {
-                        l.single_family(full.str(family.name));
-                    }
-                }
+            // A canvas, a module's element or the site's own style sheet can ask for a
+            // declared family by name, which no style of the view shows.
+            for font in &file.fonts {
+                l.single_family(&font.name);
             }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",

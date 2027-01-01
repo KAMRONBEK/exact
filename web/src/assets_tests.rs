@@ -848,7 +848,7 @@ fn shared_action_calls_supply_images_without_component_frames() {
 }
 
 #[test]
-fn finite_font_choices_publish_the_inline_stacks_and_only_their_files() {
+fn finite_font_choices_publish_the_inline_stacks_and_each_declared_file() {
     let publish = |value: &str| {
         let source = format!(
             r#"font "Unused" = "assets/Unused.ttf"
@@ -909,8 +909,8 @@ component Label(family: Face):
         .keys()
         .filter(|path| path.ends_with(".woff2"))
         .collect::<Vec<_>>();
-    assert_eq!(fonts.len(), 2, "{fonts:?}");
-    for family in ["One", "Two"] {
+    assert_eq!(fonts.len(), 3, "{fonts:?}");
+    for family in ["One", "Two", "Unused"] {
         assert!(fonts
             .iter()
             .any(|p| p.starts_with(&format!("assets/{family}."))));

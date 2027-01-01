@@ -799,7 +799,7 @@ mod svg_cost {
                             &checked.types,
                             &checked.expanded,
                             &[],
-                            (None, Vec::new(), None),
+                            (None, Vec::new()),
                             crate::sites::CaptureSites::None,
                             crate::Profile::Web,
                             None,

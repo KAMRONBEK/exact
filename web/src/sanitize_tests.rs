@@ -273,7 +273,19 @@ fn lint_publisher_source(path: &std::path::Path, text: &str) -> Result<(), Strin
         ] {
             if let Some((_, rhs)) = compact.split_once(pat) {
                 let is_href = !pat.ends_with('(') || rhs.contains("href");
-                if is_href && !rhs.starts_with("routeHref(") && !rhs.starts_with("$href(") {
+                // `#` before one name is the address of an element of the page, never a script.
+                let fragment = rhs
+                    .strip_prefix("'#'+")
+                    .and_then(|rest| rest.split_once(')'))
+                    .is_some_and(|(id, _)| {
+                        id.chars()
+                            .all(|c| c.is_ascii_alphanumeric() || "_$".contains(c))
+                    });
+                if is_href
+                    && !fragment
+                    && !rhs.starts_with("routeHref(")
+                    && !rhs.starts_with("$href(")
+                {
                     return Err(format!(
                         "{}:{}: unguarded {pat}: {line}",
                         path.display(),
@@ -475,6 +487,9 @@ fn publisher_lint_has_zero_unguarded_href_or_raw_script_or_style_writes() {
         "removing escape_inline_style from output.rs must fail lint"
     );
     for (name, bad) in [
+        ("raw_attribute_href.js", "el.setAttribute('href',next);"),
+        ("late_hash.js", "el.setAttribute('href',next+'#');"),
+        ("hash_choice.js", "el.setAttribute('href','#'+a?b:c);"),
         (
             "raw_script.rs",
             "format!(\"<script>const x = {user};</script>\")",
