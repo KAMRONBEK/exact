@@ -99,6 +99,7 @@ pub(crate) fn finish(
     except: &[&str],
     app: &Path,
     modules: &modules::Modules,
+    editor: Option<&str>,
 ) -> Result<(), String> {
     if files.remove(WORKER).is_some() {
         let later = left_out(files, assets, except, app, modules)?;
@@ -106,6 +107,16 @@ pub(crate) fn finish(
             .iter()
             .map(|(name, bytes)| (name.as_str(), format!("{:x}", Sha256::digest(bytes))))
             .collect();
+        // A stored response includes the ancestor policy. Keep the content digest
+        // first for integrity, and version only documents when the editor changes.
+        if let Some(editor) = editor {
+            let suffix = format!("-{}", crate::chunk_api::digest(editor.as_bytes()));
+            for (file, key) in &mut known {
+                if file.ends_with(".html") {
+                    key.push_str(&suffix);
+                }
+            }
+        }
         for file in crate::assets::published(assets) {
             known.insert(&file.path, file.digest.clone());
         }
@@ -116,12 +127,13 @@ pub(crate) fn finish(
             true => String::new(),
             false => format!(",later={}", serde_json::json!(later)),
         };
+        let script = select_template(include_str!("offline.js"), "preview", editor.is_some());
         let worker = format!(
             "const files={},table={}{list};\n{}{}",
             serde_json::json!(known),
             String::from_utf8_lossy(table),
             include_str!("../serve/route-pattern.js").replace("export ", ""),
-            select_template(include_str!("offline.js"), "later", !later.is_empty())
+            select_template(&script, "later", !later.is_empty())
         );
         files.insert(WORKER.into(), worker.into_bytes());
     }

@@ -409,8 +409,15 @@ address. If a reverse proxy serves the preview at another address, set
 EXACT_DEV_PUBLIC_URL=https://preview.example.com/ exact dev web --port 8765
 ```
 
-The variable changes only the address that the command prints and opens. It
-takes an `http` or `https` URL. A blank value keeps the default, and the server
+`EXACT_DEV_PUBLIC_URL` sets the address the command prints and opens. When
+previews use a separate port, it also lets that URL's origin frame them.
+The command prints the full list of editor origins when the preview port
+opens. It includes `localhost` and `127.0.0.1` on the editor port. With
+`--lan` it also includes this computer's private and link-local IPv4
+addresses on that port. Restart the command if an address changes.
+Rewriting `Host` at the proxy leaves the list unchanged.
+
+Use an `http` or `https` URL. A blank value keeps the default. The server
 refuses to start with any other value.
 
 Without `--lan`, the server still listens only on loopback. Run the proxy on
@@ -428,7 +435,7 @@ the same computer and configure it for the server's request checks:
 - Serve the preview at the root of the host. Pages ask `/__exact_dev/version`
   when to reload.
 
-An app with [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
+An app that uses [`web_previews.paths`](INTERACTIONS.md#preview-your-own-pages-at-several-sizes)
 has a second port, the next free one after `--port`. Forward another public
 origin to it by the same rules, and set `EXACT_DEV_PREVIEW_URL` to that origin:
 
@@ -437,9 +444,13 @@ EXACT_DEV_PUBLIC_URL=https://preview.example.com/ \
 EXACT_DEV_PREVIEW_URL=https://stories.example.com/ exact dev web --port 8765
 ```
 
-Give the two origins the same parent domain, as here. This port also accepts a
-frame whose `Sec-Fetch-Site` is `same-site`, but answers 403 if it is
-`cross-site`.
+Give the two origins the same parent domain, as here. Use hostnames without
+underscores so the browser can match both origins in the Content Security
+Policy. If a save adds the first such preview and either hostname is invalid,
+the server reports the error and keeps serving the previous build.
+
+The preview port also accepts a frame whose `Sec-Fetch-Site` is `same-site`,
+but answers 403 if it is `cross-site`.
 
 ### Open without a connection
 

@@ -143,9 +143,28 @@ function viewPolicies(bytes) {
   return policies;
 }
 
+// Validate against the site's checked policies, including the exact script hashes.
+// Only a listener configured for the published frame origin can select this list.
+function previewPolicies(result, policies, previewOrigin) {
+  const {paths, editor} = result.web_previews ?? {};
+  const valid = value => typeof value === 'string' && /^https:\/\/[a-z0-9-]+(?:\.[a-z0-9-]+)*(?::[0-9]+)?$/.test(value)
+    && URL.canParse(value) && new URL(value).origin === value;
+  if (!valid(paths) || !valid(editor) || paths === editor || paths !== previewOrigin) {
+    throw Error('The preview origin must match web_previews.paths in the publication');
+  }
+  const previews = new Map(Object.entries(result.preview_policies ?? {}));
+  if (!policies.size || previews.size !== policies.size) throw Error('Invalid recorded preview policies');
+  for (const [file, policy] of policies) {
+    if (previews.get(file) !== policy.replace("; frame-ancestors 'self'", "; frame-ancestors " + editor)) {
+      throw Error('Invalid recorded preview policy for ' + file);
+    }
+  }
+  return previews;
+}
+
 /** The adjacent build envelope records the served files and the policy of each split document.
  *  The two can move together: the digests tie them, not the folder that the build wrote. */
-export function staticPublication(dist) {
+export function staticPublication(dist, {previewOrigin} = {}) {
   const record = dist + '.json';
   let envelope;
   try {
@@ -479,6 +498,7 @@ export function staticPublication(dist) {
     }
   }
 
+  const headers = previewOrigin === undefined ? policies : previewPolicies(result, policies, previewOrigin);
   return async target => {
     if (!target?.startsWith('/') || target.startsWith('//')) return {status: 404};
     // A static redirect can retire a spelling that no route may capture.
@@ -531,6 +551,6 @@ export function staticPublication(dist) {
     if (await realpath(localPath) !== localPath) throw Error('Invalid publication file ' + file);
     const body = await readFile(localPath);
     if (sha256(body) !== files.get(file)) throw Error('Publication file has changed: ' + file);
-    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: policies.get(file), permissions: HTML.test(file) ? permissions : undefined}};
+    return {status, found: {route: '/' + file, body, hash: Buffer.from(files.get(file), 'hex'), policy: headers.get(file), permissions: HTML.test(file) ? permissions : undefined}};
   };
 }

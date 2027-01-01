@@ -16,13 +16,15 @@ use std::{
 
 pub(super) type Policies = Option<Box<BTreeMap<String, String>>>;
 
-/// Package workers inherit their page's policy. Keep it with the page across a restart.
-pub(super) fn worker_policies(site: &Path, result: &serde_json::Value) -> Policies {
+/// Keep the policy across restarts. The preview listener supplies the editor's
+/// current address when it sends a document.
+pub(super) fn document_policies(site: &Path, result: &serde_json::Value) -> Policies {
     let files = result["files"].as_array()?;
     if !files.iter().any(|f| {
-        f["file"]
-            .as_str()
-            .is_some_and(|p| p.starts_with("assets/call."))
+        f["file"].as_str().is_some_and(|p| {
+            p.starts_with("assets/call.")
+                || p.starts_with("exact-preview.") && exact_static_web::needs_dev_origin(site)
+        })
     }) {
         return None;
     }

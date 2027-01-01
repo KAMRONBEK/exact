@@ -3,6 +3,7 @@ use crate::plan::Plan;
 use crate::projection::props;
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{EventKind, NodesRow};
+use serde_json::{json, Value};
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::Path,
@@ -18,6 +19,37 @@ const DEV: &str = "dev";
 /// writes for each request because it depends on the address that the browser used.
 pub const DEV_ORIGIN: &str = "http://exact-dev-preview.invalid";
 
+/// Only an incompatible proxy address needs a check before the first build.
+/// Resolve imports and component calls without compiling a plan. A literal
+/// frame on another server leaves the declared preview paths unused.
+pub fn uses_preview_paths(app: &Path) -> bool {
+    use contract_syntax::{Expr, Node};
+
+    if !contract::Manifest::read(app).is_ok_and(|m| m.json["web_previews"]["paths"].is_string()) {
+        return false;
+    }
+    let mut session = contract::CompileSession::for_target(Some("web"));
+    let entry = app.join("app.contract");
+    let Ok((_, expanded)) = contract::load_program_for_verification(&mut session, &entry) else {
+        return false;
+    };
+    for node in Node::walk_once(&expanded.root.view) {
+        let Node::Element { tag, attrs, .. } = node else {
+            continue;
+        };
+        if tag != "iframe" {
+            continue;
+        }
+        if let Some(src) = attrs.iter().find(|attr| attr.name == "src") {
+            match &src.value {
+                Expr::Str(source, _) if !root_relative(source) => continue,
+                _ => return true,
+            }
+        }
+    }
+    false
+}
+
 /// Whether the pages of a development site load previews from [`DEV_ORIGIN`].
 pub fn needs_dev_origin(site: &Path) -> bool {
     let files = std::fs::read_dir(site).into_iter().flatten().flatten();
@@ -29,6 +61,42 @@ pub fn needs_dev_origin(site: &Path) -> bool {
 }
 
 const MODULE: &str = "exact-preview.";
+
+/// The editor is the sole ancestor of documents served on the preview origin.
+pub fn preview_policy(policy: &str, editor: &str) -> String {
+    policy.replacen(
+        "; frame-ancestors 'self'",
+        &format!("; frame-ancestors {editor}"),
+        1,
+    )
+}
+
+pub(crate) struct Deployment {
+    paths: String,
+    pub editor: String,
+}
+
+impl Deployment {
+    pub fn record(self, result: &mut Value) {
+        // A split reader records the same policies twice. Include the other pages
+        // that have a policy of their own, such as a scripted not-found page.
+        let documents = result
+            .get("reader_policies")
+            .or_else(|| result.pointer("/regions/policies"));
+        let rows = [documents, result.get("head_policies")]
+            .into_iter()
+            .flatten()
+            .filter_map(Value::as_object)
+            .flatten()
+            .map(|(file, policy)| {
+                let policy = preview_policy(policy.as_str().unwrap(), &self.editor);
+                (file.clone(), Value::String(policy))
+            })
+            .collect();
+        result["web_previews"] = json!({"paths": self.paths, "editor": self.editor});
+        result["preview_policies"] = Value::Object(rows);
+    }
+}
 
 /// `web_previews` in the manifest.
 struct Policy {
@@ -239,7 +307,7 @@ pub fn managed(plan: &Plan, node: &NodesRow) -> bool {
             || retains_origin(plan, node))
 }
 
-fn declared(policy: &serde_json::Value, served: bool) -> Result<Policy, &'static str> {
+fn declared(policy: &Value, served: bool) -> Result<Policy, &'static str> {
     const FIELDS: &str =
         "Set exactly one of web_previews.origin or a nonempty web_previews.origins list.";
     const CANONICAL: &str = "Each web_previews origin must be a canonical HTTPS or loopback HTTP origin without a path, \"'self'\" for root-relative paths, or \"data:\" for local documents.";
@@ -262,6 +330,17 @@ fn declared(policy: &serde_json::Value, served: bool) -> Result<Policy, &'static
         })
         .collect::<Result<BTreeSet<_>, _>>()?;
     let paths = policy.get("paths").map(|p| p.as_str().unwrap_or(""));
+    if let Some(editor) = policy.get("editor") {
+        let editor = editor.as_str().unwrap_or_default();
+        if !editor.starts_with("https://") || url_origin(editor).as_deref() != Some(editor) {
+            return Err("Set web_previews.editor to one canonical HTTPS origin without a path, such as https://editor.example.");
+        }
+        if !paths.is_some_and(|p| p.starts_with("https://") && p != editor) {
+            return Err(
+                "Set web_previews.paths to an HTTPS origin different from web_previews.editor.",
+            );
+        }
+    }
     let paths = match paths {
         None => None,
         Some(_) if origins.contains(SELF) => {
@@ -475,6 +554,39 @@ impl Previews {
             return Err(Box::new(error));
         }
         Ok(frames)
+    }
+
+    pub fn separate(&self) -> bool {
+        self.paths.is_some()
+    }
+
+    pub fn deployment(
+        &self,
+        manifest: &Value,
+        served: bool,
+        protected: bool,
+    ) -> Result<Option<Box<Deployment>>, Box<exact_diag::Diagnostic>> {
+        let Some(paths) = self.paths.as_ref().filter(|_| !served) else {
+            return Ok(None);
+        };
+        let site = manifest["app"]["origin"].as_str();
+        if site.and_then(url_origin).as_ref() == Some(paths) {
+            return Err(crate::diagnostic::invalid(
+                "Set web_previews.paths to an origin different from app.origin.",
+                "Serve the previews at an origin of their own, such as https://stories.example.",
+            ));
+        }
+        match manifest["web_previews"]["editor"].as_str() {
+            Some(editor) => Ok(Some(Box::new(Deployment {
+                paths: paths.clone(),
+                editor: editor.to_owned(),
+            }))),
+            None if protected => Err(crate::diagnostic::invalid(
+                "The site's document policy blocks frames on web_previews.paths. Add web_previews.editor to app.json.",
+                "Set web_previews.editor to the gallery's HTTPS origin, such as https://editor.example.",
+            )),
+            _ => Ok(None),
+        }
     }
 
     pub fn document_head(

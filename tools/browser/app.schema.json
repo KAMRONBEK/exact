@@ -517,25 +517,25 @@
       "x-ios-impact": "metadata-only"
     },
     "web_previews": {
-      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents. paths is the separate origin that serves root-relative frame paths, or dev when only exact dev shows them.",
+      "description": "The fixed origins for sandboxed web previews with bound URLs or origin-checked readiness messages. data: stands for bound data:text/html documents. paths is the separate origin that serves root-relative frame paths, or dev when only exact dev shows them. editor is the one HTTPS origin allowed to frame pages served at paths.",
       "oneOf": [
         {
           "type": "object",
           "required": ["origin"],
           "additionalProperties": false,
-          "properties": {"origin": {"type": "string", "minLength": 1}, "paths": {"type": "string", "minLength": 1}}
+          "properties": {"origin": {"type": "string", "minLength": 1}, "paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         },
         {
           "type": "object",
           "required": ["origins"],
           "additionalProperties": false,
-          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "paths": {"type": "string", "minLength": 1}}
+          "properties": {"origins": {"type": "array", "minItems": 1, "items": {"type": "string", "minLength": 1}}, "paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         },
         {
           "type": "object",
           "required": ["paths"],
           "additionalProperties": false,
-          "properties": {"paths": {"type": "string", "minLength": 1}}
+          "properties": {"paths": {"type": "string", "minLength": 1}, "editor": {"type": "string"}}
         }
       ],
       "x-ios-impact": "metadata-only"

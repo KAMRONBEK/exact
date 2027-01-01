@@ -18,10 +18,10 @@ async function keep(cache, file) {
   if (await cache.match(key(file))) return;
   // A server can offer a page only at its route, or only under its file name.
   const row = rows.find(row => row.document === file), route = row ? row.at : address(file).replace(/\/index\.html$/, '') || '/';
-  const integrity = 'sha256-' + btoa(String.fromCharCode(...files[file].match(/../g).map(byte => parseInt(byte, 16))));
+  const integrity = 'sha256-' + btoa(String.fromCharCode(...files[file]/*preview{*/.slice(0, 64)/*}else{*//*}preview*/.match(/../g).map(byte => parseInt(byte, 16))));
   for (const [i, wait] of [0, 0, 1000, 2000].entries()) {
     await new Promise(done => setTimeout(done, wait));
-    const answer = await fetch(i % 2 ? address(file) : route, {cache: i ? 'reload' : 'default', integrity}).catch(() => null);
+    const answer = await fetch(i % 2 ? address(file) : route, {cache: i/*preview{*/ || file.endsWith('.html')/*}else{*//*}preview*/ ? 'reload' : 'default', integrity}).catch(() => null);
     if (answer) return cache.put(key(file), new Response(answer.body, answer));
   }
   throw Error(route + ' did not arrive, or not as the build wrote it');
@@ -58,7 +58,7 @@ addEventListener('activate', () => clients.claim());
 async function hold(answer, file) {
   try {
     const bytes = await answer.arrayBuffer(), digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
-    if (Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('') !== files[file]) throw Error('it is not as the build wrote it');
+    if (Array.from(digest, byte => byte.toString(16).padStart(2, '0')).join('') !== files[file]/*preview{*/.slice(0, 64)/*}else{*//*}preview*/) throw Error('it is not as the build wrote it');
     if (await caches.has(store)) await (await caches.open(store)).put(key(file), new Response(bytes, answer));
   } catch (error) {
     console.error('Not stored for use offline: ' + address(file) + ': ' + error.message);

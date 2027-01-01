@@ -162,10 +162,7 @@ fn run_with(
             eprintln!("exact dev: serving {}", server.url());
         }
         if lan {
-            eprintln!(
-                "exact dev: on the LAN, use http://<this computer's IPv4 address>:{}/",
-                server.port()
-            );
+            server.print_lan()?;
         }
         report_build(inputs, first);
         if open && !warm {

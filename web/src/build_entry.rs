@@ -411,6 +411,9 @@ fn publish(
                         }
                         outcome.result["reader_policies"] = policies;
                     }
+                    if let Some(previews) = prepared.previews {
+                        previews.record(&mut outcome.result);
+                    }
                     if !prepared.statuses.is_empty() {
                         outcome.result["statuses"] = json!(prepared.statuses);
                     }

@@ -1385,11 +1385,8 @@ fn publish_web(options: &exact_static_web::Build, toolchain: &str) -> exact_op::
 }
 
 fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> Outcome {
-    let mode = match plan_host_target(
-        current_target(),
-        ReleasePlatform::Web,
-        HostEnvironment::default(),
-    ) {
+    let platform = ReleasePlatform::Web;
+    let mode = match plan_host_target(current_target(), platform, HostEnvironment::default()) {
         Ok(mode) => mode,
         Err(e) => return host_unavailable(e),
     };
@@ -1444,6 +1441,8 @@ fn build_web(request: &Request, profile: DistributionProfile, release: bool) -> 
         "head_policies",
         "permissions_policy",
         "reader_policies",
+        "web_previews",
+        "preview_policies",
         "reader_worker",
         "reader_wasm",
         "local_workers",

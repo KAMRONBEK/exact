@@ -571,6 +571,8 @@ than the beta still needs that reason answered.
   content-addressed publication still govern every file it loads.
 - **Sandboxed web previews** (owner waiver, LLP 1241). Editors may embed separately hosted
   preview documents and receive readiness messages from the current document in each frame.
+  The owner waiver of 2026-12-23 covers the separate framing policy for a gallery's
+  preview origin.
 
 - **Runtime-directed Vulkan creation and borrowed presentation** (owner waiver,
   LLP 1187.003). Each operation is a separate opt-in for the external OpenXR

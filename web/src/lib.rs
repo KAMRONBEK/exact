@@ -118,7 +118,7 @@ mod paint_edit;
 mod paint_ranges;
 pub(crate) mod plan;
 mod preview;
-pub use preview::{needs_dev_origin, DEV_ORIGIN};
+pub use preview::{needs_dev_origin, preview_policy, uses_preview_paths, DEV_ORIGIN};
 pub(crate) mod projection;
 pub(crate) mod provenance;
 mod read_atoms;
@@ -212,6 +212,7 @@ pub(crate) struct Prepared {
     server: Option<Box<request::Server>>,
     regions: Option<serde_json::Value>,
     head_policies: Option<serde_json::Value>,
+    previews: Option<Box<preview::Deployment>>,
     permissions_policy: Option<String>,
     local_workers: bool,
     reader_policies: Option<(serde_json::Value, Option<String>, bool)>,
@@ -625,6 +626,12 @@ fn prepare_inner(
     let literal_mode = !options.development && standalone && window_mode::bare(&plan).is_some();
     let previews =
         preview::Previews::admit(&plan, manifest, map, app, standalone, census.dev_previews)?;
+    // Framing applies to every document, including a scriptless not-found page.
+    if previews.separate()
+        && (census.dev_previews || manifest["web_previews"]["editor"].is_string())
+    {
+        collected.head_sources.scripts();
+    }
     let runtime = resource::Runtime {
         drag: height_drag::admit(&plan, map, app, snapshot.is_some())?,
         literal_mode,
@@ -887,6 +894,12 @@ fn prepare_inner(
     // A page can have only one import map, and server-driven views need it for their modules.
     // Their document policy also excludes the blob modules of a split.
     let uses_sdui = options.fragment.is_none() && sdui::publish::plan_uses_sdui(&plan);
+    if uses_sdui && previews.separate() {
+        return Err(diagnostic::invalid(
+            "Server-driven views require frame-src 'none', which blocks web_previews.paths.",
+            "Publish the gallery separately from the server-driven views.",
+        ));
+    }
     // Live readers use a per-document policy. Split regions require a separate module policy.
     let can_split = !matches!(cold_entries, ColdEntries::Full)
         && !uses_sdui
@@ -1300,9 +1313,21 @@ fn prepare_inner(
     if let Some(canonical) = delivery_canonical {
         delivery::attach_prepared(canonical, &mut files);
     }
-    let (except, modules) = (offline.unwrap_or_default(), &plan.facts.modules);
-    offline::finish(&mut files, &collected.fingerprints, &except, app, modules)
-        .map_err(input_error("Correct the list in app.json"))?;
+    let head_policy = collected.head_sources.active() || app_data::esm::stateless_calls(&files);
+    let deployment = previews.deployment(
+        manifest,
+        census.dev_previews,
+        needs_reader_policy || head_policy || census.regions.is_some(),
+    )?;
+    offline::finish(
+        &mut files,
+        &collected.fingerprints,
+        &offline.unwrap_or_default(),
+        app,
+        &plan.facts.modules,
+        deployment.as_ref().map(|d| d.editor.as_str()),
+    )
+    .map_err(input_error("Correct the list in app.json"))?;
     let files = files;
     // Include generated sidecars and assets in the final overlap check.
     let names = files
@@ -1343,11 +1368,7 @@ fn prepare_inner(
                 .map(Box::new)
         })
         .transpose()?;
-    let head_policies = if (collected.head_sources.active()
-        || app_data::esm::stateless_calls(&files))
-        && !census.edit_only
-        && !uses_sdui
-    {
+    let head_policies = if head_policy && !census.edit_only && !uses_sdui {
         let docs = document_files
             .iter()
             .filter(|file| {
@@ -1393,6 +1414,7 @@ fn prepare_inner(
     };
     let prepared = Prepared {
         server,
+        previews: deployment,
         head_policies,
         permissions_policy: plan.facts.worlds.permissions_policy(),
         local_workers: plan.facts.modules.workers.own,

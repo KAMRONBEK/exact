@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 // Static publication server for `exact --static-web build` (LLP 1172.011, LLP 1241 D1).
-// Usage: bun web/serve/serve.mjs --publication <dir> [--page-data <origin>] [--port <n>] [--loopback|--lan]
+// Usage: bun web/serve/serve.mjs --publication <dir> [--preview-origin <origin>] [--page-data <origin>] [--port <n>] [--loopback|--lan]
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { realpathSync, statSync } from 'node:fs';
@@ -186,6 +186,15 @@ export async function servePublication(args = process.argv.slice(2)) {
     return argv.splice(at, 2)[1];
   };
   const published = value('--publication'), portFlag = value('--port'), site = value('--page-data');
+  const previewOrigin = value('--preview-origin') ?? undefined;
+  if (previewOrigin !== undefined && !published) {
+    console.error('serve: --preview-origin needs --publication');
+    return 2;
+  }
+  if (site && previewOrigin !== undefined && site !== previewOrigin) {
+    console.error('serve: --page-data must match --preview-origin on the preview listener');
+    return 2;
+  }
   const named = argv.filter(a => a !== '--lan' && a !== '--loopback');
   if (named.length !== (published ? 0 : 1) || named.some(a => a.startsWith('--'))) {
     console.error('serve: pass --publication <dir> or one static directory, with optional --port <n>, --loopback or --lan');
@@ -198,7 +207,7 @@ export async function servePublication(args = process.argv.slice(2)) {
   const dist = resolve(published ?? named[0]);
   let publication = null;
   try {
-    if (published) publication = staticPublication(dist);
+    if (published) publication = staticPublication(dist, {previewOrigin});
   } catch (error) {
     reportRecord(error, dist);
     return 2;

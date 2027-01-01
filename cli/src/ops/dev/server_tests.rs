@@ -34,6 +34,7 @@ fn dev_server_reads_public_url_from_environment() {
         "https://localhost:8888/",
     );
     check("file:///tmp/index.html".as_ref(), "");
+    check("http://my_app.example/".as_ref(), "http://my_app.example/");
     #[cfg(unix)]
     {
         use std::os::unix::ffi::OsStrExt;
@@ -120,6 +121,12 @@ fn dev_binds_loopback_by_default_and_checks_peers_on_the_wildcard_listener() {
             assert!(accepts_peer(bound, private.into()));
             assert!(accepts_peer(bound, link_local.into()));
             assert!(!accepts_peer(bound, public.into()));
+            let other = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+            let port = other.local_addr().unwrap().port();
+            assert!(bind_range(Ipv4Addr::UNSPECIFIED, port, port).is_err());
+            assert!(DevServer::bind(dir.path().into(), Some(port), true, false)
+                .err()
+                .is_some_and(|why| why.contains(&format!("cannot bind {}:{port}", bound.ip()))));
         }
     }
 }
@@ -1489,4 +1496,26 @@ fn seeded_a_save_during_a_requested_build_is_a_save() {
     assert_ne!(revisions[0], revisions[1], "`r` reloads every page");
     assert_eq!(revisions[1], revisions[2]);
     assert_ne!(revisions[2], revisions[3]);
+}
+
+#[test]
+fn a_gallery_refuses_an_address_that_its_frame_policy_cannot_name() {
+    for (host, names) in [
+        ("my_app.example", "`_`"),
+        ("[::1]", "IPv6"),
+        ("[2001:db8::2]", "IPv6"),
+    ] {
+        let url = format!("http://{host}:8080/");
+        for (public, preview, name) in [
+            (Some(url.as_str()), None, "EXACT_DEV_PUBLIC_URL"),
+            (None, Some(url.as_str()), "EXACT_DEV_PREVIEW_URL"),
+        ] {
+            let why = origins::check_policy_hosts(public, preview).unwrap_err();
+            for part in [host, name, names] {
+                assert!(why.contains(part), "{why}");
+            }
+        }
+    }
+    let taken = ["http://127.0.0.1:8081/", "https://a-b.example.com/"];
+    origins::check_policy_hosts(Some(taken[0]), Some(taken[1])).unwrap();
 }
