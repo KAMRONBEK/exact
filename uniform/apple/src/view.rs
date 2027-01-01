@@ -8,14 +8,14 @@ use crate::{
 use exact_gpu_device::{Capabilities, Size};
 use exact_gpu_metal::MetalDevice;
 use exact_motion::{Easing, TimingFunction, Transition, TransitionProperty, native};
-use exact_painted::{Part, Read};
+use exact_painted::{Part, Read, shows, sources};
 use exact_scene::{
     ClipRect, Effect, Gesture, KeyframeAnim, Material, MenuCommand, ParagraphLinks, PressFeedback,
     Revision, ScrollExtent, Site, Snapshot, Transform, flag, motion::press_flag,
 };
 use exact_uniform::{
     Colours, Face, Layer, Letter, LetterKey, Lettering, Look, Manner, Other, Page, Pictures,
-    RasterKey, RowLine, Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, hovered,
+    RasterKey, RowLine, Said, Scheme, State, Texts, Tiles, Use, Vectors, Workers, before, hovered,
     in_scene, link_bytes, lower_rest, outlined,
 };
 use exact_vector::shapes;
@@ -68,6 +68,10 @@ fn wanted_soon() {
 /// GPU's memory before the refresh ends, a megabyte in about a millisecond, and a frame of a scroll
 /// can have two refreshes.
 const GIVEN: usize = 1 << 20;
+
+/// How many pixels are kept of pictures that the scene no longer names, for a list that is scrolled
+/// back. The host gives a picture that its file turns decoded, and these take 64 MB so.
+const SPARE: u64 = 1 << 24;
 
 /// How long a press takes to come and to go, in seconds. The host scales the pressed view as long.
 const PRESS: f64 = 0.12;
@@ -194,6 +198,8 @@ pub struct View {
     /// The elements that ended in a revision that the host does not have yet.
     gone: Vec<u32>,
     courses: Courses,
+    /// The images whose picture came over the one before, which is still here.
+    before: Vec<u32>,
     /// What the view has said that it does not draw.
     said: Said,
     /// Whether the page was refreshed or scrolled since the last [`Self::tidy`].
@@ -565,6 +571,7 @@ impl View {
             gone: vec![],
             kept: Lettering::default(),
             courses: Courses::default(),
+            before: vec![],
             said: Said::default(),
             moved: false,
             is_helped: false,
@@ -935,14 +942,59 @@ impl View {
     }
 
     pub fn picture(&mut self, source: &str, picture: Encoded) {
-        if let Some(before) = self.pictures.remove(source) {
-            self.workers.remove(before);
+        // Until it is here, an image has its last one by this name, and that stays beneath while this one
+        // comes.
+        let comes = |look: &Look| {
+            matches!(look.other, Other::Arrival(_)) && shows(&self.scene, look.node, source)
+        };
+        let coming = { self.courses.played().find(comes) }.map(|look| look.node);
+        if let Some(node) = coming {
+            self.let_go_before(node);
+            self.before.push(node);
+        }
+        let last = match coming {
+            Some(node) => self.pictures.keep_before(source, node),
+            None => self.pictures.remove(source),
+        };
+        if let Some(last) = last {
+            if coming.is_none() {
+                self.workers.remove(last);
+            }
             // A part lowers its page again for one that it lacks.
             self.again();
         }
         self.surfaces.values_mut().for_each(|it| it.came = true);
         let number = self.pictures.insert(source, picture.size());
         self.workers.insert(number, picture);
+    }
+
+    /// Lets go of the pictures that others have come over.
+    fn end_arrivals(&mut self) {
+        let comes: HashSet<u32> = self.courses.played().map(|look| look.node).collect();
+        for node in std::mem::take(&mut self.before) {
+            if comes.contains(&node) {
+                self.before.push(node);
+            } else {
+                self.let_go_before(node);
+            }
+        }
+    }
+
+    fn let_go_before(&mut self, node: u32) {
+        if let Some(number) = self.pictures.remove(&before(node)) {
+            self.workers.remove(number);
+        }
+    }
+
+    /// Lets go of the pictures that the scene no longer names, but for those that came last, and tells
+    /// `gone` the source of each.
+    pub fn forget(&mut self, mut gone: impl FnMut(&str)) {
+        self.end_arrivals();
+        let named = sources(&self.scene);
+        for (number, source) in self.pictures.let_go(&named, SPARE) {
+            self.workers.remove(number);
+            gone(&source);
+        }
     }
 
     /// Says how far a scroller has scrolled. Whether that asks for a refresh: a view that moves its
@@ -1016,6 +1068,7 @@ impl View {
         }
         let waits = self.gpu.tidy(is_drawing) || moves || !self.closing.is_empty();
         if !waits {
+            self.end_arrivals();
             for surface in self.surfaces.values_mut() {
                 surface.tiles.trim();
             }

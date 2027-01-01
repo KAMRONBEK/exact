@@ -6,7 +6,11 @@ use crate::{
 };
 #[cfg(target_arch = "x86_64")]
 use fearless_simd::{Level, Simd};
-use std::{borrow::Cow, collections::HashMap, ops::Range};
+use std::{
+    borrow::Cow,
+    collections::{HashMap, HashSet},
+    ops::Range,
+};
 
 /// A decoded picture: rows of red, green, blue and alpha, not premultiplied.
 #[derive(Clone, Debug, PartialEq)]
@@ -76,6 +80,13 @@ impl Page {
     }
 }
 
+const BEFORE: char = '\0';
+
+/// The name of the picture that an image showed before the one that comes over it. No source has it.
+pub fn before(node: u32) -> String {
+    format!("{BEFORE}{node}")
+}
+
 /// The pictures a host has, by the source that a page names. A page is drawn without a picture
 /// that is not here, until the host adds it and lowers the page again. The host's fonts give
 /// letters as pictures or outlines, and those are here too.
@@ -132,6 +143,43 @@ impl Pictures {
     /// Forgets a picture, and gives its number.
     pub fn remove(&mut self, source: &str) -> Option<u32> {
         self.sizes.remove(source).map(|size| size.number)
+    }
+
+    /// Forgets the pictures that are not `named`, but for the last that have `spare` pixels together,
+    /// and gives the number and the source of each. Letters stay, and so does what is [`before`]
+    /// another.
+    pub fn let_go(&mut self, named: &HashSet<String>, spare: u64) -> Vec<(u32, String)> {
+        let letters = self.letters.values().filter_map(|letter| match letter {
+            Letter::Picture(number, _) => Some(*number),
+            _ => None,
+        });
+        let letters: HashSet<u32> = letters.collect();
+        let idle = self.sizes.iter().filter(|(source, size)| {
+            !source.starts_with(BEFORE)
+                && !named.contains(source.as_str())
+                && !letters.contains(&size.number)
+        });
+        let mut idle: Vec<_> = idle
+            .map(|(source, of)| (of.number, source.clone()))
+            .collect();
+        idle.sort_unstable_by(|one, other| other.cmp(one));
+        let mut pixels = 0;
+        idle.retain(|(_, source)| {
+            let [width, height] = self.sizes[source].natural;
+            pixels += u64::from(width) * u64::from(height);
+            pixels > spare
+        });
+        for (_, source) in &idle {
+            self.sizes.remove(source);
+        }
+        idle
+    }
+
+    /// Keeps the picture of a source as the one that an image showed before. Gives its number.
+    pub fn keep_before(&mut self, source: &str, node: u32) -> Option<u32> {
+        let size = self.sizes.remove(source)?;
+        self.sizes.insert(before(node), size);
+        Some(size.number)
     }
 
     /// Adds what a glyph of one of the platform's fonts draws.

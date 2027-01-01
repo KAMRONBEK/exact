@@ -227,6 +227,16 @@ pub unsafe extern "C" fn exact_uniform_picture(
 }
 
 #[unsafe(no_mangle)]
+pub unsafe extern "C" fn exact_uniform_forget(
+    view: *mut c_void,
+    context: *mut c_void,
+    gone: unsafe extern "C" fn(*mut c_void, *const u8, usize),
+) {
+    let gone = |source: &str| unsafe { gone(context, source.as_ptr(), source.len()) };
+    unsafe { held(view) }.forget(gone);
+}
+
+#[unsafe(no_mangle)]
 pub unsafe extern "C" fn exact_uniform_arrives(view: *mut c_void, node: u32, seconds: f32) {
     unsafe { held(view) }.arrives(node, seconds);
 }

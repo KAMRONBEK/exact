@@ -215,6 +215,58 @@ fn a_picture_stands_in_for_another_until_that_is_there_and_has_come() {
 }
 
 #[test]
+fn a_picture_comes_over_the_one_before() {
+    let drawing = image((4., 4., 3., 1.), 1);
+    let source = match drawing.figure.as_deref() {
+        Some(Figure::Picture(picture)) => picture.source.clone(),
+        _ => panic!("no picture"),
+    };
+    let mut known = Pictures::default();
+    let last = known.insert(&source, [3, 1]);
+    assert_eq!(known.keep_before(&source, drawing.node), Some(last));
+    let own = known.insert(&source, [3, 1]);
+    let shown = |looks: &[Look]| {
+        let manner = Manner {
+            scheme: Scheme::Light,
+            scale: 1.,
+            by: [0.; 2],
+            looks,
+            lines: &[],
+            colours: Default::default(),
+        };
+        let list = std::slice::from_ref(&drawing);
+        let page = crate::lower_rest(list, &[], &known, &Vectors::default(), manner).0;
+        let shown: Vec<_> = page.images.iter().map(|image| image.key.picture).collect();
+        shown
+    };
+    let comes = Look::played(drawing.node, Other::Arrival(1.));
+    assert_eq!(shown(&[comes]), [last, own]);
+    assert_eq!(shown(&[]), [own]);
+}
+
+#[test]
+fn what_no_image_names_is_let_go_but_for_what_came_last() {
+    let mut known = Pictures::default();
+    let numbers = ["a", "b", "c", "d", "e", "letter"].map(|source| known.insert(source, [1, 2]));
+    let key = LetterKey {
+        face: 1,
+        size: 2,
+        glyph: 3,
+    };
+    known.letter(key, Letter::Picture(numbers[5], [0.; 4]));
+    known.keep_before("a", 7);
+    let named = HashSet::from(["c".to_string()]);
+    let gone = known.let_go(&named, 3);
+    assert_eq!(
+        gone,
+        [(numbers[3], "d".to_string()), (numbers[1], "b".into())]
+    );
+    let left = [&before(7), "b", "c", "d", "e", "letter"];
+    let left = left.map(|source| known.size(source).is_some());
+    assert_eq!(left, [true, false, true, false, true, true]);
+}
+
+#[test]
 fn a_picture_at_its_own_size_keeps_its_pixels() {
     let pixels: Vec<u8> = (0..6 * 5)
         .flat_map(|at| [at * 7, 255 - at, at * 3 + 9, 255])

@@ -19,8 +19,8 @@ pub use line_inks::LineInk;
 use moves::{moved, plays};
 #[cfg(exact_native)]
 pub use moves::{movers, stays};
-pub use pictures::is_symbol;
 use pictures::{ink_of, picture};
+pub use pictures::{is_symbol, shows, sources};
 use run_boxes::runs;
 pub use run_boxes::RunBox;
 use std::{

@@ -79,8 +79,12 @@ void exact_uniform_views(void *view, void *context, void *(*layer)(void *, uint3
 // view decode it for each size that it is shown in. Replaces the last one.
 void exact_uniform_picture(void *view, const uint8_t *source, size_t count, void *image);
 
-// Has the picture of the image `node`, which the view was just given, come in so many seconds over the
-// one that stood in for it.
+// Lets go of the pictures that the scene no longer names, but for the last few. Calls `gone` with the source
+// of each.
+void exact_uniform_forget(void *view, void *context, void (*gone)(void *context, const uint8_t *source, size_t count));
+
+// Has the picture of the image `node`, which the view is given next, come in so many seconds over the
+// one that stood in for it, or over the one before.
 void exact_uniform_arrives(void *view, uint32_t node, float seconds);
 
 // Shows a node and what is in it in the sublayers of another CALayer, and no longer in the page. For

@@ -1023,10 +1023,13 @@ fn draw(
                 let waits = lack(&picture.source);
                 let mut comes = looks().filter(|look| matches!(look.other, Other::Arrival(_)));
                 let comes = comes.next().filter(|_| !waits);
+                let before = comes.is_some().then(|| crate::before(*node));
+                let before = before.filter(|before| pictures.find(before).is_some());
                 if let Some(source) = picture
                     .stand_in
                     .as_ref()
                     .filter(|_| waits || comes.is_some())
+                    .or(before.as_ref())
                     && !lack(source)
                 {
                     let other = exact_painted::Picture {
