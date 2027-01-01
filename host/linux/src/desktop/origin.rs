@@ -32,6 +32,8 @@ use std::time::{Duration, Instant};
 
 #[cfg(feature = "commands")]
 pub(super) mod links;
+#[cfg(feature = "popover-commands")]
+mod popovers;
 pub(super) mod startup;
 
 /// The program of a collection beside compiled code calls this, whatever else the build links.
@@ -390,6 +392,8 @@ pub(super) struct Display {
     menus: exact_core_engine::terminal_menus::Menus,
     #[cfg(feature = "context-menus")]
     asked: Option<Asked>,
+    #[cfg(feature = "popover-commands")]
+    popovers: popovers::Popovers,
     /// `None` when the plan places no status item.
     #[cfg(feature = "tray")]
     placed: Option<crate::host::status::Placed>,
@@ -527,7 +531,12 @@ impl<D: Store> Backend for Device<D> {
         if self.awaits_records() {
             return Ok(());
         }
-        self.view.update(&mut self.session.engine.0)
+        self.view.update(&mut self.session.engine.0)?;
+        #[cfg(feature = "popover-commands")]
+        if self.view.told_popovers()? {
+            return self.settle();
+        }
+        Ok(())
     }
 
     fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {
@@ -880,6 +889,8 @@ impl Display {
         let commands = engine.take_host_commands(None);
         self.obey(engine.engine(), commands);
         self.closes |= engine.take_window_close();
+        #[cfg(feature = "popover-commands")]
+        self.popovers.hear(engine);
         if !self.held && self.revision.is_none() {
             #[cfg(feature = "commands")]
             if engine.take_terminal_dialog_change() {
@@ -996,6 +1007,8 @@ impl Display {
                     self.nav.covered(&self.scene, n)
                 });
             }
+            #[cfg(feature = "popover-commands")]
+            self.run_popovers();
             #[cfg(feature = "context-menus")]
             if let Some(Asked { menu, action, text }) = self.asked.take() {
                 let ran = action.is_none_or(|(node, from)| accepted(engine, node, from));
@@ -1014,18 +1027,7 @@ impl Display {
                     next.filter(|next| next.same_menu(&menu))
                 });
                 if let Some(menu) = next {
-                    if menu.anchor.is_some() {
-                        self.menus.replace_context(&menu);
-                    }
-                    let panel = self.companion.panel(menu.root.node);
-                    if let Some(depth) = panel.and_then(|_| self.menus.closes(&menu)) {
-                        self.menus.dismiss_branch(depth);
-                        self.dirty = true;
-                    } else {
-                        let panel = |id| self.companion.panel(id);
-                        let manual = |id| panel(id).is_some_and(|p| p.manual);
-                        self.dirty |= self.menus.activate_with(menu, manual);
-                    }
+                    self.open_menu(menu);
                 }
             }
             #[cfg(feature = "commands")]
@@ -1043,7 +1045,29 @@ impl Display {
                 self.dirty = true;
             }
         }
+        #[cfg(feature = "popover-commands")]
+        self.tell_popovers(engine)?;
         Ok(())
+    }
+
+    /// Run the command of a button for its popover, or show a context menu.
+    #[cfg(feature = "context-menus")]
+    fn open_menu(&mut self, menu: Binding) {
+        if menu.anchor.is_some() {
+            self.menus.replace_context(&menu);
+        }
+        #[cfg(feature = "popover-commands")]
+        if self.press_popover(&menu) {
+            return;
+        }
+        let panel = |id| self.companion.panel(id);
+        if let Some(depth) = panel(menu.root.node).and_then(|_| self.menus.closes(&menu)) {
+            self.menus.dismiss_branch(depth);
+            self.dirty = true;
+        } else {
+            let manual = |id| panel(id).is_some_and(|p| p.manual);
+            self.dirty |= self.menus.activate_with(menu, manual);
+        }
     }
 
     pub(super) fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {
@@ -1164,6 +1188,8 @@ impl Display {
         size: &mut (u32, u32),
         action: Action,
     ) -> Result<(), String> {
+        #[cfg(feature = "popover-commands")]
+        self.popovers.press(&action);
         let event = match action {
             Action::Size(w, h) => {
                 *size = worker::dimensions(w, h)?;

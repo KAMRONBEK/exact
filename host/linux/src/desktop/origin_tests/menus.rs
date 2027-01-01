@@ -267,3 +267,59 @@ fn a_panel_beside_a_collection_stays_until_a_button_closes_it() {
         }
     });
 }
+
+#[cfg(feature = "popover-commands")]
+const HEARD: &str = r#"type Note = {
+  id: string,
+  title: string,
+}
+collection notes: Note key id origin:
+  order (id)
+component Notebook:
+  state count = 0
+  action open:
+    showPopover("first", source="open")
+  action swap:
+    showPopover("second")
+    hidePopover("first")
+  action told(name: string, e: ToggleEvent):
+    write notes.add(Note(title=`${count} ${name} ${e.newState}`))
+    count = count + 1
+  view:
+    column:
+      button "Open" id="open" press=open
+      text (pending(notes) ? "Reading" : "Read")
+      text `Count ${count}`
+      list virtualized=true height=120 estimated-item-height=20:
+        for note in notes:
+          text note.title height=20
+      column id="first" popover="manual" toggle=told("first"):
+        button "Swap" press=swap
+      column id="second" popover="manual" toggle=told("second"):
+        text "Second"
+"#;
+
+/// The action of `toggle` can write to the collection, and the next frame has what it changed.
+#[cfg(feature = "popover-commands")]
+#[test]
+fn a_toggle_writes_to_the_collection_before_the_next_frame() {
+    let root = tempfile::tempdir().unwrap();
+    device(root.path(), HEARD, LaunchUrl::default(), |input, pages| {
+        let shows = |f: &Frame, name: &str| target(f, name).is_some();
+        let mut frame = after(input, pages, Action::Wake, |f| shows(f, "Read"));
+        let press = Action::Press(target(&frame, "Open").unwrap());
+        frame = after(input, pages, press, |f| shows(f, "Swap"));
+        assert!(shows(&frame, "Count 1"));
+        let press = Action::Press(target(&frame, "Swap").unwrap());
+        // The commands run in order, so the second opens before the first closes.
+        frame = after(input, pages, press, |f| !shows(f, "Swap"));
+        assert!(shows(&frame, "Count 3") && shows(&frame, "Second"));
+        let written = |f: &Frame| {
+            let notes = ["0 first open", "1 second open", "2 first closed"];
+            notes.iter().all(|note| shows(f, note))
+        };
+        if !written(&frame) {
+            wait_for(input, pages, written);
+        }
+    });
+}

@@ -7,7 +7,7 @@ use exact_plan::{EventKind, NodesRow, Plan};
 use exact_plan_analysis::arguments::{opens_or_closes_popover, popover_commands};
 use exact_schema::PropId;
 
-pub(super) const REFUSAL: &str = "This Linux window cannot open or close a popover from an action. A window that shows a collection, live activities, server regions or a game has none, and one with signed updates needs compiled app code such as `app.rs`. Open the popover from a button with `popovertarget`, close it with `popovertargetaction=\"hide\"`, and remove `toggle` and any other `popovertargetaction`.";
+pub(super) const REFUSAL: &str = "This Linux window cannot open or close a popover from an action. A window that shows live activities, server regions or a game has none, and one with signed updates needs compiled app code such as `app.rs`. Open the popover from a button with `popovertarget`, close it with `popovertargetaction=\"hide\"`, and remove `toggle` and any other `popovertargetaction`.";
 
 const TARGET: &str = "On Linux, give `showPopover`, `togglePopover` and `hidePopover` the `id` of an element with `popover=\"auto\"` or `popover=\"manual\"`. They do not act on a `dialog`, a hint or the menu of a status item.";
 

@@ -570,7 +570,7 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
     }
     #[cfg(feature = "popover-commands")]
     if popovers::used(p) {
-        if collection || !presenter.context_menus() {
+        if collection && !COLLECTION_MENUS || !presenter.context_menus() {
             return Err(popovers::REFUSAL.into());
         }
         popovers::check(p, &hints::named(p))?;

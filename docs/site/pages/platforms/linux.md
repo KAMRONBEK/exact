@@ -390,9 +390,10 @@ component App:
 - `toggle` runs when a panel or a menu opens and when it closes, also after Escape or a press outside. It does not run when the panel moves.
 - If the focus is in the panel when it closes, it returns to what had it before the panel opened.
 - `popovertargetaction="show"` on a button opens the panel and leaves an open one alone. `"toggle"` opens a closed panel and closes an open one, also one that an action or another button opened.
-- An app that shows a [collection](../data.md) opens its popovers from buttons only. `sourceRect` and the text offsets do not work on Linux.
+- A row of a [collection](../data.md) can be the source. The panel stays beside the row when other rows arrive, and closes when the row leaves the list or scrolls out of view.
+- `sourceRect` and the text offsets do not work on Linux.
 
-Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. `exact dev` and `exact build` name the feature if it is missing.
+Install [presenters with the `popover-commands` feature](#install-the-tools) for such an app. For one with a collection, add `origin` to the features. `exact dev` and `exact build` name the feature if it is missing.
 
 ## Put an icon in the panel
 

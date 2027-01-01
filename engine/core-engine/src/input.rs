@@ -380,7 +380,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             any(
                 feature = "form-controls",
                 feature = "context-input",
-                feature = "intersections"
+                feature = "intersections",
+                feature = "popover-show"
             ),
             exact_dynamic_host,
             not(exact_native)
@@ -400,7 +401,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     action,
                     FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation
                 );
+            #[cfg(feature = "popover-show")]
+            let ends = ends || matches!(action, FieldAction::Popover { .. });
             let kind = match action {
+                #[cfg(feature = "popover-show")]
+                FieldAction::Popover { .. } => None,
                 #[cfg(feature = "intersections")]
                 FieldAction::Intersect { .. } | FieldAction::Resize | FieldAction::Truncation => {
                     None

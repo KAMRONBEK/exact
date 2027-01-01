@@ -147,6 +147,8 @@ pub(super) fn presentation(envelope: &CollectionPlan, part: &str) -> Result<(), 
                 Press | Input | Change | Scroll | Refresh | Focusin | Focusout | Intersect
                 | Resize | Truncationchange => {}
                 Contextmenu if presenter::COLLECTION_MENUS => {}
+                // `popovers::check` checks the popover.
+                Toggle if cfg!(feature = "popover-commands") && presenter::COLLECTION_MENUS => {}
                 #[cfg(feature = "providers")]
                 Navigate if exact_module_schema::local::routed_reminders(p) => {}
                 Hover | Pointerdown | Pointermove | Pointerup | Pointercancel | Selectionchange

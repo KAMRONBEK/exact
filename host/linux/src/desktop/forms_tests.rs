@@ -1,4 +1,4 @@
-use super::super::layers::tests::{in_app, in_window, labelled, Hand};
+use super::super::layers::tests::{alone, in_app, in_window, labelled, Hand};
 use super::*;
 use std::time::Duration;
 
@@ -783,16 +783,25 @@ pub(in crate::desktop) fn beside_a_collection(
     source: &str,
     hand: impl std::future::Future<Output = ()> + 'static,
 ) {
-    let plan = contract::compile(source).unwrap();
-    in_app(name, plan, hand, |shown, _| {
+    let notes =
+        "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
+    let list = "      list virtualized=true height=48 estimated-item-height=48:\n        for n in notes:\n          text n.id\n";
+    in_collection(name, &format!("{notes}{source}{list}"), hand);
+}
+
+/// Run `source`, which has a collection, in a window.
+#[cfg(feature = "origin")]
+pub(in crate::desktop) fn in_collection(
+    name: &str,
+    source: &str,
+    hand: impl std::future::Future<Output = ()> + 'static,
+) {
+    alone(name, hand, |name| {
         let root = tempfile::tempdir().unwrap();
-        let notes = "type Note = {\n  id: string,\n}\ncollection notes: Note key id origin:\n  order (id)\n";
-        let list = "      list virtualized=true height=48 estimated-item-height=48:\n        for n in notes:\n          text n.id\n";
-        let source = format!("{notes}{source}{list}");
-        let (app, envelope) = origin::tests::compiled(root.path(), &source);
+        let (app, envelope) = origin::tests::compiled(root.path(), source);
         let options = Options::collection(&app.id, true, envelope.plan(), false);
         let store = root.path().join("data");
-        window(shown.name, options, move |font, channels| {
+        window(name, options, move |font, channels| {
             origin::run::<false>(
                 store,
                 app,

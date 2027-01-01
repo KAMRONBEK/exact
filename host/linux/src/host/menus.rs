@@ -1,8 +1,25 @@
 //! Open menus and hints, and how a menu or a dialog closes.
+#[cfg(feature = "popover-commands")]
+use super::popovers::Pressed;
+#[cfg(feature = "popover-actions")]
+use super::popovers::{Page, Step};
 use super::*;
 #[cfg(feature = "popover-actions")]
 use exact_core_engine::terminal_menus::Command;
 use exact_core_engine::terminal_menus::{Binding, Panel};
+
+/// The page of a host. It borrows only these fields, so the host can write to the others.
+#[cfg(feature = "popover-actions")]
+macro_rules! popover_page {
+    ($host:expr) => {
+        Page {
+            scene: &$host.snapshot,
+            companion: &$host.companion,
+            navigation: &$host.navigation,
+            menus: &$host.menus,
+        }
+    };
+}
 
 /// What `root` is as a panel. A GTK window without context menus admits none.
 fn panel(companion: &TerminalCompanion, root: u32) -> Option<&Panel> {
@@ -84,15 +101,10 @@ impl<
 
     pub(super) fn activate_menu(&mut self, binding: Binding) {
         #[cfg(feature = "popover-commands")]
-        if let Some(depth) = self.menus.stack.iter().position(|b| b.root == binding.root) {
-            let button = binding.opener.node;
-            if self.companion.only_shows(button) {
-                return;
-            }
-            if self.companion.toggles(button, &self.menus.stack[depth]) {
-                self.dismiss_menu(depth);
-                return;
-            }
+        match self.popover_page().pressed(&binding) {
+            Some(Pressed::Leave) => return,
+            Some(Pressed::Close(depth)) => return self.dismiss_menu(depth),
+            None => {}
         }
         let closes =
             panel(&self.companion, binding.root.node).and_then(|_| self.menus.closes(&binding));
@@ -138,48 +150,17 @@ impl<
         self.show_dialogs();
         #[cfg(feature = "dialogs")]
         self.follow_dialogs();
-        // A page or a dialog under the open one stays mounted and can have the same ids. A closed
-        // popover is hidden, so only a source has to be seen.
-        let named = |at: usize| {
-            let id = arguments.get(at)?.as_str()?;
-            let nodes = self.companion.nodes.iter();
-            let named = nodes.filter(|(_, m)| m.id.as_deref() == Some(id));
-            let front = named.map(|(&node, _)| node).filter(|&node| {
-                !self.navigation.covered(&self.snapshot, node)
-                    && self.companion.mounted(&self.snapshot, node).is_some()
-            });
-            Some(front.min_by_key(|&node| (at == 1 && self.inert(node), node)))
+        let page = self.popover_page();
+        let (root, source) = match page.read(name, arguments) {
+            Some(Step::Show(root, source)) => (root, source),
+            Some(Step::Close(depth)) => return self.dismiss_menu(depth),
+            None => return,
         };
-        let Some(root) = named(0).flatten() else {
-            return;
-        };
-        // The build refuses these by their literal names. A computed name can still be theirs.
-        #[cfg(feature = "popover-commands")]
-        if !self.companion.opens_from_action(root) {
-            return;
-        }
-        let open = self.menus.stack.iter().position(|b| b.root.node == root);
-        if name == "hidePopover" || name == "togglePopover" && open.is_some() {
-            if let Some(depth) = open {
-                self.dismiss_menu(depth);
-            }
-            return;
-        }
-        let source = named(1);
-        // A source that is gone opens nothing.
-        if source == Some(None) {
-            return;
-        }
-        let source = source.flatten();
         let part = area.map(|area| self.area(source?, area));
         if part == Some(None) {
             return;
         }
-        let covered = |n| self.navigation.covered(&self.snapshot, n);
-        let stack = &self.menus.stack;
-        let scene = &self.snapshot;
-        let binding = (self.companion).command_binding(scene, root, source, stack, covered);
-        let Some(mut binding) = binding else {
+        let Some(mut binding) = page.binding(root, source) else {
             return;
         };
         if let Some(command) = &mut binding.command {
@@ -193,42 +174,14 @@ impl<
         }
     }
 
-    /// Keep the place of a command among those that open and close popovers and dialogs. What a
-    /// popover's command changes is known once it has run.
-    #[cfg(feature = "popover-actions")]
-    pub(super) fn note_moved(&mut self, name: &str, arguments: &[Value]) {
-        let opens = match name {
-            "showModal" => Some(true),
-            "close" => Some(false),
-            "showPopover" | "hidePopover" | "togglePopover" => None,
-            _ => return,
-        };
-        let id = arguments.first().and_then(Value::as_str).zip(opens);
-        let change = id.map(|(id, opens)| (id.to_owned(), opens));
-        self.moved.push(change.into_iter().collect());
-    }
-
-    /// Keep what `run` opened and closed as the work of the command that is number `at` in `moved`.
+    /// Run the command with this number, and keep what it opens and closes.
     #[cfg(feature = "popover-actions")]
     pub(super) fn moving(&mut self, at: usize, run: impl FnOnce(&mut Self)) {
-        let open = |host: &Self| -> Vec<_> {
-            let stack = host.menus.stack.iter();
-            stack.map(|b| b.root.node).collect()
-        };
-        let before = open(self);
+        let open = self.menus.stack.iter().map(|b| b.root.node);
+        let before: Vec<_> = open.collect();
         run(self);
-        let after = open(self);
-        let closed = before.iter().filter(|n| !after.contains(n));
-        let opened = after.iter().filter(|n| !before.contains(n));
-        let changes = closed.map(|n| (n, false)).chain(opened.map(|n| (n, true)));
-        let named = |(&node, opens): (&u32, bool)| {
-            let id = self.companion.node(node)?.id.clone()?;
-            Some((id, opens))
-        };
-        let changes: Vec<_> = changes.filter_map(named).collect();
-        if let Some(moved) = self.moved.get_mut(at) {
-            moved.extend(changes);
-        }
+        let page = popover_page!(self);
+        self.told.ran(at, &before, &page);
     }
 
     /// The rectangle of a `DOMRect` if some of it shows in `source`, by the painter's rounding.
@@ -298,82 +251,34 @@ impl<
         None
     }
 
-    /// Keep what was pressed with each popover that its action opened since `serial`.
-    #[cfg(feature = "popover-actions")]
-    pub(super) fn note_presser(&mut self, presser: Option<(u32, u32)>, serial: u64) {
-        let commands = self.menus.stack.iter_mut().flat_map(|b| &mut b.command);
-        for command in commands.filter(|c| c.serial > serial) {
-            command.by = presser;
-        }
-    }
-
-    /// The open popovers, and then the dialogs with `popover` that are open as modal dialogs.
-    #[cfg(feature = "popover-actions")]
-    fn open_popovers(&self) -> impl Iterator<Item = (u32, u32)> + '_ {
-        let menus = self.menus.stack.iter();
-        let menus = menus.map(|b| (b.root.node, b.root.generation));
-        let modals = self.companion.open_modals.iter().filter_map(|id| {
-            let dialog = self.companion.dialog(id)?;
-            self.companion.node(dialog)?.popover.as_ref()?;
-            self.mount(dialog)
-        });
-        menus.chain(modals)
-    }
-
     /// Whether a popover opened or closed since the app was last told.
     #[cfg(any(feature = "status-item", feature = "popover-actions"))]
     fn popovers_changed(&self) -> bool {
         #[cfg(feature = "popover-actions")]
         {
-            !self.open_popovers().eq(self.popovers.iter().copied())
+            self.told.behind(&self.popover_page())
         }
         #[cfg(not(feature = "popover-actions"))]
         false
     }
 
-    /// Send `toggle` to each popover that opened or closed since the last call, in the order of
-    /// the commands that did it. Returns whether there was one.
+    #[cfg(feature = "popover-actions")]
+    fn popover_page(&self) -> Page<'_> {
+        popover_page!(self)
+    }
+
+    /// Send `toggle` to each popover that opened or closed since the last call. Returns whether
+    /// there was one.
     #[cfg(feature = "popover-actions")]
     pub(super) fn tell_popovers(&mut self) -> Result<bool, String> {
         // A command that waits for a frame has yet to say what it did.
         let waits = |aim: &stage::Aim| matches!(aim, stage::Aim::Popover(..));
-        let moved = match self.aimed.iter().any(waits) {
-            true => self.moved.clone(),
-            false => std::mem::take(&mut self.moved),
-        };
-        if !self.popovers_changed() {
-            return Ok(false);
-        }
-        let now: Vec<_> = self.open_popovers().collect();
-        let told = std::mem::replace(&mut self.popovers, now.clone());
-        let closed = told.iter().rev().filter(|p| !now.contains(p));
-        let opened = now.iter().filter(|p| !told.contains(p));
-        let changes = closed
-            .map(|p| (*p, false))
-            .chain(opened.map(|p| (*p, true)));
-        let mut changes: Vec<_> = changes.collect();
-        // A modal dialog closes the popovers that it makes inert, after it opened.
-        let modals = &self.companion.open_modals;
-        let opens = |(id, opens): &(String, bool)| *opens && modals.contains(id);
-        let modal = moved.iter().position(|m| m.iter().any(opens));
-        changes.sort_by_key(|&((node, _), open)| {
-            let id = self.companion.node(node)?.id.as_ref()?;
-            // The last command that changed it. One that found it so already does not count.
-            let (mut shown, mut by) = (!open, None);
-            let all = moved.iter().enumerate();
-            let all = all.flat_map(|(i, changes)| changes.iter().map(move |c| (i, c)));
-            for (i, (_, opens)) in all.filter(|(_, c)| c.0 == *id) {
-                if *opens != shown {
-                    (shown, by) = (*opens, Some(i));
-                }
-            }
-            by.map(|i| (i, false))
-                .or(modal.filter(|_| !open).map(|i| (i, true)))
-        });
-        for (popover, open) in changes {
+        let waits = self.aimed.iter().any(waits);
+        let changes = self.told.changes(&popover_page!(self), waits);
+        for &(popover, open) in &changes {
             self.engine.terminal_popover_event(popover, open)?;
         }
-        Ok(true)
+        Ok(!changes.is_empty())
     }
 
     /// Let the app hear at once that an input opened or closed a popover.

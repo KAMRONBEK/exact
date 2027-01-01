@@ -2,6 +2,8 @@
 //! cases exact2 holds its own presenter to (`host/painted/src/presenter/touch_tests.rs`),
 //! which are the web's and Android's.
 
+#[cfg(feature = "popover-actions")]
+use super::popovers;
 use super::{Calls, Host, Http};
 use crate::keys::{Held, Keys};
 #[cfg(any(feature = "pointer-events", feature = "shortcut-menu"))]
@@ -311,7 +313,7 @@ impl<
         let (presser, serial) = (self.mount(node), self.menus.serial);
         self.press_target(node, event)?;
         #[cfg(feature = "popover-actions")]
-        self.note_presser(presser, serial);
+        popovers::note_presser(&mut self.menus, presser, serial);
         #[cfg(feature = "popover-commands")]
         self.settle_popovers()?;
         Ok(())
@@ -378,7 +380,7 @@ impl<
             match action.as_str() {
                 "show-modal" if opens => {
                     #[cfg(feature = "popover-actions")]
-                    self.moved.push(vec![(id.clone(), true)]);
+                    self.told.note("showModal", &[exact_plan::Value::str(&id)]);
                     self.engine.show_terminal_modal(&id);
                     self.settle()?;
                 }

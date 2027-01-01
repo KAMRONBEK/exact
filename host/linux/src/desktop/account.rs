@@ -634,7 +634,12 @@ impl<B: LeasedBackend + 'static> Backend for Session<'_, B> {
             let now = self.wall.origin.elapsed().as_secs_f64() * 1000.;
             wall::refresh_collection(&mut self.wall, now, self.door.engine())?;
         }
-        launching_with(launch(&self.wall, &self.window), || self.pump())
+        launching_with(launch(&self.wall, &self.window), || self.pump())?;
+        #[cfg(feature = "popover-commands")]
+        if self.view.told_popovers()? {
+            return self.settle();
+        }
+        Ok(())
     }
 
     fn take_change(&mut self, target: Target, serial: u64) -> Option<String> {

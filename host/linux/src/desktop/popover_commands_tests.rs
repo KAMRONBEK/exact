@@ -4,6 +4,10 @@ use super::*;
 use gtk4::prelude::GtkWindowExt;
 use std::time::Duration;
 
+#[cfg(feature = "origin")]
+#[path = "popover_commands_tests/collections.rs"]
+mod collections;
+
 fn run(name: &str, source: &str, hand: impl std::future::Future<Output = ()> + 'static) {
     let name = format!("popover_commands::tests::{name}");
     in_window(&name, contract::compile(source).unwrap(), hand);

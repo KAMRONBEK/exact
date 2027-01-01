@@ -114,3 +114,39 @@ fn the_build_names_what_an_action_cannot_open() {
     let refused = check(heard).unwrap_err();
     assert!(refused.contains("sends `toggle`"), "{refused}");
 }
+
+/// The source can be a row, whose `id` the page computes.
+#[cfg(all(feature = "collections", feature = "commands"))]
+#[test]
+fn a_row_of_a_collection_can_open_a_popover() {
+    let source = r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  state shown = false
+  action pick(id: string):
+    showPopover("card", source=`row-${id}`)
+  action told(e: ToggleEvent):
+    shown = e.newState == "open"
+  view:
+    column:
+      list virtualized=true height=200 estimated-item-height=40:
+        for note in notes:
+          row id=`row-${note.id}` height=40:
+            button note.id press=pick(note.id)
+      column id="card" popover="auto" toggle=told:
+        text "Card"
+"#;
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.card","name":"Card"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    let entry = root.path().join("app.contract");
+    let describe = |source: &str| {
+        std::fs::write(&entry, source).unwrap();
+        let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+        exact_linux_api::origin::describe(root.path(), compiled.envelope, false).map(|_| ())
+    };
+    describe(source).unwrap();
+    let refused = describe(&source.replace(r#"("card", "#, r#"("cart", "#)).unwrap_err();
+    assert!(refused.contains("the `id` of an element"), "{refused}");
+}

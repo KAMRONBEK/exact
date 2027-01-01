@@ -142,6 +142,8 @@ pub(crate) fn field_kind(action: &FieldAction) -> EventKind {
         Truncation => EventKind::Truncationchange,
         #[cfg(feature = "pull-refresh")]
         Refresh => EventKind::Refresh,
+        #[cfg(feature = "popover-show")]
+        Popover { .. } => EventKind::Toggle,
         Dialog(input) if input.command.is_none() => EventKind::Cancel,
         Dialog(_) => EventKind::Press,
         Control(ControlEdit::Adjust { commit: false, .. }) => EventKind::Input,

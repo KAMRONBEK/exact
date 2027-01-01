@@ -1348,6 +1348,7 @@ fn seeded_every_presenter_opens_what_the_packager_accepts() {
         ("exact-linux-commands", "popover action"),
         ("exact-linux-query-commands", "popover action"),
         ("exact-linux-script", "popover action"),
+        ("exact-linux-origin-commands", "popover action"),
         ("exact-linux-origin-commands", "panel"),
         ("exact-linux-queries", "panel"),
         ("exact-linux-query-commands", "panel"),

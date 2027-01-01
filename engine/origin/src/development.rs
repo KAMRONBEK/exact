@@ -50,6 +50,8 @@ impl Collecting {
         pub fn take_editor_commands(&mut self) -> Vec<(String, exact_core_engine::EditorCommand)>;
         /// The scroll commands of the collection's actions, for a window that scrolls by itself.
         pub fn take_scroll_commands(&mut self) -> Vec<(String, Vec<Value>)>;
+        /// The popover commands of the collection's actions, for a window that opens popovers itself.
+        pub fn take_popover_commands(&mut self) -> Vec<(String, Vec<Value>)>;
         /// Has a committed action replaced the displayed modal scope?
         pub fn take_terminal_dialog_change(&mut self) -> bool;
         pub fn take_prevented(&mut self) -> bool;

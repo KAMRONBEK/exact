@@ -684,6 +684,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             drop(reader);
             return self.deliver_action_args(id, kind, &[Value::Bool(cut)], writes);
         }
+        #[cfg(feature = "popover-show")]
+        if let exact_engine_api::FieldAction::Popover { open } = *action {
+            let kind = exact_plan::EventKind::Toggle;
+            if session.handler(id, kind).is_none() {
+                return Verdict::Dropped;
+            }
+            drop(reader);
+            let event = crate::terminal_menus::toggle_event(open);
+            return self.deliver_action(id, kind, Some(event), writes);
+        }
         if self.slot_inert(&reader, id) || self.view.slot_disabled(&reader, id) {
             return Verdict::Dropped;
         }

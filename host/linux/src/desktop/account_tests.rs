@@ -21,6 +21,9 @@ mod login_setting;
 #[cfg(feature = "picture-cache")]
 #[path = "account_tests/pictures.rs"]
 mod pictures;
+#[cfg(feature = "popover-commands")]
+#[path = "account_tests/popovers.rs"]
+mod popovers;
 #[cfg(feature = "sounds")]
 #[path = "account_tests/sound.rs"]
 mod sound;
@@ -612,11 +615,8 @@ fn session(
     let waiting = Mutex::new(waiting);
     let authorize: Authorize = Arc::new(move |step, _| {
         started.send(()).unwrap();
-        waiting
-            .lock()
-            .unwrap()
-            .recv_timeout(Duration::from_secs(8))
-            .unwrap();
+        let waiting = waiting.lock().unwrap();
+        waiting.recv_timeout(Duration::from_secs(8)).unwrap();
         north(step)
     });
     let store = Arc::new(SharedStore::new(OAuthMemoryStore::new()));

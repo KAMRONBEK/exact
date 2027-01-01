@@ -90,6 +90,8 @@ pub(crate) use mount::Request;
 #[cfg(feature = "status-item")]
 pub mod bar;
 pub(crate) mod pointer;
+#[cfg(feature = "popover-actions")]
+pub(crate) mod popovers;
 #[cfg(feature = "share")]
 mod share;
 #[cfg(feature = "shortcut-menu")]
@@ -291,13 +293,8 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
-    /// The popovers that were last told that they are open, by node and generation.
     #[cfg(feature = "popover-actions")]
-    popovers: Vec<focus::Mount>,
-    /// What each command of an action for a popover or a dialog opened (true) and closed since
-    /// then, by `id`.
-    #[cfg(feature = "popover-actions")]
-    moved: Vec<Vec<(String, bool)>>,
+    told: popovers::Told,
     #[cfg(feature = "shortcut-menu")]
     shortcut: Option<Arc<shortcut::Shortcut>>,
     /// The buttons placed outside the page, in a plan that has one.

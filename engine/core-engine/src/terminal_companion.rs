@@ -652,11 +652,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         if self.node_generation(node) != Some(generation) {
             return Ok(());
         }
-        let mut states = ["closed", "open"];
-        if !open {
-            states.reverse();
-        }
-        let event = Value::record(states.map(Value::str).into());
+        let event = crate::terminal_menus::toggle_event(open);
         self.companion_event(node, EventKind::Toggle, Some(event))
     }
 
@@ -897,6 +893,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     pub fn take_scroll_commands(&mut self) -> Vec<(String, Vec<Value>)> {
         self.session.as_mut().map_or_else(Vec::new, |session| {
             session.drain_matching_commands(|name| matches!(name, "scrollIntoView" | "scrollBy"))
+        })
+    }
+
+    /// Drain the commands of an action for its popovers in their order, for a window that opens
+    /// popovers by itself.
+    pub fn take_popover_commands(&mut self) -> Vec<(String, Vec<Value>)> {
+        self.session.as_mut().map_or_else(Vec::new, |session| {
+            session.drain_matching_commands(|name| {
+                matches!(name, "showPopover" | "hidePopover" | "togglePopover")
+            })
         })
     }
 

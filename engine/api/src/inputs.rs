@@ -76,6 +76,11 @@ pub enum FieldAction {
     /// A person pulled a scroller from its top, or asked for the same with a key.
     #[cfg(feature = "pull-input")]
     Refresh,
+    /// A popover opened or closed.
+    #[cfg(feature = "popover-input")]
+    Popover {
+        open: bool,
+    },
 }
 
 /// The part of a paragraph that is selected. An empty one has no text and no lines.

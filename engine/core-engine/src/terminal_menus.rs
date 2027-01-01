@@ -490,6 +490,15 @@ impl TerminalCompanion {
     }
 }
 
+/// The `ToggleEvent` of a popover that opened or closed.
+pub(crate) fn toggle_event(open: bool) -> exact_plan::Value {
+    let mut states = ["closed", "open"];
+    if !open {
+        states.reverse();
+    }
+    exact_plan::Value::record(states.map(exact_plan::Value::str).into())
+}
+
 /// Brings the menus that were shown up to date with those to show, and says whether the writing
 /// direction changed. An open menu that only moves is then the same menu and keeps its focus.
 pub fn turn(shown: &mut [Binding], next: &[Binding]) -> bool {
