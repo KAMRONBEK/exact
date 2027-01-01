@@ -40,8 +40,8 @@ struct Program: Decodable, Sendable {
   let label: String
   let script: String
   let port: Int
-  @TaskLocal static var entry: (@convention(c) () -> UnsafeRawPointer?)?
-  @TaskLocal static var plan = "watch.plan"
+  static let entry = TaskLocal<(@convention(c) () -> UnsafeRawPointer?)?>(wrappedValue: nil)
+  static let plan = TaskLocal(wrappedValue: "watch.plan")
 
   func load() throws -> @convention(c) () -> UnsafeRawPointer? {
     let file = Bundle.main.bundleURL.appendingPathComponent("Frameworks/\(label).dylib")
@@ -54,7 +54,7 @@ struct Program: Decodable, Sendable {
 
 @_cdecl("exact_app_libraries")
 func suiteLibraries() -> UnsafeRawPointer? {
-  Program.entry?()
+  Program.entry.get()?()
 }
 
 func report(_ message: String) {
@@ -91,7 +91,7 @@ private final class Screen {
       self.model.post(.shown(frame.ack))
     }
     error = model.$failure.sink { reason in
-      if let reason { report("ERROR " + Program.plan + " " + reason) }
+      if let reason { report("ERROR " + Program.plan.get() + " " + reason) }
     }
     model.setActive(true)
   }
@@ -230,9 +230,9 @@ extension Program {
           throw WatchRefusal(step)
         }
       } else if line == "clock +6000" {
-        let entry = Program.entry
+        let entry = Program.entry.get()
         let done = await Task.detached {
-          Program.$entry.withValue(entry) {
+          Program.entry.withValue(entry) {
             exactWatchRunBackground(source: "bgTick", cancel: ExactBgCancel())
           }
         }.value
@@ -310,8 +310,8 @@ struct WatchSuite: App {
           let programs = try JSONDecoder().decode([Program].self, from: Data(contentsOf: file))
           for p in programs {
             report(p.label)
-            try await Program.$entry.withValue(p.load()) {
-              try await Program.$plan.withValue(p.label + ".plan") { try await p.run(delegate) }
+            try await Program.entry.withValue(p.load()) {
+              try await Program.plan.withValue(p.label + ".plan") { try await p.run(delegate) }
             }
           }
           report("OK \(programs.count)")
