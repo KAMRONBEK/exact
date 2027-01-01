@@ -483,8 +483,17 @@ impl List {
             let rows = index
                 .window_band(self.offset, height, margin)
                 .map_err(|_| CoreFault::InvalidPlan)?;
-            let start = rows.contains(&0);
-            let end = !rows.is_empty() && rows.end == index.len();
+            // An end view is itself the box whose intersection signals that edge.
+            let start = if exact_core_regions::template::LIST_MARKS && self.marks[0] {
+                index.len() != 0 && self.offset < margin[0]
+            } else {
+                rows.contains(&0)
+            };
+            let end = if exact_core_regions::template::LIST_MARKS && self.marks[1] {
+                index.len() != 0 && self.offset + height + margin[1] > index.total_height()
+            } else {
+                !rows.is_empty() && rows.end == index.len()
+            };
             let settled = measured && !self.stepping_back();
             self.start_armed |= settled && !start;
             self.edge_armed |= settled && !end;
@@ -530,7 +539,7 @@ impl crate::paint::Reader<'_> {
     }
 
     /// The index used for keyed reveals and the position of each displayed child.
-    /// A spacer occupies a child slot but has no row.
+    /// Spacers and fixed views occupy child slots but have no row.
     pub fn indexed_rows(
         &self,
         id: SlotId,
@@ -543,6 +552,16 @@ impl crate::paint::Reader<'_> {
             Child::Row(i) => Some(i),
             Child::Space(..) => None,
         });
+        let [head, foot] = if exact_core_regions::template::LIST_MARKS {
+            list.marks
+        } else {
+            [false; 2]
+        };
+        let children = head
+            .then_some(None)
+            .into_iter()
+            .chain(children)
+            .chain(foot.then_some(None));
         Some((list.index.borrow(), children))
     }
 }

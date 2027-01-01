@@ -419,7 +419,10 @@ impl Selected {
             && !(per_app && (self.config.show_picker || self.config.url_results))
             && !(standalone && self.config.geometry_observers)
             && !(standalone
-                && (self.config.list_selection || self.config.list_pins || self.config.list_strip))
+                && (self.config.list_selection
+                    || self.config.list_pins
+                    || self.config.list_strip
+                    || self.config.list_marks))
             && !screen
             && !self.config.uikit.scene_capture
             && !self.background_tasks
@@ -541,6 +544,7 @@ impl Selected {
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = !resident && uikit;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);
+        self.config.list_marks = exact_core_plan::lists::uses_marks(plan);
         if !app_host {
             list_placement::check_unlinked(plan)?;
         } else {

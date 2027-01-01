@@ -938,7 +938,7 @@ fn a_call_that_supplies_no_single_loop_is_refused_as_a_copy_is() {
 }
 
 #[test]
-fn a_fixed_view_beside_a_virtual_loop_is_web_only() {
+fn fixed_views_beside_a_virtual_loop_share_the_body() {
     let feed = feeds(4, WINDOW, LABELS);
     for body in [
         "view height=1\n        children",
@@ -946,12 +946,10 @@ fn a_fixed_view_beside_a_virtual_loop_is_web_only() {
         "view height=1\n        children\n        view height=2",
     ] {
         let source = feed.replace("children", body);
-        let (shared, copied) = lowered_for(&source, true);
-        assert_eq!((feed_calls(&shared), feed_calls(&copied)), (4, 0));
-        assert_both_refused(
-            compile_both_source(&source).unwrap(),
-            "lower-collection-template",
-        );
+        for web in [false, true] {
+            let (shared, copied) = lowered_for(&source, web);
+            assert_eq!((feed_calls(&shared), feed_calls(&copied)), (4, 0));
+        }
     }
     for mark in [
         "view height=0",

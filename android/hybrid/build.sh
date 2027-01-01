@@ -627,6 +627,7 @@ for option in \
     "$has_list_reveals:--cfg exact_list_reveals" \
     "$has_list_pins:--cfg exact_list_pins" \
     "$has_list_strip:--cfg exact_list_strip" \
+    "$has_list_marks:--cfg exact_list_marks" \
     "$has_list_transitions:--cfg exact_list_transitions" \
     "$has_forget:--cfg exact_forget" \
     "$has_reveal_results:--cfg exact_reveal_results" \

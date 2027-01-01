@@ -19,4 +19,4 @@ exact-num = { path = "../../num" }
 exact-schema = { path = "../../kernel/schema" }
 
 [lints.rust]
-unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_core_dynamic)', 'cfg(exact_page_scroll)'] }
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_core_no_std)', 'cfg(exact_core_product)', 'cfg(exact_core_dynamic)', 'cfg(exact_page_scroll)', 'cfg(exact_list_marks)'] }

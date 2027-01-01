@@ -339,3 +339,47 @@ fn tightening_can_clear_only_a_reported_cut() {
     }
     assert_eq!(label(&mut h), "false,true,false,");
 }
+
+#[test]
+fn a_fixed_view_calls_its_own_feed_on_intersection() {
+    let mut h = mounted(
+        r#"component App:
+  state label = ""
+  action load(name: string):
+    label = name
+  view:
+    column:
+      text label testId="result"
+      Feed(id="first", more=load("a")):
+        for i in range(100) key=i:
+          view height=30
+      Feed(id="second", more=load("b")):
+        for i in range(100) key=i:
+          view height=30
+component Feed(id: string, more: action):
+  slot
+  action seen(e: IntersectionObserverEntry):
+    if e.isIntersecting:
+      more()
+  view:
+    list testId=id virtualized=true height=90 listStyle="none" estimated-item-height=30:
+      view height=1 intersect=seen
+      children
+"#,
+    );
+    for (name, expected) in [("second", "b"), ("first", "a")] {
+        let list = h.node(name);
+        let id = h.scene.item(list).unwrap().children[0];
+        let mark = Target::new(
+            h.scene.header.revision,
+            id,
+            h.scene.item(id).unwrap().node.generation,
+        );
+        assert_eq!(
+            post(&mut h, mark, NativeEvent::Intersect, "1,1"),
+            Verdict::Accepted
+        );
+        assert!(h.apply(&Op::Present).starts_with("taken"));
+        assert_eq!(label(&mut h), expected);
+    }
+}

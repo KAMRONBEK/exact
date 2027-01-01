@@ -25,6 +25,22 @@ fn list_placement_on_main() {
     exercise_list_placement(false);
 }
 
+#[test]
+#[ignore = "opens a list at the end of its fixed footer in an AppKit window"]
+fn fixed_views_in_the_history() {
+    let source = include_str!("placement.contract")
+        .replace(
+            "        for i in range(lines)",
+            "        view height=17\n        for i in range(lines)",
+        )
+        .replace(
+            "            text `Line ${i}`",
+            "            text `Line ${i}`\n        view height=23",
+        );
+    let fixture = include_str!("PlacementWindow.swift").replace("1400", "1440");
+    exercise_list_fixture(true, "Placement", &source, &fixture);
+}
+
 fn exercise_list_placement(worker: bool) {
     exercise_list_fixture(
         worker,

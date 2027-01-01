@@ -21,30 +21,33 @@ impl Lowerer<'_> {
                 span,
             );
         }
-        if !self.cx.web_target || self.profile == crate::Profile::Terminal {
-            let host = if self.profile == crate::Profile::Terminal {
-                "the terminal"
-            } else {
-                self.cx.named_host.unwrap_or("this host")
-            };
+        if self.profile == crate::Profile::Terminal {
             return err(
                 "lower-collection-template",
-                format!("Only the web can place a fixed `view` beside the loop of a virtualized list. On {host}, remove the view and use `reachstart` or `reachend` on the list to load rows."),
+                "The terminal cannot place a fixed view beside a virtualized loop. Remove the view and use `reachstart` or `reachend` on the list to load rows.",
                 span,
             );
         }
-        if literal(attrs, "listStyle").and_then(string) != Some("none")
-            || literal(attrs, "height").is_none()
+        if literal(attrs, "listStyle").and_then(string) != Some("none") {
+            return err("lower-collection-template", "Fixed views beside a virtualized loop need listStyle=\"none\". In a grouped list put the header or footer in its section.", span);
+        }
+        for (name, reason) in [
+            ("display", "horizontal strips"),
+            ("direction", "an explicit direction such as right to left"),
+            ("keep-mounted", "keep-mounted"),
+        ] {
+            if self.cx.web_target && name != "display" {
+                continue;
+            }
+            if let Some(a) = literal(attrs, name) {
+                return err("lower-collection-template", format!("Fixed views beside a virtualized loop do not support {reason}. Remove `{name}` or move the view outside the list."), a.span);
+            }
+        }
+        if literal(attrs, "height").is_none()
             || attrs.iter().any(|a| {
                 matches!(
                     a.name.as_str(),
-                    "class"
-                        | "display"
-                        | "scroll-snap-type"
-                        | "bind"
-                        | "refresh"
-                        | "reorderdrop"
-                        | "role"
+                    "class" | "scroll-snap-type" | "bind" | "refresh" | "reorderdrop" | "role"
                 )
             })
         {
@@ -67,6 +70,15 @@ impl Lowerer<'_> {
                 ..
             } = n
             {
+                if !self.cx.web_target {
+                    for name in ["testId", "background-color"] {
+                        if let Some(a) = literal(attrs, name) {
+                            if string(a).is_none() {
+                                return err("lower-collection-template", format!("Use a literal `{name}` on a fixed view beside the loop, or put the view in a row."), a.span);
+                            }
+                        }
+                    }
+                }
                 let valid = children.is_empty()
                     && literal(attrs, "height")
                         .and_then(|a| numeric_literal(&a.value))

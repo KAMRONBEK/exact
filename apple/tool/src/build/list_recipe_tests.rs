@@ -245,9 +245,11 @@ fn only_pinned_lists_link_keyed_realization() {
 #[test]
 fn only_a_sideways_window_links_the_gap_index() {
     let app = root().join("apple/tool/tests/list/cards");
-    for strip in [false, true] {
+    for (strip, marked) in [(false, false), (true, false), (false, true)] {
         let attrs = if strip {
             r#"display="flex" estimated-item-width=w gap=14"#
+        } else if marked {
+            "listStyle=\"none\"\n      view height=1"
         } else {
             ""
         };
@@ -268,6 +270,7 @@ fn only_a_sideways_window_links_the_gap_index() {
         let archive = own.ios_plan(false, ("rust-native", "aarch64-apple-ios", "shown"), false);
         let args = core_archive_recipe("out", &archive, Some("links.rs")).unwrap();
         assert_eq!(args.iter().any(|a| a.contains("exact_list_strip")), strip);
+        assert_eq!(args.iter().any(|a| a.contains("exact_list_marks")), marked);
     }
 }
 

@@ -78,6 +78,7 @@ fn authored_inert_is_selected_from_the_compiled_prop() {
         ResidentKind::CanvasCalls,
     ] {
         let recipe = Recipe::new(kind);
+        assert!(!recipe.rust_flags(true, None).contains("exact_core_product"));
         assert_eq!(
             recipe
                 .rust_flags(true, None)

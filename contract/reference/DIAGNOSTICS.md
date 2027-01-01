@@ -7264,8 +7264,11 @@ the first collection is `…` at …; keep it and remove `…`
 ```text
 A virtualized list needs one direct `for`. Put conditional content inside a row or move it outside the list.
 Beside a virtualized loop use an empty `view` with a positive numeric height, optionally with `intersect`, `testId` and `background-color`. Move other content into a row.
+Fixed views beside a virtualized loop do not support …. Remove `…` or move the view outside the list.
+Fixed views beside a virtualized loop need listStyle="none". In a grouped list put the header or footer in its section.
 For a fixed view beside the loop, use a vertical list with `height` and `listStyle="none"`. Remove class, display, scroll snapping, selection, refresh, reordering and role, or put the view outside the list.
-Only the web can place a fixed `view` beside the loop of a virtualized list. On …, remove the view and use `reachstart` or `reachend` on the list to load rows.
+The terminal cannot place a fixed view beside a virtualized loop. Remove the view and use `reachstart` or `reachend` on the list to load rows.
+Use a literal `…` on a fixed view beside the loop, or put the view in a row.
 a `for` in a virtualized list needs exactly one element flow root (wrap conditional or multiple roots in column)
 tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.
 ```

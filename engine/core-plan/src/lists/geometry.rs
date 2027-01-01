@@ -321,20 +321,67 @@ fn filled_row_template(
 ) -> Result<(ArmsId, NodesId), &'static str> {
     let direct = |parent, arm| directly(port, fills, parent, arm);
     let mut content = p.regions.iter().filter(|r| direct(r.parent, r.arm));
-    let arm = content
+    let region = content
         .next()
         .filter(|r| r.kind == RegionKind::Each && r.arms.len == 1)
-        .and_then(|r| r.arms.iter().next())
         .ok_or("list.window-content")?;
+    let arm = region.arms.iter().next().ok_or("list.window-content")?;
     if content.next().is_some() {
         return Err("list.window-content");
     }
     // A sibling of the loop takes precedence over a second root, in either order.
     let mut root = None;
     let mut multiple = false;
+    let mut marks = [false; 2];
     for (i, node) in p.nodes.iter().enumerate() {
         if direct(node.parent, node.arm) {
-            return Err("list.window-content");
+            let id = NodesId(i as u32);
+            if !exact_core_regions::template::LIST_MARKS {
+                return Err("list.window-content");
+            }
+            let order = if region.parent == Some(port) {
+                region.order
+            } else {
+                p.component_slots
+                    .iter()
+                    .find(|s| s.parent == Some(port))
+                    .ok_or("list.window-content")?
+                    .order
+            };
+            let side = usize::from(node.order > order);
+            if node.order == order
+                || marks[side]
+                || node.parent != Some(port)
+                || node.node_type != NodeType::View as u8
+                || p.nodes.iter().any(|n| n.parent == Some(id))
+                || p.regions.iter().any(|r| r.parent == Some(id))
+                || p.component_uses.iter().any(|u| u.parent == Some(id))
+                || p.component_slots.iter().any(|s| s.parent == Some(id))
+                || bindings(p, id).any(|b| {
+                    b.written
+                        && !b.is_style(StyleId::Height)
+                        && !((b.is_style(StyleId::BackgroundColor) || b.is_prop(PropId::TestId))
+                            && crate::literal_value(p, &b).is_some())
+                })
+                || has_style(p, port)
+                || bindings(p, port).any(|b| {
+                    b.written
+                        && (b.is_style(StyleId::Direction)
+                            || b.is_style(StyleId::Display)
+                            || b.is_prop(PropId::KeepMounted))
+                })
+                || runs_across(p, port)
+                || !style(p, port, StyleId::Appearance)
+                    .and_then(|b| unthemed_literal(p, &b))
+                    .is_some_and(|v| v.as_str() == Some("none"))
+                || !unique_style_binding(p, id, StyleId::Height)
+                    .and_then(|b| unthemed_literal(p, &b))
+                    .and_then(|v| layout_units(&v))
+                    .is_some_and(|h| h > 0)
+            {
+                return Err("list.window-content");
+            }
+            marks[side] = true;
         }
         if node.arm == Some(arm) && node.parent.is_none() {
             multiple |= root.replace(NodesId(i as u32)).is_some();
@@ -1090,5 +1137,91 @@ mod tests {
             });
             assert_eq!((seen, allocated), (calls, 0));
         }
+    }
+}
+
+#[test]
+fn fixed_views_are_empty_and_unique_on_each_side() {
+    let mut p = contract::compile(
+        r#"component App:
+  view:
+    list listStyle="none" virtualized=true height=100 estimated-item-height=20:
+      view height=17 testId="head" background-color="red"
+      for i in range(100) key=i:
+        view height=20
+      view height=23
+"#,
+    )
+    .unwrap();
+    let port = NodesId(0);
+    let check = |p: &Plan| each_row::<false>(p, port, |_| ());
+    assert_eq!(check(&p), Ok(()));
+    let head = p
+        .nodes
+        .iter()
+        .position(|n| n.parent == Some(port) && n.order == 0)
+        .unwrap();
+    let foot = p
+        .nodes
+        .iter()
+        .position(|n| n.parent == Some(port) && n.order == 2)
+        .unwrap();
+    p.nodes.to_mut()[foot].parent = Some(NodesId(head as u32));
+    assert_eq!(check(&p), Err("list.window-content"));
+    p.nodes.to_mut()[foot].parent = Some(port);
+    p.regions[0].order = 3;
+    assert_eq!(check(&p), Err("list.window-content"));
+}
+
+#[test]
+fn fixed_views_refuse_explicit_direction_and_kept_rows() {
+    for attr in ["", "keep-mounted=[some(1)]", "direction=\"ltr\""] {
+        let mut p = contract::compile(&format!(
+            r#"component App:
+  view:
+    column:
+      list listStyle="none" virtualized=true height=100 estimated-item-height=20 {attr}:
+        for i in range(100) key=i:
+          view height=20
+      view height=17
+"#
+        ))
+        .unwrap();
+        let port = NodesId(1);
+        let foot = p.nodes.to_mut().last_mut().unwrap();
+        foot.parent = Some(port);
+        foot.order = 1;
+        assert_eq!(
+            each_row::<false>(&p, port, |_| ()),
+            if attr.is_empty() {
+                Ok(())
+            } else {
+                Err("list.window-content")
+            },
+            "{attr}"
+        );
+    }
+}
+
+#[test]
+fn fixed_views_reject_bound_attributes() {
+    for (list, mark) in [
+        ("direction=value", ""),
+        ("keep-mounted=[some(n)]", ""),
+        ("", "testId=value"),
+        ("", "background-color=value"),
+    ] {
+        let source = format!(
+            r#"component App:
+  state value = "ltr"
+  state n = 1
+  view:
+    list listStyle="none" virtualized=true height=100 estimated-item-height=20 {list}:
+      view height=17 {mark}
+      for i in range(100) key=i:
+        view height=20
+"#
+        );
+        assert!(contract::compile(&source).is_err(), "{list} {mark}");
     }
 }

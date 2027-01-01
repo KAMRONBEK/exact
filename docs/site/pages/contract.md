@@ -730,9 +730,9 @@ component App:
 
 `list virtualized=true` creates rows in and around the visible area. Limit its height with `height`, `max-height` or `flex` (`lower-collection-unbounded`). `height="auto"` and `height="max-content"` follow the content and don't count as a limit, so give the list one such as `height=400`. In a [`scroll document`](navigation.md#going-back) the window is the limit: write `display="block" max-height="none"`, and the list keeps the rows near the window. Give it one direct `for` (`lower-collection-template`). Include a header or a loading row in the collection. Before a row is drawn, the list takes its height from the numeric `height`, `min-height` and `max-height` of the element under the `for`. When the content decides the height, write a typical one as `estimated-item-height`, which the list uses instead. A list that reads a declared collection always needs it written.
 
-On the web a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. For example, `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. Keep it outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
+On the web, iOS, macOS, Android, Linux and Windows, a vertical list with `height` and `listStyle="none"` can also hold one empty `view` before the loop, one after it, or both. On hosts that [send intersection events](interactions.md), `view height=1 intersect=edgeSeen` calls `edgeSeen` when the mark enters or leaves the viewport. Give the view a positive numeric height. It also accepts `testId` and `background-color`. On native hosts use literal values for both attributes. Keep the view outside any `if`. Leave `class`, `display`, `role`, snapping, selection, refresh and reordering off the list.
 
-These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On other hosts that support lists, leave the views out and use `reachstart` or `reachend` on the list to load rows.
+These views scroll with the rows and count toward the content height. Only rows get item numbers and keys. A jump to the first row passes the leading view. The ends for `reachstart`, `reachend`, `scroll-start="end"` and `scrollFollowEnd` include both views. On the terminal, leave the views out and use `reachstart` or `reachend` on the list to load rows.
 
 `max-height="none"` makes a list scroll with the window, which only the web does. A build for another host refuses it, so write a height for the list there.
 
@@ -1242,7 +1242,7 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. On the web the same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. The same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.

@@ -305,6 +305,7 @@ selection_flags! {
         list_primary: false [input, account_control] from plan.has_list_primary(),
         list_text: true from exact_core_plan::uses_row_text(plan),
         list_strip: false [input] from exact_core_plan::lists::uses_strip(plan),
+        list_marks: true from exact_core_plan::lists::uses_marks(plan),
         list_pins: false [input] from exact_core_plan::lists::uses_pins(plan),
         mac_type_select: false [hint] from selection::native_property(plan, &[PropId::TypeSelect]),
         mac_alert_quit: true [hint] from exact_core_plan::alert_quit(plan),

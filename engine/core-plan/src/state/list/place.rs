@@ -89,7 +89,10 @@ impl List {
                     first += 1;
                 }
                 if at != first {
-                    edits.push(Placed::Move { id, to: i as u32 });
+                    edits.push(Placed::Move {
+                        id,
+                        to: self.row_start() + i as u32,
+                    });
                 }
                 flags[at] = false;
             }
@@ -117,7 +120,10 @@ impl List {
                 }
                 edits.push(match slot {
                     Some(id) => Placed::Update { id, node },
-                    None => Placed::Insert { at: i as u32, node },
+                    None => Placed::Insert {
+                        at: self.row_start() + i as u32,
+                        node,
+                    },
                 });
                 turn.table_work()
                     .count(|c| c.rows_rendered += u64::from(matches!(child, Child::Row(_))));

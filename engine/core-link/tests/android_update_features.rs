@@ -56,6 +56,7 @@ fn an_update_lists_each_feature_that_its_apk_would_leave_undrawn() {
         ("box width=40 height=40:\n        :hover:\n          opacity=0.5", "--has-hover-look"),
         ("dialog id=\"b\" aria-label=\"b\":\n        ::backdrop:\n          background-color=\"#00000066\"", "--has-dialog-backdrop"),
         ("column id=\"b\" popover=\"auto\" position-area=\"bottom\"", "--has-popover-anchor"),
+        ("list virtualized=true listStyle=\"none\" height=40:\n        view height=1\n        for i in range(9) key=i:\n          box width=40 height=40", "--has-list-marks"),
         ("list virtualized=true display=\"flex\" height=40 estimated-item-width=40:\n        for i in range(9) key=i:\n          box width=40 height=40", "--has-list-strip"),
         ("text \"b\" text-decoration=\"underline\"", "--has-text-decoration"),
         ("text \"b\" text-decoration=\"underline red\"", "--has-text-line-ink"),

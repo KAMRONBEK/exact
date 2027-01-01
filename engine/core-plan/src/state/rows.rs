@@ -344,6 +344,12 @@ impl Sole for Nest<'_> {
             .is_some_and(|hook| hook.borrow().keeps_window(region))
     }
 
+    fn surround(&mut self, node: &str, children: &[Node<Value>], footer: bool) {
+        if let Some(hook) = self.program.hook {
+            hook.borrow().surround(node, children, footer);
+        }
+    }
+
     fn windows(&self) -> bool {
         self.program.hook.is_some()
     }

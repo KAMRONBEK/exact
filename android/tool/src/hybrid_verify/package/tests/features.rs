@@ -1420,3 +1420,21 @@ fn timed_keyframes_require_the_clock_in_dex() {
         }
     }
 }
+
+#[test]
+fn windows_build_links_fixed_views_only_when_used() {
+    for mark in ["", "view height=17"] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    list listStyle="none" virtualized=true height=100 estimated-item-height=20:
+      {mark}
+      for i in range(100) key=i:
+        view height=20
+"#
+        ))
+        .unwrap();
+        let flags = Features::for_plan(&plan).link_flags;
+        assert_eq!(flags.contains(&"--cfg=exact_list_marks"), !mark.is_empty());
+    }
+}

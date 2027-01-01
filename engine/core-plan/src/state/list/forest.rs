@@ -47,7 +47,34 @@ enum Pending {
     Kept(usize, Option<SoleSite>),
 }
 
+// A row address starts below child zero, or child one after a fixed view.
+fn window_paths(address: &str) -> impl Iterator<Item = &str> {
+    address.rmatch_indices('/').filter_map(|(at, _)| {
+        let child = &address[at + 1..];
+        (child.starts_with("0:")
+            || exact_core_regions::template::LIST_MARKS && child.starts_with("1:"))
+        .then_some(&address[..at])
+    })
+}
+
 impl Pending {
+    fn surround(&mut self, children: &[Node<Value>], footer: bool) {
+        if let Self::New(window, rows) = self {
+            let list = &mut window.list;
+            // A second panel pass can reuse a window prepared by the first.
+            if rows.len() != list.mounted.len() {
+                return;
+            }
+            list.marks = [list.row_start() != 0, footer];
+            if footer {
+                rows.push(children.last().unwrap().clone());
+            }
+            if list.row_start() != 0 {
+                rows.insert(0, children[0].clone());
+            }
+        }
+    }
+
     fn bytes(&self) -> usize {
         match self {
             Self::New(window, _) => window.list.bytes,
@@ -100,6 +127,12 @@ impl Sole for Sites<'_> {
 
     fn keeps_window(&self, region: u32) -> bool {
         self.windows.regions.contains(&region)
+    }
+
+    fn surround(&mut self, node: &str, children: &[Node<Value>], footer: bool) {
+        if let Some(change) = self.landing.found.get_mut(node) {
+            change.surround(children, footer);
+        }
     }
 
     fn windows(&self) -> bool {
@@ -677,9 +710,7 @@ impl<'a> Sites<'a> {
                 }));
             let mut affected = BTreeSet::new();
             for site in openings {
-                let fresh = site
-                    .rmatch_indices("/0:")
-                    .find_map(|(at, _)| paths.get(&site[..at]).copied());
+                let fresh = window_paths(&site).find_map(|path| paths.get(path).copied());
                 if let Some(id) = fresh.or_else(|| self.windows.write_owner(&site)) {
                     if fresh.is_some() || turn.collection(id).is_some() {
                         let asks = asked.entry(id).or_insert_with(|| self.writes.clone());
@@ -713,13 +744,19 @@ impl<'a> Sites<'a> {
                         })?;
                         (prepared.next.site.region, Pending::Edit(prepared, realized))
                     }
-                    Some(Pending::New(window, _)) => {
+                    Some(Pending::New(window, previous)) => {
+                        let surrounded = previous.len() != window.list.mounted.len();
+                        let marks = window.list.marks;
                         let site = window.list.site;
                         let region = site.region;
                         let (window, nodes) = within(&site.frames, scope, |scope| {
                             self.new_window(site.clone(), p, scope, writes, budget.remaining())
                         })?;
-                        (region, Pending::New(window, nodes))
+                        let mut change = Pending::New(window, nodes);
+                        if exact_core_regions::template::LIST_MARKS && surrounded {
+                            change.surround(&previous, marks[1]);
+                        }
+                        (region, change)
                     }
                     kept => {
                         let site = match &kept {
@@ -1135,9 +1172,7 @@ impl Windows {
     }
 
     fn write_owner(&self, address: &str) -> Option<SlotId> {
-        address
-            .rmatch_indices("/0:")
-            .find_map(|(at, _)| self.registry.find(&address[..at]))
+        window_paths(address).find_map(|path| self.registry.find(path))
     }
 
     // Even a previously unread local can be read for the first time while
@@ -1235,7 +1270,16 @@ impl Windows {
         core: &CoreSession,
         id: SlotId,
     ) -> Option<&Instances<Value>> {
-        Some(&self.owner(core, id)?.live)
+        let window = self.owner(core, id)?;
+        // The enclosing component bound the fixed views. Only row subtrees
+        // have an entry in the window's mount table.
+        if exact_core_regions::template::LIST_MARKS
+            && window.list.marks != [false; 2]
+            && !window.list.mounts.live.contains_key(&id)
+        {
+            return None;
+        }
+        Some(&window.live)
     }
 
     #[cfg(debug_assertions)]

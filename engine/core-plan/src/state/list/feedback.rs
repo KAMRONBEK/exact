@@ -174,8 +174,24 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A list's scroll port as its window reads it: the rows follow each other along `height`,
     /// so a horizontal list has its sides turned.
     pub(super) fn list_port(&self, id: SlotId) -> Option<exact_core::layout_seam::ScrollPort> {
-        let port = self.core.scroll_port(id)?;
+        let mut port = self.core.scroll_port(id)?;
         if !self.lists_across(id) {
+            // Layout already counts both views in the scroll extent. The row
+            // index sees their frames as additional space outside the rows.
+            if let Some(list) = exact_core_regions::template::LIST_MARKS
+                .then(|| self.list(id))
+                .flatten()
+                .filter(|list| list.marks != [false; 2])
+            {
+                let order = self.reader().child_order(id);
+                let height = |i| self.core.reader_frame(order.get(i)?).map(|f| f[3]);
+                if list.marks[0] {
+                    port.padding[0] += height(0)?;
+                }
+                if list.marks[1] {
+                    port.padding[2] += height(order.len().checked_sub(1)?)?;
+                }
+            }
             return Some(port);
         }
         let [top, right, bottom, left] = port.padding;

@@ -383,6 +383,13 @@ fn has_pins(host: AdmissionHost, links: &crate::Links) -> bool {
 /// Whether this build can window a horizontal list.
 pub const ACROSS: bool = exact_list_index::GAPS;
 
+/// Fixed views are the only direct elements in a windowed list. Its rows belong to an arm.
+pub fn uses_marks(p: &Plan) -> bool {
+    p.nodes
+        .iter()
+        .any(|node| node.parent.is_some_and(|id| enabled(p, id)))
+}
+
 pub fn uses_strip(p: &Plan) -> bool {
     (0..p.nodes.len() as u32)
         .map(NodesId)

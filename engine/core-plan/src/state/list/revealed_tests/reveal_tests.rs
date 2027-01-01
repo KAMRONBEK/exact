@@ -377,3 +377,53 @@ fn a_smooth_reveal_can_be_followed_to_a_row_that_its_estimates_misplace() {
     report(&mut s, 100., false);
     assert!(!mounted_rows(&s, id).contains(&60));
 }
+#[test]
+fn fixed_views_shift_padded_reach_thresholds() {
+    for (count, marked) in [(100, false), (100, true), (0, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state count = {count}
+  action reached:
+    count = count + 1
+  view:
+    list testId="list" virtualized=true listStyle="none" height=90 width=120 box-sizing="border-box" padding-top=5 padding-bottom=9 estimated-item-height=30 reach-margin="7px" reachstart=reached reachend=reached:
+      {mark}
+      for i in range(count) key=i:
+        view height=30
+      {mark}
+"#,
+            mark = if marked { "view height=30" } else { "" }
+        )).unwrap();
+        let mut s = crate::boot_selected(
+            &plan,
+            1,
+            Constraints::new(120 * 64, 250 * 64),
+            "/",
+            0.,
+            crate::DYNAMIC.in_column(crate::StyleColumn::Ios),
+        )
+        .unwrap();
+        drain(&mut s);
+        let id = s.target("list").unwrap();
+        if count == 0 {
+            assert_eq!(s.report_window(id, 0.).unwrap().edge, None);
+            continue;
+        }
+        // Both end boxes have the height of a row. The end moves by both heights.
+        let start = 5. + 30. + 7.;
+        let end = 5. + 3000. + if marked { 60. } else { 0. } - 30. - 90. - 7.;
+        for (at, edge) in [
+            (start, None),
+            (start - 1., Some(EventKind::Reachstart)),
+            (end, None),
+            (end + 1., Some(EventKind::Reachend)),
+        ] {
+            assert_eq!(
+                s.report_window(id, at).unwrap().edge,
+                edge,
+                "marked={marked} at={at}"
+            );
+            drain(&mut s);
+        }
+    }
+}

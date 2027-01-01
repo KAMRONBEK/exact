@@ -511,7 +511,7 @@ impl<G: Gate> Walk<'_, G> {
         run.budget
             .charge_pc(bytes, 0)
             .map_err(|e| e.at(ReadSite::Region(region)))?;
-        if sole {
+        if sole && (!super::LIST_MARKS || rows.is_empty()) {
             *rows = kept;
         } else {
             rows.append(&mut kept);
@@ -530,8 +530,26 @@ impl<G: Gate> Walk<'_, G> {
     ) -> Result<(), Trap> {
         let (forest, p) = (self.forest, self.p);
         let children = forest.tree.children(at);
+        let marked = super::LIST_MARKS
+            && self.windows
+            && children.len() > 1
+            && matches!(at, Group::Node(id) if {
+                let node = p.node(NodesId(id));
+                node.node_type == exact_schema::NodeType::List as u8
+                    && node.bindings.iter().any(|id| {
+                        let b = p.binding(id);
+                        b.kind == exact_plan::BindingKind::Prop
+                            && b.id == exact_schema::PropId::Virtualized as u16
+                            && super::store::literal(&p.code_at(b.expr)) == Some((Opcode::Bool, 1))
+                    })
+            });
+        if marked {
+            self.holder = Some(prefix.len());
+        }
         // An empty arm must still retire the children it had before.
-        let parts = (!children.is_empty() || matches!(at, Group::Arm(_)))
+        // The window mounts its own children. Splitting here would number the
+        // footer after a loop that took no position in the outer render.
+        let parts = (!marked && (!children.is_empty() || matches!(at, Group::Arm(_))))
             .then(|| scope.siblings())
             .flatten();
         let split = parts.is_some();
@@ -585,7 +603,8 @@ impl<G: Gate> Walk<'_, G> {
                 self.enter(parts, position);
             }
             if let Some(region) = list {
-                let sole = children.len() == 1
+                let sole = (children.len() == 1
+                    || marked && run.hook.as_deref().is_some_and(|h| h.keeps_window(region)))
                     && (matches!(at, Group::Node(_)) || self.filling.take() == Some(region));
                 match self.keep((region, path, sole), scope, context, rows, run, slots)? {
                     Some(unkept) => (path, subject) = unkept,
@@ -608,7 +627,7 @@ impl<G: Gate> Walk<'_, G> {
             // Only a condition's contents stand among the node's own children.
             let holder = self.holder;
             let alone = self.windows
-                && children.len() == 1
+                && (children.len() == 1 || marked)
                 && matches!((at, site), (Group::Node(_), Site::Slot(_)));
             if !condition && !alone {
                 self.holder = None;
@@ -817,6 +836,12 @@ impl<G: Gate> Walk<'_, G> {
                     let (parts, _) = scope.siblings().unwrap();
                     parts.hold(position, leaves, refreshed);
                 }
+            }
+        }
+        if marked {
+            if let Some(hook) = run.hook.as_deref_mut() {
+                let footer = matches!(children.last().unwrap().unpack(), Site::Node(_));
+                hook.surround(&prefix, rows, footer);
             }
         }
         if enclosing.is_some() {

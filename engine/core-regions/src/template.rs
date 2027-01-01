@@ -322,8 +322,15 @@ impl SoleSite {
             .is_some_and(|arg| store::literal(&p.code_at(p.arg(arg).expr)).is_some())
     }
 }
+/// Standalone products link fixed list children only when the plan draws them.
+pub const LIST_MARKS: bool = cfg!(any(
+    not(exact_core_product),
+    exact_core_dynamic,
+    exact_list_marks
+));
+
 /// Renders a keyed region among a node's children, so that its caller can keep it: its rows
-/// and the bytes they charge. A window is its node's only content.
+/// and the bytes they charge. A window owns its keyed rows.
 pub trait Sole {
     /// A window has its own renderer. Ordinary rows stay with a parent
     /// that supplies a panel gate or a component scope.
@@ -352,6 +359,8 @@ pub trait Sole {
     fn keeps_window(&self, region: u32) -> bool;
     /// Whether it can keep any window. A render that keeps none looks into no `children`.
     fn windows(&self) -> bool;
+    /// Mount the fixed children with a new window, outside its row sequence.
+    fn surround(&mut self, _node: &str, _children: &[Node<Value>], _footer: bool) {}
     fn begin(&mut self);
 
     /// Charge the enclosing traversal before it evaluates the next site.
