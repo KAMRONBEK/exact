@@ -412,3 +412,22 @@ for (const [name, child, extra] of [
   reports('include repeated ' + name, panels.replace(/      Editor[^]*?(?=component Editor)/,
     ('      ' + child + '\n').repeat(8)) + extra, async (_, click, blocked) => blocked(true));
 }
+
+test('each screen save refreshes the injected list once', async () => {
+  await exerciseSource(editor('parent'), [[], ['--dev']], async (page, {click, show}) => {
+    const calls = [];
+    let version = 0;
+    await page.route('https://save.example/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      calls.push(path);
+      return route.fulfill({json: path === '/notes' ? [`note ${version++}`] : 'ok'});
+    });
+    await page.goto('https://app.test/');
+    await show('note 0');
+    for (const next of ['note 1', 'note 2']) {
+      await click('Save');
+      await show(next);
+    }
+    expect(calls).toEqual(['/notes', '/save', '/notes', '/save', '/notes']);
+  });
+}, 30000);

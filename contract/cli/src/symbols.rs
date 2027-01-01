@@ -1008,7 +1008,7 @@ impl<'a> Resolver<'a> {
                     self.expr(owner);
                 }
                 for (name, span) in &m.refreshes {
-                    self.target(&["resource"], name, *span);
+                    self.target(&["resource", "prop", "inject"], name, *span);
                 }
                 if let Some(close) = &m.closes {
                     if let Some(&at) = self.file.names.sources.get(&close.span) {

@@ -9,6 +9,40 @@ const LIST_PRESS: &str = "@__list_press";
 /// Each component's value prop, setter prop and payload type.
 pub(super) type ComponentPairs = BTreeMap<String, (String, String, TypeExpr)>;
 
+/// A timer calls an action without arguments. Give it the same local call
+/// that binds an input's captured arguments in a shared or inlined component.
+pub(super) fn task_callbacks(file: &mut crate::File) {
+    for c in file.components.iter_mut().skip(1) {
+        for task in &mut c.tasks {
+            let (_, target, span) = &mut task.timer;
+            let input = c.props.iter().chain(&c.injects).any(|p| {
+                p.name == *target
+                    && p.ty
+                        .as_ref()
+                        .is_some_and(|ty| crate::inline::is_callback(ty, &file.shapes))
+            });
+            if !input {
+                continue;
+            }
+            let name = format!("@timer:{target}");
+            let action = std::mem::replace(target, name.clone());
+            if !c.actions.iter().any(|a| a.name == name) {
+                c.actions.push(crate::Action {
+                    name,
+                    params: Vec::new(),
+                    requires: Vec::new(),
+                    body: vec![Stmt::Command {
+                        name: action,
+                        args: Vec::new(),
+                        span: *span,
+                    }],
+                    span: *span,
+                });
+            }
+        }
+    }
+}
+
 /// The declared type, if any, and the position of each parameter of the actions that a component
 /// can name: its own, its props and its injects. A bare `action` prop declares no parameters
 /// and is absent.

@@ -429,7 +429,7 @@ for (const flags of [[], ['--dev']]) {
   }, 60000);
 }
 
-test('a frame alone on a page runs its timer until Back', async () => {
+for (const kind of ['direct', 'forwarded']) test(`a ${kind} frame alone on a page runs its timer until Back`, async () => {
   const source = base.slice(0, base.indexOf('component Reader:')) + `component Reader:
   view:
     link "Note" href="/note" testId="note"
@@ -451,7 +451,16 @@ component Frame:
       text \`\${beats}\` testId="beats"
       children
 `;
-  const at = await open('only-frame', source, '/', {timers: false});
+  const forwarded = source.replace('    Frame():', '    Page():').replace('component Frame:', `component Page:
+  slot
+  view:
+    let ink = "red"
+    with style(color=ink):
+      Frame():
+        children
+
+component Frame:`);
+  const at = await open('only-frame-' + kind, kind === 'direct' ? source : forwarded, '/', {timers: false});
   await at.press('note');
   const frame = at.page.locator('[data-testid=frame]');
   await frame.waitFor();

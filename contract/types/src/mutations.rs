@@ -4,7 +4,7 @@ use super::{err, infer, ComponentTypes, Scope, Shapes, Sink, Ty, TypeError};
 use contract_syntax::{Component, Expr, MutationDecl, MutationMode, Stmt};
 
 /// Check mutation `m` of `c`.
-pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
+pub(crate) fn check(c: &Component, m: &MutationDecl, child: bool, sink: &mut Sink) {
     if let Some(keep) = &m.keep {
         if keep.ms <= 0.0 || keep.ms > 30.0 * 86_400_000.0 {
             sink.push(TypeError::new(
@@ -44,7 +44,10 @@ pub(crate) fn check(c: &Component, m: &MutationDecl, sink: &mut Sink) {
     }
     // @ref LLP 1054.000.000 D1 — what a send to this mutation refreshes.
     for (i, (name, span)) in m.refreshes.iter().enumerate() {
-        if !c.resources.iter().any(|r| &r.name == name) {
+        // Expansion resolves child inputs at each use. The expanded root
+        // must name only resources, including after two aliases resolve.
+        let input = child && c.props.iter().chain(&c.injects).any(|p| &p.name == name);
+        if !input && !c.resources.iter().any(|r| &r.name == name) {
             sink.push(TypeError::new(
                 "type-refreshes-not-resource",
                 format!("`{name}` is not a resource of this component. To refresh a root resource, declare the mutation in the root and pass the save action to the child."),

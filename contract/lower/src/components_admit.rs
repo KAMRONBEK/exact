@@ -716,7 +716,7 @@ pub(crate) fn prepare_with_expanded_tier(
             continue;
         };
         // Both tiers can read facts that expansion hoists to the root.
-        let blocking = crate::components_frames::ambient(c);
+        let blocking = c.frame_blocker();
         let shareable = blocking.is_none();
         let stateless = c.states.is_empty() && c.actions.is_empty();
         let typed = (ct.props.iter())

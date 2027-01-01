@@ -1380,3 +1380,23 @@ fn a_second_source_leaves_one_resource() {
         }
     }
 }
+
+#[test]
+fn refreshes_links_to_the_input_that_supplies_the_resource() {
+    let injected = include_str!("child_state_lifetime/parent-editor.contract");
+    let forwarded = injected.replace(
+        "  mutation saved",
+        "  view:\n    Save(entries=entries)\ncomponent Save(entries: string[]):\n  mutation saved",
+    );
+    let f = Fixture::new();
+    for (source, kind, component) in [(injected, "inject", "Editor"), (&forwarded, "prop", "Save")]
+    {
+        let graph = f.query(source);
+        let reads = at_line(&graph, "entries", line(source, "refreshes entries"));
+        assert_eq!(reads.len(), 1, "{graph}");
+        let input = target(&graph, reads[0]);
+        assert_eq!(input["kind"], kind);
+        assert_eq!(input["component"], component);
+        assert_eq!(spelling(reads[0]), "entries");
+    }
+}

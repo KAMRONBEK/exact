@@ -1,0 +1,23 @@
+source listNotes() -> string[]:
+  url "https://save.example/notes"
+source write() -> string:
+  url "https://save.example/save"
+  method "POST"
+routes nav:
+  edit "/" Editor
+component App:
+  resource notes = listNotes() as shape string[]
+  provide:
+    entries = notes
+  view:
+    main:
+      text notes.slice(0, 100).join(", ") testId="list"
+      outlet
+component Editor:
+  inject:
+    entries: string[]
+  mutation saved as shape string refreshes entries
+  action save:
+    send saved = write()
+  view:
+    button "Save" press=save testId="save"

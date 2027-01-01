@@ -36,12 +36,13 @@ pub(super) type Inputs = BTreeMap<String, Request>;
 
 pub(super) fn root(file: &File, source: &Component) -> subst::Resources {
     let mut resources = subst::Resources::default();
-    if file
-        .components
-        .iter()
-        .flat_map(|c| &c.injects)
-        .any(|p| p.name.starts_with(PREFIX))
-    {
+    if file.components.iter().any(|c| {
+        c.injects.iter().any(|p| p.name.starts_with(PREFIX))
+            || c.mutations
+                .iter()
+                .flat_map(|m| &m.refreshes)
+                .any(|(target, _)| c.props.iter().chain(&c.injects).any(|p| &p.name == target))
+    }) {
         resources.inputs = Some(Box::default());
         owned(&mut resources, source, true);
     }

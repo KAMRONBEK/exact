@@ -827,3 +827,76 @@ fn mounted_reports_follow_the_arm_even_when_a_task_keeps_state() {
         assert!(!blocked(&mut r));
     }
 }
+
+const PARENT: &str = include_str!("parent-editor.contract");
+
+#[test]
+fn each_screen_save_refreshes_the_injected_list_once() {
+    let slot = PARENT
+        .replace("component App:", "component App:\n  view:\n    main:\n      Collection():\n        outlet\ncomponent Collection:")
+        .replace("  provide:", "  slot:")
+        .replace("    main:\n      text", "    column:\n      text")
+        .replace("      outlet\ncomponent Editor:", "      children\ncomponent Editor:");
+    for mut r in [boot(PARENT), boot(&slot)] {
+        for n in 0..=2 {
+            let reads = r.take_requests();
+            assert_eq!(reads.len(), 1);
+            assert!(reads[0].request.url.ends_with("/notes"));
+            let value = format!("note {n}");
+            let answer = Outcome::Response(Response {
+                status: 200,
+                headers: vec![],
+                body: format!(r#"["{value}"]"#).into_bytes(),
+            });
+            r.fulfill(reads[0].ticket, answer).unwrap();
+            assert_eq!(text(&r, "list"), value);
+            assert!(r.take_requests().is_empty());
+            if n < 2 {
+                press(&mut r, "save").unwrap();
+                let writes = r.take_requests();
+                assert_eq!(writes.len(), 1);
+                assert!(writes[0].request.url.ends_with("/save"));
+                respond(&mut r, writes[0].ticket, 200, "ok");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_refresh_follows_a_forwarded_resource_but_refuses_a_copy_or_two_aliases() {
+    let source = PARENT
+        .replace(
+            "  mutation saved",
+            "  view:\n    Save(items=entries)\ncomponent Save(items: string[]):\n  mutation saved",
+        )
+        .replace("refreshes entries", "refreshes items");
+    contract::compile(&source).unwrap();
+    let copy = source.replace("entries = notes", "entries = notes.slice(0)");
+    let error = contract::compile(&copy).unwrap_err();
+    assert_eq!(error.id, "type-refreshes-not-resource");
+    assert!(error.message.contains("Pass a resource name"), "{error}");
+    let aliases = source
+        .replace("items=entries", "items=entries, other=entries")
+        .replace("items: string[]", "items: string[], other: string[]")
+        .replace("refreshes items", "refreshes items, other");
+    assert_eq!(
+        contract::compile(&aliases).unwrap_err().id,
+        "type-refreshes-duplicate"
+    );
+}
+
+#[test]
+fn a_child_cannot_refresh_other_rows_through_an_input() {
+    for binding in [
+        "  view:\n    Save(id=id, latest=latest)\ncomponent Save(id: string, latest: string):",
+        "  provide:\n    latest = latest\n  view:\n    Save(id=id)\ncomponent Save(id: string):\n  inject:\n    latest: string",
+    ] {
+        let source = QUEUED.replace("  mutation saved", &format!("{binding}\n  mutation saved"));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-child-request-place", "{error}");
+        assert!(error.message.contains("list resource in the root"), "{error}");
+        let (app, rows) = source.split_once("      for id in").unwrap();
+        let (_, visits) = rows.split_once("      outlet").unwrap();
+        contract::compile(&format!("{app}      outlet{visits}")).unwrap();
+    }
+}

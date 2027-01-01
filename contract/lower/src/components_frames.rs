@@ -16,38 +16,6 @@ use contract_types::{ComponentTypes, Ty, Types};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
-/// The first declaration whose owner cannot be moved into a shared body.
-pub(crate) fn ambient(c: &Component) -> Option<(&'static str, &str, Span)> {
-    if let Some(r) = c
-        .resources
-        .iter()
-        .find(|r| !contract_syntax::inline::reads_device(r))
-    {
-        return Some(("resource", &r.name, r.span));
-    }
-    if let Some(s) = c.states.iter().find(|s| s.name.starts_with("@report:")) {
-        return Some(("state", &s.name, s.span));
-    }
-    macro_rules! first {
-        ($list:expr, $kind:literal) => {
-            if let Some(d) = $list.first() {
-                return Some(($kind, &d.name, d.span));
-            }
-        };
-    }
-    first!(c.mutations, "mutation");
-    first!(c.sequences, "sequence");
-    first!(c.tools, "tool");
-    first!(c.provides, "provide");
-    first!(c.exposes, "expose");
-    first!(c.params.list, "param");
-    first!(c.anatomy.parts, "part");
-    c.anatomy
-        .marks
-        .first()
-        .map(|m| ("part", m.part.as_str(), m.span))
-}
-
 /// Tags allowed inside a Slice-B framed component body.
 /// A `list` or a `scroll` passes [`framed_scroller`] instead.
 const FRAMED_BODY_TAGS: &[&str] = &[
@@ -766,7 +734,7 @@ pub(crate) fn prune_nested_dag(
         };
         c.states.is_empty()
             && c.actions.is_empty()
-            && ambient(c).is_none()
+            && c.frame_blocker().is_none()
             && c.tasks.is_empty()
             && c.injects.is_empty()
             && direct_use_targets(c).is_empty()

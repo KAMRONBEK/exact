@@ -267,3 +267,50 @@ component Editor:
     let without_timer = src.replace("  task refresh mount:\n    every(1000, tick)\n", "");
     contract::compile(&without_timer).unwrap();
 }
+
+#[test]
+fn a_timer_calls_a_bound_action_prop_in_a_visit_or_a_child_frame() {
+    let page = r#"routes nav:
+  home "/" Home
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  state label = "start"
+  action show(value: string):
+    label = value
+  view:
+    Clock(tick=show("fired"), label=label)
+component Clock(tick: action, label: string):
+  state armed = true
+  task bell when armed:
+    after(100, tick)
+  view:
+    text label testId="label"
+"#;
+    for source in [
+        page.to_string(),
+        page.replace("    Clock(", "    column:\n      Clock("),
+        page.replace(
+            "  view:\n    Clock(tick=show(\"fired\"), label=label)",
+            "  provide:\n    tick = show(\"fired\")\n  view:\n    Clock(label=label)",
+        )
+        .replace(
+            "Clock(tick: action, label: string):",
+            "Clock(label: string):\n  inject:\n    tick: action",
+        ),
+    ] {
+        let mut r = boot(&source);
+        assert_eq!(text(&r, "label"), "start");
+        r.advance_timed(100.);
+        assert_eq!(text(&r, "label"), "fired");
+    }
+    let invalid = page
+        .replace("tick: action,", "tick: action(string),")
+        .replace("show(\"fired\")", "show");
+    assert_eq!(
+        contract::compile(&invalid).unwrap_err().id,
+        "type-action-signature"
+    );
+}

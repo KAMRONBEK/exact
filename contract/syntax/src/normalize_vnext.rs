@@ -74,6 +74,9 @@ pub fn normalize_selected(file: &mut File) -> Result<(), SyntaxError> {
 
 fn normalize(file: &mut File, whole: bool, split: bool) -> Result<(), SyntaxError> {
     normalize_syntax(file, whole, split)?;
+    if split {
+        bind::task_callbacks(file);
+    }
     crate::inline::visit_visible::declare(file);
     Ok(())
 }
