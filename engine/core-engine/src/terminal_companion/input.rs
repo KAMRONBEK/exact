@@ -236,7 +236,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// Report the current size of an element to its `resize` action.
-    #[cfg(feature = "intersections")]
+    #[cfg(feature = "box-sizes")]
     pub fn terminal_resize(&mut self, node: u32) -> Result<(), String> {
         let Some(content) = self.content_box(node) else {
             return Ok(());

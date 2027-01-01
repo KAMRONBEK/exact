@@ -199,3 +199,44 @@ fn only_a_program_with_the_refresh_control_accepts_the_attributes() {
         }
     }
 }
+
+#[test]
+fn a_page_hears_the_focus_the_size_and_the_keys_around_its_field() {
+    let page = |events: &str| {
+        plan(&format!(
+            r#"component App:
+  state note = ""
+  state focused = false
+  state width = 0
+  action onKey(e: string):
+    note = e
+  action onFocusIn:
+    focused = true
+  action onFocusOut:
+    focused = false
+  action onResize(w: number, h: number):
+    width = w
+  view:
+    main {events}:
+      button "Filled" press=onFocusIn
+      input type="text" aria-label="Note" bind=note
+"#
+        ))
+    };
+    let events = [
+        "keycapture=onKey",
+        "focusin=onFocusIn",
+        "focusout=onFocusOut",
+        "resize=onResize",
+    ];
+    for event in events.into_iter().chain([events.join(" ").as_str()]) {
+        let runner = admit(&page(event), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{event}");
+    }
+}
+
+#[test]
+fn a_size_is_heard_by_the_standard_program() {
+    let page = plan("component App:\n  state w = 0\n  action sized(width: number, height: number):\n    w = width\n  view:\n    column resize=sized:\n      text `${w}`\n");
+    assert_eq!(admit(&page, &App::default()).unwrap(), Runner::Standard);
+}

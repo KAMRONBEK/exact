@@ -1,6 +1,8 @@
 use crate::Held;
-#[cfg(any(feature = "surfaces", feature = "tray"))]
+#[cfg(any(feature = "surfaces", feature = "tray", feature = "forms"))]
 use display::keymap::Value;
+#[cfg(feature = "forms")]
+use windows_sys::Win32::UI::WindowsAndMessaging::WM_KEYDOWN;
 use windows_sys::Win32::UI::{Input::KeyboardAndMouse::*, WindowsAndMessaging::WM_SYSKEYDOWN};
 #[cfg(any(feature = "surfaces", feature = "tray"))]
 use windows_sys::Win32::{Foundation::HWND, UI::WindowsAndMessaging::*};
@@ -31,7 +33,7 @@ pub fn typed(hwnd: HWND) -> Option<Value> {
 }
 
 /// What the key types in the keyboard's layout with AltGr (`graph`), or without Control and Alt.
-#[cfg(feature = "surfaces")]
+#[cfg(any(feature = "surfaces", feature = "forms"))]
 pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
     let (mut keyboard, mut units) = ([0; 256], [0; 8]);
     keyboard[usize::from(VK_SHIFT)] = if held.shift { 0x80 } else { 0 };
@@ -49,6 +51,26 @@ pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
     let character = char::decode_utf16(units[..count].iter().copied()).last()?;
     let character = character.ok().filter(|c| !c.is_control());
     character.map(Value::Character)
+}
+
+/// What a key that goes to a field is, before the field has it. None for a key that stays with the
+/// system or an input method, for a modifier alone and for an accent that waits for its letter.
+#[cfg(feature = "forms")]
+pub fn before_field(key: u16, held: Held) -> Option<Value> {
+    if held.meta || matches!(key, VK_PROCESSKEY | VK_PACKET) {
+        return None;
+    }
+    // AltGr comes as Control and Alt, and a chord of both can also type nothing.
+    let graph = held.control && held.alt;
+    if graph || held.types() {
+        match layout(key, held, graph) {
+            Some(Value::Character(' ')) | None => (),
+            Some(Value::Character(typed)) => return Some(Value::Character(typed)),
+            Some(Value::Name(_)) => return None,
+        }
+    }
+    // Num Lock is on when the keypad types digits.
+    name(WM_KEYDOWN, key, Held { locks: 0, ..held }).map(Value::Name)
 }
 
 pub fn name(message: u32, key: u16, held: Held) -> Option<&'static str> {

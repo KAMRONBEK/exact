@@ -883,8 +883,10 @@ fn seeded_keydown_needs_the_standard_program() {
             "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n    preventDefault()\n  view:\n    column {event}=hear:\n      text last\n"
         ))
     };
-    let runner = admit(&page("keydown"), &App::default()).unwrap();
-    assert_eq!(runner, Runner::Standard);
+    for event in ["keydown", "keycapture"] {
+        let runner = admit(&page(event), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{event}");
+    }
     let on = |element: &str| {
         refused(&plan(&format!(
             "component App:\n  state last = \"\"\n  action hear(key: string):\n    last = key\n  view:\n    column:\n      {element}\n      text last\n"
@@ -894,6 +896,7 @@ fn seeded_keydown_needs_the_standard_program() {
         "text \"A\" keydown=hear",
         "text keydown=hear:\n        text \"Link\" href=\"/link\"",
         "image \"https://example.com/a.png\" alt=\"A\" keydown=hear",
+        "text \"A\" keycapture=hear",
     ] {
         let message = on(element);
         assert!(message.contains("never has the focus"), "{message}");
@@ -956,11 +959,8 @@ fn seeded_keydown_needs_the_standard_program() {
         on("label:\n        text \"A\" tabindex=0\n        input"),
         ""
     );
-    for event in ["keyup", "keycapture"] {
-        let message = refused(&page(event));
-        let expected = format!("deliver `{event}` yet");
-        assert!(message.contains(&expected), "{message}");
-    }
+    let message = refused(&page("keyup"));
+    assert!(message.contains("deliver `keyup` yet"), "{message}");
 }
 
 /// The runner sends these with the rules of LLP 1271.004 D3, and no others.

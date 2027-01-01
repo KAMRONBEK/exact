@@ -1,6 +1,8 @@
 //! A native text field keeps its own draft, history and text service binding.
 pub mod admit;
 use crate::{Display, Host, Input, Message, Sources, Targets, Viewport};
+#[cfg(feature = "forms")]
+pub use display::host::Offered;
 use display::{host::TerminalNodeMeta, paint::Control as Painted, Rect};
 use exact_core_plan::native_tables::placeholder_size;
 use exact_scene::{flag, Authored, Kind, Snapshot};
@@ -135,8 +137,72 @@ pub(crate) struct Paste {
     pub sent: Option<exact_windows_editor::draft::Sent>,
 }
 
+/// A key that the window holds back from the editor until the page has heard it.
+#[cfg(feature = "forms")]
+pub(crate) struct Offer {
+    pub field: Field,
+    pub key: display::keymap::Value,
+    pub held: crate::Held,
+    pub repeat: bool,
+    pub answer: Answer,
+}
+
+/// Tells the window what to do with its key, once, when it is dropped. A message that the page
+/// never gets so gives the key back to the editor.
+#[cfg(feature = "forms")]
+pub(crate) struct Answer {
+    pub offered: Offered,
+    tell: Box<dyn Fn(Offered) + Send>,
+}
+
+#[cfg(feature = "forms")]
+impl Drop for Answer {
+    fn drop(&mut self) {
+        (self.tell)(self.offered);
+    }
+}
+
+#[cfg(feature = "forms")]
+impl crate::Targets {
+    /// Ask the page about a key before the editor of `field` takes it.
+    pub fn field_offer(
+        &self,
+        field: Field,
+        key: display::keymap::Value,
+        held: crate::Held,
+        repeat: bool,
+        tell: impl Fn(Offered) + Send + 'static,
+    ) -> Message {
+        let mut message = self.capture(Input::Tick);
+        message.field = Some(Event::Offer(Box::new(Offer {
+            field,
+            key,
+            held,
+            repeat,
+            answer: Answer {
+                offered: Offered::Unheard,
+                tell: Box::new(tell),
+            },
+        })));
+        message
+    }
+
+    /// A key that the page heard first and that the editor then left.
+    pub fn field_left(
+        &self,
+        field: Field,
+        key: &'static str,
+        held: crate::Held,
+        repeat: bool,
+    ) -> Message {
+        self.route(field, Input::Left(key, held, repeat))
+    }
+}
+
 pub(crate) enum Event {
     Edit(Edit),
+    #[cfg(feature = "forms")]
+    Offer(Box<Offer>),
     #[cfg(feature = "forms")]
     Draft(exact_windows_editor::draft::Sent, bool),
     #[cfg(feature = "forms")]
@@ -368,7 +434,8 @@ impl Entry {
         let edit = match event {
             Event::Edit(edit) => edit,
             #[cfg(feature = "forms")]
-            Event::Draft(..)
+            Event::Offer(_)
+            | Event::Draft(..)
             | Event::CompositionStart(..)
             | Event::Paste(..)
             | Event::Scroll(..) => return Ok(()),
@@ -504,6 +571,8 @@ impl<C: Sources> Display<C> {
                 (*field, *displayed)
             }
             Event::Route(field, _) => (*field, shown),
+            #[cfg(feature = "forms")]
+            Event::Offer(offer) => (offer.field, shown),
             #[cfg(feature = "forms")]
             Event::Draft(sent, _) => (sent.field, shown),
             #[cfg(feature = "forms")]

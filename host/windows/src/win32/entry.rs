@@ -290,6 +290,34 @@ impl Port {
         None
     }
 
+    /// The next message of the window's thread, as `GetMessageW` gives it. While the page has not
+    /// answered for a key, the keys after it stay in the queue, with the state of the keyboard.
+    #[cfg(feature = "forms")]
+    pub(super) unsafe fn next_message(&self, msg: &mut super::MSG) -> i32 {
+        use std::ptr::{null, null_mut};
+        use windows_sys::Win32::{
+            Foundation::WAIT_FAILED,
+            System::Threading::INFINITE,
+            UI::WindowsAndMessaging::{
+                GetMessageW, MsgWaitForMultipleObjectsEx, PeekMessageW, PM_REMOVE, QS_ALLINPUT,
+                QS_KEY, WM_KEYFIRST, WM_KEYLAST, WM_QUIT,
+            },
+        };
+        while self.children.forms.as_ref().is_some_and(|f| f.waits()) {
+            // The answer is in the second range, so it is never missed between the two.
+            for (first, last) in [(0, WM_KEYFIRST - 1), (WM_KEYLAST + 1, u32::MAX)] {
+                if PeekMessageW(msg, null_mut(), first, last, PM_REMOVE) != 0 {
+                    return i32::from(msg.message != WM_QUIT);
+                }
+            }
+            let others = QS_ALLINPUT & !QS_KEY;
+            if MsgWaitForMultipleObjectsEx(0, null(), INFINITE, others, 0) == WAIT_FAILED {
+                return -1;
+            }
+        }
+        GetMessageW(msg, null_mut(), 0, 0)
+    }
+
     pub(super) unsafe fn field_key(&self, msg: &super::MSG) -> Result<bool> {
         #[cfg(feature = "forms")]
         if let Some(editor) = &self.children.forms {

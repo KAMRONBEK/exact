@@ -165,7 +165,25 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - On Linux, `preventDefault()` in `keycapture` or `keydown` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. In `keyup` it has no effect. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
 - On Linux, a held key repeats `keydown` with `e.repeat`. If the focus moves, the first repeat that reaches the new element calls `keyup` at the old one before `keydown` at the new one. A new page never receives a release for a key pressed on the previous page. `keyup` names what the key types at that moment, so an `A` comes up as `a` if Shift came up first.
 - In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
-- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup` and `keycapture`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
+- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field without a `keycapture` on it or around it keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. `exact check windows` refuses `keyup`. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
+- On Windows, `keycapture` runs before `keydown`, from the page or the open dialog in to the focused element. With a `keycapture` on a text field or around it, both actions hear every key before the field uses it, letters too, and `preventDefault()` in either keeps the key from the field. A password field sends neither of them such a key. Neither do a key that an input method takes, a chord that a button names in `aria-keyshortcuts`, and keys of the system such as Alt+F4 and the Windows key.
+
+Use `keycapture` around a field to take keys that the field would otherwise type. Here a digit makes a choice, and the field gets the other keys. Type `b2` on Windows, Linux or the web: the field shows `b` and the page shows `Chose 2`.
+
+```contract
+component App:
+  state query = ""
+  state choice = ""
+  action choose(key: string, e: KeyboardEvent):
+    if key == "1" || key == "2" || key == "3":
+      choice = key
+      preventDefault()
+  view:
+    column keycapture=choose gap=8:
+      input bind=query aria-label="Filter"
+      text `Filter: ${query}`
+      text `Chose ${choice}`
+```
 
 On Windows a toolbar can read `e.target` to tell which button has focus and
 `e.defaultPrevented` to tell whether it used the key. Focus Save and press Enter.
@@ -2389,7 +2407,7 @@ component Entries:
 - While `restoring` is true, a scroll event of the new list does not replace the saved row. The event of `scrollIntoView` itself comes later and saves the same row again.
 - If the saved row is gone, or nobody has scrolled, the list opens at its start.
 - `exact check linux` accepts this example, but on Linux the list opens at its start.
-- `exact check windows` refuses it. On iOS, `resize` has [limits](contract-grammar.md#scrolling-and-layout).
+- On iOS, `resize` has [limits](contract-grammar.md#scrolling-and-layout).
 
 ### Let people swipe a card to delete it
 

@@ -651,7 +651,6 @@ fn focus_help_names_the_controls_that_send_events() {
         "keyboard focus",
         "Taking keys alone sends no focus event",
         "macOS",
-        "Windows refuses `focusin` and `focusout`",
     ] {
         assert!(help.contains(detail), "{help}");
     }

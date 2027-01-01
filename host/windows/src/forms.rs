@@ -4,7 +4,7 @@
 #[cfg(feature = "field-decorations")]
 pub(crate) mod decorations;
 use crate::{
-    field::{Copied, Event, Face, Keyboard, Paste},
+    field::{Answer, Copied, Event, Face, Keyboard, Offer, Offered, Paste},
     Host, Input, Sources, Targets,
 };
 use display::{host::Editor, EditorCommand, Rect};
@@ -56,6 +56,8 @@ pub struct Active {
     pub writing_suggestions: bool,
     /// Set for a field that hears `paste`: whether its action reads the HTML.
     pub pastes: Option<bool>,
+    /// The page hears a key before this field. A password field never offers one.
+    pub captures: bool,
     /// The visible part of the field's border box. A press on its padding
     /// moves the caret.
     pub outer: Rect,
@@ -200,6 +202,8 @@ pub(crate) struct Forms {
     /// Another window has the keyboard. The page keeps its focus and hears that the field lost it.
     pub away: bool,
     serial: u64,
+    /// What the window waits to hear about the key that it holds.
+    answer: Option<Answer>,
 }
 
 impl Forms {
@@ -355,15 +359,51 @@ impl Forms {
                     host.submit(field.node)?;
                 }
             }
+            Event::Offer(offer) => self.offer(host, *offer)?,
             Event::Route(field, input) if form(field).is_some() => {
                 let focused = host.focus() == Some(field.node);
-                if focused && matches!(input, Input::Stroke(..)) {
+                if focused && matches!(input, Input::Stroke(..) | Input::Left(..)) {
                     return Ok(Some(input));
                 }
             }
             _ => (),
         }
         Ok(None)
+    }
+
+    /// Let the page hear a key before the editor. The window gets its answer from
+    /// [`Forms::answer`].
+    fn offer<C: Sources>(&mut self, host: &mut Host<C>, offer: Offer) -> Result<(), String> {
+        self.read(host);
+        let Offer {
+            field,
+            key,
+            held,
+            repeat,
+            mut answer,
+        } = offer;
+        let here = |forms: &Self, host: &Host<C>| {
+            let form = forms.fields.get(&field.node);
+            form.is_some_and(|f| f.field == field) && host.focused_field() == Some(field.node)
+        };
+        // The focus can leave before the key arrives, or by the key's own action. The key is for
+        // no other field then.
+        answer.offered = Offered::Taken;
+        if here(self, host) {
+            let offered = host.offer_key(key.text(&mut [0; 4]), held, repeat)?;
+            self.read(host);
+            if here(self, host) {
+                answer.offered = offered;
+            }
+        }
+        self.answer = Some(answer);
+        Ok(())
+    }
+
+    /// Answer the window. Call it once the window has the frame that the key's action made, so
+    /// the editor takes the key into the text that the action left.
+    pub fn answer(&mut self) {
+        self.answer = None;
     }
 
     /// Write a field for the person, as a screen reader or a tool does.
@@ -550,6 +590,7 @@ impl Forms {
             high_contrast: palette.contrast().is_some(),
             writing_suggestions: !face.secure
                 && mode.and_then(|p| p.writing_suggestions).unwrap_or(true),
+            captures: !face.secure && host.captures_keys(node),
             face,
             style: Style {
                 family: facts.family,

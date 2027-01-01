@@ -465,6 +465,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
                 v.surfaces.skip_ended(host, held.shift);
             }
         }
+        #[cfg(feature = "forms")]
+        Input::Left(key, held, repeat) => {
+            if host.stroke_offered(key, held, repeat)? != display::After::Stay {
+                return Ok(false);
+            }
+        }
         #[cfg(feature = "tray")]
         Input::Typed(key, held, repeat) => {
             let after = host.stroke(key.encode_utf8(&mut [0; 4]), held, repeat)?;
@@ -612,12 +618,18 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
             }
             continue;
         }
-        #[cfg(feature = "shell")]
-        if !host.stale() && !due && reports.next().is_some() && host.report_rests()? {
-            continue;
-        }
-        if !host.stale() && !due && reports.next().is_some() && host.report_cuts()? {
-            continue;
+        if !host.stale() && !due && reports.next().is_some() {
+            #[cfg(feature = "shell")]
+            if host.report_rests()? {
+                continue;
+            }
+            if host.report_cuts()? {
+                continue;
+            }
+            #[cfg(feature = "forms")]
+            if host.report_sizes()? {
+                continue;
+            }
         }
         if !host.stale() && !due {
             debug_assert!(still);

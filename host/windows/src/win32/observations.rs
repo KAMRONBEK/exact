@@ -132,13 +132,27 @@ pub(super) unsafe fn keyboard(port: &super::Port, node: u32, code: isize) -> Req
         ..Default::default()
     };
     #[cfg(feature = "fields")]
-    match port.field_key(&msg) {
-        Ok(true) => return Request::Delivered,
-        Ok(false) => (),
+    let handled = match port.field_key(&msg) {
+        Ok(handled) => handled,
         Err(_) => return refused("The native editor could not handle the key."),
+    };
+    #[cfg(not(feature = "fields"))]
+    let handled = false;
+    // The receipt also covers a key that first waits until the page has heard it.
+    #[cfg(feature = "forms")]
+    while handled && editor.is_some_and(|e| e.waits()) {
+        let mut other = MSG::default();
+        if port.next_message(&mut other) <= 0 {
+            PostQuitMessage(other.wParam as i32);
+            return refused("The window closed while processing the key.");
+        }
+        TranslateMessage(&other);
+        DispatchMessageW(&other);
     }
-    TranslateMessage(&msg);
-    DispatchMessageW(&msg);
+    if !handled {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
     // A field receives the translated character separately. Queue the receipt after its edit.
     let mut typed = MSG::default();
     let (first, last) = if message == WM_SYSKEYDOWN {

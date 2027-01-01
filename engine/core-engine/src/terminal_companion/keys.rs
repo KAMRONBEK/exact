@@ -81,6 +81,21 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.run_key(target, route, key, stroke, locks)
     }
 
+    /// Whether `node` or an element around it, out to `modal_node`, has a `keycapture` action.
+    pub fn captures_keys(&self, node: u32, modal_node: Option<u32>) -> bool {
+        let Some((session, slot)) = self.mounted_node(node) else {
+            return false;
+        };
+        let reader = session.reader();
+        let modal = modal_node.and_then(|n| self.view.numbers.resolve(&reader, n));
+        let mut captures = false;
+        reader.ancestor(slot, |slot| {
+            captures |= session.handler(slot, EventKind::Keycapture).is_some();
+            captures || Some(slot) == modal
+        });
+        captures
+    }
+
     /// A key came up. Its release starts at the element that heard the press, also when that is
     /// disabled or covered by now. With no focus, only the dialog or page that heard the press
     /// receives its release, and the event target stays empty.

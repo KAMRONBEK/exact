@@ -134,6 +134,14 @@ impl Binding {
         Ok(true)
     }
 
+    /// Whether an input method takes this WM_KEYDOWN, for instance to start a composition.
+    pub fn claims(&self, w: WPARAM, l: LPARAM) -> Result<bool> {
+        if self.store.is_read_only() {
+            return Ok(false);
+        }
+        unsafe { Ok(self.keys.TestKeyDown(w, l)?.as_bool()) }
+    }
+
     /// Offer WM_KEYDOWN and WM_KEYUP to TSF before TranslateMessage.
     pub fn key(&self, down: bool, w: WPARAM, l: LPARAM) -> Result<bool> {
         if self.store.is_read_only() {

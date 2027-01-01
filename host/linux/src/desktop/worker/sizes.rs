@@ -3,23 +3,11 @@
 //! the same way.
 use super::{Action, Backend, Target};
 use exact_core_engine::Cuts;
-use exact_plan::EventKind;
-use std::collections::{HashMap, HashSet};
 
-fn size(host: &impl Backend, node: u32) -> Option<[f32; 2]> {
-    let [_, _, width, height] = host.surface().engine.content_box(node)?;
-    Some([width, height])
-}
-
-/// What each shown element was last told, by node and generation.
+/// What the elements and the texts were told, in an app that asks. The plan is read once.
 #[derive(Default)]
 pub(in crate::desktop) struct Sizes {
-    /// Whether the app has such an action, read once.
-    hears: Option<bool>,
-    /// The scene in which every element has heard its size.
-    scene: Option<(u64, u64)>,
-    told: HashMap<(u32, u32), [f32; 2]>,
-    /// What the texts were told, in an app that asks. The plan is read once.
+    sizes: Option<Option<Box<exact_core_engine::Sizes>>>,
     cuts: Option<Option<Box<Cuts>>>,
 }
 
@@ -56,42 +44,22 @@ impl Sizes {
 
     fn report_sizes(&mut self, host: &mut impl Backend, active: u64) -> Result<(), String> {
         let surface = host.surface();
-        let engine = surface.engine;
-        if !*self
-            .hears
-            .get_or_insert_with(|| engine.hears(EventKind::Resize))
-        {
+        let plan = surface.engine.plan();
+        let of = || exact_core_engine::Sizes::of(plan);
+        let Some(sizes) = self.sizes.get_or_insert_with(of) else {
             return Ok(());
-        }
-        let scene = surface.view.snapshot;
-        let shown = Some((scene.header.session, scene.header.revision));
-        if self.scene == shown {
-            return Ok(());
-        }
-        let observers = engine.observers(scene, EventKind::Resize);
-        let mounted: HashSet<_> = observers.iter().collect();
-        self.told.retain(|told, _| mounted.contains(told));
-        for (node, generation) in observers {
-            let Some(now) = size(host, node) else {
-                continue;
-            };
-            if self.told.get(&(node, generation)) == Some(&now) {
-                continue;
-            }
+        };
+        for element in sizes.due(surface.engine, surface.view.snapshot) {
             host.input(Action::Resize(Target {
                 visit: active,
-                node,
-                generation,
+                node: element.0,
+                generation: element.1,
             }))?;
-            // An action that sizes its own element through state does not hear of that, or it could
-            // run forever. What a reply changes later is a new size.
-            let after = size(host, node).unwrap_or(now);
-            self.told.insert((node, generation), after);
+            sizes.tell(host.surface().engine, element);
             if host.stale() {
-                return Ok(());
+                break;
             }
         }
-        self.scene = shown;
         Ok(())
     }
 }

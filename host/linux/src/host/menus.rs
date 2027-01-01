@@ -290,7 +290,7 @@ impl<
         }
     }
 
-    fn last_automatic(&self) -> Option<usize> {
+    pub(super) fn last_automatic(&self) -> Option<usize> {
         self.menus
             .stack
             .iter()

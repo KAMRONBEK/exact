@@ -1,11 +1,11 @@
 //! What the layout made of an element: its content box for `resize`, and whether its text is cut for
 //! `truncationchange`.
 use super::*;
-#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+#[cfg(any(exact_geometry_observers, feature = "box-sizes"))]
 use exact_core::scene_delta::TextNode;
 
 /// The left, top, width and height of the content box, from the corner of the padding box.
-#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+#[cfg(any(exact_geometry_observers, feature = "box-sizes"))]
 pub(crate) fn measure(core: &exact_core::CoreSession, row: &TextNode) -> [f32; 4] {
     let [_, _, width, height] = core.host_frame(row);
     let [top, right, bottom, left] = core
@@ -26,7 +26,7 @@ pub(crate) fn measure(core: &exact_core::CoreSession, row: &TextNode) -> [f32; 4
 }
 
 /// The width, the height and a `DOMRectReadOnly`.
-#[cfg(any(exact_geometry_observers, feature = "intersections"))]
+#[cfg(any(exact_geometry_observers, feature = "box-sizes"))]
 pub(crate) fn arguments(content: [f32; 4]) -> [Value; 3] {
     let [x, y, w, h] = content.map(f64::from);
     let rect = [x, y, w, h, y, x + w, y + h, x].map(Value::Number);
@@ -90,6 +90,66 @@ impl Cuts {
     }
 }
 
+/// What each element with a `resize` action was last told, by node and generation.
+#[cfg(feature = "box-sizes")]
+#[derive(Default)]
+pub struct Sizes {
+    /// The scene in which every element has heard its size.
+    scene: Option<(u64, u64)>,
+    told: std::collections::HashMap<(u32, u32), [f32; 2]>,
+}
+
+#[cfg(feature = "box-sizes")]
+impl Sizes {
+    /// A host whose app has no such action keeps nothing.
+    pub fn of(plan: &Plan) -> Option<Box<Self>> {
+        let mut handlers = plan.handlers.iter();
+        handlers
+            .any(|h| h.event == EventKind::Resize)
+            .then(Box::default)
+    }
+
+    /// The elements of `scene` whose content box has a size that they have not heard, in document
+    /// order. Tell each with [`CoreEngine::terminal_resize`] and note it with [`Sizes::tell`]. An
+    /// action can change the scene. The elements after it are due again in the next one.
+    pub fn due<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
+        &mut self,
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        scene: &exact_scene::Snapshot,
+    ) -> Vec<(u32, u32)> {
+        let shown = Some((scene.header.session, scene.header.revision));
+        if self.scene == shown {
+            return Vec::new();
+        }
+        let mut last = std::mem::take(&mut self.told);
+        let mut due = Vec::new();
+        for element in engine.observers(scene, EventKind::Resize) {
+            let told = last.remove(&element);
+            if let Some(told) = told {
+                self.told.insert(element, told);
+            }
+            let now = engine.content_size(element.0);
+            due.extend(now.filter(|&now| told != Some(now)).map(|_| element));
+        }
+        if due.is_empty() {
+            self.scene = shown;
+        }
+        due
+    }
+
+    /// Call it after the element's action. An action that sizes its own element through state does
+    /// not hear of that, or it could run forever. What a reply changes later is a new size.
+    pub fn tell<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>(
+        &mut self,
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        element: (u32, u32),
+    ) {
+        if let Some(size) = engine.content_size(element.0) {
+            self.told.insert(element, size);
+        }
+    }
+}
+
 #[cfg(feature = "text-cuts")]
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreEngine<DATA, EDITS, ROUTES, SELECT>
@@ -131,10 +191,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     }
 
     /// The left, top, width and height of the content box in the current layout.
-    #[cfg(feature = "intersections")]
+    #[cfg(feature = "box-sizes")]
     pub fn content_box(&self, node: u32) -> Option<[f32; 4]> {
         let (session, slot) = self.mounted_node(node)?;
         let row = session.reader().get(slot)?;
         Some(measure(session.core(), &row))
+    }
+
+    #[cfg(feature = "box-sizes")]
+    fn content_size(&self, node: u32) -> Option<[f32; 2]> {
+        let [_, _, width, height] = self.content_box(node)?;
+        Some([width, height])
     }
 }

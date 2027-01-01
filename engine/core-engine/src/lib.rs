@@ -273,6 +273,8 @@ mod terminal_motion;
 mod terminal_reload;
 #[cfg(feature = "text-cuts")]
 pub use content_box::Cuts;
+#[cfg(feature = "box-sizes")]
+pub use content_box::Sizes;
 #[cfg(not(exact_core_no_std))]
 pub use exact_core_plan::CarryReport;
 #[cfg(feature = "intersections")]

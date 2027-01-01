@@ -486,6 +486,8 @@ pub(super) fn engine<C: crate::Sources>(
             if !minimized {
                 entry::publish(handle, &mut display)?;
             }
+            #[cfg(feature = "forms")]
+            display.answer_key();
             #[cfg(feature = "surfaces")]
             ime::publish(handle, &targets, display.view.surfaces.target())?;
             // A document goes on behind a minimized window.

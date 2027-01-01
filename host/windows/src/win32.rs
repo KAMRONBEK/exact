@@ -730,7 +730,11 @@ unsafe fn pump<C: crate::Sources>(hwnd: HWND, app: App<C>) -> Result<(), String>
     let mut panel = None;
     let mut msg = MSG::default();
     let status = loop {
-        match GetMessageW(&mut msg, null_mut(), 0, 0) {
+        #[cfg(feature = "forms")]
+        let next = port.next_message(&mut msg);
+        #[cfg(not(feature = "forms"))]
+        let next = GetMessageW(&mut msg, null_mut(), 0, 0);
+        match next {
             -1 => break Err(error("GetMessageW")),
             0 if msg.wParam == 0 => break Ok(()),
             0 if msg.wParam == 2 => break Err("Windows input queue exceeded 256 messages".into()),

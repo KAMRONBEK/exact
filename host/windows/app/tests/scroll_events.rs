@@ -649,3 +649,55 @@ fn a_covered_scroller_that_the_layout_moves_tells_it_once_uncovered() {
         assert_eq!(page.log(), "500 row-5 end 200", "{cover}");
     }
 }
+
+#[test]
+fn a_new_list_returns_to_the_saved_row_when_it_hears_its_size() {
+    let mut page = Page::open(
+        r#"component App:
+  state keys: string[100] = range(24).map(i => `entry-${i + 1}`)
+  state detail = ""
+  state anchor = ""
+  state within = 0
+  state restoring = false
+  state top = 0
+  action remember(x: number, y: number, e: ScrollEvent):
+    top = y
+    if !restoring:
+      anchor = e.firstVisibleKey ?? ""
+      within = e.firstVisibleOffset
+  action openEntry(key: string):
+    detail = key
+  action back:
+    keys = ["new"].concat(keys)
+    detail = ""
+    restoring = true
+  action restore(width: number, height: number):
+    if restoring && height > 0:
+      if keys.includes(anchor):
+        scrollIntoView("entries", anchor, block="start", offset=within, behavior="instant")
+      restoring = false
+  view:
+    column:
+      if detail == "":
+        list id="entries" testId="entries" virtualized=true listStyle="none" height=240 estimated-item-height=40 scroll=remember resize=restore:
+          for key in keys key=key:
+            button key testId=key height=40 press=openEntry(key)
+      else:
+        button "Back" testId="back" press=back
+      text `${top}` testId="top"
+"#,
+    );
+    page.wheel("entries", 410.);
+    page.wait(1000);
+    let top = |page: &Page| -> f64 {
+        let text = page.display.host.text("top").unwrap();
+        text.parse().unwrap()
+    };
+    let before = top(&page);
+    assert!(before > 400., "{before}");
+    page.click("entry-12");
+    page.click("back");
+    page.wait(1000);
+    // The same row is at the top, below one more row.
+    assert_eq!(top(&page), before + 40.);
+}

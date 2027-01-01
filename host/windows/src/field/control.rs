@@ -1126,6 +1126,15 @@ impl Control {
         Ok(true)
     }
 
+    /// Whether an input method takes this key before the field does.
+    #[cfg(feature = "forms")]
+    pub unsafe fn claimed(&self, w: WPARAM, l: LPARAM) -> Result<bool> {
+        match self.active.borrow().clone().as_deref() {
+            Some(Active::Plain(binding)) => binding.claims(w, l),
+            _ => Ok(false),
+        }
+    }
+
     pub unsafe fn key(&self, window: &dyn FieldHost, msg: &MSG) -> Result<bool> {
         if !matches!(msg.message, WM_KEYDOWN | WM_KEYUP) {
             return Ok(false);

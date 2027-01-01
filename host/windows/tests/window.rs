@@ -894,6 +894,14 @@ fn seeded_display_keys_reach_the_app_outside_an_editor() {
         let name = (key - VK_NUMPAD0).to_string();
         assert_eq!(keys::name(WM_KEYDOWN, key, plain), Some(name.as_str()));
         assert_eq!(keys::name(WM_SYSKEYDOWN, key, plain), None);
+        // Any of Caps Lock, Num Lock and Scroll Lock can be on.
+        #[cfg(feature = "forms")]
+        for locks in 0..8 {
+            let digit = char::from(b'0' + (key - VK_NUMPAD0) as u8);
+            let heard = keys::before_field(key, Held { locks, ..plain });
+            let heard = heard.map(|key| key.text(&mut [0; 4]).to_owned());
+            assert_eq!(heard, Some(digit.to_string()), "{locks}");
+        }
     }
     for (key, name) in [(VK_DELETE, "Delete"), (VK_F3, "F3")] {
         for shift in [false, true] {

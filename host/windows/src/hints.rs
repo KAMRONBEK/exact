@@ -56,6 +56,13 @@ impl Default for Hints {
 impl Hints {
     /// Take note of an input before the page gets it. Escape that closes a hint goes no further.
     pub(super) fn heed(&mut self, input: Input) -> Input {
+        #[cfg(feature = "forms")]
+        if let Input::Left(key, held, repeat) = input {
+            return match self.heed(Input::Stroke(key, held, repeat)) {
+                Input::Stroke(..) => input,
+                closed => closed,
+            };
+        }
         self.pressed = matches!(input, Input::Down(..) | Input::Context(..));
         #[cfg(feature = "pointers")]
         {
@@ -89,6 +96,14 @@ impl Hints {
             }
         }
         input
+    }
+
+    /// Whether this offers the Escape that closes the open hint. No action hears that key.
+    #[cfg(feature = "forms")]
+    pub(super) fn closes_with(&self, event: &crate::field::Event) -> bool {
+        use display::keymap::Value::Name;
+        matches!(event, crate::field::Event::Offer(offer)
+            if self.open && offer.key == Name("Escape") && offer.held.bare())
     }
 
     /// Tab that leaves an `iframe` is a key, though the page of the app never gets it.

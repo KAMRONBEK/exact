@@ -770,13 +770,16 @@ impl NativeTables {
                 self.pointer_events && self.windows_display == Some(true)
             }
             #[cfg(feature = "intersections")]
-            "handlers.event.intersect" | "handlers.event.resize" => self.intersections,
+            "handlers.event.intersect" => self.intersections,
             #[cfg(feature = "intersections")]
-            "handlers.event.truncationchange" if self.intersections => true,
+            "handlers.event.resize" | "handlers.event.truncationchange" if self.intersections => {
+                true
+            }
             // Every display of the Windows host reports them.
             "handlers.event.scrollsnapchange" | "handlers.event.truncationchange" => {
                 self.windows_display.is_some()
             }
+            "handlers.event.resize" => self.windows_display == Some(true),
             #[cfg(feature = "frame-moves")]
             "command.navigate"
             | "command.traverseHistory"
