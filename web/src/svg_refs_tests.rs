@@ -66,6 +66,39 @@ fn a_second_copy_of_a_drawing_reads_its_own_definitions() {
 }
 
 #[test]
+fn a_style_for_a_wide_window_reads_its_own_definition() {
+    let sky = r#"svg width=40 height=40:
+        linearGradient id="ink":
+          stop offset=0 stop-color="red"
+        rect width=40 height=40 fill="black":
+          @media (min-width: 600px):
+            fill="url(#ink)"
+"#;
+    let one = page(&format!("  view:\n    main:\n      {sky}"), false);
+    assert!(
+        one.contains("fill:url(#ink)") && one.contains("@media"),
+        "{one}"
+    );
+
+    let two = page(
+        &format!("  view:\n    main:\n      {sky}      {sky}"),
+        false,
+    );
+    let (_, own) = two.split_once(r#"id="ink@"#).unwrap();
+    let own = format!("url(#ink@{})", own.split_once('"').unwrap().0);
+    assert!(two.contains(&own), "{own} in {two}");
+
+    let rows = page(
+        &format!(
+            "  view:\n    main:\n      for n in [1, 2] key=n:\n        {}",
+            sky.replace("\n", "\n  ")
+        ),
+        false,
+    );
+    assert!(!rows.contains("url(#ink)"), "{rows}");
+}
+
+#[test]
 fn a_definition_that_a_condition_replaces_keeps_its_id() {
     let html = page(
         r#"  state night = false
@@ -232,7 +265,9 @@ component Card:
 #[test]
 fn a_clip_needs_a_clip_path_with_its_id() {
     let view = |id: &str| {
-        format!("  view:\n    column:\n      svg width=40 height=40:\n        clipPath id=\"wash\"\n      svg width=40 height=40:\n        linearGradient id=\"wash\"\n        rect width=40 height=40 clip-path=\"url(#{id})\"\n")
+        format!(
+            "  view:\n    column:\n      svg width=40 height=40:\n        clipPath id=\"wash\"\n      svg width=40 height=40:\n        linearGradient id=\"wash\"\n        rect width=40 height=40 clip-path=\"url(#{id})\"\n"
+        )
     };
     for id in ["wash", "missing"] {
         let (findings, html) = publish(&view(id), false);

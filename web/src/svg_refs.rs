@@ -348,6 +348,11 @@ fn url(id: &str) -> String {
     Token::UnquotedUrl(format!("#{id}").into()).to_css_string()
 }
 
+/// Whether a style of `from` means a definition with another published id than the authored one.
+pub(crate) fn names_copy(plan: &Plan, from: usize, css: &str) -> bool {
+    retarget(plan, from, css, |_, _| Some(String::new())).is_some()
+}
+
 /// The styles of a published element. `row` names the copy of a definition in the element's row.
 pub(crate) fn published(
     plan: &Plan,
