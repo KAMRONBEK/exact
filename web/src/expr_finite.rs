@@ -392,8 +392,9 @@ fn numeric_css(
     if let Some((n, slot)) = length_template.and_then(Template::percent_share) {
         map(&Value::str("1%"))?;
         let divisor = checked(slot, false);
-        let percent = checked(&format!("{n}/({divisor})"), false);
-        return Ok(format!("({css}+{percent}+'%{end}')"));
+        return Ok(format!(
+            "((v)=>Number.isFinite(v)?{css}+v+'%{end}':'')({n}/({divisor}))"
+        ));
     }
     let math = length_template.is_some_and(|t| {
         ["min(", "max(", "clamp(", "calc("]

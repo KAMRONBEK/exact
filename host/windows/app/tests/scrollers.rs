@@ -550,6 +550,41 @@ fn a_key_brings_a_far_card_of_a_strip_into_view() {
     assert_eq!((first, x), (700, 0));
 }
 
+#[test]
+fn keyed_jumps_use_the_resized_strip_for_percentage_padding() {
+    let mut display = open(
+        r#"component App:
+  action first:
+    scrollIntoView("shelf", 700, inline="start")
+  action last:
+    scrollIntoView("shelf", 700, inline="end")
+  view:
+    column width="100%":
+      row:
+        button "First" press=first testId="first"
+        button "Last" press=last testId="last"
+      list id="shelf" virtualized=true display="flex" height=100 estimated-item-width=106 scroll-padding="0 10%" overflow-x="scroll" overflow-y="hidden":
+        for i in range(1000) key=i:
+          button testId=`card-${i}` width=100 height=80 margin-left=6 scroll-margin-left=5 scroll-margin-right=3 flex-shrink=0:
+            text `Card ${i}`
+"#,
+    );
+    for width in [400, 600, 300] {
+        send(&mut display, Input::Size(width, 400));
+        let padding = width as i32 / 10;
+        for (button, x) in [
+            ("first", padding + 5),
+            ("last", width as i32 - padding - 3 - 100),
+        ] {
+            click(&mut display, button);
+            let card = display.host.find("card-700").unwrap();
+            let frame = display.host.presented().unwrap();
+            let shown = frame.controls.iter().find(|c| c.node == card).unwrap();
+            assert_eq!(shown.rect.x, x, "{button} at {width}");
+        }
+    }
+}
+
 /// Where a control starts and ends in the port of the list, which is at `list`.
 fn within(display: &Display<Standard>, row: &str, list: i32) -> (i32, i32) {
     let node = display.host.find(row).expect("the row is mounted");

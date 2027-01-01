@@ -75,8 +75,10 @@ after measurement and when it checks for arrival. The shared cases in
 Ordinary margins affect the distance between items. They add no clearance.
 On native hosts and in the test runner a key names a wrapper, so subtract
 the distance from each wrapper edge to the item from that edge's scroll margin.
-The test runner still bypasses this adjustment for `start` when it moves the
-window itself. On the web a vertical list mounts the target before the jump
+An explicit offset counts from the wrapper. On the web, a document list
+reads the root's scroll padding at each jump, including styles added after
+publication. A reveal checks scrollers across shadow boundaries to report
+movement of the page. A vertical list mounts the target before the jump
 and keeps it mounted while a smooth scroll follows its measurements.
 A strip first builds the item and
 puts it in its measured place. Then it calls the item's own `scrollIntoView` with

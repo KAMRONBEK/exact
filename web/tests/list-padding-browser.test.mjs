@@ -1,8 +1,8 @@
 // A keyed `scrollIntoView` keeps the `scroll-padding` of a vertical virtualized list clear.
-import {expect} from 'bun:test';
+import {expect, test} from 'bun:test';
 import {publishedPages} from './support/published-pages.mjs';
 
-const {published} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
+const {published, publish, newPage} = publishedPages(process.env.EXACT_WINDOW_BROWSER ?? 'chromium');
 
 // The place of a row of 40 px in a port of 200 px that keeps 30 px clear above and 10 px below.
 const cases = [['start', 30], ['end', 150], ['center', 90], ['nearest', 150]];
@@ -47,8 +47,7 @@ published('a fragment checks arrival against the host scroll padding', 'fragment
     expect(await page.getByTestId('result').textContent()).toBe('arrived');
   }, ['--fragment', 'mount']);
 
-published('a keyed reveal reads the document padding from the site stylesheet', 'document-padding',
-  `component App:
+const documentList = padding => `component App:
   state result = ""
   action done(status: string):
     result = status
@@ -58,10 +57,70 @@ published('a keyed reveal reads the document padding from the site stylesheet', 
     column width=320:
       button "Jump" press=jump
       text result testId="result"
-      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=40 scroll-padding-top="10%":
+      list id="rows" virtualized=true display="block" max-height="none" estimated-item-height=40${padding}:
         for i in range(100) key=i:
           view height=40 testId=\`row-\${i}\`
+`;
+
+published('a keyed reveal reads padding added after publication', 'late-padding',
+  documentList(''), '/', async page => {
+    await page.setViewportSize({width: 800, height: 700});
+    await page.evaluate(() => { document.documentElement.style.scrollPaddingTop = '10%'; });
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);
+    expect(await page.getByTestId('row-70').evaluate(row => row.getBoundingClientRect().top)).toBe(70);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  });
+
+published('a zero divisor omits percentage scroll padding', 'zero-padding',
+  `component App:
+  state divisor = 2
+  action clear:
+    divisor = 0
+  view:
+    column:
+      button "Clear" press=clear
+      scroll height=200 testId="box" scroll-padding-top=\`calc(100% / \${divisor})\`:
+        view height=400
 `, '/', async page => {
+    const padding = () => page.getByTestId('box').evaluate(box => getComputedStyle(box).scrollPaddingTop);
+    expect(await padding()).toBe('50%');
+    await page.getByRole('button', {name: 'Clear'}).click();
+    expect(await padding()).toBe('auto');
+  });
+
+test('a reveal in a shadow root reports movement of the outer page', async () => {
+  const {site} = publish('shadow-reveal', `component App:
+  state result = ""
+  action done(status: string):
+    result = status
+  action jump:
+    scrollIntoView("mark", block="start", behavior="instant", then=done)
+  view:
+    column:
+      button "Jump" press=jump
+      text result testId="result"
+      view height=900 flex-shrink=0
+      view id="mark" height=800 flex-shrink=0
+`, '--embed');
+  const page = await newPage();
+  try {
+    await page.setContent('<!doctype html><div id="host"></div>');
+    await page.evaluate(async code => {
+      const {mount} = await import(URL.createObjectURL(new Blob([code], {type: 'text/javascript'})));
+      mount(document.getElementById('host'), {shadow: true});
+    }, await Bun.file(site + '/index.js').text());
+    await page.getByRole('button', {name: 'Jump'}).click();
+    await page.waitForFunction(() => document.querySelector('#host').shadowRoot.querySelector('[data-testid=result]').textContent);
+    expect(await page.evaluate(() => scrollY)).toBeGreaterThan(800);
+    expect(await page.getByTestId('result').textContent()).toBe('arrived');
+  } finally {
+    await page.close();
+  }
+}, 30000);
+
+published('a keyed reveal reads the document padding from the site stylesheet', 'document-padding',
+  documentList(' scroll-padding-top="10%"'), '/', async page => {
     await page.setViewportSize({width: 800, height: 600});
     await page.getByRole('button', {name: 'Jump'}).click();
     await page.waitForFunction(() => document.querySelector('[data-testid=result]').textContent);

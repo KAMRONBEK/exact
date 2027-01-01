@@ -1978,11 +1978,11 @@ component App:
     w = 150
   view:
     column width=390:
-      button "Jump" press=jump
+      button "Jump" testId="jump" press=jump
       button "Wider" press=wider
-      list id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
+      list testId="strip" id="shelf" virtualized=true display="flex" height=(w * 1.3) gap=14 scroll-padding="0 10%" estimated-item-width=(w + 6) overflow-x="scroll" overflow-y="hidden":
         for i in range(2000) key=i:
-          view width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
+          view testId=`card-${i}` width=w margin-left=6 scroll-margin-left=5 flex-shrink=0:
             text `Card ${i}`
 ```
 
@@ -1992,7 +1992,13 @@ Press **Jump** in a left-to-right strip. With `scroll-padding="0 10%"`, the list
 
 For a fixed distance, use `scroll-padding-left=20`. For a vertical list, use `block="start"` and `scroll-padding-top="10%"` to leave a tenth of the visible height above the row. A row can ask for extra space with `scroll-margin-top`.
 
-In `exact test`, a jump to the start still aligns the wrapper around the item. In this example the card starts 6 points from the left edge there.
+Check the card’s position with `exact test`. Put this test in `app.test.contract` beside the example.
+
+```contract-test
+test "A keyed jump keeps the left edge clear":
+  tap "jump"
+  expect layout "card-40" left == layout "strip" left + 44
+```
 
 `scrollBy("shelf", 456, 0)` moves the strip by a distance. `reachstart`, `reachend` and `scroll-start="end"` work as in a vertical list on the same platform. On hosts that support `keep-mounted`, use it to keep a field in a card alive while it scrolls out of view.
 

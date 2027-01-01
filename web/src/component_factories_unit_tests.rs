@@ -898,7 +898,7 @@ fn pick(points: number) -> string = points >= 16 ? "1rem" : `${{points}}%`
         ("letter-spacing=`${points}px`", "Infinity"),
         ("letter-spacing=`-${points}px`", "-1"),
         ("font-stretch=`${points}%`", "-1"),
-        ("scroll-padding-top=`calc(100% / ${points})`", "0"),
+        ("scroll-padding-top=`calc(100% / ${points})`", "-1"),
     ] {
         let value = printed(style);
         let output = crate::tests::run_js(&format!(

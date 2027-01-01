@@ -527,6 +527,8 @@ fn keyed_reveals_match_the_item_border_box() {
         };
         let source = format!(
             r#"component App:
+  action jump:
+    scrollIntoView("feed", 700, block="start", inline="start")
   view:
     column width=300:
       list id="feed" testId="feed" direction="{dir}" virtualized=true listStyle="none" {flow} width=300 height=300 estimated-item-{size}=108 scroll-padding="{padding}":
@@ -560,6 +562,12 @@ fn keyed_reveals_match_the_item_border_box() {
                 at
             };
             seen.push((x - offset).to_string());
+            if edge == "start" {
+                settle(&mut s, id, 0.);
+                s.action(exact_plan::ActionsId(0), &[]).unwrap();
+                assert!(s.place_authored_lists().unwrap());
+                assert_eq!(s.window_position(id).unwrap().0, at, "{case}");
+            }
         }
         assert_eq!(seen, expected, "{case}");
     }

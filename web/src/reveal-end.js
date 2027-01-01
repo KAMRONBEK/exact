@@ -79,7 +79,8 @@ function revealAims(target,block,inline,offset){
     return before===after?now:before===high-low<=size?low:high-size;
   };
   let {position}=own;
-  for(let port=target.parentElement;port&&position!=='fixed';port=port.parentElement){
+  const parent=node=>node.assignedSlot??node.parentElement??node.getRootNode().host;
+  for(let port=parent(target);port&&position!=='fixed';port=parent(port)){
     const style=getComputedStyle(port),page=port===document.scrollingElement;
     if(position==='absolute'&&style.position==='static'&&!page)continue;
     position=style.position;

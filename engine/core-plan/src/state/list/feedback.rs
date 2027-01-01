@@ -347,7 +347,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 key,
                 ["start"; 2],
                 None,
-                None,
+                Some(0.),
                 Seek::Prepared,
             )?
             .is_some())
@@ -548,9 +548,6 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let Some(list) = self.list(slot) else {
             return Ok(None);
         };
-        // Whoever moves the window without a host aligns the row at its start.
-        let raw = force && !matches!(block, "center" | "end" | "nearest");
-        let offset = offset.or(raw.then_some(0.));
         let nearest = !force && offset.is_none() && block == "nearest";
         let start = self.clip_start(list);
         let mounted = |session: &Self| session.row_slot(slot, pos, inside);

@@ -1015,12 +1015,16 @@ pub(crate) fn transactional(plan: &Plan) -> bool {
 fn reveal_padding(plan: &Plan) -> (bool, bool) {
     use exact_kernel_style::{NodeType, PropId, StyleId::*};
     use std::cell::LazyCell;
-    // A host or site stylesheet can set padding outside the Contract tree.
+    // A host, site stylesheet or script on a document scroller can set padding
+    // outside the Contract tree.
+    let selection = selected(plan);
     let options = &plan.facts.route_options;
-    if options.hosted || options.head_scroll_padding {
+    if options.hosted
+        || options.head_scroll_padding
+        || selection.seek && crate::list_window::document_lists(plan).next().is_some()
+    {
         return (true, true);
     }
-    let selection = selected(plan);
     let named = |site| props::has_prop(plan, site, PropId::Id);
     let ancestors = LazyCell::new(|| {
         plan.ancestors_of(
