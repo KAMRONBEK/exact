@@ -65,6 +65,16 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         admit(&plan(PAGE), &App::default()).unwrap(),
         Runner::Standard
     );
+    let show = PAGE.replace(
+        r#"button "Actions""#,
+        r#"button "Actions" popovertargetaction="show""#,
+    );
+    assert_eq!(
+        admit(&plan(&show), &App::default()).unwrap(),
+        Runner::Standard
+    );
+    let panel = show.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
+    assert!(refused(&plan(&panel)).contains("give a panel an `id`"));
     let panel = PAGE.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
     for mode in ["auto", "manual"] {
         let panel = plan(&panel.replace("auto", mode));

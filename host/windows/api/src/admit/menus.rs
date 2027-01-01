@@ -1,6 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
-use exact_core_plan::{node_bindings, AdmissionSite, BindingKey};
+use exact_core_plan::{
+    native_tables::is_popover_show_action, node_bindings, AdmissionSite, BindingKey,
+};
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_plan_analysis::arguments::popover_commands;
 use exact_schema::{NodeType, PositionArea, PropId};
@@ -143,9 +145,8 @@ impl<'a> Menus<'a> {
 
     /// Whether some element is a popover that a button can name by `id`, or by a computed one. A
     /// computed `id` of a menu can be any name.
-    fn named(&self, plan: &Plan, id: Option<&str>, submenu: bool) -> bool {
-        (!submenu && id.is_some_and(|id| self.icons.contains(id)))
-            || self.on_page(plan, id, submenu)
+    fn named(&self, plan: &Plan, id: Option<&str>, system: bool) -> bool {
+        (!system && id.is_some_and(|id| self.icons.contains(id))) || self.on_page(plan, id, system)
     }
 
     /// The same for the popovers of the page alone.
@@ -277,8 +278,9 @@ impl Report<'_> {
             let target = text(PropId::Popovertarget);
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
-            let known =
-                bound(plan, node, PropId::Popovertarget) && menus.named(plan, target, submenu);
+            let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
+            let known = bound(plan, node, PropId::Popovertarget)
+                && menus.named(plan, target, submenu || show);
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
                 && !action
@@ -288,8 +290,10 @@ impl Report<'_> {
             } else {
                 let works = if closes {
                     !icon
+                } else if action {
+                    show && !icon && !submenu && button(plan, node)
                 } else {
-                    !action && (icon || button(plan, node))
+                    icon || button(plan, node)
                 };
                 (!known || !works).then_some(POPOVER)
             }

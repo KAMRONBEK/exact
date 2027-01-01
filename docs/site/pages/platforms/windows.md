@@ -202,7 +202,7 @@ The hint waits for 500 ms. Set other delays in `app.json`:
 
 ## Open a menu from a button
 
-For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. Here **More** opens a submenu.
+For a system menu, give the popover `role="menu"` and name it in the button's `popovertarget`. The **Actions** button can use `popovertargetaction="show"` or omit the attribute. Leave it off **More**, which opens a submenu. Use `"hide"` on **Save** to close the menu.
 
 ```contract
 component App:
@@ -216,7 +216,7 @@ component App:
     column gap=12:
       row anchor-name="--field" gap=8:
         text "Report.pdf"
-        button "Actions" popovertarget="actions"
+        button "Actions" popovertarget="actions" popovertargetaction="show"
       column id="actions" popover="auto" role="menu" position-anchor="--field":
         button "Save" press=save popovertarget="actions" popovertargetaction="hide"
         hr
