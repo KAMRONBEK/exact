@@ -2,12 +2,174 @@ import {afterAll, beforeAll, describe, expect, test} from 'bun:test';
 import {cpSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
+import {decodePng} from '../../tools/browser/png.mjs';
+import {cornerCoverage} from '../../web/src/uniform-coverage.mjs';
+import {uniformPng} from '../../web/src/uniform-png.mjs';
 import {stableScroll, webPublisher} from '../../web/tests/support/browser.mjs';
 import {documentFor} from '../../web/tests/routes-publication.mjs';
 
 const app = import.meta.dir;
 const read = file => JSON.parse(readFileSync(join(app, 'data', file + '.json'), 'utf8')).data;
+
+test('Uniform corner tiles agree with native coverage at the qualified scales', () => {
+  // Native page.wgsl coverage read back as row-major alpha bytes.
+  const shader = readFileSync(join(app, '../../uniform/src/page.wgsl'), 'utf8');
+  const coverage = shader.slice(shader.indexOf('fn reaches('), shader.indexOf('// `edges` without')) +
+    shader.slice(shader.indexOf('fn box_coverage('), shader.indexOf('// `part` of a quad')) +
+    shader.match(/u32\(part \* 255\.0 \+ [^)]+\)/)?.[0];
+  const version = createHash('sha256').update(coverage.replace(/\/\/[^\n]*|\s+/g, '')).digest('hex');
+  expect(version).toBe('cbb5d1a78484f85b6f4a60566f9c25d7f07dc1789f07d7dda76af24df139f9ec');
+  const native = [
+    [12, '85c369ab9eb85b501e24e61a3068cdb575355ece72c111031690ba5fd93f4a0d'],
+    [24, '8a0e40d06af2291b6ed7da0a50108bb9df3cf9b667c91b9839d8e0821cd03a67'],
+    [36, '9bdd868786438e99b61606d965af41260062a17e1a0ef4b2115d2ffa68ed7c82'],
+  ];
+  for (const [radius, digest] of native) {
+    const alpha = Uint8Array.from({length: radius * radius}, (_, i) =>
+      cornerCoverage(radius, i % radius, Math.floor(i / radius)));
+    expect(createHash('sha256').update(alpha).digest('hex')).toBe(digest);
+  }
+});
+
+test('Uniform corner assets retain straight color at low alpha', async () => {
+  const bytes = Uint8Array.of(244, 241, 236, 6, 44, 42, 39, 255);
+  const {data} = decodePng(Buffer.from(await uniformPng(2, 1, bytes)));
+  expect([...data]).toEqual([...bytes]);
+});
+
+async function publishShop(source, site, development = false) {
+  const args = ['--static-web', 'build', source, '--out', site];
+  if (development) args.push('--dev');
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), ...args]);
+  if (build.exitCode !== 0) throw Error(build.stdout.toString() + build.stderr.toString());
+  const routes = await Bun.file(join(site, 'routes.json')).json();
+  return Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch(request) {
+      const path = new URL(request.url).pathname;
+      if (/^\/regions\/[\w-]+\.js$/.test(path) || path.startsWith('/assets/') ||
+        /^\/exact-modules\.[0-9a-f]{12}\.mjs$/.test(path) || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
+        return new Response(Bun.file(join(site, path)));
+      }
+      const row = documentFor(routes, path);
+      return new Response(Bun.file(join(site, row.document)), {status: row.status ?? 200});
+    },
+  });
+}
+
+async function visitShop(browser, server, path, reply, exercise, requests = []) {
+  const context = await browser.newContext({viewport: {width: 390, height: 844}});
+  const errors = [];
+  try {
+    await context.route('https://shop.example/**', async route => {
+      const headers = {'access-control-allow-origin': '*'};
+      if (new URL(route.request().url()).pathname !== '/api') {
+        await route.fulfill({status: 204});
+        return;
+      }
+      const {operationName, variables} = route.request().postDataJSON();
+      requests.push({operationName, variables});
+      await route.fulfill({...await reply(operationName, variables), headers});
+    });
+    const page = await context.newPage();
+    page.setDefaultTimeout(5000);
+    page.on('pageerror', error => errors.push(error.message));
+    await page.goto(new URL(path, server.url).href);
+    await exercise(page, requests);
+    expect(errors).toEqual([]);
+  } finally {
+    await context.close();
+  }
+}
+
+test('Shop Uniform paints the routed search background while the native input keeps its identity', async () => {
+  const work = mkdtempSync(join(tmpdir(), 'shop-uniform-'));
+  const source = join(work, 'app');
+  const manifest = join(source, 'app.json');
+  const defaultSite = join(work, 'default');
+  const uniformSite = join(work, 'uniform');
+  const owner = '[data-exact-uniform-rounded]';
+  const ready = `${owner}[data-exact-uniform-ready]`;
+  const search = page => page.getByRole('searchbox', {name: 'Search products'});
+  const backplate = page => search(page).locator('xpath=..');
+  const reply = operation => ({json: {data: read({Home: 'home', Search: 'search-1'}[operation])}});
+  const pixels = async row => {
+    const {data, width, height} = decodePng(await row.screenshot());
+    const pixel = (x, y) => [...data.subarray(4 * (y * width + x), 4 * (y * width + x + 1))];
+    return {interior: pixel(Math.floor(width / 2), 4), corner: pixel(0, 0)};
+  };
+  let browser, platform, uniform;
+  try {
+    cpSync(app, source, {recursive: true, filter: path => path !== join(app, '.exact')});
+    platform = await publishShop(source, defaultSite);
+    expect([...new Bun.Glob('**/*uniform*').scanSync(defaultSite)]).toEqual([]);
+    writeFileSync(manifest, JSON.stringify({...JSON.parse(readFileSync(manifest, 'utf8')), renderer: 'uniform'}));
+    uniform = await publishShop(source, uniformSite);
+    for (const file of ['index.html', 'search/index.html']) {
+      const html = readFileSync(join(uniformSite, file), 'utf8');
+      const map = html.indexOf('type="importmap"');
+      expect(map).toBeGreaterThanOrEqual(0);
+      expect(html.indexOf('src="/assets/uniform.')).toBeGreaterThan(map);
+    }
+    browser = await suiteBrowser('chromium');
+    let expected;
+    await visitShop(browser, platform, '/search', reply, async page => {
+      expect(await page.locator(owner).count()).toBe(0);
+      expected = await pixels(backplate(page));
+      expect(expected.corner).not.toEqual(expected.interior);
+    });
+    await visitShop(browser, uniform, '/search', reply, async page => {
+      await backplate(page).and(page.locator(ready)).waitFor();
+      expect(await backplate(page).evaluate(node => getComputedStyle(node).backgroundColor)).toBe('rgba(0, 0, 0, 0)');
+      expect(await pixels(backplate(page))).toEqual(expected);
+    });
+    await visitShop(browser, uniform, '/', reply, async page => {
+      await page.getByTestId('featured-collection').waitFor();
+      expect(await page.getByTestId('search-input').count()).toBe(0);
+      await page.getByTestId('tab-search').click();
+      await page.waitForURL('**/search');
+      const field = search(page);
+      await field.click();
+      await field.evaluate(node => {
+        window.searchField = node;
+        window.trustedSearchEvents = [];
+        node.addEventListener('input', event => window.trustedSearchEvents.push(event.isTrusted));
+      });
+      await backplate(page).and(page.locator(ready)).waitFor();
+      expect(await backplate(page).evaluate(async node => {
+        const slot = node.dataset.exactUniformReady;
+        delete node.dataset.exactUniformReady;
+        await Promise.resolve();
+        return node.dataset.exactUniformReady === slot;
+      })).toBe(true);
+      await page.keyboard.type('jacket');
+      await page.getByTestId('search-result-0').waitFor();
+      await field.press('Shift+ArrowLeft');
+      expect(await field.evaluate(node => [
+        node instanceof HTMLInputElement, node === window.searchField, node === document.activeElement,
+        node.value, node.selectionStart, node.selectionEnd, window.trustedSearchEvents,
+      ])).toEqual([true, true, true, 'jacket', 5, 6, [true, true, true, true, true, true]]);
+      await page.getByTestId('tab-home').click();
+      await page.waitForURL('**/');
+      expect(await page.getByTestId('search-input').evaluate(node => !!node.closest('[inert]'))).toBe(true);
+      await page.getByTestId('tab-search').click();
+      await backplate(page).and(page.locator(ready)).waitFor();
+      expect(await field.evaluate(node => [node === window.searchField, node.value])).toEqual([true, 'jacket']);
+      expect(await pixels(backplate(page))).toEqual(expected);
+    });
+  } finally {
+    try {
+      await browser?.close();
+    } finally {
+      platform?.stop(true);
+      uniform?.stop(true);
+      rmSync(work, {recursive: true, force: true});
+    }
+  }
+}, 30_000);
 
 test('all four search pages contain exactly the catalogue titles matching jacket', () => {
   const catalogue = new Map(read('home').products.nodes.map(card => [card.id, card]));
@@ -75,27 +237,9 @@ describe('shop publication', () => {
       contract = contract.replace(more, `${more}    retry ${resource}\n`);
     }
     writeFileSync(join(seeded, 'app.contract'), contract);
-    const exact = webPublisher();
     for (const [mode, source] of [['release', app], ['development', app], ['seeded', seeded]]) {
       const site = join(out, mode);
-      const args = ['--static-web', 'build', source, '--out', site];
-      if (mode === 'development') args.push('--dev');
-      const build = Bun.spawnSync([exact, ...args]);
-      if (build.exitCode !== 0) throw Error(build.stdout.toString() + build.stderr.toString());
-      const routes = await Bun.file(join(site, 'routes.json')).json();
-      publications.set(mode, Bun.serve({
-        hostname: '127.0.0.1',
-        port: 0,
-        fetch(request) {
-          const path = new URL(request.url).pathname;
-          if (/^\/regions\/[\w-]+\.js$/.test(path)) return new Response(Bun.file(join(site, path)));
-          if (/^\/exact-modules\.[0-9a-f]{12}\.mjs$/.test(path) || /^\/exact-pkg\/local\/[a-z-]+\/[a-f0-9]{64}\.mjs$/.test(path)) {
-            return new Response(Bun.file(join(site, path)));
-          }
-          const row = documentFor(routes, path);
-          return new Response(Bun.file(join(site, row.document)), {status: row.status ?? 200});
-        },
-      }));
+      publications.set(mode, await publishShop(source, site, mode === 'development'));
     }
     browser = await suiteBrowser('chromium');
   }, 120_000);
@@ -108,30 +252,8 @@ describe('shop publication', () => {
     }
   });
 
-  async function visit(mode, path, reply, exercise, requests = []) {
-    const context = await browser.newContext({viewport: {width: 390, height: 844}});
-    const errors = [];
-    try {
-      await context.route('https://shop.example/**', async route => {
-        const headers = {'access-control-allow-origin': '*'};
-        if (new URL(route.request().url()).pathname !== '/api') {
-          await route.fulfill({status: 204});
-          return;
-        }
-        const {operationName, variables} = route.request().postDataJSON();
-        requests.push({operationName, variables});
-        await route.fulfill({...await reply(operationName, variables), headers});
-      });
-      const page = await context.newPage();
-      page.setDefaultTimeout(5000);
-      page.on('pageerror', error => errors.push(error.message));
-      await page.goto(new URL(path, publications.get(mode).url).href);
-      await exercise(page, requests);
-      expect(errors).toEqual([]);
-    } finally {
-      await context.close();
-    }
-  }
+  const visit = (mode, path, reply, exercise, requests) =>
+    visitShop(browser, publications.get(mode), path, reply, exercise, requests);
 
   async function shown(page, id, label) {
     const node = page.getByTestId(id).filter({visible: true, hasText: label});

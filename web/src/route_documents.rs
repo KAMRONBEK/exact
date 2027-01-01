@@ -466,8 +466,9 @@ pub(crate) fn project(
                         .as_ref()
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
-                let development_view =
-                    shared.development_view && !census.native && census.uniform.is_none();
+                let development_view = shared.development_view
+                    && !census.native
+                    && census.uniform.as_ref().is_none_or(|paint| paint.routed());
                 let live_page = development_view || activates && base_live;
                 if live_page && !scrollers.is_empty() {
                     projection_plan.facts.scroll_keys =
@@ -632,7 +633,12 @@ pub(crate) fn project(
                 }
                 d
             })?;
-        if census.uniform.is_some() && !page.uniform_paint && census.refusals.is_empty() {
+        let routed_paint = census.uniform.as_ref().is_some_and(|paint| paint.routed());
+        if census.uniform.is_some()
+            && !routed_paint
+            && !page.uniform_paint
+            && census.refusals.is_empty()
+        {
             let mut finding = diagnostic::unsupported(
                 "The page has no visible fill for the Web Uniform trial",
                 "Include an eligible box in the page, or remove `renderer` from app.json",
@@ -762,6 +768,7 @@ pub(crate) fn project(
             }
         }
         page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
+        let mut paint_tail = String::new();
         let html = if drops {
             // `project_again` still asks whether two documents have the same script.
             let script = page.activation_module && !page.activation.is_empty();
@@ -783,8 +790,20 @@ pub(crate) fn project(
                 page.boot.pattern = pattern_shell;
                 census.boots.insert(file.clone(), page.boot);
             }
-            if let Some(paint) = census.uniform.as_ref().filter(|_| page.uniform_paint) {
-                page.host_head.push_str(&paint.head(&mut out.files));
+            if let Some(paint) = census
+                .uniform
+                .as_ref()
+                .filter(|_| page.uniform_paint || routed_paint && page.turns)
+            {
+                let (style, script) = paint.assets(&mut out.files);
+                page.host_head.push_str(&style);
+                if routed_paint {
+                    // A route's import map must come before the browser starts loading a module.
+                    page.fixed_script = true;
+                    paint_tail = script;
+                } else {
+                    page.host_head.push_str(&script);
+                }
             }
             output::open_document(
                 shared.title,
@@ -890,7 +909,9 @@ pub(crate) fn project(
         if census.embed.is_none() {
             out.document_files.insert(file.clone());
         }
-        out.files.insert(file.clone(), html.into_bytes());
+        let mut html = html.into_bytes();
+        html.extend_from_slice(paint_tail.as_bytes());
+        out.files.insert(file.clone(), html);
         if drops && plan.nodes.len() > build_prepare::LARGE_PLAN {
             // The allocator would keep the most that each worker ever used.
             exact_op::memory::release();

@@ -616,12 +616,8 @@ fn prepare_inner(
         manifest,
         map,
         app,
-        standalone
-            && snapshot.is_none()
-            && !base_live
-            && !turn_candidate
-            && !runtime.drag
-            && census.prepare_requests.is_none(),
+        standalone && snapshot.is_none() && !runtime.drag && census.prepare_requests.is_none(),
+        !base_live && !turn_candidate,
     )?;
     if census.uniform.is_some() {
         collected.head_sources.scripts();

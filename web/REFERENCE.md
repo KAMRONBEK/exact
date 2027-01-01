@@ -1701,6 +1701,8 @@ dimensions becomes a CSS rule, they need no resize listener.
 
 Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
 
+In an app with routes, the trial can paint a plain rounded background around a native input. Give the view an opaque fill and equal circular radii. The field and its contents stay in the document. The browser keeps its own fill at fractional display scales, in print, and in forced colors.
+
 ## Lengths and paint
 
 ### Lengths and insets

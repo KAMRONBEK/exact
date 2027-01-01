@@ -135,9 +135,18 @@ fn an_alerts_buttons_stay_the_platforms() {
 fn common_lowering_admits_uniform_on_its_targets() {
     let app = App::new("uniform", &button(""));
     let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
-    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
+    for host in ["android", "ios", "linux", "macos", "windows"] {
         assert!(compiled(host).is_ok(), "{host}");
     }
+    let (web, _) = contract::compile_path_mapped_with_omissions(&app.page(), false).unwrap();
+    assert!(web
+        .nodes
+        .iter()
+        .any(|node| node.node_type == NodeType::Control as u8));
+    assert!(!web.nodes.iter().any(|node| node.bindings.iter().any(|id| {
+        let binding = web.binding(id);
+        binding.is_style(StyleId::FontFamily) && binding.direct_text(&web) == Some("-exact-title")
+    })));
     let refused = compiled("tvos").err().unwrap();
     assert!(refused[0].message.contains("`renderer`"), "{refused:?}");
 }

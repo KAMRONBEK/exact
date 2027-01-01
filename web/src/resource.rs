@@ -284,6 +284,13 @@ impl<'a> NodeContext<'a> {
         let implicit_button = editable_button || shape.is_some() && tag == "button";
         let (mut attrs, mut text, mut press, mut inert) =
             (vec![], None, "null".to_string(), String::new());
+        if census
+            .uniform
+            .as_ref()
+            .is_some_and(|paint| paint.rounded(plan, id))
+        {
+            attrs.push(format!("'{}':''", crate::uniform::ROUNDED_ATTRIBUTE));
+        }
         part.live(plan, id, &mut attrs);
         let role = props::direct(plan, id, PropId::AccessibilityRole);
         crate::projection::nodes::input_attributes(plan, node_id, tag, role, |name, value| {

@@ -284,6 +284,7 @@ impl Census {
         Self {
             length_stops: self.length_stops.clone(),
             row_markup: self.row_markup.clone(),
+            uniform: self.uniform.clone(),
             scheme_cookie: self.scheme_cookie.clone(),
             lang: self.lang.clone(),
             control_paint: self.control_paint.clone(),
@@ -341,6 +342,7 @@ impl Census {
             agent_manifest,
             test_hooks,
             worlds,
+            uniform,
             tooltips,
             shortcuts,
             modules,

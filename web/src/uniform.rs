@@ -9,8 +9,13 @@ use std::{collections::BTreeMap, fmt::Write, path::Path};
 
 const FIX: &str =
     "Use a standalone static page with a plain opaque box, or remove `renderer` from app.json";
-const SCRIPT: &str = include_str!("uniform-fill.js");
-const CSS: &str = concat!(
+const SOLID_SCRIPT: &str = include_str!("uniform-fill.js");
+const ROUNDED_SCRIPT: &str = concat!(
+    include_str!("uniform-coverage.mjs"),
+    include_str!("uniform-png.mjs"),
+    include_str!("uniform-rounded.js"),
+);
+const SOLID_CSS: &str = concat!(
     "[data-exact-uniform-fill]>canvas{display:none}",
     "[data-exact-uniform-ready]{position:relative;background-color:transparent!important}",
     "[data-exact-uniform-ready]>canvas{position:absolute;inset:0;display:block;width:100%;height:100%;pointer-events:none}",
@@ -18,8 +23,19 @@ const CSS: &str = concat!(
     "[data-exact-uniform-ready]{background-color:var(--exact-uniform-fill)!important}",
     "[data-exact-uniform-ready]>canvas{display:none}}",
 );
+pub(crate) const ROUNDED_ATTRIBUTE: &str = "data-exact-uniform-rounded";
+const ROUNDED_CSS: &str = concat!(
+    "[data-exact-uniform-rounded][data-exact-uniform-ready]{background-color:transparent!important;",
+    "border-image:var(--exact-uniform-image) var(--exact-uniform-slice) fill / var(--exact-uniform-radius) stretch}",
+    "@media print,(forced-colors:active){[data-exact-uniform-rounded][data-exact-uniform-ready]{",
+    "background-color:var(--exact-uniform-fill)!important;border-image:none}}",
+);
 
-pub(crate) struct Paint(BTreeMap<usize, Color>);
+#[derive(Clone)]
+pub(crate) enum Paint {
+    Solid(BTreeMap<usize, Color>),
+    Rounded,
+}
 
 impl Paint {
     pub(crate) fn admit(
@@ -27,12 +43,24 @@ impl Paint {
         manifest: &serde_json::Value,
         map: &contract::SourceMap,
         app: &Path,
-        standalone_static: bool,
+        standalone: bool,
+        static_page: bool,
     ) -> Result<Option<Self>, Box<Diagnostic>> {
         if manifest["renderer"] != "uniform" {
             return Ok(None);
         }
-        if !standalone_static || plan.router.is_some() || !plan.regions.is_empty() {
+        if standalone && plan.router.is_some() {
+            if plan.view_nodes().any(|(site, _)| rounded_owner(plan, site)) {
+                return Ok(Some(Self::Rounded));
+            }
+            return Err(refusal(
+                STATIC,
+                "Routed Web Uniform needs a plain rounded background with a native input",
+                "Use a rounded row around a native input, or remove `renderer` from app.json",
+            )
+            .into());
+        }
+        if !standalone || !static_page || !plan.regions.is_empty() {
             return Err(refusal(
                 STATIC,
                 "Web Uniform requires an unrouted static document",
@@ -85,11 +113,26 @@ impl Paint {
         if fills.is_empty() {
             return Err(refusal(STATIC, "Web Uniform needs an opaque box to paint", FIX).into());
         }
-        Ok(Some(Self(fills)))
+        Ok(Some(Self::Solid(fills)))
     }
 
-    pub(crate) fn mark(&self, site: usize, attrs: &mut String) -> bool {
-        let Some(color) = self.0.get(&site) else {
+    pub(crate) fn routed(&self) -> bool {
+        matches!(self, Self::Rounded)
+    }
+
+    pub(crate) fn rounded(&self, plan: &Plan<'_>, site: usize) -> bool {
+        self.routed() && rounded_owner(plan, site)
+    }
+
+    pub(crate) fn mark(&self, plan: &Plan<'_>, site: usize, attrs: &mut String) -> bool {
+        if self.rounded(plan, site) {
+            write!(attrs, " {ROUNDED_ATTRIBUTE}=\"\"").expect("writing into a string");
+            return true;
+        }
+        let Self::Solid(fills) = self else {
+            return false;
+        };
+        let Some(color) = fills.get(&site) else {
             return false;
         };
         write!(attrs, " data-exact-uniform-fill=\"#{:06x}\"", color.0 >> 8)
@@ -97,14 +140,75 @@ impl Paint {
         true
     }
 
-    pub(crate) fn head(&self, files: &mut BTreeMap<String, Vec<u8>>) -> String {
-        let hash = format!("{:x}", Sha256::digest(SCRIPT));
+    pub(crate) fn assets(&self, files: &mut BTreeMap<String, Vec<u8>>) -> (String, String) {
+        let (css, script, attributes) = match self {
+            Self::Solid(_) => (SOLID_CSS, SOLID_SCRIPT, ""),
+            Self::Rounded => (ROUNDED_CSS, ROUNDED_SCRIPT, " data-exact-uniform-style"),
+        };
+        let hash = format!("{:x}", Sha256::digest(script));
         let name = format!("assets/uniform.{}.mjs", &hash[..12]);
         files
             .entry(name.clone())
-            .or_insert_with(|| SCRIPT.as_bytes().to_vec());
-        format!("<style>{CSS}</style><script type=\"module\" src=\"/{name}\"></script>")
+            .or_insert_with(|| script.as_bytes().to_vec());
+        (
+            format!("<style{attributes}>{css}</style>"),
+            format!("<script type=\"module\" src=\"/{name}\"></script>"),
+        )
     }
+}
+
+fn rounded_owner(plan: &Plan<'_>, site: usize) -> bool {
+    use StyleId::*;
+    let id = NodesId(site as u32);
+    let node = plan.node(id);
+    if node.node_type != NodeType::View as u8 || node.handlers.len != 0 {
+        return false;
+    }
+    let literal = |style| {
+        first_style(plan, &node, style).and_then(|binding| scalar_literal(plan, binding.expr))
+    };
+    let Some(radius) = literal(BorderRadiusTopLeft) else {
+        return false;
+    };
+    if literal(BackgroundColor).is_none()
+        || [
+            BorderRadiusTopRight,
+            BorderRadiusBottomRight,
+            BorderRadiusBottomLeft,
+        ]
+        .into_iter()
+        .any(|corner| literal(corner).as_ref() != Some(&radius))
+        || !plan
+            .nodes_at(Some(id), node.arm)
+            .any(|(_, child)| child.node_type == NodeType::TextInput as u8)
+    {
+        return false;
+    }
+    bindings(plan, &node).all(|binding| match binding.kind {
+        BindingKind::Prop => binding.id == PropId::TestId as u16,
+        BindingKind::Style => matches!(
+            StyleId::from_bit(binding.id.into()),
+            Some(
+                Width
+                    | Height
+                    | PaddingTop
+                    | PaddingRight
+                    | PaddingBottom
+                    | PaddingLeft
+                    | FlexDirection
+                    | Display
+                    | AlignItems
+                    | RowGap
+                    | ColumnGap
+                    | TextColor
+                    | BackgroundColor
+                    | BorderRadiusTopLeft
+                    | BorderRadiusTopRight
+                    | BorderRadiusBottomRight
+                    | BorderRadiusBottomLeft
+            )
+        ),
+    })
 }
 
 fn positive_length(value: Value) -> bool {
