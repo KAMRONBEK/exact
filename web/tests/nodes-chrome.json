@@ -767,7 +767,7 @@
   },
   {
    "property": "keyboardContext",
-   "reason": "Only iOS remembers keyboards by role. Omit `-exact-keyboard-context` on this host."
+   "reason": "the browser controls keyboard choice for each editor"
   },
   {
    "property": "navigationBackDisplay",
