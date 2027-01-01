@@ -325,7 +325,11 @@ private fun previews() {
     check(drawn() == 1)
     val (provider, views) = launcher.previews.single()
     check(provider.className == "exact.android.ExactWidget_61" && views.sizes.size in 2..16)
-    check(views.sizes.values.all { it.children.single().set["text"] == listOf("Oslo") })
+    for (size in views.sizes.values) {
+        val label = size.children.single()
+        check(label.set["text"] == listOf("Oslo"))
+        check(label.set["setLetterSpacing"] == listOf("dimen", 0))
+    }
     check(home.laid.all { it.first == null } && home.chosen == null)
     check(drawn() == 0)
     home.context.packageManager.installed++
@@ -475,6 +479,13 @@ private fun fades() {
     check(clock.layout.startsWith("exact_widget_clock") && clock.set["base"]!![1] == true)
     check(listOf(ground, clock).none { "setAlpha" in it.set })
     check(inner.set["setAlpha"] == listOf(0.25f) && inner.children.single().set["text"] == listOf("a"))
+    home.items = listOf(box().with(31 to 0), text("a").with(31 to 0, 23 to 1))
+    val clear = home.views("a", "61", ComponentName(home.context, "exact.android.ExactWidget_61"))
+        .preview(listOf(WIDE))!!.sizes.getValue(WIDE)
+    check(clear.set["setAlpha"] == listOf("dimen", 0))
+    val child = clear.children.single()
+    check(child.set["setAlpha"] == listOf("dimen", 0))
+    check(child.children.single().set["setLetterSpacing"] == listOf(0.05f))
 }
 
 /** A picture over a time is a view of its own, so that the time under it still ticks. */

@@ -203,6 +203,12 @@ internal class WidgetViews(
 
     private fun views(layout: String) = RemoteViews(context.packageName, id(layout, "layout"))
 
+    // Android 16 reads a saved setFloat zero as an Int and drops the preview.
+    // The dimension resource ID 0 resolves to exactly 0f at any density.
+    private fun RemoteViews.widgetFloat(id: Int, method: String, value: Float) {
+        if (value == 0f) setFloatDimen(id, method, 0) else setFloat(id, method, value)
+    }
+
     fun show(manager: AppWidgetManager, ids: IntArray) {
         val saved = read { widgetFile(context, "$kind.values").run { if (exists()) readText() else "" } }
         val entries = widgetEntries(saved.orEmpty())
@@ -280,7 +286,7 @@ internal class WidgetViews(
         views.setImageViewResource(ground, 0)
         frame.ground?.let { show(views, ground, it) }
         // The outer view owns both the edge-to-edge background and the inset content.
-        views.setFloat(android.R.id.background, "setAlpha", outer?.opacity ?: 1f)
+        views.widgetFloat(android.R.id.background, "setAlpha", outer?.opacity ?: 1f)
         if (outer == null || !outer.filled || frame.ground != null) {
             views.setColorAttr(android.R.id.background, "setBackgroundColor", android.R.attr.colorBackground)
         } else {
@@ -313,7 +319,7 @@ internal class WidgetViews(
                 // A view with an alpha cuts at its edges, and what the box holds can reach past the box.
                 group.setViewLayoutWidth(view, frame.size.width - 2 * INSET, COMPLEX_UNIT_DIP)
                 group.setViewLayoutHeight(view, frame.size.height - 2 * INSET, COMPLEX_UNIT_DIP)
-                group.setFloat(view, "setAlpha", item.opacity)
+                group.widgetFloat(view, "setAlpha", item.opacity)
                 items(group, view, items.subList(at, at + item.count), frame, inFade = true)
                 views.addView(into, group)
                 at += item.count
@@ -452,7 +458,7 @@ internal class WidgetViews(
         child.setColorInt(view, "setTextColor", item.ink[0], item.ink[1])
         val side = intArrayOf(Gravity.LEFT, Gravity.CENTER_HORIZONTAL, Gravity.RIGHT)[item.align]
         child.setInt(view, "setGravity", side or Gravity.TOP)
-        child.setFloat(view, "setLetterSpacing", item.spacing / item.size)
+        child.widgetFloat(view, "setLetterSpacing", item.spacing / item.size)
         letterFeatures(item.flags and 2 != 0, item.spacing != 0f)?.let { child.setString(view, "setFontFeatureSettings", it) }
         var y = item.y
         if (item.lineHeight > 0) {
