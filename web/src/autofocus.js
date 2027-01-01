@@ -1,13 +1,12 @@
 {
-// The browser itself focuses at most one `autofocus` element, and none while a control has the
-// focus. A later one takes it from the page or from the control that the person used last. A field
-// that takes text keeps it, as on iOS and Android.
-const root=/*root*/null,asks='[autofocus]';
+// The DOM writer marks new controls before insertion. Set autofocus once they are
+// connected so native autofocus cannot take the next key from another editor.
+const root=/*root*/null,asks='[data-exact-af]';
 const text='textarea,[contenteditable],input:not([type=checkbox],[type=radio],[type=range],[type=file])';
-let used/*dialog{*/,clicked,outside/*}else{*//*}dialog*//*late-field{*/,acting/*}else{*//*}late-field*/;
-const settle=(fresh,used/*dialog{*/,box,openers/*}else{*//*}dialog*/)=>{
+let used/*dialog{*/,clicked,outside,turn=0/*}else{*//*}dialog*//*late-field{*/,acting/*}else{*//*}late-field*/;
+const settle=(fresh,used/*dialog{*/,box,openers,request/*}else{*//*}dialog*/)=>{
   const focused=()=>root.getRootNode().activeElement??document.activeElement,held=focused();
-  if(held&&held!==document.body?held.closest('[inert]')||(held.contains(used)/*dialog{*/||box&&!box.open&&openers.some(node=>held.contains(node))/*}else{*//*}dialog*/)&&!held.matches(text):/*late-field{*/used/*}else{*/true/*}late-field*/)for(const next of fresh){
+  if(held&&held!==document.body?held.closest('[inert]')||(held.contains(used)/*dialog{*/||box&&!box.open&&(box.contains(held)||openers.some(node=>held.contains(node)))/*}else{*//*}dialog*/)&&!held.matches(text):/*late-field{*/used/*}else{*/true/*}late-field*/)for(const next of fresh){
     if(!next.closest('[aria-hidden=true]'))next.focus({preventScroll:true});
     if(focused()!==held)return;
   }
@@ -15,43 +14,38 @@ const settle=(fresh,used/*dialog{*/,box,openers/*}else{*//*}dialog*/)=>{
   // The rest of the page is inert until the dialog has closed, which a button does after its press.
   // A closed dialog gives the focus back to the control that the person used before.
   if(box?.open)setTimeout(()=>{
-    const retry=()=>settle(fresh.filter(node=>node.isConnected),used,box,openers);
+    const retry=()=>request===turn&&settle(fresh.filter(node=>node.isConnected),used,box,openers,request);
     if(!box.open)retry();
     else if(box.hasAttribute('data-exact-closing'))box.addEventListener('close',retry,{once:true});
   });
   /*}else{*//*}dialog*/
 };
 const mounts=new MutationObserver(records=>{
-  // What a node did first tells a mount from a move. A virtualized list mounts its rows as they
-  // scroll into view, so such a row does not ask.
-  const first=new Map();
-  for(const {/*window{*/target,/*}else{*//*}window*/addedNodes,removedNodes} of records){
-    for(const node of removedNodes)first.has(node)||first.set(node,'moved');
-    for(const node of addedNodes)first.has(node)||first.set(node,/*window{*/target._windowRail?'row':/*}else{*//*}window*/'mounted');
-  }
-  if(![...first].some(([node,change])=>change==='mounted'&&(node.matches?.(asks)||node.querySelector?.(asks))))return;
+  if(!records.some(({addedNodes})=>[...addedNodes].some(node=>node.matches?.(asks)||node.querySelector?.(asks))))return;
   const fresh=[...root.querySelectorAll(asks)].filter(node=>{
-    let change;
-    for(;node!==root;node=node.parentNode){
-      const at=first.get(node);
-      /*window{*/if(at==='row')return false;
-      /*}else{*//*}window*/change??=at;
+    delete node.dataset.exactAf;
+    node.autofocus=true;
+    /*window{*/for(let parent=node;parent!==root;parent=parent.parentNode){
+      if(parent._windowRail&&records.some(record=>record.target===parent))return false;
     }
-    return change==='mounted';
+    /*}else{*//*}window*/return true;
   });
   /*arrival{*/if(root._arriving)return;
-  /*}else{*//*}arrival*/if(fresh.length)settle(fresh,/*late-field{*/acting?used:null/*}else{*/used/*}late-field*//*dialog{*/,used?.closest('dialog'),[clicked,outside]/*}else{*//*}dialog*/);
+  /*}else{*//*}arrival*/if(fresh.length)settle(fresh,/*late-field{*/acting?used:null/*}else{*/used/*}late-field*//*dialog{*/,used?.closest('dialog'),[clicked,outside],turn/*}else{*//*}dialog*/);
 });
 mounts.observe(root,{childList:true,subtree:true});
-for(const type of ['click','keydown'])root.addEventListener(type,event=>{
+for(const type of ['click','keydown'/*dialog{*/,'cancel'/*}else{*//*}dialog*/])root.addEventListener(type,event=>{
   if(!event.isTrusted)return;
   used=event.target;
-  /*dialog{*/if(type==='click'){
+  /*dialog{*/turn++;
+  if(type==='click'){
     if(used.closest('dialog')!==clicked?.closest('dialog'))outside=clicked;
     clicked=used;
   }
   /*}else{*//*}dialog*//*late-field{*/acting=true;
-  addEventListener(type,()=>acting=false,{once:true});/*}else{*//*}late-field*/
+  // A dialog's cancel event does not bubble.
+  /*dialog{*/if(type==='cancel')setTimeout(()=>acting=false);
+  else /*}else{*//*}dialog*/addEventListener(type,()=>acting=false,{once:true});/*}else{*//*}late-field*/
 },/*embed{*/{capture:true,signal:routeEmbedAc.signal}/*}else{*/true/*}embed*/);
 /*embed{*/routeEmbedAc.signal.addEventListener('abort',()=>mounts.disconnect(),{once:true});/*}else{*//*}embed*/
 }

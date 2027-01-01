@@ -128,8 +128,23 @@ component App:
         const press = name => page.getByRole('button', {name, exact: true}).click();
         const quietly = name => page.evaluate(clickQuietly, name);
         await open('/');
+        // Some browsers can still apply native autofocus at the next paint on the first mount.
+        const search = page.getByLabel('Search');
+        await search.press('a');
+        await settled(page);
+        await page.keyboard.press('b');
+        expect(await search.inputValue()).toBe('ab');
+        await open('/');
+        await page.evaluate(() => {
+          self.fields = [];
+          document.addEventListener('focusin', ({target}) => {
+            if (target.matches('input')) fields.push(target.ariaLabel);
+          });
+        });
         for (const visit of ['first', 'second']) {
           await press('Toggle');
+          await settled(page);
+          expect(await page.evaluate(() => fields.splice(0))).toEqual(['Name']);
           expect(await focused(), `${visit} mount, past the kept field and those that cannot take it`).toBe('Name');
           await press('Toggle');
         }
@@ -256,14 +271,16 @@ component App:
         await press('Direct');
         expect(await focused(), 'a target that the action names').toBe('Other');
         await press('Done');
-        await press('Ask');
-        await press('Keep');
+        // A pointer click need not focus a button. Use the keyboard to test focus restoration.
+        const enter = name => page.getByRole('button', {name, exact: true}).press('Enter');
+        await enter('Ask');
+        await enter('Keep');
         expect(await focused(), 'a dialog that stays open').toBe('Keep');
-        await press('Cancel');
+        await enter('Cancel');
         await settled(page);
         expect(await focused(), 'the dialog closes later').toBe('Ask');
 
-        await press('Done');
+        await enter('Done');
         const cell = page.getByLabel('Cell');
         expect(await cell.count()).toBe(0);
         await page.getByLabel('Rows').evaluate(list => { list.scrollTop = 1200; });

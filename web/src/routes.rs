@@ -1165,6 +1165,11 @@ pub(crate) fn session(plan: &Plan, options: Session) -> Result<String, String> {
     let source = select_template(&source, "split-editor", editor);
     let source = select_template(&source, "split-ime", split::composition(plan));
     let source = select_template(&source, "editor-only", !shell);
+    let source = select_template(
+        &source,
+        "mount-arrival",
+        autofocus && crate::autofocus::mounts_later(plan, true),
+    );
     let source = select_template(&source, "late-field", resource_heading::late_field(plan));
     let source = select_template(&source, "arrival-autofocus", autofocus);
     let source = select_template(&source, "field-blur", !blur.is_empty());

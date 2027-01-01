@@ -4,13 +4,13 @@
 /*}else{*//*}late-field*/
 function routeArrive(visit/*split-editor{*/,field/*}else{*//*}split-editor*/){
   /*native-pop{*/entry/*}else{*/const entry/*}native-pop*/=historyEntry();
-  /*arrival-autofocus{*/r._arriving=true;/*}else{*//*}arrival-autofocus*//*late-field{*/const retry=r._routeLanded;
-  if(retry)retry.fields=retry.pane.querySelectorAll('[autofocus]:not(:disabled)');
+  /*mount-arrival{*/r._arriving=true;/*}else{*//*}mount-arrival*//*late-field{*/const retry=r._routeLanded;
+  if(retry)retry.fields=retry.pane.querySelectorAll('[autofocus]:not(:disabled)/*mount-arrival{*/,[data-exact-af]:not(:disabled)/*}else{*//*}mount-arrival*/');
   /*}else{*//*}late-field*//*split-editor{*/const source=field?.closest('[data-exact-visit]');
   const editor=source?.hasAttribute('data-route-list')&&routeVisible(field);
   const transfer=editor||routeSplitTransfer(source,visit);
   (transfer?queueMicrotask:/*}else{*//*}split-editor*/requestAnimationFrame/*split-editor{*/)/*}else{*//*}split-editor*/(()=>{
-    /*arrival-autofocus{*/r._arriving=false;/*}else{*//*}arrival-autofocus*//*late-field{*/if(r._routeLanded!==retry)return;
+    /*mount-arrival{*/r._arriving=false;/*}else{*//*}mount-arrival*//*late-field{*/if(r._routeLanded!==retry)return;
     r._routeLanded=null;
     /*}else{*//*}late-field*//*arrival-autofocus{*/function claimed(){
     /*}else{*//*}arrival-autofocus*/const active=/*embed{*/r.getRootNode()/*}else{*/document/*}embed*/.activeElement;

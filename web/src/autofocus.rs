@@ -4,17 +4,20 @@ use crate::{
     control::unconditional,
     control_emission::pick,
     plan::Plan,
-    projection::{nodes::plan_element, props::has_prop, Page},
+    projection::{nodes::plan_element, props::binding, Page},
     routes::select_template,
 };
 use exact_kernel_style::PropId;
 
 /// Whether an element with `autofocus` can mount later. `all` counts those that another document of
 /// the site shows.
-fn mounts_later(plan: &Plan, all: bool) -> bool {
+pub(crate) fn mounts_later(plan: &Plan, all: bool) -> bool {
     plan.view_nodes().any(|(site, node)| {
-        has_prop(plan, site, PropId::Autofocus)
-            && !unconditional(plan, &node)
+        binding(plan, site, PropId::Autofocus).is_some_and(|b| {
+            crate::expr::constant(plan, b.expr, &Default::default())
+                .and_then(|value| value.as_bool())
+                != Some(false)
+        }) && !unconditional(plan, &node)
             && (all || crate::regions::emitted_node(plan, &node))
     })
 }
@@ -32,13 +35,13 @@ fn script(plan: &Plan, root: &str, embed: bool) -> String {
     let source = select_template(&source, "arrival", arrival);
     // In a client shell the router decides about a field that comes with an answer.
     let late = crate::resource_heading::late_field(plan);
-    let source = select_template(&source, "late-field", late);
     let source = select_template(&source, "window", crate::list_window::enabled(plan));
     let dialog = plan
         .nodes
         .iter()
         .any(|node| plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "dialog"));
     let source = select_template(&source, "dialog", dialog);
+    let source = select_template(&source, "late-field", late);
     crate::events::compact_script(&source.replace("/*root*/null", root))
 }
 
