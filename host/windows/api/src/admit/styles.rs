@@ -316,6 +316,12 @@ impl Report<'_> {
                         Some(site),
                     );
                 }
+                if style == StyleId::ControlSize {
+                    return self.refuse(
+                        "Windows draws its controls at one size. Remove `-exact-control-size` from the Windows entry.".into(),
+                        Some(site),
+                    );
+                }
                 if style == StyleId::MaxTextSize {
                     return self.refuse(
                         "Omit `-exact-max-text-size` from the Windows entry. Let the row wrap with `flex-wrap=\"wrap\"`.".into(),

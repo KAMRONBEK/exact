@@ -46,6 +46,21 @@ pub fn is_delete_row(plan: &Plan, node: &NodesRow) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(PropId::SwipeContent) && !b.written)
 }
 
+/// Why `system`, which draws no swipe, refuses this part of the swipe that a `delete=` made.
+#[cfg(not(exact_core_no_std))]
+pub fn delete_refusal(plan: &Plan, b: &BindingsRow, system: &str) -> Option<String> {
+    let made = !b.written
+        && [
+            PropId::SwipeContent,
+            PropId::SwipeLeading,
+            PropId::SwipeTrailing,
+        ]
+        .iter()
+        .any(|&prop| b.is_prop(prop))
+        && !authored_swipe_group(plan, b);
+    made.then(|| format!("{system} draws no swipe for `delete`. Remove `delete` from the {system} entry and show a Delete button in its place."))
+}
+
 /// Whether a row has `delete=`.
 pub fn has_delete_rows(plan: &Plan) -> bool {
     plan.nodes.iter().any(|n| is_delete_row(plan, &n))

@@ -170,6 +170,36 @@ fn seeded_a_painted_control_shows_and_changes_its_state() {
     assert_eq!(said(&watch), "true false 25");
 }
 
+/// Only the Mac has a smaller switch in a grouped row.
+#[test]
+fn a_switch_in_a_grouped_row_is_as_large_as_any_other() {
+    let switch = r#"input type="checkbox" switch checked=on change=set"#;
+    let source = format!(
+        r#"component App:
+  state on = true
+  action set(v: bool):
+    on = v
+  view:
+    column width=320:
+      {switch} aria-label="Alone" align-self="start" testId="alone"
+      list listStyle="inset-grouped" height=120:
+        section:
+          row:
+            text "Sound"
+            {switch} aria-label="Sound" testId="row"
+"#
+    );
+    let mut display = open(&source);
+    let (alone, row) = (bounds(&display, "alone"), bounds(&display, "row"));
+    assert_eq!(alone[2..], [38, 22]);
+    assert_eq!(row[2..], alone[2..]);
+    let on = count(&display, "row", ACCENT);
+    assert!(on > 200, "{on}");
+    assert_eq!(on, count(&display, "alone", ACCENT));
+    click(&mut display, "row");
+    assert_eq!(count(&display, "row", ACCENT), 0);
+}
+
 #[test]
 fn seeded_a_painted_control_follows_the_keyboard() {
     let mut display = open(PAGE);

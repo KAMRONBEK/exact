@@ -1,0 +1,38 @@
+routes nav:
+  tab home "/" Home:
+    more "/more" More
+  tab other "/other" More
+
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    main navigationKey=`${top(nav).id}` navigationBack="back" navigate=follow width="100%" height="100%" display="flex" flex-direction="column":
+      column flex=1 min-height=0 position="relative":
+        outlet
+      row role="tablist":
+        button "Home" role="tab" aria-controls="panel-home" aria-selected=(nav.tab == "home") press=pick("home")
+        button "Other" role="tab" aria-controls="panel-other" aria-selected=(nav.tab == "other") press=pick("other")
+
+component Home:
+  view:
+    column navigationScroll="rows" position="absolute" inset=0 display="flex" flex-direction="column":
+      header:
+        text "Home" role="heading" aria-level=1
+      list id="rows" listStyle="inset-grouped" flex=1 min-height=0:
+        section:
+          link href=path("more"):
+            text "More"
+
+component More:
+  action leave:
+    nav = back(nav)
+  view:
+    column position="absolute" inset=0:
+      header:
+        button id="back" press=leave aria-label="Back":
+          image "symbol:back"
+        text "More" role="heading" aria-level=1
+      text "More"

@@ -1,0 +1,151 @@
+use Count from "exact:content"
+
+style Native:
+  appearance="auto"
+
+component App:
+  state on = false
+  state words = ""
+  state unit = "m"
+  state level = 5
+  action set(v: bool):
+    on = v
+  action go:
+    on = !on
+  action slide(v: number):
+    level = v
+  action flip(e: ToggleEvent):
+    on = e.newState == "open"
+  action ask:
+    showModal("note")
+  view:
+    scroll height="100%":
+      input type="search" bind=words aria-label="Search"
+      row role="toolbar" aria-label="Actions":
+        button "Ask" press=ask
+        button press=go aria-label="Settings":
+          image "symbol:settings" alt=""
+      dialog id="note" aria-label="Note":
+        text "Note"
+        button "Close" commandfor="note" command="close"
+      details open=on toggle=flip:
+        summary "More"
+        text "Inside"
+      list listStyle="inset-grouped":
+        section:
+          header:
+            text "Controls"
+          row:
+            text "Switch"
+            input type="checkbox" switch checked=on change=set aria-label="Switch"
+          label:
+            text "Labelled"
+            input type="checkbox" switch checked=on change=set
+          row:
+            text "Chosen"
+            if on:
+              input type="checkbox" switch checked=on change=set aria-label="Chosen"
+            else:
+              text "Off"
+          row:
+            text "Checkbox"
+            input type="checkbox" checked=on change=set aria-label="Checkbox"
+          row:
+            text "Field"
+            input bind=words aria-label="Field"
+          row:
+            text "Growing"
+            input type="email" bind=words aria-label="Growing" flex=1
+          row:
+            text "Menu"
+            select bind=unit aria-label="Menu":
+              option "Metres" value="m"
+              option "Feet" value="f"
+          row:
+            text "Slider"
+            input type="range" value=level input=slide aria-label="Slider"
+          row:
+            text "Progress"
+            progress value=0.4 aria-label="Progress"
+          footer:
+            text "Foot"
+        section:
+          row:
+            image "symbol:settings" alt=""
+            text "Title"
+            text "Value"
+            image "symbol:forward-chevron" alt=""
+          button press=go:
+            text "Choice"
+            if on:
+              image "symbol:checkmark" alt=""
+          row:
+            column:
+              text "Title"
+              text "Subtitle"
+            text "Value"
+          column:
+            text "Title"
+            text "Subtitle"
+          row:
+            column:
+              text "Title"
+              text "Subtitle"
+          column padding=12:
+            text "Title"
+            input bind=words aria-label="Own box"
+          row:
+            button "Title" press=go
+            text "Value"
+          row:
+            dl:
+              dt:
+                text "Term"
+              dd:
+                text "Meaning"
+          row:
+            view width=40 height=40
+            text "Artwork"
+          link href="https://example.com/":
+            text "Link"
+            Count(value=3)
+          button "Action" press=go
+          button "Delete" press=go destructive=true
+          button "Disabled" press=go disabled=true
+          row:
+            text "Beside"
+            button "Add" press=go
+          row:
+            button "Native" press=go appearance="auto"
+          button "Native row" press=go appearance="auto"
+          button "Native delete" press=go class=Native destructive=true
+          details open=on toggle=flip:
+            summary "Advanced"
+            row:
+              text "Inside"
+      list listStyle="grouped compact":
+        section:
+          header:
+            strong "First"
+          row:
+            text "Title"
+        section:
+          header:
+            strong "Second"
+          row:
+            text "Title"
+        section:
+          row:
+            text "No header"
+      list listStyle="inset-grouped compact":
+        for name in ["A", "B"] key=name:
+          section:
+            row:
+              text name
+      list listStyle="plain":
+        section:
+          header:
+            text "Plain"
+          row:
+            text "Title"
+            input type="checkbox" role="switch" checked=on change=set aria-label="Plain"

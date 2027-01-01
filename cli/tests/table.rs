@@ -28,6 +28,8 @@ mod ios_filters;
 mod late_refusals;
 #[path = "table/lengths.rs"]
 mod lengths;
+#[path = "table/lowered.rs"]
+mod lowered;
 #[cfg(target_os = "macos")]
 #[path = "table/mac_push.rs"]
 mod mac_push;

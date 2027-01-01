@@ -507,6 +507,11 @@ pub(super) fn plan_refusals(
                     "Put the image role and its aria-label on a box around the content.",
                 )
             }
+            Ok(Some(Role::Paragraph)) if !binding.written => refuse(
+                "host.macos.unpresented-role.paragraph".into(),
+                "AppKit cannot present the `paragraph` role implied by `p`.".into(),
+                "Replace `p` with `text` and keep its contents.",
+            ),
             Ok(Some(r)) if !r.presented(Host::Appkit) && role != Some(r) => refuse(
                 format!("host.macos.unpresented-role.{}", r.name()),
                 format!("AppKit cannot present role={:?}", r.name()),

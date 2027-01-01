@@ -1179,6 +1179,9 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                     if let Some(why) = exact_core_plan::spin_value_refusal(&b, "Linux") {
                         return Err(why);
                     }
+                    if let Some(why) = exact_core_plan::swipes::delete_refusal(p, &b, "Linux") {
+                        return Err(why);
+                    }
                     let name = prop.name();
                     return Err(format!(
                         "Linux does not support the property `{name}`. Remove it from the Linux entry."
