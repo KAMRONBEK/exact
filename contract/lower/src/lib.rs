@@ -339,8 +339,8 @@ pub(crate) struct Lowerer<'a> {
     declaration_arms: std::collections::HashSet<(u32, u8)>,
     /// Rows `var_tokens::carry` rewrote by this design's token names.
     carried_rows: &'a [Attr],
-    /// Every generic and declared family name to its stack id.
-    pub font_stacks: BTreeMap<String, StacksId>,
+    /// Checked declarations and the stacks reached so far.
+    font_stacks: BTreeMap<String, fonts::FontStack<'a>>,
     /// Declared families, for the literal weight/style synthesis diagnostic.
     declared_fonts: BTreeMap<String, DeclaredFont>,
     /// Each font file whose faces' weights `declare_fonts` read from it, as
@@ -484,7 +484,7 @@ fn lower_with_sites(
     types: &contract_types::Types,
     full_ex: &contract_syntax::Expanded,
     carried_rows: &[Attr],
-    (asset_root, targets): (Option<&Path>, Vec<icons::Target>),
+    (asset_root, targets, original): (Option<&Path>, Vec<icons::Target>, Option<&Plan>),
     capture: CaptureSites,
     profile: Profile,
     text_styles: Option<&mut warnings::TextStyles>,
@@ -643,6 +643,20 @@ fn lower_with_sites(
                 sites.expansions = std::mem::take(&mut l.b.expansions);
             }
             l.anchors.check()?;
+            // A drawing surface can request any declared face by name.
+            if !l.b.plan().surfaces.is_empty() {
+                for font in &file.fonts {
+                    l.single_family(&font.name);
+                }
+            } else if let Some(full) = original {
+                // A caller can exclude a view arm. Keep the fonts of every
+                // checked arm so an edit can reuse their published files.
+                for family in &full.families {
+                    if family.faces.len > 0 {
+                        l.single_family(full.str(family.name));
+                    }
+                }
+            }
             let mut plan = std::mem::take(&mut l.b).finish().map_err(|e| LowerError {
                 id: "lower-invalid-plan",
                 message: format!("{e:?}"),

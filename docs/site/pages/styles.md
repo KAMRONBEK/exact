@@ -1181,7 +1181,9 @@ The text itself keeps its case, so a copy and a screen reader have "Read Later".
 
 ## Bundled fonts
 
-A `font` declaration, outside any component, bundles a font file with the app. Name the family in `font-family`, in a style or on an element, with a fallback after it, such as a generic family: `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
+Declare a `font` outside any component. Exact checks every declaration. The plan includes every face of each family a style can select. A drawing surface can request any declared family by name, so its plan keeps them all.
+
+Set `font-family` in a style or on an element. Follow the family name with a fallback such as `system-ui`, `ui-sans-serif`, `sans-serif`, `ui-serif`, `serif`, `ui-monospace`, `monospace` or `ui-rounded`.
 
 ```contract
 font "Inter" = "assets/fonts/InterVariable.ttf"
@@ -1204,6 +1206,30 @@ This app passes `exact check` on the web, iOS, Android, macOS, Windows and Linux
 - `app.json` needs no entry. A Forma `family` token can name the bundled family: `family.text = "Inter", system-ui`.
 
 `exact check` refuses a path that is absolute, uses `..` or is outside `assets/` (`lower-font-path`), a file that is not TTF or OTF, such as WOFF2 (`lower-font-format`), a missing file (`lower-font-unreadable`), a family that repeats a generic or declared family (`lower-font-duplicate`), and a weight outside 1 to 1000 or a range that runs backwards (`syntax-font-weight`).
+
+To switch families at run time, return a literal list from each arm of a conditional or a `match`. You can call a function in an arm and pass the result through a component prop. Here the button switches the greeting to the system font.
+
+```contract
+font "Inter" = "assets/fonts/InterVariable.ttf"
+
+enum Language = English | Arabic
+fn greetingFont(lang: Language) -> string = match lang { case English => "Inter, system-ui", case Arabic => "system-ui, sans-serif" }
+
+component App:
+  state lang = Language.English
+  action arabic:
+    lang = Language.Arabic
+  view:
+    column:
+      Greeting(family=greetingFont(lang))
+      button "AR" press=arabic
+
+component Greeting(family: string):
+  view:
+    text "Hello" font-family=family
+```
+
+Exact checks the faces in every arm, including arms the app skips at launch. Windows and the web require a finite choice. Where a host accepts a runtime string, it can name only installed and generic fonts. If a literal arm names a bundled family alongside an open choice, `exact check` points to that arm (`lower-font-runtime-bundled`). Return a literal fallback such as `"system-ui"` in place of the open value.
 
 Declare the TTF or OTF file even if you have a WOFF2 copy. The web build encodes each face as WOFF2 and loads it with `@font-face` and `font-display: swap`. It also splits a TTF face into Latin, Greek, Cyrillic and all other characters, and a browser downloads only what a page draws. iOS and macOS register the files with Core Text. Keep font files in `assets/fonts/` so macOS (`ATSApplicationFontsPath`) and Android bundle them. Android takes up to 32 MiB a face and 128 MiB in all. Windows reads the files from the app's package, installs nothing on the computer and takes up to 32 MiB a face. A list there has to start with a bundled family, `system-ui` or `sans-serif`. A character that the first font lacks comes from the next one that has it, and then from the system. `exact build linux` puts the files beside the app, which gives them to Fontconfig when it opens.
 

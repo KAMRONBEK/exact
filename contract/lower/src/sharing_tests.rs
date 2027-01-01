@@ -18,7 +18,7 @@ fn lower_checked(
         &checked.types,
         &checked.expanded,
         &[],
-        (None, Vec::new()),
+        (None, Vec::new(), None),
         crate::sites::CaptureSites::None,
         crate::Profile::Web,
         None,

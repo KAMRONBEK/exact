@@ -105,14 +105,7 @@ fn an_enum_names_a_family_as_a_string_does() {
 
 #[test]
 fn an_enum_family_that_names_a_bundled_font_is_refused() {
-    let app = crate::diagnostics::App::new();
-    std::fs::create_dir_all(app.0.join("assets")).unwrap();
-    std::fs::copy(
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../layout/corpus/data/flow-square.ttf"),
-        app.0.join("assets/fixture.ttf"),
-    )
-    .unwrap();
+    let app = family_app();
     let compile = |value: &str| {
         let path = app.write(
             "app.contract",
@@ -313,4 +306,79 @@ component Card({parameter}: string):
             "{argument}"
         );
     }
+}
+
+fn family_app() -> crate::diagnostics::App {
+    let app = crate::diagnostics::App::new();
+    std::fs::create_dir_all(app.0.join("assets")).unwrap();
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../layout/corpus/data/flow-square.ttf"),
+        app.0.join("assets/fixture.ttf"),
+    )
+    .unwrap();
+    app
+}
+
+#[test]
+fn an_open_family_points_to_the_bundled_arm_even_in_a_nested_call() {
+    let app = family_app();
+    let source = r#"font "Book" = "assets/fixture.ttf"
+fn face(name: string) -> string = name == "ar" ? "serif, book" : name
+fn choose(name: string) -> string = face(name)
+component App:
+  state name = "Arial"
+  view:
+    text "Hello" font-family=choose(name)
+"#;
+    let error = contract::compile_path(&app.write("app.contract", source)).unwrap_err();
+    assert_eq!(error.id, "lower-font-runtime-bundled");
+    assert_eq!(error.span.line, 2);
+    let line = source.lines().nth(1).unwrap();
+    let start = error.span.col as usize - 1;
+    assert_eq!(
+        &line[start..error.span.end_col as usize - 1],
+        r#""serif, book""#
+    );
+    assert!(error.message.contains("book"), "{error}");
+    contract::compile_path(&app.write("app.contract", &source.replace("serif, book", "serif")))
+        .unwrap();
+}
+
+#[test]
+fn a_match_arm_passes_its_payload_to_a_family_helper() {
+    let app = family_app();
+    let source = r#"font "Book" = "assets/fixture.ttf"
+enum Lang = Other | Named(tag: string)
+fn face(tag: string) -> string = tag == "ar" ? "Book, serif" : "monospace"
+fn family(lang: Lang) -> string = match lang { case Named(tag) => face(tag), case Other => "system-ui" }
+component App:
+  state lang = Lang.Named("ar")
+  view:
+    text family(lang) font-family=family(lang) testId="sample"
+"#;
+    let plan = contract::compile_path(&app.write("app.contract", source)).unwrap();
+    let stack = crate::exact_runner::bridge::plan_stack(&plan, "Book, serif").unwrap();
+    let runner = Runner::boot(
+        plan,
+        NoData,
+        Kernel::with_monospace(),
+        Default::default(),
+        "/",
+    )
+    .unwrap();
+    let kernel = runner.kernel();
+    let node = kernel
+        .node_by_key(kernel.find_by_test_id("sample")[0])
+        .unwrap();
+    assert_eq!(
+        node.props.str(exact_kernel_style::PropId::Text),
+        Some("Book, serif")
+    );
+    assert_eq!(node.style.font_family, stack);
+    let bold = source
+        .replace("testId=", "font-weight=700 testId=")
+        .replace("Named(\"ar\")", "Other");
+    let error = contract::compile_path(&app.write("app.contract", &bold)).unwrap_err();
+    assert_eq!(error.id, "lower-font-face");
 }

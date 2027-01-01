@@ -19,13 +19,13 @@ pub(crate) struct LocalScope<'a> {
 }
 
 #[derive(Clone, Copy)]
-enum ResultMode<'a> {
+pub(super) enum ResultMode {
     Plain,
     Motion,
-    Family(&'a std::collections::BTreeMap<String, Expr>),
+    Family,
 }
 
-struct ValueScope<'a>(&'a Scope, &'a mut u16, ResultMode<'a>);
+struct ValueScope<'a>(&'a Scope, &'a mut u16, ResultMode);
 
 /// The action that a command names with `then=`, and the values to pass it before the result.
 pub fn command_then(args: &[Expr]) -> Option<(&str, &[Expr], Span)> {
@@ -223,13 +223,13 @@ pub(crate) fn compile_value(
 
 /// Only result arms inherit a style's representation. Conditions, match
 /// subjects and arguments keep their ordinary values.
-fn compile_result(
+pub(super) fn compile_result(
     l: &mut Lowerer<'_>,
     asm: &mut Asm,
     e: &Expr,
     scope: &Scope,
     locals: &mut u16,
-    mode: ResultMode<'_>,
+    mode: ResultMode,
 ) -> Result<Ty, LowerError> {
     if let Some(ty) = prepare_value(l, asm, e, scope, mode)? {
         return Ok(ty);
@@ -248,13 +248,13 @@ fn prepare_value(
     asm: &mut Asm,
     e: &Expr,
     scope: &Scope,
-    mode: ResultMode<'_>,
+    mode: ResultMode,
 ) -> Result<Option<Ty>, LowerError> {
     if !l.fn_budget.chain.is_empty() {
         l.fn_budget.charge(1, e.span())?;
     }
     // A shared argument or derive returns the original string, not a stack id.
-    if !matches!(mode, ResultMode::Family(_)) && !scope.in_action() {
+    if !matches!(mode, ResultMode::Family) && !scope.in_action() {
         if let Some((row, ty)) = l.shared_expression(e, scope)? {
             asm.load_derive(row);
             return Ok(Some(ty));
@@ -302,7 +302,7 @@ fn emit(
     e: &Expr,
     scope: &Scope,
     locals: &mut u16,
-    mode: ResultMode<'_>,
+    mode: ResultMode,
 ) -> Result<Ty, LowerError> {
     // A shared helper may also supply plain text. Substitute at the literal
     // of this expansion only, without copying or walking the whole function.
@@ -312,6 +312,15 @@ fn emit(
         None
     };
     let e = timed.as_ref().unwrap_or(e);
+    if matches!(mode, ResultMode::Family) {
+        if let Some(name) = crate::fonts::literal(e) {
+            if let Some(stack) = l.family_stack(&name, e.span())? {
+                // An enclosing prop still checks the authored string type.
+                asm.number(stack.0 as f64);
+                return Ok(Ty::String);
+            }
+        }
+    }
     Ok(match e {
         Expr::Number(n, _) => {
             asm.number(*n);
@@ -405,6 +414,7 @@ fn emit(
             arms,
             *span,
             LocalScope { scope, locals },
+            mode,
         )?,
         Expr::Hole(span) => {
             return err(
@@ -667,25 +677,6 @@ fn argument_local(
     asm.bind_local();
     let i = crate::next_local(locals, arg.span())?;
     Ok(Ref::Local(u32::from(i)))
-}
-
-pub(super) fn family_call(
-    l: &mut Lowerer<'_>,
-    call: &Expr,
-    bodies: &std::collections::BTreeMap<String, Expr>,
-    scope: &Scope,
-    mut locals: u16,
-) -> Result<exact_plan::Code, LowerError> {
-    let mut asm = Asm::new();
-    compile_result(
-        l,
-        &mut asm,
-        call,
-        scope,
-        &mut locals,
-        ResultMode::Family(bodies),
-    )?;
-    Ok(l.b.code(asm))
 }
 
 // Calls keep their argument and diagnostic temporaries off other expression frames.
@@ -984,14 +975,10 @@ fn compile_call(
             };
             let mut inner = Scope::default();
             inner.push(params);
-            let value = match mode {
-                ResultMode::Family(bodies) => &bodies[name],
-                _ => shared,
-            };
-            let body = compile_result(l, asm, value, &inner, locals, mode);
+            let body = compile_result(l, asm, shared, &inner, locals, mode);
             let end = asm.position();
             // A stack id cannot share the function that returns the original text.
-            if !matches!(mode, ResultMode::Family(_)) {
+            if !matches!(mode, ResultMode::Family) {
                 asm.expansions
                     .push(exact_plan::asm::Expansion { end, ..note });
             }

@@ -377,14 +377,13 @@ fn lower_for_port_tier(
     } else {
         program
     };
-    let assets = (asset_root, manifest);
     let args = (capture, profile, tier);
     let captured = capture_out.as_deref_mut();
     let none = Default::default();
     let mut program = rewritten(program)?;
     let full = lower_expanded(
         &mut program,
-        assets,
+        (asset_root, manifest, None),
         args,
         warned,
         origin,
@@ -412,7 +411,7 @@ fn lower_for_port_tier(
             let reuse = Some(reuse);
             lower_expanded(
                 &mut program,
-                assets,
+                (asset_root, manifest, Some(&full.output.plan)),
                 args,
                 None,
                 None,
@@ -569,7 +568,7 @@ fn rewritten<'c, 'a>(program: Program<'c, 'a>) -> Result<Rewritten<'c, 'a>, Vec<
 #[allow(clippy::too_many_arguments)]
 fn lower_expanded<'a>(
     program: &mut Rewritten<'_, 'a>,
-    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
+    (asset_root, manifest, original): (Option<&Path>, Option<&serde_json::Value>, Option<&Plan>),
     (capture, profile, tier): (CaptureSites, Profile, ComponentTier),
     warned: Option<&mut Vec<LowerError>>,
     origin: Option<&mut Origin>,
@@ -754,7 +753,7 @@ fn lower_expanded<'a>(
         &checked.types,
         full_ex,
         var_tokens.carried_rows(),
-        (asset_root, targets),
+        (asset_root, targets, original),
         capture,
         profile,
         warned.as_ref().map(|_| &mut text_styles),
@@ -782,10 +781,9 @@ fn lower_expanded<'a>(
         options.in_box.append(&mut cx.in_box);
         cx.apart.extend(apart.iter().cloned());
         let args = (capture, profile, tier);
-        let assets = (asset_root, manifest);
         return lower_expanded(
             program,
-            assets,
+            (asset_root, manifest, original),
             args,
             warned,
             None,

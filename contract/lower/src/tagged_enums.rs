@@ -158,6 +158,7 @@ pub(crate) fn compile_match(
     arms: &[EnumMatchArm],
     span: Span,
     LocalScope { scope, locals }: LocalScope<'_>,
+    mode: crate::expr::ResultMode,
 ) -> Result<Ty, LowerError> {
     let kind = crate::match_view::classify_subject(l, subject, outcome, scope, span)?;
     let want_ty = scope.probe(e, &l.types.shapes).ok();
@@ -210,7 +211,7 @@ pub(crate) fn compile_match(
         if !bound_entries.is_empty() {
             inner.push(bound_entries);
         }
-        let arm_ty = compile(l, asm, &arm.body, &inner, locals)?;
+        let arm_ty = crate::expr::compile_result(l, asm, &arm.body, &inner, locals, mode)?;
         if let Some(want) = &want_ty {
             coerce_id(asm, &arm_ty, want);
         }

@@ -110,7 +110,6 @@ fn a_changed_font_file_leaves_font_rows_to_the_build() {
     let fonts = [(
         "F".to_string(),
         DeclaredFont {
-            stack: exact_plan::StacksId(0),
             faces: vec![(400, false)],
         },
     )];

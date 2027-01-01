@@ -7671,7 +7671,7 @@ font source `…` must stay under the app directory
 ### `lower-font-runtime-bundled`
 
 ```text
-a runtime `font-family` string may name installed or generic families only; use a literal choice for a bundled font
+a runtime `font-family` string cannot select the bundled family `…`. Return a literal font list in every arm or use only installed and generic families
 ```
 
 ### `lower-font-unreadable`

@@ -758,7 +758,10 @@ pub(super) fn lower_ops(
                         && n == 1
                         && values[0].scalar
                         && !scope.page
-                        && !scope.string_choices
+                        // Keep known records intact for constant folding. A live
+                        // tag comparison can use the same field read as a match.
+                        && (!scope.string_choices
+                            || stack.last().is_some_and(|left| left.value.is_none() && left.simple_read()))
                         && ops.get(at + 1).is_some_and(|next| {
                             matches!(next.op, Opcode::Eq | Opcode::Ne)
                                 && !joins.last().is_some_and(|j| j.end == next.pc)

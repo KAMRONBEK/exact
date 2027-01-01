@@ -67,13 +67,9 @@ impl Lowerer<'_> {
                 if stacks.iter().any(|(f, _)| f == family) {
                     continue;
                 }
-                let mut stack = Expr::Str(family.to_string(), span);
-                match self.replace_family(&mut stack) {
-                    Ok(()) => {
-                        if let Expr::Number(n, _) = stack {
-                            stacks.push((family.to_string(), n as u16));
-                        }
-                    }
+                match self.family_stack(family, span) {
+                    Ok(Some(stack)) => stacks.push((family.to_string(), stack.0 as u16)),
+                    Ok(None) => {}
                     Err(e) => self.push(e),
                 }
             }

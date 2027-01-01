@@ -5,7 +5,9 @@
 
 A font is a declaration in the Contract, compiled to plan tables and registered by the host before first layout, never loaded while the app runs. A bundled family gets an id from the compiler, and installed or generic families are named as lists.
 
-When `font-family` calls a function whose results are all literal family lists, the compiler checks the faces and assigns stack ids just as it does for an inline choice. The compiler follows calls in result arms. Arguments and conditions keep their ordinary values, and the same function used for text still returns strings.
+A `font-family` choice compiles to stack ids when every result is a literal family list. Follow the result arms of conditionals, option and enum matches, and calls through component props. Check every selected family's faces. Arguments, conditions, match subjects and text keep their ordinary values. If any result is open, report a bundled family at the literal that names it. Runtime lookup can resolve only installed and generic families.
+
+Validate each declaration and link its faces when a stack uses it. A drawing surface can request any declared family by name, so its plan keeps all of them.
 
 Declare each face as a TrueType or OpenType file under `assets/`. Native hosts that bundle fonts keep the source bytes. The plan carries the text sizes that a file has drawings for, its `opsz` range in whole CSS pixels, so Android picks the drawing without opening the file. The web build encodes each face as [WOFF2](https://www.w3.org/TR/WOFF2/) to reduce download size. It transforms `glyf` and `loca` together when present and declares `format("woff2")`. The build record tracks the source file. The published URL and artifact revision identify the encoded bytes (LLP 1240.006 D1). A release encodes each face once, to the smallest size. A check and a development build encode it faster, since nobody downloads their files.
 

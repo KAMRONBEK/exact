@@ -846,3 +846,73 @@ fn shared_action_calls_supply_images_without_component_frames() {
     found.sort();
     assert_eq!(found, ["assets/chosen", "assets/start"]);
 }
+
+#[test]
+fn finite_font_choices_publish_the_inline_stacks_and_only_their_files() {
+    let publish = |value: &str| {
+        let source = format!(
+            r#"font "Unused" = "assets/Unused.ttf"
+enum Lang = Ar | En
+enum Face = *"One, serif" | "Two, sans-serif"
+fn face(tag: string) -> Face = tag == "ar" ? "One, serif" : "Two, sans-serif"
+fn pick(lang: Lang) -> string = match lang {{ case Ar => "One, serif", case En => "Two, sans-serif" }}
+component App:
+  state lang = Lang.En
+  state tag = "en"
+  state chosen: option<string> = none
+  action change:
+    lang = Lang.Ar
+    tag = "ar"
+    chosen = some("ar")
+  view:
+    column:
+      {value}
+      button "AR" press=change
+component Label(family: Face):
+  view:
+    text "Hello" font-family=family
+"#
+        );
+        let (_temp, mut request) = with_fonts(&source);
+        fs::write(request.app.join("assets/Unused.ttf"), SQUARE).unwrap();
+        request.development = false;
+        crate::prepare_recorded(&request, &mut crate::census::Census::default())
+            .unwrap_or_else(|error| panic!("{value}: {error:?}"))
+            .files
+    };
+    let text = |expr: &str| publish(&format!(r#"text "Hello" font-family=({expr})"#));
+    let inline = r#"tag == "ar" ? "One, serif" : "Two, sans-serif""#;
+    let simple = text(inline);
+    let matches = |files: &_, expected: &_, form: &str| {
+        assert!(files == expected, "different files for {form}");
+    };
+    matches(&publish("Label(family=face(tag))"), &simple, "enum prop");
+    matches(
+        &text(r#"tag == "fr" ? "Two, sans-serif" : face(tag)"#),
+        &text(&format!(r#"tag == "fr" ? "Two, sans-serif" : ({inline})"#)),
+        "outer choice",
+    );
+    let option = r#"match chosen { case some(tag) => face(tag), case none => "Two, sans-serif" }"#;
+    matches(
+        &text(option),
+        &text(&option.replace("face(tag)", inline)),
+        "option",
+    );
+    let tagged = text(r#"lang == Lang.Ar ? "One, serif" : "Two, sans-serif""#);
+    matches(
+        &text(r#"match lang { case Ar => "One, serif", case En => "Two, sans-serif" }"#),
+        &tagged,
+        "enum",
+    );
+    matches(&text("pick(lang)"), &tagged, "enum helper");
+    let fonts = simple
+        .keys()
+        .filter(|path| path.ends_with(".woff2"))
+        .collect::<Vec<_>>();
+    assert_eq!(fonts.len(), 2, "{fonts:?}");
+    for family in ["One", "Two"] {
+        assert!(fonts
+            .iter()
+            .any(|p| p.starts_with(&format!("assets/{family}."))));
+    }
+}
