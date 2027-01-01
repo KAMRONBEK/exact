@@ -245,3 +245,61 @@ fn fixed_boxes_in_one_another_each_keep_to_the_window() {
         }
     }
 }
+
+/// A bar can move down into the safe area below it. A layer in the bar stays where it is.
+#[test]
+fn a_layer_keeps_its_place_when_the_bar_around_it_moves_into_the_safe_area() {
+    let window = Constraints::new(320 * 64, 300 * 64);
+    let mut s = CoreSession::new(1);
+    s.set_layout_driver(Some(exact_core_layout::driver_all_without_inline()));
+    // `-exact-safe-area-ignore`: none, `container bottom` and `container bottom align bottom`
+    let [none, bottom, align] = [0, 4, 4 | 32];
+    let bar_style = |ignore| site(&[(P::HEIGHT, px(44)), (P::SAFE_AREA, V::Keyword(ignore))]);
+    let ids = s.turn(|t| {
+        let layer = [(P::POSITION, V::Keyword(2)), (P::TOP, px(20))];
+        let high = |height| site(&[(P::HEIGHT, px(height))]);
+        let mut node = |parent, kind, style| t.layout_node("", parent, kind, window, style);
+        let root = node(None, LayoutKind::Container, site(&[]))?;
+        let page = node(Some(root), LayoutKind::Container, high(300))?;
+        node(Some(page), LayoutKind::Container, high(226))?;
+        let bar = node(Some(page), LayoutKind::Container, bar_style(align))?;
+        let popover = node(Some(bar), LayoutKind::Popover, site(&layer))?;
+        let dialog = node(Some(bar), LayoutKind::Dialog, site(&layer))?;
+        Ok([page, bar, popover, dialog])
+    });
+    let [page, bar, layers @ ..] = ids.unwrap();
+    let steps = [
+        (align, 0, 226),
+        (align, 30, 256),
+        (align, 0, 226),
+        (align, 30, 256),
+        (none, 30, 226),
+        (align, 30, 256),
+        (bottom, 30, 226),
+        (align, 30, 256),
+    ];
+    let mut last = align;
+    for (step, (ignore, band, at)) in steps.into_iter().enumerate() {
+        let owner = OwnerBlock {
+            size: window,
+            band: [0, 0, band * 64, 0],
+            reserved: 15,
+            ..Default::default()
+        };
+        s.turn(|t| {
+            if ignore != last {
+                t.set_layout_style(bar, bar_style(ignore))?;
+            }
+            t.set_owner(page, Some(owner), None)
+        })
+        .unwrap();
+        last = ignore;
+        let top = |id| s.layout_output(id).unwrap().rect.y / 64;
+        let places = [top(bar), at + top(layers[0]), at + top(layers[1])];
+        assert_eq!(
+            places,
+            [at, 20, 20],
+            "bar, popover and dialog in step {step}"
+        );
+    }
+}

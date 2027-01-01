@@ -1024,6 +1024,7 @@ impl CoreLayoutDriver {
                 // in its subtree without invalidating the solver's sizes.
                 if old.shift() != new.shift() {
                     dirty_emit.push(id);
+                    self.refixed = true;
                     dirty = true;
                     if depth.is_none() {
                         continue;
@@ -1138,9 +1139,14 @@ impl CoreLayoutDriver {
         let old = self
             .observations
             .as_ref()
-            .and_then(|s| s.expansions.get(&id));
+            .and_then(|s| s.expansions.get(&id))
+            .copied();
         if old.map_or(0, |e| e.policy) == policy {
-            return old.copied();
+            return old;
+        }
+        if old.is_some_and(|e| e.shift() != 0) {
+            self.releafed.push(id);
+            self.refixed = true;
         }
         let state = Rc::make_mut(self.observations.get_or_insert_with(Default::default));
         if policy == 0 {

@@ -128,8 +128,9 @@ pub struct CoreLayoutDriver {
     /// its first line and a change of controller can move the local origin.
     releafed: Vec<SlotId>,
     /// Whether a box has begun or ceased to be fixed or to contain fixed boxes, a fixed box has
-    /// gained or lost an inset, or a controller has come or gone. Boxes can stay where they are in
-    /// the layout and still be published elsewhere (`moved_right`, `dom_offset`).
+    /// gained or lost an inset, a box has shifted into a safe area or back, or a controller has
+    /// come or gone. Boxes can stay where they are in the layout and still be published elsewhere
+    /// (`moved_right`, `dom_offset`).
     refixed: bool,
     /// The list of roots a flush lays out, empty between flushes.
     root_specs: Vec<(NodeKey, ConstraintSpace, Solver)>,

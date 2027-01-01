@@ -281,7 +281,7 @@ impl CoreLayoutDriver {
                 if !pm.participates || pm.kind.is_top_layer() {
                     return meta.placed_offset;
                 }
-                let step = self.dom_offset(p, pm);
+                let step = self.placed_box_offset(p, pm);
                 at.x = at.x - step.x;
                 at.y = at.y - step.y;
                 cur = find(pm.parent.filter(|_| pm.viewport().is_none()));
