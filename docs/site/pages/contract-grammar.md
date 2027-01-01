@@ -2970,7 +2970,7 @@ A host can accept a command and do nothing. For example, [`haptic`](interactions
 | Command | Does | Hosts |
 | --- | --- | --- |
 | `focus(id)` | Focuses an element. | All five, Windows |
-| `focus()` | Brings the app's window forward. | iOS, macOS, Android, Linux, Windows |
+| `focus()` | Asks to bring the app's window forward. The browser may ignore the request. | Web, iOS, macOS, Android, Linux, Windows |
 | `blur()`, `blur(id)` | Removes focus. On the web, Android and Windows, `blur(id)` does nothing while another element has the focus. | All five, Windows |
 | `selectText(id)` | Focuses a field and selects its text. | All five |
 | `setSelectionRange(id, start, end[, direction])` | Selects a range. The direction is `"forward"`, `"backward"` or `"none"`. | Web, iOS, macOS, Android, Linux, Windows. iOS refuses the direction. On iOS, Android and Windows, call `focus(id)` first. Windows requires an `input` or `textarea` in the app and leaves marked text alone. In a Windows password field, a selection expands to whole bullets. A caret inside a bullet moves to its start. |

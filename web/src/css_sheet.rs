@@ -11,57 +11,13 @@ use std::sync::{
     Arc,
 };
 
-/// A shared body and each slot fill have their own root arm. Cross those
-/// roots at their callers, just as a region crosses at its parent.
 pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
     plan.facts.fixed_ancestors.get_or_init(|| {
-        let mut ancestors = BTreeSet::new();
-        let mut pending: Vec<_> = plan
-            .view_nodes()
-            .filter_map(|(_, n)| {
-                crate::plan::bindings(plan, &n)
-                    .any(|b| exact_core_plan::fixed_position(plan, &b))
-                    .then_some((n.parent, n.arm, false))
-            })
-            .collect();
-        if pending.is_empty() {
-            return ancestors;
-        }
-        let mut callers = BTreeMap::new();
-        for call in plan
-            .component_uses
-            .iter()
-            .filter(|c| plan.baked_path(c.arm))
-        {
-            callers
-                .entry(plan.component_def(call.def).arm)
-                .or_insert_with(Vec::new)
-                .push((call.parent, call.arm, false));
-        }
-        let mut seen = BTreeSet::new();
-        while let Some((parent, arm, outlet)) = pending.pop() {
-            if let Some(id) = parent {
-                ancestors.insert(id);
-                if seen.insert((id.0, true, outlet)) {
-                    let n = plan.node(id);
-                    pending.push((n.parent, n.arm, outlet));
-                }
-            } else if let Some(id) = arm.filter(|id| seen.insert((id.0, false, outlet))) {
-                if let Some(call) = plan.fill_call(id) {
-                    // A fill belongs only to its caller. Include the path to each outlet,
-                    // also through the bodies that hand it on, but no other call of a body.
-                    pending.push((call.parent, call.arm, outlet));
-                    let outlets = plan.component_slots.iter().filter(|s| s.def == call.def);
-                    pending.extend(outlets.map(|s| (s.parent, s.arm, true)));
-                }
-                let region = plan.region(plan.arm(id).region);
-                pending.push((region.parent, region.arm, outlet));
-                if !outlet {
-                    pending.extend(callers.remove(&id).unwrap_or_default());
-                }
-            }
-        }
-        ancestors
+        plan.ancestors_of(plan.view_nodes().filter_map(|(_, node)| {
+            crate::plan::bindings(plan, &node)
+                .any(|b| exact_core_plan::fixed_position(plan, &b))
+                .then_some((node.parent, node.arm))
+        }))
     })
 }
 

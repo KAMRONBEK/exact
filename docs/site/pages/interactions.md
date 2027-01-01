@@ -49,7 +49,7 @@ component Signup:
 
 ## Focus and selection
 
-`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. An action can also [read what someone pastes](contract-grammar.md#clipboard).
+`focus` and `blur` fire when a control gains and loses focus, and `autofocus=true` focuses a control when it appears. The `focus("id")` action moves focus to the element with that `id`, and `blur()` removes it. Without an ID, `focus()` asks to bring the window forward. On the web this calls [`window.focus()`](https://developer.mozilla.org/en-US/docs/Web/API/Window/focus). An action can also [read what someone pastes](contract-grammar.md#clipboard).
 
 ```contract
 component Search:
@@ -109,6 +109,8 @@ On iOS, a `textarea` can take the attribute itself. The web accepts it there too
 ## Keyboard
 
 `keydown` and `keyup` call an action with the key's name and an optional `KeyboardEvent` with the modifier keys. On the web, `preventDefault()` stops the browser's default handling of the key.
+
+On macOS, put `-exact-return-presses="descendants"` on a container to let Return press the focused button. A nested container can reset this with `-exact-return-presses="none"`. On the web both settings leave keyboard handling alone. Return already activates a focused button, link, disclosure summary or focusable box with a `press` action. For a button, put the setting on its container. A text field keeps Return for editing or submission.
 
 On macOS, `preventDefault()` in a field's `keydown` action stops Up, Down, Home, End, Page Up and Page Down from moving the caret, and Tab and Shift+Tab from moving the focus. A list of suggestions under the field can then use those keys.
 

@@ -721,6 +721,7 @@ pub(crate) fn runtime(plan: &crate::plan::Plan, dom: &mut String) -> Result<(), 
         Some(PropId::Href) => plan.facts.live_rows.borrow().clears_href,
         Some(PropId::SemanticTag) => crate::grouped::part(plan, site).optional_header.is_some(),
         Some(PropId::NavigationPresentation) => crate::routes::split::has_route_modal(plan),
+        Some(PropId::Wakelock) => crate::wakelock::constant(plan, site).is_none(),
         Some(id) if id.widget_aria().is_some() => !widget_literal(plan, b.expr),
         Some(id) if super::props::is_presence(plan, site, id) => {
             id == PropId::Inert && crate::routes::joined(plan)

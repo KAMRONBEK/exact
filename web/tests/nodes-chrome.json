@@ -490,10 +490,6 @@
    "reason": "the browser has no native sheet detents or grabber"
   },
   {
-   "property": "wakelock",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
-  },
-  {
    "property": "midiInputs",
    "reason": "this property needs host behaviour beyond an HTML attribute"
   },
@@ -583,7 +579,7 @@
   },
   {
    "property": "returnPresses",
-   "reason": "this property needs host behaviour beyond an HTML attribute"
+   "reason": "Return already activates the focused control"
   },
   {
    "property": "systemBarsHidden",
@@ -3076,6 +3072,12 @@
   "generated": "<div id=\"target\"><div aria-atomic=\"false\"></div></div>",
   "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'aria-atomic':false},children:[]}]}]",
   "reference": "<div id=\"target\"><div aria-atomic=\"false\"></div></div>",
+  "same": true
+ },
+ "wakelock=\"screen\"": {
+  "generated": "<div id=\"target\"><div data-exact-wakelock=\"screen\"></div></div><script>if(navigator.wakeLock){const root=document.currentScript.parentElement,holder='[data-exact-wakelock=\"screen\"]';let request;async function take(){const attempt=request={};function lost(){if(request!==attempt)return;request=null;root.addEventListener('click',settle,{once:true,capture:true});}try{const lock=await navigator.wakeLock.request('screen');if(request!==attempt)await lock.release();else if(lock.released)lost();else{attempt.lock=lock;lock.addEventListener('release',lost,{once:true});}}catch{lost();}}function release(){root.removeEventListener('click',settle,true);const lock=request?.lock;request=null;lock?.release().catch(()=>{});}function inside(stage,node){for(let part=node;part;part=part.getRootNode().host)if(stage.contains(part))return true;return false;}function settle(){if(document.visibilityState==='visible'){const full=root.getRootNode().fullscreenElement??document.fullscreenElement;for(const node of root.querySelectorAll(holder)){if(full&&!inside(full,node)&&!node.closest('dialog:modal'))continue;if(node.closest('[data-route-pane=\"\"][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))'))continue;if(node.checkVisibility?.({visibilityProperty:true})??(node.getClientRects().length&&getComputedStyle(node).visibility==='visible')){if(!request)take();return;}}}release();}const relevant=holder+',[data-route-pane],[data-route-modal]';const contains=node=>node.nodeType===1&&(node.matches(relevant)||node.querySelector(relevant));const changes=new MutationObserver(records=>{for(const m of records){if(m.attributeName){if(m.attributeName.startsWith('data-')||!root.contains(m.target)||contains(m.target))return settle();}else if([...m.addedNodes,...m.removedNodes].some(contains))return settle();}});changes.observe(root,{subtree:true,childList:true,attributeFilter:['data-exact-wakelock','class','style','hidden','inert','open','data-route-pane','data-route-top','data-route-modal','data-route-sheet','navigationpresentation']});for(let n=root;n=n.parentElement??n.getRootNode().host;){changes.observe(n,{attributeFilter:['hidden','style','class','open']});}document.addEventListener('visibilitychange',settle);document.addEventListener('fullscreenchange',settle);root.addEventListener('toggle',settle,true);window.addEventListener('resize',settle);settle();}</script>",
+  "live": "[{tag:'div',key:'n0'+k,attrs:{id:\"target\"},children:[{tag:'div',key:'n1'+k,attrs:{'data-exact-wakelock':\"screen\"},children:[]}]}]",
+  "reference": "<div id=\"target\"><div data-exact-wakelock=\"screen\"></div></div>",
   "same": true
  },
  "datetime=2": {

@@ -532,6 +532,15 @@ const escaped = buttons.replace(question, `      row inert=true:
 // The script of this page stays in the document and waits for the first input.
 const rows = '      for row in range(60) key=row:\n        button `Row ${row}` press=add testId="row"\n' + filler;
 const deferred = buttons + rows;
+const windowFocus = `component App:
+  state count = 0
+  action ask:
+    count = count + 1
+    focus()
+  view:
+    column:
+      button \`Focus \${count}\` press=ask testId="ask"
+`;
 
 let work;
 const pages = {}, browsers = {}, scripts = {
@@ -552,6 +561,7 @@ beforeAll(async () => {
     pages[name] = readFileSync(join(work, name, 'index.html'), 'utf8');
   };
   for (const [name, source, manifest] of [...Object.entries(scripts).map(([name, app]) => [name, ...app]), ...Object.entries({
+    windowFocus: windowFocus + filler,
     small: buttons, large: buttons + filler, sites: sites + filler, asked: asked + filler,
     deferred, escaped, choices: choices + filler, chosen: choices + rows, moved: moved + filler,
     range: rangeOnly + filler, kinds: kinds + filler, asleep: kinds + rows, styled: styled + filler,
@@ -770,6 +780,17 @@ for (const engine of engines) {
 const place = () => document.readyState === 'complete' && [
   document.querySelector('[data-testid=at]').textContent, navigation.currentEntry.getState().router.stack.length,
   document.activeElement.dataset.testid ?? null, window.focused ?? 0];
+for (const engine of engines) test(`${engine}: an early press can focus the window without an element lookup`, async () => {
+  const watch = page => page.evaluate(() => {
+    window.calls = 0;
+    window.focus = () => { calls++; };
+  });
+  const read = () => document.readyState === 'complete' && [window.calls];
+  const html = pages.windowFocus;
+  expect(await visit(engine, html, [watch, 'ask'], ['ask'], read)).toEqual([[1], [2]]);
+  expect(html.includes('focusById')).toBe(false);
+}, 60000);
+
 // Counts how often the field takes the focus.
 const watch = page => page.evaluate(() => {
   window.focused = 0;

@@ -43,7 +43,7 @@ fn with_addresses(plan: &Plan, script: String, embed: bool, standalone: bool) ->
 }
 
 pub(crate) fn embedded(plan: &Plan) -> String {
-    with_addresses(plan, SCRIPT.embedded(), true, false)
+    with_addresses(plan, SCRIPT.embedded(plan), true, false)
         .replace("/*signal*/stop.signal", "__sig(stop.signal)")
 }
 
@@ -59,7 +59,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page, census: &crate::census::Cens
         return;
     }
     let root = crate::embed_build::script_root(census.fragment.as_deref());
-    let script = SCRIPT.script(&root, live, "");
+    let script = SCRIPT.script(plan, &root, live, "");
     let script = with_addresses(plan, script, false, census.fragment.is_none());
     page.open_with(&script);
 }

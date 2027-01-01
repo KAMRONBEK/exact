@@ -373,6 +373,7 @@ fn authored_nodes(
     use crate::projection::props;
     use exact_kernel_style::{NodeType, PropId};
     let ids = crate::expr::Scope::proof_scan();
+    let mut returns = None;
     for (site, node) in plan.view_nodes() {
         if exact_core_plan::native_tables::is_audio(plan, &node) {
             for (id, name) in [
@@ -446,6 +447,20 @@ fn authored_nodes(
         }
         for index in node.bindings.iter() {
             let binding = plan.binding(index);
+            if crate::grouped::is_prop(&binding, PropId::ReturnPresses)
+                && !returns
+                    .get_or_insert_with(|| crate::press_keys::return_targets(plan))
+                    .contains(&site)
+            {
+                let mut diagnostic = refusal(
+                    STATIC,
+                    "`-exact-return-presses` needs a control that Return activates on the web",
+                    "Remove `-exact-return-presses` or put it on a container with a button or link",
+                );
+                diagnostic.range =
+                    provenance::binding(map, site, &binding, app).map(|(_, range)| range);
+                census.record_refusal(format!("binding:{}", index.0), diagnostic);
+            }
             if crate::grouped::is_prop(&binding, PropId::Id)
                 && props::idref::reserved_alert_id(plan, &ids, node.arm, binding.expr)
             {

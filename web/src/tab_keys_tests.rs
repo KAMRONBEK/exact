@@ -990,3 +990,88 @@ fn an_unknown_role_keeps_the_rules_of_every_group() {
     assert_ne!(groups, [true; ROLE_KEYS.len()]);
     assert!(!emitted.contains("\"menu\":"), "{emitted}");
 }
+
+#[test]
+fn tab_rel_only_accepts_known_words_and_never_reaches_a_button() {
+    let page = |rel: &str| {
+        crate::expr_tests::build(&format!(
+            r#"component App:
+  state on = false
+  action choose:
+    on = !on
+  view:
+    button "Find" role="tab" rel={rel} aria-selected=on press=choose
+"#
+        ))
+    };
+    for value in [
+        r#""""#,
+        r#""Search""#,
+        r#""search action""#,
+        r#""action search""#,
+        r#""search action action""#,
+        r#"(on ? "search action" : "")"#,
+    ] {
+        let html = page(value).unwrap();
+        let button = html
+            .split_once("<button")
+            .unwrap()
+            .1
+            .split_once('>')
+            .unwrap()
+            .0;
+        assert!(!button.contains(" rel="), "{button}");
+    }
+    for value in [r#""action""#, r#""search other""#, r#"(on ? "other" : "")"#] {
+        let why = page(value).unwrap_err();
+        assert!(why.contains("rel") && why.contains("any order"), "{why}");
+    }
+}
+
+#[test]
+fn return_presses_reaches_the_container_around_a_slot() {
+    let source = r#"component App:
+  view:
+    column:
+      Frame():
+        button "Add"
+      Frame():
+        link "Open" href="https://example.org/"
+component Frame:
+  slot
+  view:
+    row -exact-return-presses="descendants":
+      children
+"#;
+    for value in ["descendants", "none"] {
+        let source = source.replace("descendants", value);
+        let html = crate::expr_tests::build(&source).unwrap();
+        assert!(html.contains("<button") && html.contains("<a href="));
+    }
+}
+
+#[test]
+fn return_presses_requires_a_control_that_enter_can_activate() {
+    let page =
+        |body: &str| crate::expr_tests::build(&format!("component App:\n  view:\n    {body}\n"));
+    for body in [
+        r#"input aria-label="Name""#,
+        r#"input type="checkbox" aria-label="Ready""#,
+        r#"text "Just a label""#,
+        r#"textarea aria-label="Note""#,
+    ] {
+        let why = page(&format!(r#"{body} -exact-return-presses="descendants""#)).unwrap_err();
+        assert!(
+            why.contains("-exact-return-presses") && why.contains("Return"),
+            "{why}"
+        );
+    }
+    let paragraph = r#"text -exact-return-presses="descendants":
+      text "Open" href="https://example.org/""#;
+    assert!(page(paragraph).unwrap().contains("<a href="));
+    let link = r#"link "Open" href="https://example.org/""#;
+    for value in ["descendants", "none"] {
+        let html = page(&format!(r#"{link} -exact-return-presses="{value}""#)).unwrap();
+        assert_eq!(html, page(link).unwrap());
+    }
+}

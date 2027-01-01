@@ -334,6 +334,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::NavigationSource => Inert("a browser opens the page without growing it out of its source"),
         P::KeyboardDismissMode => Inert("the browser controls software keyboard dismissal during scroll"),
         P::Refreshing => Attribute("data-exact-refreshing", Printer::Boolean, Target::Any),
+        P::Wakelock => Attribute(crate::wakelock::ATTRIBUTE, Printer::String, Target::Any),
+        P::ReturnPresses => Inert("Return already activates the focused control"),
         P::Orientationlock => Attribute(crate::orientation_lock::ATTRIBUTE, Printer::String, Target::Any),
         P::ImagePlaceholder => Attribute(crate::image_fade::STAND_IN, Printer::Image, Target::Image),
         P::FadeDuration => Attribute(crate::image_fade::FADE, Printer::Number, Target::Image),
@@ -353,10 +355,10 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::BitmapWidth | P::BitmapHeight | P::SymbolEffectValue |
         P::SeekbackwardOffset |
         P::SeekforwardOffset | P::ColorSpace | P::ColorType | P::StatusBarStyle | P::StatusBarAnimation |
-        P::Wakelock | P::MidiInputs | P::NavigationInitialDetent |
+        P::MidiInputs | P::NavigationInitialDetent |
         P::Start | P::End |
         P::Partition | P::FrameNavigation | P::MessageOrigins | P::AppleAllowsBackForwardNavigationGestures | P::AppleAllowsMagnification | P::AppleInactiveSchedulingPolicy |
-        P::ParagraphDirs | P::NavigationHistory | P::ReturnPresses | P::SystemBarsHidden |
+        P::ParagraphDirs | P::NavigationHistory | P::SystemBarsHidden |
         P::AccessibilityDefaultFocus | P::AccessibilityInputLabels | P::AccessibilityActivationPoint | P::AccessibilityDropPoints | P::AccessibilityDragPoints | P::AccessibilityValue | P::ButtonRole | P::NeutralValue | P::EnabledMin | P::EnabledMax | P::SliderThumbless | P::Severity | P::Alpha |
         P::SvgRelativeFontWeight | P::GlassInteractive | P::Tip | P::TipMessage |
         P::TipImage | P::TipDone => Behaviour("this property needs host behaviour beyond an HTML attribute"),
@@ -381,6 +383,7 @@ pub(crate) fn inert_binding(binding: &exact_plan::BindingsRow) -> bool {
     hatch(binding)
         || (binding.kind == exact_plan::BindingKind::Prop
             && (binding.id == PropId::FocusGuide as u16
+                || binding.id == PropId::ReturnPresses as u16
                 || binding.id == PropId::GlassGroup as u16
                 || binding.id == PropId::ListRows as u16
                 || binding.id == PropId::ToolbarPlacement as u16
@@ -560,11 +563,6 @@ fn unprinted(id: PropId, tag: &str) -> bool {
     inert(id) || id == PropId::Rows && tag == "option"
 }
 
-/// HTML has no `rel` on a button. The compiler accepts one there only with `role="tab"`.
-fn search_tab(id: PropId, tag: &str, rel: &str) -> bool {
-    id == PropId::Rel && tag == "button" && exact_core_plan::rel_search(rel)
-}
-
 pub(crate) fn attribute(
     plan: Option<&Plan>,
     id: PropId,
@@ -581,9 +579,12 @@ pub(crate) fn attribute(
     if id == PropId::Dataset {
         return crate::expr::dataset::attributes(plan, value, &mut String::new());
     }
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::relation(value.as_str());
+    }
     if unprinted(id, tag)
+        || id == PropId::Wakelock && value.as_str() == Some("none")
         || id == PropId::ScrollDocument && value.as_bool() == Some(false)
-        || value.as_str().is_some_and(|rel| search_tab(id, tag, rel))
     {
         return Ok(String::new());
     }
@@ -692,10 +693,7 @@ fn expression(
     tag: &str,
     namespace: &str,
 ) -> Result<String, String> {
-    if unprinted(id, tag)
-        || id == PropId::ScrollDocument && value == "false"
-        || serde_json::from_str::<String>(value).is_ok_and(|rel| search_tab(id, tag, &rel))
-    {
+    if unprinted(id, tag) || id == PropId::ScrollDocument && value == "false" {
         return Ok(String::new());
     }
     if id == PropId::Href && namespace == super::nodes::HTML && crate::routes::enabled(plan) {
@@ -934,6 +932,9 @@ pub(crate) fn expression_scoped(
     census: &mut crate::census::Census,
     keep: impl FnOnce(&mut crate::census::Census, String) -> Result<String, String>,
 ) -> Result<String, String> {
+    if id == PropId::Rel && tag == "button" {
+        return crate::tab_keys::live_relation(plan, code, scope, value);
+    }
     let retained = || keep(census, value.to_owned());
     if matches!(id, PropId::ScrollTop | PropId::ScrollLeft) {
         if value.is_empty() {
@@ -1055,6 +1056,9 @@ pub(crate) fn expression_scoped(
         value = idref::field::live(plan, site, value);
     }
     let value = value.as_str();
+    if id == PropId::Wakelock {
+        return Ok(crate::wakelock::live(plan, site, value));
+    }
     if id == PropId::AccessibilityKeyShortcuts {
         if let Some(keys) = crate::shortcuts::live(plan, code, scope, value) {
             return Ok(script_attribute("aria-keyshortcuts", &keys));

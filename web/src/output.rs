@@ -9,6 +9,7 @@ use exact_op::{Artifact, Outcome};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::{BTreeMap, BTreeSet},
     fs::OpenOptions,
     io::Write,
@@ -247,21 +248,24 @@ pub(crate) fn out_of_flow(plan: &Plan, covered: &str, sized: bool) -> String {
 
 /// A page that another one hides. A modal leaves its immediate presenter inert but visible. A retained
 /// modal in another tab is itself inert and must reveal nothing.
-pub(crate) const COVERED_UNDER_MODALS: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+pub(crate) fn covered_under_modals(plan: &Plan) -> Cow<'static, str> {
+    const COVERED: &str = r#"[data-route-pane=""][inert]:not(:has(+[data-route-modal]:not([inert],[navigationpresentation=fullscreen])))"#;
+    if crate::routes::split::stacked_sheets(plan) {
+        format!("{COVERED}:not(:has(+dialog[data-route-sheet]:modal))").into()
+    } else {
+        COVERED.into()
+    }
+}
 
 // Normal declarations in the first layer yield to authored table collapse.
 // Important declarations there keep later layers from delaying the clip.
 pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
     plan.facts.covering_css.get_or_init(|| {
         let overlay = has_overlay(plan);
-        let stacked;
-        let covered = if overlay && crate::routes::split::stacked_sheets(plan) {
-            stacked = format!("{COVERED_UNDER_MODALS}:not(:has(+dialog[data-route-sheet]:modal))");
-            &stacked
-        } else if overlay {
-            COVERED_UNDER_MODALS
+        let covered = if overlay {
+            covered_under_modals(plan)
         } else {
-            r#"[data-route-pane=""][inert]"#
+            r#"[data-route-pane=""][inert]"#.into()
         };
         let inactive = r#"[role=tabpanel]:has(>[data-route-pane=""][inert]):not(:has(>[data-route-pane]:not([data-route-pane=""][inert])))"#;
         let tabs = plan_has_tabpanel(plan);
@@ -279,7 +283,7 @@ pub(crate) fn covering_css<'a>(plan: &'a Plan) -> &'a str {
                 tabs,
                 format!("{inactive}{{position:fixed!important;clip-path:polygon(0 0)!important}}"),
             );
-            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(plan, covered, overlay)));
+            css.push_str(&format!("@layer{{{}{panel}}}", out_of_flow(plan, &covered, overlay)));
         }
         css
     })

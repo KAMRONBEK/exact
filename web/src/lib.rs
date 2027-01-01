@@ -165,6 +165,7 @@ mod viewport_pointer;
 mod visit_inputs;
 mod visit_status;
 mod visit_writes;
+mod wakelock;
 mod wall_time;
 pub(crate) mod web_keep;
 pub(crate) mod web_persist;

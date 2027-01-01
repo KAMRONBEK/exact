@@ -199,6 +199,7 @@ pub(crate) fn lower(
             }
             return Ok(format!("browserCommands.push([{name}ById,{id},{key}]);"));
         }
+        ("focus", []) => return Ok("browserCommands.push([()=>window.focus()]);".into()),
         ("requestFullscreen", []) => return Ok("browserCommands.push([enterFullscreen]);".into()),
         ("exitFullscreen", []) => return Ok("browserCommands.push([leaveFullscreen]);".into()),
         ("setRootFontSize", [value]) => {
@@ -222,9 +223,8 @@ pub(crate) fn lower(
         ("blur", []) => return Ok("browserCommands.push([blurActive]);".into()),
         ("blur", [id]) => return Ok(format!("browserCommands.push([blurActive,{id}]);")),
         ("removeAllRanges", []) => return Ok("browserCommands.push([clearSelection]);".into()),
-        ("focus" | "selectText", _) => {
-            return Err(format!("browser Command {name} needs one element id"))
-        }
+        ("focus", _) => return Err("browser Command focus takes at most one element id".into()),
+        ("selectText", _) => return Err("browser Command selectText needs one element id".into()),
         ("blur", _) => return Err("browser Command blur takes at most one element id".into()),
         _ => {}
     }

@@ -46,21 +46,25 @@ impl BoxScript {
             .any(|(site, node)| (self.holds)(plan, site, &node))
     }
 
-    pub(crate) fn script(&self, root: &str, live: bool, more: &str) -> String {
-        let source = self
-            .source
+    pub(crate) fn script(&self, plan: &Plan, root: &str, live: bool, more: &str) -> String {
+        let source = crate::routes::select_template(
+            self.source,
+            "split",
+            crate::routes::split::selected(plan),
+        );
+        let source = source
             .replace("/*root*/null", root)
-            .replace("/*covered*/", crate::output::COVERED_UNDER_MODALS)
+            .replace("/*covered*/", &crate::output::covered_under_modals(plan))
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));
         crate::events::compact_script(&source)
     }
 
-    pub(crate) fn embedded(&self) -> String {
+    pub(crate) fn embedded(&self, plan: &Plan) -> String {
         let ended = format!(
             "routeEmbedAc.signal.addEventListener('abort',()=>{{{}}},{{once:true}});",
             self.ended
         );
-        self.script("r", true, &ended)
+        self.script(plan, "r", true, &ended)
     }
 
     /// Returns whether this page uses the script. An embedded module installs it itself.
@@ -80,7 +84,7 @@ impl BoxScript {
         let root = crate::embed_build::script_root(census.fragment.as_deref());
         // The session adopts the page's boxes by their places, so it may not find a script there.
         let leave = pick(live && !page.adopts, "document.currentScript?.remove();");
-        page.run_fixed(&(self.script(&root, live, "") + leave));
+        page.run_fixed(&(self.script(plan, &root, live, "") + leave));
         true
     }
 

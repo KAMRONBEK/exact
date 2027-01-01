@@ -26,7 +26,7 @@ pub(crate) struct Presses {
     waiting: BTreeMap<usize, &'static str>,
     /// The start changes no loop and no condition, so each element stays what it is.
     still: bool,
-    /// An action of a kept press moves the focus.
+    /// A kept press targets an element with focus(id) or selectText(id).
     pub(crate) focuses: bool,
 }
 
@@ -78,7 +78,8 @@ fn sort(plan: &Plan) -> Presses {
                 if held && trip || routes(plan, codes.clone()) {
                     presses.routed.insert(site);
                 }
-                presses.focuses |= plan.any_instruction(codes, |i| i.op == Opcode::Command);
+                presses.focuses |=
+                    plan.any_instruction(codes, |i| i.op == Opcode::Command && i.args[1] != 0);
                 continue;
             }
         };

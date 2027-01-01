@@ -124,6 +124,51 @@ impl Plan<'_> {
         callers.get(&arm).map(|id| self.component_use(*id))
     }
 
+    /// A shared body and each slot fill have their own root arm. Cross those
+    /// roots at their callers, just as a region crosses at its parent.
+    pub(crate) fn ancestors_of(&self, places: impl Iterator<Item = Place>) -> BTreeSet<NodesId> {
+        let mut ancestors = BTreeSet::new();
+        let mut pending: Vec<_> = places.map(|(parent, arm)| (parent, arm, false)).collect();
+        if pending.is_empty() {
+            return ancestors;
+        }
+        let mut callers = BTreeMap::new();
+        for call in self
+            .component_uses
+            .iter()
+            .filter(|c| self.baked_path(c.arm))
+        {
+            callers
+                .entry(self.component_def(call.def).arm)
+                .or_insert_with(Vec::new)
+                .push((call.parent, call.arm, false));
+        }
+        let mut seen = BTreeSet::new();
+        while let Some((parent, arm, outlet)) = pending.pop() {
+            if let Some(id) = parent {
+                ancestors.insert(id);
+                if seen.insert((id.0, true, outlet)) {
+                    let n = self.node(id);
+                    pending.push((n.parent, n.arm, outlet));
+                }
+            } else if let Some(id) = arm.filter(|id| seen.insert((id.0, false, outlet))) {
+                if let Some(call) = self.fill_call(id) {
+                    // A fill belongs only to its caller. Include the path to each outlet,
+                    // also through the bodies that hand it on, but no other call of a body.
+                    pending.push((call.parent, call.arm, outlet));
+                    let outlets = self.component_slots.iter().filter(|s| s.def == call.def);
+                    pending.extend(outlets.map(|s| (s.parent, s.arm, true)));
+                }
+                let region = self.region(self.arm(id).region);
+                pending.push((region.parent, region.arm, outlet));
+                if !outlet {
+                    pending.extend(callers.remove(&id).unwrap_or_default());
+                }
+            }
+        }
+        ancestors
+    }
+
     /// Where elements show: around each of `sites`, and around each call whose shared body, or
     /// whose children, hold one. The count is that of the elements, with one for each such call
     /// and without the rows of a `for`.
