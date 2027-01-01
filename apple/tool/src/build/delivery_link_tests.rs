@@ -243,6 +243,7 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     };
     let path = dir.path().join(EXPRESSION_RECORD);
     fs::hard_link(&product.executable, &path).unwrap();
+    fs::write(dir.path().join("app.c"), "EXACT_EXPORT(App, caption);").unwrap();
     let mut hooks = swift_hooks::SwiftHooks {
         delivery: swift_hooks::DeliveryHooks::View,
         ..Default::default()
@@ -263,10 +264,19 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
             Some(b"bootstrap"),
             linked.delivery.as_ref(),
             &hooks,
+            dir.path(),
+            None,
+            false,
         )
         .unwrap();
         let record: BuildRecord = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
         assert_eq!(record.reads_script, script);
+        let names = record.compiled_sources.as_ref().unwrap();
+        if code {
+            assert_eq!(names, &["caption"]);
+        } else {
+            assert!(names.is_empty());
+        }
         assert_eq!(record.app_http, Some(script && sends));
         assert_eq!(swift.contains(APP_HTTP_STUB), !(script && sends));
     }
@@ -286,7 +296,7 @@ fn only_the_linked_release_leaves_an_expression_record_beside_the_app() {
     );
     assert_eq!(fs::read(&product.executable).unwrap(), b"release");
     assert!(!product.bundle.join(EXPRESSION_RECORD).exists());
-    record_links(&product, None, None, &hooks).unwrap();
+    record_links(&product, None, None, &hooks, dir.path(), None, false).unwrap();
     assert!(!path.exists());
 }
 
@@ -300,10 +310,7 @@ fn delivery_links_only_the_lookups_the_app_uses() {
             ..Default::default()
         };
         hooks.emit(&mut swift);
-        assert_eq!(
-            swift.contains("exact_delivery_check_stage("),
-            script || vectors
-        );
+        assert!(swift.contains("exact_delivery_check_stage("));
         let archive = |hooks: &swift_hooks::SwiftHooks| {
             let stage = Stage::of(hooks, false);
             let target = catalogue::target(false);
@@ -508,4 +515,46 @@ fn an_ios_update_needs_the_button_symbol_reader() {
         check_ios_update(Some(&before), &after, &update).unwrap();
         assert_eq!(stage(needs, &after, needs.clone()), "staged");
     }
+}
+
+#[test]
+fn a_direct_import_needs_the_installed_function_and_signature() {
+    use exact_js_api::direct::{DirectFunction, DirectReturn, DirectTrailer};
+    let plan = contract::compile("component App:\n  resource total = price() as shape number\n  view:\n    text `${total}`\n").unwrap();
+    let mut record = BuildRecord::new(
+        b"release",
+        None,
+        LinkedValues::collect(&plan, false, true).unwrap(),
+    );
+    record.reads_script = true;
+    record.compiled_sources = Some(vec![]);
+    let text =
+        "import { cost } from 'exact:app';\nfunction price() { return cost(); }\nexport { price };";
+    let range = text.rfind("export {").unwrap()..text.len();
+    let bindings = [("price".into(), "price".into())];
+    let input = exact_js_ibex_compile::BundleInput::admit(text, range.clone(), &bindings)
+        .unwrap()
+        .with_direct_app();
+    let trailer = DirectTrailer {
+        tables: vec![],
+        functions: vec![DirectFunction {
+            name: "cost".into(),
+            params: vec![],
+            ret: DirectReturn::Number,
+        }],
+    };
+    let ibc = exact_js_ibex_compile::compile_bundle("app.mjs", &input, Some(range))
+        .unwrap()
+        .with_direct_trailer(&trailer)
+        .bytes;
+    let reason = record.check_sources(&plan, Some(&ibc)).unwrap_err();
+    assert!(reason.contains("cost"), "{reason}");
+    record.direct_functions = Some(vec![("cost".into(), "0".repeat(64))]);
+    let reason = record.check_sources(&plan, Some(&ibc)).unwrap_err();
+    assert!(
+        reason.contains("cost") && reason.contains("types"),
+        "{reason}"
+    );
+    record.direct_functions = Some(vec![("cost".into(), trailer.functions[0].digest())]);
+    record.check_sources(&plan, Some(&ibc)).unwrap();
 }

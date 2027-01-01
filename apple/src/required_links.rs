@@ -4,6 +4,18 @@ use exact_plan::{bytecode::instructions_of, Plan};
 use exact_schema::{NodeType, PropId};
 include!("../link_table.rs");
 
+pub(crate) fn account_update(bytes: &[u8]) -> Result<Plan, String> {
+    use exact_plan::collection::{Admission, CollectionPlan};
+    CollectionPlan::decode_account(bytes, Admission::Open, CollectionPlan::decode_extended)
+        .map(|(opened, _)| opened.into_plan())
+        .map_err(|e| e.to_string())
+}
+
+pub(crate) fn account_links(plan: &Plan) -> exact_core_plan::Links {
+    exact_core_link::development(plan, exact_core_plan::StyleColumn::Web, true)
+        .with_clipboard_writer(exact_core_plan::clipboard_writer_required(plan))
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct RequestFlag(pub(crate) bool);
 impl RequestFlag {
@@ -125,4 +137,22 @@ pub(crate) fn registry_kinds(plan: &Plan) -> impl Iterator<Item = String> {
     required_rows(&required_plan_links(plan))
         .into_iter()
         .map(|row| format!("registry.{row}"))
+}
+
+/// An account evaluator accepts new bodies, but the archive can omit their readers.
+/// Shared derives only cache results and never change what the plan can run.
+pub(crate) fn account_readers(
+    code: exact_plan::code_links::Archive,
+) -> impl Iterator<Item = String> {
+    [
+        (code.scalars, "scalars"),
+        (code.dates, "dates"),
+        (code.full_dates, "full-dates"),
+        (code.file_sizes, "file-sizes"),
+        (code.first_day, "first-day"),
+        (code.send_keys, "send-keys"),
+        (code.action_calls, "action-calls"),
+    ]
+    .into_iter()
+    .filter_map(|(needed, name)| needed.then(|| format!("archive.{name}")))
 }

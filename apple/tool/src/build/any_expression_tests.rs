@@ -293,7 +293,7 @@ fn seeded_a_record_names_what_native_code_covers() {
     }
 }
 
-/// A collection's archive has no record. Its flags name the readers.
+/// The record must name the expression readers selected by the archive.
 #[test]
 fn seeded_the_setting_opens_a_collections_archive() {
     let update = root().join("engine/core-products/fixtures/any-expression.contract");
@@ -309,6 +309,14 @@ fn seeded_the_setting_opens_a_collections_archive() {
     };
     assert_eq!(lacks(own), ["dates", "full-dates", "file-sizes"]);
     assert!(lacks(own.with_any_expression()).is_empty());
+    let readers = |code| crate::selection::account_readers(code).collect::<Vec<_>>();
+    let open = readers(own.with_any_expression());
+    let required = readers(needs);
+    assert_eq!(
+        required,
+        ["archive.dates", "archive.full-dates", "archive.file-sizes"]
+    );
+    assert!(required.iter().all(|name| open.contains(name)));
 }
 
 #[test]

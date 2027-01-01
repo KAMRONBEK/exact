@@ -442,6 +442,38 @@ pub(super) fn decode<const TABLES: u128>(
 
 #[cfg(all(test, not(exact_core_product)))]
 #[test]
+fn shared_delivery_admits_every_kind_in_the_account_build() {
+    let entry = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../contract/tests/fixtures/account/app.contract");
+    let contract::PortCompiled::Collection(app) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!("expected an account collection")
+    };
+    let plan = required_links::account_update(&app.envelope).unwrap();
+    assert!(required_links::account_update(&plan.encode()).is_err());
+    let links = required_links::account_links(&plan);
+    assert_eq!(links.style_column, Some(Column::Web));
+    let admitted = links
+        .admit_update::<SESSION_DATA, SESSION_SELECTION>(
+            exact_core_plan::AdmissionHost::UIKit,
+            &plan,
+        )
+        .unwrap();
+    assert_eq!(
+        exact_core_plan::kinds(&plan, &admitted.used),
+        exact_core_link::kinds(app.plan.plan()).unwrap()
+    );
+    let registry = required_links::scan_required_links(&app.plan, true);
+    assert!(
+        required_links::registry_kinds(&plan).eq(required_links::required_rows(&registry)
+            .into_iter()
+            .map(|row| format!("registry.{row}")))
+    );
+}
+
+#[cfg(all(test, not(exact_core_product)))]
+#[test]
 fn shared_delivery_requires_the_installed_seek_row() {
     let plan = contract::compile(
         r#"component App:
@@ -501,25 +533,35 @@ pub unsafe extern "C" fn exact_apple_check_update(
             return Err("empty update plan".into());
         }
         let bytes = core::slice::from_raw_parts(bytes, len);
+        #[cfg(all(exact_delivery_check, exact_update_collection))]
+        let input = required_links::account_update(bytes)?;
+        #[cfg(all(exact_delivery_check, exact_update_collection))]
+        let (plan, links) = (&input, required_links::account_links(&input));
+        #[cfg(not(all(exact_delivery_check, exact_update_collection)))]
         let input = decode::<INSPECTION_TABLES>(bytes, false)?;
-        let links = LINKS.in_column(COLUMN);
+        #[cfg(not(all(exact_delivery_check, exact_update_collection)))]
+        let (plan, links) = (input.plan(), LINKS.in_column(COLUMN));
         let host = if cfg!(exact_check_update) {
             exact_core_plan::AdmissionHost::AppKit
         } else {
             exact_core_plan::AdmissionHost::UIKit
         };
-        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, input.plan())?;
+        let admitted = links.admit_update::<SESSION_DATA, SESSION_SELECTION>(host, plan)?;
         // Shared archives rely on the Swift host to select views and registry rows.
         if cfg!(all(exact_delivery_check, not(exact_core_product))) && count == 0 {
             return Err("Missing the installed view’s kinds. Rebuild the app.".into());
         }
         if !cfg!(exact_check_update) && count != 0 {
             let own = core::slice::from_raw_parts(kinds, count);
-            let needed = exact_core_plan::kinds(input.plan(), &admitted.used);
+            let needed = exact_core_plan::kinds(plan, &admitted.used);
             #[cfg(all(any(test, exact_delivery_check), not(exact_core_product)))]
             let needed = needed
                 .into_iter()
-                .chain(required_links::registry_kinds(input.plan()));
+                .chain(required_links::registry_kinds(plan));
+            #[cfg(all(exact_delivery_check, exact_update_collection))]
+            let needed = needed.chain(required_links::account_readers(
+                exact_core_link::archive_code(plan),
+            ));
             for kind in needed {
                 if !own
                     .split(|&b| b == b' ')

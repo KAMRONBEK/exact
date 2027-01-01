@@ -48,14 +48,32 @@ struct BoundDirectFn {
 /// Checks that `libraries` offer every direct function in `ibc_bytes` with the exact SHA-256 type
 /// digest. Returns `Ok(())` when `ibc_bytes` has no `XD01` trailer.
 pub fn check_direct_libraries(ibc_bytes: &[u8], libraries: &[Library]) -> Result<(), String> {
+    let Some(trailer) = direct_trailer(ibc_bytes)? else {
+        return Ok(());
+    };
+    resolve_functions(&trailer, libraries).map(drop)
+}
+
+/// Check the imports of a target whose compiled library cannot run on the build host.
+pub fn check_direct_signatures(
+    ibc_bytes: &[u8],
+    offered: &[(String, String)],
+) -> Result<(), String> {
+    let Some(trailer) = direct_trailer(ibc_bytes)? else {
+        return Ok(());
+    };
+    check_functions(&trailer, offered)
+}
+
+fn direct_trailer(ibc_bytes: &[u8]) -> Result<Option<DirectTrailer>, String> {
     let verified = crate::verified_module(ibc_bytes).map_err(|e| e.to_string())?;
     if verified.direct.is_empty() {
-        return Ok(());
+        return Ok(None);
     }
     let trailer = DirectTrailer::decode(&verified.direct).ok_or_else(|| {
         "Invalid direct-function metadata in app.ibc. Rebuild the app.".to_owned()
     })?;
-    resolve_functions(&trailer, libraries).map(drop)
+    Ok(Some(trailer))
 }
 
 pub(crate) fn bind(
@@ -112,6 +130,15 @@ pub(crate) fn bind_stub(trailer: &DirectTrailer) -> (Option<Mint>, Option<Mint>)
     (app_mint, table_mint)
 }
 
+fn check_functions(trailer: &DirectTrailer, offered: &[(String, String)]) -> Result<(), String> {
+    let required: Vec<_> = trailer
+        .functions
+        .iter()
+        .map(|f| (f.name.clone(), f.digest()))
+        .collect();
+    check_direct_exports(&required, offered)
+}
+
 fn resolve_functions(
     trailer: &DirectTrailer,
     libraries: &[Library],
@@ -122,12 +149,7 @@ fn resolve_functions(
         .filter(|e| e.function)
         .map(|e| (e.name.clone(), e.digest.clone()))
         .collect();
-    let required: Vec<_> = trailer
-        .functions
-        .iter()
-        .map(|f| (f.name.clone(), f.digest()))
-        .collect();
-    check_direct_exports(&required, &offered)?;
+    check_functions(trailer, &offered)?;
 
     Ok(trailer
         .functions

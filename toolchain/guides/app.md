@@ -456,8 +456,8 @@ binary without it. Such a binary keeps the drawings it was built with, so pass
 the snapshot of its embedded generation as `--recovery`, also for a later
 update. The check cannot tell a world from a `canvas` that the app draws: leave
 out `host.ios.v1.worlds` only if no element above a `canvas` came or went. The
-check reads `hello.plan` only, so compare the parts of an app with an origin
-collection yourself.
+check reads both `hello.plan` and `origin.plan`. Use `--ios-build` to check
+the account collection against the app that opens it.
 
 ### Sign a Mac update
 
@@ -753,9 +753,9 @@ a worker build, use `files["linked-expressions.json"].sha256` from the
 verified `input.json`. Calculating the digest from the record you are
 checking would let edits to the link record pass undetected.
 
-To check a standalone app before preparing an update, run this in the
-directory with `app.contract`. Point to the executable inside the archived
-app. Keep the bundled `delivery.json` beside the executable.
+To check a standalone view or an account collection before preparing an
+update, run this in the directory with `app.contract`. Point to the
+executable inside the archived app. Keep the bundled `delivery.json` beside the executable.
 
 ```sh
 exact push ios --check --against "$record_sha256:App.app/App"
@@ -795,10 +795,19 @@ verifies that it exports each function the plan calls. If the check names
 a missing function, compile `app.ts` with the updated plan and include the
 resulting `app.ibc` in the manifest. If the recovery release has no
 `app.ibc`, the check takes the functions that its plan calls as part of
-the installed binary. In a mixed app, only the installed
-binary knows which functions the compiled code supplies. It checks the
-remaining exports before selection. Use the bundled bootstrap, which can
-differ from the source file.
+the installed binary. Use the bundled bootstrap, which can differ from
+the source file.
+
+For an app that mixes compiled code and TypeScript, both checks use the
+build record to identify the functions in the binary. If the library
+supplies `caption` and the plan calls `caption()` and `heading()`, the
+script must export `heading`. A direct import from `exact:app` needs the
+same name and types in the installed library. Changing that library
+requires a new binary. If an older record omits the list of compiled
+functions, `ios_compiled.status` reads `not checked` for a plan with app
+calls. In a release set, `ios_compiled.routes` names the affected routes,
+even when another comparison refuses the update. Test the signed update
+on that build before publication.
 
 ```sh
 exact push --check --ios-build "$record_sha256:App.app/App" \
@@ -806,26 +815,32 @@ exact push --check --ios-build "$record_sha256:App.app/App" \
   --candidate next/manifest.json --json
 ```
 
-With `--ios-build`, the prepared check refuses an `app.ibc` that needs
-`exact:http` if the selected build lacks the TypeScript HTTP transport.
+Both checks refuse a script that needs `exact:http` if the selected build
+lacks the TypeScript HTTP transport.
 Remove the request or ship a new build. For an older record that omits
 this field, `ios_http.status` reads `not checked`. Test the signed update
 on that build before publication.
 
-Without `--ios-build`, the check cannot compare transports. It checks
+Without `--ios-build`, the prepared check cannot compare transports. It checks
 TypeScript exports for plans named `hello.plan` and `origin.plan` when
 TypeScript supplies all the sources. It does not establish that a plan
 named `origin.plan` has the collection format the app needs. Other
-`.plan` files are refused. A build with a record opens only `hello.plan`,
-so `--ios-build` also refuses `origin.plan`.
+`.plan` files are refused. With `--ios-build`, use `hello.plan` for a
+standalone view and `origin.plan` for an account collection. The account
+check opens the envelope and compares the view, registry entries and
+expression readers with those in the build. For example, an app that
+formats decimal numbers may lack the file size formatter. Build with
+`"expressions": "any"` to include it. Account views read style values
+dynamically.
 
 An installed app that loads TypeScript opens `app.ibc` from every update.
 Removing the last call from your source does not change that. The app
 quarantines an update without the file. Include the `app.ibc` of the
-earlier release. Its unused functions do no harm. With `--ios-build`, the
-check refuses a manifest without the file when the record says that the
-build loads TypeScript. Older records do not say it, and a check without
-`--ios-build` cannot know it.
+earlier release. Put it beside `app.contract` to have the source check
+verify its imports. With `--ios-build`, the prepared check refuses a
+manifest without the file when the record says that the build loads
+TypeScript. Older records do not say it, and a check without `--ios-build`
+cannot know it.
 
 Run the check for each installed build. When the recorded keys match,
 `result.ios_expressions.status` reads `checked` and `result.ios_styles.status`
@@ -906,9 +921,11 @@ updates after the first frame and applies a staged release on the next
 launch without an app command. On macOS it also
 [checks while the app stays open](#sign-a-mac-update).
 
-Before selecting an update, a standalone iOS view checks the verified
-`hello.plan` against its installed engine. An account collection skips
-that engine check. On either host, an app that loads TypeScript checks
+Before selecting an update, iOS checks the verified plan against the
+installed engine. A standalone view checks `hello.plan`. An account app
+checks the plan inside `origin.plan`. A refusal quarantines the release
+and leaves the current page and the next launch unchanged. An app that
+loads TypeScript also checks
 `app.ibc` against the staged plan. It loads the module without network or
 secret access and verifies each export that compiled code does not supply.
 It never calls those functions during the check. A build that uses

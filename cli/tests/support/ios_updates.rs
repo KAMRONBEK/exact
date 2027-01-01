@@ -278,19 +278,25 @@ fn refused_push_describes_the_same_ios_notes() {
     assert_eq!(styles(refused), styles(accepted));
 }
 
-fn titled(call: &str) -> Vec<u8> {
-    let source = format!(
+fn titled_source(call: &str) -> String {
+    format!(
         "component App:\n  resource title = {call}() as shape string else empty()\n  view:\n    text title"
-    );
-    contract::compile(&source).unwrap().encode()
+    )
+}
+
+fn titled(call: &str) -> Vec<u8> {
+    contract::compile(&titled_source(call)).unwrap().encode()
+}
+
+fn script(functions: &[&str]) -> String {
+    functions
+        .iter()
+        .map(|name| format!("export function {name}() {{return 'Today'}}\n"))
+        .collect()
 }
 
 fn module(functions: &[&str]) -> Vec<u8> {
-    let source: String = functions
-        .iter()
-        .map(|name| format!("export function {name}() {{return 'Today'}}\n"))
-        .collect();
-    exact_js_ibex_compile::compile_module("app.ts", &source)
+    exact_js_ibex_compile::compile_module("app.ts", &script(functions))
         .unwrap()
         .bytes
 }
@@ -414,7 +420,7 @@ fn a_prepared_http_update_needs_the_installed_transport() {
 }
 
 #[test]
-fn a_style_refusal_keeps_the_http_note() {
+fn a_style_refusal_keeps_the_script_notes() {
     let (f, bootstrap) = ios_fixture();
     let plan = titled("label");
     let source = "component App:\n  resource title = label() as shape string else empty()\n  view:\n    text title padding-top=\"env(safe-area-inset-top)\"";
@@ -440,6 +446,7 @@ fn a_style_refusal_keeps_the_http_note() {
     assert!(out.findings[0].message.contains("padding-top"), "{out:?}");
     assert_eq!(out.result["ios_http"]["status"], "not checked", "{out:?}");
     assert!(out.text.contains("exact:http"), "{}", out.text);
+    assert_eq!(out.result["ios_compiled"]["status"], "not checked");
 }
 
 /// A variant with live Rust queries and its own delivery file could ship before its build
@@ -474,7 +481,12 @@ fn the_release_in_the_app_shows_whether_linked_code_answers_the_plan() {
 #[test]
 fn a_second_ios_route_keeps_the_first_routes_notes() {
     let (mut f, bootstrap) = ios_fixture();
-    let plan = contract::compile(PANEL).unwrap().encode();
+    let plan = contract::compile(&PANEL.replace(
+        "  view:",
+        "  resource title = label() as shape string\n  view:",
+    ))
+    .unwrap()
+    .encode();
     let record = record_without_reader_names(&plan, &bootstrap, true);
     let http = http_module();
     let assets = [
@@ -518,6 +530,10 @@ fn a_second_ios_route_keeps_the_first_routes_notes() {
         "{why}"
     );
     assert_eq!(out.result["ios_http"]["routes"], serde_json::json!(["ios"]));
+    assert_eq!(
+        out.result["ios_compiled"]["routes"],
+        serde_json::json!(["ios"])
+    );
     let note = "route ios: View element 0, display";
     assert!(out.text.contains(note), "{out:?}");
     assert!(out.result["ios_styles"]["unrecorded"][0]
@@ -557,5 +573,362 @@ fn a_computed_picture_checks_the_candidate_bytes_when_the_name_has_no_extension(
         } else {
             assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
         }
+    }
+}
+
+fn source_check(raw: &[u8], boot: &[u8], files: &[(&str, &[u8])]) -> exact_op::Envelope {
+    let mut files = files.to_vec();
+    files.extend([
+        ("App.app/App", b"release".as_slice()),
+        ("App.app/delivery.json", boot),
+        ("linked-expressions.json", raw),
+    ]);
+    let pin = encode_hex(blob(raw).sha256);
+    run(
+        &format!("exact push ios --check --against {pin}:App.app/App"),
+        &files,
+    )
+    .0
+}
+
+fn compiled_build(
+    base: &[u8],
+    app: &std::path::Path,
+) -> (
+    super::Fixture,
+    String,
+    exact_apple_tool::build::delivery::BuildRecord,
+) {
+    let (mut f, bootstrap) = ios_fixture();
+    let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
+    let digest = exact_library_build::delivery_digest(
+        app,
+        &exact_plan::Plan::decode(base).unwrap(),
+        &serde_json::json!({}),
+    )
+    .unwrap()
+    .unwrap();
+    f.envelope
+        .linked_capabilities
+        .insert(format!("{}{digest}", exact_delivery::IOS_APP_CODE));
+    boot["linked_capabilities"] = serde_json::json!(f.envelope.linked_capabilities);
+    let boot = boot.to_string();
+    let mut record = release_record(base, boot.as_bytes(), true);
+    record.compiled_sources = Some(exact_library_build::sources(app).unwrap());
+    (f, boot, record)
+}
+
+#[test]
+fn a_compiled_only_build_checks_calls_even_when_the_update_includes_a_script() {
+    let base = titled("label");
+    let compiled = b"EXACT_EXPORT(App, label);";
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.c"), compiled).unwrap();
+    let (f, boot, record) = compiled_build(&base, app.path());
+    let raw = serde_json::to_vec(&record).unwrap();
+    let prior = [("evolution.json", STATE), ("hello.plan", &base)];
+    let bytes = module(&["heading"]);
+    for name in ["label", "heading"] {
+        let next = titled(name);
+        let source = titled_source(name);
+        let assets = [
+            ("evolution.json", STATE),
+            ("hello.plan", &next),
+            ("app.ibc", &bytes),
+        ];
+        let prepared = check(&signed(&f, boot.as_bytes(), &prior, &assets), Some(&raw));
+        let files = [
+            ("app.contract", source.as_bytes()),
+            ("app.c", compiled.as_slice()),
+            ("app.ibc", &bytes),
+        ];
+        for out in [prepared, source_check(&raw, boot.as_bytes(), &files)] {
+            if name == "label" {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            } else {
+                assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+                assert!(
+                    out.findings[0]
+                        .message
+                        .contains("compiled function `heading`"),
+                    "{out:?}"
+                );
+            }
+        }
+    }
+}
+
+const MIXED: &str = "component App:
+  resource native = caption() as shape string
+  resource title = label() as shape string
+  view:
+    column:
+      text native
+      text title
+";
+
+#[test]
+fn a_mixed_update_must_answer_each_call_on_the_selected_build() {
+    let source = MIXED;
+    let plan = |s: &str| contract::compile(s).unwrap().encode();
+    let base = plan(source);
+    let compiled = b"EXACT_EXPORT(App, caption, unused);\n";
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.c"), compiled).unwrap();
+    let (f, boot, mut record) = compiled_build(&base, app.path());
+    record.reads_script = true;
+    let raw = serde_json::to_vec(&record).unwrap();
+    record.compiled_sources = None;
+    let old = serde_json::to_vec(&record).unwrap();
+    let code = module(&["label"]);
+    let prior = [
+        ("evolution.json", STATE),
+        ("hello.plan", &base),
+        ("app.ibc", &code),
+    ];
+    for (change, functions, library, accepted) in [
+        ("label", &["label"][..], compiled.as_slice(), true),
+        ("heading", &["label"][..], compiled, false),
+        ("heading", &["heading", "label"][..], compiled, true),
+        (
+            "heading",
+            &["label"][..],
+            b"EXACT_EXPORT(App, caption, heading);",
+            false,
+        ),
+    ] {
+        let changed = source.replace("label", change);
+        let next = plan(&changed);
+        let bytes = module(functions);
+        let assets = [
+            ("evolution.json", STATE),
+            ("hello.plan", &next),
+            ("app.ibc", &bytes),
+        ];
+        let pair = signed(&f, boot.as_bytes(), &prior, &assets);
+        let prepared = check(&pair, Some(&raw));
+        let files = [
+            ("app.contract", changed.as_bytes()),
+            ("app.c", library),
+            ("app.ibc", &bytes),
+        ];
+        let source = source_check(&raw, boot.as_bytes(), &files);
+        // The TypeScript compiler rejects extra exports in source.
+        let ts = script(&functions[..1]);
+        let authored = source_check(
+            &raw,
+            boot.as_bytes(),
+            &[files[0], files[1], ("app.ts", ts.as_bytes())],
+        );
+        for out in [prepared, source, authored] {
+            if accepted {
+                assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            } else {
+                assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+                assert!(out.findings[0].message.contains("heading"), "{out:?}");
+            }
+        }
+        if !accepted && library == compiled {
+            for older in [
+                check(&pair, Some(&old)),
+                source_check(&old, boot.as_bytes(), &files),
+            ] {
+                assert_eq!(older.verdict, Verdict::Pass, "{older:?}");
+                assert_eq!(older.result["ios_compiled"]["status"], "not checked");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_account_build_checks_the_plan_inside_the_signed_envelope() {
+    use exact_apple_tool::build::delivery::{BuildRecord, LinkedValues};
+    let (f, boot) = ios_fixture();
+    let app = exact_apple_tool::root().join("contract/tests/fixtures/account");
+    let manifest = std::fs::read(app.join("app.json")).unwrap();
+    let source = std::fs::read_to_string(app.join("app.contract")).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.json"), &manifest).unwrap();
+    let entry = dir.path().join("app.contract");
+    let compile = |text: &str| {
+        std::fs::write(&entry, text).unwrap();
+        let contract::PortCompiled::Collection(app) =
+            contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+        else {
+            panic!()
+        };
+        app
+    };
+    let source = source
+        .replace("  view:", "  state count = 12345\n  view:")
+        .replace(
+            "    column:",
+            r#"    column:
+      text formatNumber(count, "decimal")"#,
+        );
+    let base = compile(&source);
+    let records = [false, true].map(|any| {
+        let links = LinkedValues::account(base.plan.plan(), any).unwrap();
+        let mut record = BuildRecord::new(b"release", Some(&boot), links);
+        record.compiled_sources = Some(vec![]);
+        serde_json::to_vec(&record).unwrap()
+    });
+    let prior = [("evolution.json", STATE), ("origin.plan", &base.envelope)];
+    for (element, missing) in [
+        ("text \"Updated\"", None),
+        ("input aria-label=\"Name\"", Some("node.TextInput")),
+        (r#"text formatDate(count, 0, "month")"#, Some("dates")),
+        (r#"text formatNumber(count, "file")"#, Some("file-sizes")),
+    ] {
+        let candidate = source.replace("    column:", &format!("    column:\n      {element}"));
+        let next = compile(&candidate);
+        let assets = [("evolution.json", STATE), ("origin.plan", &next.envelope)];
+        let pair = signed(&f, &boot, &prior, &assets);
+        for (any, raw) in [false, true].into_iter().zip(&records) {
+            let prepared = check(&pair, Some(raw));
+            let from_source = source_check(
+                raw,
+                &boot,
+                &[
+                    ("app.contract", candidate.as_bytes()),
+                    ("app.json", &manifest),
+                ],
+            );
+            for out in [prepared, from_source] {
+                if let Some(kind) = missing.filter(|kind| !any || *kind == "node.TextInput") {
+                    assert_eq!(out.verdict, Verdict::Findings, "{kind}: {out:?}");
+                    assert!(out.findings[0].message.contains(kind), "{out:?}");
+                } else {
+                    assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+                    assert_eq!(
+                        out.result["ios_expressions"]["scope"],
+                        "origin.plan evaluator instructions"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_source_http_update_needs_the_installed_transport() {
+    let (_, boot) = ios_fixture();
+    let mut record = release_record(&titled("label"), &boot, true);
+    record.compiled_sources = Some(vec![]);
+    record.reads_script = true;
+    let source = titled_source("label");
+    let files = [
+        ("app.contract", source.as_bytes()),
+        ("app.json", br#"{"app":{"id":"org.example.test","name":"Test"}}"#),
+        ("app.ts", br#"import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+export async function label() { return String((await fetch("https://api.example.test", {})).status); }"#),
+    ];
+    for linked in [Some(true), Some(false), None] {
+        record.app_http = linked;
+        let out = source_check(&serde_json::to_vec(&record).unwrap(), &boot, &files);
+        if linked == Some(false) {
+            assert_eq!(out.verdict, Verdict::Findings, "{out:?}");
+            assert!(out.findings[0].message.contains("exact:http"), "{out:?}");
+        } else {
+            assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
+            assert_eq!(
+                out.result["ios_http"]["status"] == "not checked",
+                linked.is_none()
+            );
+        }
+    }
+}
+
+#[test]
+fn both_push_checks_bind_direct_calls_even_after_removing_the_last_script_call() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let source = MIXED;
+    let library = b"exact_app::export!(App: caption; cost);\nfn cost() -> f64 { 1.0 }\n";
+    let ts = br#"import { cost } from "exact:app";
+import { fetch } from "exact:http";
+export const grants = "net.fetch https://api.example.test";
+export async function label() { return String(cost() + (await fetch("https://api.example.test", {})).status); }"#;
+    let entry = app.join("app.contract");
+    std::fs::write(&entry, source).unwrap();
+    std::fs::write(app.join("app.rs"), library).unwrap();
+    std::fs::write(app.join("app.ts"), ts).unwrap();
+    let contract::PortCompiled::Ordinary(plan, map) =
+        contract::compile_path_ported_for_target(&entry, "ios").unwrap()
+    else {
+        panic!()
+    };
+    let bytes = exact_apple_tool::build::resolve_app_bytecode(app, &plan, &map, false, false)
+        .unwrap()
+        .unwrap();
+    let base = plan.encode();
+    let (f, boot, mut record) = compiled_build(&base, app);
+    let boot = boot.as_bytes();
+    record.reads_script = true;
+    let cost = exact_library_build::direct::inspect(app).unwrap().functions[0].digest();
+    let prior = [
+        ("evolution.json", STATE),
+        ("hello.plan", &base),
+        ("app.ibc", &bytes),
+    ];
+    let native = source
+        .replace("  resource title = label() as shape string\n", "")
+        .replace("      text title\n", "");
+    for (contract, file, body) in [
+        (source, "app.ts", ts.as_slice()),
+        (&native, "app.ibc", &bytes),
+    ] {
+        let next = contract::compile(contract).unwrap().encode();
+        let assets = [
+            ("evolution.json", STATE),
+            ("hello.plan", &next),
+            ("app.ibc", &bytes),
+        ];
+        let pair = signed(&f, boot, &prior, &assets);
+        let files = [
+            ("app.contract", contract.as_bytes()),
+            ("app.rs", library.as_slice()),
+            (file, body),
+        ];
+        for (signature, http, reason) in [
+            (Some(cost.clone()), true, None),
+            (None, true, Some("cost")),
+            (Some("0".repeat(64)), true, Some("types")),
+            (Some(cost.clone()), false, Some("exact:http")),
+        ] {
+            record.app_http = Some(http);
+            record.direct_functions = signature.map(|digest| vec![("cost".into(), digest)]);
+            let raw = serde_json::to_vec(&record).unwrap();
+            for out in [check(&pair, Some(&raw)), source_check(&raw, boot, &files)] {
+                if let Some(reason) = reason {
+                    assert_eq!(out.verdict, Verdict::Findings, "{file}: {out:?}");
+                    assert!(out.findings[0].message.contains(reason), "{file}: {out:?}");
+                } else {
+                    assert_eq!(out.verdict, Verdict::Pass, "{file}: {out:?}");
+                }
+            }
+        }
+    }
+
+    // Even a plan without calls can ship a module that imports the library.
+    record.compiled_sources = None;
+    record.direct_functions = None;
+    record.app_http = Some(true);
+    let raw = serde_json::to_vec(&record).unwrap();
+    let empty = "component App:\n  view:\n    column:\n      text \"Ready\"\n";
+    let files = [
+        ("app.contract", empty.as_bytes()),
+        ("app.rs", library.as_slice()),
+        ("app.ibc", &bytes),
+    ];
+    let next = contract::compile(empty).unwrap().encode();
+    let assets = [prior[0], ("hello.plan", &next), prior[2]];
+    let pair = signed(&f, boot, &prior, &assets);
+    for out in [check(&pair, Some(&raw)), source_check(&raw, boot, &files)] {
+        assert_eq!(
+            out.result["ios_compiled"]["status"], "not checked",
+            "{out:?}"
+        );
     }
 }

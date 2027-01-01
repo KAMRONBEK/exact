@@ -12,7 +12,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple/src/update_script.rs", "apple/src/update_pair.rs", "contract/tests/fixtures/account", "apple/delivery", "delivery", "apple/tool/src/build/delivery.rs", "apple/tool/src/build/swift_hooks.rs", "apple/tool/src/build/host_hooks.rs", "apple/vectors/Host.swift", "vector/src", "apple/tool/tests/delivery_simulator.rs", "apple/tool/tests/delivery/kinds.rs", "apple/tool/tests/scene_admission/Read.swift", "apple/tool/tests/account_origin/link.rs", "apps/hello"]
+paths = ["apple/src/update_script.rs", "apple/src/update_pair.rs", "contract/tests/fixtures/account", "apple/delivery", "delivery", "apple/tool/src/build/delivery.rs", "apple/tool/src/build/delivery_record.rs", "apple/tool/src/build/swift_hooks.rs", "apple/tool/src/build/host_hooks.rs", "apple/vectors/Host.swift", "vector/src", "apple/tool/tests/delivery_simulator.rs", "apple/tool/tests/delivery/kinds.rs", "apple/tool/tests/scene_admission/Read.swift", "apple/tool/tests/account_origin/link.rs", "apps/hello"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --find simctl"]
 

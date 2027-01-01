@@ -13,7 +13,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple/auth", "apple/tool/src/build/auth.rs", "apple/tool/src/build/delivery.rs", "apple/tool/tests/sign_in.rs", "apps/hello"]
+paths = ["apple/auth", "apple/tool/src/build/auth.rs", "apple/tool/src/build/delivery.rs", "apple/tool/src/build/delivery_record.rs", "apple/tool/tests/sign_in.rs", "apps/hello"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path", "xcrun --find simctl"]
 

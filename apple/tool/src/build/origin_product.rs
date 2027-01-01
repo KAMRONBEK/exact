@@ -399,6 +399,7 @@ pub(super) fn account_archive<'a>(
         catalogue,
         archive,
         origin,
+        update_plan: matches!(hooks.delivery, swift_hooks::DeliveryHooks::Account { .. }),
         update_script: hooks.checks_script(),
         button_hints: hooks.button_hints,
         pointer_titles: hooks.pointer_titles,

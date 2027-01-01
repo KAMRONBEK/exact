@@ -589,7 +589,12 @@ fn an_account_without_a_script_requires_its_drawings_before_selection() {
 fn account_updates(script: bool) {
     let dir = tempfile::tempdir().unwrap();
     let fixture = exact_apple_tool::root().join("contract/tests/fixtures/account");
-    fs::copy(fixture.join("app.json"), dir.path().join("app.json")).unwrap();
+    let mut manifest: Value =
+        serde_json::from_slice(&fs::read(fixture.join("app.json")).unwrap()).unwrap();
+    if script {
+        manifest["host"]["ios"]["updates"]["expressions"] = json!("any");
+    }
+    fs::write(dir.path().join("app.json"), manifest.to_string()).unwrap();
     let source = dir.path().join("app.contract");
     let page = fs::read_to_string(fixture.join("app.contract")).unwrap();
     let installed = if script {
@@ -606,13 +611,22 @@ fn account_updates(script: bool) {
         rect x=0 y=0 width=10 height=10 fill="red""#,
         )
     };
-    fs::write(&source, installed.replace("label()", "heading()")).unwrap();
-    let contract::PortCompiled::Collection(next) =
-        contract::compile_path_ported_for_target(&source, "ios").unwrap()
-    else {
-        panic!("expected an account collection");
+    let compile = |text: &str| {
+        fs::write(&source, text).unwrap();
+        let contract::PortCompiled::Collection(app) =
+            contract::compile_path_ported_for_target(&source, "ios").unwrap()
+        else {
+            panic!("expected an account collection");
+        };
+        assert!(app.plan.account_partition().is_some());
+        app
     };
-    assert!(next.plan.account_partition().is_some());
+    let good = installed.replace("label()", "heading()");
+    let next = compile(&good);
+    let unlinked = compile(&good.replace(
+        "    column:",
+        "    column:\n      input aria-label=\"Name\"",
+    ));
     let base = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap()
@@ -620,7 +634,7 @@ fn account_updates(script: bool) {
         - 120;
     let keys = Keys::new();
     let mut blobs = BTreeMap::new();
-    let [missing, matching] = [2, 3].map(|seq| {
+    let [missing, unsupported, matching] = [2, 3, 4].map(|seq| {
         let (file, bytes) = if script {
             let function = if seq == 2 { "label" } else { "heading" };
             let module = format!("export function {function}() {{return 'Updated'}}");
@@ -639,18 +653,19 @@ fn account_updates(script: bool) {
         } else {
             "origin.plan"
         };
+        let candidate = if seq == 3 { &unlinked } else { &next };
         let release = keys.release_named(
             seq,
             base + 10 * seq,
-            (plan, &next.envelope),
+            (plan, &candidate.envelope),
             &[],
             Some((file, &bytes)),
         );
         blobs.insert(encode_hex(sha256(&bytes)), bytes);
+        let (digest, bytes) = release.blob.clone();
+        blobs.insert(digest, bytes);
         release
     });
-    let (digest, bytes) = missing.blob.clone();
-    blobs.insert(digest, bytes);
     let origin = Origin::start(blobs);
     write_bootstrap(
         dir.path(),
@@ -672,6 +687,21 @@ fn account_updates(script: bool) {
         "f3-update-check-behaviour-drawings"
     };
     let app = build::build_path(OPTIONS, name, &source, false).unwrap();
+    let path = app
+        .bundle
+        .with_file_name(build::delivery::EXPRESSION_RECORD);
+    let record: build::delivery::BuildRecord =
+        serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(record.plan_name(), "origin.plan");
+    assert_eq!(record.reads_script, script);
+    let plan = record.decode_update(&next.envelope).unwrap();
+    record.admit_update(&plan).unwrap();
+    assert!(record.missing_kinds(&plan, None).unwrap().is_empty());
+    assert!(record
+        .missing_kinds(unlinked.plan.plan(), None)
+        .unwrap()
+        .iter()
+        .any(|k| k == "node.TextInput"));
     let device = Simulator::fresh_for_automation(name).unwrap();
     device.install(&app).unwrap();
     let mut journey = Journey {
@@ -700,16 +730,22 @@ fn account_updates(script: bool) {
         assert!(refusal.contains("export `heading` not found"), "{refusal}");
     }
     journey.stop_pid(first);
+    origin.serve(unsupported.json());
+    let pid = journey.start(&[], &[]);
+    journey.refused(2, None);
+    let refusal = journey.logged_pid(pid, "refused the update");
+    assert!(refusal.contains("node.TextInput"), "{refusal}");
+    journey.stop_pid(pid);
     origin.serve(matching.json());
     let second = journey.start(&[], &[]);
     journey.until("account update selected", 30, |r| {
-        sequence(&r["a"]) == Some(3)
+        sequence(&r["a"]) == Some(4)
     });
     journey.stop_pid(second);
     origin.serve(Vec::new());
     let last = journey.start(&[], &[]);
     journey.until("account update healthy", 60, |r| {
-        sequence(&r["a"]) == Some(3) && blessed(r)
+        sequence(&r["a"]) == Some(4) && blessed(r)
     });
     journey.stop_pid(last);
 }

@@ -165,7 +165,7 @@ paths = [
     "apple/src/mac_calls/save.rs",
     "apple/delivery/swift/ScriptCheck.swift",
     "apple/delivery/swift/StageCheck.swift",
-    "apple/tool/src/build/delivery.rs",
+    "apple/tool/src/build/delivery.rs", "apple/tool/src/build/delivery_record.rs",
     "delivery/tests/common/mod.rs",
     "apple/tool/src/build/images.rs",
     "apple/tool/src/build/images_tests.rs",

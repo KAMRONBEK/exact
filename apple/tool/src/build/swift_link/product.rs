@@ -126,6 +126,9 @@ pub(super) fn link_and_finalize(
                 ctx.delivery_json.is_some(),
                 development,
             )?;
+            if origin.account.is_some() && !development {
+                delivery_links = ctx.own.delivery.as_ref();
+            }
             origin_product::link(&mut args, ctx.bundle, origin)?;
             archive
         } else {
@@ -459,7 +462,15 @@ pub(super) fn link_and_finalize(
             .as_ref()
             .filter(|_| ctx.hooks.app_code_loaded),
     )?;
-    delivery::record_links(&product, ctx.delivery_json, delivery_links, &ctx.hooks)?;
+    delivery::record_links(
+        &product,
+        ctx.delivery_json,
+        delivery_links,
+        &ctx.hooks,
+        ctx.app_dir,
+        ctx.origin,
+        ctx.own.config.app_direct,
+    )?;
     Ok(Some(product))
 }
 

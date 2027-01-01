@@ -26,7 +26,7 @@ exact-static-web = { path = "../../web" }
 exact-js-ts-build = { path = "../../js/ts-build" }
 exact-grants = { path = "../../grants" }
 exact-js-api = { path = "../../js/api" }
-exact-js-ibex = { path = "../../js/ibex" }
+exact-js-ibex = { path = "../../js/ibex", features = ["direct"] }
 exact-pkg-notifications = { path = "../../modules/packages/notifications" }
 exact-pkg-sign-in = { path = "../../modules/packages/sign-in" }
 exact-pkg-passkeys = { path = "../../modules/packages/passkeys" }
