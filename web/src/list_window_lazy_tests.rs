@@ -145,6 +145,58 @@ for(const [i,expected] of [1,'stop'].entries()){
 }
 
 #[test]
+fn numeric_windows_index_unread_keys_and_keep_duplicate_ordinals() {
+    for qualified in [false, true] {
+        let runtime = super::super::runtime(
+            false,
+            (false, false),
+            false,
+            Selection {
+                element: true,
+                proven: true,
+                lazy: true,
+                ..Selection::default()
+            },
+            false,
+            Default::default(),
+            false,
+            (false, false),
+            (false, qualified, false, false),
+        )
+        .unwrap();
+        let check = r#"
+const node={},state={keys:new Map(),slots:new Map(),rail:{style:{}},queue(){}};
+windowLists.set(node,state);
+const key=v=>v,row=(item,id,site)=>[{text:id+'/'+site[1]}];
+function show(list,label='a'){
+  const rows=windowEach(list,key,row,['',label],'n1',2,1);
+  windowRows(node,{windowPitch:24,children:rows});
+  return rows;
+}
+const list=[4,-9,5000000000], first=show(list);
+if(Object.hasOwn(first,1))throw Error('indexed by building unread row');
+const id=qualified?'n1[[2,"-9:0"]]':'n1r2:-9:0';
+if(state.keys.get(id)!==1||state.keys.has(id.replace('n1','n2'))||state.keys.has(id.replace('-9','-09')))throw Error('wrong index');
+if(first[1].key!==id||windowResolve(null,first[1]).text!=='-9:0/a')throw Error('wrong key');
+const fresh=show(list,'b');
+if(windowResolve(null,fresh[1]).text!=='-9:0/b')throw Error('stale site');
+const moved=show([-9,4]);
+if(Object.hasOwn(moved,1)||Object.hasOwn(fresh,0))throw Error('built rows on reorder');
+if(state.keys.get(id)!==0||state.keys.has(first[2].key))throw Error('stale position');
+const mixed=show([-9,-9,'-9']);
+if(state.keys.get(id)!==0||state.keys.get(mixed[1].key)!==1||state.keys.get(mixed[2].key)!==2)throw Error('duplicate');
+const alias=show([0,-0]);
+if(alias[1].key===alias[0].key||state.keys.get(alias[1].key)!==1)throw Error('zero ordinal');
+show([4,-9]);
+if(state.keys.get(id)!==1||state.keys.has(mixed[1].key))throw Error('stale duplicate');
+"#;
+        crate::tests::run_js(&format!(
+            "const r={{addEventListener(){{}}}},qualified={qualified};{runtime}{check}"
+        ));
+    }
+}
+
+#[test]
 fn page_windows_key_and_discover_only_the_appended_rows() {
     let selection = Selection {
         element: true,
@@ -232,7 +284,7 @@ if(table.bytes!==limit)throw Error('exact key budget');
             runtime.replace("rows._publish?.(before)??0", "(rows._publish(before),0)"),
         ),
         ("pairs", runtime.replace("windowKeyCache.get(src)", "null")),
-        ("eager", runtime.replace("if(!hit)for", "for")),
+        ("eager", runtime.replace("if(!hit&&!index)for", "for")),
         ("ordinals", runtime.replace("counts.get(id)??0", "0")),
         ("length", runtime.replace("i<0||i>=length", "i<0")),
         (

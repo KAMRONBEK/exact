@@ -99,14 +99,33 @@ function windowRows(node,row){
   /*}else{*//*}widgets*//*resize-pitch{*/state.nextPitch=pitch;if(state.next===rows&&pitch!==state.pitch)state.queue();/*}else{*//*}resize-pitch*//*keep{*/if(row.windowKeep)windowKeep(state,rows,row.windowKeep);/*}else{*//*}keep*//*covered{*/if(state.covered)state.queue();/*}else{*//*}covered*/if(state.next===rows)return;/*snaps{*/
   // The browser follows the item it stopped at, so read the offset before that item moves.
   if(state.marks)state.was??=state.port.scrollTop;/*}else{*//*}snaps*/
-  const before=state.next||[],keys=state.keys,changed=[];
-  /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*/for(let i=/*pages{*/rows._publish?.(before)??/*}else{*//*}pages*/0;i<rows.length;i++){
+  const before=state.next||[],changed=[];
+  let keys=state.keys;
+  /*discovers{*/if(!(rows._same&&before._same===rows._same)){/*}else{*//*}discovers*//*lazy{*/
+  const direct=rows._same?.index,prior=before._same?.index;
+  if(direct){
+    // An empty list with no saved layout has no measured positions to move.
+    if(before.length||state.rows?.length||state.reuse||state.indexed?.length||state.heights?.size){
+      const numeric=prior?.head===direct.head;
+      for(let i=0;i<Math.max(rows.length,before.length);i++){
+        if(numeric?prior.ids[i]!==direct.ids[i]:before[i]?.key!==rows[i]?.key)changed.push(i);
+      }
+    }
+    /*work{*/node.windowRowWork.discovered+=rows.length;/*}else{*//*}work*/
+    keys=state.keys=direct;
+  }else{
+  /*}else{*//*}lazy*/for(let i=/*pages{*/rows._publish?.(before)??/*}else{*//*}pages*/0;i<rows.length;i++){
     /*work{*/node.windowRowWork.discovered++;/*}else{*//*}work*/
     if(keys.get(rows[i].key)!==i)changed.push(i);
   }
   for(let i=rows.length;i<before.length;i++)changed.push(i);
-  for(const i of changed)if(i<before.length)keys.delete(before[i].key);
-  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*discovers{*/}/*}else{*//*}discovers*/
+  /*lazy{*/if(prior){
+    // Switching to general keys also needs entries for the positions that stayed put.
+    keys=state.keys=new Map();
+    for(let i=0;i<rows.length;i++)keys.set(rows[i].key,i);
+  }else{
+  /*}else{*//*}lazy*/for(const i of changed)if(i<before.length)keys.delete(before[i].key);
+  for(const i of changed)if(i<rows.length)keys.set(rows[i].key,i);/*lazy{*/}}/*}else{*//*}lazy*//*discovers{*/}/*}else{*//*}discovers*/
   state.next=rows;
   /*end{*/const len=rows.length;if(!len||keys.get(before.at(-1)?.key)<len-(len<=before.length))state.arm=true;/*}else{*//*}end*//*measured{*/state.markKeys/*either-extent{*/?./*}else{*//*}either-extent*/(changed);/*}else{*//*}measured*//*window-kept{*/if(state.reuse){state.reuse=0;state.revise(rows);}/*}else{*//*}window-kept*/
   state.shorter||=rows.length<before.length;
