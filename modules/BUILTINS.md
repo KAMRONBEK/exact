@@ -937,8 +937,7 @@ reminders and `app.ts`. With Rust queries it can have no reminders, `app.ts` or
 requests or remote images. It can also have a `collection`, but then no HTTP
 requests of its own, remote images or `local/*` modules. `exact check linux`
 refuses `copyText` beside motion, live activities, signed updates and games,
-and `exactPage()` and `openWindow` in an app with a `collection`. It also
-refuses `openWindow` in an app with reminders.
+and `exactPage()` and `openWindow` in an app with a `collection`.
 
 On the web, `copyText` in a
 [`copy` action](../docs/site/pages/contract-grammar.md#clipboard) sets the

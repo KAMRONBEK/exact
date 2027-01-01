@@ -167,6 +167,8 @@ pub use notifications::allowed;
 mod portal_tests;
 #[cfg(feature = "reminders")]
 pub(crate) mod reminders;
+#[cfg(all(feature = "notifications", feature = "commands"))]
+mod shared;
 #[cfg(feature = "reminder-clicks")]
 pub use reminders::Opener;
 #[cfg(feature = "reminders")]
@@ -714,8 +716,13 @@ impl Services {
     #[cfg(all(feature = "notifications", any(test, feature = "tray")))]
     pub(crate) fn badges(&mut self) -> futures_channel::mpsc::UnboundedReceiver<u32> {
         let (send, counts) = futures_channel::mpsc::unbounded();
-        self.badge = Some(send);
+        self.tell_badges(send);
         counts
+    }
+
+    #[cfg(all(feature = "notifications", any(test, feature = "tray")))]
+    pub(crate) fn tell_badges(&mut self, send: futures_channel::mpsc::UnboundedSender<u32>) {
+        self.badge = Some(send);
     }
 
     /// Give the window what it presents. Without one, a presentation is refused.

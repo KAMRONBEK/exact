@@ -160,10 +160,11 @@ async fn copies(window: &Window, text: &str) {
     let end = Instant::now() + Duration::from_secs(20);
     loop {
         let copied = window.clipboard().read_text_future().await;
-        if copied.ok().flatten().as_deref() == Some(text) {
+        let copied = copied.ok().flatten();
+        if copied.as_deref() == Some(text) {
             return;
         }
-        assert!(Instant::now() < end, "{text} was not copied");
+        assert!(Instant::now() < end, "{text} was not copied: {copied:?}");
         glib::timeout_future(Duration::from_millis(20)).await;
     }
 }
@@ -359,6 +360,20 @@ fn seeded_each_window_beside_the_clipboard_has_a_query_worker() {
 #[ignore = "requires a GTK display with xdotool"]
 fn seeded_only_the_first_window_returns_to_the_place_of_a_development_run() {
     let name = "windows::seeded_only_the_first_window_returns_to_the_place_of_a_development_run";
+    return_to_a_place(name, true);
+}
+
+#[cfg(feature = "desktop-app-code")]
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_only_the_first_window_of_an_app_without_packages_returns_to_its_place() {
+    let name =
+        "windows::seeded_only_the_first_window_of_an_app_without_packages_returns_to_its_place";
+    return_to_a_place(name, false);
+}
+
+#[cfg(feature = "app-code")]
+fn return_to_a_place(name: &str, packages: bool) {
     // A development run ends with its input.
     let (input, _open) = std::io::pipe().unwrap();
     if !alone_at(name, |child| {
@@ -372,6 +387,15 @@ fn seeded_only_the_first_window_returns_to_the_place_of_a_development_run() {
         "derive words = \"Two teas\"",
         "resource words = tea() as shape string",
     );
+    let source = match packages {
+        true => source,
+        false => source
+            .replace(
+                "  action copy:\n    copyText(`${top(nav).name}: ${words}`)\n",
+                "",
+            )
+            .replace("      button \"Copy\" press=copy\n", ""),
+    };
     write(root, &source);
     let code = r#"#include "exact_types.h"
 typedef struct { int calls; } App;
@@ -429,6 +453,20 @@ EXACT_EXPORT(App, tea);
         second.close();
         end.set(true);
     });
+    #[cfg(feature = "desktop-app-code")]
+    if !packages {
+        let identity = crate::app_code::AppIdentity::new(&app.id, true);
+        let nav = data_dir(&app).ok();
+        let open = move |plan: &exact_plan::Plan| {
+            let code =
+                crate::app_code::AppCode::open_file(&library, None, plan, false, identity.clone())?;
+            Ok(code.with_dev_nav(nav.clone()))
+        };
+        let entry = LaunchUrl::default();
+        crate::desktop::windows::run::<true, _>(app, plan, entry, true, open).unwrap();
+        assert!(done.get());
+        return;
+    }
     let linked = || {
         Ok(Linked {
             release: &release,
@@ -439,6 +477,242 @@ EXACT_EXPORT(App, tea);
     let launch = Launch {
         dev: true,
         folder: Some(root),
+        ..Default::default()
+    };
+    provider_windows(app, plan, linked, launch).unwrap();
+    assert!(done.get());
+}
+
+#[cfg(feature = "script-actor")]
+const TALK: &str = r#"routes nav:
+  home "/"
+  note "/notes/:id"
+component App:
+  resource line = live() as shape string else empty()
+  mutation told as shape string
+  action ask:
+    send told = reply()
+  action copy:
+    copyText(line)
+  action another:
+    openWindow(path("note", "1"), reuse=false)
+  view:
+    column:
+      head title=`Page ${top(nav).name}`
+      text `at ${top(nav).name}`
+      text `line ${line}.`
+      button "Ask" press=ask
+      button "Copy" press=copy
+      button "Open" press=another
+"#;
+
+#[cfg(feature = "script-actor")]
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_each_window_has_a_client_of_its_own() {
+    use crate::data_actor::tests::{module, TALK as SCRIPT, TOOK_V1};
+    use crate::event_streams::socket::tests::{accept, listen};
+
+    let name = "windows::seeded_each_window_has_a_client_of_its_own";
+    // A development run ends with its input.
+    let (input, _open) = std::io::pipe().unwrap();
+    if !alone_at(name, |child| {
+        child.stdin(input);
+    }) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let root = root.path();
+    write(root, TALK);
+    let manifest = r#"{"app":{"id":"org.example.talk","name":"Talk"},"grants":["clipboard.write"],"dataActor":{"scope":"session-reset","sources":["live","reply"]}}"#;
+    std::fs::write(root.join("app.json"), manifest).unwrap();
+    std::fs::write(root.join("app.ts"), "export {};").unwrap();
+    let (server, address) = listen();
+    let grants = [format!("net.websocket ws://{address}")];
+    let plan = contract::compile_path(&root.join("app.contract")).unwrap();
+    let linked = api::providers::Linked {
+        module: Some(module(&SCRIPT.replace("ADDRESS", &address), &grants, &[])),
+        ..Default::default()
+    };
+    let (release, _) = linux_providers(root, &plan, b"", |_| None).unwrap();
+    let release = serde_json::to_vec(&release).unwrap();
+    // A socket without TLS opens only in development.
+    let app = linked.describe(root, &plan, true).unwrap();
+    let bundle = api::encode(&app, &plan).unwrap();
+    let (app, plan) = api::providers::decode(&bundle, Sha256::digest(&bundle).into()).unwrap();
+
+    let done = Rc::new(Cell::new(false));
+    let end = done.clone();
+    gtk4::init().unwrap();
+    glib::MainContext::default().spawn_local(async move {
+        let _end = End;
+        let has = |window: &Window, text: &str| label(window.upcast_ref(), text).map(|_| ());
+        // The thread of the windows cannot wait for a socket.
+        let (send, sockets) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let mut socket = accept(&server);
+                socket.accept(TOOK_V1);
+                send.send(socket).unwrap();
+            }
+        });
+        let socket = || sockets.try_recv().ok();
+        let first = shown("at home").await;
+        button(&first, "Ask").emit_clicked();
+        let mut one = until("a connection", socket).await;
+        until("the first socket", || has(&first, "line open v1|.")).await;
+        button(&first, "Open").emit_clicked();
+        let second = shown("at note").await;
+        until("no news from the first", || has(&second, "line .")).await;
+        button(&second, "Ask").emit_clicked();
+        let mut two = until("another connection", socket).await;
+        until("the second socket", || has(&second, "line open v1|.")).await;
+
+        one.send(0x81, b"one");
+        two.send(0x81, b"two");
+        until("the first news", || has(&first, "line open v1|one|.")).await;
+        until("the second news", || has(&second, "line open v1|two|.")).await;
+        assert_eq!(one.receive(), (1, b"one".into()));
+        assert_eq!(two.receive(), (1, b"two".into()));
+        copies(&second, "open v1|two|").await;
+
+        first.close();
+        until("the end of the first window", || {
+            (Window::list_toplevels().len() == 1).then_some(())
+        })
+        .await;
+        assert_eq!(one.receive().0, 8, "its socket closes with the window");
+        one.ends();
+        two.send(0x81, b"more");
+        until("later news", || has(&second, "line open v1|two|more|.")).await;
+        assert_eq!(two.receive(), (1, b"more".into()));
+        second.close();
+        end.set(true);
+    });
+    let linked = || {
+        Ok(Linked {
+            release: &release,
+            packages: vec![],
+            factories: &[],
+        })
+    };
+    let launch = Launch {
+        dev: true,
+        folder: Some(root),
+        ..Default::default()
+    };
+    provider_windows(app, plan, linked, launch).unwrap();
+    assert!(done.get());
+}
+
+const DRAFT: &str = r##"decoration comment color="#15803d" font-style="italic"
+routes nav:
+  home "/"
+  note "/notes/:id"
+component App:
+  state draft = "let x = 1; // note"
+  derive start = draft.indexOf("//")
+  derive marks = TextDecorations(value=draft, spans=start < 0 ? [] : [TextDecorationSpan(name="comment", start=start, end=draft.length)])
+  action edit(value: string):
+    draft = value
+  action copy:
+    copyText(draft)
+  action another:
+    openWindow(path("note", "1"), reuse=false)
+  view:
+    column gap=12:
+      head title=`Page ${top(nav).name}`
+      text `at ${top(nav).name}`
+      textarea value=draft input=edit decorations=marks font-family="monospace" height=120 aria-label="Source"
+      button "Copy" press=copy
+      button "Open" press=another
+"##;
+
+/// The editor of a window.
+fn editor(widget: &gtk4::Widget) -> Option<gtk4::TextView> {
+    let children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+    let here = widget.clone().downcast().ok();
+    here.or_else(|| children.into_iter().find_map(|w| editor(&w)))
+}
+
+/// The characters that the editor shows green and in italics.
+fn comment(view: &gtk4::TextView) -> String {
+    let green = gtk4::gdk::RGBA::parse("#15803d").unwrap();
+    let buffer = view.buffer();
+    let text = buffer.text(&buffer.start_iter(), &buffer.end_iter(), true);
+    let marked = |at: usize| {
+        let tags = buffer.iter_at_offset(at as i32).tags();
+        let mut tags = tags.iter();
+        tags.any(|tag| {
+            tag.foreground_rgba() == Some(green) && tag.style() == gtk4::pango::Style::Italic
+        })
+    };
+    let chars = text.chars().enumerate();
+    chars
+        .filter(|(at, _)| marked(*at))
+        .map(|(_, c)| c)
+        .collect()
+}
+
+#[test]
+#[ignore = "requires a GTK display with xdotool"]
+fn seeded_each_window_draws_the_ranges_of_its_own_draft() {
+    let name = "windows::seeded_each_window_draws_the_ranges_of_its_own_draft";
+    if !alone_at(name, |_| ()) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let (bundle, release) = pack(root.path(), DRAFT);
+    let release = serde_json::to_vec(&release).unwrap();
+    let (app, plan) = api::providers::decode(&bundle, Sha256::digest(&bundle).into()).unwrap();
+    let done = Rc::new(Cell::new(false));
+    let end = done.clone();
+    gtk4::init().unwrap();
+    glib::MainContext::default().spawn_local(async move {
+        let _end = End;
+        let drawn = |window: &Window, text: &str| {
+            let view = editor(window.upcast_ref())?;
+            (comment(&view) == text).then_some(view)
+        };
+        let first = shown("at home").await;
+        until("the first range", || drawn(&first, "// note")).await;
+        button(&first, "Open").emit_clicked();
+        let second = shown("at note").await;
+        let view = until("the second range", || drawn(&second, "// note")).await;
+
+        // The range follows its words in the window that the person types in.
+        let buffer = view.buffer();
+        let types = |at: gtk4::TextIter, text: &str| {
+            view.grab_focus();
+            buffer.place_cursor(&at);
+            let input = crate::desktop::scroll::input_context(view.upcast_ref()).unwrap();
+            input.emit_by_name::<()>("commit", &[&text]);
+        };
+        focus(&second).await;
+        types(buffer.start_iter(), "pub ");
+        copies(&second, "pub let x = 1; // note").await;
+        types(buffer.end_iter(), " 2");
+        until("the longer range", || drawn(&second, "// note 2")).await;
+        copies(&second, "pub let x = 1; // note 2").await;
+        copies(&first, "let x = 1; // note").await;
+        assert!(drawn(&first, "// note").is_some());
+
+        first.close();
+        focus(&second).await;
+        types(buffer.end_iter(), " 3");
+        until("a range after the close", || drawn(&second, "// note 2 3")).await;
+        second.close();
+        end.set(true);
+    });
+    let linked = || {
+        Ok(Linked {
+            release: &release,
+            packages: vec![],
+            factories: &[],
+        })
+    };
+    let launch = Launch {
+        folder: Some(root.path()),
         ..Default::default()
     };
     provider_windows(app, plan, linked, launch).unwrap();

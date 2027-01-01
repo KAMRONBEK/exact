@@ -5,7 +5,7 @@ const LINKED_MOTION: bool = cfg!(feature = "uniform");
 #[derive(Default)]
 struct Options {
     #[cfg(feature = "notifications")]
-    reminders: Option<reminders::Receiver>,
+    reminders: Option<reminders::Clicks>,
     /// The numbers of `setAppBadge`, for the status item.
     #[cfg(all(feature = "notifications", feature = "tray"))]
     badges: Option<futures_channel::mpsc::UnboundedReceiver<u32>>,

@@ -62,3 +62,28 @@ fn seeded_collection_hears_once_that_a_text_is_cut() {
     );
     assert_eq!(saved, ["cut true"]);
 }
+
+/// The engine of a collection, which an account opens too, sizes a button by its title.
+#[test]
+fn seeded_a_button_beside_a_collection_is_as_wide_as_its_words() {
+    let project = tempfile::tempdir().unwrap();
+    let source = with_controls(
+        "",
+        r#"button "Copy" align-self="flex-start"
+        button "Check for an update" align-self="flex-start""#,
+    );
+    device(
+        project.path(),
+        &source,
+        LaunchUrl::default(),
+        |input, pages| {
+            let shown = wait_for(input, pages, |f| target(f, "Copy").is_some());
+            let width = |name| {
+                let button = shown.controls.iter().find(|c| c.name == name).unwrap();
+                button.rect.w
+            };
+            let (short, long) = (width("Copy"), width("Check for an update"));
+            assert!(short < long, "{short} and {long}");
+        },
+    );
+}

@@ -303,14 +303,50 @@ fn seeded_an_action_waits_for_the_focus_that_the_desktop_gives() {
             token: None,
         };
         let (input, actions) = std::sync::mpsc::channel();
-        let listener = receiver.listen(&window, input);
+        let hearing = Clicks::new(receiver).join(&window, input);
         let start = std::time::Instant::now();
         while actions.try_recv().is_err() {
             assert!(start.elapsed() < 5 * FOCUS, "no action");
             context.iteration(false);
         }
         assert_eq!(window.is_active(), !refused);
-        listener.abort();
+        drop(hearing);
         window.destroy();
     }
+}
+
+/// The desktop can open a window behind the one in use.
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_click_passes_over_a_window_that_nobody_used() {
+    let context = glib::MainContext::default();
+    let (_open, requests) = unbounded();
+    let clicks = Clicks::new(Receiver {
+        directory: PathBuf::new(),
+        requests,
+        app: None,
+        signal: None,
+        first: None,
+        token: None,
+    });
+    let (input, _actions) = std::sync::mpsc::channel();
+    let go_to = |window: &Window| {
+        window.present();
+        let start = std::time::Instant::now();
+        while !window.is_active() {
+            assert!(start.elapsed() < 5 * FOCUS, "no focus");
+            context.iteration(false);
+        }
+    };
+    let [used, behind, other_app] = std::array::from_fn(|_| Window::new());
+    go_to(&used);
+    let _first = clicks.clone().join(&used, input.clone());
+    let _second = clicks.clone().join(&behind, input);
+    go_to(&other_app);
+    assert!(!used.is_active());
+    let last = || clicks.0.last().unwrap().0;
+    assert!(last() == used);
+    go_to(&behind);
+    go_to(&other_app);
+    assert!(last() == behind);
 }

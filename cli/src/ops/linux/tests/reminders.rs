@@ -1,4 +1,4 @@
-use super::super::{api, compile};
+use super::super::{api, compile, providers};
 use super::open;
 
 const COLLECTION_REMINDER: &str = r#"use scheduleLocal as post from "@exact/notifications"
@@ -228,7 +228,7 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
         ];
         let mut refused = vec![("network", source.replace("component Notes:", network))];
         let another = "remind:\n    openWindow(path(\"home\"))";
-        refused.push(("openWindow", painted(&source).replace("remind:", another)));
+        let another = painted(&source).replace("remind:", another);
         let view = "type View = { width: number }\ncomponent Notes:\n  resource size = exactViewport() as shape View";
         let view = source
             .replace("component Notes:", view)
@@ -244,8 +244,11 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
             }
         }
         match collection {
-            true => refused.push(("exactPage", page)),
-            false => linked.push(page.replace("\"Remind\"", "(page.hasFocus ? \"Remind\" : \"\")")),
+            true => refused.extend([("exactPage", page), ("openWindow", another)]),
+            false => linked.extend([
+                page.replace("\"Remind\"", "(page.hasFocus ? \"Remind\" : \"\")"),
+                another,
+            ]),
         }
         for (part, variant) in refused {
             let reason = build(&variant)
@@ -272,6 +275,12 @@ fn seeded_linux_reminder_presenters_match_the_sdk() {
                     (with_commands, true),
                     "{variant}"
                 );
+                // Windows of one app post through one service.
+                let main = providers::main(root, &app, &plan);
+                let shared = api::opens_windows(&plan);
+                assert_eq!(main.contains("reminders = reminders"), shared, "{main}");
+                assert_eq!(main.contains("run_provider_windows("), shared, "{main}");
+                assert_eq!(main.contains("vec![reminders.package(),"), shared, "{main}");
             }
         }
         // A press copies a text and reads the clipboard beside a reminder.

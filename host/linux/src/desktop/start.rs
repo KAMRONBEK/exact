@@ -299,7 +299,7 @@ fn packaged(
 pub fn run_provider_windows(
     identity: [u8; 32],
     release: &[u8],
-    packages: fn() -> Result<Vec<crate::providers::Package>, String>,
+    packages: impl Fn() -> Result<Vec<crate::providers::Package>, String>,
     factories: &[views::Bindings],
 ) -> Result<(), String> {
     if super::try_headless_background()? {
@@ -676,23 +676,9 @@ pub(super) fn show_providers(
         return Ok(());
     };
     #[cfg(feature = "notifications")]
-    let (receiver, entry) = {
-        let mut entry = entry;
-        let service = flag.is_some_and(|flag| flag == "--dbus");
-        let receiver = if exact_module_schema::local::answers_reminders(&plan) {
-            let Some(receiver) = reminders::Receiver::register(&app, &plan, &mut entry, service)?
-            else {
-                return Ok(());
-            };
-            Some(receiver)
-        } else if service {
-            return Err(
-                "D-Bus activation requires a reminder with tapUrl or notificationclick.".into(),
-            );
-        } else {
-            None
-        };
-        (receiver, entry)
+    let Some((clicks, entry)) = register_clicks(&app, &plan, entry, flag)?
+    else {
+        return Ok(());
     };
     #[cfg(any(feature = "origin", feature = "commands"))]
     let commands = module_commands || row_commands;
@@ -725,7 +711,7 @@ pub(super) fn show_providers(
         options.editors = editors;
         #[cfg(feature = "notifications")]
         {
-            options.reminders = receiver;
+            options.reminders = clicks;
         }
         #[cfg(all(feature = "notifications", feature = "tray"))]
         {
@@ -764,7 +750,7 @@ pub(super) fn show_providers(
     let options = Options {
         settings: settings::open(&plan, || data_dir(&app)),
         #[cfg(feature = "notifications")]
-        reminders: receiver,
+        reminders: clicks,
         #[cfg(all(feature = "notifications", feature = "tray"))]
         badges,
         #[cfg(feature = "commands")]
@@ -820,6 +806,28 @@ pub(super) fn show_providers(
     result
 }
 
+/// What hears the clicks on the app's reminders, if it answers any, and where the app opens. `None`
+/// if a running copy has taken over.
+#[cfg(feature = "notifications")]
+fn register_clicks(
+    app: &api::App,
+    plan: &exact_plan::Plan,
+    mut entry: LaunchUrl,
+    flag: Option<std::ffi::OsString>,
+) -> Result<Option<(Option<reminders::Clicks>, LaunchUrl)>, String> {
+    let service = flag.is_some_and(|flag| flag == "--dbus");
+    if exact_module_schema::local::answers_reminders(plan) {
+        let receiver = reminders::Receiver::register(app, plan, &mut entry, service)?;
+        return Ok(receiver.map(|receiver| (Some(reminders::Clicks::new(receiver)), entry)));
+    }
+    if service {
+        return Err(
+            "D-Bus activation requires a reminder with tapUrl or notificationclick.".into(),
+        );
+    }
+    Ok(Some((None, entry)))
+}
+
 /// Opens the windows of an app with packages. `linked` makes what each of them links.
 #[cfg(all(feature = "providers", feature = "commands"))]
 pub(super) fn provider_windows<'a>(
@@ -854,26 +862,57 @@ pub(super) fn provider_windows<'a>(
     let Some(entry) = entry.first(&plan, dev)? else {
         return Ok(());
     };
+    #[cfg(feature = "notifications")]
+    let Some((clicks, entry)) = register_clicks(&app, &plan, entry, flag)?
+    else {
+        return Ok(());
+    };
     let answers = Answers::take(
         &mut app,
         #[cfg(feature = "app-code")]
         code,
     )?;
     open_fonts(&plan, folder)?;
-    // A development run returns to the place of its first window. The others open at their URL.
-    let nav = Cell::new(dev.then(|| data_dir(&app).ok()).flatten());
+    let nav = dev.then(|| data_dir(&app).ok()).flatten();
+    #[cfg(feature = "notifications")]
+    let clicked = reminders::Windows::new(clicks);
+    // The status item belongs to the first window and shows the number that any window sets.
+    #[cfg(all(feature = "notifications", feature = "tray"))]
+    let (badge, badges) = {
+        let (badge, badges) = unbounded();
+        (badge, Cell::new(Some(badges)))
+    };
     let first = Cell::new(Some(connected));
     let prepare = |options: &mut Options| {
         let connected = first.take().map_or_else(
             || linked().and_then(|linked| connect(&app, &plan, linked)),
             Ok,
         );
+        #[cfg(feature = "notifications")]
+        {
+            options.reminders = clicked.next(|| {
+                let again = register_clicks(&app, &plan, LaunchUrl::default(), None);
+                let again = again.inspect_err(|e| eprintln!("Reminders cannot open the app. {e}"));
+                again.ok()??.0
+            });
+        }
+        #[cfg(all(feature = "notifications", feature = "tray"))]
+        {
+            options.badges = badges.take();
+        }
         let calls = connected.map(|connected| {
             options.views = connected.views;
             options.editors = connected.editors;
-            connected.calls
+            #[cfg_attr(
+                not(all(feature = "notifications", feature = "tray")),
+                allow(unused_mut)
+            )]
+            let mut calls = connected.calls;
+            #[cfg(all(feature = "notifications", feature = "tray"))]
+            calls.tell_badges(badge.clone());
+            calls
         });
-        let (answers, nav) = (answers.clone(), nav.take());
+        let (answers, nav) = (answers.clone(), nav.clone());
         #[cfg(feature = "queries")]
         let workers = workers.clone();
         move |plan: &exact_plan::Plan, images: &mut api::Images| {

@@ -3600,9 +3600,9 @@ with reminders omit `rust.module.package`, and keep secrets only in the
 
 Every Linux app with reminders omits `app.ibc`, `host.linux.updates`,
 `host.linux.drawing` and live activity calls such as `startActivity`.
-Linux reminder windows also exclude `openWindow`, remote images, native views,
+Linux reminder windows also exclude remote images, native views,
 network requests other than those from an `app.ts` with `dataActor` and, with a
-collection, `exactPage`. The
+collection, `exactPage` and `openWindow`. The
 only other native modules they can use are the [clipboard](#exactclipboard)
 and [`@exact/login-item`](#exactlogin-item). They can also use
 [`decorations`](../docs/site/pages/contract-grammar.md#decorations), pointer
@@ -4137,7 +4137,7 @@ makes them [on the other platforms only](#call-a-package-on-some-platforms-only)
 
 A Linux app that makes either call has the
 [limits of Linux reminders](#exactnotifications). For example, it cannot use
-`openWindow` or network requests. To keep those, leave Linux out in the same way.
+native views or network requests. To keep those, leave Linux out in the same way.
 
 A refused permission fails the call with `PermissionDenied`. `app.ts` can catch
 it and tell the page:

@@ -99,10 +99,8 @@ impl<
         engine.set_native_button_sizing(true);
         engine.open(url).map_err(|refusal| format!("{refusal:?}"))?;
         #[cfg(feature = "app-code")]
-        if let Some(bytes) = backends
-            .0
-            .dev_nav_dir()
-            .and_then(crate::app_code::read_dev_nav)
+        if let Some(bytes) =
+            Self::saved_place(&engine, &backends.0).and_then(crate::app_code::read_dev_nav)
         {
             let _ = engine.restore_nav_snapshot(&bytes);
         }
@@ -113,6 +111,15 @@ impl<
             start: url.into(),
             ..Self::mounted(engine, backends, size)
         })
+    }
+
+    /// Where a development window keeps its place. The other windows open at their URL.
+    #[cfg(feature = "app-code")]
+    pub(super) fn saved_place<'a>(
+        engine: &CoreEngine<DATA, EDITS, ROUTES, SELECT>,
+        calls: &'a C,
+    ) -> Option<&'a std::path::Path> {
+        calls.dev_nav_dir().filter(|_| engine.session() == 1)
     }
 
     pub(crate) fn mounted(

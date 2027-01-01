@@ -3,8 +3,10 @@ use super::*;
 pub(super) use crate::providers::notifications::Tap;
 use crate::providers::notifications::{self, DESKTOP, INTERFACE, PATH};
 pub(super) use crate::providers::reminders::run;
+use futures_channel::mpsc::UnboundedReceiver;
 use gtk4::gio;
 use std::path::PathBuf;
+use std::rc::Weak;
 
 /// How long an action waits for the focus.
 const FOCUS: std::time::Duration = std::time::Duration::from_secs(1);
@@ -207,13 +209,6 @@ impl Receiver {
         gio::spawn_blocking(move || notifications::prune(&folder, installed))
     }
 
-    /// Give a new window the token of the launch, before the window is presented.
-    pub fn launch(&self, window: &Window) {
-        if let Some(token) = &self.token {
-            window.set_startup_id(token);
-        }
-    }
-
     /// The next click or plain activation, with its activation token.
     async fn next(&mut self) -> Option<(Option<Tap>, Option<String>)> {
         if let Some(tap) = self.first.take() {
@@ -237,27 +232,162 @@ impl Receiver {
         }
     }
 
-    pub fn listen(mut self, window: &Window, input: Sender<Action>) -> glib::JoinHandle<()> {
-        let window = window.downgrade();
-        glib::spawn_future_local(async move {
-            while let Some((tap, token)) = self.next().await {
-                let Some(window) = window.upgrade() else {
-                    break;
+    /// Bring each click to the window of `desk` that the person used last.
+    async fn serve(mut self, desk: Weak<Desk>, mut joined: UnboundedReceiver<()>) {
+        while let Some((tap, token)) = self.next().await {
+            let (window, input) = loop {
+                let Some(shown) = desk.upgrade() else {
+                    return;
                 };
-                // The desktop gives the focus for the token of the person's click.
-                if let Some(token) = token {
-                    window.set_startup_id(&token);
+                if let Some(last) = shown.last() {
+                    break last;
                 }
-                window.unminimize();
-                window.present();
-                if let Some(Tap::Run(_)) = tap {
-                    focused(&window).await;
+                drop(shown);
+                // The first window closed while another one opens.
+                if joined.next().await.is_none() {
+                    return;
                 }
-                if let Some(tap) = tap {
-                    let _ = input.send(Action::Reminder(tap));
-                }
+            };
+            // The desktop gives the focus for the token of the person's click.
+            if let Some(token) = token {
+                window.set_startup_id(&token);
             }
-        })
+            window.unminimize();
+            window.present();
+            if let Some(Tap::Run(_)) = tap {
+                focused(&window).await;
+            }
+            if let Some(tap) = tap {
+                let _ = input.send(Action::Reminder(tap));
+            }
+        }
+    }
+}
+
+/// Each window of the app holds this. The app leaves the bus with the last one.
+#[derive(Clone)]
+pub(super) struct Clicks(Rc<Desk>);
+
+struct Desk {
+    /// Until a window can hear a click.
+    receiver: RefCell<Option<(Receiver, UnboundedReceiver<()>)>>,
+    listener: Cell<Option<glib::JoinHandle<()>>>,
+    joined: UnboundedSender<()>,
+    /// The windows that can hear one, in the order in which the person used them.
+    windows: RefCell<Vec<(Window, Sender<Action>)>>,
+}
+
+impl Desk {
+    fn last(&self) -> Option<(Window, Sender<Action>)> {
+        let windows = self.windows.borrow();
+        let active = windows.iter().find(|(window, _)| window.is_active());
+        active.or(windows.last()).cloned()
+    }
+
+    fn used(&self, window: &Window) {
+        let mut windows = self.windows.borrow_mut();
+        if let Some(at) = windows.iter().position(|(own, _)| own == window) {
+            windows[at..].rotate_left(1);
+        }
+    }
+}
+
+impl Drop for Desk {
+    fn drop(&mut self) {
+        if let Some(listener) = self.listener.take() {
+            listener.abort();
+        }
+    }
+}
+
+impl Clicks {
+    pub fn new(receiver: Receiver) -> Self {
+        let (joined, joins) = unbounded();
+        Self(Rc::new(Desk {
+            receiver: RefCell::new(Some((receiver, joins))),
+            listener: Cell::default(),
+            joined,
+            windows: RefCell::default(),
+        }))
+    }
+
+    /// Give the first window the token of the launch, before the window is presented.
+    pub fn launch(&self, window: &Window) {
+        let mut receiver = self.0.receiver.borrow_mut();
+        if let Some(token) = receiver.as_mut().and_then(|(own, _)| own.token.take()) {
+            window.set_startup_id(&token);
+        }
+    }
+
+    /// `window` has its first frame, so it can hear a click until this is dropped.
+    pub fn join(self, window: &Window, input: Sender<Action>) -> Hearing {
+        let desk = &self.0;
+        {
+            // The desktop can open a window behind the one in use.
+            let mut windows = desk.windows.borrow_mut();
+            let at = if window.is_active() { windows.len() } else { 0 };
+            windows.insert(at, (window.clone(), input));
+        }
+        let _ = desk.joined.unbounded_send(());
+        if let Some((receiver, joined)) = desk.receiver.take() {
+            let serve = receiver.serve(Rc::downgrade(desk), joined);
+            desk.listener.set(Some(glib::spawn_future_local(serve)));
+        }
+        let weak = Rc::downgrade(desk);
+        let handler = window.connect_is_active_notify(move |window| {
+            if let Some(desk) = weak.upgrade().filter(|_| window.is_active()) {
+                desk.used(window);
+            }
+        });
+        Hearing {
+            window: window.clone(),
+            handler: Some(handler),
+            clicks: self,
+        }
+    }
+}
+
+/// The clicks for each window that opens.
+#[cfg(feature = "commands")]
+pub(super) struct Windows {
+    first: Cell<Option<Clicks>>,
+    desk: RefCell<Weak<Desk>>,
+}
+
+#[cfg(feature = "commands")]
+impl Windows {
+    pub fn new(first: Option<Clicks>) -> Self {
+        let desk = first.as_ref().map(|clicks| Rc::downgrade(&clicks.0));
+        Self {
+            first: Cell::new(first),
+            desk: RefCell::new(desk.unwrap_or_default()),
+        }
+    }
+
+    /// An action can open a window while the last one closes, when the app has left the bus. Then
+    /// `register` brings it back.
+    pub fn next(&self, register: impl FnOnce() -> Option<Clicks>) -> Option<Clicks> {
+        let shown = self.desk.borrow().upgrade().map(Clicks);
+        let next = self.first.take().or(shown).or_else(register)?;
+        self.desk.replace(Rc::downgrade(&next.0));
+        Some(next)
+    }
+}
+
+/// A window that hears clicks.
+pub(super) struct Hearing {
+    window: Window,
+    handler: Option<glib::SignalHandlerId>,
+    clicks: Clicks,
+}
+
+impl Drop for Hearing {
+    fn drop(&mut self) {
+        if let Some(handler) = self.handler.take() {
+            self.window.disconnect(handler);
+        }
+        let mut windows = self.clicks.0.windows.borrow_mut();
+        windows.retain(|(window, _)| *window != self.window);
     }
 }
 

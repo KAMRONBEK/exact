@@ -378,3 +378,54 @@ fn a_run_paints_the_box_that_it_reports_from_the_corner_of_the_page() {
     let text = paragraph.first_child().and_downcast::<Label>().unwrap();
     assert!(gtk4::test_accessible_has_property(&text, label));
 }
+
+/// The words that a button shows in a label of its own.
+fn caption(widget: &Widget) -> Option<Label> {
+    let children = std::iter::successors(widget.first_child(), |w| w.next_sibling());
+    let here = widget.clone().downcast().ok();
+    here.or_else(|| children.into_iter().find_map(|w| caption(&w)))
+}
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn seeded_a_button_shows_all_its_words_where_it_has_room() {
+    let words = [
+        "Copy",
+        "New window",
+        "Check for an update",
+        "Wi-Fi",
+        "AV To",
+    ];
+    let looks = [
+        "",
+        "font-size=13 font-weight=700",
+        "font-size=20",
+        "font-family=\"monospace\"",
+        "padding=0",
+    ];
+    // A fraction of a pixel in the place of a button must not cost it a letter.
+    let all = || {
+        words
+            .iter()
+            .flat_map(|word| looks.map(|look| (*word, look)))
+    };
+    let buttons = all().enumerate().map(|(i, (word, look))| {
+        let left = i as f32 * 0.3;
+        format!("      button \"{word}\" {look} margin-left={left} testId=\"b{i}\"\n")
+    });
+    let symbol = "      button testId=\"symbol\":\n        image \"symbol:star\" alt=\"\"\n        text \"New window\"\n";
+    let shown = Shown::open(&(buttons.collect::<String>() + symbol));
+    let check = |id: &str, word: &str| {
+        let label = caption(&shown.widget(id)).unwrap();
+        assert_eq!(label.text(), word, "{id}");
+        assert!(!label.layout().is_ellipsized(), "{id}: {word}");
+        shown.controls[id].1.w
+    };
+    let widths: Vec<_> = all()
+        .enumerate()
+        .map(|(i, (word, _))| check(&format!("b{i}"), word))
+        .collect();
+    check("symbol", "New window");
+    // A longer title makes a wider button.
+    assert!(widths[0] < widths[looks.len()] && widths[looks.len()] < widths[2 * looks.len()]);
+}

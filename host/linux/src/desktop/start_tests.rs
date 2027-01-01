@@ -251,15 +251,17 @@ fn button(window: &Window, text: &str) -> gtk4::Button {
 }
 
 async fn focus(window: &Window) {
-    let title = window.title().unwrap();
-    let search = ["search", "--sync", "--onlyvisible", "--name"];
-    let mut focus = std::process::Command::new("xdotool")
-        .args(search)
-        .args([&*title, "windowfocus"])
-        .spawn()
-        .unwrap();
-    until("focus", || window.is_active().then_some(())).await;
-    focus.wait().unwrap();
+    let title = format!("^{}$", window.title().unwrap());
+    // X11 refuses the focus to a window that is not on the display yet.
+    until("focus", || {
+        let mut asked = std::process::Command::new("xdotool")
+            .args(["search", "--onlyvisible", "--name", &title, "windowfocus"])
+            .spawn()
+            .unwrap();
+        asked.wait().unwrap();
+        window.is_active().then_some(())
+    })
+    .await;
 }
 
 /// The address of a service that answers one request in this process.

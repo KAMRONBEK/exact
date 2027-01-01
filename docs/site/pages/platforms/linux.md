@@ -545,6 +545,36 @@ No Linux service keeps a schedule for an app. The app keeps its reminders with `
 
 [Local reminders](../../../@main/modules/PACKAGES.md#remind-at-a-set-time) lists the rules of every host and what a click does [after exit](../../../@main/modules/PACKAGES.md#hear-a-reminder-tap).
 
+### Show reminders from several windows
+
+The windows of an app share its reminders. Here each window can post the reminder or take it back, whichever of them posted it:
+
+```contract
+use scheduleLocal, cancelLocal, notificationclick, NotificationEvent from "@exact/notifications"
+routes nav:
+  home "/"
+component App:
+  state answer = "No answer yet"
+  action ask:
+    scheduleLocal(id="water", title="Water the plants")
+  action stop:
+    cancelLocal(id="water")
+  action another:
+    openWindow(path("home"), reuse=false)
+  action answered(e: NotificationEvent):
+    answer = `${e.id} was clicked`
+  view:
+    column gap=8 notificationclick=answered:
+      text answer
+      button "Ask now" press=ask
+      button "Stop" press=stop
+      button "New window" press=another
+```
+
+A click on the notification brings forward the window that the person used last, and only that window runs `answered`. A reminder stays when the window that set it closes, and one with `at` or `daily` shows at its time while any window is open.
+
+An app with a collection or an account has one window on Linux.
+
 ## Show a sidebar
 
 An app that puts [its own controls in a sidebar](../navigation.md#tabs) with `aside toolbarPlacement="sidebar"` needs presenters with the `custom-sidebar` feature. Install the core presenters again with it:

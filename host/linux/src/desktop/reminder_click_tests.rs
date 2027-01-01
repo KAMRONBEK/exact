@@ -322,9 +322,22 @@ fn run_with(
         ..Default::default()
     };
     Package::with_reminders(&schema, |package| {
+        let package = wrap(package).with_permission(crate::providers::allowed);
+        #[cfg(feature = "commands")]
+        if api::opens_windows(&plan) {
+            let shared = package.shared();
+            let linked = || {
+                Ok(Linked {
+                    release: &release,
+                    packages: vec![shared.package()],
+                    factories: &[],
+                })
+            };
+            return provider_windows(app, plan, linked, launch);
+        }
         let linked = Linked {
             release: &release,
-            packages: vec![wrap(package).with_permission(crate::providers::allowed)],
+            packages: vec![package],
             factories: &[],
         };
         show_providers(app, plan, linked, launch)
@@ -434,6 +447,10 @@ fn seeded_a_reminder_click_runs_the_root_action_of_a_collection_once() {
 #[cfg(feature = "clipboard")]
 #[path = "reminder_time_tests.rs"]
 mod times;
+
+#[cfg(all(feature = "clipboard", feature = "commands"))]
+#[path = "reminder_windows_tests.rs"]
+mod windows;
 
 /// The window of an app without a clipboard follows its focus for this call alone. The portal of
 /// this test has no notification server beside it, so nothing shows a reminder.

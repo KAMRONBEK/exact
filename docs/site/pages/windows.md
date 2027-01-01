@@ -164,7 +164,7 @@ Each window has its own `nav`, state and tasks. The host and the kind of [collec
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iPhone and iPad, local collection.** The app has one window. `exact check ios` refuses `routes` and `openWindow` beside the collection.
 - **Android.** One window at a time holds the records. A second window shows an error and closes when the person dismisses it.
-- **Linux.** The app has one window. `exact check linux` refuses `openWindow` beside a local collection or an account collection.
+- **Linux.** An app with a local collection or an account collection has one window, and `exact check linux` refuses `openWindow` in it. Windows without a collection [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
 [Check which hosts run it](data.md#check-which-hosts-run-it) lists the other limits of a collection and the hosts that refuse one.
 
@@ -200,7 +200,7 @@ component App:
       button "New window" press=another
 ```
 
-Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `openWindow` in an app with [reminders](platforms/linux.md#show-a-reminder), a collection or an account.
+Add the grant `clipboard.write` to `app.json`. On Linux, `exact check` refuses `openWindow` in an app with a collection or an account.
 
 ### Share an account between windows
 

@@ -231,6 +231,7 @@ pub(super) fn open_collecting(
         },
     )?;
     engine.engine_mut().deliver_list_seeks();
+    engine.engine_mut().set_native_button_sizing(true);
     #[cfg(feature = "uniform")]
     uniform::measure(engine.engine_mut());
     Ok(engine)
