@@ -21,9 +21,11 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
+mod handlers;
 mod routing;
 mod timers;
 mod tree;
+pub(crate) use handlers::{omit_inert, visit_actions};
 pub(crate) use routing::{RouteArms, RouterCache};
 pub(crate) use timers::Timers;
 pub(crate) use tree::Place;
@@ -1327,48 +1329,8 @@ impl<'p> Plan<'p> {
 
     pub(crate) fn action_targets(&self, pending: Vec<ActionsId>) -> Vec<ActionsId> {
         let mut targets = Vec::new();
-        self.visit_actions(pending, |id, _| targets.extend(id));
+        visit_actions(self, pending, |id, _| targets.extend(id));
         targets
-    }
-
-    /// Visit each action body once, and each argument a caller binds to an action prop.
-    /// The id belongs to the action. Bound arguments have none.
-    pub(crate) fn visit_actions(
-        &self,
-        mut pending: Vec<ActionsId>,
-        mut emit: impl FnMut(Option<ActionsId>, Code),
-    ) {
-        let mut seen = BTreeSet::new();
-        while let Some(action) = pending.pop() {
-            if !seen.insert(action.0) {
-                continue;
-            }
-            if let Some((def, slot)) = self.component_action_prop(action) {
-                let frames = self
-                    .component_use_frames
-                    .iter()
-                    .filter(|f| self.component_use(f.use_id).def == def);
-                for id in frames.filter_map(|f| f.action_args.iter().nth(slot as usize)) {
-                    let passed = self.component_use_action(id);
-                    for arg in passed.curried.iter() {
-                        emit(None, self.arg(arg).expr);
-                    }
-                    pending.push(passed.target);
-                }
-            } else {
-                let body = self.action(action).body;
-                emit(Some(action), body);
-                let bytes = self.code(body);
-                if bytes.contains(&(Opcode::CallActionProp as u8)) {
-                    let calls = exact_plan::bytecode::instructions(bytes).map(Result::unwrap);
-                    pending.extend(
-                        calls
-                            .filter(|i| i.op == Opcode::CallActionProp)
-                            .map(|i| ActionsId(i.args[0] as u32)),
-                    );
-                }
-            }
-        }
     }
 
     /// Whether the page's markup can hold a popover that hears `toggle`, which a reader can open

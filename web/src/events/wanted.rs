@@ -14,6 +14,58 @@ pub(crate) fn kinds(plan: &Plan) -> Vec<EventKind> {
     }
     kinds
 }
+
+/// An empty handler can still prevent a default, stop a bubbling event such as
+/// `wheel`, or change how another handler runs. It also stays where the build can
+/// refuse the event on this element.
+pub(crate) fn passive(plan: &Plan, node: &NodesRow, event: EventKind, row: Lowered) -> bool {
+    use exact_kernel_style::NodeType;
+    use EventKind as E;
+    if node.node_type == NodeType::WebView as u8 {
+        return false;
+    }
+    match row.attachment {
+        Attachment::Frame
+        | Attachment::Hover
+        | Attachment::Resize
+        | Attachment::Truncation
+        | Attachment::Intersection
+        | Attachment::Window
+        | Attachment::DownCapture => true,
+        // The build refuses `reachstart` on a list without a window.
+        Attachment::Edge => event == E::Reachend,
+        // The `cancel` of a file input bubbles, unlike the one of a dialog.
+        Attachment::Listener if event == E::Cancel => {
+            !(plan.nodes.iter()).any(|node| exact_core_plan::file_input(plan, &node))
+        }
+        Attachment::Listener => matches!(
+            event,
+            E::Scrollend
+                | E::Scrollsnapchange
+                | E::Focus
+                | E::Blur
+                | E::Fullscreenchange
+                | E::Close
+                | E::Toggle
+        ),
+        // The build refuses `error` beside `drop`.
+        Attachment::Media => {
+            [NodeType::Image as u8, NodeType::Video as u8].contains(&node.node_type)
+                && !(event == E::Error && handles(plan, node, E::Drop))
+        }
+        // A down paired with an end tracks a press outside the element.
+        // Adding a move lets a drag suppress the click.
+        Attachment::Pointer => match event {
+            E::Pointerdown => {
+                !handles(plan, node, E::Pointerup) && !handles(plan, node, E::Pointercancel)
+            }
+            E::Pointerup | E::Pointercancel => !handles(plan, node, E::Pointerdown),
+            _ => false,
+        },
+        _ => false,
+    }
+}
+
 /// The names of the media events that the document sends to `node`. The events of a native view
 /// and of a canvas come from their modules, and `error` of a file input from the picker's script.
 pub(crate) fn media(plan: &Plan, node: &NodesRow) -> Vec<&'static str> {

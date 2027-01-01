@@ -118,6 +118,38 @@ component App:
 - **Translated text.** In the [texts example](../apps/web-fixture/texts), the HTML carries the base table's text. The page tries `navigator.languages` in order, matching each tag before moving on to the next. For example, it tries `de-AT` and then `de` before considering a second language. When a different `strings/<locale>.json` table matches, the page fetches `/exact-texts/<locale>.json` from the site root and updates the labels. The file also has the date and number formats of that language, so the startup script has neither the texts nor the formats of another language. A page requests a language when it first shows it. With at least 4 KB of base texts, [each view loads its own](../docs/site/pages/contract.md#translated-text). An app with `host.web.offline` also downloads the files of every language when it installs its offline copy. By default the page follows `languagechange`. To [add a language picker](../docs/site/pages/contract.md#translated-text) to a live standalone page, call `setLocale("de")` in an action. This choice overrides the browser language until `setLocale("")` clears it. When browser storage is available, the page saves the choice for new tabs and each tab keeps its own language on reload. A page that uses only `exactTime().resolvedLocale` to choose its text follows the same selection without fetching messages. The document's `lang` changes with the labels. If any table reads right to left, `dir` follows the selected table. An embedded page or fragment that switches tables sets both attributes on its own root. With one table, set them on the mount element. A key the selected table lacks shows the base text, so a `de-AT` browser shows `Add`. Deploy the `exact-texts/` files with the pages. To see an edit of a translation without a reload, follow [edit a translation while the page runs](REFERENCE.md#edit-a-translation-while-the-page-runs).
 - **Data layers and `app.ts`.** The [web data guide](DATA.md) covers declared sources, porting TypeScript logic, routed saves and recovery. Use [typed runs for a feed](DATA.md#formatted-replies-and-ordered-history) or [live Markdown for a selected document or a keyed transcript](DATA.md#preview-a-selected-markdown-document). The [streaming example](DATA.md#follow-a-declared-stream) receives ordered events on one connection.
 
+Keep `children` in one place when a shared scroller uses different events on Android and the web. This panel reads offsets on Android. On the web it watches the last pixel of the list. The web build leaves out the `scroll` listener and its frame callback because the only statement in `moved` runs on Android.
+
+```contract
+type Page = { platform: string }
+
+component App:
+  view:
+    ScrollPanel():
+      for n in range(20) key=n:
+        text `Note ${n + 1}` height=32 flex-shrink=0
+
+component ScrollPanel:
+  slot
+  resource page = exactPage() as shape Page
+  state more = true
+  action moved(x: number, y: number, e: ScrollEvent):
+    if page.platform == "android":
+      more = y + e.clientHeight < e.scrollHeight
+  action seen(e: IntersectionObserverEntry):
+    more = !e.isIntersecting
+  view:
+    column:
+      scroll height=160 scroll=moved:
+        children
+        if page.platform == "web":
+          view height=1 flex-shrink=0 intersect=seen
+      if more:
+        text "More below"
+```
+
+The same rule applies to `scrollend`, `scrollsnapchange`, `resize`, `intersect` and other events that only report a change. For an action prop, Exact checks every caller. If any caller supplies an action that can run on the web, the component keeps its listener. A condition that depends on state also keeps the listener. So does an explicit argument on the binding or the action prop, because evaluating it can fail.
+
 ## Read the browser clock and color scheme
 
 - **Clock (`exactTime()`).** Declare `resource clock = exactTime()` in a standalone page. In an action, `clock.epochAtZero + performanceNow()` gives the current Unix time in milliseconds (one elapsed sample per action). The clock also provides `utcOffset` (minutes east of UTC), `locale`, `formatLocale`, `resolvedLocale` (the selected strings table, or the browser’s language without tables), `direction` (`"ltr"` or `"rtl"`, as the document’s `dir`), `timeZone`, `firstDayOfWeek` (1 for Monday to 7 for Sunday, from `formatLocale`, or 7 if the browser has no week data) and a random `seed` shared by the page’s clock declarations. The [dates and days recipe](../contract/reference/docs/recipes/dates-and-days.md) builds a week from `firstDayOfWeek`. For a heading such as “Tomorrow”, use `formatDay(then, now, clock.timeZone, "section")`. Each Unix timestamp in milliseconds gets the offset of the zone at that time, so the day stays right when the clocks change. The web supports all [four day label styles](../docs/site/pages/contract.md#the-date). The functions for dates, times and numbers follow the selected [strings table](../docs/site/pages/contract.md#translated-text), or en-US without tables.

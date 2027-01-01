@@ -235,7 +235,7 @@ fn codes(plan: &Plan, handler: &HandlersRow) -> Vec<Code> {
 
 fn bodies(plan: &Plan, actions: Vec<ActionsId>) -> Vec<Code> {
     let mut codes = Vec::new();
-    plan.visit_actions(actions, |_, code| codes.push(code));
+    crate::plan::visit_actions(plan, actions, |_, code| codes.push(code));
     codes
 }
 
