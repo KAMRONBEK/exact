@@ -13,8 +13,8 @@ const BUNDLED: &[&str] = &["assets", "deck"];
 
 /// Literal bundled paths, and SVG image files checked by the native parser
 /// (LLP 1011.001 D5), once per place written.
-pub(crate) fn check(
-    view: &[Node],
+pub(crate) fn check<'a>(
+    view: impl Iterator<Item = &'a Node>,
     root: &Path,
     native: bool,
     mut reads: Option<&mut crate::LowerReads>,
@@ -394,8 +394,11 @@ impl<'a> Scope<'a> {
     }
 }
 
-fn sources(view: &[Node], mut visit: impl FnMut(&'static str, String, Span)) {
-    for node in Node::walk(view) {
+fn sources<'a>(
+    view: impl Iterator<Item = &'a Node>,
+    mut visit: impl FnMut(&'static str, String, Span),
+) {
+    for node in view {
         media(node, |what, value| {
             literals(value, &mut |source, span| visit(what, source, span))
         });

@@ -82,6 +82,9 @@ pub(crate) fn err_dependent<T>(
 pub(crate) struct Sink {
     pub(crate) errors: Vec<TypeError>,
     pub(crate) holes: BTreeMap<Span, HoleInfo>,
+    #[cfg(test)]
+    pub(crate) view_nodes: usize,
+    pub(crate) visits: crate::visits::Visits,
     pub(crate) surfaces: Option<SurfaceArguments>,
 }
 

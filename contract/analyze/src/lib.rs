@@ -283,7 +283,13 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
         };
         errors.extend(check_view(&c.view, &scope, &view));
     }
-    errors.extend(check_controls(&expanded.root.view, false).err());
+    let nodes = &expanded.root.view;
+    let repeated = Node::repeated_lists(nodes, expanded.repeats);
+    let mut controls = repeated
+        .into_iter()
+        .map(|list| (list, [false; 2]))
+        .collect();
+    errors.extend(check_controls(nodes, false, &mut controls).err());
     errors.extend(arity::check(file, types, &expanded.root).err());
     errors.extend(read_after_assign(checked));
     if errors.is_empty() {
@@ -660,7 +666,16 @@ fn check_handler(
 }
 
 // Check the expanded tree: a component can supply a canvas's controls.
-fn check_controls(nodes: &[Node], in_canvas: bool) -> Result<(), AnalyzeError> {
+fn check_controls(
+    nodes: &[Node],
+    in_canvas: bool,
+    read: &mut std::collections::HashMap<*const Node, [bool; 2]>,
+) -> Result<(), AnalyzeError> {
+    if let Some(seen) = read.get_mut(&nodes.as_ptr()) {
+        if std::mem::replace(&mut seen[usize::from(in_canvas)], true) {
+            return Ok(());
+        }
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -678,16 +693,45 @@ fn check_controls(nodes: &[Node], in_canvas: bool) -> Result<(), AnalyzeError> {
                         );
                     }
                 }
-                check_controls(children, in_canvas || tag == "canvas")?;
+                check_controls(children, in_canvas || tag == "canvas", read)?;
             }
             node => {
                 for list in node.child_lists() {
-                    check_controls(list, in_canvas)?;
+                    check_controls(list, in_canvas, read)?;
                 }
             }
         }
     }
     Ok(())
+}
+
+#[test]
+fn shared_controls_are_checked_inside_and_outside_a_canvas() {
+    let file = contract_syntax::parse(
+        r#"component App
+  view
+    column
+      canvas
+        button action="go"
+      row
+        text "here"
+"#,
+    )
+    .unwrap();
+    let mut nodes = file.components[0].view.clone();
+    let [Node::Element { children, .. }] = nodes.as_mut_slice() else {
+        unreachable!()
+    };
+    let [Node::Element {
+        children: buttons, ..
+    }, Node::Element { children: row, .. }] = children.as_mut_slice()
+    else {
+        unreachable!()
+    };
+    row.clone_from(buttons);
+    let mut read = std::collections::HashMap::from([(buttons.as_ptr(), [false; 2])]);
+    let error = check_controls(&nodes, false, &mut read).unwrap_err();
+    assert_eq!(error.id, "analyze-control-parent");
 }
 
 /// Advice for reactive resource arguments that depend on the frame clock.

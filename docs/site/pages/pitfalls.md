@@ -568,7 +568,28 @@ A line with `components` and `fills` tells what multiplies. For four `Frame`s ar
 EXACT_FRAMING_PROGRESS {"provisional":true,"expanded":"App","sites":78,"held":15,"instances":32,"components":[{"name":"Counter","instances":16},{"name":"Frame","instances":15}],"fills":[{"source_id":0,"line":9,"col":15,"copies":15},{"source_id":0,"line":8,"col":13,"copies":7},{"source_id":0,"line":7,"col":11,"copies":3},{"source_id":0,"line":6,"col":9,"copies":1}],"rss_mib":57}
 ```
 
-`sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply. When two branches differ only in style, draw `children` once and put the condition on the attribute, as in `column padding=(wide ? 24 : 12):`.
+`sites` counts the places on the page and `held` those with nodes of their own. `components` has the components with the most places, and `fills` the lines that were drawn most often. If `sites` is far more than your source has, later phases can need that many copies. A line with `site_product`, before `check`, names the nested calls that multiply.
+
+When `held` is much smaller than `sites`, several branches share the same content. The compiler checks its types once where the names and types in scope agree. It also checks each shared style input once. A plan can still grow with `sites` because each branch can mount its own state and actions. Compare `nodes` after `check` and after `lower` to see the difference.
+
+When only the padding changes and the content should keep its state, put the condition on the column. This keeps one place for the button in the plan.
+
+```contract
+component App:
+  state wide = false
+  action toggle:
+    wide = !wide
+  view:
+    Frame(wide=wide):
+      button press=toggle:
+        text "Change padding"
+
+component Frame(wide: bool):
+  slot
+  view:
+    column padding=(wide ? 24 : 12):
+      children
+```
 
 For example, if a call passes `Choice(on=true)` and its view branches on `if on:`, the compiler checks both arms. At `prune` it releases the full view and action bodies before expanding the chosen arm. A second `lower` after `prune` builds the smaller candidate. An error in the other arm still stops the build.
 

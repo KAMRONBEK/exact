@@ -112,7 +112,7 @@ component Box
         let mut checked = contract_types::check(&file, crate::tags::style).unwrap();
         let mut ft = FileTokens::new(&file);
         let view = &mut checked.expanded.root.view;
-        let carried = carries(view, &ft);
+        let carried = carries(Node::walk(view), &ft);
         if !pad.contains("var(") {
             assert!(ft.own.get().is_none() && ft.tokens.get().is_none());
         }

@@ -11,8 +11,8 @@ use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether an element in the view takes its name or its description from other elements.
-pub(crate) fn has_reference(nodes: &[Node], describes: bool) -> bool {
-    Node::walk(nodes).any(|node| refers(node, describes))
+pub(crate) fn has_reference(full: &Expanded, describes: bool) -> bool {
+    crate::repeats::held(full).any(|node| refers(node, describes))
 }
 
 fn refers(node: &Node, describes: bool) -> bool {
@@ -29,7 +29,7 @@ impl crate::Lowerer<'_> {
     pub(super) fn scene_view<'n>(&self, nodes: &'n [Node]) -> Cow<'n, [Node]> {
         let describes = describes(self.cx.shortcut_platform);
         let mut view = Cow::Borrowed(nodes);
-        if self.cx.native_scene && has_reference(nodes, describes) {
+        if self.cx.native_scene && Node::walk(nodes).any(|node| refers(node, describes)) {
             bind(
                 view.to_mut(),
                 0,
@@ -53,7 +53,7 @@ impl crate::Lowerer<'_> {
         full: &Expanded,
     ) -> BTreeSet<String> {
         let describes = describes(self.cx.shortcut_platform);
-        if kept.is_empty() || !self.cx.native_scene || !has_reference(&full.root.view, describes) {
+        if kept.is_empty() || !self.cx.native_scene || !has_reference(full, describes) {
             return BTreeSet::new();
         }
         Calls::read(called, kept, full, describes).apart
@@ -65,7 +65,7 @@ impl crate::Lowerer<'_> {
 /// expanded. The page has one call of such a component expanded, which shows the IDs that the body
 /// writes, but not those that the other calls pass.
 pub(crate) fn is_hidden(file: &File, full: &Expanded, describes: bool) -> bool {
-    if full.unexpanded.is_empty() || !has_reference(&full.root.view, describes) {
+    if full.unexpanded.is_empty() || !has_reference(full, describes) {
         return false;
     }
     let called = reached(file, &full.unexpanded);

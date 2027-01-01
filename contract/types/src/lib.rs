@@ -99,6 +99,7 @@ pub mod strings;
 /// Cross-host URL-scheme admission table (LLP 1191 D2.4).
 pub mod url;
 mod uses;
+mod visits;
 mod vnext;
 pub use vnext::{visit_commands, visit_scoped};
 

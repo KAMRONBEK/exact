@@ -1,6 +1,7 @@
 //! Type diagnostics and component checks that require recursive traversal.
 
 use super::{err, infer, ComponentTypes, Ref, Scope, Shapes, Sink, Ty, TypeError, Types};
+use crate::visits::{Repeats, Visits};
 use contract_syntax::{
     class, Attr, Component, Expr, File, Node, Owner, Span, TypeExpr, UnOp, HOST_COMMANDS,
 };
@@ -354,6 +355,7 @@ fn owner_scopes(
     c: &Component,
     ct: &ComponentTypes,
     types: &Types,
+    repeats: &Repeats,
 ) -> (BTreeMap<(u32, u8), Scope>, bool) {
     let mut scopes = BTreeMap::new();
     let complete = collect_owner_scopes(
@@ -361,6 +363,7 @@ fn owner_scopes(
         &types.component_scope(c, ct),
         &types.shapes,
         &mut scopes,
+        &mut Visits::new(repeats),
     );
     (scopes, complete)
 }
@@ -371,11 +374,12 @@ pub(super) fn owned_scopes(
     ct: &ComponentTypes,
     types: &Types,
     owners: &[Owner],
+    repeats: &Repeats,
 ) -> BTreeMap<(u32, u8), Scope> {
     if !owners.iter().any(|o| matches!(o, Owner::Arm { .. })) {
         return BTreeMap::new();
     }
-    owner_scopes(c, ct, types).0
+    owner_scopes(c, ct, types, repeats).0
 }
 
 /// Infer each lifted child state's initializer where its instance is
@@ -386,15 +390,15 @@ pub(super) fn infer_owned_state_initializers(
     c: &Component,
     ct: &mut ComponentTypes,
     types: &Types,
-    owners: Option<&[Owner]>,
+    expansion: &crate::component::Expansion,
 ) -> Result<(), TypeError> {
-    let Some(owners) = owners else {
+    let Some(owners) = expansion.owners else {
         return Ok(());
     };
     if owners.iter().all(|o| *o == Owner::Root) {
         return Ok(());
     }
-    let (scopes, complete) = owner_scopes(c, ct, types);
+    let (scopes, complete) = owner_scopes(c, ct, types, &expansion.repeats);
     let mut names = Vec::with_capacity(c.props.len() + c.injects.len());
     for (i, p) in c.props.iter().enumerate() {
         names.push((p.name.clone(), Ref::Prop(i as u32), ct.props[i].clone()));
@@ -481,12 +485,16 @@ fn collect_owner_scopes(
     scope: &Scope,
     shapes: &Shapes,
     scopes: &mut BTreeMap<(u32, u8), Scope>,
+    visits: &mut Visits,
 ) -> bool {
+    if !visits.first(nodes, scope) {
+        return true;
+    }
     let mut complete = true;
     for node in nodes {
         match node {
             Node::Element { children, .. } | Node::Use { children, .. } => {
-                complete &= collect_owner_scopes(children, scope, shapes, scopes);
+                complete &= collect_owner_scopes(children, scope, shapes, scopes, visits);
             }
             Node::Children { .. } => {}
             Node::When {
@@ -497,8 +505,8 @@ fn collect_owner_scopes(
             } => {
                 scopes.insert((*tag, 0), scope.clone());
                 scopes.insert((*tag, 1), scope.clone());
-                complete &= collect_owner_scopes(then, scope, shapes, scopes);
-                complete &= collect_owner_scopes(otherwise, scope, shapes, scopes);
+                complete &= collect_owner_scopes(then, scope, shapes, scopes, visits);
+                complete &= collect_owner_scopes(otherwise, scope, shapes, scopes, visits);
             }
             Node::Each {
                 tag,
@@ -517,7 +525,9 @@ fn collect_owner_scopes(
                     scope,
                     shapes,
                     scopes,
-                    &mut collect_owner_scopes,
+                    &mut |body, inner, shapes, scopes| {
+                        collect_owner_scopes(body, inner, shapes, scopes, visits)
+                    },
                 );
             }
             Node::Match {
@@ -533,8 +543,8 @@ fn collect_owner_scopes(
                     complete = false;
                     continue;
                 };
-                complete &= collect_owner_scopes(&some.1, &inner, shapes, scopes);
-                complete &= collect_owner_scopes(none, &none_scope, shapes, scopes);
+                complete &= collect_owner_scopes(&some.1, &inner, shapes, scopes, visits);
+                complete &= collect_owner_scopes(none, &none_scope, shapes, scopes, visits);
             }
             Node::MatchArms {
                 tag,
@@ -551,7 +561,9 @@ fn collect_owner_scopes(
                     scope,
                     shapes,
                     scopes,
-                    &mut collect_owner_scopes,
+                    &mut |body, inner, shapes, scopes| {
+                        collect_owner_scopes(body, inner, shapes, scopes, visits)
+                    },
                 );
             }
             Node::Let {
@@ -560,10 +572,10 @@ fn collect_owner_scopes(
                 let ty = scope.probe(value, shapes).unwrap_or(Ty::Unknown);
                 let mut inner = scope.clone();
                 inner.push(vec![(name.clone(), Ref::Local(0), ty)]);
-                complete &= collect_owner_scopes(body, &inner, shapes, scopes);
+                complete &= collect_owner_scopes(body, &inner, shapes, scopes, visits);
             }
             Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                complete &= collect_owner_scopes(body, scope, shapes, scopes);
+                complete &= collect_owner_scopes(body, scope, shapes, scopes, visits);
             }
             Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
         }
@@ -978,6 +990,13 @@ fn check_view_cond(cond: &Expr, scope: &Scope, shapes: &Shapes, sink: &mut Sink)
 /// region whose subject does not type has no scope for its body, which is
 /// then left to the next run.
 pub(super) fn check_view(nodes: &[Node], scope: &Scope, shapes: &Shapes, sink: &mut Sink) {
+    if !sink.visits.first(nodes, scope) {
+        return;
+    }
+    #[cfg(test)]
+    {
+        sink.view_nodes += nodes.len();
+    }
     for n in nodes {
         match n {
             Node::Children { .. } => {}

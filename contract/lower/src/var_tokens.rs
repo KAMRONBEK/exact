@@ -400,8 +400,8 @@ pub(crate) fn carry_view(view: &mut [Node], file: &FileTokens<'_>) {
 }
 
 /// Whether [`carry`] changes `view`.
-pub(crate) fn carries(view: &[Node], file: &FileTokens<'_>) -> bool {
-    Node::walk(view).any(|node| match node {
+pub(crate) fn carries<'a>(mut view: impl Iterator<Item = &'a Node>, file: &FileTokens<'_>) -> bool {
+    view.any(|node| match node {
         Node::Element { attrs, .. } => attrs.iter().any(|a| carried_value(a, file).is_some()),
         _ => false,
     })

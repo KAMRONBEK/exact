@@ -21,8 +21,8 @@ use contract_syntax::{Attr, BinOp, Component, Expr, Node, Span, TemplatePart, Un
 use std::collections::BTreeMap;
 
 /// Fast check: does `nodes` contain any `a11y-merge` attribute at any depth?
-pub(crate) fn needs_pass(nodes: &[Node]) -> bool {
-    Node::walk(nodes).any(|n| match n {
+pub(crate) fn needs_pass<'a>(mut nodes: impl Iterator<Item = &'a Node>) -> bool {
+    nodes.any(|n| match n {
         Node::Element { attrs, .. } => attrs.iter().any(|a| a.name == "a11y-merge"),
         _ => false,
     })

@@ -1454,3 +1454,38 @@ component Screen(tab: Tab):
         exact_plan::TypeKind::Record
     );
 }
+
+#[test]
+fn expanded_style_admission_reads_a_shared_list_once() {
+    let file = contract_syntax::parse(
+        r#"component App
+  state open = true
+  view
+    Frame(open=open)
+      column
+        Badge(gap=1)
+        Badge(gap=2)
+component Frame(open: bool)
+  slot
+  view
+    if open
+      row
+        children
+    else
+      column
+        children
+component Badge(gap: number)
+  view
+    text "Badge" margin-top=gap
+"#,
+    )
+    .unwrap();
+    let checked = contract_types::check_all_with_holes(&file, false, crate::is_module_tag, None)
+        .0
+        .unwrap();
+    assert!(checked.expanded.repeats);
+    let mut work = AdmissionWork::default();
+    prepare(&checked, false, &mut work);
+    assert_eq!(work.walks, 1);
+    assert_eq!(work.nodes, checked.expanded.counts()[0].1);
+}

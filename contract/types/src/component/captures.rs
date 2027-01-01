@@ -5,19 +5,19 @@ use super::*;
 /// in the scope that owns the task. The view holds no handler for such a callback.
 pub(super) fn refine_framed_tasks(
     c: &Component,
-    expanded: Option<&Expanded>,
+    expansion: &Expansion,
     root: &Scope,
     handlers: &Handlers<'_>,
     ct: &mut ComponentTypes,
     types: &Types,
     errors: &mut HandlerErrors,
 ) {
-    let calls = expanded.map_or(&[][..], |e| &e.framed_task_calls);
+    let calls = expansion.expanded.map_or(&[][..], |e| &e.framed_task_calls);
     if calls.is_empty() {
         return;
     }
     let owners: Vec<_> = calls.iter().map(|(_, _, owner)| *owner).collect();
-    let arms = checks::owned_scopes(c, ct, types, &owners);
+    let arms = checks::owned_scopes(c, ct, types, &owners, &expansion.repeats);
     for (action, args, owner) in calls {
         let scope = match *owner {
             Owner::Root | Owner::Instance => Some(root),

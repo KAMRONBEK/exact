@@ -7,6 +7,17 @@
 use contract_syntax::Node;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
+/// The checked view in source order for a pass independent of the place.
+pub(crate) fn held(expanded: &contract_syntax::Expanded) -> impl Iterator<Item = &Node> {
+    let nodes = &expanded.root.view;
+    let mut shared = expanded.repeats.then(|| Node::walk_once(nodes));
+    let mut all = Node::walk(nodes);
+    std::iter::from_fn(move || match &mut shared {
+        Some(shared) => shared.next(),
+        None => all.next(),
+    })
+}
+
 /// The first node of each list that more than one place holds.
 #[derive(Default)]
 pub(crate) struct Repeats(HashSet<*const Node>);
@@ -14,21 +25,7 @@ pub(crate) struct Repeats(HashSet<*const Node>);
 impl Repeats {
     /// The repeats in `view`. A view without any is not read: `repeats` tells whether it has them.
     pub(crate) fn of(view: &[Node], repeats: bool) -> Self {
-        let (mut met, mut several) = (HashSet::new(), HashSet::new());
-        let mut pending = Vec::from_iter(repeats.then_some(view));
-        while let Some(nodes) = pending.pop() {
-            for list in nodes.iter().flat_map(Node::child_lists) {
-                if list.is_empty() {
-                    continue;
-                }
-                if met.insert(list.as_ptr()) {
-                    pending.push(list);
-                } else {
-                    several.insert(list.as_ptr());
-                }
-            }
-        }
-        Self(several)
+        Self(Node::repeated_lists(view, repeats))
     }
 
     /// Whether several places hold `nodes`.

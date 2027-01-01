@@ -71,3 +71,59 @@ fn the_checks_hold_a_repeated_fill_once() {
     assert_eq!(eight - four, 2 * (ten - eight), "{four} {eight} {ten}");
     assert!(ten < 100, "{four} {eight} {ten}");
 }
+
+fn check_again(checked: &super::Checked<'_>) -> super::Sink {
+    let mut sink = super::Sink::default();
+    let expansion =
+        super::component::Expansion::checked(&checked.expanded, checked.file, &checked.types);
+    super::component::check_component_expanded(
+        &checked.expanded.root,
+        &checked.types,
+        &expansion,
+        &[],
+        &mut sink,
+    );
+    sink
+}
+
+#[test]
+fn the_view_check_reads_a_shared_list_once() {
+    let file = contract_syntax::parse(&form(6)).unwrap();
+    let checked = super::check_all_with_holes(&file, false, |_| false, None)
+        .0
+        .unwrap();
+    assert!(checked.expanded.repeats);
+    let sink = check_again(&checked);
+    assert!(sink.errors.is_empty(), "{:?}", sink.errors);
+    assert_eq!(sink.view_nodes, checked.expanded.counts()[0].1);
+}
+
+#[test]
+fn the_view_check_reads_a_shared_list_again_under_a_different_binding() {
+    use contract_syntax::Node;
+    let file = contract_syntax::parse(
+        r#"component App
+  view
+    column
+      for x in [true] key=x
+        if x
+          text "yes"
+      for x in ["no"] key=x
+        text x
+"#,
+    )
+    .unwrap();
+    let mut checked = super::check(&file, |_| false).unwrap();
+    let [Node::Element { children, .. }] = checked.expanded.root.view.as_mut_slice() else {
+        unreachable!()
+    };
+    let [Node::Each { body: first, .. }, Node::Each { body: second, .. }] = children.as_mut_slice()
+    else {
+        unreachable!()
+    };
+    second.clone_from(first);
+    checked.expanded.repeats = true;
+    let sink = check_again(&checked);
+    let ids: Vec<_> = sink.errors.iter().map(|e| e.id).collect();
+    assert_eq!(ids, ["type-condition"]);
+}

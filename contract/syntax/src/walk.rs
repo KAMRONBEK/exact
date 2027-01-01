@@ -316,18 +316,48 @@ impl Node {
         }
     }
 
+    /// The first node of each nonempty child list held in several places. These addresses
+    /// identify lists only while the view stays alive and unchanged. Skip the walk if
+    /// [`crate::Expanded::repeats`] rules out sharing.
+    pub fn repeated_lists(view: &[Node], repeats: bool) -> std::collections::HashSet<*const Node> {
+        use std::collections::HashSet;
+        let (mut met, mut several) = (HashSet::new(), HashSet::new());
+        let mut pending = Vec::from_iter(repeats.then_some(view));
+        while let Some(nodes) = pending.pop() {
+            for list in nodes.iter().flat_map(Node::child_lists) {
+                if list.is_empty() {
+                    continue;
+                }
+                if met.insert(list.as_ptr()) {
+                    pending.push(list);
+                } else {
+                    several.insert(list.as_ptr());
+                }
+            }
+        }
+        several
+    }
+
     /// [`Node::walk`], where a list of nodes that several places share comes once.
     pub fn walk_once(nodes: &[Node]) -> impl Iterator<Item = &Node> {
         let mut seen = std::collections::HashSet::new();
-        let mut pending: Vec<_> = nodes.iter().rev().collect();
-        std::iter::from_fn(move || {
-            let node = pending.pop()?;
-            for list in node.child_lists().rev() {
-                if !list.is_empty() && seen.insert(list.as_ptr()) {
-                    pending.extend(list.iter().rev());
+        let mut pending = vec![(nodes, true)];
+        std::iter::from_fn(move || loop {
+            let (list, first) = pending.pop()?;
+            // Mark on entry. An earlier arm can reach a list already pending in a later arm.
+            if first && !seen.insert(list.as_ptr()) {
+                continue;
+            }
+            let (node, rest) = list.split_first()?;
+            if !rest.is_empty() {
+                pending.push((rest, false));
+            }
+            for child in node.child_lists().rev() {
+                if !child.is_empty() {
+                    pending.push((child, true));
                 }
             }
-            Some(node)
+            return Some(node);
         })
     }
 }
@@ -698,6 +728,31 @@ mod tests {
                 Node::Slot { name, .. } => format!("@{}", name.as_deref().unwrap_or("slot")),
             })
             .collect()
+    }
+
+    #[test]
+    fn a_shared_list_appears_at_its_first_place_in_source_order() {
+        let mut nodes = view(
+            "component App
+  view
+    if true
+      row
+        text \"first\"
+      text \"second\"
+",
+        );
+        let [Node::When {
+            then, otherwise, ..
+        }] = nodes.as_mut_slice()
+        else {
+            unreachable!()
+        };
+        let Node::Element { children, .. } = &then[0] else {
+            unreachable!()
+        };
+        otherwise.clone_from(children);
+        let lines: Vec<_> = Node::walk_once(&nodes).map(|n| n.span().line).collect();
+        assert_eq!(lines, [3, 4, 5, 6]);
     }
 
     #[test]
