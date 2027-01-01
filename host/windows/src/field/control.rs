@@ -79,7 +79,8 @@ pub trait FieldHost {
     fn submit(&self, field: Field, displayed: u64, revision: u64) -> Result<()>;
     unsafe fn focused(&self, hwnd: HWND) -> Result<()>;
     unsafe fn reveal_area(&self, area: RECT, top: Option<bool>) -> Result<()>;
-    unsafe fn traverse(&self, from: HWND, back: bool) -> Result<()>;
+    /// Tab leaves the field. `key` is the key data of its message.
+    unsafe fn traverse(&self, from: HWND, back: bool, key: LPARAM) -> Result<()>;
     unsafe fn install(&self) -> Result<()>;
     #[cfg(feature = "field-markdown")]
     unsafe fn save(&self, _control: &Control, _repeat: bool) -> Result<bool> {
@@ -1219,7 +1220,7 @@ impl Control {
             }
             VK_TAB => {
                 drop(active);
-                window.traverse(self.hwnd, shift)?;
+                window.traverse(self.hwnd, shift, msg.lParam)?;
             }
             #[cfg(feature = "field-markdown")]
             VK_RETURN if self.multiline && first_enter && !shift && !ctrl && count == 1 => {

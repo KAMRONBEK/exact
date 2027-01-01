@@ -73,13 +73,16 @@ fn seeded_a_button_in_the_page_opens_a_menu_of_the_system() {
         admit(&plan(&show), &App::default()).unwrap(),
         Runner::Standard
     );
-    let panel = show.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
-    assert!(refused(&plan(&panel)).contains("give a panel an `id`"));
-    let panel = PAGE.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
-    for mode in ["auto", "manual"] {
-        let panel = plan(&panel.replace("auto", mode));
-        assert_eq!(admit(&panel, &App::default()).unwrap(), Runner::Standard);
+    for page in [PAGE, &show] {
+        let panel = page.replace("role=\"menu\"", "role=\"dialog\" aria-label=\"Actions\"");
+        for mode in ["auto", "manual"] {
+            let panel = plan(&panel.replace("auto", mode));
+            assert_eq!(admit(&panel, &App::default()).unwrap(), Runner::Standard);
+        }
     }
+    let missing = show.replace("popovertarget=\"actions\"\n", "popovertarget=\"other\"\n");
+    assert_ne!(missing, show);
+    assert!(refused(&plan(&missing)).contains("give a panel an `id`"));
     let row = "button \"Save\" press=save";
     for (from, to, reason) in [
         (

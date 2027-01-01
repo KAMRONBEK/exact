@@ -320,7 +320,10 @@ impl Report<'_> {
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
             let show = text(PropId::Popovertargetaction).is_some_and(is_popover_show_action);
             let known = bound(plan, node, PropId::Popovertarget)
-                && menus.named(plan, target, submenu || show);
+                && match show {
+                    true => menus.on_page(plan, target, false),
+                    false => menus.named(plan, target, submenu),
+                };
             let action = bound(plan, node, PropId::Popovertargetaction);
             if submenu
                 && !action

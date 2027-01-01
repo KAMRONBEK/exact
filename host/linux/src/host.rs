@@ -85,6 +85,8 @@ pub mod pointing;
 pub mod pull;
 #[cfg(feature = "field-ranges")]
 pub mod ranges;
+#[cfg(feature = "key-releases")]
+mod releases;
 #[cfg(feature = "scroll-rests")]
 mod rests;
 pub mod reveal;
@@ -326,6 +328,9 @@ pub struct Host<
     /// What the elements were told, in an app with a `resize` action.
     #[cfg(feature = "box-sizes")]
     sizes: Option<Box<exact_core_engine::Sizes>>,
+    /// The keys that are down, in an app with a `keyup` action.
+    #[cfg(feature = "key-releases")]
+    releases: Option<Box<releases::Releases>>,
     /// The movement of the scrollers, in an app that hears it.
     #[cfg(feature = "scroll-rests")]
     rests: Option<Box<rests::Rests>>,
@@ -661,8 +666,7 @@ impl<
             return Ok(());
         }
         let key = if open { "ArrowDown" } else { "Escape" };
-        self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
-        Ok(())
+        self.tap_key(node, key)
     }
 
     /// Bring an app's own spinbutton to `to`, or as near as its arrow keys do.
@@ -671,7 +675,7 @@ impl<
         let generation = self.live_generation(node);
         exact_core_engine::spin_to(to, |key| {
             if let Some(key) = key {
-                self.dispatch_key(Some(node), key, Held::NONE, false, 0)?;
+                self.tap_key(node, key)?;
             }
             // A frame can wait for the display, so `companion` may be behind.
             let live = self.engine.node_generation(node) == generation && self.usable(node);

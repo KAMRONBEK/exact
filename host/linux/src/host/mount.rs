@@ -148,6 +148,8 @@ impl<
             cuts: exact_core_engine::Cuts::of(engine.plan()),
             #[cfg(feature = "box-sizes")]
             sizes: exact_core_engine::Sizes::of(engine.plan()),
+            #[cfg(feature = "key-releases")]
+            releases: releases::Releases::of(engine.plan()),
             #[cfg(feature = "scroll-rests")]
             rests: rests::Rests::of(engine.plan()),
             #[cfg(feature = "pull-refresh")]

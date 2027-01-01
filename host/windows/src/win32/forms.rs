@@ -455,7 +455,9 @@ impl Editor {
         control.finish_input(&window)?;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message = self.left(port, control.id, name, sample, repeat);
+        let mut message = self
+            .left(port, control.id, name, sample, repeat)
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
         // A shortcut presses its button, which can save a file or copy text.
         #[cfg(feature = "copy-text")]
         if !repeat {
@@ -505,12 +507,13 @@ impl Editor {
         let window = port.hwnd as usize;
         let repeat = msg.lParam & (1 << 30) != 0;
         #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
-        let mut message =
-            (port.targets).field_offer(control.id, key, held, repeat, move |offered| {
+        let mut message = (port.targets)
+            .field_offer(control.id, key, held, repeat, move |offered| {
                 let answer = WPARAM(offered as usize);
                 // It fails only when the window is gone.
                 let _ = unsafe { PostMessageW(Some(HWND(window as _)), ANSWER, answer, LPARAM(0)) };
-            });
+            })
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
         #[cfg(feature = "copy-text")]
         if !repeat {
             message.press = Some(port.targets.copies.lock().unwrap().interval());
@@ -1115,7 +1118,7 @@ impl FieldHost for Window<'_> {
         Ok(())
     }
 
-    unsafe fn traverse(&self, _: HWND, shift: bool) -> Result<()> {
+    unsafe fn traverse(&self, _: HWND, shift: bool, key: LPARAM) -> Result<()> {
         let Some(open) = self.editor.current() else {
             return Ok(());
         };
@@ -1124,8 +1127,11 @@ impl FieldHost for Window<'_> {
             locks: message_keys().locks,
             ..Default::default()
         };
-        let key = (self.editor).left(self.port, open.control.id, "Tab", held, false);
-        self.port.post_field(key)
+        let repeat = key.0 & (1 << 30) != 0;
+        let message = (self.editor)
+            .left(self.port, open.control.id, "Tab", held, repeat)
+            .with_key(crate::key_code(VK_TAB.0.into(), key.0));
+        self.port.post_field(message)
     }
 
     unsafe fn install(&self) -> Result<()> {

@@ -104,7 +104,7 @@ baked = ["dep:contract", "dep:exact-plan"]
 global-shortcuts = ["button-access", "dep:exact-schema", "dep:serde_json", "windows-sys/Win32_System_Registry"]
 follow-end = ["display/follow-end"]
 # Any number of fields in an app's window (LLP 1271.002).
-forms = ["fields", "shell", "directwrite", "display/box-sizes", "display/line-looks", "display/native-fields"]
+forms = ["fields", "shell", "directwrite", "display/box-sizes", "display/key-releases", "display/line-looks", "display/native-fields"]
 # A web view for each `iframe` of the page (LLP 1271.009).
 web = ["forms", "semantics", "display/pages", "dep:serde_json", "dep:webview2-com"]
 # `pointerdown`, `pointermove` and `pointerup` (LLP 1271.005 D12).

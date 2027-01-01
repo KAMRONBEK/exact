@@ -167,6 +167,7 @@ pub(super) const EVENTS: &[EventKind] = {
         Press,
         Key,
         Keycapture,
+        Keyup,
         Focusin,
         Focusout,
         Resize,

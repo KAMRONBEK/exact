@@ -1204,8 +1204,7 @@ fn a_rectangle_beyond_a_page_with_a_sidebar_opens_nothing() {
     }
 }
 
-/// The cases that a GTK window and Chromium run too. Windows takes `show` for a menu alone, and no
-/// `toggle`.
+/// The cases that a GTK window and Chromium run too. Windows takes no `toggle`.
 #[test]
 fn a_button_toggles_a_popover_that_another_opened() {
     let source = include_str!("../../../linux/tests/popover-buttons/app.contract");
@@ -1216,17 +1215,10 @@ fn a_button_toggles_a_popover_that_another_opened() {
             panic!("{case}");
         };
         for kind in kinds.split(' ') {
-            let other: &[_] = match kind {
-                "menu" => &["Toggle"],
-                _ => &["Show", "Toggle"],
-            };
-            if presses.split(' ').any(|name| other.contains(&name)) {
+            if presses.contains("Toggle") {
                 continue;
             }
-            let lines = source.lines().filter(|line| {
-                let named = |name| line.contains(&format!("button \"{name}\""));
-                !other.iter().any(named)
-            });
+            let lines = (source.lines()).filter(|line| !line.contains("button \"Toggle\""));
             let source = lines.collect::<Vec<_>>().join("\n");
             let source = match kind {
                 "menu" => source
@@ -1240,7 +1232,7 @@ fn a_button_toggles_a_popover_that_another_opened() {
                 press_past_menu(&mut d, name);
                 match (event, name) {
                     // The menu of the system closed before the button opened it again.
-                    ("-", "Show") => told.push_str(" closed open"),
+                    ("-", "Show") if kind == "menu" => told.push_str(" closed open"),
                     ("-", _) => {}
                     _ => told = format!("{told} {event}"),
                 }
@@ -1254,9 +1246,6 @@ fn a_button_toggles_a_popover_that_another_opened() {
                 // Each button that can open it says whether it is open.
                 let open = told.ends_with("open");
                 for button in ["First", "Second", "Show"] {
-                    if other.contains(&button) {
-                        continue;
-                    }
                     let button = d.host.find(button).unwrap();
                     assert_eq!(
                         d.host.unfolds(button),

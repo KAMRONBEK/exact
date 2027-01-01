@@ -126,6 +126,76 @@ fn a_captured_key_does_not_reach_the_field() {
     );
 }
 
+/// The page hears a key come up when it heard the key go down, here before the field and there
+/// after the field left it.
+#[test]
+fn a_field_sends_the_release_of_each_key_that_the_page_heard() {
+    const A: u16 = 0x41;
+    const ESCAPE: u16 = 0x1b;
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log}${at}:${k}@${e.target} `
+  view:
+    column width=300 keydown=hear("down") keyup=hear("up"):
+      column keycapture=hear("capture"):
+        input id="first" testId="first" aria-label="First" width=200 height=32
+      input id="second" testId="second" aria-label="Second" width=200 height=32
+      text log testId="log"
+"#,
+    );
+    let bare = Held::default();
+    window.click("first");
+    let field = window.active().face.field;
+    let offer = (window.display.targets()).field_offer(field, Character('a'), bare, false, |_| {});
+    window.deliver(offer.with_key(A));
+    window.send(Input::Release(A, Some(Character('a')), bare));
+    assert_eq!(window.log(), "capture:a@first down:a@first up:a@first");
+
+    window.click("second");
+    let field = window.active().face.field;
+    let left = (window.display.targets()).field_key(field, "Escape", bare, false);
+    window.deliver(left.with_key(ESCAPE));
+    window.send(Input::Release(ESCAPE, Some(Name("Escape")), bare));
+    // The field kept this letter, so the page hears nothing of it.
+    window.send(Input::Release(A, Some(Character('a')), bare));
+    let second = "down:Escape@second up:Escape@second";
+    assert!(window.log().ends_with(&format!("up:a@first {second}")));
+}
+
+/// Each field that a held Tab leaves hears the key come up before the next one hears it go down.
+#[test]
+fn a_held_tab_comes_up_in_each_field_that_it_leaves() {
+    const TAB: u16 = 0x09;
+    let mut window = Window::open(
+        r#"component App:
+  state log = ""
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log}${at}:${k}${e.repeat ? "+repeat" : ""}@${e.target} `
+  view:
+    column width=300 keydown=hear("down") keyup=hear("up"):
+      input id="first" testId="first" aria-label="First" width=200 height=32
+      input id="second" testId="second" aria-label="Second" width=200 height=32
+      input id="third" testId="third" aria-label="Third" width=200 height=32
+      text log testId="log"
+"#,
+    );
+    window.click("first");
+    for repeat in [false, true] {
+        let field = window.active().face.field;
+        let tab = (window.display.targets()).field_key(field, "Tab", Held::default(), repeat);
+        window.deliver(tab.with_key(TAB));
+    }
+    let third = window.node("third");
+    assert_eq!(window.display.host.focus(), Some(third));
+    window.send(Input::Release(TAB, Some(Name("Tab")), Held::default()));
+    assert_eq!(
+        window.log(),
+        "down:Tab@first up:Tab@first down:Tab+repeat@second up:Tab@second"
+    );
+}
+
 #[test]
 fn a_key_that_the_field_leaves_is_not_heard_again() {
     let mut window = Window::open(CAPTURE);

@@ -544,6 +544,13 @@ impl<
         repeat: bool,
         locks: u8,
     ) -> Result<bool, String> {
+        #[cfg(feature = "key-releases")]
+        let focus = self.note_press(focus, name, held, repeat, locks)?;
+        // The release before a repeat can close the window.
+        #[cfg(feature = "key-releases")]
+        if self.closed {
+            return Ok(true);
+        }
         self.prevented = false;
         let dialog = self.top_dialog();
         self.engine.dispatch_display_key(
@@ -557,7 +564,20 @@ impl<
         Ok(self.prevented || self.closed)
     }
 
-    fn top_dialog(&self) -> Option<u32> {
+    /// Assistive technology asks for what this key does. The key goes down and comes up.
+    #[cfg(feature = "places")]
+    pub(super) fn tap_key(&mut self, node: u32, name: &str) -> Result<(), String> {
+        #[cfg(feature = "key-releases")]
+        let generation = self.engine.node_generation(node);
+        self.dispatch_key(Some(node), name, Held::NONE, false, 0)?;
+        #[cfg(feature = "key-releases")]
+        if let Some(generation) = generation {
+            self.release_tap((node, generation), name)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn top_dialog(&self) -> Option<u32> {
         let top = self.companion.open_modals.last();
         top.and_then(|id| self.companion.dialog(id))
     }

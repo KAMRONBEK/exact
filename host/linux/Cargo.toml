@@ -242,6 +242,8 @@ full-screen = ["exact-core-engine/full-screen"]
 text-cuts = ["exact-core-engine/text-cuts"]
 # `resize` in a window that paints itself.
 box-sizes = ["text-cuts", "exact-core-engine/box-sizes"]
+# `keyup` in a window that paints itself.
+key-releases = []
 # `scrollend` and `scrollsnapchange` once a scroller of a window that paints itself comes to rest.
 scroll-rests = ["pointing", "exact-core-engine/scroll-rests"]
 # `refresh` and `refreshing` in a window that paints itself (LLP 1271.005 D16).

@@ -443,7 +443,7 @@ impl FieldHost for Window {
         self.move_to(view.offset.saturating_add(delta as i32))
     }
 
-    unsafe fn traverse(&self, from: HWND, back: bool) -> Result<()> {
+    unsafe fn traverse(&self, from: HWND, back: bool, _: LPARAM) -> Result<()> {
         self.tab(Some(from), back)
     }
 

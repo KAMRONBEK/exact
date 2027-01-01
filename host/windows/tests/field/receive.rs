@@ -50,7 +50,7 @@ impl FieldHost for Host {
     unsafe fn reveal_area(&self, _: RECT, _: Option<bool>) -> Result<()> {
         Ok(())
     }
-    unsafe fn traverse(&self, _: HWND, _: bool) -> Result<()> {
+    unsafe fn traverse(&self, _: HWND, _: bool, _: LPARAM) -> Result<()> {
         unreachable!()
     }
     unsafe fn install(&self) -> Result<()> {

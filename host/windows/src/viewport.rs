@@ -138,6 +138,8 @@ impl Targets {
             request: None,
             #[cfg(feature = "pointers")]
             speed: [0.; 2],
+            #[cfg(feature = "forms")]
+            code: 0,
             window: self.clone(),
             version: self.version.load(Ordering::Acquire),
             #[cfg(feature = "motion")]
@@ -151,6 +153,25 @@ impl Message {
     /// Give a release the speed of the pointer, in layout pixels a second.
     pub fn with_speed(self, speed: [f32; 2]) -> Self {
         Self { speed, ..self }
+    }
+}
+
+/// The physical key of a key message: its scan code with the bit of an extended key. Num Lock and
+/// Shift change the virtual key of a keypad key while it is down. A program that sends keys can
+/// leave out the scan code, and then the virtual key stands for it.
+#[cfg(feature = "forms")]
+pub fn key_code(key: usize, l: isize) -> u16 {
+    match (l >> 16 & 0xff) as u16 {
+        0 => key as u16 | 0x200,
+        scan => scan | (l >> 24 & 1) as u16 * 0x100,
+    }
+}
+
+#[cfg(feature = "forms")]
+impl Message {
+    /// Say which physical key was pressed, so that its release finds the element that heard it.
+    pub fn with_key(self, code: u16) -> Self {
+        Self { code, ..self }
     }
 }
 

@@ -43,6 +43,11 @@ pub mod bars;
 pub mod data_actor;
 #[cfg(all(target_os = "linux", feature = "desktop"))]
 pub mod desktop;
+#[cfg(any(
+    feature = "key-releases",
+    all(target_os = "linux", feature = "desktop")
+))]
+mod downs;
 #[cfg(feature = "event-streams")]
 pub mod event_streams;
 #[cfg(any(

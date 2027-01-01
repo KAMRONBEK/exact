@@ -1196,7 +1196,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
             }
             if let Action::KeyUp(stroke) = action {
                 if let Some(release) = downs.release(stroke) {
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1205,7 +1205,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     // This release can itself stage a frame that will never paint.
                     flushing = true;
                     queued.push_front(action);
-                    host.input(release)?;
+                    host.input(Action::Release(release))?;
                 }
                 continue;
             }
@@ -1349,7 +1349,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     if let Some(release) = downs.press(*focus, dialog, key) {
                         // The release can change the page. Check the repeat again after it.
                         queued.push_front(action);
-                        host.input(release)?;
+                        host.input(Action::Release(release))?;
                         continue;
                     }
                 }
