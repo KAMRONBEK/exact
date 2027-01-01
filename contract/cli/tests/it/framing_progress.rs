@@ -754,3 +754,106 @@ component Outer(show: bool):
     assert!(branch["hint"].as_str().unwrap().contains("two components"));
     assert_eq!(output.stdout, check(source, None).stdout);
 }
+
+fn web_build(source: &str) -> Vec<Value> {
+    let app = App::new();
+    app.write("app.contract", source);
+    let output = contract(
+        &app.0,
+        &["build", "app.contract", "--target", "web", "--dev"],
+    )
+    .args(["--json", "-o", "app.plan", "--progress"])
+    .output()
+    .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
+    split(&output).0
+}
+
+#[test]
+fn finish_skips_a_text_suffix_and_shares_equal_image_calls() {
+    let source = r#"fn suffix() -> string = ".svg"
+component App:
+  view:
+    column:
+      text suffix()
+"#;
+    let records = web_build(source);
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 0);
+    let finish = records.iter().skip_while(|r| r["phase"] != "finish");
+    assert!(finish.clone().next().is_some());
+    assert!(!finish
+        .take_while(|r| r["ended"] != "finish")
+        .any(|r| r["expand"].is_string()));
+
+    // Enough calls to share even after the first 8,192 sites.
+    let calls = "      Photo(path=\"assets/picture.svg\")\n".repeat(3_000);
+    let records = web_build(&format!(
+        "{source}{calls}component Photo(path: string):
+  view:
+    column:
+      image path alt=\"\"
+      text \"photo\"
+      text \"caption\"
+"
+    ));
+    assert_eq!(only(&records, "phase", "svg_images")["trace"], 1);
+    let mut trace = records.iter().skip_while(|r| r["phase"] != "svg_images");
+    let root = trace.find(|r| r["expanded"] == "App").unwrap();
+    assert!(
+        root["held"].as_u64().unwrap() < root["sites"].as_u64().unwrap(),
+        "{root}"
+    );
+    assert_eq!(
+        trace.find(|r| r["ended"] == "svg_images").unwrap()["paths"],
+        1
+    );
+}
+
+#[test]
+fn selecting_a_nested_status_again_keeps_the_root() {
+    let records = web_build(
+        r#"component App:
+  state shade = "red"
+  view:
+    column:
+      Card()
+      Card()
+      Outer(tint=shade)
+      Outer(tint=shade)
+      Mark(tint="red")
+      Mark(tint="blue")
+component Card:
+  view:
+    column:
+      Badge()
+component Badge:
+  view:
+    row role="status":
+      text "Loading"
+component Outer(tint: string):
+  view:
+    column:
+      Mark(tint=tint)
+component Mark(tint: string):
+  view:
+    svg width=16 height=16 viewBox="0 0 24 24" color=tint:
+      path d="M2 2h20v20H2z" fill="currentColor"
+"#,
+    );
+    let admission = records
+        .iter()
+        .skip_while(|r| r["phase"] != "admit")
+        .take_while(|r| r["ended"] != "admit");
+    // Inlining Badge changes only Card. Inlining Outer changes the page,
+    // as does selecting just the two Mark calls with literal colors.
+    let roots: Vec<_> = admission
+        .filter(|r| r["expanded"] == "App")
+        .map(|r| r["sites"].as_u64().unwrap())
+        .collect();
+    assert_eq!(roots, [1, 3, 7]);
+    assert_eq!(only(&records, "ended", "lower")["component_uses"], 4);
+}

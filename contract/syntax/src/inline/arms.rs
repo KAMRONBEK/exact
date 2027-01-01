@@ -37,6 +37,8 @@ pub(super) enum Places {
     Shared,
     /// Those too, in an expansion for the checks ([`Expanded::thunks_left_out`]).
     Checked,
+    /// Share equal calls for dependency discovery, keeping each instance's writes apart.
+    Sources,
 }
 
 impl Places {

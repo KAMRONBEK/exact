@@ -408,7 +408,10 @@ impl<'a> Ctx<'a> {
                 visit.parent_instance == self.instance && visit.depth == self.gates.len()
             })
         };
-        self.mode.places() == Places::Checked && self.sites > LOOK_AHEAD && !apart() && !screen()
+        matches!(self.mode.places(), Places::Checked | Places::Sources)
+            && self.sites > LOOK_AHEAD
+            && !apart()
+            && !screen()
     }
 
     fn body(&mut self, index: usize) -> Rc<Body<'a>> {
@@ -613,6 +616,10 @@ impl<'a> Ctx<'a> {
         number: u32,
     ) -> (u32, bool) {
         let own = (number, false);
+        // Source discovery follows values written by actions, even when their types agree.
+        if self.mode.places() == Places::Sources {
+            return own;
+        }
         let Some(body) = self.body_of(index) else {
             return own;
         };

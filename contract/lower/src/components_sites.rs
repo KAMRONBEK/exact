@@ -92,3 +92,36 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
         }
     );
 }
+
+pub(super) fn published_selection(
+    previous: &mut Option<Prepared>,
+    file: &File,
+    keep: &BTreeSet<String>,
+    empty_guard_props: &BTreeMap<String, BTreeSet<String>>,
+    allowed_sites: Option<&SiteFilter>,
+    nested: bool,
+) -> Option<Selection> {
+    // Recheck admission on the published tree. Only an identical set of
+    // calls and site filter can use the earlier argument substitutions.
+    let cached = if let Some(p) = previous.take_if(|p| {
+        p.keep == *keep
+            && p.empty_guard_props == *empty_guard_props
+            && p.filter.as_ref() == allowed_sites
+    }) {
+        Some((p.expanded, p.called))
+    } else {
+        previous.as_mut().and_then(|p| {
+            if allowed_sites.is_some() {
+                return None;
+            }
+            if p.keep == *keep && p.empty_guard_props == *empty_guard_props {
+                return p.unfiltered.take().map(|s| *s);
+            }
+            if !empty_guard_props.is_empty() || nested {
+                return None;
+            }
+            p.initial.take_if(|s| s.0 == *keep).map(|s| s.1)
+        })
+    };
+    cached.and_then(|selection| prune_elements(file, keep, selection))
+}

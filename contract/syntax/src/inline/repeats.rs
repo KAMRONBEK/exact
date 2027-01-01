@@ -176,8 +176,13 @@ impl Ctx<'_> {
     }
 
     fn work(&self) -> Work {
+        let writes = if self.mode.places() == Places::Sources {
+            self.extra_states.len() + self.extra_actions.len()
+        } else {
+            0
+        };
         Work([
-            self.lifted_work(),
+            self.lifted_work() + writes,
             self.requests.len(),
             self.framed_tasks.len(),
             self.framed_task_calls.len(),
@@ -329,6 +334,9 @@ const CHECKED_THUNKS: usize = 4_096;
 impl Ctx<'_> {
     /// Whether to record another thunk ([`Expanded::thunks_left_out`]).
     pub(super) fn records_thunks(&mut self) -> bool {
+        if self.mode.places() == Places::Sources {
+            return false;
+        }
         if self.mode.places() == Places::Checked && self.thunks.len() >= CHECKED_THUNKS {
             self.thunks = Vec::new();
             self.thunks_left_out = true;

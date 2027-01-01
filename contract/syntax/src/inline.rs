@@ -48,6 +48,7 @@ mod repeats_tests;
 pub mod routes;
 #[cfg(test)]
 mod routes_tests;
+mod selection;
 mod shared_calls;
 pub(crate) mod status;
 #[cfg(test)]
@@ -71,6 +72,9 @@ pub(crate) use rename::map_attr_value;
 use rename::map_positional;
 pub(crate) use rename::rename_nodes;
 pub(crate) use rename::renamed_values;
+pub use selection::{
+    expand_selective_sites, expand_selective_sites_with_guards, KeepSite, Selection,
+};
 pub use shared_calls::{keep_calls_apart, Shared};
 pub use status::status_input;
 pub use subst::subst_values;
@@ -285,6 +289,14 @@ pub fn expand(file: &File) -> Result<Expanded, SyntaxError> {
     first(expand_all(file, false))
 }
 
+/// Expand the sources a view can read. Equal calls can share argument spans.
+pub fn expand_for_sources(file: &File) -> Result<Expanded, SyntaxError> {
+    first(expand_hygienic(
+        file,
+        (false, Expansion::Full(Places::Sources)),
+    ))
+}
+
 /// Expand with development source provenance for the mapped compiler entry.
 pub fn expand_mapped(file: &File) -> Result<Expanded, SyntaxError> {
     first(expand_all(file, true))
@@ -380,127 +392,6 @@ pub fn expand_pruned(
     hygiene(&mut expanded, file);
     expanded.unexpanded = kept.clone();
     (expanded, errors)
-}
-
-/// Filter calls by name, span, whether the nearest element is a popover, and the enclosing
-/// instance ancestry (`(instances, parent_instance)`). An inlined helper can put one call
-/// in both clean and tainted contexts.
-pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool, &[Instance], u32) -> bool + 'a;
-
-/// Retain calls to `compiled` components that pass the site filter and inline
-/// the rest (LLP 1243.002 D4). As in the `checked` expansion, keep the arms
-/// [`expand_pruned`] omits in the root and in shared component bodies, and
-/// share every retained call.
-pub fn expand_selective_sites(
-    file: &File,
-    compiled: &BTreeSet<String>,
-    sites: Option<&KeepSite<'_>>,
-    capture_callers: bool,
-    checked: &Expanded,
-) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    expand_selective_sites_with_guards(
-        file,
-        compiled,
-        sites,
-        capture_callers,
-        checked,
-        &BTreeMap::new(),
-        false,
-    )
-}
-
-/// [`expand_selective_sites`], where every retained call of a component in `dead_empty_guards`
-/// passes `""` or `false` for the props named there. The arms that need more leave its body.
-/// With `repeats`, places can share the nodes of a fill ([`Expanded::repeats`]), here also those in
-/// a shared body.
-pub fn expand_selective_sites_with_guards(
-    file: &File,
-    compiled: &BTreeSet<String>,
-    sites: Option<&KeepSite<'_>>,
-    capture_callers: bool,
-    checked: &Expanded,
-    dead_empty_guards: &BTreeMap<String, BTreeSet<String>>,
-    repeats: bool,
-) -> (Expanded, Vec<Component>, Vec<SyntaxError>) {
-    let (called, mut errors) = calls::expand_file(file);
-    let mut called = called.into_owned();
-    if checked.too_large {
-        called.names.vnext_mut().share_all_calls = true;
-    }
-    let places = if repeats { Places::Shared } else { Places::Own };
-    let mode = match (checked.decided_arms, checked.owning_arms) {
-        (true, true) => Expansion::Full(places),
-        (_, owning) => Expansion::Pruned { owning, places },
-    };
-    let flags = (capture_callers, mode);
-    // Inlining a prepared body would substitute caller actions into nested defaults.
-    let (mut expanded, root_errors) = owned::expand_prepared(
-        &called,
-        flags,
-        Some(compiled),
-        sites,
-        Root::Selection(&checked.root.view),
-    );
-    if called.excess().is_some() {
-        return (expanded, called.components, root_errors);
-    }
-    if !dead_empty_guards.is_empty() {
-        for c in called.components.iter_mut().skip(1) {
-            if compiled.contains(&c.name) {
-                if let Some(props) = dead_empty_guards.get(&c.name) {
-                    let visible = props
-                        .iter()
-                        .filter(|p| visible_prop(c, p, &[]).is_some())
-                        .cloned()
-                        .collect();
-                    vnext::prune_empty_guard_arms(&mut c.view, &visible);
-                }
-            }
-        }
-    }
-    let (body_instances, body_use_parents, body_repeats, body_errors) =
-        vnext::inline_non_compiled_body_uses(&mut called, compiled, sites, flags);
-    expanded.repeats |= body_repeats;
-    let records = record_constructors(&called);
-    let declarations: BTreeMap<_, _> = file
-        .components
-        .iter()
-        .skip(1)
-        .filter(|c| compiled.contains(&c.name))
-        .map(|c| (c.name.as_str(), c))
-        .collect();
-    let discarded = use_node::discarded_slots(file);
-    let keyed = called.vnext().is_some_and(|v| v.keep_keyed_calls);
-    for c in called.components.iter_mut().skip(1) {
-        if compiled.contains(&c.name) {
-            // A style can cross the frame of a keyed call. Rename the view's names apart, as in
-            // the expanded root, so that it cannot read another value of the same name.
-            if keyed && !body_instances.contains_key(&c.name) {
-                c.view = rename_nodes(&c.view, &BTreeMap::new(), 0, &discarded);
-            }
-            calls::hygiene(&mut c.actions, &records);
-            drop_undrawn_fills(&mut c.view, &discarded);
-            ascribe_use_args(&mut c.view, file, &declarations);
-        }
-    }
-    expanded.body_instances = body_instances;
-    expanded.body_use_parents = body_use_parents;
-    calls::hygiene(&mut expanded.root.actions, &records);
-    errors.extend(body_errors);
-    errors.extend(root_errors);
-    (expanded, called.components, errors)
-}
-
-/// A kept body can stay as written. A call in it to a component that draws no `children` needs no
-/// fill, as in the expanded root: no host would mount the fill's nodes or its handlers.
-fn drop_undrawn_fills(nodes: &mut [Node], discarded: &BTreeSet<String>) {
-    Nodes::change_once(nodes, &mut |node| {
-        if let Node::Use { name, children, .. } = node {
-            if discarded.contains(name) {
-                *children = Nodes::new();
-            }
-        }
-    });
 }
 
 /// Rename apart the parameters and binders of every action that calls

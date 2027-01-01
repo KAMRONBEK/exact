@@ -624,10 +624,25 @@ The phases come in this order. `inputs` and `select` run inside `admit`, and `ap
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
 | `apart` | Copies the calls that share a warning about an argument, so that each place gets its own. |
 | `prune` | Leaves out branches that a constant rules out, and compiles again. |
-| `finish` | Checks the plan against `app.json` and the host. |
+| `finish` | Checks the plan against `app.json` and the host and builds the source map. |
+| `svg_images` | Finds bundled SVG files that images can display. The source map records each path once. |
 | `typescript` | Checks and bundles `app.ts`. |
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
+
+If `select` runs more than once, compare `retained` and `reused`. A pass with `"reused":1` keeps the previous root and checks the shared bodies again. For example, a card may now contain its status label inline while the page still calls the same card. A change to which calls the page keeps requires a fresh root.
+
+A file extension in a text filter can bring up `svg_images` inside `finish`. This app reports `"trace":0` because it has no image to trace.
+
+```contract
+fn suffix() -> string = ".svg"
+
+component App:
+  view:
+    text suffix()
+```
+
+With `"trace":1`, look for `expanded` inside `svg_images` to see how many sites the search holds. It follows image arguments and assignments, so a path can come from a button that changes a picture. The ending line gives the number of distinct `paths` found. A trace can find zero paths, for example when the image URL comes from a server.
 
 To include the web publisher, run this in the app directory.
 

@@ -217,3 +217,36 @@ component App:
         ["assets/home.svg", "assets/work.svg"]
     );
 }
+
+#[test]
+fn image_paths_keep_each_instances_writes_after_call_sharing_starts() {
+    let padding = "      text \"\"\n".repeat(8_200);
+    let file = contract_syntax::parse(&format!(
+        r#"component App:
+  view:
+    column:
+{padding}      Picker(path="assets/a.svg")
+      image "assets/middle.svg"
+      Picker(path="assets/b.svg")
+component Picker(path: string):
+  state picked = ""
+  action choose:
+    picked = path
+  view:
+    column:
+      image picked
+      button "Choose" press=choose
+"#
+    ))
+    .unwrap();
+    let mut separate = Vec::new();
+    super::visit_svg_images(&file, |_, path, _, direct| {
+        assert_eq!(direct, path == "assets/middle.svg");
+        separate.push(path.to_owned());
+    });
+    assert_eq!(
+        separate,
+        ["assets/a.svg", "assets/middle.svg", "assets/b.svg"]
+    );
+    assert_eq!(super::image_svg_paths(&file), separate);
+}

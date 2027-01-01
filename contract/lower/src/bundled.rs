@@ -82,16 +82,26 @@ impl SvgImages {
     /// Collect complete paths without enumerating the app's files.
     pub fn collect(file: &File) -> Self {
         let mut images = Self::default();
-        visit_svg_images(file, |_, path, _, direct| {
-            images
-                .direct
-                .entry(path.to_owned())
-                .and_modify(|required| *required |= direct)
-                .or_insert_with(|| {
-                    images.paths.push(path.to_owned());
-                    direct
-                });
-        });
+        if !may_select_svg(file) {
+            return images;
+        }
+        let trace = has_image_candidate(file);
+        let phase =
+            contract_syntax::progress::phase("svg_images", || [("trace", usize::from(trace))]);
+        if trace {
+            let expanded = contract_syntax::inline::expand_for_sources(file).unwrap_or_default();
+            visit_images(file, &expanded.root, |_, path, _, direct| {
+                images
+                    .direct
+                    .entry(path.to_owned())
+                    .and_modify(|required| *required |= direct)
+                    .or_insert_with(|| {
+                        images.paths.push(path.to_owned());
+                        direct
+                    });
+            });
+        }
+        phase.end(|| [("paths", images.paths.len())]);
         images
     }
 
@@ -213,14 +223,39 @@ fn arguments<'a>(
         .collect()
 }
 
+// Only the merged file has both the image and the declaration that supplies its path.
+// A suffix in a text helper alone cannot make an image select a drawing.
+fn has_image_candidate(file: &File) -> bool {
+    file.components
+        .iter()
+        .flat_map(|c| Node::walk(&c.view))
+        .any(|node| {
+            let Node::Element {
+                tag, positional, ..
+            } = node
+            else {
+                return false;
+            };
+            tag == "image"
+                && positional
+                    .first()
+                    .is_some_and(|e| literal(e).is_none_or(|source| svg_path(&source).is_some()))
+        })
+}
+
 /// Visit complete SVG image paths in the expanded entry, retaining the spelling
 /// and source range of each literal even when several uses share a path.
-pub fn visit_svg_images(file: &File, mut visit: impl FnMut(&str, &str, Span, bool)) {
-    if !may_select_svg(file) {
+pub fn visit_svg_images(file: &File, visit: impl FnMut(&str, &str, Span, bool)) {
+    if !may_select_svg(file) || !has_image_candidate(file) {
         return;
     }
+    // Android diagnostics need each argument's own span, even for equal calls.
     let expanded = contract_syntax::expand(file).unwrap_or_default();
-    Scope::collect(file, &expanded.root, &mut |expr, direct| {
+    visit_images(file, &expanded.root, visit);
+}
+
+fn visit_images(file: &File, root: &Component, mut visit: impl FnMut(&str, &str, Span, bool)) {
+    Scope::collect(file, root, &mut |expr, direct| {
         if let Some(source) = literal(expr) {
             if let Some(path) = svg_path(&source) {
                 visit(&source, path, expr.span(), direct);
@@ -268,6 +303,7 @@ impl<'a> Output<'a, '_> {
 struct Scope<'a> {
     file: &'a File,
     component: &'a Component,
+    actions: HashMap<&'a str, &'a contract_syntax::Action>,
     values: HashMap<&'a str, Vec<(&'a Expr, Locals<'a>)>>,
     images: Vec<(&'a Expr, Locals<'a>)>,
 }
@@ -277,6 +313,13 @@ impl<'a> Scope<'a> {
         let mut scope = Self {
             file,
             component,
+            // Before type checking, the first declaration of a name wins.
+            actions: component
+                .actions
+                .iter()
+                .rev()
+                .map(|a| (a.name.as_str(), a))
+                .collect(),
             values: HashMap::new(),
             images: vec![],
         };
@@ -362,7 +405,7 @@ impl<'a> Scope<'a> {
                 let Expr::Call(name, args, _) = part else {
                     continue;
                 };
-                let Some(action) = self.component.actions.iter().find(|a| a.name == *name) else {
+                let Some(&action) = self.actions.get(name.as_str()) else {
                     continue;
                 };
                 self.writes(&action.body, &mut arguments(&action.params, args, locals));

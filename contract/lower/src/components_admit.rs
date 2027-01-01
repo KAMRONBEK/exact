@@ -999,6 +999,7 @@ pub(crate) fn prepare_with_expanded_tier(
         file.budget()
             .is_some_and(|b| b.select(pass, expanded.root.span))
     };
+    let mut selection = contract_syntax::inline::Selection::new(file, capture_callers, expanded);
     let mut pass = 0;
     loop {
         pass += 1;
@@ -1011,45 +1012,33 @@ pub(crate) fn prepare_with_expanded_tier(
                     sites.contains_instance(name, span, popover, instances, parent)
                 })
             };
-        // Recheck admission on the published tree. Only an identical set of
-        // calls and site filter can use the earlier argument substitutions.
-        let cached = if let Some(p) = previous.take_if(|p| {
-            p.keep == keep && p.empty_guard_props == empty_guard_props && p.filter == allowed_sites
-        }) {
-            Some((p.expanded, p.called))
-        } else {
-            previous.as_mut().and_then(|p| {
-                if allowed_sites.is_some() {
-                    return None;
-                }
-                if p.keep == keep && p.empty_guard_props == empty_guard_props {
-                    return p.unfiltered.take().map(|s| *s);
-                }
-                if !empty_guard_props.is_empty() || !nested_inputs.is_empty() {
-                    return None;
-                }
-                p.initial.take_if(|s| s.0 == keep).map(|s| s.1)
-            })
-        };
-        let reused = cached.and_then(|selection| prune_elements(file, &keep, selection));
+        let reused = sites::published_selection(
+            &mut previous,
+            file,
+            &keep,
+            &empty_guard_props,
+            allowed_sites.as_ref(),
+            !nested_inputs.is_empty(),
+        );
+        // A selection taken from publication has no record of the names its root read.
+        if reused.is_some() {
+            selection = contract_syntax::inline::Selection::new(file, capture_callers, expanded);
+        }
+        let unfiltered_root = reused.is_none() && allowed_sites.is_none();
         let guards = empty_guard_props.clone();
-        let select = |repeats: bool| {
+        let mut select = |repeats: bool| {
             #[cfg(test)]
             EXPANSIONS.set(EXPANSIONS.get() + 1);
             let phase = contract_syntax::progress::phase("select", || {
                 let places = usize::from(!repeats);
-                [("pass", pass), ("retained", keep.len()), ("places", places)]
+                [
+                    ("pass", pass),
+                    ("retained", keep.len()),
+                    ("places", places),
+                    ("reused", usize::from(selection.has_root())),
+                ]
             });
-            let (ex, mut called, errors) =
-                contract_syntax::inline::expand_selective_sites_with_guards(
-                    file,
-                    &keep,
-                    Some(&retain),
-                    capture_callers,
-                    expanded,
-                    &guards,
-                    repeats,
-                );
+            let (ex, mut called, errors) = selection.expand(&keep, Some(&retain), &guards, repeats);
             crate::components_inputs::bind_nested_inputs(&mut called, &keep, &nested_inputs);
             phase.end(|| ex.counts());
             file.excess().is_none().then_some((ex, called, errors))
@@ -1373,8 +1362,9 @@ pub(crate) fn prepare_with_expanded_tier(
             }
         }
         if next_keep != keep {
-            // The full pass keeps both arms, so it never supplies empty guards.
-            if initial.is_none()
+            if unfiltered_root && errors.is_empty() && selection.unchanged(&next_keep) {
+                selection.keep_root(ex);
+            } else if initial.is_none()
                 && expanded.decided_arms
                 && expanded.owning_arms
                 && allowed_sites.is_none()
@@ -1439,6 +1429,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         };
                         cs.drop_candidate(name, why);
                     }
+                }
+                if unfiltered_root && errors.is_empty() && selection.unchanged(&next_keep) {
+                    selection.keep_root(ex);
                 }
                 unfiltered = None;
                 keep = next_keep;
