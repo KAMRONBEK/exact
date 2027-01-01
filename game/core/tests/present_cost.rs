@@ -125,3 +125,55 @@ fn seeded_researching_a_retained_slot_is_refused() {
         assert!(!lookup_work(n, true));
     }
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn stable_overlay_reuses_declarations() {
+    struct Overlay;
+    impl Game for Overlay {
+        type Args = ();
+        fn registration() -> Registration {
+            Registration::new().list(list())
+        }
+        fn setup(_: &mut World, _: &()) {}
+        fn tick(_: &mut World, _: &Input, _: &()) {}
+        fn view(_: &Read, v: &mut ViewTick) {
+            for i in 0..v.size_pixels()[0] {
+                v.instance(&i).look(Seen(i));
+            }
+        }
+    }
+
+    let mut sim = Sim::new::<Overlay>((), 1, Identity::default()).unwrap();
+    let settings = Settings::default();
+    for n in [125, 1000] {
+        let mut view = View::new(
+            ViewId(0),
+            Size {
+                width: n as f32,
+                height: 1.,
+            },
+            1.,
+        );
+        for tick in 0..4 {
+            sim.step(1);
+            sim.present(&settings);
+            let before = allocations::allocations();
+            let report = sim.view(&mut view, &settings);
+            let calls = allocations::allocations() - before;
+            if tick == 0 {
+                assert_eq!(report.added, n);
+                assert!(calls > 0);
+            } else {
+                assert_eq!(
+                    report,
+                    ViewReport {
+                        kept: n,
+                        ..ViewReport::default()
+                    }
+                );
+                assert_eq!(calls, 0, "{n} stable rows");
+            }
+        }
+    }
+}

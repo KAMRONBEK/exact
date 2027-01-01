@@ -7,7 +7,9 @@ use crate::components;
 struct A(u32);
 #[derive(Clone, Copy, Debug, PartialEq, Data)]
 struct B(u32);
-components! { looks: [A, B], }
+#[derive(Clone, Debug, PartialEq)]
+struct Token(std::rc::Rc<u32>, u32);
+components! { looks: [A, B, Token], }
 
 #[test]
 fn overlay_retains_reordered_keys_and_retires_only_absent_rows() {
@@ -117,4 +119,32 @@ fn ordered_declarations_keep_repeated_types_and_publish_reordering() {
     assert_eq!((report.added, report.removed), (1, 1));
     assert_eq!(view.looks.instances::<A>().count(), 1);
     assert_eq!(view.looks.instances::<B>().count(), 1);
+}
+
+#[test]
+fn overlay_checks_slot_birth_after_recycling_and_releases_staged_values() {
+    use std::rc::Rc;
+
+    let mut view = View::default();
+    let token = Rc::new(1);
+    let mut apply = |keys: &[u32], stale: bool| {
+        let mut tick = view.tick();
+        for key in keys {
+            tick.instance(key).look(Token(token.clone(), *key));
+        }
+        if stale {
+            // Send the first declaration to the second key's newer slot.
+            tick.run.rows[0].2.slot = tick.run.rows[1].2.slot;
+        }
+        let run = tick.run;
+        let report = view.apply(run, false, false);
+        assert_eq!(Rc::strong_count(&token), keys.len() + 1);
+        report
+    };
+    assert_eq!(apply(&[1, 2], false).added, 2);
+    assert_eq!(apply(&[1], false).removed, 1);
+    assert_eq!(apply(&[1, 3], false).added, 1);
+    assert_eq!(apply(&[1, 3], true).kept, 2);
+    assert_eq!(apply(&[1], false).removed, 1);
+    assert_eq!(apply(&[], false).removed, 1);
 }

@@ -200,6 +200,33 @@ pub(crate) struct Run {
     declared: usize,
 }
 
+/// Only the published order must survive a panic in the view callback.
+#[derive(Default)]
+pub(crate) struct Overlay {
+    order: Vec<RowKey>,
+    rows: Vec<Declaration>,
+    writer: Writer,
+}
+
+impl Overlay {
+    pub fn begin(&mut self) -> Run {
+        Run {
+            aligned: true,
+            declared: self.rows.len(),
+            rows: std::mem::take(&mut self.rows),
+            writer: std::mem::take(&mut self.writer),
+            ..Run::new((u32::MAX, u32::MAX))
+        }
+    }
+
+    pub fn apply(&mut self, looks: &mut Looks, mut run: Run, delta: &mut Delta) {
+        run.rows.truncate(run.used);
+        looks.apply(&mut self.order, &mut run.rows, delta);
+        self.rows = run.rows;
+        self.writer = run.writer;
+    }
+}
+
 impl Run {
     fn retains_keys(&self) -> bool {
         self.aligned && self.keys.is_empty() && self.used == self.declared
@@ -527,10 +554,9 @@ impl Present<'_> {
                 if self.scopes.fault(PresentFault::PublishEarly) {
                     let run = &self.scopes.staging[stage];
                     self.looks.apply(
-                        &[],
-                        run.rows[..run.used].to_vec(),
+                        &mut Vec::new(),
+                        &mut run.rows[..run.used].to_vec(),
                         &mut Delta::default(),
-                        false,
                     );
                 }
             }

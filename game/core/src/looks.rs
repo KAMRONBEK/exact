@@ -456,33 +456,37 @@ impl Looks {
     /// Applies an overlay row by row; an interrupted view starts its store over.
     pub(crate) fn apply(
         &mut self,
-        old: &[RowKey],
-        new: Vec<Declaration>,
+        old: &mut Vec<RowKey>,
+        new: &mut [Declaration],
         delta: &mut Delta,
-        log_kept: bool,
-    ) -> Vec<RowKey> {
-        let mut keys = Vec::with_capacity(new.len());
+    ) {
+        let shared = old
+            .iter()
+            .zip(new.iter())
+            .take_while(|(a, b)| **a == b.0)
+            .count();
         // Keep every declaration's touched stamp valid through the removal pass.
         self.prepare(self.serial);
-        for (key, mut value, _) in new {
-            let slot = self.locate(&key);
-            let changed = slot.is_none_or(|slot| self.judge(slot, Some(&*value)).1);
-            let mut resolved = self.prepare_row(&key, &*value, (slot, changed, None), None, false);
-            self.record_declaration(&key, &resolved, delta, log_kept);
-            self.reserve_publish();
-            self.publish(&mut value, &mut resolved, None);
-            self.finish_overlay_batch();
-            self.prepare_batch();
-            keys.push(key);
+        for (i, (key, value, resolved)) in new.iter_mut().enumerate() {
+            let slot = self.resolve(key, resolved, false, i >= shared);
+            let changed = slot.is_none_or(|slot| self.judge(slot, Some(&**value)).1);
+            *resolved = self.prepare_row(key, &**value, (slot, changed, None), None, false);
+            self.record_declaration(key, resolved, delta, false);
+            if changed {
+                self.reserve_publish();
+                self.publish(value, resolved, None);
+                self.finish_overlay_batch();
+                self.prepare_batch();
+            }
+            value.clear();
         }
-        // Skip the shared prefix and check the remaining rows in their previous order.
-        let shared = old.iter().zip(&keys).take_while(|(a, b)| a == b).count();
         for key in &old[shared..] {
             self.remove(key, None, delta);
         }
         self.reserve_publish();
         self.finish_overlay_batch();
-        keys
+        old.truncate(shared);
+        old.extend(new[shared..].iter().map(|row| row.0.clone()));
     }
 
     fn finish_overlay_batch(&mut self) {

@@ -5,9 +5,9 @@
 //! `present` exposes one, so a size, a safe area, an anchor or a camera cannot
 //! reach saved state.
 
-use crate::looks::{Delta, Looks, Owner, RowKey};
+use crate::looks::{Delta, Looks, Owner};
 use crate::math::{Pose, Vec2};
-use crate::present::{Instance, Key, Run};
+use crate::present::{Instance, Key, Overlay, Run};
 use crate::registry::Look;
 use crate::{Lifetime, Read, Revision, Settings, Sim, Tick};
 use exact_game_store::Entity;
@@ -442,7 +442,7 @@ pub struct View {
     anchors: Vec<(String, Rect)>,
     anchor_revision: Option<AnchorRevision>,
     looks: Looks,
-    rows: Vec<RowKey>,
+    overlay: Option<Box<Overlay>>,
     /// Set while a run's declarations are applied. An application that a panic
     /// unwound out of leaves it set, and the one after it starts the overlay over.
     unfinished: bool,
@@ -748,13 +748,18 @@ impl View {
     }
 
     pub(crate) fn tick(&mut self) -> ViewTick<'_> {
+        let run = self
+            .overlay
+            .as_deref_mut()
+            .unwrap_or(&mut Overlay::default())
+            .begin();
         ViewTick {
             #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
             bake: None,
             #[cfg(not(all(target_arch = "wasm32", not(debug_assertions))))]
             look_rows: None,
             view: self,
-            run: Run::new((u32::MAX, u32::MAX)),
+            run,
             ordered: 0,
             camera: None,
             cut: false,
@@ -765,14 +770,22 @@ impl View {
     pub(crate) fn apply(&mut self, run: Run, forget: bool, keeps: bool) -> ViewReport {
         if std::mem::replace(&mut self.unfinished, true) && !keeps {
             self.looks.clear();
-            self.rows.clear();
+            self.overlay = None;
         }
         if forget {
             self.kept.before = None;
         }
         let mut delta = Delta::default();
         self.looks.begin(Vec::new());
-        self.rows = self.looks.apply(&self.rows, run.rows, &mut delta, false);
+        if run.used != 0 {
+            self.overlay.get_or_insert_with(Default::default).apply(
+                &mut self.looks,
+                run,
+                &mut delta,
+            );
+        } else if let Some(mut overlay) = self.overlay.take() {
+            overlay.apply(&mut self.looks, run, &mut delta);
+        }
         self.unfinished = false;
         let Delta {
             added,

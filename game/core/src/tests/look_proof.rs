@@ -9,8 +9,8 @@ fn sample() -> Looks {
     for n in 0..2 {
         looks.begin(Vec::new());
         looks.apply(
-            &[],
-            (0..2)
+            &mut Vec::new(),
+            &mut (0..2)
                 .map(|i| {
                     (
                         (
@@ -24,9 +24,8 @@ fn sample() -> Looks {
                         Default::default(),
                     )
                 })
-                .collect(),
+                .collect::<Vec<_>>(),
             &mut Delta::default(),
-            false,
         );
     }
     looks
@@ -121,10 +120,9 @@ fn proof_clone_keeps_slots_holes_and_hidden_before() {
         );
         for looks in [&mut a, &mut b] {
             looks.apply(
-                &[],
-                vec![(key.clone(), boxed(Shade(n)), Default::default())],
+                &mut Vec::new(),
+                &mut [(key.clone(), boxed(Shade(n)), Default::default())],
                 &mut Delta::default(),
-                false,
             );
         }
         assert!(storage_same(&a, &b), "proof clone changes free-slot reuse");
