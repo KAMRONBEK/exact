@@ -96,24 +96,30 @@ pub(crate) fn prepare_for(
     census.development = options.development;
     let mut local = None;
     let mut local_map = None;
+    let mut original = None;
+    let mut kept = 0;
     let (source, installed, layout_warnings) = if let Some((source, installed)) = checked {
         (source, installed, Vec::new())
     } else {
         let entry = app.join("app.contract");
         let compiling = census.edit_only.then(edit_timing::start).flatten();
-        let (source, warnings) = compile_publication_warned(&entry, census, session.as_deref_mut())
-            .map_err(|errors| {
-                let session = session.as_deref().or(census.compile_session.as_ref());
-                errors
-                    .into_iter()
-                    .map(|e| diagnostic::compiler_refusal(e, &entry, &app, session))
-                    .collect::<Vec<_>>()
-            })?;
+        let compiled = compile_publication_warned(&entry, census, session.as_deref_mut());
+        if let Some(session) = session.as_deref_mut().or(census.compile_session.as_mut()) {
+            kept = session.trim_for_web_publication();
+        }
+        let (mut source, warnings) = compiled.map_err(|errors| {
+            let session = session.as_deref().or(census.compile_session.as_ref());
+            errors
+                .into_iter()
+                .map(|e| diagnostic::compiler_refusal(e, &entry, &app, session))
+                .collect::<Vec<_>>()
+        })?;
         finish_edit(
             compiling,
             "compile source",
             || json!({"nodes":source.0.nodes.len(),"bindings":source.0.bindings.len()}),
         );
+        original = source.1.take_unpruned();
         (&*local.insert(source), &mut local_map, warnings)
     };
     let check_only = census.check_only;
@@ -125,7 +131,6 @@ pub(crate) fn prepare_for(
             ]
         })
     };
-    let preparing = begin();
     let mut lookup = |path: &Path| {
         if let Some(session) = &mut session {
             session.record_input_lookup(path);
@@ -141,7 +146,13 @@ pub(crate) fn prepare_for(
         known_values::decides(&plan).then_some(source)
     };
     let publishes = !options.development && !census.check_only;
-    if let Some(unpruned) = (source.1.unpruned()).or_else(|| publishes.then(settles)?) {
+    let full = original.as_deref().or_else(|| source.1.unpruned());
+    let large = !check_only && full.unwrap_or(source).0.nodes.len() > 16_384;
+    if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
+        // Checking the omitted arms can itself project the entire site.
+        if large {
+            exact_op::memory::release();
+        }
         let outer_fit = census.embed.is_some();
         let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
@@ -165,7 +176,7 @@ pub(crate) fn prepare_for(
             )
         };
         if let Err(errors) = check(unpruned) {
-            if source.1.unpruned().is_none() {
+            if full.is_none() {
                 return Err(errors);
             }
             // The page can depend on state that its emitted plan has outside the condition.
@@ -175,6 +186,14 @@ pub(crate) fn prepare_for(
         }
         *installed = None;
     }
+    drop(original);
+    if !check_only {
+        if large {
+            exact_op::memory::release();
+        }
+        publication_memory(source.0.nodes.len(), kept);
+    }
+    let preparing = begin();
     // Admission, emission and refusal ranges must use the same installed names.
     let (plan, map) = source;
     let reading = census.edit_only.then(edit_timing::start).flatten();
@@ -284,6 +303,19 @@ pub(crate) fn prepare_for(
             });
             Err(errors)
         }
+    }
+}
+
+fn publication_memory(nodes: usize, kept: usize) {
+    use contract_syntax::progress;
+    if progress::asked() {
+        let mut fields = format!(r#""boundary":"web_publish","nodes":{nodes},"kept":{kept}"#);
+        if let Some((live, footprint)) = exact_op::memory::usage() {
+            fields.push_str(&format!(
+                r#","live_bytes":{live},"footprint_bytes":{footprint}"#
+            ));
+        }
+        progress::write(&fields);
     }
 }
 

@@ -85,7 +85,7 @@ fn malloc_relief_borrows_the_task_port() {
         fn mach_port_get_refs(task: u32, name: u32, right: u32, refs: *mut u32) -> i32;
     }
     fn send_rights() -> u32 {
-        let task = unsafe { mach_task_self_ };
+        let task = unsafe { reclaim::mach_task_self_ };
         let mut refs = 0;
         assert_eq!(unsafe { mach_port_get_refs(task, task, 0, &mut refs) }, 0);
         refs

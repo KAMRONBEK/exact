@@ -754,3 +754,88 @@ fn contract_costs_measure_the_plan_that_a_native_host_stores() {
     let total: serde_json::Value = serde_json::from_str(text.lines().last().unwrap()).unwrap();
     assert_eq!(total["bytes"], plan.encode().len());
 }
+
+#[cfg(any(target_os = "macos", all(target_os = "linux", target_env = "gnu")))]
+#[test]
+fn publication_holds_only_the_selected_plan_and_its_sources() {
+    #[cfg(target_os = "linux")]
+    if exact_op::memory::usage().is_none() {
+        eprintln!("The host lacks mallinfo2 or process memory totals");
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"test.publish","name":"Publish"}}"#,
+    )
+    .unwrap();
+    let measure = |calls| {
+        let source = format!(
+            r#"component App:
+  state count = 0
+  action add:
+    count = count + 1
+  view:
+    column:
+      text count.toString()
+{}component Control(loading: bool, pressIt: action):
+  provide:
+    busy = loading
+  view:
+    button press=pressIt:
+      if loading:
+        column:
+{}      else:
+        text "Open"
+"#,
+            "      Control(loading=false, pressIt=add)\n".repeat(calls),
+            "          text \"Loading\"\n".repeat(32),
+        );
+        std::fs::write(app.join("app.contract"), &source).unwrap();
+        let plan = app.join("output.plan");
+        let output = Command::new(env!("CARGO_BIN_EXE_exact"))
+            .current_dir(app)
+            .args(["dev", "web", "--once", "--no-interactive"])
+            .env("EXACT_FRAMING_CENSUS", "progress")
+            .env("EXACT_EMIT_PLAN", &plan)
+            .output()
+            .unwrap();
+        let log = String::from_utf8(output.stderr).unwrap();
+        assert!(output.status.success(), "{log}");
+        let rows: Vec<serde_json::Value> = log
+            .lines()
+            .filter_map(|line| line.strip_prefix("EXACT_FRAMING_PROGRESS "))
+            .map(|line| serde_json::from_str(line).unwrap())
+            .collect();
+        let boundaries: Vec<_> = rows
+            .iter()
+            .filter(|r| r["boundary"] == "web_publish")
+            .collect();
+        assert_eq!(boundaries.len(), 1, "{log}");
+        let row = boundaries[0];
+        let kept = row["kept"].as_u64().unwrap();
+        assert!(kept >= calls as u64 && kept <= 16_384, "{row}");
+        let nodes = row["nodes"].as_u64().unwrap();
+        assert!(nodes <= 3 * calls as u64 + 2, "{row}");
+        assert!(rows
+            .iter()
+            .any(|r| r["ended"] == "lower" && r["nodes"].as_u64().unwrap() > 10 * nodes));
+        assert!(row["footprint_bytes"].as_u64().unwrap() > 0);
+        let bytes = plan.metadata().unwrap().len()
+            + source.len() as u64
+            + nodes * std::mem::size_of::<contract_lower::NodeSite>() as u64;
+        (row["live_bytes"].as_u64().unwrap(), bytes)
+    };
+    // Allow for the decoded plan, instance records and cached parses above
+    // the fixed process cost. The omitted arm alone has ten times as
+    // many nodes as the final plan.
+    let (base, _) = measure(2);
+    for calls in [64, 128] {
+        let (live, bytes) = measure(calls);
+        assert!(
+            live > base && live <= base + 6 * bytes,
+            "{calls} calls, {live} live, {base} fixed, {bytes} plan and source records"
+        );
+    }
+}

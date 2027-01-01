@@ -1,18 +1,14 @@
 //! Idle reclamation for AppKit workers (LLP 1252 §8).
 use super::{Arc, Condvar, Mutex, PublishedMeta};
-use std::ffi::{c_char, c_void};
+use std::ffi::c_void;
 use std::sync::Weak;
 use std::time::{Duration, Instant};
 
 const QUIET: Duration = Duration::from_secs(3);
 const QOS_CLASS_UTILITY: isize = 0x11;
-const RTLD_DEFAULT: *mut c_void = (-2isize) as *mut c_void;
 type Session = (Mutex<PublishedMeta>, Condvar);
 
 extern "C" {
-    fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
-    static mach_task_self_: u32;
-    fn malloc_zone_pressure_relief(zone: *mut c_void, goal: usize) -> usize;
     fn dispatch_get_global_queue(identifier: isize, flags: usize) -> *mut c_void;
     fn dispatch_time(when: u64, delta: i64) -> u64;
     fn dispatch_after_f(
@@ -23,33 +19,9 @@ extern "C" {
     );
 }
 
-fn release_malloc_pages() {
-    unsafe {
-        malloc_zone_pressure_relief(std::ptr::null_mut(), 0);
-        // Older systems have a different flush ABI. The accounting trap arrived
-        // with the four-argument routine in mach/mach_vm.defs on macOS 26.
-        let trap = c"mach_vm_reclaim_update_kernel_accounting_trap";
-        if dlsym(RTLD_DEFAULT, trap.as_ptr()).is_null() {
-            return;
-        }
-        let flush = dlsym(
-            RTLD_DEFAULT,
-            c"mach_vm_deferred_reclamation_buffer_flush".as_ptr(),
-        );
-        if !flush.is_null() {
-            let flush: unsafe extern "C" fn(u32, u32, *mut u64, *mut u64) -> i32 =
-                std::mem::transmute(flush);
-            // Borrow the process's send right. Acquiring one per turn would leak it.
-            let (mut reclaimed, mut next_deadline) = (0, 0);
-            flush(
-                mach_task_self_,
-                u32::MAX,
-                &mut reclaimed,
-                &mut next_deadline,
-            );
-        }
-    }
-}
+#[path = "reclaim.rs"]
+mod reclaim;
+use reclaim::release_malloc_pages;
 
 #[derive(Default)]
 pub(super) struct IdleRelief {

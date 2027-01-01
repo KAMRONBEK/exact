@@ -6,6 +6,8 @@
 //! always agree with the words (LLP 1172.010 E6). A handler in another crate
 //! depends on this crate and `exact-diag`, never on the CLI.
 
+pub mod memory;
+
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 

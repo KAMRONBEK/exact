@@ -109,6 +109,37 @@ pub struct SessionCache {
     stats: CacheStats,
 }
 
+impl crate::CompileSession {
+    /// A web build collects warnings, so it cannot use an earlier lowered plan.
+    /// Keep the most recent parses that fit and report their authored view nodes.
+    pub fn trim_for_web_publication(&mut self) -> usize {
+        const LIMIT: usize = 16_384;
+        self.cache.lowered = None;
+        let files = &mut self.cache.files;
+        let mut recent: Vec<_> = files.values().collect();
+        recent.sort_unstable_by_key(|entry| std::cmp::Reverse(entry.last_used));
+        let mut remaining = LIMIT;
+        let mut discard = std::collections::HashSet::new();
+        for entry in recent {
+            let file = &entry.value.file;
+            let nodes = file
+                .components
+                .iter()
+                .chain(&file.members)
+                .flat_map(|component| contract_syntax::Node::walk(&component.view))
+                .take(remaining + 1)
+                .count();
+            if nodes > remaining {
+                discard.insert(entry.last_used);
+            } else {
+                remaining -= nodes;
+            }
+        }
+        files.retain(|_, entry| !discard.contains(&entry.last_used));
+        LIMIT - remaining
+    }
+}
+
 impl SessionCache {
     /// Snapshot of hit/miss counters for this session.
     pub fn stats(&self) -> CacheStats {
@@ -367,4 +398,30 @@ component App:
         assert_eq!(plan.str(plan.routes[1].detents), stops);
         assert_eq!(session.cache_stats().plan_hits, hits);
     }
+}
+
+#[test]
+fn web_publication_keeps_recent_parses_within_a_view_budget() {
+    let mut session = crate::CompileSession::new();
+    let mut load = session.cache.file_load();
+    let mut remember = |path: &str, nodes| {
+        let text = format!(
+            "component Screen:\n  view:\n    column:\n{}",
+            "      text \"Loading\"\n".repeat(nodes),
+        );
+        session
+            .cache
+            .parse_unit(&mut load, Path::new(path), &text, 0)
+            .ok()
+            .unwrap();
+    };
+    remember("first.contract", 9_000);
+    remember("last.contract", 9_000);
+    remember("oversized.contract", 17_000);
+    assert_eq!(session.trim_for_web_publication(), 9_001);
+    let files = &session.cache.files;
+    assert_eq!(files.len(), 1);
+    assert!(files
+        .keys()
+        .any(|(path, _)| path == Path::new("last.contract")));
 }

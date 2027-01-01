@@ -581,6 +581,17 @@ The phases come in this order. `inputs` and `select` run inside `admit`. A phase
 | `encode` | Writes the files. |
 | `selected` | Compiles the app for one platform when that waits for the whole app. It contains the phases from `check` to `finish`. |
 
+To include the web publisher, run this in the app directory.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact dev web --once --no-interactive 2> progress.txt
+grep '"boundary":"web_publish"' progress.txt
+```
+
+If a constant removes a branch, the publisher first checks the full plan for errors. Those `web_prepare` lines have `"check_only":1`. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+
+Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
+
 A line with `components` and `fills` tells what multiplies. For four `Frame`s around each other that each draw `children` in two branches, `check` writes this:
 
 ```text

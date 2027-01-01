@@ -252,6 +252,12 @@ impl SourceMap {
         self.unpruned.as_deref()
     }
 
+    /// Transfer the original to the publisher for the checks of omitted arms.
+    /// The final map can then outlive those checks without holding the original.
+    pub fn take_unpruned(&mut self) -> Option<std::sync::Arc<(Plan, SourceMap)>> {
+        self.unpruned.take()
+    }
+
     pub(crate) fn into_admission(self, plan: exact_plan::Plan) -> (exact_plan::Plan, Self) {
         match self.unpruned {
             Some(full) => std::sync::Arc::unwrap_or_clone(full),
