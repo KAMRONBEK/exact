@@ -7,6 +7,13 @@ use exact_core::{
 
 const LEFT: P = P::PAD_LEFT;
 const RIGHT: P = P::PAD_RIGHT;
+/// AppKit's lines take the letters in whole pixels, as a browser does.
+const WHOLE: bool = cfg!(exact_host_appkit);
+/// The square letters have 12.8px over the baseline and 3.2px under it, in steps of 1/64px.
+const BASELINE: f32 = if WHOLE { 13. } else { 12.796875 };
+/// The height of a line of letters, and of one where an image of 30px stands among them.
+const LINE: f32 = if WHOLE { 16. } else { 16.015625 };
+const TALL: f32 = if WHOLE { 33. } else { 33.203125 };
 
 fn px(n: i32) -> V {
     V::Length(n * 64)
@@ -181,7 +188,7 @@ fn an_element_without_text_makes_its_line_higher() {
         })
         .unwrap();
     let height = session.layout_output(text).unwrap().rect.height;
-    assert_eq!(height, 32 * 64 + 1);
+    assert_eq!(height, 32 * 64 + i32::from(!WHOLE));
 }
 
 /// A platform that measures the paragraph gets what it gets without the element.
@@ -291,11 +298,10 @@ fn an_image_takes_its_width_on_the_line() {
     }
 }
 
-/// The lower edge of an image is on the baseline (CSS 2.2 §10.8.1). The letters have 12.8px over it
-/// and 3.2px under it, which are rounded up to 1/64px.
+/// The lower edge of an image is on the baseline (CSS 2.2 §10.8.1).
 #[test]
 fn a_line_with_an_image_is_as_high_as_the_image_and_the_letters_under_it() {
-    let (high, low) = ([30., 33.203125], [12.796875, 16.015625]);
+    let (high, low) = ([30., TALL], [BASELINE, LINE]);
     let justified = (P::TEXT_ALIGN, V::Keyword(4));
     let pre_wrap = (P::WHITE_SPACE, V::Keyword(1));
     for rules in [&[][..], &[justified], &[pre_wrap]] {
@@ -313,8 +319,8 @@ fn a_line_with_an_image_is_as_high_as_the_image_and_the_letters_under_it() {
     label(&mut session, text, "a", []);
     let icon = image(&mut session, text, 8);
     let height = |session: &CoreSession| session.layout_output(text).unwrap().rect.height;
-    assert_eq!(height(&session), 16 * 64 + 1);
-    let (high, low) = (33 * 64 + 13, 16 * 64 + 1);
+    let (high, low) = ((TALL * 64.) as i32, (LINE * 64.) as i32);
+    assert_eq!(height(&session), low);
     for (property, points, wanted) in [
         (P::HEIGHT, 30, high),
         (P::WIDTH, 0, high),
@@ -334,7 +340,7 @@ fn a_line_breaks_beside_an_image() {
     let words = |before, after| -> Vec<_> {
         let lines = around(before, after, &[]).into_iter();
         lines
-            .map(|(letters, [.., height])| (letters, height > 33.))
+            .map(|(letters, [.., height])| (letters, height == TALL))
             .collect()
     };
     let line = |letters: &str, image| (String::from(letters), image);
@@ -388,7 +394,7 @@ fn the_text_style_around_an_image_does_not_move_the_line() {
 
 #[test]
 fn an_element_around_an_image_has_one_part() {
-    for (height, top) in [(8, 0.), (30, 30. - 12.796875)] {
+    for (height, top) in [(8, 0.), (30, 30. - BASELINE)] {
         let (mut session, root) = label_session_with(fragments::Square(false));
         let text = label(&mut session, root, "", []);
         label(&mut session, text, "z ", []);
@@ -401,7 +407,7 @@ fn an_element_around_an_image_has_one_part() {
             panic!("{placed:?}")
         };
         let found = [part.x, part.y, part.width, part.height];
-        assert_eq!(found, [32., top - 1. / 64., 60., 16.015625], "{height}");
+        assert_eq!(found, [32., top - (LINE - 16.), 60., LINE], "{height}");
     }
 }
 
@@ -591,7 +597,10 @@ fn a_text_that_shrinks_has_its_image_on_the_baseline() {
     let size = f32::from_bits(line.runs[0].size_bits);
     assert_eq!((size, line.used), (15.296875, 164.96875));
     assert_eq!(lines(&session, text)[0][5], ('f', 5. * size + 12.));
-    assert_eq!([line.baseline, line.height], [30., 33.0625]);
+    assert_eq!(
+        [line.baseline, line.height],
+        [30., if WHOLE { 33. } else { 33.0625 }]
+    );
     let height = session.layout_output(text).unwrap().rect.height;
     assert_eq!(height as f32 / 64., line.height);
 }
@@ -974,7 +983,7 @@ fn image_box(session: &CoreSession, image: SlotId) -> [f32; 4] {
     [rect.x, rect.y, rect.width, rect.height].map(|side| side as f32 / 64.)
 }
 
-/// The letters have 12.8px over the baseline, where the lower edge of an image is.
+/// The letters stand on the baseline, where the lower edge of an image is.
 #[test]
 fn an_image_has_its_box_on_its_line() {
     let (mut session, root) = label_session_with(fragments::Square(true));
@@ -984,7 +993,7 @@ fn an_image_has_its_box_on_its_line() {
     let icon = image(&mut session, element, 30);
     let after = label(&mut session, element, "c", []);
     assert_eq!(image_box(&session, icon), [56., 0., 12., 30.]);
-    let low = 12.796875 - 8.;
+    let low = BASELINE - 8.;
     let mut set = |id, property, value: Option<V>, wanted| {
         let value = value.map(StyleOperand::Value);
         session
@@ -1012,7 +1021,7 @@ fn an_image_has_its_box_on_its_line() {
         (after, "cd", [50., low, 20., 8.]),
         (before, "a ", [34., low, 20., 8.]),
         // 10 letters are 160px of 165px.
-        (before, "abcdefghij", [2., 16.015625 + low, 20., 8.]),
+        (before, "abcdefghij", [2., LINE + low, 20., 8.]),
     ] {
         session.turn(|t| t.set_text(id, words)).unwrap();
         assert_eq!(image_box(&session, icon), wanted, "{words}");
@@ -1022,5 +1031,5 @@ fn an_image_has_its_box_on_its_line() {
         Err::<(), _>(exact_core::CoreFault::InvalidPhase)
     });
     assert!(refused.is_err());
-    assert_eq!(image_box(&session, icon), [2., 16.015625 + low, 20., 8.]);
+    assert_eq!(image_box(&session, icon), [2., LINE + low, 20., 8.]);
 }
