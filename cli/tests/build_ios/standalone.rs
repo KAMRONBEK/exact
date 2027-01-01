@@ -1366,6 +1366,69 @@ fn compiled_extensions_require_a_standalone_build_and_the_selected_product() {
         let result = mobile(dir, args, false);
         assert_eq!(result["exit_code"], 0, "{args}: {result}");
     }
+    let external = TempDir::new().unwrap();
+    let path = external.path().join("Keyboard.appex");
+    fs::rename(&product, &path).unwrap();
+    let mut named = manifest.clone();
+    named["host"]["ios"]["extensions"][0]["device"] = serde_json::json!(path);
+    fs::write(dir.join("app.json"), named.to_string()).unwrap();
+    let result = mobile(dir, "build ios --sdk device --unsigned --plan", false);
+    assert_ne!(result["exit_code"], 0, "{result}");
+    named["host"]["ios"]["extensions"][0] =
+        serde_json::json!({"bundleId":"org.example.editor.keyboard"});
+    fs::write(dir.join("app.json"), named.to_string()).unwrap();
+    let plan = "build ios --sdk device --unsigned --plan";
+    let option = format!(
+        "--extension-product org.example.editor.keyboard={}",
+        path.display()
+    );
+    let check = mobile(dir, "check ios", false);
+    assert_eq!(check["exit_code"], 0, "{check}");
+    let args = format!("{plan} {option}");
+    let result = mobile(dir, &args, false);
+    assert_eq!(result["exit_code"], 0, "{result}");
+    assert!(!result.to_string().contains(path.to_str().unwrap()));
+    let refuses = |command: &str, expected: &str| {
+        let result = mobile(dir, command, false);
+        let message = result["findings"][0]["message"].as_str().unwrap();
+        assert!(message.contains(expected), "{result}");
+    };
+    for (command, expected) in [
+        (plan.to_owned(), "--extension-product"),
+        (
+            format!("{args} --extension-product other=/unused.appex"),
+            "remove its --extension-product",
+        ),
+        (
+            args.replace(path.to_str().unwrap(), "relative.appex"),
+            "absolute",
+        ),
+        (
+            format!("build android --plan {option}"),
+            "requires a local iOS build",
+        ),
+        (format!("{args} {option}"), "once"),
+        (args.replace(".keyboard=", ".other="), "--extension-product"),
+        (
+            args.replace("device --unsigned", "simulator"),
+            "LC_BUILD_VERSION",
+        ),
+    ] {
+        refuses(&command, expected);
+    }
+    let rows = &mut named["host"]["ios"]["extensions"];
+    rows.as_array_mut()
+        .unwrap()
+        .push(serde_json::json!({"bundleId":"org.example.editor.KEYBOARD"}));
+    fs::write(dir.join("app.json"), named.to_string()).unwrap();
+    refuses("check ios", "unique CFBundleIdentifier");
+    let undeclared = serde_json::json!({"app": named["app"]});
+    fs::write(dir.join("app.json"), undeclared.to_string()).unwrap();
+    for pack in ["", "--host-pack pack"] {
+        let command = format!("build ios --sdk simulator --plan {pack} {option}");
+        refuses(&command, "--extension-product");
+    }
+    fs::rename(&path, &product).unwrap();
     manifest["host"]["ios"]["appGroups"] = serde_json::json!(["group.example.editor"]);
     manifest["host"]["ios"]["widgetBundle"] = "Widgets".into();
     fs::create_dir(dir.join("Widgets")).unwrap();

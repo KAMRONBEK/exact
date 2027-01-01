@@ -77,7 +77,7 @@ pub(super) fn compile_and_link(
         #[cfg(target_os = "macos")]
         editor: ctx.own.packages.editor.clone(),
     };
-    let staged = files(ctx.bundle)?;
+    let staged = files(ctx.bundle, ctx.staged)?;
     let packages = match packages {
         Ok(inputs) => inputs,
         Err(why) => {
@@ -102,12 +102,13 @@ pub(super) fn compile_and_link(
         }
         let (bundle, executable) = (ctx.bundle.to_owned(), ctx.executable.to_owned());
         let identifier = ctx.identifier.to_owned();
-        let product = publication::record_product(ctx.out, bundle, executable, identifier, None)?;
+        let product =
+            publication::record_product(ctx.out, bundle, executable, identifier, None, ctx.staged)?;
         (Some(product), before.ok())
     };
     // Signing writes the executable anew for each plan.
     if let Some(read) = read {
-        slot.record(read, &staged)?;
+        slot.record(read, &staged, ctx.staged)?;
     }
     Ok(product)
 }
@@ -168,8 +169,13 @@ impl Slot {
 
     /// Keep what the link added to the `staged` files. It may not have changed one of those,
     /// which a later build writes anew.
-    fn record(&self, inputs: Digests, staged: &Digests) -> Result<()> {
-        let mut files = files(&self.stage)?;
+    fn record(
+        &self,
+        inputs: Digests,
+        staged: &Digests,
+        products: &extensions::Staged,
+    ) -> Result<()> {
+        let mut files = files(&self.stage, products)?;
         return_if!(staged.iter().any(|(name, digest)| files.get(name) != Some(digest)) => Ok(()));
         files.retain(|name, _| {
             !staged.contains_key(name)
@@ -228,6 +234,7 @@ fn inputs(
 ) -> Result<Digests> {
     // A new field stops this pattern: hash it, or refuse an app that has it.
     let SwiftLinkInputs {
+        staged: _,
         share_code,
         shared_host,
         app,
@@ -339,9 +346,6 @@ fn inputs(
             "{name} changed while copying the package");
     }
     named_files(app_dir, &manifest.json, &mut inputs)?;
-    for name in extensions::paths(manifest, options.simulator) {
-        tree(app_dir, Path::new(name), &|_, _| true, &mut inputs)?;
-    }
     widget_inputs(app_dir, manifest, &mut inputs)?;
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
@@ -433,9 +437,15 @@ fn pack_key(skipped: &[PathBuf], sdk: &str) -> Result<String> {
 }
 
 /// The files of a bundle by path. A bundle with a symbolic link leaves no record.
-fn files(bundle: &Path) -> Result<Digests> {
+fn files(bundle: &Path, products: &extensions::Staged) -> Result<Digests> {
     let mut files = Digests::new();
-    tree(bundle, Path::new(""), &|_, _| true, &mut files)?;
+    // Extension resources are copied and hashed separately on every assembly.
+    tree(
+        bundle,
+        Path::new(""),
+        &|path, _| !products.contains_key(path),
+        &mut files,
+    )?;
     Ok(files)
 }
 

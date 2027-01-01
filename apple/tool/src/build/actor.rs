@@ -156,9 +156,6 @@ pub fn link(
     let signer =
         |app: &Entitlements, extensions| prepare(&out, app, extensions).map_err(signing_error);
     let raw_dsym = out.join("App.app.dSYM");
-    if wants_package && raw_dsym.exists() {
-        let _ = std::fs::remove_dir_all(&raw_dsym);
-    }
     let action = if signing {
         BuildAction::SignPath {
             out: &out,
@@ -176,7 +173,17 @@ pub fn link(
             out: Some(&out),
         }
     };
-    let product = options.link_standalone("actor", &source, action)?;
+    let product = super::build_with_products(
+        options,
+        ("actor", &source),
+        true,
+        false,
+        None,
+        action,
+        None,
+        request.strings("extension-product"),
+    )?
+    .ok_or("product build ended before linking")?;
     if !simulator && !signing {
         publication::signing_artifacts(&mut outcome, &product)?;
     }
@@ -337,7 +344,6 @@ pub(super) fn signed_product(
     out: &Path,
     with_dsym: bool,
     prepare: &Prepare<'_>,
-    compiled: Vec<super::extensions::Compiled>,
 ) -> super::Result<Product> {
     let identifier = inputs.manifest_id.as_deref().expect("checked signing ID");
     let mut app = entitlements(
@@ -360,7 +366,7 @@ pub(super) fn signed_product(
         &app,
         &inputs.manifest,
         reads,
-        compiled,
+        &inputs.products,
         SdkTarget::Device,
     );
     let signer = prepare(&app, extensions)?;
@@ -382,10 +388,15 @@ pub(super) fn signed_product(
         dsym_name.push(".dSYM");
         std::fs::rename(dsym, stage.path().join(dsym_name))?;
     }
+    let record: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(work.path().join("product.json"))?)?;
     work.close()?;
     signed.bundle = out.join(name);
     signed.executable = signed.bundle.join(signed.executable.file_name().unwrap());
     let mut receipt = json!(signed);
+    if let Some(products) = record.get("extension_products") {
+        receipt["extension_products"] = products.clone();
+    }
     receipt["signed"] = true.into();
     receipt["distributable"] = false.into();
     publication::write_pretty(stage.path().join("product.json"), &receipt)?;

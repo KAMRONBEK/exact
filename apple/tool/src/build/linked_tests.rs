@@ -22,7 +22,7 @@ fn digests(rows: &[(&str, &str)]) -> Digests {
 
 /// Link `text` into the staged bundle and publish it.
 fn link(slot: &Slot, inputs: &Digests, text: &str) {
-    let staged = files(&slot.stage).unwrap();
+    let staged = files(&slot.stage, &Default::default()).unwrap();
     fs::create_dir_all(slot.stage.join("Example.bundle")).unwrap();
     fs::create_dir_all(slot.stage.join("_CodeSignature")).unwrap();
     for file in [
@@ -33,7 +33,8 @@ fn link(slot: &Slot, inputs: &Digests, text: &str) {
         fs::write(slot.stage.join(file), text).unwrap();
     }
     fs::write(&slot.map, text).unwrap();
-    slot.record(inputs.clone(), &staged).unwrap();
+    slot.record(inputs.clone(), &staged, &Default::default())
+        .unwrap();
     let _ = fs::remove_dir_all(&slot.published);
     fs::rename(&slot.stage, &slot.published).unwrap();
 }
@@ -73,7 +74,7 @@ fn a_build_takes_the_last_link_only_while_every_input_is_the_same() {
         "Icon.png: denied"
     );
     assert_eq!(
-        files(&next.stage).unwrap(),
+        files(&next.stage, &Default::default()).unwrap(),
         digests(&[("app.plan", "second")])
     );
 
@@ -83,7 +84,10 @@ fn a_build_takes_the_last_link_only_while_every_input_is_the_same() {
         ("Example.bundle/words", "linked"),
         ("app.plan", "second"),
     ];
-    assert_eq!(files(&next.stage).unwrap(), digests(&rows));
+    assert_eq!(
+        files(&next.stage, &Default::default()).unwrap(),
+        digests(&rows)
+    );
 
     let third = slot(dir, "third");
     fs::remove_file(&third.map).unwrap();
@@ -95,7 +99,7 @@ fn a_build_takes_the_last_link_only_while_every_input_is_the_same() {
         .unwrap()
         .contains("another App"));
     assert_eq!(
-        files(&third.stage).unwrap(),
+        files(&third.stage, &Default::default()).unwrap(),
         digests(&[("app.plan", "third")])
     );
 }
@@ -138,9 +142,10 @@ fn a_file_saved_during_the_link_leaves_no_record() {
 fn a_link_that_changes_a_staged_file_leaves_no_record() {
     let temp = tempfile::tempdir().unwrap();
     let slot = slot(temp.path(), "first");
-    let staged = files(&slot.stage).unwrap();
+    let staged = files(&slot.stage, &Default::default()).unwrap();
     fs::write(slot.stage.join("app.plan"), "linked").unwrap();
-    slot.record(Digests::new(), &staged).unwrap();
+    slot.record(Digests::new(), &staged, &Default::default())
+        .unwrap();
     assert!(!slot.record.exists());
 }
 
@@ -431,4 +436,35 @@ fn unchanged_transport_code_compiles_to_the_same_archive() {
     let [first, second] = [(); 2]
         .map(|()| fs::read(transport::archive(dir.path(), &sdk, triple, true).unwrap()).unwrap());
     assert!(first == second);
+}
+
+#[test]
+fn restoring_a_link_keeps_only_the_current_extension() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let first = slot(temp.path(), "first");
+    let path = PathBuf::from("PlugIns/Keyboard.appex");
+    let products = extensions::Staged::from([(
+        path.clone(),
+        extensions::Receipt {
+            id: "org.example.editor.keyboard".into(),
+            sha256: "first".into(),
+        },
+    )]);
+    fs::create_dir_all(first.stage.join(&path))?;
+    fs::write(first.stage.join(path.join("dictionary")), "first")?;
+    let staged = files(&first.stage, &products)?;
+    assert_eq!(staged, digests(&[("app.plan", "first")]));
+    fs::write(first.stage.join("App"), "linked")?;
+    fs::write(&first.map, "map")?;
+    first.record(Digests::new(), &staged, &products)?;
+    fs::rename(first.stage, first.published)?;
+    let next = slot(temp.path(), "next");
+    let keys = next.stage.join("PlugIns/Keys.appex");
+    fs::create_dir_all(&keys)?;
+    fs::write(keys.join("dictionary"), "second")?;
+    assert_eq!(next.restore(&Ok(Digests::new()))?, None);
+    assert!(!next.stage.join(path).exists());
+    assert_eq!(fs::read_to_string(keys.join("dictionary"))?, "second");
+    assert_eq!(fs::read_to_string(next.stage.join("App"))?, "linked");
+    Ok(())
 }

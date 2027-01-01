@@ -2603,39 +2603,40 @@ verb = "build"
 summary = "Build an app."
 description = """
 Stores need --release, --store-input, --expect and a fresh --out.
-Linux builds a GTK 4 app, Windows a folder. Releases add an unsigned
-.deb (--version) or zip. Share IPA/APK with --profile app-drop."""
+Linux GTK 4 releases add an unsigned .deb (--version), Windows a zip.
+Share IPA/APK with --profile app-drop."""
 handler = "crate::ops::release::build"
 hosts = ["web", "ios", "android", "macos", "windows", "linux", "tvos"]
 without_host = "builds for the web"
 flags = [
-  { name = "release", help = "Release build." },
-  { name = "plan", help = "Blockers and source errors." },
+  { name = "release", help = "Release." },
+  { name = "plan", help = "Report blockers." },
   { name = "unsigned", help = "Unsigned .app." },
   { name = "link-resources", help = "Relink Android pack resources on Windows." },
   { name = "allow-unpinned-host-pack", help = "Allow other iOS commits. Check ABI and digest." },
-  { name = "export-host-pack", help = "Export Mac Core and manifest." },
-  { name = "dmg", help = "Mac release disk image." },
+  { name = "export-host-pack", help = "Mac Core and manifest." },
+  { name = "dmg", help = "Mac release image." },
 ]
 args = [
-  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "One of `variants`." },
+  { name = "variant", type = "string", required = false, omit_if_absent = true, help = "Variant name." },
   { name = "abis", type = "string", required = false, help = "Android ABIs, comma-separated." },
-  { name = "store-input", type = "string", required = false, help = "Play module or App Store archive." },
+  { name = "store-input", type = "string", required = false, help = "Play module or iOS archive." },
   { name = "expect", type = "string", required = false, help = "Approved input.json SHA-256." },
   { name = "profile", type = "string", required = false, help = "app-store, play, enterprise, app-drop or direct." },
   { name = "sdk", type = "string", required = false, help = "iOS device or simulator (dataActor default). tvOS simulator." },
   { name = "out", type = "string", required = false, help = "Output directory." },
-  { name = "host-pack", type = "string", required = false, help = "Trusted native host pack." },
+  { name = "host-pack", type = "string", required = false, help = "Trusted host pack." },
   { name = "bundle-id", type = "string", required = false, help = "CFBundleIdentifier." },
-  { name = "version", type = "string", required = false, help = "Debian version or CFBundleShortVersionString." },
-  { name = "build-number", type = "string", required = false, help = "Linux number or CFBundleVersion." },
+  { name = "version", type = "string", required = false, help = "Debian or CFBundleShortVersionString." },
+  { name = "build-number", type = "string", required = false, help = "Linux or CFBundleVersion." },
   { name = "notary-key", type = "string", required = false, help = "Developer ID only. App Store Connect .p8 (EXACT_NOTARY_KEY)." },
   { name = "notary-key-id", type = "string", required = false, help = "EXACT_NOTARY_KEY_ID." },
-  { name = "notary-issuer", type = "string", required = false, help = "Team issuer UUID (EXACT_NOTARY_ISSUER)." },
-  { name = "notary-profile", type = "string", required = false, help = "Mac Keychain profile." },
+  { name = "notary-issuer", type = "string", required = false, help = "Issuer UUID (EXACT_NOTARY_ISSUER)." },
+  { name = "notary-profile", type = "string", required = false, help = "Keychain profile." },
   { name = "sign-identity", type = "string", required = false, help = "Mac identity or iOS certificate fingerprint." },
-  { name = "installer-identity", type = "string", required = false, help = "Mac App Store package signer." },
-  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per provisioned iOS or macOS bundle." },
+  { name = "installer-identity", type = "string", required = false, help = "Mac App Store signer." },
+  { name = "extension-product", type = "string", required = false, many = true, omit_if_absent = true, help = "iOS bundleId=/path/Product.appex." },
+  { name = "provisioning-profile", type = "string", required = false, many = true, help = "One per provisioned bundle." },
   { name = "device", type = "string", required = false, help = "iPhone UDID." },
 ]
 side_effects = ["writes-files", "network", "spawns"]

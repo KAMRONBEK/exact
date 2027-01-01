@@ -713,6 +713,11 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
     if let Some(dir) = out.strip_suffix(".apk").or(out.strip_suffix(".ipa")) {
         return usage(format!("--out names a folder. Write `--out {dir}`."));
     }
+    let has_store_input =
+        request.string("store-input").is_some() || request.string("expect").is_some();
+    if (host_str != "ios" || has_store_input) && !request.strings("extension-product").is_empty() {
+        return usage("--extension-product requires a local iOS build.");
+    }
     if host_str == "tvos" {
         return tvos::build(request);
     }
@@ -747,8 +752,7 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
             if let Err(reason) = exact_android_tool::validate_abis(names) {
                 return usage(reason);
             }
-            let export = request.string("store-input").is_some()
-                || request.string("expect").is_some()
+            let export = has_store_input
                 || request.string("profile") == Some("play")
                 || request.string("host-pack").is_some();
             let installed = std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some();
@@ -760,15 +764,14 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
             }
         }
     }
-    let has_store_input =
-        request.string("store-input").is_some() || request.string("expect").is_some();
     // A store export takes its icon from `--icon`.
     let packages = manifest.as_ref().ok().filter(|_| !has_store_input);
     // The prebuilt iOS hosts keep no secrets (LLP 1172.009.000 P9).
     let standalone = !has_store_input
         && (contract::Manifest::needs_standalone_build(&manifest, host_str, release)
             || host_str == "ios"
-                && (exact_apple_tool::build::app_code::file(&request.cwd).is_some()
+                && (!request.strings("extension-product").is_empty()
+                    || exact_apple_tool::build::app_code::file(&request.cwd).is_some()
                     || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
                     || manifest
                         .as_ref()

@@ -691,6 +691,7 @@ fn unsigned_product_separates_app_and_extension_grants() {
         executable,
         id.into(),
         Some((app.clone(), &manifest, false)),
+        &Default::default(),
     )
     .unwrap();
     let receipt: serde_json::Value =
@@ -750,7 +751,9 @@ fn unsigned_product_separates_app_and_extension_grants() {
     let app = Entitlements::new(&manifest, id, SdkTarget::Device, true, true, true);
     // A share.ts with a secret reads the app's own group. The widgets do not.
     let own = app.application_identifier.clone();
-    let signed = publication::signing_inputs(&product.bundle, &app, &manifest, true).unwrap();
+    let signed =
+        publication::signing_inputs(&product.bundle, &app, &manifest, true, &Default::default())
+            .unwrap();
     assert!(signed[Path::new(extension)]
         .keychain_access_groups
         .contains(&own));
@@ -761,11 +764,15 @@ fn unsigned_product_separates_app_and_extension_grants() {
     assert!(file.contains(&format!("<string>{own}</string>")), "{file}");
     publication::prepare_bundle(&product.bundle).unwrap();
     assert!(!product.bundle.join(extension).exists());
-    assert!(
-        publication::signing_inputs(&product.bundle, &plain, &manifest, false)
-            .unwrap()
-            .is_empty()
-    );
+    assert!(publication::signing_inputs(
+        &product.bundle,
+        &plain,
+        &manifest,
+        false,
+        &Default::default()
+    )
+    .unwrap()
+    .is_empty());
     assert!(!out.join("share-entitlements.plist").exists());
     assert!(!out.join("widgets-entitlements.plist").exists());
     assert!(!out.join("watch-entitlements.plist").exists());
@@ -786,6 +793,7 @@ fn simulator_extensions_link_the_declared_keychain_groups() {
     let app = Entitlements::new(&manifest, id, SdkTarget::Simulator, true, false, false);
     let opts = publication::plist_options(id, "Sample", false, false, vec![], &manifest).unwrap();
     let inputs = swift_link::SwiftLinkInputs {
+        staged: &Default::default(),
         uniform: None,
         share_code: None,
         shared_host: false,
@@ -1445,47 +1453,5 @@ fn a_linked_app_starts_in_the_appearance_its_manifest_fixes() {
     }
     for style in ["automatic".into(), serde_json::Value::Null] {
         assert!(!plist(style).contains("UIUserInterfaceStyle"));
-    }
-}
-
-#[test]
-fn unsigned_compiled_extensions_get_only_their_own_groups() {
-    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
-    let temp = tempfile::tempdir().unwrap();
-    let bundle = temp.path().join("Editor.app");
-    let name = "PlugIns/Keyboard.appex";
-    let id = "org.example.editor.keyboard";
-    let group = "group.example.editor";
-    let manifest = contract::Manifest {
-        json: json!({"host":{"ios":{
-            "extensions":[{"device":"ios/Keyboard.appex","simulator":"sim/Keys.appex"}],
-            "appGroups":["group.other",{"id":group,"module":"local/preferences","extensions":[id]}],
-            "keychainGroups":["org.example.signin"]
-        }}}),
-        ..Default::default()
-    };
-    fs::create_dir_all(bundle.join(name)).unwrap();
-    let path = bundle.join(name).join("Info.plist");
-    ::plist::to_file_binary(path, &json!({"CFBundleIdentifier":id})).unwrap();
-    for development in [true, false] {
-        let app = Entitlements::new(
-            &manifest,
-            "org.example.editor",
-            SdkTarget::Device,
-            development,
-            true,
-            false,
-        );
-        let inputs = publication::signing_inputs(&bundle, &app, &manifest, false).unwrap();
-        let mut expected = Entitlements::new(
-            &Default::default(),
-            id,
-            SdkTarget::Device,
-            development,
-            false,
-            false,
-        );
-        expected.application_groups.push(group.into());
-        assert_eq!(inputs.get(Path::new(name)), Some(&expected));
     }
 }

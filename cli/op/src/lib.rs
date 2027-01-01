@@ -57,6 +57,7 @@ pub fn private_argument(name: &str) -> bool {
             | "sign-identity"
             | "installer-identity"
             | "provisioning-profile"
+            | "extension-product"
             | "device"
             | "text"
     )

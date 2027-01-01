@@ -5,6 +5,7 @@ pub(super) fn link(
     mut action: BuildAction<'_>,
 ) -> Result<Option<Product>> {
     let BuildInputs {
+        products,
         options,
         app,
         source,
@@ -1430,8 +1431,10 @@ pub(super) fn link(
     let packages = keeps
         .then(|| linked::packages(&mut own.packages, app_dir, &out))
         .transpose()?;
+    let staged = extensions::package(&bundle, &products, simulator)?;
     let result = linked::compile_and_link(
         &swift_link::SwiftLinkInputs {
+            staged: &staged,
             share_code: share_code.as_ref(),
             flags,
             shared_host,

@@ -52,8 +52,30 @@ fn build_at(
     transport: bool,
     unused: bool,
     resident: Option<(&str, &Path, &prebuilt::Recipe)>,
+    action: BuildAction<'_>,
+    selected_canvas: Option<&canvas::CanvasProduct>,
+) -> Result<Option<Product>> {
+    build_with_products(
+        options,
+        (app, source),
+        transport,
+        unused,
+        resident,
+        action,
+        selected_canvas,
+        &[],
+    )
+}
+
+fn build_with_products(
+    options: Options,
+    (app, source): (&str, &Path),
+    transport: bool,
+    unused: bool,
+    resident: Option<(&str, &Path, &prebuilt::Recipe)>,
     mut action: BuildAction<'_>,
     selected_canvas: Option<&canvas::CanvasProduct>,
+    supplied: &[String],
 ) -> Result<Option<Product>> {
     let compile_only = matches!(action, BuildAction::Compile);
     let mut own = core_product::Selected::for_build(&action, options.development);
@@ -83,10 +105,27 @@ fn build_at(
                     "host.ios.extensions needs a standalone iOS build with an explicit app.id.",
                 )
             })?;
-        extensions::check(app_dir, &manifest, id, options.simulator)?
+        extensions::check(app_dir, &manifest, id, options.simulator, Some(supplied))?
+    } else if !supplied.is_empty() {
+        return Err(Failure::check(
+            "Declare host.ios.extensions or remove --extension-product.",
+        ));
     } else {
         Vec::new()
     };
+    match &action {
+        BuildAction::LinkPath { out: Some(out), .. }
+        | BuildAction::LinkPathWithDsym { out, .. }
+        | BuildAction::SignPath { out, .. } => extensions::check_output(out, &products)?,
+        _ => {}
+    }
+    if let BuildAction::LinkPathWithDsym { out, .. }
+    | BuildAction::SignPath {
+        out, dsym: true, ..
+    } = &action
+    {
+        let _ = fs::remove_dir_all(out.join("App.app.dSYM"));
+    }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
         watch::require_target(options.simulator)?;
@@ -193,6 +232,7 @@ fn build_at(
         archive.app_secrets = own.config.app_secrets;
     }
     let inputs = BuildInputs {
+        products,
         options,
         app,
         source,
@@ -220,13 +260,14 @@ fn build_at(
     };
     match action {
         BuildAction::SignPath { out, dsym, prepare } => {
-            actor::signed_product(inputs, out, dsym, prepare, products).map(Some)
+            actor::signed_product(inputs, out, dsym, prepare).map(Some)
         }
         _ => product_build::link(inputs, action),
     }
 }
 
 struct BuildInputs<'a> {
+    products: Vec<extensions::Compiled>,
     options: Options,
     app: &'a str,
     source: &'a Path,

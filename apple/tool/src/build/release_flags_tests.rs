@@ -232,6 +232,7 @@ preview "Sample"(setup="probe/seed:memory"):
         "dev.exact.probe".into(),
         "<plist/>",
         publication::Signing::External((entitlements, &Default::default(), false)),
+        &Default::default(),
         &hooks,
         None,
     )

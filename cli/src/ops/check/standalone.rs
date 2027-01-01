@@ -59,6 +59,19 @@ pub(super) fn check_standalone(
         }
     }
     let root = map.compiled_app_root();
+    let products = match request.args.get("extension-product") {
+        Some(Some(exact_op::Arg::Strings(values))) => values.as_slice(),
+        _ => &[],
+    };
+    if !products.is_empty()
+        && (!standalone
+            || store_input
+            || !map
+                .admitted_manifest()
+                .is_some_and(|(m, _)| m.json.pointer("/host/ios/extensions").is_some()))
+    {
+        return Err("Declare host.ios.extensions and use --extension-product with a standalone iOS build from source.".into());
+    }
     if let Some((manifest, _)) = map.admitted_manifest().filter(|_| host == "ios") {
         use exact_apple_stamp::{plist, SdkTarget};
         use exact_apple_tool::build::extensions;
@@ -87,8 +100,14 @@ pub(super) fn check_standalone(
             let compiled = if has_products {
                 let id = plist::declared_bundle_id(manifest)
                     .ok_or("Set app.id before using host.ios.extensions.")?;
-                extensions::check(root, manifest, id, sdk == SdkTarget::Simulator)
-                    .map_err(|e| e.to_string())?
+                extensions::check(
+                    root,
+                    manifest,
+                    id,
+                    sdk == SdkTarget::Simulator,
+                    (request.verb != "check").then_some(products),
+                )
+                .map_err(|e| e.to_string())?
             } else {
                 Vec::new()
             };

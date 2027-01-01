@@ -2328,17 +2328,29 @@
               "x-ios-impact": "stamp-entitlements"
             },
             "extensions": {
-              "description": "Compiled iOS extension bundles relative to app.json, one product per SDK.",
+              "description": "Compiled iOS extensions by bundle ID or by source-relative product per SDK.",
               "type": "array",
               "minItems": 1,
               "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["simulator", "device"],
-                "properties": {
-                  "simulator": { "type": "string", "minLength": 1 },
-                  "device": { "type": "string", "minLength": 1 }
-                }
+                "oneOf": [
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["simulator", "device"],
+                    "properties": {
+                      "simulator": { "type": "string", "minLength": 1 },
+                      "device": { "type": "string", "minLength": 1 }
+                    }
+                  },
+                  {
+                    "type": "object",
+                    "additionalProperties": false,
+                    "required": ["bundleId"],
+                    "properties": {
+                      "bundleId": { "type": "string", "minLength": 1 }
+                    }
+                  }
+                ]
               },
               "x-ios-impact": "native-binary"
             },

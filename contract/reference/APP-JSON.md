@@ -654,7 +654,16 @@ To include a keyboard written in Swift, compile the extension for each SDK and p
 
 Give the keyboard a unique bundle ID such as `org.example.editor.keyboard`. Keep its dictionary in `Keyboard.appex` and set `NSExtension.NSExtensionPointIdentifier` to `com.apple.keyboard-service` in its `Info.plist`. Use regular files and folders throughout the product. The keyboard runs independently of the app and needs no Exact session.
 
-Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. Compiled extensions require the direct profile. Prebuilt hosts and App Store builds cannot embed them.
+Run `exact build ios --sdk simulator` from source on a Mac. Exact checks the selected executable's arm64 platform, copies the product to `PlugIns/Keyboard.appex` and signs the copy before signing the app. Use a standalone build from source without a prebuilt host.
+
+If Xcode produces the keyboard outside the source tree, replace the entry in `extensions` with `{ "bundleId": "org.example.editor.keyboard" }`. Supply its unsigned product for this invocation only. Use a separate output directory for each concurrent build.
+
+```sh
+exact build ios --sdk simulator --out "$BUILD_DIR/editor" \
+  --extension-product "org.example.editor.keyboard=$BUILT_PRODUCTS_DIR/Keyboard.appex"
+```
+
+Use an absolute path and repeat the option once per named extension. The path to the products directory can include symbolic links or `..`. The `.appex` directory itself and its contents must be free of symbolic links. `exact check ios` checks the declared child IDs without reading external products. Add `--plan` to the build command to check the products too. The identifier must match `CFBundleIdentifier` exactly. Keep the input stable throughout the build. Neither the product nor the output directory may contain the other. Only the embedded copy is signed. In `product.json`, `extension_products` maps each embedded path to its `id` and the `sha256` digest of the unsigned product. A development simulator rebuild can reuse the containing app’s link after a dictionary edit.
 
 For a [development build on your phone](../../modules/AUTHORING.md#sign-a-development-build-for-your-iphone), supply an unsigned device product without an embedded profile. Pass one profile per bundle. For example, if the editor also has a WidgetKit extension, run this from the app directory.
 

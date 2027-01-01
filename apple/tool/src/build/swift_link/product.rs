@@ -436,7 +436,6 @@ pub(super) fn link_and_finalize(
     if ctx.manifest.json.get("share_target").is_some() {
         share_target::package(ctx, &opts, &entitlements)?;
     }
-    extensions::package(ctx)?;
     watch::package(ctx, &opts, &entitlements)?;
     let product = publication::finalize_bundle(
         ctx.out,
@@ -449,6 +448,7 @@ pub(super) fn link_and_finalize(
             _ if simulator => publication::Signing::Simulator,
             _ => publication::Signing::External((entitlements, ctx.manifest, reads)),
         },
+        ctx.staged,
         exported_hooks,
         linked_app_code
             .as_ref()
