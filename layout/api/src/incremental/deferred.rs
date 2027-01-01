@@ -34,6 +34,8 @@ pub(crate) struct Deferred {
     env: Option<EnvRevision>,
     /// The environment changed or a turn was undone while a root waited to settle.
     disturbed: bool,
+    /// A root that waits to settle is being laid out where nothing below it changed.
+    pub(crate) early: bool,
     /// The root that settles: its pass takes nothing from the layout it replaces.
     pub(crate) settling: Option<NodeKey>,
     /// The boxes that the fast path declined in the first layout of a root that has not settled,
@@ -251,6 +253,19 @@ impl Deferred {
     /// The roots that wait will settle as if nothing below them were laid out.
     pub(super) fn disturb(&mut self) {
         self.disturbed |= !self.roots.is_empty();
+    }
+
+    #[inline]
+    pub(crate) fn disturbed(&self) -> bool {
+        self.disturbed
+    }
+
+    /// Before another layout of a root that waits to settle. It notes the boxes that it declines
+    /// again.
+    pub(super) fn begin_early(&mut self) {
+        let mut noted = HashSet::new();
+        self.declined.retain(|&node| noted.insert(node));
+        self.early = true;
     }
 
     /// The fast path declined `node` in a layout that records nothing. A layout outside a turn
@@ -908,19 +923,23 @@ impl LayoutJob {
             }
         }
         self.state.deferred.framed = framed;
-        for node in core::mem::take(&mut self.state.deferred.roots) {
+        let roots = core::mem::take(&mut self.state.deferred.roots);
+        let accepted = |root| self.state.accepted_roots.contains_key(root);
+        // A turn was undone, or a root went within its turn. The boxes it had may be anywhere.
+        if self.state.deferred.disturbed || !roots.iter().all(accepted) {
+            let boxes: Vec<_> = self.state.caches.nodes().map(|(key, _)| key).collect();
+            for key in boxes {
+                self.state.drop_answers(key);
+            }
+        }
+        for node in roots {
             let Some(&(space_id, solver, _)) = self.state.accepted_roots.get(&node) else {
-                // Rolled back, or gone within its turn. The boxes it had may be anywhere.
-                let boxes: Vec<_> = self.state.caches.nodes().map(|(key, _)| key).collect();
-                for key in boxes {
-                    self.state.drop_answers(key);
-                }
                 continue;
             };
             if !self.tree.contains(node) {
                 continue;
             }
-            self.drop_answers_below(node, self.state.deferred.disturbed);
+            self.drop_answers_below(node, false);
             let space = self.state.arena.space(space_id);
             if self.state.deferred.env.is_some_and(|now| now != space.env) {
                 self.state.deferred.roots.push(node);

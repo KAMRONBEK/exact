@@ -741,6 +741,7 @@ impl<T: LayoutTree> LayoutJob<T> {
     pub fn cancel(&mut self) {
         self.state.deferred.collecting = None;
         self.state.deferred.resizes = false;
+        self.state.deferred.early = false;
         if let Some(work) = self.state.abandoned() {
             self.state.retire(work);
             self.state.cancellations = self.state.cancellations.saturating_add(1)

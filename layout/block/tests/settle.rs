@@ -7,6 +7,8 @@ mod added_columns;
 mod cells;
 #[path = "settle/declined.rs"]
 mod declined;
+#[path = "settle/early.rs"]
+mod early;
 #[path = "settle/framed.rs"]
 mod framed;
 #[path = "settle/into_flow.rs"]

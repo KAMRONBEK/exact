@@ -1197,6 +1197,14 @@ impl<T: LayoutTree> Asking<'_, T> {
                         .latest_answer(self.tree.epoch(q.node))
                 })
                 .flatten()
+                // A root that waits to settle goes on from the layout that its host has.
+                .or_else(|| {
+                    let waits = whole
+                        && self.state.deferred.roots.contains(&q.node)
+                        && matches!(input, CacheInput::Box(CacheKind::Layout, ..));
+                    let root = waits.then(|| self.state.accepted_roots.get(&q.node))?;
+                    Some(root?.2)
+                })
         };
         let measures = record_tx_cold && matches!(input, CacheInput::Box(CacheKind::Measure, ..));
         let around = work.set_measures(measures);

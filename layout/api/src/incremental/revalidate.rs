@@ -282,15 +282,16 @@ impl LayoutJob {
             }
         }
         let mut single_root = None;
-        let mut resized = false;
+        let (mut resized, mut early) = (false, false);
         if self.state.txn.dirty.len() == 1 && !posts {
             let node = self.state.txn.dirty.pop().unwrap();
             if self.tree.contains(node) {
                 if roots.iter().any(|(r, ..)| *r == node) {
                     single_root = Some(node);
-                    resized = self.tree.parent(node).is_none()
-                        && self.state.accepted_roots.contains_key(&node)
-                        && !self.state.deferred.roots.contains(&node);
+                    let again = self.tree.parent(node).is_none()
+                        && self.state.accepted_roots.contains_key(&node);
+                    let waits = self.state.deferred.roots.contains(&node);
+                    (resized, early) = (again && !waits, again && waits);
                 } else if self.state.txn.scratch_queued.insert(node) {
                     #[cfg(debug_assertions)]
                     self.state.edited.push(node);
@@ -354,7 +355,12 @@ impl LayoutJob {
         if !resized && self.state.deferred.waiting.iter().any(|w| edited(w.root)) {
             self.asking().apply_waiting();
         }
-        self.state.deferred.edits.count(resized);
+        self.state.deferred.edits.count(resized || early);
+        debug_assert!({
+            let deferred = &self.state.deferred;
+            let settled = |root| !deferred.roots.contains(root);
+            deferred.waiting.iter().all(|resize| settled(&resize.root))
+        });
         let result: Result<(), LayoutRefusal> = async {
             while let Some((depth, node)) =
                 single_root.take().map(|n| (0, n)).or_else(|| heap.pop())
@@ -383,12 +389,16 @@ impl LayoutJob {
                     }
                     self.state.deferred.collecting = resized.then_some(node);
                     self.state.deferred.resizes = resized;
+                    if early {
+                        self.state.deferred.begin_early();
+                    }
                     let kind = QuestionKind::Layout(root_space());
                     let answer = self
                         .run_isolated(node, solver, kind, None, slices, &mut out)
                         .await;
                     self.state.deferred.collecting = None;
                     self.state.deferred.resizes = false;
+                    self.state.deferred.early = false;
                     let new_frag = match answer? {
                         FrameAnswer::Layout(id) => id,
                         FrameAnswer::Intrinsic(_) => unreachable!(),
@@ -402,7 +412,7 @@ impl LayoutJob {
                         new_frag,
                         &self.state.patched_live,
                         &self.state.patched_above,
-                        resized,
+                        resized || early,
                         slices,
                     )
                     .await;

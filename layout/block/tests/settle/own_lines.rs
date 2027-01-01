@@ -14,6 +14,14 @@ fn flex(direction: FlexDirection) -> BoxStyle {
 
 /// The job that has laid `tree` out and settled it, and the boxes that it sent to frames since.
 fn settled(tree: SimpleTree, page: NodeKey) -> (LayoutSession, Rc<RefCell<Vec<NodeKey>>>) {
+    let (mut job, framed) = laid_out(tree, page);
+    framed.take();
+    job.settle();
+    (job, framed)
+}
+
+/// The job that has laid `tree` out, and the boxes that it sent to frames.
+fn laid_out(tree: SimpleTree, page: NodeKey) -> (LayoutSession, Rc<RefCell<Vec<NodeKey>>>) {
     let framed = Rc::new(RefCell::new(vec![]));
     let seen = framed.clone();
     let registry = registry().with_factory_beside_fast_paths(move |q| {
@@ -29,8 +37,6 @@ fn settled(tree: SimpleTree, page: NodeKey) -> (LayoutSession, Rc<RefCell<Vec<No
     job.begin_txn();
     lay_out(&mut job, page, space(200), true);
     while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
-    framed.take();
-    job.settle();
     (job, framed)
 }
 
@@ -242,5 +248,34 @@ fn an_item_in_an_added_column_gives_the_boxes_around_the_grid_its_width() {
             let (fresh, _, same) = page(words);
             assert_eq!(widths(&job, boxes), widths(&fresh, same), "{words}");
         }
+    }
+}
+
+/// Items as wide as their texts ask each text for its widths and lay it out. A resize before the
+/// page has settled keeps the widths, as one after that does, and only lays the texts out.
+#[test]
+fn an_early_resize_asks_no_text_for_its_widths() {
+    let mut tree = SimpleTree::default();
+    let page = tree.insert(None, block());
+    let row = tree.insert(Some(page), flex(FlexDirection::Row));
+    let texts: Vec<_> = (0..4)
+        .map(|_| {
+            let item = tree.insert(Some(row), block());
+            let text = tree.insert(Some(item), block());
+            tree.set_text(text, "one two three".into());
+            text
+        })
+        .collect();
+    let (mut job, framed) = laid_out(tree, page);
+    let first = framed.take();
+    for width in [190, 180] {
+        job.begin_txn();
+        lay_out(&mut job, page, space(width), true);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let framed = framed.take();
+        assert!(
+            framed.len() <= texts.len() && first.len() > texts.len(),
+            "{framed:?} {first:?}"
+        );
     }
 }

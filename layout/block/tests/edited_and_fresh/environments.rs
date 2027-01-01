@@ -175,6 +175,51 @@ fn an_edit_in_another_environment_asks_nothing_of_the_earlier_one() {
     assert_eq!(now, commit(&mut fresh, all[0]));
 }
 
+/// A page whose first layout has recorded nothing is resized in a turn that is undone, and the job
+/// hears of another environment before or after that. Nothing of the undone layout or of the
+/// earlier environment stays, whether the next turn resizes the page or edits a text of it too.
+#[test]
+fn a_resize_undone_before_the_environment_changes_leaves_no_answer() {
+    let words = |n| text(style(Display::Block), n);
+    let row = node(flex(FlexDirection::Row), vec![words(2), words(3)]);
+    let root = block(vec![block(vec![row]), words(4)]);
+    for (told_first, edits) in [(false, false), (false, true), (true, false), (true, true)] {
+        let later = Rc::new(Cell::new(false));
+        let texts = |last| [(3, 2), (4, 3), (5, last)];
+        let (mut kept, all) = page(&root, &texts(4), &later);
+        kept.set_environment(EnvRevision(1));
+        let change = |job: &mut LayoutJob| {
+            later.set(true);
+            job.set_environment(EnvRevision(2));
+        };
+        kept.begin_txn();
+        lay(&mut kept, all[0], 320, false, false);
+        commit(&mut kept, all[0]);
+        if told_first {
+            change(&mut kept);
+        }
+        kept.begin_txn();
+        lay(&mut kept, all[0], 90, told_first, false);
+        while kept.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+        if !told_first {
+            change(&mut kept);
+        }
+        kept.begin_txn();
+        let mut last = 4;
+        if edits {
+            last = 6;
+            kept.txn_set_leaf(all[5], Some(Rc::new(Scaled(last, later.clone()))));
+        }
+        lay(&mut kept, all[0], 90, true, false);
+        let now = commit(&mut kept, all[0]);
+
+        let (mut fresh, all) = page(&root, &texts(last), &later);
+        fresh.begin_txn();
+        lay(&mut fresh, all[0], 90, true, false);
+        assert_eq!(now, commit(&mut fresh, all[0]), "{told_first} {edits}");
+    }
+}
+
 /// The widths that a box above the edit answered in an earlier environment do not tell whether it
 /// is as wide as before.
 #[test]

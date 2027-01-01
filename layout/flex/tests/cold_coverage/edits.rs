@@ -1243,6 +1243,8 @@ fn an_edit_makes_no_resize_after_the_next_dearer() {
             let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
             drop(task);
             while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+            // Its host has shown the page. Without the edits it could wait to settle.
+            job.settle();
             done.unwrap().child_questions
         };
         turn(root, wide(490.));

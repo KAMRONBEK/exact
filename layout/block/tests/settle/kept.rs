@@ -7,7 +7,7 @@ fn styled(display: Display) -> BoxStyle {
 
 /// A text, a text with words in a box of their own, and a row with a text. Returns the root, the
 /// two texts that ask no box, and the one that does.
-fn page() -> (LayoutSession, NodeKey, [NodeKey; 2], NodeKey) {
+pub(super) fn page() -> (LayoutSession, NodeKey, [NodeKey; 2], NodeKey) {
     let mut tree = SimpleTree::default();
     let root = tree.insert(None, block());
     let text = |tree: &mut SimpleTree, around, display| {
@@ -29,7 +29,7 @@ fn whole(job: &mut LayoutJob, root: NodeKey) {
     revalidated(job, root, true);
 }
 
-fn accept(job: &mut LayoutJob) {
+pub(super) fn accept(job: &mut LayoutJob) {
     while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
 }
 
@@ -40,10 +40,15 @@ fn layouts<const N: usize>(job: &LayoutJob, nodes: [NodeKey; N]) -> [FragmentId;
 /// Every box is as in a new page with these edits.
 #[track_caller]
 fn assert_fresh(job: &LayoutJob, edits: impl Fn(&mut LayoutJob)) {
+    assert_fresh_at(job, 600, edits);
+}
+
+#[track_caller]
+pub(super) fn assert_fresh_at(job: &LayoutJob, width: i32, edits: impl Fn(&mut LayoutJob)) {
     let (mut fresh, root, ..) = page();
     fresh.begin_txn();
     edits(&mut fresh);
-    whole(&mut fresh, root);
+    lay_out(&mut fresh, root, space(width), true);
     let [mut now, mut new] = [Vec::new(), Vec::new()];
     boxes(job, job.accepted_root().unwrap(), &mut now);
     boxes(&fresh, fresh.accepted_root().unwrap(), &mut new);

@@ -717,8 +717,20 @@ impl LayoutJob {
         }
     }
 
+    /// Before an edit: the records of a root that waits to settle tell it where to stop. Once the
+    /// turn has resized a root it is too late for them, and the turn lays the root out whole.
+    fn settle_before_edit(&mut self) {
+        let txn = &mut self.state.txn;
+        if txn.active && !txn.turn_begun && !self.state.deferred.roots.is_empty() {
+            txn.active = false;
+            self.settle();
+            self.open_txn();
+        }
+    }
+
     /// Before the turn's edit of a box below a root.
     fn begin_edit(&mut self) {
+        self.settle_before_edit();
         self.state.placed.get_mut().clear();
         self.asking().apply_waiting();
         self.ensure_txn_turn();
@@ -726,6 +738,7 @@ impl LayoutJob {
 
     /// The same, where the edit changes what `node` holds and no other box.
     fn begin_edit_in(&mut self, node: NodeKey) {
+        self.settle_before_edit();
         self.state.placed.get_mut().clear();
         self.asking().write_around(node);
         self.ensure_txn_turn();
@@ -736,7 +749,14 @@ impl LayoutJob {
     pub fn begin_txn(&mut self) {
         finished!(self, "begin_txn", "layout");
         self.cancel();
-        self.settle();
+        // The caches hold answers of the undone turn or of the other environment.
+        if self.state.deferred.disturbed() {
+            self.settle();
+        }
+        self.open_txn();
+    }
+
+    fn open_txn(&mut self) {
         #[cfg(debug_assertions)]
         {
             self.assert_no_undone_layout();
@@ -941,9 +961,11 @@ impl LayoutJob {
         self.state.placed.get_mut().clear();
         // The next layout of the box replaces what waits to be recorded in it, but not for a text
         // that the edit marks.
-        if self.state.deferred.waiting.iter().all(|r| r.root != key)
+        let deferred = &self.state.deferred;
+        if !deferred.roots.contains(&key) && deferred.waiting.iter().all(|r| r.root != key)
             || self.tree.reads_otherwise(key, &style)
         {
+            self.settle_before_edit();
             self.asking().apply_waiting();
         }
         let observed = self.state.caches.observation(&key);
@@ -1350,6 +1372,7 @@ impl LayoutJob {
 
     pub fn mark_dirty(&mut self, key: NodeKey) {
         finished!(self, "mark_dirty", "turn");
+        self.settle_before_edit();
         self.mark_dirty_unchecked(key);
     }
 

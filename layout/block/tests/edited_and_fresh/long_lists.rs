@@ -680,6 +680,8 @@ fn a_block_resized_back_measures_only_the_edited_texts() {
         registry.register_measured_leaves();
         let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
         let mut turn = |change: &dyn Fn(&mut LayoutSession)| {
+            // As once the host shows the last layout: the widths of the first one are then on record.
+            job.settle();
             measured.set(0);
             job.begin_txn();
             change(&mut job);

@@ -30,9 +30,9 @@ pub(super) fn restyle(job: &mut LayoutSession, key: NodeKey, next: &BoxStyle, in
 fn assert_in_place(times: u32, root: Node, edits: &[Edit]) {
     IN_PLACE.set(Some(0));
     assert_fresh(root, edits);
-    // `assert_fresh` makes the edits three times: as whole turns, after a handed-over first layout, in
-    // steps.
-    assert_eq!(IN_PLACE.take(), Some(3 * times));
+    // `assert_fresh` makes the edits four times: as whole turns, also after a handed-over first layout
+    // and before what it put off is done, and in steps.
+    assert_eq!(IN_PLACE.take(), Some(4 * times));
 }
 
 fn window(display: Display, width: f32, height: f32) -> BoxStyle {

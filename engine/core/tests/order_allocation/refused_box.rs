@@ -36,6 +36,8 @@ fn a_layout_is_refused_without_the_name_of_a_box_that_cannot_be_kept() {
     assert_eq!(*named, scroller);
 
     let bytes = size_of_val(kept);
+    // The refused turn leaves the layout unsettled, and settling asks for boxes of any size.
+    s.turn(|_| Ok(())).unwrap();
     let (again, denied) = refuse(bytes, 0, || {
         turn_to(&mut s, scroller, FlexDirection::RowReverse)
     });

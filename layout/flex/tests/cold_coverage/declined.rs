@@ -808,6 +808,8 @@ fn a_resize_keeps_which_boxes_read_their_height() {
         while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
         let gen = job.tree().natural_gen().unwrap();
         known.push([4, 5].map(|slot| job.arena().natural_flag(outer, gen, slot)));
+        // Its host has shown the page. A resize before that asks as a first layout does.
+        job.settle();
     }
     assert_eq!(known, [[None, None], [None, Some(false)]]);
 }
