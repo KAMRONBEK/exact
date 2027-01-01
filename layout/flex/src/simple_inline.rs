@@ -17,6 +17,7 @@ use crate::alignment::{share_prefix, Packing};
 use crate::distribution::factor;
 use crate::geometry::*;
 use crate::item::keeps_width_at_a_height;
+use crate::layout::loses_height;
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
@@ -391,6 +392,10 @@ fn solve_simple_flex_items(
             // Measure the tallest line before applying a percentage limit.
             if a == 1 && breaks_by_percentage(tree, &cinfo, calc) {
                 return None;
+            }
+            if a == 1 && loses_height(ctx, ch, cs) {
+                cold_path();
+                proved = false;
             }
             it.set_obs_content_main(true);
             if a == 0 && cs.display == Display::Block && block_has_only_abs_children(tree, &cinfo) {

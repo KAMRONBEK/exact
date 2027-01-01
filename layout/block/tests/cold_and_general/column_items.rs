@@ -467,6 +467,40 @@ fn a_height_that_a_basis_replaces_breaks_a_wrapping_column() {
     }
 }
 
+/// The same for a height in pixels: while the width of the wrapping column is found, its height of 0
+/// breaks each box onto a line of its own. Once the column around it has a height, it grows to that,
+/// and both boxes stand in one line, as in Chromium and Firefox.
+#[test]
+fn a_wrapping_column_grows_from_a_height_that_its_basis_replaces() {
+    let sized = |width, height| {
+        let mut s = style(Display::Block);
+        s.size = [px(width), px(height)];
+        node(s, vec![])
+    };
+    let mut column = style(Display::Flex);
+    column.flex_direction = FlexDirection::Column;
+    let mut wrapping = column.clone();
+    (wrapping.flex_wrap, wrapping.size[1]) = (FlexWrap::Wrap, px(0.));
+    (wrapping.flex_basis, wrapping.flex_grow) = (LengthValue::Percent(0.), 1.);
+    let mut around = column.clone();
+    (around.align_items, around.flex_shrink) = (AlignItems::FlexStart, 0.);
+    around.size[0] = px(160.);
+    let mut low = column;
+    low.size[1] = px(10.);
+    for outer in [style(Display::Flex), low] {
+        let boxes = vec![sized(40., 0.), sized(40., 10.)];
+        let around = node(around.clone(), vec![node(wrapping.clone(), boxes)]);
+        let expected = [
+            [0., 0., 320., 10.],
+            [0., 0., 160., 10.],
+            [0., 0., 40., 10.],
+            [0., 0., 40., 0.],
+            [0., 0., 40., 10.],
+        ];
+        assert_boxes(node(outer, vec![around]), &expected);
+    }
+}
+
 /// A column asks its items for the width of their content, and a grid's own limits still hold
 /// there. With 8px of height the grid has a line of its own beside that of the 200px box.
 #[test]

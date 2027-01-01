@@ -152,6 +152,16 @@ struct FlexExtras {
     position: Option<Box<PositionedBox>>,
 }
 
+/// Whether a flex basis replaces the height of `s`, the item `node` of a column, and a wrapping
+/// column is in the item. The item's width is found at its own height. Once the column's height is
+/// definite the item can get another, at which the wrapping column breaks elsewhere.
+#[inline]
+pub(crate) fn loses_height(ctx: &StepContext<'_>, node: NodeKey, s: &BoxStyle) -> bool {
+    !s.flex_basis.is_auto()
+        && !s.size[1].is_auto()
+        && holds_wrapping_column(ctx.tree, ctx.arena, node)
+}
+
 pub(crate) struct Layout {
     c: Container,
     space: ConstraintSpace,
@@ -1072,6 +1082,7 @@ impl Layout {
                             Ok(item) => item,
                             Err(error) => finish_return!(error.into()),
                         };
+                    self.proved &= a == 0 || item.basis_definite || !loses_height(ctx, node, s);
                     self.proved &= a != 0
                         || !item.stretch
                         || !item.metrics.has_ratio() && !s.leaf_sizing.is_replaced()
