@@ -793,15 +793,16 @@ impl Tiles {
         [left, top, left + right, top + bottom]
     }
 
-    /// The page's scrollers, each after those around it. None before a plan has shown the page.
-    pub fn ports(&self) -> Vec<Port> {
+    /// The page's scrollers, each after those around it. One whose content fits only clips, and is among
+    /// them if the host has it for one of its `scrollers`. None before a plan has shown the page.
+    pub fn ports(&self, scrollers: impl Fn(u32) -> bool) -> Vec<Port> {
         if self.placed.is_empty() {
             return vec![];
         }
         let groups = self.renderer.groups.iter().enumerate();
-        let scrollers = groups.filter(|(_, group)| group.scrolls);
+        let shown = groups.filter(|(_, group)| group.scrolls || scrollers(group.node));
         let port = |(at, _)| self.port_of(at, &self.window, self.screen());
-        scrollers.map(port).collect()
+        shown.map(port).collect()
     }
 
     pub(crate) fn port_of(&self, at: usize, window: &[Placed], screen: [i32; 4]) -> Port {

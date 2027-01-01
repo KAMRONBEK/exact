@@ -382,9 +382,15 @@ fn a_host_is_told_which_layers_show_a_scroller() {
         within: Some(5),
         ..clipper(6, (0., 100., 200., 40.), 40.)
     };
-    let clippers = [clipper(5, (0., 0., 200., 300.), 2000.), shelf];
+    // What is in this one fits, so it only clips.
+    let still = Clipper {
+        within: Some(5),
+        content: None,
+        ..clipper(7, (0., 200., 200., 40.), 40.)
+    };
+    let clippers = [clipper(5, (0., 0., 200., 300.), 2000.), shelf, still];
     let page = lower(
-        &[row(0., 5), row(100., 6), row(400., 5)],
+        &[row(0., 5), row(100., 6), row(200., 7), row(400., 5)],
         &clippers,
         &Pictures::default(),
         &Vectors::default(),
@@ -392,7 +398,7 @@ fn a_host_is_told_which_layers_show_a_scroller() {
         1.,
     );
     let mut window = Window::new(&page.unwrap());
-    assert_eq!(window.tiles.ports(), []);
+    assert_eq!(window.tiles.ports(|_| true), []);
     window.rest(-10);
     let port = |node, offset, clip| Port {
         node,
@@ -406,7 +412,50 @@ fn a_host_is_told_which_layers_show_a_scroller() {
         port(5, [0, 0], [0, 0, 200, 300]),
         port(6, [0, -10], [0, 90, 200, 130]),
     ];
-    assert_eq!(window.tiles.ports(), ports);
+    assert_eq!(window.tiles.ports(|_| false), ports);
+    let still = port(7, [0, -10], [0, 190, 200, 230]);
+    assert_eq!(
+        window.tiles.ports(|node| node == 7),
+        [ports[0], ports[1], still]
+    );
+}
+
+#[test]
+fn a_scroller_is_the_same_for_the_host_while_its_content_fits() {
+    let page = |rows: usize, content| {
+        let row = |at: usize| Drawing {
+            rectangle: (8., 20. + at as f32 * 50., 100., 40.),
+            within: Some(5),
+            ..boxed(filled())
+        };
+        let rows: Vec<_> = (0..rows).map(row).collect();
+        let clippers = [Clipper {
+            content,
+            ..clipper(5, (0., 10., 200., 300.), 0.)
+        }];
+        let (pictures, vectors) = (Pictures::default(), Vectors::default());
+        lower(&rows, &clippers, &pictures, &vectors, Scheme::Light, 1.).unwrap()
+    };
+    let (fits, scrolls) = (page(2, None), page(40, Some((200., 2020.))));
+    let mut window = Window::new(&fits);
+    let mut seen = |page, by| {
+        window.tiles.show(page).unwrap();
+        window.rest(by);
+        window.tiles.ports(|node| node == 5)
+    };
+    let still = Port {
+        node: 5,
+        mover: 0,
+        offset: [0; 2],
+        clip: [0, 10, 200, 310],
+        round: None,
+    };
+    assert_eq!(seen(&fits, 0), [still]);
+    // Its layers are then its own.
+    let moves = Port { mover: 5, ..still };
+    assert_eq!(seen(&scrolls, 0), [moves]);
+    assert_eq!(seen(&scrolls, -30), [moves]);
+    assert_eq!(seen(&fits, 0), [still]);
 }
 
 #[test]

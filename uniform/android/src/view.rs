@@ -14,7 +14,7 @@ use crate::{
 use exact_gpu_device::Size;
 use exact_gpu_vulkan::LayerMemory;
 use exact_painted::{APART, Part, Read, movers};
-use exact_scene::{Kind, Placed, Revision, Snapshot};
+use exact_scene::{Kind, Placed, Revision, Snapshot, flag};
 use exact_uniform::{
     Again, Bytes, Encoded, Face, Letter, LetterKey, Picture, Pictures, Port, Pull, QuickMap,
     QuickSet, RasterKey, Said, Scheme, Stand, Stood, Texts, Tiles, Vectors, Whole, Workers, again,
@@ -1152,10 +1152,15 @@ impl View {
         let Some((surface, look)) = surface.and_then(|it| Some((it, it.lowered?))) else {
             return vec![0; 4];
         };
-        surface.shown(node, |node| {
+        let corner = |node| {
             let (x, y, ..) = self.scene.window_frame(node).unwrap_or_default();
             [(x + look.by[0]) * look.scale, (y + look.by[1]) * look.scale]
-        })
+        };
+        let scrolls = |node| {
+            let item = self.scene.item(node);
+            item.is_some_and(|item| item.node.flags & flag::SCROLLS != 0)
+        };
+        surface.shown(node, corner, scrolls)
     }
 
     /// The textures that are gone, as [`Gpu::gone`] gives them.

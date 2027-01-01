@@ -716,18 +716,24 @@ impl Surface {
     }
 
     /// What it shows, the lowest first, where `corner` gives the left and top of a node's box before
-    /// anything is scrolled. The left and top of its own node, as the bits of floats. How many
-    /// scrollers are in it, and for each its node, the scroller whose layers show it or 0, its left
-    /// and top, and its [cut](cut). How many boxes in it have surfaces of their own, and for each its
-    /// node, how far what it is in is moved, and its [cut](cut).
+    /// anything is scrolled, and `scrolls` whether the host has it for a scroller. The left and top of
+    /// its own node, as the bits of floats. How many scrollers are in it, and for each its node, the
+    /// scroller whose layers show it or 0, its left and top, and its [cut](cut). How many boxes in it
+    /// have surfaces of their own, and for each its node, how far what it is in is moved, and its
+    /// [cut](cut).
     ///
     /// Then for each layer:
     /// - how many of those boxes it is over;
     /// - the scroller that moves it, or 0, how far its tiles are moved, and its [cut](cut);
     /// - how many tiles it has, and for each its edges, its colour as 0xAARRGGBB or its texture, and 1
     ///   if nothing behind it shows through.
-    pub fn shown(&self, node: u32, corner: impl Fn(u32) -> [f32; 2]) -> Vec<i32> {
-        let ports = self.tiles.ports();
+    pub fn shown(
+        &self,
+        node: u32,
+        corner: impl Fn(u32) -> [f32; 2],
+        scrolls: impl Fn(u32) -> bool,
+    ) -> Vec<i32> {
+        let ports = self.tiles.ports(scrolls);
         let tiles: usize = self.layers.iter().map(|layer| layer.tiles.len()).sum();
         let cuts = ports.len() + self.parts.len() + self.layers.len();
         let mut out = Vec::with_capacity(4 + cuts * 22 + tiles * 6);
