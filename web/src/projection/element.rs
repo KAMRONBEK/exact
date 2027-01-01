@@ -881,6 +881,8 @@ pub(super) fn open(
     if *live {
         let canvas = usize::from(world);
         page.keyed += 1 + usize::from(part.wrapper.is_some()) + usize::from(form) + canvas;
+    } else if let Some(paint) = &census.uniform {
+        page.uniform_paint |= paint.mark(site.0 as usize, &mut attrs);
     }
     page.html.push_str(&format!("<{tag}{attrs}"));
     if let Some((static_css, dyn_css)) = prefix_split {

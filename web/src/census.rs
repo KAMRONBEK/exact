@@ -65,6 +65,7 @@ pub(crate) struct Census {
         Vec<(String, String)>,
     )>,
     pub(crate) drawings: crate::drawing::Drawings,
+    pub(crate) uniform: Option<crate::uniform::Paint>,
     pub(crate) worlds: crate::world::Worlds,
     pub(crate) surfaces: crate::world::Compiler,
     pub(crate) tooltips: contract::TooltipSettings,

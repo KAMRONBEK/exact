@@ -466,7 +466,8 @@ pub(crate) fn project(
                         .as_ref()
                         .is_some_and(|e| e.history != route_embed::HistoryMode::Document),
                 );
-                let development_view = shared.development_view && !census.native;
+                let development_view =
+                    shared.development_view && !census.native && census.uniform.is_none();
                 let live_page = development_view || activates && base_live;
                 if live_page && !scrollers.is_empty() {
                     projection_plan.facts.scroll_keys =
@@ -631,6 +632,14 @@ pub(crate) fn project(
                 }
                 d
             })?;
+        if census.uniform.is_some() && !page.uniform_paint && census.refusals.is_empty() {
+            let mut finding = diagnostic::unsupported(
+                "The page has no visible fill for the Web Uniform trial",
+                "Include an eligible box in the page, or remove `renderer` from app.json",
+            );
+            finding.range = provenance::range(map, 0, app).ok();
+            return Err(finding);
+        }
         crate::finish_edit(projecting, "project route", || {
             json!({
                 "route":url,"scratch_html":page.html.len(),"ranges":page.elements.len(),
@@ -774,6 +783,9 @@ pub(crate) fn project(
                 page.boot.pattern = pattern_shell;
                 census.boots.insert(file.clone(), page.boot);
             }
+            if let Some(paint) = census.uniform.as_ref().filter(|_| page.uniform_paint) {
+                page.host_head.push_str(&paint.head(&mut out.files));
+            }
             output::open_document(
                 shared.title,
                 lang,
@@ -789,7 +801,7 @@ pub(crate) fn project(
                 url.clone(),
                 file.clone(),
                 route_proof,
-                route_draws,
+                route_draws || page.uniform_paint,
                 window_mode::enabled(plan)
                     .then_some("window mode")
                     .or_else(|| crate::dial::enabled(plan).then_some("run-time dial")),

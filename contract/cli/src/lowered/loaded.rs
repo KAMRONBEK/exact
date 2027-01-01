@@ -182,11 +182,11 @@ pub(super) fn compile_loaded_once(
     if manifest.json["renderer"] == "uniform"
         && !matches!(
             host,
-            None | Some("android" | "ios" | "linux" | "macos" | "windows")
+            None | Some("android" | "ios" | "linux" | "macos" | "web" | "windows")
         )
     {
         return Err(invalid_manifest(
-            "Only the Mac, iOS, Android, Linux and Windows hosts draw with the uniform renderer yet. Remove `renderer` from app.json."
+            "This target cannot draw with the uniform renderer. Remove `renderer` from app.json."
                 .into(),
             &app_root.join("app.json"),
         ));

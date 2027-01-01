@@ -1669,6 +1669,10 @@ except that choices for the `width` and `height` styles apply at activation
 when another expression reads either dimension. If every read of the two
 dimensions becomes a CSS rule, they need no resize listener.
 
+## Uniform renderer trial
+
+Set `"renderer": "uniform"` in `app.json` to try Uniform on an unrouted static document. Give an empty `box` a positive fixed `width` and `height` and an opaque hex `background-color`. The published page paints the box after the browser loads. Text and native input work through the HTML. If the browser cannot supply Canvas 2D, the box keeps its CSS fill.
+
 ## Lengths and paint
 
 ### Lengths and insets

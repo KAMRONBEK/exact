@@ -132,13 +132,13 @@ fn an_alerts_buttons_stay_the_platforms() {
 }
 
 #[test]
-fn a_host_that_cannot_draw_it_refuses_the_app() {
+fn common_lowering_admits_uniform_on_its_targets() {
     let app = App::new("uniform", &button(""));
     let compiled = |host| contract::compile_path_ported_for_target(&app.page(), host);
-    for host in ["android", "ios", "linux", "macos", "windows"] {
+    for host in ["android", "ios", "linux", "macos", "web", "windows"] {
         assert!(compiled(host).is_ok(), "{host}");
     }
-    let refused = compiled("web").err().unwrap();
+    let refused = compiled("tvos").err().unwrap();
     assert!(refused[0].message.contains("`renderer`"), "{refused:?}");
 }
 
@@ -153,13 +153,14 @@ fn renderer_checks_follow_the_selected_host() {
         Some("android"),
         Some("macos"),
         Some("ios"),
+        Some("web"),
         Some("windows"),
         None,
     ] {
         let report = check(host);
         assert!(report.ok, "{host:?}: {:?}", report.diagnostics);
     }
-    let report = check(Some("web"));
+    let report = check(Some("tvos"));
     let mut found = report.diagnostics.iter();
     assert!(
         !report.ok && found.any(|d| d.error.message.contains("`renderer`")),

@@ -70,6 +70,7 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
 pub(crate) mod expr;
@@ -609,13 +610,28 @@ fn prepare_inner(
         turn_candidate || runtime.drag,
         census,
     )?;
+    let base_live = runtime.page_live(&plan, snapshot.is_some());
+    census.uniform = uniform::Paint::admit(
+        &plan,
+        manifest,
+        map,
+        app,
+        standalone
+            && snapshot.is_none()
+            && !base_live
+            && !turn_candidate
+            && !runtime.drag
+            && census.prepare_requests.is_none(),
+    )?;
+    if census.uniform.is_some() {
+        collected.head_sources.scripts();
+    }
     page_scroll::admit(&plan, census, standalone, snapshot.is_some());
     scroll_clip::admit(&plan, census);
     let preview_head =
         previews.document_head(&census.frame_sizing, options.development, &mut assets);
     let control_mode_css = std::mem::take(&mut census.mode_css);
     let control_sides = census.sides;
-    let base_live = runtime.page_live(&plan, snapshot.is_some());
     grouped::admit(&plan, map, app, census, &grouped_pointer);
     route_scroll::admit(&plan, census);
     let viewport_meta =

@@ -126,7 +126,7 @@ component App:
 
 ## Elements and styles
 
-The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. It has examples of [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), [form controls](ELEMENTS-AND-STYLES.md#form-controls), and [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation). Some properties, values and interactions have further limits. Omit unsupported CSS such as `float`. For build errors, see the [refusal codes](REFERENCE.md#refusals).
+The [element and style reference](ELEMENTS-AND-STYLES.md) lists the HTML and CSS for each Contract spelling. It has examples of [text, dates, images and lists](ELEMENTS-AND-STYLES.md#text-dates-images-and-lists), [form controls](ELEMENTS-AND-STYLES.md#form-controls), and [themes and animation](ELEMENTS-AND-STYLES.md#themes-and-animation). Some properties, values and interactions have further limits. Omit unsupported CSS such as `float`. See the [Uniform renderer trial](REFERENCE.md#uniform-renderer-trial) or the [refusal codes](REFERENCE.md#refusals).
 
 ### Publish gestures
 
