@@ -179,12 +179,12 @@ fn launch() -> String {
 fn screen() -> String {
     shell(&["dumpsys", "activity", PACKAGE])
 }
-fn press() {
+fn press(id: &str) {
     // "background" is the app's word for a press it did not deliver: its window has no
     // focus yet.
     let mut shown = String::new();
     until("the app never comes to the front", || {
-        shown = shell(&["dumpsys", "activity", PACKAGE, "press", "buy"]);
+        shown = shell(&["dumpsys", "activity", PACKAGE, "press", id]);
         !shown.contains("press background")
     });
     assert!(shown.contains("press done"), "{shown}");
@@ -217,13 +217,14 @@ fn record() -> String {
 
 fn kill(pid: &str, method: &str) {
     match method {
+        "out-of-memory" => press("fill"),
         "force-stop" => {
             shell(&["am", "force-stop", PACKAGE]);
         }
         "kill-9" => {
             shell(&["run-as", PACKAGE, "kill", "-9", pid]);
         }
-        "low-memory" => {
+        "am-kill" => {
             shell(&["input", "keyevent", "KEYCODE_HOME"]);
             until("the app stays in front", || {
                 shell(&["dumpsys", "activity", "activities"])
@@ -238,20 +239,37 @@ fn kill(pid: &str, method: &str) {
         _ => unreachable!(),
     }
     until("the process survives the kill", || {
-        if method == "low-memory" {
+        if method == "am-kill" {
             // It ends only a process that Android already counts as in the background.
             shell(&["am", "kill", PACKAGE]);
         }
         let out = adb().args(["shell", "pidof", PACKAGE]).output().unwrap();
         out.stdout.is_empty()
     });
+    if method == "out-of-memory" {
+        // Android records a kill by its own daemon as LOW_MEMORY, and one by the kernel as signal 9.
+        let mut end = String::new();
+        until("Android records no end for want of memory", || {
+            let ends = shell(&["dumpsys", "activity", "exit-info", PACKAGE]);
+            let record = ends
+                .lines()
+                .skip_while(|line| !line.contains(&format!(" pid={pid} ")));
+            end = record
+                .skip(1)
+                .take(2)
+                .map(str::trim)
+                .collect::<Vec<_>>()
+                .join(" ");
+            end.contains("(LOW_MEMORY)") || end.contains("status=9 ")
+        });
+        println!("{end}");
+    }
     println!("{method} ended PID {pid}");
 }
 
 #[test]
 #[ignore = "builds and kills the real Android app on rel-droid"]
 fn a_kept_order_survives_process_death() {
-    super::require_http_engine();
     let name = run(adb().args(["emu", "avd", "name"]));
     assert!(
         name.lines().any(|line| line == "rel-droid"),
@@ -260,6 +278,25 @@ fn a_kept_order_survives_process_death() {
     if shell(&["getprop", "sys.boot_completed"]).trim() != "1" {
         tools::unavailable("rel-droid is not booted");
     }
+    // A system dialog about another app would keep the focus.
+    shell(&["settings", "put", "global", "hide_error_dialogs", "1"]);
+    survives_process_death();
+}
+
+/// It changes no setting of the phone, and takes its memory as a large game does.
+#[test]
+#[ignore = "builds and kills the real Android app on the phone of ANDROID_SERIAL"]
+fn a_kept_order_survives_process_death_on_a_phone() {
+    assert_ne!(
+        shell(&["getprop", "ro.boot.qemu"]).trim(),
+        "1",
+        "use a phone"
+    );
+    survives_process_death();
+}
+
+fn survives_process_death() {
+    super::require_http_engine();
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let stage = tempfile::tempdir().unwrap();
     let app = stage.path();
@@ -288,9 +325,10 @@ fn a_kept_order_survives_process_death() {
         .arg(&apk));
     run(adb().args(["install", "-r"]).arg(&apk));
     let _installed = Installed;
-    // A system dialog about another app would keep the focus.
-    shell(&["settings", "put", "global", "hide_error_dialogs", "1"]);
-    for method in ["force-stop", "kill-9", "low-memory"] {
+    // The screen may have gone off during the build.
+    shell(&["input", "keyevent", "KEYCODE_WAKEUP"]);
+    shell(&["wm", "dismiss-keyguard"]);
+    for method in ["force-stop", "kill-9", "am-kill", "out-of-memory"] {
         for before_bytes in [false, true] {
             shell(&["pm", "clear", PACKAGE]);
             let server = Server::new();
@@ -299,7 +337,7 @@ fn a_kept_order_survives_process_death() {
             if before_bytes {
                 run(adb().args(["reverse", "--remove", PORT]));
             }
-            press();
+            press("buy");
             let id = record();
             if before_bytes {
                 until("the refused connection does not become waiting", || {
@@ -336,7 +374,7 @@ fn a_kept_order_survives_process_death() {
     server.connect();
     private("mkdir -p no_backup; chmod 500 no_backup");
     let pid = launch();
-    press();
+    press("buy");
     until("the unwritable folder never reports storage", || {
         screen().contains("storage")
     });

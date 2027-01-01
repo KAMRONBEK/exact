@@ -10,12 +10,16 @@ component App:
   mutation bought as shape string keep 5m
     on failed(e):
       problem = e.code
+  mutation filled as shape string
   derive phase = operation(bought)?.state ?? "idle"
   action buy:
     send bought = shop.buy("ticket")
+  action fill:
+    send filled = fill()
   view:
     column padding=24 gap=16:
       text ready
       button "Buy" testId="buy" press=buy
+      button "Fill" testId="fill" press=fill
       text bought ?? problem testId="answer"
       text phase testId="phase"
