@@ -33,3 +33,19 @@ pub fn binds_shapes(plan: &Plan) -> bool {
             })
     })
 }
+
+/// A size refusal while reading a bound outline. Invalid data clears the outline without reporting a limit.
+pub enum OutlineLimit {
+    Segments,
+    Bytes,
+}
+
+/// Parse exactly one path with the catalogue parser. Invalid or over-budget
+/// data clears this outline, leaving its siblings and paint bindings intact.
+pub fn path_wire(d: &str) -> Option<Vec<u8>> {
+    path_wire_reporting(d, |_| {})
+}
+
+pub fn points_wire(points: &str, closed: bool) -> Option<Vec<u8>> {
+    points_wire_reporting(points, closed, |_| {})
+}

@@ -1134,6 +1134,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if matches!(kind, Kind::Svg | Kind::SvgPart) {
             crate::border::project_vector_paint(
                 &self.plan,
+                #[cfg(exact_drawing_limits)]
+                |element, limit| self.report_outline_limit(node, &row.properties, element, limit),
                 self.uikit,
                 sides,
                 node,

@@ -22,7 +22,7 @@ mod loops;
 mod modes;
 mod motion;
 
-pub use bound::{binds_outlines, binds_shapes};
+pub use bound::{binds_outlines, binds_shapes, path_wire, points_wire, OutlineLimit};
 use loops::{inside, Tree};
 
 /// One `svg` lowered, with what the trial's checks need beside the record.
@@ -151,24 +151,27 @@ pub fn has_bound_path(plan: &Plan, site: u32) -> bool {
     })
 }
 
-/// Parse exactly one path with the catalogue parser. Invalid or over-budget
-/// data clears this outline, leaving its siblings and paint bindings intact.
-pub fn path_wire(d: &str) -> Option<Vec<u8>> {
-    if d.len() > RUNTIME_MAX_WIRE_BYTES || d.contains(';') {
+pub fn path_wire_reporting(d: &str, report: impl FnOnce(OutlineLimit)) -> Option<Vec<u8>> {
+    if d.len() > RUNTIME_MAX_WIRE_BYTES {
+        report(OutlineLimit::Bytes);
         return None;
     }
-    outline_wire(svg::parse_d_whole(d)?)
+    if d.contains(';') {
+        return None;
+    }
+    outline_wire(svg::parse_d_whole(d)?, report)
 }
 
-pub fn points_wire(points: &str, closed: bool) -> Option<Vec<u8>> {
+pub fn points_wire_reporting(points: &str, closed: bool, report: impl FnOnce(OutlineLimit)) -> Option<Vec<u8>> {
     if points.len() > RUNTIME_MAX_WIRE_BYTES {
+        report(OutlineLimit::Bytes);
         return None;
     }
     let points = svg::parse_points(points);
     if points.len() < 2 {
         return None;
     }
-    outline_wire(svg::Path::polyline(&points, closed))
+    outline_wire(svg::Path::polyline(&points, closed), report)
 }
 
 pub fn line_coordinate(value: &str) -> f32 {
@@ -176,7 +179,7 @@ pub fn line_coordinate(value: &str) -> f32 {
 }
 
 pub fn line_wire([x1, y1, x2, y2]: [f32; 4]) -> Option<Vec<u8>> {
-    outline_wire(svg::Path::polyline(&[(x1, y1), (x2, y2)], false))
+    outline_wire(svg::Path::polyline(&[(x1, y1), (x2, y2)], false), |_| {})
 }
 
 // A unit viewBox and a single shape filled with currentColor.
@@ -190,9 +193,10 @@ fn outline_header(kind: u8, extra: usize) -> Vec<u8> {
     bytes
 }
 
-fn outline_wire(path: svg::Path) -> Option<Vec<u8>> {
+fn outline_wire(path: svg::Path, report: impl FnOnce(OutlineLimit)) -> Option<Vec<u8>> {
     let n = path.0.len();
     if n > RUNTIME_MAX_SEGMENTS {
+        report(OutlineLimit::Segments);
         return None;
     }
     let mut total = 2 + n;
@@ -203,6 +207,7 @@ fn outline_wire(path: svg::Path) -> Option<Vec<u8>> {
         total += seg_coord_bytes(seg(segment));
     }
     if total + OUTLINE_HEADER.len() > RUNTIME_MAX_WIRE_BYTES {
+        report(OutlineLimit::Bytes);
         return None;
     }
     let mut o = outline_header(1, total);

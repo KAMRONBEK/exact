@@ -224,3 +224,114 @@ fn a_bound_dash_list_follows_the_outline_in_the_text_of_its_row() {
         apply_next(&mut engine, &mut snapshot);
     }
 }
+
+#[cfg(any(exact_names_issuers, exact_android_diagnostics))]
+#[test]
+fn a_drawing_over_the_limit_is_named_once_in_the_development_log() {
+    let at_limit = format!("M0 0{}", "h1".repeat(2_047));
+    let source = format!(
+        r#"component App:
+  state d = "M0 0"
+  action long():
+    d = "{at_limit}h1"
+  action short():
+    d = "{at_limit}"
+  view:
+    column:
+      svg width=40 height=40 viewBox="0 0 100 100":
+        path d=d stroke="gray" testId="code"
+      button "Long" press=long testId="long"
+      button "Short" press=short testId="short"
+"#
+    );
+    let mut engine = uikit_engine(contract::compile(&source).unwrap());
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    for (button, logged) in [
+        ("short", false),
+        ("long", true),
+        ("short", false),
+        ("long", false),
+    ] {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find {
+            test_id: button.into(),
+        }) else {
+            panic!("no {button}")
+        };
+        engine.post(Event::Press { node });
+        assert_eq!(engine.run(), Verdict::Accepted);
+        apply_next(&mut engine, &mut snapshot);
+        if logged {
+            let line = engine.next_limit().unwrap();
+            assert!(
+                line.contains("path `code`") && line.contains("2048 segments"),
+                "{line}"
+            );
+        }
+        assert_eq!(engine.next_limit(), None);
+    }
+}
+
+#[cfg(any(exact_names_issuers, exact_android_diagnostics))]
+#[test]
+fn only_bound_outlines_refused_for_size_report_a_limit() {
+    // After each close, the next line starts a new subpath with an implicit move.
+    let compact = format!("M0 0{}", "h1v1h-1z".repeat(410));
+    let source = format!(
+        r#"component App:
+  state closed = "{compact}"
+  state broken = "M0 0{valid}Q"
+  state points = "{points}"
+  state full = "{full}"
+  state over = "{full} "
+  view:
+    svg width=40 height=40 viewBox="0 0 100 100" stroke="gray":
+      path d="M0 0{literal}" testId="baked"
+      path d=broken testId="syntax"
+      path d=closed testId="compact"
+      polygon points=points testId="closed"
+      polyline points=points testId="open"
+      path d=full testId="full"
+      path d=over testId="bytes"
+"#,
+        valid = " L1 1".repeat(1_000),
+        literal = "h1".repeat(2_048),
+        points = "0 0 ".repeat(2_049),
+        full = format!("M0 0L1 1{}", " ".repeat(65_536 - 8)),
+    );
+    let plan = contract::compile(&source).unwrap();
+    exact_vector::bake_uikit(&plan).unwrap();
+    let mut engine = uikit_engine(plan);
+    let mut snapshot = Snapshot::default();
+    apply_next(&mut engine, &mut snapshot);
+    let lines: Vec<_> = std::iter::from_fn(|| engine.next_limit()).take(5).collect();
+    for (id, drawn) in [
+        ("syntax", false),
+        ("compact", false),
+        ("closed", false),
+        ("open", false),
+        ("full", true),
+        ("bytes", false),
+    ] {
+        let Ok(Answered::Node(Some(node))) = engine.sync(Question::Find { test_id: id.into() })
+        else {
+            panic!("no {id}")
+        };
+        let (_, outline) = snapshot.row::<exact_scene::VectorPaint>(node).unwrap();
+        assert_eq!(!outline.is_empty(), drawn, "{id}");
+    }
+    for (shape, limit) in [
+        ("path `compact`", "2048 segments"),
+        ("polygon `closed`", "2048 segments"),
+        ("polyline `open`", "2048 segments"),
+        ("path `bytes`", "64 KiB"),
+    ] {
+        let line = lines
+            .iter()
+            .find(|l| l.contains(shape))
+            .unwrap_or_else(|| panic!("missing {shape} in {lines:?}"));
+        assert!(line.contains(limit), "{line}");
+        assert_ne!(line.contains("segments"), line.contains("KiB"), "{line}");
+    }
+    assert_eq!(lines.len(), 4, "{lines:?}");
+}
