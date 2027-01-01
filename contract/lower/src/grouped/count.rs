@@ -3,6 +3,7 @@
 //! keeps its implied chevron, and the title is cut before the count loses a digit.
 
 use super::{actions, cell, hidden, n, s};
+use crate::repeats::Repeats;
 use crate::{class::classed, row_look::ROW_LOOK, swipe_rows, warnings::class_rows, LowerError};
 use contract_syntax::{platform_view, Attr, Expanded, Expr, File, Node, Span, StyleDecl};
 use exact_plan::page::PLATFORMS;
@@ -140,8 +141,13 @@ pub(super) fn badge(node: &Node, host: Option<&str>) -> Option<Node> {
 /// Each `Count` that is not the last part of a link's row, at its call. An arm of
 /// `exactPage().platform` counts only on the hosts that show it. Without a `host` the place
 /// must be right on each of them.
-pub(crate) fn refusals(ex: &Expanded, file: &File, host: Option<&str>) -> Vec<LowerError> {
-    if !Node::walk(&ex.root.view).any(|node| look(node).is_some()) {
+pub(crate) fn refusals(
+    ex: &Expanded,
+    repeats: &Repeats,
+    file: &File,
+    host: Option<&str>,
+) -> Vec<LowerError> {
+    if !repeats.walk(&ex.root.view).any(|node| look(node).is_some()) {
         return Vec::new();
     }
     let hosts = host.as_ref().map_or(&PLATFORMS[..], std::slice::from_ref);

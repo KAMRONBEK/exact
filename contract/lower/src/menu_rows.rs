@@ -7,6 +7,7 @@
 //! platform's own.
 
 use crate::labelled_by::untyped;
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::inline::settled;
 use contract_syntax::Nodes;
@@ -93,8 +94,8 @@ enum Kind {
 }
 
 /// Each popover's literal id, and what it is.
-fn popovers<'a>(nodes: &'a [Node], out: &mut BTreeMap<&'a str, Kind>) {
-    for n in Node::walk(nodes) {
+fn popovers<'a>(nodes: impl Iterator<Item = &'a Node>, out: &mut BTreeMap<&'a str, Kind>) {
+    for n in nodes {
         let Node::Element { tag, attrs, .. } = n else {
             continue;
         };
@@ -162,13 +163,25 @@ pub(super) fn opener(attrs: &[Attr], possible: bool) -> Option<&Expr> {
 }
 
 /// The notes for `nodes`, the root's view.
-pub(crate) fn notes(nodes: &[Node], out: &mut Vec<LowerError>) {
+pub(crate) fn notes(nodes: &[Node], repeats: &Repeats, out: &mut Vec<LowerError>) {
     let mut ids = BTreeMap::new();
-    popovers(nodes, &mut ids);
-    walk(nodes, false, &ids, out);
+    popovers(repeats.walk(nodes), &mut ids);
+    // Only a popover makes a menu.
+    if !ids.is_empty() {
+        walk(nodes, false, &ids, &mut Once::new(repeats), out);
+    }
 }
 
-fn walk(nodes: &[Node], in_menu: bool, ids: &BTreeMap<&str, Kind>, out: &mut Vec<LowerError>) {
+fn walk(
+    nodes: &[Node],
+    in_menu: bool,
+    ids: &BTreeMap<&str, Kind>,
+    once: &mut Once<bool>,
+    out: &mut Vec<LowerError>,
+) {
+    if !once.first(nodes, || in_menu) {
+        return;
+    }
     for n in nodes {
         match n {
             Node::Element {
@@ -188,11 +201,11 @@ fn walk(nodes: &[Node], in_menu: bool, ids: &BTreeMap<&str, Kind>, out: &mut Vec
                 }
                 let menu =
                     in_menu || has(attrs, "popover") && literal(attrs, "role") == Some("menu");
-                walk(children, menu, ids, out);
+                walk(children, menu, ids, once, out);
             }
             node => {
                 for list in node.child_lists() {
-                    walk(list, in_menu, ids, out);
+                    walk(list, in_menu, ids, once, out);
                 }
             }
         }

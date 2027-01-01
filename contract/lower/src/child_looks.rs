@@ -54,7 +54,9 @@ fn said(file: &File, name: &str) -> bool {
     file.fns.iter().any(|f| says(&f.body))
         || file.components.iter().any(|component| {
             let mut all = 0;
-            crate::warnings::first_page::exprs(component, &mut |e| all += usize::from(says(e)));
+            crate::warnings::first_page::exprs(component, &Default::default(), &mut |e| {
+                all += usize::from(says(e))
+            });
             let words = Node::walk(&component.view).map(|node| match node {
                 Node::Element {
                     positional, attrs, ..

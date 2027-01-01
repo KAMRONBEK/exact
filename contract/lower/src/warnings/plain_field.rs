@@ -8,6 +8,7 @@
 
 use super::{computed, has, literal};
 use crate::control_roles::Rows;
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Component, Expr, Node, Span, Stmt, StyleDecl};
 
@@ -16,28 +17,43 @@ use contract_syntax::{Attr, Component, Expr, Node, Span, Stmt, StyleDecl};
 const ARRANGED: &[&str] = &["position", "opacity", "display", "visibility", "hatch"];
 
 /// Where a node stands: at the root, in a `row`, in something that shows a box.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 struct Around {
     root: bool,
     row: bool,
     boxed: bool,
 }
 
-pub(super) fn check(root: &Component, styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+pub(super) fn check(
+    root: &Component,
+    styles: &[StyleDecl],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     let around = Around {
         root: true,
         row: false,
         boxed: false,
     };
-    walk(&root.view, around, (root, styles), out);
+    walk(
+        &root.view,
+        around,
+        (root, styles),
+        &mut Once::new(repeats),
+        out,
+    );
 }
 
 fn walk(
     nodes: &[Node],
     around: Around,
     app: (&Component, &[StyleDecl]),
+    once: &mut Once<Around>,
     out: &mut Vec<LowerError>,
 ) {
+    if !once.first(nodes, || around) {
+        return;
+    }
     let ruled = |i: usize| nodes.get(i).is_some_and(|node| line(node, app.1));
     for (i, node) in nodes.iter().enumerate() {
         let Node::Element {
@@ -49,7 +65,7 @@ fn walk(
         } = node
         else {
             for list in node.child_lists() {
-                walk(list, around, app, out);
+                walk(list, around, app, once, out);
             }
             continue;
         };
@@ -68,7 +84,7 @@ fn walk(
             row: tag == "row",
             boxed: shows_box(attrs, &rows, around),
         };
-        walk(children, inside, app, out);
+        walk(children, inside, app, once, out);
     }
 }
 

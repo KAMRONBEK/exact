@@ -1,6 +1,7 @@
 //! Who reads all the visits that the router retains.
 
 use super::first_page::exprs;
+use crate::repeats::Repeats;
 use contract_syntax::{Expr, File};
 
 /// Whether the app's own code takes every retained visit. It does when it reads `stack(nav)`
@@ -10,7 +11,7 @@ pub fn walks_visits(file: &File) -> bool {
     let mut found = false;
     let mut visit = |e: &Expr| found |= takes_all(e);
     for component in &file.components {
-        exprs(component, &mut visit);
+        exprs(component, &Repeats::default(), &mut visit);
     }
     file.fns.iter().for_each(|f| visit(&f.body));
     if let Some(routes) = &file.routes {

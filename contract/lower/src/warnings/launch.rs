@@ -14,6 +14,7 @@
 //! (`epochAtZero + performanceNow()`) may be what a fetch is about: neither
 //! is named.
 
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{BinOp, Component, Expr, FnDecl, ResourceDecl, Stmt, UnOp};
 use std::collections::BTreeSet;
@@ -225,7 +226,11 @@ pub(super) fn launch_identity(
 /// while its background refresh is still `pending(r)` (`current(r) == false`). Checking
 /// `!pending(r)` (or `r is Ok`, which lowers to `!pending(r) && !failed(r)`) hides the kept answer
 /// until the network reply arrives.
-pub(super) fn keep_gated_by_pending(root: &Component, out: &mut Vec<LowerError>) {
+pub(super) fn keep_gated_by_pending(
+    root: &Component,
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     let kept: BTreeSet<&str> = root
         .resources
         .iter()
@@ -245,7 +250,7 @@ pub(super) fn keep_gated_by_pending(root: &Component, out: &mut Vec<LowerError>)
     for p in &root.provides {
         scan(&p.expr);
     }
-    for node in contract_syntax::Node::walk(&root.view) {
+    for node in repeats.walk(&root.view) {
         if let contract_syntax::Node::When { cond, .. } = node {
             scan(cond);
         }

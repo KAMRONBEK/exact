@@ -20,6 +20,7 @@
 use super::calls::Calls;
 use super::described::{Body, Described, Finding, Place};
 use super::BOXES;
+use crate::repeats::{Known, Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{
     Attr, Binding, Binds, Component, Expanded, Expr, File, Node, Span, TemplatePart,
@@ -347,6 +348,9 @@ pub(super) struct Names<'a> {
     out: Vec<LowerError>,
     described: Described<'a>,
     covering: BTreeMap<Body<'a>, Cover>,
+    once: Once<'a, (Call<'a>, Place<'a>)>,
+    /// What [`Names::content`] found in a list that several places hold.
+    held: Known<'a, (bool, Call<'a>), Option<Unnamed>>,
     #[cfg(test)]
     visits: usize,
 }
@@ -357,13 +361,17 @@ pub(super) struct Names<'a> {
 /// (`lower-control-image-unnamed`), and `press` on an element that is no control
 /// (`lower-press-not-control`). Each names the edit. With them, the images and dialogs that
 /// nothing describes ([`super::described`]).
-pub(crate) fn refusals(file: &File, expanded: &Expanded) -> (Vec<LowerError>, Vec<Finding>) {
-    let names = Names::read(file, expanded);
+pub(crate) fn refusals(
+    file: &File,
+    expanded: &Expanded,
+    repeats: &Repeats,
+) -> (Vec<LowerError>, Vec<Finding>) {
+    let names = Names::read(file, expanded, repeats);
     (names.out, names.described.findings(&expanded.instances))
 }
 
 impl<'a> Names<'a> {
-    fn read(file: &'a File, expanded: &'a Expanded) -> Self {
+    fn read(file: &'a File, expanded: &'a Expanded, repeats: &'a Repeats) -> Self {
         let mut names = Names {
             calls: Calls::new(file, expanded),
             drawing: BTreeSet::new(),
@@ -374,6 +382,8 @@ impl<'a> Names<'a> {
             out: Vec::new(),
             described: Described::default(),
             covering: BTreeMap::new(),
+            once: Once::new(repeats),
+            held: Known::new(repeats),
             #[cfg(test)]
             visits: 0,
         };
@@ -387,6 +397,9 @@ impl<'a> Names<'a> {
     }
 
     fn walk(&mut self, nodes: &'a [Node], at: &Call<'a>, place: &Place<'a>) {
+        if !self.once.first(nodes, || (at.clone(), place.clone())) {
+            return;
+        }
         for node in nodes {
             let mut inside = place.clone();
             if let Node::Element {
@@ -548,9 +561,15 @@ impl<'a> Names<'a> {
         in_svg: bool,
         at: &Call<'a>,
     ) -> Option<Unnamed> {
-        (nodes.iter().map(|node| self.gives(node, in_svg, at)))
+        let key = self.held.key(nodes, || (in_svg, at.clone()));
+        if let Some(known) = self.held.get(&key) {
+            return known;
+        }
+        let gives = (nodes.iter().map(|node| self.gives(node, in_svg, at)))
             .min()
-            .unwrap_or(Some(Unnamed::Nothing))
+            .unwrap_or(Some(Unnamed::Nothing));
+        self.held.set(key, gives);
+        gives
     }
 
     fn gives(&mut self, node: &'a Node, in_svg: bool, at: &Call<'a>) -> Option<Unnamed> {

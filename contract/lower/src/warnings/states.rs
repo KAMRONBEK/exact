@@ -7,6 +7,7 @@
 //! case. An `:active` part under an element with a `press` names that element, whose own block
 //! can hold the rows.
 
+use crate::repeats::{Once, Repeats};
 use crate::{fieldset, tags, LowerError};
 use contract_syntax::state::{child_of, state_of};
 use contract_syntax::{Attr, Expr, Node};
@@ -88,8 +89,13 @@ fn remedy(pressed: Pressed, tag: &str, attrs: &[Attr], instance: u32) -> Option<
 }
 
 /// Every node's own state part that its node never meets.
-pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn dead(
+    checked: &contract_types::Checked<'_>,
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     let root = &checked.expanded.root;
+    let mut once = Once::new(repeats);
     let mut stack: Vec<_> = root.view.iter().map(|n| (n, false, None)).collect();
     while let Some((node, grouped, pressed)) = stack.pop() {
         match node {
@@ -144,16 +150,20 @@ pub(super) fn dead(checked: &contract_types::Checked<'_>, out: &mut Vec<LowerErr
                 }
                 let group = tag == "fieldset" && attrs.iter().any(|a| a.name == "disabled");
                 let pressed = around(pressed, tag, attrs, (span.line, *instance));
-                stack.extend(
-                    fieldset::grouped(children, group)
-                        .map(|(n, inner)| (n, grouped || inner, pressed)),
-                );
+                if once.first(children, || (group, grouped, pressed)) {
+                    stack.extend(
+                        fieldset::grouped(children, group)
+                            .map(|(n, inner)| (n, grouped || inner, pressed)),
+                    );
+                }
             }
             other => {
                 // A `for` makes many of a child, so an element outside it cannot name one.
                 let pressed = pressed.filter(|_| !matches!(other, Node::Each { .. }));
                 for list in other.child_lists() {
-                    stack.extend(list.iter().map(|n| (n, grouped, pressed)));
+                    if once.first(list, || (false, grouped, pressed)) {
+                        stack.extend(list.iter().map(|n| (n, grouped, pressed)));
+                    }
                 }
             }
         }
@@ -197,7 +207,8 @@ fn a_group_supplies_disabled_except_in_the_first_legend() {
     let mut warnings = Vec::new();
     let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, crate::tags::style).unwrap();
-    dead(&checked, &mut warnings);
+    let repeats = Repeats::of(&checked.expanded.root.view, false);
+    dead(&checked, &repeats, &mut warnings);
     assert_eq!(warnings.len(), 1);
     assert_eq!(warnings[0].span.line, 7);
 }

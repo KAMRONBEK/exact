@@ -7,16 +7,26 @@
 //! hides is not read.
 
 use super::{has, literal, width};
+use crate::repeats::{Known, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use std::collections::BTreeMap;
 
-pub(super) fn check(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+pub(super) fn check(
+    view: &[Node],
+    styles: &[StyleDecl],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     let mut names = Names {
         styles,
+        named: Known::new(repeats),
         groups: 0,
         held: BTreeMap::new(),
     };
+    if !names.names(view) {
+        return;
+    }
     names.read(view, 0);
     for ((_, name), at) in names.held {
         let [first, others @ ..] = at.as_slice() else {
@@ -50,6 +60,8 @@ pub(super) fn check(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerErro
 
 struct Names<'a> {
     styles: &'a [StyleDecl],
+    /// Whether a list that several places hold has a name. Each place is a group of its own.
+    named: Known<'a, (), bool>,
     /// The groups so far. The elements of one group are on the screen together.
     groups: u32,
     held: BTreeMap<(u32, &'a str), Vec<Span>>,
@@ -84,10 +96,25 @@ impl<'a> Names<'a> {
         }
     }
 
+    fn names(&mut self, nodes: &[Node]) -> bool {
+        let key = self.named.key(nodes, || ());
+        if let Some(known) = self.named.get(&key) {
+            return known;
+        }
+        let named = nodes.iter().any(|node| {
+            matches!(node, Node::Element { attrs, .. } if has(attrs, "sharedElement"))
+                || node.child_lists().any(|list| self.names(list))
+        });
+        self.named.set(key, named);
+        named
+    }
+
     fn read_lists(&mut self, node: &'a Node, group: impl Fn(&mut Self) -> u32) {
         for list in node.child_lists() {
             let group = group(self);
-            self.read(list, group);
+            if !self.named.repeats.hold(list) || self.names(list) {
+                self.read(list, group);
+            }
         }
     }
 }

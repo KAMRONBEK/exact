@@ -10,6 +10,7 @@
 //! literal `symbol:` start, a computed `class`, and a button lowered both ways (a
 //! component's, used twice) get the benefit of the doubt.
 
+use crate::repeats::{Once, Repeats};
 use crate::warnings::TextStyles;
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, File, Node, StyleDecl, TemplatePart};
@@ -18,7 +19,13 @@ use std::collections::BTreeSet;
 /// Every tinted symbol under `nodes`, once per source place (a component used
 /// twice is inlined twice): `file` holds the classes and params, `lowered` what
 /// lowering made of each element (whether a button is the platform's own).
-pub(crate) fn tints(nodes: &[Node], file: &File, lowered: &TextStyles, out: &mut Vec<LowerError>) {
+pub(crate) fn tints(
+    nodes: &[Node],
+    file: &File,
+    lowered: &TextStyles,
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     let (mut seen, mut faces, mut found) = (BTreeSet::new(), BTreeSet::new(), Vec::new());
     let mut made = std::collections::HashMap::new();
     walk(
@@ -30,6 +37,7 @@ pub(crate) fn tints(nodes: &[Node], file: &File, lowered: &TextStyles, out: &mut
             made: &mut made,
             seen: &mut seen,
             faces: &mut faces,
+            once: Once::new(repeats),
             out: &mut found,
         },
     );
@@ -60,10 +68,14 @@ struct Pass<'a> {
     made: &'a mut std::collections::HashMap<contract_syntax::Span, Option<bool>>,
     seen: &'a mut BTreeSet<(u32, u32, u32)>,
     faces: &'a mut BTreeSet<(u32, u32, u32)>,
+    once: Once<'a, bool>,
     out: &'a mut Vec<LowerError>,
 }
 
 fn walk(nodes: &[Node], face: bool, pass: &mut Pass<'_>) {
+    if !pass.once.first(nodes, || face) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {

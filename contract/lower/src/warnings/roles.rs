@@ -5,11 +5,15 @@
 //! refused (`names.rs`).
 
 use super::{calls::Calls, computed, has, literal};
+use crate::repeats::{Known, Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Component, Expr, Node, Span, VisitSpans};
 use std::collections::{BTreeMap, BTreeSet};
 
-fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], &'a [Node], Span)) {
+fn elements<'a>(nodes: &'a [Node], once: &mut Once, visit: &mut impl FnMut(&'a [Attr], Span)) {
+    if !once.first(nodes, || ()) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -18,13 +22,13 @@ fn elements<'a>(nodes: &'a [Node], visit: &mut impl FnMut(&'a [Attr], &'a [Node]
                 span,
                 ..
             } => {
-                visit(attrs, children, *span);
-                elements(children, visit);
+                visit(attrs, *span);
+                elements(children, once, visit);
             }
             Node::Use { .. } | Node::Children { .. } => {}
             other => {
                 for list in other.child_lists() {
-                    elements(list, visit);
+                    elements(list, once, visit);
                 }
             }
         }
@@ -41,12 +45,12 @@ pub(super) struct Controlled<'a> {
     exprs: Vec<(Span, Expr)>,
 }
 
-pub(super) fn controlled(view: &[Node]) -> Controlled<'_> {
+pub(super) fn controlled<'a>(view: &'a [Node], repeats: &Repeats) -> Controlled<'a> {
     let mut out = Controlled {
         ids: BTreeSet::new(),
         exprs: Vec::new(),
     };
-    elements(view, &mut |attrs, _, span| {
+    elements(view, &mut Once::new(repeats), &mut |attrs, span| {
         let Some(value) = attrs.iter().rev().find(|a| a.name == "aria-controls") else {
             return;
         };
@@ -251,6 +255,8 @@ pub(super) fn keys(
 /// "Note Listen".
 pub(super) struct NestedButtons<'a> {
     calls: &'a Calls<'a>,
+    /// What a list that several places hold has in it.
+    lists: Known<'a, (), Inner>,
     /// What the body of a component holds.
     bodies: BTreeMap<&'a str, Inner>,
     /// Whether a component draws its children in a button, before any other button there.
@@ -266,9 +272,11 @@ struct Inner {
 }
 
 impl<'a> NestedButtons<'a> {
-    pub(super) fn new(calls: &'a Calls<'a>) -> Self {
+    /// `repeats` are those of the view whose nodes are checked.
+    pub(super) fn new(calls: &'a Calls<'a>, repeats: &'a Repeats) -> Self {
         NestedButtons {
             calls,
+            lists: Known::new(repeats),
             bodies: BTreeMap::new(),
             around: BTreeMap::new(),
             seen: BTreeSet::new(),
@@ -295,6 +303,10 @@ impl<'a> NestedButtons<'a> {
 
     /// Reads through `if`, `for`, `match` and calls.
     fn inner(&mut self, nodes: &'a [Node]) -> Inner {
+        let key = self.lists.key(nodes, || ());
+        if let Some(known) = self.lists.get(&key) {
+            return known;
+        }
         let mut found = Inner::default();
         for node in nodes {
             let next = match node {
@@ -323,6 +335,7 @@ impl<'a> NestedButtons<'a> {
                 break;
             }
         }
+        self.lists.set(key, found);
         found
     }
 

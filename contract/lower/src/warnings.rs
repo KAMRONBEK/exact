@@ -7,6 +7,7 @@
 //! Each check names what it can establish from the expanded root, as lowering reads it.
 //! Unexpanded uses and slots, and computed roles and types, stay unknown.
 
+use crate::repeats::{Once, Repeats};
 use crate::tags::AttrTarget;
 use crate::LowerError;
 use contract_syntax::{
@@ -84,12 +85,16 @@ pub(crate) fn refusals_view(
     expanded: &contract_syntax::Expanded,
     cx: &crate::cx::LowerCx,
 ) -> (Vec<LowerError>, Vec<described::Finding>) {
-    let (mut refused, described) = names::refusals(file, expanded);
+    let repeats = Repeats::of(&expanded.root.view, expanded.repeats);
+    let (mut refused, described) = names::refusals(file, expanded, &repeats);
     let mut view = std::borrow::Cow::Borrowed(expanded.root.view.as_slice());
     cx.ios_hints.apply(&mut view);
-    refused.extend(required_header::refusals(&view, file));
+    // The hints copy what they change, so that view has repeats of its own.
+    let hinted = Repeats::of(&view, expanded.repeats);
+    refused.extend(required_header::refusals(&view, file, &hinted));
     refused.extend(crate::grouped::count::refusals(
         expanded,
+        &repeats,
         file,
         cx.named_host.or(cx.shortcut_platform),
     ));
@@ -124,17 +129,21 @@ pub(crate) fn with_text_styles(
     mut out: Vec<LowerError>,
 ) -> Vec<LowerError> {
     let root = &checked.expanded.root;
-    let controlled = roles::controlled(&root.view);
+    let repeats = Repeats::of(&root.view, checked.expanded.repeats);
+    let controlled = roles::controlled(&root.view, &repeats);
     let outlet = contract_syntax::inline::routes::declared_router(checked.file).is_some();
     let ios = crate::icons::concerns_ios(cx);
     let mut view = std::borrow::Cow::Borrowed(root.view.as_slice());
     cx.ios_hints.apply(&mut view);
+    // The hints copy what they change, so that view has repeats of its own.
+    let hinted = Repeats::of(&view, checked.expanded.repeats);
     if ios {
-        routeless_header::check(checked, &view, &mut out);
+        routeless_header::check(checked, &view, &hinted, &mut out);
     }
     // Track the navigation root (the outermost `navigationKey`) and its `navigationBack`.
-    crate::menu_rows::notes(&root.view, &mut out);
-    crate::symbols::tints(&root.view, checked.file, lowered, &mut out);
+    crate::menu_rows::notes(&root.view, &repeats, &mut out);
+    crate::symbols::tints(&root.view, checked.file, lowered, &repeats, &mut out);
+    let mut once = Once::new(&hinted);
     let mut stack: Vec<_> = view
         .iter()
         .enumerate()
@@ -148,7 +157,7 @@ pub(crate) fn with_text_styles(
     let mut symbols = crate::symbols::Seen::new();
     let mut transform_drag = false;
     let calls = calls::Calls::new(checked.file, &checked.expanded);
-    let mut nested = roles::NestedButtons::new(&calls);
+    let mut nested = roles::NestedButtons::new(&calls, &hinted);
     while let Some((node, in_root, back, spot)) = stack.pop() {
         out.extend(nested.check(node));
         match node {
@@ -234,38 +243,43 @@ pub(crate) fn with_text_styles(
                 // An outlet supplies the root key. A manual stack can put only navigationBack on main.
                 let root = has_back || spot == Spot::Root && (keyed || outlet);
                 let next = spot.element(root, attrs);
-                stack.extend(
-                    children
-                        .iter()
-                        .rev()
-                        .map(|n| (n, next_in_root, next_back, next)),
-                );
+                if once.first(children, || (next_in_root, next_back, next)) {
+                    stack.extend(
+                        children
+                            .iter()
+                            .rev()
+                            .map(|n| (n, next_in_root, next_back, next)),
+                    );
+                }
             }
             other => {
                 let next = spot
                     .block(other, spot == Spot::Root)
                     .unwrap_or(Spot::Deeper);
                 for list in other.child_lists().rev() {
-                    stack.extend(list.iter().rev().map(|n| (n, in_root, back, next)));
+                    if once.first(list, || (in_root, back, next)) {
+                        stack.extend(list.iter().rev().map(|n| (n, in_root, back, next)));
+                    }
                 }
             }
         }
     }
     crate::symbols::in_data(cx, checked.file, &mut platform, &mut symbols, &mut out);
     (checked.file.styles.iter()).for_each(|s| line_height::multiplier(&s.attrs, &mut out));
-    crate::labelled_by::repeated(&checked.expanded, &mut out);
-    idle_button::check(&root.view, &mut BTreeSet::new(), &mut out);
-    out.extend(screens::screen_by_state(checked));
+    crate::labelled_by::repeated(&checked.expanded, &repeats, &mut out);
+    idle_button::check(&root.view, &mut Once::new(&repeats), &mut out);
+    out.extend(screens::screen_by_state(checked, &repeats));
     // A `replace` the router refuses on a root route's screen, a `select` after a push.
     out.extend(root_replace::router(checked));
-    out.extend(counts::count_plural(checked));
+    out.extend(counts::count_plural(checked, &repeats));
     // @ref LLP 1116.016 D4 — a row that searches another data list; LLP 1017.003 D3, its own; LLP 1142 D6, a key by position.
-    out.extend(rows::row_lookup(checked));
+    out.extend(rows::row_lookup(checked, &repeats));
     // @ref LLP 1116.020 D1 — a `delete=` no list row holds.
     out.extend(crate::swipe_rows::unplaced(
         &root.view,
         &checked.file.styles,
         cx.shortcut_platform,
+        &repeats,
     ));
     // @ref LLP 1116.011 D2.1 — a RoundButton label of more than a word.
     out.extend(parts::round_button_label(checked));
@@ -274,11 +288,11 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1116.021 D7 — a summary card in a grouped list's card.
     out.extend(parts::summary_card_in_list(checked));
     // @ref LLP 1121 D8 — a node's own state part it never meets.
-    states::dead(checked, &mut out);
-    clock::performance_now(root, checked.file, &mut out);
-    sounds::undeclared(checked, &mut out);
-    geometry::unnamed(checked, &mut out);
-    navigation_back::unnamed(checked, &mut out);
+    states::dead(checked, &repeats, &mut out);
+    clock::performance_now(root, checked.file, &repeats, &mut out);
+    sounds::undeclared(checked, &repeats, &mut out);
+    geometry::unnamed(checked, &repeats, &mut out);
+    navigation_back::unnamed(checked, &repeats, &mut out);
     if transform_drag {
         transform::owners(checked, &mut out);
         transform_drag::check(&root.view, &checked.file.styles, &mut out);
@@ -286,35 +300,35 @@ pub(crate) fn with_text_styles(
     // @ref LLP 1027.005 D6 — an identifying argument of the launch's own.
     launch::launch_identity(root, checked.file, &mut out);
     // @ref LLP 1240.002 D4 — gating a `keep` resource on `!pending(r)` / `r is Ok` hides commit 0.
-    launch::keep_gated_by_pending(root, &mut out);
-    stale_answer::check(checked, &mut out);
+    launch::keep_gated_by_pending(root, &repeats, &mut out);
+    stale_answer::check(checked, &repeats, &mut out);
     if cx.named_host != Some("web") {
         live_page::check(checked, &mut out);
         // The web publisher refuses such a record.
-        surfaces::unknown(checked, &mut out);
+        surfaces::unknown(checked, &repeats, &mut out);
     }
-    first_page::check(checked, &mut out);
+    first_page::check(checked, &repeats, &mut out);
     saved_size::check(checked, &mut out);
-    row_motion::check(&root.view, &checked.file.styles, &mut out);
-    unheard_failure::check(checked, &mut out);
+    row_motion::check(&root.view, &checked.file.styles, &repeats, &mut out);
+    unheard_failure::check(checked, &repeats, &mut out);
     out.extend(unshown_app(checked.file));
-    byte_bound::check(checked, &mut out);
-    fixed_height::check(checked, cx.named_host, &mut out);
-    fixed_text::check(checked, cx.named_host, &mut out);
+    byte_bound::check(checked, &repeats, &mut out);
+    fixed_height::check(checked, cx.named_host, &repeats, &mut out);
+    fixed_text::check(checked, cx.named_host, &repeats, &mut out);
     shared_then::check(checked, &mut out);
-    shared_twice::check(&root.view, &checked.file.styles, &mut out);
-    lowest_param::check(checked, &mut out);
+    shared_twice::check(&root.view, &checked.file.styles, &repeats, &mut out);
+    lowest_param::check(checked, &repeats, &mut out);
     let styles = width::StyleIndex::new(&checked.file.styles);
-    width::width_padding(&root.view, &styles, &calls, &mut out);
-    scroll_bound::scroll_grows(&root.view, &checked.file.styles, &mut out);
+    width::width_padding(&root.view, &styles, &calls, &repeats, &mut out);
+    scroll_bound::scroll_grows(&root.view, &checked.file.styles, &repeats, &mut out);
     let hosts = crate::icons::shipped(cx);
     let ios = !hosts.is_empty() && hosts.iter().all(|t| t.name == "ios");
-    container::flex_on_block(&root.view, &checked.file.styles, ios, &mut out);
-    width::text_px_width(&root.view, &styles, &calls, lowered, &mut out);
-    svg::use_foreign_object(&root.view, &mut out);
-    borders::check(&root.view, &checked.file.styles, &mut out);
+    container::flex_on_block(&root.view, &checked.file.styles, ios, &repeats, &mut out);
+    width::text_px_width(&root.view, &styles, &calls, lowered, &repeats, &mut out);
+    svg::use_foreign_object(&root.view, &repeats, &mut out);
+    borders::check(&root.view, &checked.file.styles, &repeats, &mut out);
     if cx.ios_target {
-        plain_field::check(root, &checked.file.styles, &mut out);
+        plain_field::check(root, &checked.file.styles, &repeats, &mut out);
     }
     out.extend(
         contract_analyze::warnings(checked)
@@ -339,7 +353,7 @@ pub(crate) fn with_text_styles(
     }
     crate::warning_rank::keep_first(&mut out);
     out.extend(platform);
-    crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &mut out);
+    crate::control_roles::unreachable(cx, &root.view, &checked.file.styles, &repeats, &mut out);
     crate::style_hosts::undrawn(cx, &root.view, &checked.file.styles, &mut out);
     one_scheme(
         root,
@@ -350,6 +364,7 @@ pub(crate) fn with_text_styles(
             one: crate::theme::one_scheme_tokens(checked.file),
             design: checked.file.theme.is_none(),
         },
+        &repeats,
         &mut out,
     );
     crate::error::distinct_errors(crate::theme::shown_errors(cx, out))
@@ -862,6 +877,7 @@ fn one_scheme(
     fns: &[FnDecl],
     theme: Option<&contract_syntax::ThemeDecl>,
     tokens: &Tokens,
+    repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
     // A game (LLP 1046) reads its world through `exactSurface`: its HUD and
@@ -939,6 +955,7 @@ fn one_scheme(
     }
     // Each node with whether the nearest fill over it (its own included)
     // can be the accent.
+    let mut once = Once::new(repeats);
     let mut stack: Vec<(&Node, Vec<String>, bool)> = root
         .view
         .iter()
@@ -947,11 +964,10 @@ fn one_scheme(
         .collect();
     while let Some((node, locals, on_accent)) = stack.pop() {
         let mut accent = on_accent;
-        let (children, locals): (Vec<&Node>, Vec<String>) = match node {
+        let mut locals = locals;
+        match node {
             Node::Element { tag, .. } if tag == "svg" => continue,
-            Node::Element {
-                attrs, children, ..
-            } => {
+            Node::Element { attrs, .. } => {
                 // The fill its class gives it counts, as its own does.
                 let rows = width::rows(attrs, styles).unwrap_or_else(|| attrs.iter().collect());
                 let mut paired = false;
@@ -965,54 +981,21 @@ fn one_scheme(
                 if accent || paired {
                     on_accent_fill(&mut sites, first);
                 }
-                (children.iter().collect(), locals)
             }
-            Node::When {
-                then, otherwise, ..
-            } => (then.iter().chain(otherwise).collect(), locals),
-            Node::Each {
-                var, index, body, ..
-            } => {
-                let mut inner = locals;
-                inner.push(var.clone());
-                inner.extend(index.clone());
-                (body.iter().collect(), inner)
+            // One arm cannot see the names of another; a name bound in any is the benefit of the
+            // doubt in all.
+            _ => {
+                let bound = node
+                    .scoped_child_lists()
+                    .flat_map(|(_, binds)| binds.iter());
+                locals.extend(bound.filter(|name| *name != "_").map(str::to_owned));
             }
-            Node::Match { some, none, .. } => {
-                // The `none` arm cannot see the `some` arm's name; a name
-                // bound in either is the benefit of the doubt in both.
-                let mut inner = locals;
-                inner.push(some.0.clone());
-                (some.1.iter().chain(none).collect(), inner)
+        }
+        for list in node.child_lists().rev() {
+            if once.first(list, || (locals.clone(), accent)) {
+                stack.extend(list.iter().rev().map(|n| (n, locals.clone(), accent)));
             }
-            Node::MatchArms { arms, .. } => {
-                let mut inner = locals;
-                for arm in arms {
-                    for b in arm.pattern.bindings() {
-                        if b != "_" {
-                            inner.push(b.clone());
-                        }
-                    }
-                }
-                (arms.iter().flat_map(|a| &a.body).collect(), inner)
-            }
-            Node::Let { name, body, .. } => {
-                let mut inner = locals;
-                inner.push(name.clone());
-                (body.iter().collect(), inner)
-            }
-            Node::WithStyle { body, .. } | Node::Section { body, .. } => {
-                (body.iter().collect(), locals)
-            }
-            Node::Use { children, .. } => (children.iter().collect(), locals),
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => continue,
-        };
-        stack.extend(
-            children
-                .into_iter()
-                .rev()
-                .map(|n| (n, locals.clone(), accent)),
-        );
+        }
     }
     // A token a row names that is one colour in every scheme: one line, at
     // its declaration, however many rows name it (LLP 1121 D3).

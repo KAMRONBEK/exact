@@ -8,17 +8,18 @@
 //! app that counts bytes or reads `InvalidArguments`.
 
 use super::{clock::visit_statements, first_page::exprs, launch::authored};
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Component, Expr, Node, Span, Stmt, TemplatePart};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn check(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     let Some(syntax) = checked.file.vnext().filter(|v| !v.byte_bounds.is_empty()) else {
         return;
     };
-    let typed = typed(root);
+    let typed = typed(root, repeats);
     let mut found: Vec<(Span, String, String, u32, &str, f64)> = Vec::new();
     for action in &root.actions {
         let of = |s: &Stmt, locals: &[(String, Carried)]| match s {
@@ -70,7 +71,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     let Some((span, shape, name, most, target, growth)) = found.first() else {
         return;
     };
-    if counts(checked) {
+    if counts(checked, repeats) {
         return;
     }
     let others = found[1..]
@@ -117,9 +118,9 @@ fn growth(name: &str, form: Option<&Expr>) -> Option<f64> {
 }
 
 /// Each state that a text field shows, with the field's literal `maxlength`.
-fn typed(root: &Component) -> BTreeMap<String, f64> {
+fn typed(root: &Component, repeats: &Repeats) -> BTreeMap<String, f64> {
     let mut found = BTreeMap::new();
-    for node in Node::walk(&root.view) {
+    for node in repeats.walk(&root.view) {
         let Node::Element { tag, attrs, .. } = node else {
             continue;
         };
@@ -213,7 +214,7 @@ fn texts(checked: &Checked<'_>, e: &Expr, locals: &[(String, Carried)]) -> Carri
 
 /// Whether an expression that the app uses escapes text to count its bytes, or names the
 /// server's answer to an argument out of bounds.
-fn counts(checked: &Checked<'_>) -> bool {
+fn counts(checked: &Checked<'_>, repeats: &Repeats) -> bool {
     let (mut found, mut called) = (false, Vec::new());
     let mut read = |e: &Expr, called: &mut Vec<String>| {
         for e in e.walk() {
@@ -228,7 +229,9 @@ fn counts(checked: &Checked<'_>) -> bool {
             }
         }
     };
-    exprs(&checked.expanded.root, &mut |e| read(e, &mut called));
+    exprs(&checked.expanded.root, repeats, &mut |e| {
+        read(e, &mut called)
+    });
     let mut seen = BTreeSet::new();
     while let Some(name) = called.pop() {
         if let Some(f) = checked.file.fns.iter().find(|f| f.name == name) {

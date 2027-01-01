@@ -18,6 +18,7 @@
 //! any name; a computed argument (a prop the caller fills included) is not checked.
 
 use super::literal;
+use crate::repeats::Repeats;
 use crate::theme::scan::stmts;
 use crate::LowerError;
 use contract_syntax::{inline::any_command, Expr, Node, Span, TemplatePart};
@@ -47,7 +48,7 @@ const ATTRIBUTES: [(&str, &str); 4] = [
 ];
 
 /// Each geometry read, command or attribute whose literal id no element of the view has.
-pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn unnamed(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     // A `fn` or an action of the same name is the author's, not the read.
     let own = |name: &str| {
@@ -77,11 +78,11 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         });
     }
     let uses = uses.into_inner();
-    let named = attributes(&root.view);
+    let named = attributes(repeats.walk(&root.view));
     if uses.is_empty() && named.is_empty() {
         return;
     }
-    let view = Ids::of(&root.view);
+    let view = Ids::of(repeats.walk(&root.view));
     let mut seen = BTreeSet::new();
     for (name, id, at, answered) in uses {
         // A child used twice is inlined twice: one warning for its source.
@@ -142,9 +143,11 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
 
 /// Each literal value of [`ATTRIBUTES`] in the view: the name, what a missing element means,
 /// the value and where it is written.
-fn attributes(view: &[Node]) -> Vec<(&'static str, &'static str, &str, Span)> {
+fn attributes<'a>(
+    view: impl Iterator<Item = &'a Node>,
+) -> Vec<(&'static str, &'static str, &'a str, Span)> {
     let mut found = Vec::new();
-    for node in Node::walk(view) {
+    for node in view {
         let Node::Element { attrs, .. } = node else {
             continue;
         };
@@ -168,9 +171,9 @@ struct Ids {
 }
 
 impl Ids {
-    fn of(view: &[Node]) -> Ids {
+    fn of<'a>(view: impl Iterator<Item = &'a Node>) -> Ids {
         let mut found = Ids::default();
-        for node in Node::walk(view) {
+        for node in view {
             (found.computed).extend(matches!(node, Node::Use { .. }).then(Default::default));
             let Node::Element { attrs, .. } = node else {
                 continue;

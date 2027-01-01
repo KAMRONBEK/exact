@@ -37,17 +37,19 @@
 use super::width::{last, rows};
 use super::BOXES;
 use crate::overflow::Overflow;
+use crate::repeats::Repeats;
 use crate::scroll_bounds::{has_height_limit, is_keyword};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use exact_kernel_style::style::IntrinsicSize;
-use std::collections::BTreeSet;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// One wrapper of the run: where it is, its tag, and whether it is named.
 type Wrapper<'a> = (Span, &'a str, bool);
 
 /// What the walk knows about the element whose children it visits.
-#[derive(Clone)]
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
 struct Parent<'a> {
     /// It is certainly a flex column and not a scroll container.
     column: bool,
@@ -88,7 +90,16 @@ impl Parent<'_> {
 }
 
 /// `lower-scroll-grows` and `lower-view-no-height` over the whole view.
-pub(super) fn scroll_grows(view: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
+pub(super) fn scroll_grows(
+    view: &[Node],
+    styles: &[StyleDecl],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
+    let mut read = Read {
+        repeats,
+        under: BTreeMap::new(),
+    };
     let mut seen = BTreeSet::new();
     // The view's roots sit in the window, whose height is definite and
     // which contains what is absolutely positioned at the root.
@@ -99,16 +110,54 @@ pub(super) fn scroll_grows(view: &[Node], styles: &[StyleDecl], out: &mut Vec<Lo
         unfilled: true,
         ..Parent::unknown()
     };
-    walk(view, &window, styles, &mut seen, out);
+    walk(view, &window, styles, &mut read, &mut seen, out);
+}
+
+/// What was around each list that several places hold, and the wrappers that it was read in.
+struct Read<'a> {
+    repeats: &'a Repeats,
+    under: BTreeMap<(*const Node, bool, Parent<'a>), BTreeSet<Wrapper<'a>>>,
+}
+
+impl<'a> Read<'a> {
+    /// Whether `nodes` can say something new below `parent`. A scroller names each wrapper by
+    /// itself, so wrappers that were all around the list before, in any run, add nothing.
+    fn first(&mut self, nodes: &[Node], parent: &Parent<'a>) -> bool {
+        if !self.repeats.hold(nodes) {
+            return true;
+        }
+        let mut around = parent.clone();
+        let mut wrappers = std::mem::take(&mut around.wrappers);
+        let key = (nodes.as_ptr(), wrappers.is_empty(), around);
+        if !parent.run_bounded {
+            wrappers.clear();
+        }
+        match self.under.entry(key) {
+            Entry::Vacant(new) => {
+                new.insert(wrappers.into_iter().collect());
+                true
+            }
+            Entry::Occupied(known) => {
+                let known = known.into_mut();
+                // Not `any`, which would leave out the wrappers after the first new one.
+                let new = wrappers.into_iter().filter(|w| known.insert(*w)).count();
+                new > 0
+            }
+        }
+    }
 }
 
 fn walk<'a>(
     nodes: &'a [Node],
     parent: &Parent<'a>,
     styles: &[StyleDecl],
+    read: &mut Read<'a>,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     out: &mut Vec<LowerError>,
 ) {
+    if !read.first(nodes, parent) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -119,7 +168,7 @@ fn walk<'a>(
                 ..
             } => {
                 let Some(all) = rows(attrs, styles) else {
-                    walk(children, &Parent::unknown(), styles, seen, out);
+                    walk(children, &Parent::unknown(), styles, read, seen, out);
                     continue;
                 };
                 let scrolls = scroll_container(tag, &all);
@@ -192,12 +241,14 @@ fn walk<'a>(
                     run_bounded,
                     unfilled: column && content_tall(&all),
                 };
-                walk(children, &next, styles, seen, out);
+                walk(children, &next, styles, read, seen, out);
             }
-            Node::Use { children, .. } => walk(children, &Parent::unknown(), styles, seen, out),
+            Node::Use { children, .. } => {
+                walk(children, &Parent::unknown(), styles, read, seen, out)
+            }
             node => {
                 for list in node.child_lists() {
-                    walk(list, parent, styles, seen, out);
+                    walk(list, parent, styles, read, seen, out);
                 }
             }
         }

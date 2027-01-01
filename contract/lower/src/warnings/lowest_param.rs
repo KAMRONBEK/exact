@@ -5,11 +5,12 @@
 //! pair is quiet.
 
 use super::first_page::exprs;
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Expr, RouteDecl};
 use contract_types::Checked;
 
-pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn check(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let Some(routes) = &checked.file.routes else {
         return;
     };
@@ -21,7 +22,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         let mut pairs = (rows.iter()).flat_map(|a| rows.iter().map(move |b| (*a, *b)));
         pairs.find(|(a, b)| apart(a, b) && apart(b, a))
     };
-    exprs(&checked.expanded.root, &mut |e| {
+    exprs(&checked.expanded.root, repeats, &mut |e| {
         for e in e.walk() {
             let Some((name, span)) = lowest(e) else {
                 continue;

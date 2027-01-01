@@ -4,6 +4,7 @@
 //! height of any other form is a choice.
 
 use super::{class_rows, style_leaves, LowerError};
+use crate::repeats::{Once, Repeats};
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use contract_types::Checked;
 use std::collections::BTreeMap;
@@ -15,7 +16,12 @@ const HEIGHTS: std::ops::Range<f64> = 20.0..64.0;
 /// A title of one or two characters stands for an icon, such as "×" or "+1".
 const ICON: usize = 2;
 
-pub(super) fn check(checked: &Checked<'_>, platform: Option<&str>, out: &mut Vec<LowerError>) {
+pub(super) fn check(
+    checked: &Checked<'_>,
+    platform: Option<&str>,
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     // Text keeps one size on the other hosts.
     if !matches!(platform, None | Some("web" | "ios" | "android")) {
         return;
@@ -23,6 +29,7 @@ pub(super) fn check(checked: &Checked<'_>, platform: Option<&str>, out: &mut Vec
     let styles = &checked.file.styles;
     // A component or a class that shows twice has one place in the source.
     let mut heights = BTreeMap::new();
+    let mut once = Once::new(repeats);
     let mut stack: Vec<(&Node, bool)> = (checked.expanded.root.view.iter())
         .map(|n| (n, true))
         .collect();
@@ -43,14 +50,15 @@ pub(super) fn check(checked: &Checked<'_>, platform: Option<&str>, out: &mut Vec
             }
             let rows = class_rows(attrs, styles);
             grows = grown(&rows, grows);
-            if tag == "button" && titled(children, styles, grows) {
+            if tag == "button" && titled(children, styles, grows, &mut Once::new(repeats)) {
                 if let Some((height, at)) = fixed(&rows) {
                     heights.insert((at.source_id, at.line, at.col), (height, at));
                 }
                 continue;
             }
         }
-        stack.extend(node.child_lists().flatten().map(|n| (n, grows)));
+        let lists = node.child_lists().filter(|list| once.first(list, || grows));
+        stack.extend(lists.flatten().map(|n| (n, grows)));
     }
     let Some(&(height, span)) = heights.values().next() else {
         return;
@@ -92,23 +100,25 @@ fn fixed(rows: &[Attr]) -> Option<(f64, Span)> {
 }
 
 /// Whether the button shows words of a size that grows.
-fn titled(children: &[Node], styles: &[StyleDecl], grows: bool) -> bool {
-    children.iter().any(|node| {
-        let mut grows = grows;
-        if let Node::Element {
-            tag,
-            positional,
-            attrs,
-            ..
-        } = node
-        {
-            grows = grown(&class_rows(attrs, styles), grows);
-            let words =
-                |e: &Expr| !matches!(e, Expr::Str(s, _) if s.trim().chars().count() <= ICON);
-            if grows && crate::tags::paragraph(tag) && positional.iter().any(words) {
-                return true;
+fn titled(children: &[Node], styles: &[StyleDecl], grows: bool, once: &mut Once<bool>) -> bool {
+    // What was read before has no such words, or the search would have ended.
+    once.first(children, || grows)
+        && children.iter().any(|node| {
+            let mut grows = grows;
+            if let Node::Element {
+                tag,
+                positional,
+                attrs,
+                ..
+            } = node
+            {
+                grows = grown(&class_rows(attrs, styles), grows);
+                let words =
+                    |e: &Expr| !matches!(e, Expr::Str(s, _) if s.trim().chars().count() <= ICON);
+                if grows && crate::tags::paragraph(tag) && positional.iter().any(words) {
+                    return true;
+                }
             }
-        }
-        (node.child_lists()).any(|list| titled(list, styles, grows))
-    })
+            (node.child_lists()).any(|list| titled(list, styles, grows, once))
+        })
 }

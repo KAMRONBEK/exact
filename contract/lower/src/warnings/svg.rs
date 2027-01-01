@@ -1,10 +1,16 @@
 use super::literal;
+use crate::repeats::{Known, Repeats};
 use crate::LowerError;
 use contract_syntax::{Expr, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn use_foreign_object(view: &[Node], out: &mut Vec<LowerError>) {
-    let mut refs = References::default();
+pub(super) fn use_foreign_object(view: &[Node], repeats: &Repeats, out: &mut Vec<LowerError>) {
+    let mut refs = References {
+        targets: BTreeMap::new(),
+        dynamic_id: false,
+        uses: Vec::new(),
+        known: Known::new(repeats),
+    };
     refs.collect(view, false, false);
     if refs.dynamic_id {
         return;
@@ -23,7 +29,6 @@ pub(super) fn use_foreign_object(view: &[Node], out: &mut Vec<LowerError>) {
     }
 }
 
-#[derive(Default)]
 struct References<'a> {
     // Copies of one source definition resolve only when all are unconditional
     // SVG targets and agree on whether they contain a foreignObject. Other ids
@@ -31,12 +36,18 @@ struct References<'a> {
     targets: BTreeMap<&'a str, Option<(Span, bool)>>,
     dynamic_id: bool,
     uses: Vec<(&'a str, Span)>,
+    /// What [`References::collect`] said of a list, by its other arguments.
+    known: Known<'a, (bool, bool), bool>,
 }
 
 impl<'a> References<'a> {
     /// Record whether each target contains a foreignObject in one tree walk.
     /// References inside a target are not followed.
     fn collect(&mut self, nodes: &'a [Node], svg: bool, conditional: bool) -> bool {
+        let key = self.known.key(nodes, || (svg, conditional));
+        if let Some(known) = self.known.get(&key) {
+            return known;
+        }
         let mut contains = false;
         for node in nodes {
             contains |= match node {
@@ -83,6 +94,7 @@ impl<'a> References<'a> {
                 }
             };
         }
+        self.known.set(key, contains);
         contains
     }
 }

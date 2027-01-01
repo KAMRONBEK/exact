@@ -10,6 +10,7 @@
 //! of the answer with another value, wherever it is declared.
 
 use super::{clock::visit_statements, launch::authored};
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::inline::routes::collect_expr_idents;
 use contract_syntax::{
@@ -35,7 +36,7 @@ const DECIDES: [&str; 5] = ["current", "pending", "failed", "failure", "includes
 /// whether it is one of the rows that the view draws.
 type Read = (Span, String, bool);
 
-#[derive(Clone, Default)]
+#[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord)]
 struct Value {
     names: Names,
     tests: Tests,
@@ -62,14 +63,14 @@ struct Answer<'a> {
     read: RefCell<BTreeMap<(&'a str, Tests), Option<Read>>>,
 }
 
-pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn check(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let (file, root) = (checked.file, &checked.expanded.root);
     let declared = |r: &&ResourceDecl| file.sources.iter().any(|s| s.name == r.source);
     let resources = root.resources.iter().filter(declared);
     let tasks = || root.tasks.iter().chain(&checked.expanded.framed_tasks);
     let derives = root.derives.iter().map(|d| (d.name.as_str(), &d.expr));
     let derives = derives.collect();
-    let picked = picked(root, file);
+    let picked = picked(root, file, repeats);
     let mut said = BTreeSet::new();
     // A list's requests and a page sequence start again for new arguments.
     for of in resources.filter(|r| r.each.is_none() && r.pages.is_none()) {
@@ -93,7 +94,12 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             });
         let Some(argument) = argument else { continue };
         let mut found = (Vec::new(), Found::new());
-        answer.view(&root.view, &mut Vec::new(), &mut found);
+        answer.view(
+            &root.view,
+            &mut Vec::new(),
+            &mut Once::new(repeats),
+            &mut found,
+        );
         let (mut sites, mut found) = found;
         sites.extend(tasks().filter_map(|t| answer.task(t)));
         for site in &sites {
@@ -119,9 +125,9 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
 
 /// What a person changes from one value to the next: the route, and each state that a handler
 /// assigns more than a constant.
-fn picked(root: &Component, file: &File) -> Names {
+fn picked(root: &Component, file: &File, repeats: &Repeats) -> Names {
     let mut picked: Names = file.routes.iter().map(|r| r.slot.clone()).collect();
-    let handlers = Node::walk(&root.view).flat_map(Node::exprs);
+    let handlers = repeats.walk(&root.view).flat_map(Node::exprs);
     let handlers: BTreeSet<_> = handlers.filter_map(called).collect();
     let by_hand = |a: &&Action| handlers.contains(a.name.as_str());
     for action in root.actions.iter().filter(by_hand) {
@@ -348,7 +354,18 @@ impl<'a> Answer<'a> {
     }
 
     /// The editable fields that show the answer, and what starts each action.
-    fn view(&self, nodes: &[Node], scope: &mut Scope, out: &mut (Vec<Site<'a>>, Found)) {
+    fn view(
+        &self,
+        nodes: &[Node],
+        scope: &mut Scope,
+        once: &mut Once<(Tests, Scope)>,
+        out: &mut (Vec<Site<'a>>, Found),
+    ) {
+        // Of a condition, only its tests count.
+        let named = || scope.iter().filter(|(name, _)| !name.is_empty());
+        if !once.first(nodes, || (around(scope), named().cloned().collect())) {
+            return;
+        }
         for node in nodes {
             let depth = scope.len();
             let mut value = match node {
@@ -385,7 +402,7 @@ impl<'a> Answer<'a> {
                         for d in &component.derives {
                             inner.push((d.name.clone(), self.value(&d.expr, &inner)));
                         }
-                        self.view(&component.view, &mut inner, out);
+                        self.view(&component.view, &mut inner, once, out);
                     }
                 }
                 Node::Each { .. } => {
@@ -397,7 +414,7 @@ impl<'a> Answer<'a> {
             for (list, binds) in node.scoped_child_lists() {
                 scope.push((String::new(), value.clone()));
                 scope.extend(binds.iter().map(|n| (n.to_owned(), value.clone())));
-                self.view(list, scope, out);
+                self.view(list, scope, once, out);
                 scope.truncate(depth);
             }
         }

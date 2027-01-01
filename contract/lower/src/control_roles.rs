@@ -10,6 +10,7 @@
 //! as the colour of a link's text.
 
 use crate::cx::LowerCx;
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use exact_forma::{AccentContrast, LABEL_CONTRAST, TEXT_CONTRAST};
@@ -53,6 +54,7 @@ pub(crate) fn unreachable(
     cx: &LowerCx,
     view: &[Node],
     styles: &[StyleDecl],
+    repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
     // In the table's host order, so a line names the hosts as the table does.
@@ -62,8 +64,9 @@ pub(crate) fn unreachable(
     let role = |name: &str| roles.iter().find(|(r, _)| r == name).map(|(_, s)| *s);
     let mut used: Vec<Used> = Vec::new();
     let mut stack: Vec<(&Node, Option<Span>)> = view.iter().rev().map(|n| (n, None)).collect();
+    let mut once = Once::new(repeats);
     while let Some((node, around)) = stack.pop() {
-        let children: Vec<&Node> = match node {
+        match node {
             Node::Element {
                 tag,
                 positional,
@@ -99,12 +102,18 @@ pub(crate) fn unreachable(
                         });
                     }
                 }
-                stack.extend(children.iter().rev().map(|c| (c, accent)));
-                continue;
+                if once.first(children, || accent) {
+                    stack.extend(children.iter().rev().map(|c| (c, accent)));
+                }
             }
-            other => other.child_lists().flatten().collect(),
-        };
-        stack.extend(children.into_iter().rev().map(|c| (c, around)));
+            other => {
+                for list in other.child_lists().rev() {
+                    if once.first(list, || around) {
+                        stack.extend(list.iter().rev().map(|c| (c, around)));
+                    }
+                }
+            }
+        }
     }
     // UIKit keeps a filled button's white label on any tint (LLP 1116.019 D3).
     let low = (cx.accent_ink.as_ref()).filter(|low| low.ratio < LABEL_CONTRAST);

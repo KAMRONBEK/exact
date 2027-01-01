@@ -9,6 +9,7 @@
 //! list whose type holds it to [`SHORT`] items.
 
 use super::{path, WALKS};
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Expr, FnDecl, Node, Span};
 use contract_types::{infer, Ref, Scope, Shapes, Ty};
@@ -28,6 +29,7 @@ struct Own<'a> {
     /// their rows is a screen.
     declared: BTreeSet<&'a str>,
     seen: BTreeSet<Span>,
+    once: Once<'a, Vec<(String, String)>>,
     out: Vec<LowerError>,
 }
 
@@ -112,6 +114,9 @@ impl Own<'_> {
     }
 
     fn nodes(&mut self, nodes: &[Node], scope: &Scope, rows: &[(String, String)]) {
+        if !self.once.first(nodes, || rows.to_vec()) {
+            return;
+        }
         for node in nodes {
             match node {
                 Node::Each {
@@ -224,7 +229,10 @@ fn without(rows: &[(String, String)], binds: &[&str]) -> Vec<(String, String)> {
 }
 
 /// `lower-row-own-list`'s sites in the expanded root's view.
-pub(super) fn own_list(checked: &contract_types::Checked<'_>) -> Vec<LowerError> {
+pub(super) fn own_list(
+    checked: &contract_types::Checked<'_>,
+    repeats: &Repeats,
+) -> Vec<LowerError> {
     let file = checked.file;
     if file.shapes.is_empty() {
         return Vec::new();
@@ -239,6 +247,7 @@ pub(super) fn own_list(checked: &contract_types::Checked<'_>) -> Vec<LowerError>
         shapes: &checked.types.shapes,
         declared: file.shapes.iter().map(|s| s.name.as_str()).collect(),
         seen: BTreeSet::new(),
+        once: Once::new(repeats),
         out: Vec::new(),
     };
     let scope = checked.types.component_scope(root, types);

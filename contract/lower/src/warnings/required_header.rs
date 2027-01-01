@@ -5,19 +5,21 @@
 //! What a condition decides while the app runs is refused, except the choice of the header.
 
 use super::{after_metadata, computed, has, header_bar, literal, nested_header, routeless_header};
-use crate::{grouped::REQUIRES, menus::BUTTON_ROLE, routes::NavPlace, LowerError};
+use crate::{
+    grouped::REQUIRES, menus::BUTTON_ROLE, repeats::Repeats, routes::NavPlace, LowerError,
+};
 use contract_syntax::inline::routes::ROUTE_ENTRY_VAR;
 use contract_syntax::{Attr, Expr, File, Node, Span, StyleDecl};
 use std::collections::BTreeSet;
 
 type Route<'a> = (&'a [Attr], &'a [Node]);
 
-pub(super) fn refusals(view: &[Node], file: &File) -> Vec<LowerError> {
-    let preferences = any(
-        view,
-        &|node| matches!(node, Node::Element { attrs, .. } if attrs.iter().any(bar_preference)),
+pub(super) fn refusals(view: &[Node], file: &File, repeats: &Repeats) -> Vec<LowerError> {
+    let preferences = repeats.walk(view).any(
+        |node| matches!(node, Node::Element { attrs, .. } if attrs.iter().any(bar_preference)),
     );
-    if !preferences && !any(view, &|node| asks(node, &file.styles).is_some()) {
+    let mut nodes = repeats.walk(view);
+    if !preferences && !nodes.any(|node| asks(node, &file.styles).is_some()) {
         return Vec::new();
     }
     let mut check = Check {
@@ -87,7 +89,7 @@ fn any(nodes: &[Node], test: &dyn Fn(&Node) -> bool) -> bool {
 
 /// Where a node stands among the screens that `outlet` puts in for declared `routes`. Their
 /// `navigationKey` is not written yet, so `NavPlace` does not see them.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Spot {
     /// The app's view.
     Root,

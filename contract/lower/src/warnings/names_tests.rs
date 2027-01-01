@@ -10,7 +10,8 @@ fn visits(depth: usize) -> usize {
     let file = contract_syntax::parse(&source).unwrap();
     let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
     assert!(!checked.expanded.unexpanded.is_empty());
-    let names = Names::read(&file, &checked.expanded);
+    let repeats = Repeats::of(&checked.expanded.root.view, checked.expanded.repeats);
+    let names = Names::read(&file, &checked.expanded, &repeats);
     assert!(names.out.is_empty());
     names.visits
 }

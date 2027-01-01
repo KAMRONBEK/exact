@@ -14,6 +14,7 @@
 //! a positioned box, or a `box-sizing` written either way is the benefit of the doubt.
 
 use super::{calls::Calls, BOXES};
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use std::borrow::Cow;
@@ -363,11 +364,13 @@ pub(super) fn width_padding<'a>(
     view: &'a [Node],
     styles: &'a StyleIndex<'a>,
     calls: &'a Calls<'a>,
+    repeats: &'a Repeats,
     out: &mut Vec<LowerError>,
 ) {
     let mut padding = Padding {
         styles,
         calls,
+        repeats,
         slots: BTreeMap::new(),
         seen: BTreeSet::new(),
         out,
@@ -381,7 +384,8 @@ type Around = (Parent, bool);
 struct Padding<'a, 'o> {
     styles: &'a StyleIndex<'a>,
     calls: &'a Calls<'a>,
-    /// What is around the `children` in a body or a fill, by its first node and what is around
+    repeats: &'a Repeats,
+    /// What is around the `children` in a body, a fill or a repeat, by its first node and what is around
     /// that. Each is walked once, however many calls lead to it.
     slots: BTreeMap<(*const Node, Around), BTreeSet<Around>>,
     seen: BTreeSet<(u32, u32, u32, u32)>,
@@ -403,6 +407,15 @@ impl<'a> Padding<'a, '_> {
         slots
     }
 
+    /// [`Self::walk`], once for a list that several places hold.
+    fn below(&mut self, nodes: &'a [Node], around: Around, slots: &mut BTreeSet<Around>) {
+        if self.repeats.hold(nodes) {
+            slots.extend(self.region(nodes, around));
+        } else {
+            self.walk(nodes, around, slots);
+        }
+    }
+
     /// Adds what is around each `children` among `nodes` to `slots`.
     fn walk(&mut self, nodes: &'a [Node], around: Around, slots: &mut BTreeSet<Around>) {
         let (parent, in_list) = around;
@@ -416,7 +429,7 @@ impl<'a> Padding<'a, '_> {
                     ..
                 } => {
                     let Some(resolved) = resolve_attrs(attrs, self.styles) else {
-                        self.walk(children, (Parent::Other, in_list), slots);
+                        self.below(children, (Parent::Other, in_list), slots);
                         continue;
                     };
                     let all = resolved.as_slice();
@@ -431,7 +444,7 @@ impl<'a> Padding<'a, '_> {
                         flag(tag, &style, *span, &mut self.seen, self.out);
                     }
                     let inside = (parent_of(tag, all, in_list), in_list || tag == "list");
-                    self.walk(children, inside, slots);
+                    self.below(children, inside, slots);
                 }
                 Node::Children { .. } => {
                     slots.insert(around);
@@ -442,11 +455,11 @@ impl<'a> Padding<'a, '_> {
                             slots.extend(self.region(fill, around));
                         }
                     }
-                    None => self.walk(children, (Parent::Other, in_list), slots),
+                    None => self.below(children, (Parent::Other, in_list), slots),
                 },
                 node => {
                     for list in node.child_lists() {
-                        self.walk(list, around, slots);
+                        self.below(list, around, slots);
                     }
                 }
             }
@@ -541,11 +554,13 @@ pub(super) fn text_px_width<'a>(
     styles: &'a StyleIndex<'a>,
     calls: &'a Calls<'a>,
     lowered: &'a super::TextStyles,
+    repeats: &'a Repeats,
     out: &mut Vec<LowerError>,
 ) {
     let mut texts = Texts {
         styles,
         calls,
+        repeats,
         lowered,
         regions: BTreeMap::new(),
         seen: BTreeSet::new(),
@@ -816,7 +831,8 @@ struct Texts<'a, 'o> {
     styles: &'a StyleIndex<'a>,
     calls: &'a Calls<'a>,
     lowered: &'a super::TextStyles,
-    /// What [`Texts::walk`] found in a body or a fill, by its first node, its context and the
+    repeats: &'a Repeats,
+    /// What [`Texts::walk`] found in a body, a fill or a repeat, by its first node, its context and the
     /// `children` in it that hold text which scales.
     regions: BTreeMap<(*const Node, TextContext, Slots), (bool, Slots)>,
     seen: BTreeSet<(u32, u32, u32, u32)>,
@@ -861,6 +877,22 @@ impl<'a> Texts<'a, '_> {
         } else {
             self.region(body, context, &filled).0
         }
+    }
+
+    /// [`Self::walk`], once for a list that several places hold.
+    fn below(
+        &mut self,
+        nodes: &'a [Node],
+        context: TextContext,
+        scaled: &Slots,
+        slots: &mut Slots,
+    ) -> bool {
+        if !self.repeats.hold(nodes) {
+            return self.walk(nodes, context, scaled, slots);
+        }
+        let (scales, outer) = self.region(nodes, context, scaled);
+        slots.extend(outer);
+        scales
     }
 
     /// Returns whether `nodes` contain text whose known font scales. `scaled` says at which
@@ -952,7 +984,7 @@ impl<'a> Texts<'a, '_> {
                         svg: svg && tag != "foreignObject",
                         web_only: context.web_only || tag == "foreignObject",
                     };
-                    let child_scales = self.walk(children, child_context, scaled, slots);
+                    let child_scales = self.below(children, child_context, scaled, slots);
                     if svg {
                         continue;
                     }
@@ -998,13 +1030,13 @@ impl<'a> Texts<'a, '_> {
                     Some((component, fill)) => {
                         self.call(&component.view, fill, context, scaled, slots)
                     }
-                    None => self.walk(children, TextContext::default(), scaled, slots),
+                    None => self.below(children, TextContext::default(), scaled, slots),
                 },
                 // Every list is walked, so not `any`.
                 node => {
                     let mut yes = false;
                     for list in node.child_lists() {
-                        yes |= self.walk(list, context, scaled, slots);
+                        yes |= self.below(list, context, scaled, slots);
                     }
                     yes
                 }

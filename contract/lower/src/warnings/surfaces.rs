@@ -4,6 +4,7 @@
 //!
 //! An app without a canvas stays quiet, because the module of a web page can publish the record.
 
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Expr, Node};
 use contract_types::Checked;
@@ -12,7 +13,7 @@ use std::collections::BTreeSet;
 /// The records that a host publishes itself.
 const HOSTS: [&str; 2] = ["terminal", "exact.navigation"];
 
-pub(super) fn unknown(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn unknown(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     let mut readers = Vec::new();
     for r in root.resources.iter().filter(|r| r.source == "exactSurface") {
@@ -24,7 +25,7 @@ pub(super) fn unknown(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         return;
     }
     let mut drawn = BTreeSet::new();
-    for node in Node::walk(&root.view) {
+    for node in repeats.walk(&root.view) {
         let Node::Element { tag, attrs, .. } = node else {
             continue;
         };

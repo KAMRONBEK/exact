@@ -5,9 +5,9 @@
 //! only closes it.
 
 use super::{has, literal};
+use crate::repeats::Once;
 use crate::LowerError;
-use contract_syntax::{Attr, Expr, Node, Span};
-use std::collections::BTreeSet;
+use contract_syntax::{Attr, Expr, Node};
 
 /// What lets a button act without a handler. A tab shows the panel of its `aria-controls`, a
 /// member of a composite widget follows the widget's keys, and the page's own JavaScript can
@@ -28,7 +28,10 @@ const ACTS: [&str; 13] = [
     "transformDragFor",
 ];
 
-pub(super) fn check(nodes: &[Node], seen: &mut BTreeSet<Span>, out: &mut Vec<LowerError>) {
+pub(super) fn check(nodes: &[Node], once: &mut Once, out: &mut Vec<LowerError>) {
+    if !once.first(nodes, || ()) {
+        return;
+    }
     for node in nodes {
         let Node::Element {
             tag,
@@ -37,12 +40,12 @@ pub(super) fn check(nodes: &[Node], seen: &mut BTreeSet<Span>, out: &mut Vec<Low
             ..
         } = node
         else {
-            node.child_lists().for_each(|list| check(list, seen, out));
+            node.child_lists().for_each(|list| check(list, once, out));
             continue;
         };
-        // The repair of another warning can take the button away.
+        // Once for its source. The repair of another warning can also take the button away.
         let named = |out: &[LowerError]| out.iter().any(|w| w.span == node.span());
-        if tag == "button" && !acts(attrs) && !named(out) && seen.insert(node.span()) {
+        if tag == "button" && !acts(attrs) && !named(out) {
             out.push(LowerError {
                 id: "lower-idle-button",
                 message: "a press on this `button` does nothing. Give it `press=` with an action, or `commandfor` or `popovertarget` with the `id` of what it opens. To go to a route, write `link` with `href`. For words that nobody presses, write `text`. While it cannot act, write `disabled=true`".into(),
@@ -50,7 +53,7 @@ pub(super) fn check(nodes: &[Node], seen: &mut BTreeSet<Span>, out: &mut Vec<Low
             });
         }
         if !carries(tag, attrs) {
-            check(children, seen, out);
+            check(children, once, out);
         }
     }
 }

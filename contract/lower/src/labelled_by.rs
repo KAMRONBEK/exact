@@ -5,16 +5,19 @@ use crate::a11y_merge::{
 };
 use crate::button_spinner::{narrow_progress, spinner_as_image};
 use crate::components_styles::free_names;
+use crate::repeats::Repeats;
 use contract_syntax::{Attr, BinOp, Component, Expanded, Expr, File, Node, Span, VisitSpans};
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// Whether an element in the view takes its name or its description from other elements.
 pub(crate) fn has_reference(nodes: &[Node], describes: bool) -> bool {
-    Node::walk(nodes).any(|node| {
-        matches!(node, Node::Element { attrs, .. } if attr(attrs, "aria-labelledby").is_some()
-            || describes && attr(attrs, "aria-describedby").is_some())
-    })
+    Node::walk(nodes).any(|node| refers(node, describes))
+}
+
+fn refers(node: &Node, describes: bool) -> bool {
+    matches!(node, Node::Element { attrs, .. } if attr(attrs, "aria-labelledby").is_some()
+        || describes && attr(attrs, "aria-describedby").is_some())
 }
 
 /// Whether the host reads a description from `aria-description` alone.
@@ -727,8 +730,9 @@ fn words(mut text: Expr, span: Span) -> Expr {
 }
 
 /// `lower-repeated-id` warns once at each declaration of an ambiguous name or description ID.
-pub(crate) fn repeated(expanded: &Expanded, out: &mut Vec<crate::LowerError>) {
-    if !has_reference(&expanded.root.view, true) {
+pub(crate) fn repeated(expanded: &Expanded, repeats: &Repeats, out: &mut Vec<crate::LowerError>) {
+    let mut nodes = repeats.walk(&expanded.root.view);
+    if !nodes.any(|node| refers(node, true)) {
         return;
     }
     let (mut view, mut links) = (expanded.root.view.clone(), Vec::new());

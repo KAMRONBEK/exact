@@ -4,6 +4,7 @@
 //! with fewer than [`FEW`] plain numbers.
 
 use super::{style_leaves, LowerError};
+use crate::repeats::{Once, Repeats};
 use contract_syntax::{Attr, Node, Span};
 use contract_types::Checked;
 use std::collections::BTreeMap;
@@ -11,7 +12,12 @@ use std::collections::BTreeMap;
 /// The plain sizes that an app can have for a badge, a clock and the like.
 const FEW: usize = 10;
 
-pub(super) fn check(checked: &Checked<'_>, platform: Option<&str>, out: &mut Vec<LowerError>) {
+pub(super) fn check(
+    checked: &Checked<'_>,
+    platform: Option<&str>,
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
     // Text keeps one size on the other hosts.
     if !matches!(platform, None | Some("web" | "ios" | "android")) {
         return;
@@ -21,6 +27,7 @@ pub(super) fn check(checked: &Checked<'_>, platform: Option<&str>, out: &mut Vec
     for style in &checked.file.styles {
         read(&style.attrs, &mut sizes);
     }
+    let mut once = Once::new(repeats);
     let mut stack: Vec<&Node> = checked.expanded.root.view.iter().collect();
     while let Some(node) = stack.pop() {
         match node {
@@ -29,7 +36,8 @@ pub(super) fn check(checked: &Checked<'_>, platform: Option<&str>, out: &mut Vec
             Node::Element { attrs, .. } | Node::WithStyle { attrs, .. } => read(attrs, &mut sizes),
             _ => {}
         }
-        stack.extend(node.child_lists().flatten());
+        let lists = node.child_lists().filter(|list| once.first(list, || ()));
+        stack.extend(lists.flatten());
     }
     let plain: Vec<_> = sizes
         .values()

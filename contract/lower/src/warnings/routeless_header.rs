@@ -3,12 +3,19 @@
 use super::nested_header::WRAPPERS;
 use super::width::{last, rows};
 use super::{computed, has, literal};
+use crate::repeats::{Once, Repeats};
 use crate::{routes::NavPlace, LowerError};
 use contract_syntax::{Attr, Expr, Node, StyleDecl};
 use contract_types::Checked;
 
-pub(super) fn check(checked: &Checked<'_>, view: &[Node], out: &mut Vec<LowerError>) {
-    let keyed = has_route(view, &NavPlace::Outside, true);
+/// `repeats` are those of `view`.
+pub(super) fn check(
+    checked: &Checked<'_>,
+    view: &[Node],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
+    let keyed = has_route(view, &NavPlace::Outside, true, &mut Once::new(repeats));
     if keyed && checked.file.routes.is_some() {
         return;
     }
@@ -55,7 +62,16 @@ pub(super) fn check(checked: &Checked<'_>, view: &[Node], out: &mut Vec<LowerErr
 }
 
 // A route in any branch counts, including one that is initially hidden.
-fn has_route(nodes: &[Node], place: &NavPlace, first_root: bool) -> bool {
+fn has_route(
+    nodes: &[Node],
+    place: &NavPlace,
+    first_root: bool,
+    once: &mut Once<(String, bool)>,
+) -> bool {
+    // The same list in the same place had no route.
+    if !once.first(nodes, || (format!("{place:?}"), first_root)) {
+        return false;
+    }
     nodes.iter().enumerate().any(|(index, node)| match node {
         Node::Element {
             tag,
@@ -68,13 +84,13 @@ fn has_route(nodes: &[Node], place: &NavPlace, first_root: bool) -> bool {
             else {
                 return false;
             };
-            place.is_route(attrs) || has_route(children, &next, false)
+            place.is_route(attrs) || has_route(children, &next, false, once)
         }
         Node::Use { .. } | Node::Children { .. } => false,
         node => node
             .child_lists()
             .into_iter()
-            .any(|list| has_route(list, place, false)),
+            .any(|list| has_route(list, place, false, once)),
     })
 }
 

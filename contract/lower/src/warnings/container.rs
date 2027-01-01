@@ -23,6 +23,7 @@
 //! item, or a box that `position` takes out of the flow (CSS Box Alignment 3 §6.2).
 
 use super::width::{from_style, last, rows, StyleIndex};
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
 use std::collections::{BTreeMap, BTreeSet};
@@ -109,11 +110,22 @@ pub(super) fn flex_on_block(
     view: &[Node],
     styles: &[StyleDecl],
     ios: bool,
+    repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
     let mut seen = BTreeSet::new();
+    let mut once = Once::new(repeats);
     let mut aligned = Aligned::new();
-    walk(view, styles, ios, None, &mut seen, &mut aligned, out);
+    walk(
+        view,
+        styles,
+        ios,
+        None,
+        &mut once,
+        &mut seen,
+        &mut aligned,
+        out,
+    );
     // A component can be a flex item in one use and a block's child in another.
     for (row, parent) in aligned.into_values() {
         out.extend(parent.and_then(|parent| align_self(row, parent)));
@@ -124,15 +136,20 @@ pub(super) fn flex_on_block(
 type Aligned<'a> = BTreeMap<(u32, u32, u32), (&'a Attr, Option<&'a str>)>;
 
 /// `block` is the tag of the block box around `nodes`.
+#[allow(clippy::too_many_arguments)]
 fn walk<'a>(
     nodes: &'a [Node],
     styles: &'a [StyleDecl],
     ios: bool,
     block: Option<&'a str>,
+    once: &mut Once<Option<&'a str>>,
     seen: &mut BTreeSet<(u32, u32, u32, u32)>,
     aligned: &mut Aligned<'a>,
     out: &mut Vec<LowerError>,
 ) {
+    if !once.first(nodes, || block) {
+        return;
+    }
     for node in nodes {
         match node {
             Node::Element {
@@ -157,11 +174,11 @@ fn walk<'a>(
                         stacked(*span, seen, out);
                     }
                 }
-                walk(children, styles, ios, inner, seen, aligned, out);
+                walk(children, styles, ios, inner, once, seen, aligned, out);
             }
             node => {
                 for list in node.child_lists() {
-                    walk(list, styles, ios, block, seen, aligned, out);
+                    walk(list, styles, ios, block, once, seen, aligned, out);
                 }
             }
         }

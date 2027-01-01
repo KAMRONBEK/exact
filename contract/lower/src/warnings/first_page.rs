@@ -10,16 +10,17 @@
 //! another, because the app loads the pages itself.
 
 use super::launch::authored;
+use crate::repeats::Repeats;
 use crate::theme::scan::stmts;
 use crate::LowerError;
-use contract_syntax::{Component, Expr, Field, File, Node, ResourceDecl, TypeExpr};
+use contract_syntax::{Component, Expr, Field, File, ResourceDecl, TypeExpr};
 use contract_types::Checked;
 use std::collections::BTreeSet;
 
 /// The fewest rows of a page that stands for a long list.
 const LONG: u32 = 50;
 
-pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn check(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let (file, root) = (checked.file, &checked.expanded.root);
     let next = |e: &Expr| matches!(e, Expr::Member(_, field, _) if field == "next");
     let first =
@@ -31,7 +32,7 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
             continue;
         };
         let (mut shown, mut on) = (false, false);
-        exprs(root, &mut |e| {
+        exprs(root, repeats, &mut |e| {
             read(e, &of.name, &mut |field| match field {
                 Some("next") | None => on = true,
                 Some(field) => shown |= field == rows,
@@ -88,8 +89,8 @@ fn read(e: &Expr, name: &str, found: &mut impl FnMut(Option<&str>)) {
     }
 }
 
-/// Every expression of a component.
-pub(crate) fn exprs<'a>(root: &'a Component, visit: &mut dyn FnMut(&'a Expr)) {
+/// Every expression of a component. `repeats` are those of its view.
+pub(crate) fn exprs<'a>(root: &'a Component, repeats: &Repeats, visit: &mut dyn FnMut(&'a Expr)) {
     root.bindings().for_each(|b| visit(&b.expr));
     for r in &root.resources {
         r.args.iter().chain(&r.gate).for_each(&mut *visit);
@@ -115,7 +116,7 @@ pub(crate) fn exprs<'a>(root: &'a Component, visit: &mut dyn FnMut(&'a Expr)) {
     for a in &root.actions {
         stmts(&a.body, &mut |e| visit(e));
     }
-    for node in Node::walk(&root.view) {
+    for node in repeats.walk(&root.view) {
         node.exprs().for_each(&mut *visit);
     }
 }

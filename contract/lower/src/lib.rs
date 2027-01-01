@@ -129,6 +129,9 @@ pub mod params;
 mod plurals;
 mod popover_surface;
 mod region_nodes;
+mod repeats;
+#[cfg(test)]
+mod repeats_tests;
 mod resource_args;
 mod roles;
 pub use roles::applied as applied_role;

@@ -4,11 +4,17 @@
 //! nothing is named.
 
 use crate::control_roles::Rows;
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Expr, Node, StyleDecl};
 
-pub(super) fn check(nodes: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    for node in nodes {
+pub(super) fn check(
+    nodes: &[Node],
+    styles: &[StyleDecl],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
+    for node in repeats.walk(nodes) {
         if let Node::Element { tag, attrs, .. } = node {
             let rows = Rows::of(attrs, styles);
             let borders: Vec<_> = rows
@@ -33,9 +39,6 @@ pub(super) fn check(nodes: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerErr
                     span: width.span,
                 });
             }
-        }
-        for list in node.child_lists() {
-            check(list, styles, out);
         }
     }
 }

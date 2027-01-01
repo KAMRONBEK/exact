@@ -11,6 +11,7 @@
 //! word. Counts after `of` (`${done} of ${total} cards`) are checked too,
 //! since the total can be 1.
 
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::same::same;
 use contract_syntax::{BinOp, Expr, Node, Span, Stmt, TemplatePart, UnOp};
@@ -192,18 +193,31 @@ struct Counts<'a> {
     shapes: &'a Shapes,
     /// A component used twice is inlined twice: one line for its source.
     seen: BTreeSet<(u32, u32, u32, u32)>,
-    /// The counts that the conditions around this place keep from being one.
-    past: Vec<Expr>,
+    /// The counts that some condition keeps from being one, each once.
+    limited: Vec<Expr>,
+    /// Those of the conditions around this place, by their index in `limited`.
+    past: BTreeSet<usize>,
+    once: Once<'a, (bool, BTreeSet<usize>)>,
     out: Vec<LowerError>,
 }
 
 impl Counts<'_> {
     /// Visit the branch in which `cond` is `holds`.
     fn under(&mut self, cond: &Expr, holds: bool, visit: impl FnOnce(&mut Self)) {
-        let outside = self.past.len();
-        self.past.extend(never_one(cond, holds));
+        let mut added = Vec::new();
+        for count in never_one(cond, holds) {
+            let known = self
+                .limited
+                .iter()
+                .position(|limited| same(limited, &count));
+            let at = known.unwrap_or_else(|| {
+                self.limited.push(count);
+                self.limited.len() - 1
+            });
+            added.extend(self.past.insert(at).then_some(at));
+        }
         visit(self);
-        self.past.truncate(outside);
+        self.past.retain(|at| !added.contains(at));
     }
 
     fn number(&self, e: &Expr, scope: &Scope) -> bool {
@@ -228,7 +242,7 @@ impl Counts<'_> {
             let Some((many, one)) = plural_after(text) else {
                 continue;
             };
-            if self.past.iter().any(|count| same(count, x))
+            if self.past.iter().any(|&at| same(&self.limited[at], x))
                 || !self.number(x, scope)
                 || !self
                     .seen
@@ -312,7 +326,11 @@ impl Counts<'_> {
         }
     }
 
+    /// Expansion gives each name one meaning, so the scope of a list is the same at each place.
     fn nodes(&mut self, nodes: &[Node], scope: &Scope, chosen: bool) {
+        if !self.once.first(nodes, || (chosen, self.past.clone())) {
+            return;
+        }
         for node in nodes {
             match node {
                 Node::Element {
@@ -523,7 +541,7 @@ impl Counts<'_> {
 
 /// `lower-count-plural`'s sites in the expanded root: its view, derives,
 /// states and actions, and the file's `fn`s.
-pub(super) fn count_plural(checked: &Checked<'_>) -> Vec<LowerError> {
+pub(super) fn count_plural(checked: &Checked<'_>, repeats: &Repeats) -> Vec<LowerError> {
     let root = &checked.expanded.root;
     let Some(types) = checked.types.components.first() else {
         return Vec::new();
@@ -532,7 +550,9 @@ pub(super) fn count_plural(checked: &Checked<'_>) -> Vec<LowerError> {
     let mut counts = Counts {
         shapes,
         seen: BTreeSet::new(),
-        past: Vec::new(),
+        limited: Vec::new(),
+        past: BTreeSet::new(),
+        once: Once::new(repeats),
         out: Vec::new(),
     };
     let scope = checked.types.component_scope(root, types);

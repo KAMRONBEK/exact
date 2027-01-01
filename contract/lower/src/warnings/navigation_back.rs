@@ -2,12 +2,13 @@
 //! @ref LLP 1116.010 D5 — a provable miswiring warns and names its repair.
 
 use super::{has, literal};
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Expr, Node};
 use contract_types::Checked;
 use std::collections::BTreeSet;
 
-pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn unnamed(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let view = &checked.expanded.root.view;
     let Some(Node::Element { attrs, .. }) = view.first() else {
         return;
@@ -25,7 +26,7 @@ pub(super) fn unnamed(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
         return;
     }
     let (mut ids, mut test_ids) = (BTreeSet::new(), BTreeSet::new());
-    for node in Node::walk(view) {
+    for node in repeats.walk(view) {
         match node {
             Node::Element { attrs, .. } => {
                 if let Some(id) = attrs.iter().rev().find(|a| a.name == "id") {

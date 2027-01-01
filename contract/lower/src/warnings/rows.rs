@@ -15,6 +15,7 @@
 //! Lists that all have a maximum in their type (`Row[54]`) bound the walk. One of at most
 //! [`FEW`] steps is quiet, and a longer one is named with its maximum.
 
+use crate::repeats::{Once, Repeats};
 use crate::{overflow::Overflow, LowerError};
 use contract_syntax::inline::calls::shown;
 use contract_syntax::{Attr, Expr, Node, Span, StyleDecl};
@@ -73,6 +74,7 @@ struct Rows<'a> {
     /// How often the current node is drawn at most, while every `for` around it has a maximum.
     drawn: Option<u64>,
     seen: BTreeSet<(u32, u32, u32, u32)>,
+    once: Once<'a, (Option<String>, Option<u64>)>,
     out: Vec<LowerError>,
 }
 
@@ -124,6 +126,10 @@ impl Rows<'_> {
 
     /// `outer` is the data list the innermost enclosing row iterates, if any.
     fn nodes(&mut self, nodes: &[Node], scope: &Scope, outer: Option<&str>) {
+        let around = || (outer.map(str::to_owned), self.drawn);
+        if !self.once.first(nodes, around) {
+            return;
+        }
         for node in nodes {
             match node {
                 Node::Element {
@@ -276,9 +282,9 @@ impl Rows<'_> {
 
 /// `lower-row-lookup`'s sites in the expanded root's view, then
 /// `lower-row-own-list`'s and `lower-key-position`'s ([`key_position`]).
-pub(super) fn row_lookup(checked: &Checked<'_>) -> Vec<LowerError> {
+pub(super) fn row_lookup(checked: &Checked<'_>, repeats: &Repeats) -> Vec<LowerError> {
     let root = &checked.expanded.root;
-    let keys = key_position(checked);
+    let keys = key_position(checked, repeats);
     let Some(types) = checked.types.components.first() else {
         return keys;
     };
@@ -292,11 +298,12 @@ pub(super) fn row_lookup(checked: &Checked<'_>) -> Vec<LowerError> {
             .collect(),
         drawn: Some(1),
         seen: BTreeSet::new(),
+        once: Once::new(repeats),
         out: Vec::new(),
     };
     let scope = checked.types.component_scope(root, types);
     rows.nodes(&root.view, &scope, None);
-    rows.out.extend(own_list::own_list(checked));
+    rows.out.extend(own_list::own_list(checked, repeats));
     rows.out.extend(keys);
     rows.out
 }
@@ -319,11 +326,14 @@ fn reads(e: &Expr, name: &str) -> bool {
 /// the position, not the record. A row that holds nothing (a waveform's bars,
 /// text over plain values) has nothing to follow, and its position may be all
 /// the identity its items have.
-fn key_position(checked: &Checked<'_>) -> Vec<LowerError> {
+fn key_position(checked: &Checked<'_>, repeats: &Repeats) -> Vec<LowerError> {
     let held = Held::new(checked);
-    let walk = |nodes: &[Node], out: &mut Vec<LowerError>| held.walk(nodes, out);
     let mut out = Vec::new();
-    walk(&checked.expanded.root.view, &mut out);
+    held.walk(
+        &checked.expanded.root.view,
+        &mut Once::new(repeats),
+        &mut out,
+    );
     out
 }
 
@@ -490,11 +500,14 @@ impl<'c> Held<'c> {
         }
     }
 
-    fn walk(&self, nodes: &[Node], out: &mut Vec<LowerError>) {
+    fn walk(&self, nodes: &[Node], once: &mut Once, out: &mut Vec<LowerError>) {
+        if !once.first(nodes, || ()) {
+            return;
+        }
         for node in nodes {
             match node {
                 Node::Element { children, .. } | Node::Use { children, .. } => {
-                    self.walk(children, out)
+                    self.walk(children, once, out)
                 }
                 Node::Each {
                     tag,
@@ -515,11 +528,11 @@ impl<'c> Held<'c> {
                             span: key.span(),
                         });
                     }
-                    self.walk(body, out);
+                    self.walk(body, once, out);
                 }
                 node => {
                     for list in node.child_lists() {
-                        self.walk(list, out);
+                        self.walk(list, once, out);
                     }
                 }
             }

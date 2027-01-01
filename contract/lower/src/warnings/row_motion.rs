@@ -1,11 +1,17 @@
 //! Portability of layout transitions on virtualized rows.
 
 use super::width;
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Attr, Expr, Node, StyleDecl};
 
-pub(super) fn check(nodes: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerError>) {
-    for node in nodes {
+pub(super) fn check(
+    nodes: &[Node],
+    styles: &[StyleDecl],
+    repeats: &Repeats,
+    out: &mut Vec<LowerError>,
+) {
+    for node in repeats.walk(nodes) {
         match node {
             Node::Element {
                 tag,
@@ -17,7 +23,6 @@ pub(super) fn check(nodes: &[Node], styles: &[StyleDecl], out: &mut Vec<LowerErr
             }
             _ => {}
         }
-        node.child_lists().for_each(|list| check(list, styles, out));
     }
 }
 

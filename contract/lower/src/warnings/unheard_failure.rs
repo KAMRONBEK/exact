@@ -7,24 +7,25 @@
 //! it quiet. A request that no person started has nobody to tell.
 
 use super::{clock::visit_statements, first_page::exprs, launch::authored};
+use crate::repeats::Repeats;
 use crate::LowerError;
 use contract_syntax::{Attr, BinOp, Component, Expr, MutationDecl, Node, Stmt, UnOp};
 use contract_types::Checked;
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn check(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let root = &checked.expanded.root;
     let silent = |m: &&MutationDecl| m.then.is_some() && m.failed.is_none();
     let mut unheard: Vec<_> = root.mutations.iter().filter(silent).collect();
     if unheard.is_empty() {
         return;
     }
-    let heard = heard(root);
+    let heard = heard(root, repeats);
     unheard.retain(|m| !heard.contains(&*m.name));
     if unheard.is_empty() {
         return;
     }
-    let sent = by_hand(checked);
+    let sent = by_hand(checked, repeats);
     unheard.retain(|m| sent.contains(&*m.name));
     let Some(first) = unheard.first() else {
         return;
@@ -43,11 +44,11 @@ pub(super) fn check(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
 }
 
 /// The mutations whose request to a declared source a press or a submit starts.
-fn by_hand<'a>(checked: &'a Checked<'_>) -> BTreeSet<&'a str> {
+fn by_hand<'a>(checked: &'a Checked<'_>, repeats: &Repeats) -> BTreeSet<&'a str> {
     let root = &checked.expanded.root;
     let starts = |a: &&Attr| matches!(&*a.name, "press" | "submit");
     let mut next: Vec<&str> = Vec::new();
-    for node in Node::walk(&root.view) {
+    for node in repeats.walk(&root.view) {
         let Node::Element { attrs, .. } = node else {
             continue;
         };
@@ -79,7 +80,7 @@ fn by_hand<'a>(checked: &'a Checked<'_>) -> BTreeSet<&'a str> {
 
 /// The names whose failure something reads. A view does so too with `!pending(name) && held`:
 /// the wait is over and the answer did not clear `held`.
-fn heard<'a>(root: &'a Component) -> BTreeSet<&'a str> {
+fn heard<'a>(root: &'a Component, repeats: &Repeats) -> BTreeSet<&'a str> {
     #[cfg(test)]
     HEARD_WALKS.set(HEARD_WALKS.get() + 1);
     let mut names = BTreeSet::new();
@@ -89,7 +90,7 @@ fn heard<'a>(root: &'a Component) -> BTreeSet<&'a str> {
             _ => None,
         })
     };
-    for n in Node::walk(&root.view) {
+    for n in repeats.walk(&root.view) {
         match n {
             Node::MatchArms {
                 outcome: Some(o), ..
@@ -115,7 +116,7 @@ fn heard<'a>(root: &'a Component) -> BTreeSet<&'a str> {
             _ => {}
         }
     }
-    exprs(root, &mut |e| {
+    exprs(root, repeats, &mut |e| {
         for expr in e.walk() {
             match expr {
                 Expr::Call(call, values, _) if matches!(&**call, "failed" | "failure") => {
@@ -171,7 +172,7 @@ component App:
         let checked = contract_types::check(&file, crate::is_module_tag).unwrap();
         let mut warnings = Vec::new();
         HEARD_WALKS.set(0);
-        check(&checked, &mut warnings);
+        check(&checked, &Repeats::default(), &mut warnings);
         assert_eq!(HEARD_WALKS.get(), 1);
         assert_eq!(warnings.len(), 1);
         assert!(warnings[0].message.contains("`first`, `third`"));

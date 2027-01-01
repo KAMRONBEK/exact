@@ -1,4 +1,5 @@
 use super::{screens, MAX_WARNINGS};
+use crate::repeats::{Once, Repeats};
 use crate::LowerError;
 use contract_syntax::{BinOp, Component, Expr, FnDecl, Node, Stmt, TemplatePart, UnOp};
 use exact_plan::Stdlib;
@@ -270,8 +271,13 @@ impl ClockCall<'_> {
 fn collect_action_call_args<'a>(
     nodes: &'a [Node],
     scope: &mut Vec<(&'a str, &'a Node)>,
+    once: &mut Once<Vec<(&'a str, *const Node)>>,
     out: &mut BTreeMap<&'a str, Vec<ClockCall<'a>>>,
 ) {
+    let around = || scope.iter().map(|&(name, node)| (name, node as *const _));
+    if !once.first(nodes, || around().collect()) {
+        return;
+    }
     for node in nodes {
         if let Node::Element { attrs, .. } = node {
             for attr in attrs
@@ -297,7 +303,7 @@ fn collect_action_call_args<'a>(
         for (list, binds) in node.scoped_child_lists() {
             let parent = scope.len();
             scope.extend(binds.iter().map(|name| (name, node)));
-            collect_action_call_args(list, scope, out);
+            collect_action_call_args(list, scope, once, out);
             scope.truncate(parent);
         }
     }
@@ -356,6 +362,7 @@ fn visit_send_argument(file: &contract_syntax::File, arg: &Expr, visit: &mut imp
 pub(super) fn performance_now(
     root: &Component,
     file: &contract_syntax::File,
+    repeats: &Repeats,
     out: &mut Vec<LowerError>,
 ) {
     if root.persist.is_empty() && root.mutations.is_empty() {
@@ -415,7 +422,12 @@ pub(super) fn performance_now(
     }
 
     let mut sites = BTreeMap::new();
-    collect_action_call_args(&root.view, &mut Vec::new(), &mut sites);
+    collect_action_call_args(
+        &root.view,
+        &mut Vec::new(),
+        &mut Once::new(repeats),
+        &mut sites,
+    );
     let host_actions = root.tools.iter().map(|tool| tool.action.0.as_str()).chain(
         file.modules
             .iter()

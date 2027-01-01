@@ -12,6 +12,7 @@
 //! doubt. An `audio` or `video` source is a media file, not a sound, so it is left
 //! alone, as is the binding or `fn` the source names.
 
+use crate::repeats::{Once, Repeats};
 use crate::theme::scan::stmts;
 use crate::LowerError;
 use contract_syntax::{BinOp, Expr, Node, Stmt, TemplatePart};
@@ -26,7 +27,7 @@ enum Piece {
 }
 
 /// Every WAV path the file writes or builds that no declared sound can be.
-pub(super) fn undeclared(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
+pub(super) fn undeclared(checked: &Checked<'_>, repeats: &Repeats, out: &mut Vec<LowerError>) {
     let declared: Vec<&str> = checked
         .file
         .sounds
@@ -37,6 +38,7 @@ pub(super) fn undeclared(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
     // The view's expressions, and the name each `audio` or `video` source
     // is.
     let (mut view, mut media) = (Vec::new(), BTreeSet::<String>::new());
+    let mut once = Once::new(repeats);
     let mut stack: Vec<&Node> = root.view.iter().collect();
     while let Some(node) = stack.pop() {
         match node {
@@ -44,7 +46,6 @@ pub(super) fn undeclared(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
                 tag,
                 positional,
                 attrs,
-                children,
                 ..
             } => {
                 let is_media = matches!(tag.as_str(), "audio" | "video");
@@ -63,71 +64,11 @@ pub(super) fn undeclared(checked: &Checked<'_>, out: &mut Vec<LowerError>) {
                     view.extend(positional);
                 }
                 view.extend(attrs.iter().filter(|a| !src(a)).map(|a| &a.value));
-                stack.extend(children);
             }
-            Node::Use { args, children, .. } => {
-                view.extend(args.iter().map(|a| &a.value));
-                stack.extend(children);
-            }
-            Node::When {
-                cond,
-                then,
-                otherwise,
-                ..
-            } => {
-                view.push(cond);
-                stack.extend(then.iter().chain(otherwise));
-            }
-            Node::Each {
-                list, key, body, ..
-            } => {
-                view.extend([list, key]);
-                stack.extend(body);
-            }
-            Node::Match {
-                subject,
-                some,
-                none,
-                ..
-            } => {
-                view.push(subject);
-                stack.extend(some.1.iter().chain(none));
-            }
-            Node::MatchArms {
-                subject,
-                outcome,
-                arms,
-                ..
-            } => {
-                view.push(subject);
-                if let Some(o) = outcome {
-                    if let Some(g) = &o.gate {
-                        view.push(g);
-                    }
-                }
-                for arm in arms {
-                    stack.extend(&arm.body);
-                }
-            }
-            Node::Let { value, body, .. } => {
-                view.push(value);
-                stack.extend(body);
-            }
-            Node::WithStyle { attrs, body, .. } => {
-                view.extend(attrs.iter().map(|a| &a.value));
-                stack.extend(body);
-            }
-            Node::Section {
-                attrs, when, body, ..
-            } => {
-                view.extend(attrs.iter().map(|a| &a.value));
-                if let Some(w) = when {
-                    view.push(w);
-                }
-                stack.extend(body);
-            }
-            Node::Children { .. } | Node::Empty(_) | Node::Hole(_) | Node::Slot { .. } => {}
+            _ => view.extend(node.exprs()),
         }
+        let lists = node.child_lists().filter(|list| once.first(list, || ()));
+        stack.extend(lists.flatten());
     }
     let mut seen = BTreeSet::new();
     // The operands of a concatenation already read whole, which are not read

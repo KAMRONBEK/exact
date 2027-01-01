@@ -18,7 +18,12 @@ fn clock_warnings_need_room_at_their_own_priority() {
                 span: Span::default(),
             })
             .collect();
-        performance_now(&file.components[0], &file, &mut warnings);
+        performance_now(
+            &file.components[0],
+            &file,
+            &Repeats::default(),
+            &mut warnings,
+        );
         assert_eq!(
             warnings
                 .iter()
