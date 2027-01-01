@@ -15,6 +15,11 @@ pub(super) const SEEDS: &[(&str, &str, &str)] = &[
         "assigned hint shows",
     ),
     (
+        "if empty && ink.height == 0 { fitHint(field, height: 0, shift: 0) }",
+        "",
+        "plain hint kept the tall line",
+    ),
+    (
         "if !empty || compact {",
         "if !empty {",
         "compact hint kept the centered line",

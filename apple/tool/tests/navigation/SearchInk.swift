@@ -35,6 +35,46 @@ private func ink(_ view: UIView) -> (count: Int, bottom: Int) {
 }
 
 @MainActor
+private func checkHintSwap(_ field: UISearchTextField) {
+  let fresh = UISearchTextField(frame: field.bounds)
+  fresh.font = field.font
+  fresh.placeholder = "Search"
+  let original = fresh.placeholderRect(forBounds: fresh.bounds)
+  func show(_ hint: String) {
+    field.attributedPlaceholder = nil
+    field.placeholder = hint
+    fitSearchLine(field)
+    field.layoutIfNeeded()
+  }
+  func checkPlain() {
+    let rect = field.placeholderRect(forBounds: field.bounds)
+    precondition(
+      rect.minY == original.minY && rect.height == original.height,
+      "plain hint kept the tall line: \(rect) instead of \(original)")
+  }
+  show("Search")
+  checkPlain()
+  for hint in [stack, "ป้ายชื่อ"] {
+    show(hint)
+    show("Search")
+    checkPlain()
+  }
+  show(stack)
+  field.text = "a"
+  fitSearchLine(field)
+  // A coloured replacement omits the paragraph, but UIKit still reuses the label's line.
+  field.attributedPlaceholder = NSAttributedString(
+    string: "Search", attributes: [.foregroundColor: UIColor.red, .kern: 2])
+  field.text = ""
+  fitSearchLine(field)
+  checkPlain()
+  let attributes = field.attributedPlaceholder!.attributes(at: 0, effectiveRange: nil)
+  precondition(
+    attributes[.foregroundColor] as? UIColor == .red && attributes[.kern] as? CGFloat == 2,
+    "restoring the hint changed its colour or spacing")
+}
+
+@MainActor
 func checkSearchInk() {
   let host = SessionView()
   let scene = Snapshot()
@@ -103,6 +143,8 @@ func checkSearchInk() {
   verify("hint after clearing")
   enter("ب")
   precondition(ink(field) == plain, "cleared query kept the raised line")
+  enter("")
+  checkHintSwap(field)
   field.resignFirstResponder()
 
   // The fallback glyph needs the same ascent in both fonts, but their baselines differ.
@@ -165,6 +207,7 @@ func checkToolbarInk(_ bar: UISearchBar) {
   field.text = ""
   fitSearchLine(field)
   precondition(field.contentVerticalAlignment == .bottom, "clearing lost the compact hint")
+  checkHintSwap(field)
   field.placeholder = nil
   field.text = query
   fitSearchLine(field)
