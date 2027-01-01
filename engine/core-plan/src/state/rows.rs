@@ -759,7 +759,11 @@ impl Rows {
         };
         let subject_changed = !self.subject.is_disjoint(changed);
         let selected = (!self.duplicates && !subject_changed && self.projection.is_none())
-            .then(|| program.forest()?.selected_keys(p, self.region, scope))
+            .then(|| {
+                program
+                    .forest()?
+                    .selected_rows(p, self.region, scope, Some(self.kept.len()))
+            })
             .flatten();
         let all_readers_dirty = selected.is_none()
             && !self.kept.is_empty()
@@ -784,8 +788,10 @@ impl Rows {
         let mut dirty = BTreeSet::new();
         // Occurrences whose nested regions a change reaches, with the writes under them.
         let mut inner: BTreeMap<&str, LocalWrites<Value>> = BTreeMap::new();
-        if let Some(keys) = selected {
-            for row in keys.iter().filter_map(|key| self.get(key)) {
+        if let Some(rows) = selected {
+            let keyed = rows.keys.iter().filter_map(|key| self.get(key));
+            let ranged = rows.spans.into_iter().flat_map(|span| &self.kept[span]);
+            for row in keyed.chain(ranged) {
                 if !row.reads.is_disjoint(changed) {
                     dirty.insert(&*row.identity);
                 } else if !row.nested.is_empty() {
