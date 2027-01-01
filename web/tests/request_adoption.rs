@@ -693,6 +693,173 @@ fn publish_request_adoption() {
     }
 }
 
+fn scrolling_details(offsets: &str) -> String {
+    let source = include_str!("request-public/app.contract");
+    let (app, rest) = source.split_once(" gap=12 padding=16:\n").unwrap();
+    let (body, button) = rest.split_once("\ncomponent SaveButton").unwrap();
+    let body = body
+        .lines()
+        .map(|line| format!("  {line}\n"))
+        .collect::<String>();
+    format!("{app}:\n      scroll document height=\"100dvh\" id=\"page\" scroll-restoration=\"auto\" {offsets}:\n{body}\ncomponent SaveButton{button}")
+}
+
+#[test]
+fn request_document_offsets() {
+    let lookup = &["lookup"][..];
+    for (offset, state, public, accepted) in [
+        ("scrollTop=0", "", lookup, true),
+        ("scrollLeft=24", "", lookup, true),
+        ("scrollTop=position", "  state position = 0\n", lookup, true),
+        (
+            "scrollLeft=position",
+            "  state position = 0 persist\n",
+            lookup,
+            false,
+        ),
+        (
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "",
+            &[],
+            false,
+        ),
+    ] {
+        let source = scrolling_details(offset)
+            .replace("component App:\n", &format!("component App:\n{state}"));
+        check_offset(&source, offset, public, accepted);
+    }
+}
+
+fn check_offset(source: &str, offset: &str, public: &[&str], accepted: bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let site = request_site(&temp, source);
+    fs::write(
+        site.app.join("app.ts"),
+        include_str!("request-public/app.ts"),
+    )
+    .unwrap();
+    let built = request::build_public(&site, None, public);
+    assert_eq!(
+        built.exit_code == 0,
+        accepted,
+        "{offset} {:?}",
+        built.findings
+    );
+    if !accepted {
+        let message = &built.findings[0].message;
+        let axis = offset.split_once('=').unwrap().0;
+        let line = source
+            .lines()
+            .position(|line| line.contains(offset))
+            .unwrap()
+            + 1;
+        assert!(
+            message.contains(axis) && message.contains(&format!("app.contract:{line}")),
+            "{message}"
+        );
+    }
+}
+
+#[test]
+fn document_offset_in_match() {
+    let source = scrolling_details("scrollTop=position");
+    let (main, _) = source.split_once("      scroll document").unwrap();
+    let source = format!(
+        r#"{main}      match [window.width].at(0):
+        some(value):
+          Page(position=value)
+        none:
+          text "Missing"
+
+component Page(position: number):
+  view:
+    scroll document height="100dvh" scrollTop=position:
+      text "Page"
+"#
+    );
+    check_offset(
+        &source.replace("window.width", "24"),
+        "scrollTop=position",
+        &["lookup"],
+        true,
+    );
+    check_offset(
+        &with_window(&source),
+        "scrollTop=position",
+        &["lookup"],
+        false,
+    );
+}
+
+fn with_window(source: &str) -> String {
+    source.replace("component App:", "type Window = { width: number }\ncomponent App:\n  resource window = exactViewport() as shape Window")
+}
+
+#[test]
+fn document_offset_from_viewport() {
+    let offset = "scrollLeft=window.width";
+    check_offset(
+        &with_window(&scrolling_details(offset)),
+        offset,
+        &["lookup"],
+        false,
+    );
+}
+
+#[test]
+fn document_offset_from_image() {
+    let offset = "scrollTop=cover.height";
+    let source = scrolling_details(offset).replace(
+        "component App:",
+        r#"source thumb() -> Image:
+  url "https://shop.example/cover"
+component App:
+  resource cover = thumb()"#,
+    );
+    check_offset(&source, offset, &["lookup"], false);
+}
+
+#[test]
+fn document_offset_from_fragment() {
+    for field in ["top(nav).fragment", "route.fragment", "fragment(route)"] {
+        let offset = format!(r#"scrollTop=({field} == "top" ? 0 : 15)"#);
+        check_offset(&scrolling_details(&offset), &offset, &["lookup"], false);
+    }
+}
+
+#[test]
+fn document_offset_in_stack() {
+    let app = include_str!("request-public/app.contract");
+    let (head, _) = app.split_once("    main navigationKey").unwrap();
+    let source = format!(
+        r#"{head}    column height="100%" navigationKey=`${{top(nav).id}}` navigate=follow:
+      for e in stack(nav) key=e.id:
+        if e.name == "list":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=position:
+              link "Detail" href="/details/7"
+        if e.name == "detail":
+          column navigationKey=`${{e.id}}` position="absolute" inset=0:
+            scroll document flex=1 min-height=0 scrollTop=(item.title == "Seven" ? 80 : 0):
+              text item.title
+"#
+    )
+    .replace(
+        "component App:",
+        "component App:\n  state position = 0 persist",
+    );
+    check_offset(
+        &source.replace(
+            "scrollTop=(item.title == \"Seven\" ? 80 : 0)",
+            "scrollLeft=position",
+        ),
+        "scrollLeft=position",
+        &["lookup"],
+        false,
+    );
+    check_offset(&source, "scrollTop=position", &["lookup"], true);
+}
+
 /// An app whose reads of `app.ts` the host answers (LLP 1153.004 §9). `keyed` also reads one
 /// answer for each item of a list, with a record among the arguments. A guard of `guarded` waits for
 /// the host. The browser asks for the later pages of `pages`, for `paged`, which the host does not
@@ -831,8 +998,11 @@ fn publish_public_sources() {
         r#"{"dataActor":{"scope":"session-reset","sources":["lookup"]},"#,
         1,
     );
+    let scrolling = scrolling_details(
+        r#"min-height=2400 scrollLeft=24 scrollTop=(item.title == "Host 7" ? 120 : 0)"#,
+    );
     for (name, source, app_ts, manifest, public) in [
-        ("public", source, app, manifest, &["lookup"][..]),
+        ("public", scrolling.as_str(), app, manifest, &["lookup"][..]),
         (
             "public-mixed",
             &notifications,
@@ -923,6 +1093,27 @@ fn publish_public_sources() {
         let archive = &built.result["request_server"];
         let pin = archive["sha256"].as_str().unwrap();
         let file = archive["path"].as_str().unwrap();
+        if name == "public" {
+            let server = request::load_public(&options.out, file.as_ref(), pin, public).unwrap();
+            let answer = request::render_public::<std::io::Empty>(
+                &server,
+                "/details/7",
+                LIMITS,
+                |_| panic!(),
+                |_| Ok(json!({"title": format!("Host 7{}", "x".repeat(524288))})),
+            )
+            .unwrap();
+            assert!(answer.left_out.is_empty(), "{:?}", answer.left_out);
+            assert!(answer.html.contains("Host 7"));
+            let narrowed = request::load_public(&options.out, file.as_ref(), pin, &[]).unwrap();
+            let page = request::render_interactive::<std::io::Empty>(
+                &narrowed,
+                "/details/7",
+                LIMITS,
+                |_| panic!("expected the published shell"),
+            );
+            assert!(page.is_none());
+        }
         if name == "public-part" {
             // The same app admits both names when built as public-keyed.
             let wider =

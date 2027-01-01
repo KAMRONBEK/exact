@@ -263,12 +263,25 @@ pub(crate) fn presenter_selector(plan: &Plan) -> Option<String> {
 
 /// Whether a page can open at an offset of its own. The session places it.
 pub(crate) fn offset(plan: &Plan) -> bool {
-    let placed = |node: &NodesRow| {
-        let mut ids = [PropId::ScrollTop, PropId::ScrollLeft].into_iter();
-        ids.any(|id| first_prop(plan, node, id).is_some())
-            && crate::regions::included(plan, node.parent, node.arm)
-    };
-    selected(plan) && sites(plan).any(|(_, node)| placed(&node))
+    offsets(plan).next().is_some()
+}
+
+pub(crate) fn offsets<'a>(
+    plan: &'a Plan,
+) -> impl Iterator<Item = (usize, PropId, BindingsRow)> + 'a {
+    selected(plan)
+        .then(|| sites(plan))
+        .into_iter()
+        .flatten()
+        .flat_map(move |(site, node)| {
+            [PropId::ScrollTop, PropId::ScrollLeft]
+                .into_iter()
+                .filter_map(move |id| {
+                    let binding = first_prop(plan, &node, id)?;
+                    crate::regions::included(plan, node.parent, node.arm)
+                        .then_some((site, id, binding))
+                })
+        })
 }
 
 pub(crate) fn css(plan: &Plan) -> String {

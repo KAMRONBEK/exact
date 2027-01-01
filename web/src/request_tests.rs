@@ -485,12 +485,13 @@ fn a_redirect_follows_the_target_row_even_for_a_closed_pattern() {
     let article = exact_plan::RoutesId(routes.table.index_named("article").unwrap() as u32);
     raw.route_guards[0].redirect_to = article;
     raw.route_guards[1].route = article;
-    let Policy::Render(Guards { inputs, .. }, _) =
+    let Policy::Render(Opening { inputs, .. }, _) =
         policy(&Plan::new(&raw), routes.tables(), DETAIL, None)
     else {
         panic!("walk the guard on the destination row");
     };
-    assert_eq!(inputs, BTreeSet::from(["session".to_owned()]));
+    assert_eq!(inputs.len(), 1);
+    assert!(inputs["session"].guard);
 }
 
 #[test]
@@ -532,7 +533,7 @@ fn held_guard_must_decide_before_the_item_is_fetched() {
     assert!(settle(
         &mut engine,
         DETAIL,
-        &BTreeSet::new(),
+        &BTreeMap::new(),
         budget,
         &never,
         &mut None,
@@ -596,12 +597,10 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
         raw.resources[session].gate = raw.resources[excluded].gate;
         let routes = Routes::new(&raw).unwrap();
         match policy(&Plan::new(&raw), routes.tables(), DETAIL, None) {
-            Policy::Render(Guards { inputs, .. }, _) => {
+            Policy::Render(Opening { inputs, .. }, _) => {
                 assert_eq!(source, http);
-                assert_eq!(
-                    inputs,
-                    BTreeSet::from(["key".to_owned(), "session".to_owned()])
-                );
+                assert_eq!(inputs.len(), 2);
+                assert!(inputs["key"].guard && inputs["session"].guard);
             }
             Policy::Shell => assert_eq!(source, "exactTime()"),
             Policy::Refuse(why) => panic!("{why}"),
@@ -831,7 +830,7 @@ fn browser_inputs_refuse_before_work() {
             let error = settle(
                 &mut engine,
                 DETAIL,
-                &BTreeSet::new(),
+                &BTreeMap::new(),
                 &mut Budget::new(LIMITS, &Instant::now),
                 &never,
                 &mut None,
