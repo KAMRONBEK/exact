@@ -322,9 +322,29 @@ component App:
         text label
 ```
 
-Each child is one version. Write the widest first, and put the parts of one version in a `row` or `column`. A version fits when its natural width, the width at which nothing in it wraps, is at most the width that the box has inside its padding. A text that may wrap therefore counts with its longest line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
+Each child is one version. Put your preferred version first. With `"horizontal"`, a version fits when its natural width, including margins, is at most the width inside the box's padding. Text counts with its longest unwrapped line. A percentage in the width, margin or padding of a version adds nothing to its natural width.
 
-- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions. A version is never chosen by its height.
+Use `-exact-view-that-fits="vertical"` to choose by height. In this panel the button keeps its place and its focus. The picture appears only when the message fits below it.
+
+```contract
+component App:
+  state message = "We need your permission to continue. Check the settings on this device."
+  action next:
+    message = "Thanks for checking."
+  view:
+    column height=240:
+      view -exact-view-that-fits="vertical" flex=1 min-height=0:
+        column gap=8:
+          image "symbol:star" alt="" width=64 height=64
+          text message
+        scroll:
+          text message
+      button "Continue" press=next
+```
+
+The box gets the space left after the button. Exact wraps each version at the available width and compares its height, including margins, with the height inside the box's padding. A `scroll` directly inside a vertical box fills that space unless you give the scroll a height or maximum height. Give the box a height or use `flex=1 min-height=0` in a column with a height limit. Without a height constraint the box can grow with its first version.
+
+- The choice is part of layout. It is made again when the box, a text, a font or the reader's text size changes, and no frame shows two versions.
 - Only the version on screen is drawn, takes presses and focus, and is read by a screen reader. If the focus is in a version that goes away, it is lost.
 - All versions stay mounted, so a counter, a typed text or a request in one keeps its state while another is on screen. This differs from `if`, which starts anew. Keep state that two versions share in the component around them.
 - The box is as wide as an empty `view` would be: in a column or a `view` it fills the line. Where a box takes its width from its contents, as in a `row`, that is the width of the first version. It gets narrower if there is less room, and it never follows the choice.

@@ -97,7 +97,8 @@ pub(crate) fn check_collection(
 }
 
 /// The parents of a node: one, or for a component's `children` one at each place that
-/// draws them. Bit `2 * bounded column + stacks` is set for each kind of parent.
+/// draws them. Bits 0 to 3 encode `2 * bounded column + stacks`. Bit 4 is a
+/// box that offers its height to one version at a time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Parents(u8);
 
@@ -107,11 +108,13 @@ impl Parents {
     const NONE: Self = Self(0);
     /// A box that a computed value sizes.
     const COMPUTED: Self = Self(1 << 2);
+    const BOUNDED_COLUMN: Self = Self(1 << 3);
+    const VERTICAL: Self = Self(1 << 4);
 
     fn each(self) -> impl Iterator<Item = (bool, bool)> {
-        (0..4u8)
+        (0..5u8)
             .filter(move |kind| self.0 >> kind & 1 == 1)
-            .map(|kind| (kind & 2 != 0, kind & 1 != 0))
+            .map(|kind| (kind & 2 != 0, kind & 1 != 0 || kind == 4))
     }
 
     fn and(self, other: Self) -> Self {
@@ -120,6 +123,17 @@ impl Parents {
 
     /// The element itself as a parent, at each place where it is drawn.
     pub(crate) fn inside(self, tag: &str, fixed: &[(StyleId, &str)], attrs: &[Attr]) -> Self {
+        if vertical(attrs)
+            && (self == Self::BOUNDED_COLUMN
+                && flex_bounds(attrs)
+                && shrinking_scroll(attrs, true, false)
+                || attrs
+                    .iter()
+                    .rfind(|a| a.name == "height")
+                    .is_some_and(|a| limits_height(&a.value)))
+        {
+            return Self::VERTICAL;
+        }
         let stacks = u8::from(stacks(tag, fixed, attrs));
         self.each().fold(Self::NONE, |all, (bounded, _)| {
             all.and(Self(
@@ -127,6 +141,43 @@ impl Parents {
             ))
         })
     }
+
+    fn allows_scroll(self, attrs: &[Attr]) -> bool {
+        self.each()
+            .all(|(bounded, stacks)| !stacks || shrinking_scroll(attrs, bounded, true))
+    }
+
+    fn sizes_scroll(self, attrs: &[Attr]) -> bool {
+        // A keyed call can draw the same fill in several places. Its panel must
+        // not hide an unbounded scroll in another placement.
+        self.0 & Self::VERTICAL.0 != 0
+            && Self(self.0 & !Self::VERTICAL.0).allows_scroll(attrs)
+            && !attrs
+                .iter()
+                .any(|a| matches!(a.name.as_str(), "height" | "max-height"))
+    }
+
+    /// A scroll that is itself a version takes the space left for the message (LLP 1186.009).
+    pub(crate) fn scroll_version(self, tag: &str, attrs: &[Attr], span: Span) -> Option<Vec<Attr>> {
+        if tag != "scroll" || !self.sizes_scroll(attrs) {
+            return None;
+        }
+        let mut attrs = attrs.to_vec();
+        attrs.push(Attr {
+            name: "height".into(),
+            value: Expr::Str("100%".into(), span),
+            span,
+            written: crate::IMPLIED,
+        });
+        Some(attrs)
+    }
+}
+
+pub(crate) fn vertical(attrs: &[Attr]) -> bool {
+    attrs
+        .iter()
+        .rfind(|a| a.name == "-exact-view-that-fits")
+        .is_some_and(|a| is_keyword(&a.value, "vertical"))
 }
 
 impl crate::Lowerer<'_> {
@@ -152,15 +203,22 @@ impl crate::Lowerer<'_> {
                     found = found.and(parents);
                     continue;
                 }
-                // Such a body is shared only to keep the frame of a call with `key=`.
-                Node::Element { attrs, .. } if sized_by_call(component, attrs) => Parents::COMPUTED,
                 Node::Element { tag, attrs, .. } => {
                     let mut rows = self
                         .class_rows(attrs)?
                         .map_or_else(Vec::new, |(_, rows)| rows);
                     rows.extend(attrs.iter().cloned());
                     let fixed = crate::tags::tag(tag).map_or(&[][..], |tag| tag.fixed_styles);
-                    parents.inside(tag, fixed, &rows)
+                    let inside = parents.inside(tag, fixed, &rows);
+                    // A height prop preserves the distinction between a bounded column,
+                    // a vertical panel and a block that only stacks its children.
+                    if !matches!(inside, Parents::VERTICAL | Parents::BOUNDED_COLUMN)
+                        && sized_by_call(component, attrs)
+                    {
+                        Parents::COMPUTED
+                    } else {
+                        inside
+                    }
                 }
                 Node::Use { name, children, .. } if !children.is_empty() => {
                     self.fill_parents(name, parents)?
@@ -221,7 +279,9 @@ pub(crate) fn bounded_anywhere(c: &Component, styles: &BTreeMap<&str, &[Attr]>) 
             rows.extend(attrs.iter().cloned());
             let named =
                 (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
-            let unbounded = tag == "scroll" && check(&rows, named, parents, *span).is_err();
+            let unbounded = tag == "scroll"
+                && !parents.sizes_scroll(&rows)
+                && check(&rows, named, parents, *span).is_err();
             if named || unbounded || rows.iter().any(from_call) {
                 return false;
             }
@@ -254,9 +314,7 @@ pub(crate) fn check(
         || flex_bounds(attrs)
         || insets_bound(attrs, false)
         || aspect_bounds(attrs)
-        || parents
-            .each()
-            .all(|(bounded, stacks)| !stacks || shrinking_scroll(attrs, bounded, true))
+        || parents.allows_scroll(attrs)
     {
         return Ok(());
     }

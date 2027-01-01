@@ -90,10 +90,18 @@ impl ComputedStyle {
         }
     }
 
-    /// Whether the box shows only the first of its children that fits its width.
+    /// Whether the box shows only the first of its children that fits.
     pub fn view_that_fits(&self) -> bool {
         cfg!(exact_view_that_fits)
-            && self.extension(StylePropId::VIEW_THAT_FITS) == Some(StyleValue::Keyword(1))
+            && matches!(
+                self.extension(StylePropId::VIEW_THAT_FITS),
+                Some(StyleValue::Keyword(1 | 2))
+            )
+    }
+
+    pub fn fits_height(&self) -> bool {
+        cfg!(exact_view_that_fits)
+            && self.extension(StylePropId::VIEW_THAT_FITS) == Some(StyleValue::Keyword(2))
     }
 
     pub fn content_sized_field(&self) -> bool {

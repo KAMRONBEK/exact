@@ -17,7 +17,7 @@ pub(crate) struct Scrolled<'a> {
     row_windows: BTreeSet<&'a str>,
     /// Those of `row_windows` whose list has a border.
     bordered: BTreeSet<&'a str>,
-    /// Those with `children` in a box that the call sizes.
+    /// Those whose caller or placement decides how to size a scroll in `children`.
     sized: BTreeSet<&'a str>,
     /// In a native build, those with `children` in boxes that place an element with a `position`
     /// differently, and those that have such an element.
@@ -62,6 +62,16 @@ impl<'a> Scrolled<'a> {
                 })
             })
         };
+        // A shared fill has one set of styles. Expand a scroll at its placements
+        // when only some of them give it the height of a vertical panel.
+        let mut sized = around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs));
+        sized.extend(holding_slot_wrappers(components, |c| {
+            if slots(c) < 2 {
+                return false;
+            }
+            let places = places(c, components, &style);
+            places.iter().any(|p| p.vertical) && places.iter().any(|p| !p.vertical)
+        }));
         Self {
             scrollers: around(|_, tag, _| is_scroller(tag)),
             lists: around(|_, tag, attrs| {
@@ -72,7 +82,7 @@ impl<'a> Scrolled<'a> {
                 crate::collection::is_virtual_list(tag, attrs)
                     && attrs.iter().any(|a| property(a).starts_with("border"))
             }),
-            sized: around(|c, _, attrs| crate::scroll_bounds::sized_by_call(c, attrs)),
+            sized,
             repeated,
             positioned,
             windows: std::cell::OnceCell::new(),
@@ -359,6 +369,7 @@ fn draws(nodes: &[Node]) -> bool {
 pub(crate) struct Place<'n> {
     /// The element, or `None` where that is the one around the call.
     tag: Option<&'n str>,
+    vertical: bool,
     /// Whether it is a list with the platform's rows.
     pub(crate) rows: bool,
     pub(crate) cards: bool,
@@ -381,6 +392,7 @@ pub(crate) fn places<'n, 's>(
     let mut found = BTreeSet::new();
     let outside = Place {
         tag: None,
+        vertical: false,
         rows: false,
         cards: false,
         element: None,
@@ -429,6 +441,7 @@ fn visit<'n, 's>(
                 all.extend(attrs.iter().cloned());
                 let place = Place {
                     tag: Some(tag),
+                    vertical: crate::scroll_bounds::vertical(&all),
                     rows: crate::cells::rows(tag, &all, children, false),
                     cards: crate::cells::cards(tag, &all),
                     element: Some(node),

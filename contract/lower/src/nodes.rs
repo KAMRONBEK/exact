@@ -608,6 +608,8 @@ impl Lowerer<'_> {
         let sheet =
             scroll_bounds::sheet_column((tag, expanded), children, &self.file.components, *span);
         let expanded = sheet.as_deref().unwrap_or(expanded);
+        let version = self.parents.scroll_version(tag, expanded, *span);
+        let expanded = version.as_deref().unwrap_or(expanded);
         let numeric = controls::range_attrs(tag, control, expanded);
         let expanded = numeric.as_deref().unwrap_or(expanded);
         // @ref LLP 1084 D1, D3 — a grouped list's sheet, before its

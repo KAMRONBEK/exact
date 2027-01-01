@@ -470,3 +470,111 @@ component BoxWrap(shrink: number):
         snap_tree(&boot(m_inline.redecode().unwrap()).unwrap()),
     );
 }
+
+#[test]
+fn a_vertical_panel_shares_its_scroll_across_calls() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(message="first")
+      Panel(message="second")
+component Panel(message: string):
+  view:
+    view -exact-view-that-fits="vertical" height=240:
+      view height=300
+      scroll:
+        text message
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+}
+
+#[test]
+fn a_keyed_panel_gives_its_height_to_the_scroll_in_its_slot() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(tall=60) key="a":
+        scroll testId="first":
+          view height=500
+      Panel(tall=80) key="b":
+        scroll testId="second":
+          view height=500
+component Panel(tall: number):
+  slot
+  view:
+    view -exact-view-that-fits="vertical" height=tall:
+      children
+"#;
+    let plan = contract::compile(source).unwrap();
+    assert_eq!(plan.component_uses.len(), 2);
+    let runner = boot(plan).unwrap();
+    for id in ["first", "second"] {
+        let view = super::find_by_test_id(&runner, id).unwrap();
+        let node = runner.kernel().node(view).unwrap();
+        assert_eq!(
+            node.style.height,
+            exact_kernel_style::Dimension::Percent(100.)
+        );
+    }
+}
+
+#[test]
+fn a_scroll_drawn_twice_needs_a_bound_at_each_placement() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel():
+        scroll:
+          view height=500
+      Panel():
+        scroll:
+          view height=500
+component Panel:
+  slot
+  view:
+    column height=300:
+      view -exact-view-that-fits="vertical" height=60:
+        children
+      children
+"#;
+    let inline = boot(contract::compile_inline(source).unwrap()).unwrap();
+    let shared = boot(contract::compile(source).unwrap()).unwrap();
+    assert_eq!(snap_tree(&shared), snap_tree(&inline));
+
+    // A keyed call keeps one fill. Its other placement must still bound the scroll.
+    let keyed = source
+        .replacen("Panel():", "Panel() key=\"a\":", 1)
+        .replacen("Panel():", "Panel() key=\"b\":", 1);
+    assert_eq!(contract::compile(&keyed).unwrap().component_uses.len(), 2);
+    let unbounded = keyed.replace("column height=300:", "column:");
+    assert_eq!(
+        contract::compile(&unbounded).unwrap_err().id,
+        "lower-scroll-unbounded"
+    );
+}
+
+#[test]
+fn a_keyed_flex_panel_needs_a_column_even_with_a_height_prop() {
+    let source = r#"component App:
+  view:
+    column:
+      Panel(tall=240) key="a":
+        scroll:
+          view height=500
+      Panel(tall=240) key="b":
+        scroll:
+          view height=500
+component Panel(tall: number):
+  slot
+  view:
+    view height=tall:
+      view -exact-view-that-fits="vertical" flex=1 min-height=0:
+        children
+"#;
+    assert_eq!(
+        contract::compile(source).err().map(|e| e.id).as_deref(),
+        Some("lower-scroll-unbounded")
+    );
+    contract::compile(&source.replace("view height=tall", "column height=tall")).unwrap();
+}

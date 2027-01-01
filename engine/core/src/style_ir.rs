@@ -575,6 +575,7 @@ impl ComputedStyle {
                         == other.extension(StylePropId::FIXED_CONTAINER)
                     && self.content_sized_field() == other.content_sized_field()
                     && self.view_that_fits() == other.view_that_fits()
+                    && self.fits_height() == other.fits_height()
                     && self.grid_columns() == other.grid_columns()
                     && self.grid_rows() == other.grid_rows()
                     && self.justify_items() == other.justify_items()

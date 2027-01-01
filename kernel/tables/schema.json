@@ -2709,10 +2709,11 @@
       "default": "auto"
     },
     "ViewThatFits": {
-      "_comment": "The axis in which a box picks the first child that fits, as SwiftUI's `ViewThatFits(in:)` does.",
+      "_comment": "The axis along which a box picks the first child that fits.",
       "values": [
         "none",
-        "horizontal"
+        "horizontal",
+        "vertical"
       ],
       "default": "none"
     },
@@ -5595,7 +5596,7 @@
       "codec": "enum:ViewThatFits",
       "layout": true,
       "cold": true,
-      "_comment": "@ref LLP 1186.009: not CSS. `horizontal` lays out the first child whose natural width fits the box's content width, or else the last one, and gives the others no box."
+      "_comment": "@ref LLP 1186.009. Choose by natural width or by height at the available width. The last child is the fallback."
     }
   ],
   "_transitions": "The `transition` row is CSS `transition` (LLP 1002): count u8 (≤8), then per declaration property u8 (0 all, then 1 + `Property`: 1 translate, 2 scale, 3 rotate, 4 opacity, 5 height, 6 stroke-dashoffset, 7 r, 8 color, 9 background-color, 10 fill, 11 stroke, 12 cx, 13 cy, 14 x, 15 y, 16 rx, 17 ry, 18 border-top-color, 19 border-right-color, 20 border-bottom-color, 21 border-left-color, 22 -exact-tint-color, 23 box-shadow — LLP 1062; 24, box-shadow's colour alone, is refused; 25 font-weight, 26 font-stretch, 27 font-variation-settings — LLP 1019 §13 D10; 28 is CSS's `border-color` shorthand; 29 is a path's `d`, LLP 1055.000 D15; 30 is CSS `filter` and 31 is CSS `transform`, which only the web plays; 32 is CSS `visibility`), duration f32 s, delay f32 s, easing u8 (0 linear, 1 ease, 2 ease-in, 3 ease-out, 4 ease-in-out, 5 cubic-bezier + 4×f32, 6 steps + u16 count + u8 position, 7 spring + f32 stiffness/damping/mass, 8 linear() + u8 count + count×(f32 input, f32 output)). Its Rust type lives in exact-motion; the kernel owns the bytes.",

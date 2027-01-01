@@ -660,7 +660,12 @@ impl super::NodeMeta {
 }
 
 impl super::CoreLayoutDriver {
-    #[cfg(any(exact_text_fit, not(exact_core_product), exact_geometry_observers))]
+    #[cfg(any(
+        exact_text_fit,
+        not(exact_core_product),
+        exact_geometry_observers,
+        exact_view_that_fits
+    ))]
     pub(crate) fn content_room(&self, key: NodeKey) -> Option<[LayoutUnit; 2]> {
         let fragment = self.job.accepted_fragment(key)?;
         Some(self.job.arena().with(fragment, |f| {

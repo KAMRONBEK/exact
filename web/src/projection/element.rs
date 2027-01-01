@@ -374,10 +374,12 @@ pub(super) fn open(
         crate::text_fit::wraps(plan, site.0 as usize, &plan.node(site)),
         &props::html_attribute(crate::text_fit::ATTRIBUTE, ""),
     );
-    attrs.push_if(
-        crate::view_that_fits::chooses(plan, site.0 as usize, &plan.node(site)),
-        &props::html_attribute(crate::view_that_fits::ATTRIBUTE, ""),
-    );
+    if let Some(axis) = crate::view_that_fits::axis(plan, &plan.node(site)) {
+        attrs.push_str(&props::html_attribute(
+            crate::view_that_fits::ATTRIBUTE,
+            axis,
+        ));
+    }
     let part = grouped::part(plan, site.0 as usize);
     let part = part.html(plan, runner, node, site.0 as usize, &mut attrs);
     if styles::svg_region(node.node_type) {

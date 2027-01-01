@@ -73,10 +73,11 @@ pub(crate) fn check_view_that_fits(tag: &str, a: &Attr, attrs: &[Attr]) -> Resul
     if name != "-exact-view-that-fits" {
         return Ok(());
     }
-    if !matches!(&a.value, Expr::Str(word, _) if matches!(word.as_str(), "horizontal" | "none")) {
+    if !matches!(&a.value, Expr::Str(word, _) if StyleId::ViewThatFits.enum_from_name(word).is_some())
+    {
         return err(
             "lower-attr-value",
-            format!("`{name}` takes the literal \"horizontal\" or \"none\""),
+            format!("`{name}` takes the literal \"horizontal\", \"vertical\" or \"none\""),
             a.span,
         );
     }

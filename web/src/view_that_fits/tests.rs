@@ -17,10 +17,13 @@ fn page(attributes: &str) -> String {
 
 #[test]
 fn only_a_box_that_chooses_brings_the_script() {
-    let html = page(r#" -exact-view-that-fits="horizontal""#);
-    assert!(html.contains(" data-exact-view-that-fits=\"\""), "{html}");
-    assert!(html.contains(super::RULE), "{html}");
-    assert!(html.contains("new MutationObserver(change)"), "{html}");
+    for (axis, marker) in [("horizontal", ""), ("vertical", "vertical")] {
+        let html = page(&format!(r#" -exact-view-that-fits="{axis}""#));
+        let attribute = format!(r#" data-exact-view-that-fits="{marker}""#);
+        assert!(html.contains(&attribute), "{axis} missing {attribute}");
+        assert!(html.contains(super::RULE), "{axis}");
+        assert!(html.contains("new MutationObserver(change)"), "{axis}");
+    }
 
     for other in [r#" -exact-view-that-fits="none""#, " width=80"] {
         let html = page(other);

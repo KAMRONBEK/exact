@@ -1,4 +1,4 @@
-//! `-exact-view-that-fits` shows the first of its children that fits the width of the box.
+//! `-exact-view-that-fits` shows the first of its children that fits the box.
 use super::{find, host, present, VIEWPORT};
 use exact_core_engine::CoreEngine;
 use exact_engine_api::{Engine, Event, Metrics, StyledPlatform, Verdict};
@@ -28,9 +28,13 @@ struct App {
 
 impl App {
     fn open(source: &str) -> Self {
-        let plan = contract::compile(source).unwrap();
         let mut inputs = host(VIEWPORT);
         inputs.platform = Box::new(Lines);
+        Self::with_host(source, inputs)
+    }
+
+    fn with_host(source: &str, inputs: exact_core_engine::HostInputs) -> Self {
+        let plan = contract::compile(source).unwrap();
         let mut engine = CoreEngine::new(&plan, 1, inputs).unwrap();
         engine.open("/").unwrap();
         let mut app = App {
@@ -633,4 +637,202 @@ fn a_box_with_a_width_of_its_own_chooses_inside_a_version_at_once() {
     assert_eq!(app.shown(&["wide", "fits", "last"]), ["fits"]);
     let below = app.node("below");
     assert_eq!(app.scene.item(below).unwrap().node.y, 10.);
+}
+
+#[test]
+fn vertical_uses_the_width_of_the_message_and_the_height_left_by_the_button() {
+    // At 80 points the message takes two lines of 16. The picture and gap need 72 more.
+    let mut app = App::with_host(
+        r#"component App:
+  state message = "abcdefghij-klmnopqrs"
+  state wide = 80
+  state size = 16
+  state tall = 144
+  state footer = 40
+  action narrow:
+    wide = 79
+  action widen:
+    wide = 80
+  action large:
+    size = 20
+  action small:
+    size = 16
+  action shrink:
+    tall = 60
+  action restore:
+    tall = 144
+  action next:
+    footer = (footer == 40 ? 41 : 40)
+  view:
+    view:
+      column height=tall width=wide:
+        view -exact-view-that-fits="vertical" flex=1 min-height=0 testId="box":
+          column gap=8 testId="full":
+            image "symbol:star" alt="" width=64 height=64
+            text message font-size=size testId="message"
+          scroll testId="short":
+            text message font-size=size testId="body"
+        button "Continue" press=next height=footer testId="next"
+      button "Narrow" press=narrow testId="narrow"
+      button "Widen" press=widen testId="widen"
+      button "Larger" press=large testId="large"
+      button "Smaller" press=small testId="small"
+      button "Shrink" press=shrink testId="shrink"
+      button "Restore" press=restore testId="restore"
+"#,
+        host(VIEWPORT),
+    );
+    let button = app.node("next");
+    let height = |app: &mut App, id| {
+        let node = app.node(id);
+        app.scene.item(node).unwrap().node.height
+    };
+    assert_eq!(app.shown(&VERSIONS), ["full"]);
+    assert_eq!(height(&mut app, "message"), 32.);
+    for (action, shown, room) in [
+        ("next", "short", 103.),
+        ("next", "full", 104.),
+        ("narrow", "short", 104.),
+        ("widen", "full", 104.),
+        ("large", "short", 104.),
+        ("small", "full", 104.),
+        ("large", "short", 104.),
+        ("shrink", "short", 20.),
+        ("small", "short", 20.),
+        ("restore", "full", 104.),
+    ] {
+        app.press(action);
+        assert_eq!(app.shown(&VERSIONS), [shown], "{action}");
+        assert_eq!(app.node("next"), button);
+        assert_eq!(height(&mut app, "box"), room, "{action}");
+        assert_eq!(height(&mut app, shown), room, "{action}");
+        if room == 20. {
+            assert!(height(&mut app, "body") > room);
+        }
+    }
+}
+
+#[test]
+fn vertical_counts_margins_inside_the_padding_and_keeps_the_last_resort() {
+    let mut app = App::open(
+        r#"component App:
+  state tall = 60
+  action less:
+    tall = tall - 1
+  view:
+    column:
+      view -exact-view-that-fits="vertical" height=tall padding=5 box-sizing="border-box":
+        view -exact-view-that-fits="horizontal" width=80 margin-top=2 margin-bottom=3 testId="first":
+          view width=100 height=70
+          view height=45
+        view height=49 testId="second"
+        view height=80 testId="last"
+      button "Less" press=less testId="less"
+"#,
+    );
+    // The inner box chooses the 45-point version. Its margins bring the total to 50.
+    let ids = ["first", "second", "last"];
+    assert_eq!(app.shown(&ids), ["first"]);
+    walk(
+        &mut app,
+        &ids,
+        &[("less", &["second"]), ("less", &["last"])],
+    );
+}
+
+#[test]
+fn vertical_measuring_three_versions_leaves_the_other_panel_its_share() {
+    let mut app = App::open(
+        r#"component App:
+  state wide = 100
+  state limit = 40
+  action grow:
+    wide = 150
+    limit = 100
+  action shrink:
+    limit = 40
+  view:
+    view:
+      column height=200 width=wide:
+        view -exact-view-that-fits="vertical" max-height=limit flex-shrink=0:
+          view height=80 testId="art"
+          view height=60 testId="small"
+          view height=20 testId="last"
+        view -exact-view-that-fits="vertical" flex=1 min-height=0 testId="box":
+          view height=120 testId="full"
+          view height=20 testId="short"
+      button "Grow" press=grow testId="grow"
+      button "Shrink" press=shrink testId="shrink"
+"#,
+    );
+    let ids = ["art", "small", "last", "full", "short"];
+    assert_eq!(app.shown(&ids), ["last", "full"]);
+    app.press("grow");
+    let node = app.node("box");
+    assert_eq!(app.scene.item(node).unwrap().node.height, 120.);
+    assert_eq!(app.shown(&ids), ["art", "full"]);
+    // Only the limit changes on the second growth.
+    walk(
+        &mut app,
+        &ids,
+        &[("shrink", &["last", "full"]), ("grow", &["art", "full"])],
+    );
+}
+
+#[test]
+fn vertical_resolves_percentages_and_nested_boxes_at_the_offered_height() {
+    let mut app = App::open(
+        r#"component App:
+  state tall = 120
+  action shrink:
+    tall = 60
+  action grow:
+    tall = 80
+  view:
+    column:
+      column height=tall:
+        view -exact-view-that-fits="vertical" flex=1 min-height=0:
+          view height=100 testId="art"
+          scroll testId="port":
+            view height=500
+          view height=10 testId="last"
+      view -exact-view-that-fits="vertical" height=tall:
+        view -exact-view-that-fits="vertical" height="100%":
+          view height=80 testId="full"
+          view height=20 testId="short"
+        view height=20 testId="outer"
+      button "Grow" press=grow testId="grow"
+      button "Shrink" press=shrink testId="shrink"
+"#,
+    );
+    let ids = ["art", "port", "last", "full", "short", "outer"];
+    assert_eq!(app.shown(&ids), ["art", "full"]);
+    app.press("shrink");
+    assert_eq!(app.shown(&ids), ["port", "short"]);
+    app.press("grow");
+    assert_eq!(app.shown(&ids), ["port", "full"]);
+}
+
+#[test]
+fn vertical_maximum_contains_margins_and_leaves_percentage_height_to_content() {
+    let mut app = App::open(
+        r#"component App:
+  view:
+    view:
+      view -exact-view-that-fits="vertical" max-height=100 testId="panel":
+        view height="100%" testId="percent":
+          view height=50
+        view height=60 testId="middle"
+        view height=20 testId="last"
+      view -exact-view-that-fits="vertical" max-height=100 testId="bare":
+        view height=80 margin-top=10 margin-bottom=10 testId="art"
+        view height=20 testId="small"
+"#,
+    );
+    let ids = ["percent", "middle", "last", "art", "small"];
+    assert_eq!(app.shown(&ids), ["percent", "art"]);
+    for (id, height) in [("panel", 50.), ("percent", 50.), ("bare", 100.)] {
+        let node = app.node(id);
+        assert_eq!(app.scene.item(node).unwrap().node.height, height, "{id}");
+    }
 }

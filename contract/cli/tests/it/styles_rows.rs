@@ -1266,6 +1266,7 @@ fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_ou
             format!("view display=(on ? \"block\" : \"none\") {fits}"),
         ),
         ("", "view -exact-view-that-fits=\"none\"".into()),
+        ("", "view -exact-view-that-fits=\"vertical\"".into()),
         (style, "view class=Fits".into()),
     ] {
         let compiled = compile(head, &tag);
@@ -1301,7 +1302,7 @@ fn only_a_block_can_show_the_first_version_that_fits_and_its_value_is_written_ou
         ),
         (
             "",
-            "view -exact-view-that-fits=\"vertical\"".into(),
+            "view -exact-view-that-fits=\"both\"".into(),
             "takes the literal",
         ),
         ("", "view view-that-fits=\"horizontal\"".into(), NAME),
@@ -1337,5 +1338,67 @@ fn a_table_shows_the_first_version_that_fits_only_inside_a_block() {
         assert_eq!(error.id, "lower-attr-tag", "{tag}: {error}");
         let says = format!("does not work on a `{tag}`; put it on a `view`");
         assert!(error.message.contains(&says), "{tag}: {error}");
+    }
+}
+
+#[test]
+fn only_an_unsized_scroll_in_a_bounded_vertical_box_gets_its_height() {
+    for (axis, panel, scroll) in [
+        ("horizontal", " height=50", ""),
+        ("vertical", "", ""),
+        ("vertical", " height=50", " height=\"auto\""),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    view -exact-view-that-fits="{axis}"{panel}:
+      view height=100
+      scroll{scroll}:
+        view height=500
+"#
+        );
+        assert_eq!(
+            contract::compile(&source).unwrap_err().id,
+            "lower-scroll-unbounded",
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn a_flex_panel_only_sizes_its_scroll_in_a_bounded_column() {
+    let flex = "flex=1 min-height=0";
+    for (parent, panel, bounded) in [
+        ("column", flex, false),
+        ("view", flex, false),
+        ("row height=240", flex, false),
+        ("column height=240", "flex=1", false),
+        (
+            "column height=240",
+            "flex-grow=1 flex-shrink=0 min-height=0",
+            false,
+        ),
+        ("column height=240", flex, true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    {parent}:
+      view -exact-view-that-fits="vertical" {panel}:
+        view height=300
+        scroll:
+          view height=500
+"#
+        );
+        let result = contract::compile(&source);
+        if bounded {
+            result.unwrap();
+        } else {
+            assert_eq!(
+                result.err().map(|e| e.id).as_deref(),
+                Some("lower-scroll-unbounded"),
+                "{source}"
+            );
+        }
     }
 }

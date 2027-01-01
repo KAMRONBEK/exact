@@ -396,3 +396,144 @@ test('an embedded module that has ended leaves no listener', async () => {
     await page.context().close();
   }
 }, 60000);
+
+test('vertical fits the wrapped message above the focused button', () => open('vertical', `component App:
+  state large = false
+  state message = "We need your permission to continue. Check the settings on this device."
+  action resize:
+    large = !large
+  view:
+    column height="100dvh":
+      view -exact-view-that-fits="vertical" flex=1 min-height=0 testId="box" padding=5 box-sizing="border-box":
+        column gap=8 testId="full":
+          view width=64 height=64
+          text message font-size=(large ? 32 : 16) testId="label"
+        scroll testId="short":
+          text message font-size=(large ? 32 : 16)
+      button "Continue" height=40 press=resize testId="next"
+`, [], async page => {
+  const button = page.getByTestId('next');
+  await button.focus();
+  const check = async (width, height, version) => {
+    await page.setViewportSize({ width, height });
+    await frames(page);
+    expect(await shown(page, 'full', 'short'), `${width} × ${height}`).toEqual([version]);
+    expect(await button.evaluate(node => node === document.activeElement)).toBe(true);
+  };
+  await check(280, 500, 'full');
+  const natural = await page.getByTestId('full').evaluate(node => Math.ceil(node.getBoundingClientRect().height));
+  const fits = natural + 10 + 40;
+  await check(280, fits, 'full');
+  await check(280, fits - 1, 'short');
+  await check(160, fits, 'short');
+  await check(280, fits, 'full');
+  await button.press('Enter');
+  await check(280, fits, 'short');
+  await check(280, 90, 'short');
+  const port = await page.getByTestId('short').evaluate(node => {
+    node.scrollTop = 10;
+    return [node.clientHeight, node.scrollTop];
+  });
+  expect(port).toEqual([40, 10]);
+  await button.press('Enter');
+  await check(280, fits, 'full');
+  expect(await page.evaluate(() => [window.wrong, window.changes])).toEqual([[], 4]);
+}), 60000);
+
+test('vertical versions use the panel height for scrolling and nested choices', () => open('vertical-nested', `component App:
+  state tall = 60
+  state first = 80
+  action grow:
+    tall = 80
+  action change:
+    first = 81
+  view:
+    column:
+      view -exact-view-that-fits="vertical" height=tall:
+        view height=100 testId="art"
+        scroll testId="port":
+          view height=500
+        view height=10 testId="last"
+      view -exact-view-that-fits="vertical" height=tall:
+        view -exact-view-that-fits="vertical" height="100%":
+          view height=first testId="full"
+          view height=20 testId="short"
+        view height=20 testId="outer"
+      button "Grow" press=grow testId="to-grow"
+      button "Change" press=change testId="to-change"
+`, [], async page => {
+  const ids = ['art', 'port', 'last', 'full', 'short', 'outer'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['port', 'short']);
+  await press(page, 'grow');
+  expect(await shown(page, ...ids)).toEqual(['port', 'full']);
+  await press(page, 'change');
+  expect(await shown(page, ...ids)).toEqual(['port', 'short']);
+  expect(await page.getByTestId('port').evaluate(node => [node.clientHeight, node.scrollHeight])).toEqual([80, 500]);
+}), 60000);
+
+test('vertical compares the margin box to the content height', () => open('vertical-margins', `component App:
+  state tall = 50
+  action less:
+    tall = tall - 1
+  view:
+    column:
+      view -exact-view-that-fits="vertical" height=tall padding=5 box-sizing="content-box":
+        view height=45 margin-top=2 margin-bottom=3 testId="first"
+        view height=49 testId="second"
+        view height=80 testId="last"
+      view -exact-view-that-fits="vertical" height=tall testId="plain":
+        view height=45 margin-top=2 margin-bottom=3 testId="full"
+        view height=10 testId="short"
+      button "Less" press=less testId="to-less"
+`, [], async page => {
+  const ids = ['first', 'second', 'last', 'full', 'short'];
+  await frames(page);
+  expect(await shown(page, ...ids)).toEqual(['first', 'full']);
+  expect(await page.getByTestId('plain').evaluate(node => node.firstElementChild.getBoundingClientRect().top - node.getBoundingClientRect().top)).toBe(2);
+  await press(page, 'less');
+  expect(await shown(page, ...ids)).toEqual(['second', 'short']);
+  await press(page, 'less');
+  expect(await shown(page, ...ids)).toEqual(['last', 'short']);
+}), 60000);
+
+test('a resized inner box changes the vertical choice around it', () => open('vertical-ancestor', `component App:
+  view:
+    view -exact-view-that-fits="vertical" height=60:
+      view -exact-view-that-fits="vertical" height=50 testId="full":
+        view height=45
+        view height=10
+      view height=20 testId="short"
+`, [], async page => {
+  await frames(page);
+  expect(await shown(page, 'full', 'short')).toEqual(['full']);
+  await page.addStyleTag({ content: '[data-testid=full]{height:70px!important}' });
+  await frames(page);
+  expect(await shown(page, 'full', 'short')).toEqual(['short']);
+}), 60000);
+
+test('vertical maximum height keeps margins inside and lets percentages follow content', () => open('vertical-limit', `component App:
+  state limit = 100
+  action resize:
+    limit = (limit == 100 ? 99 : 100)
+  view:
+    view:
+      view -exact-view-that-fits="vertical" max-height=limit testId="box":
+        view height=80 margin-top=10 margin-bottom=10 testId="full"
+        view height=20 testId="short"
+      view -exact-view-that-fits="vertical" max-height=limit:
+        view height="100%" testId="percent":
+          view height=50
+        view height=60
+        view height=20
+      button "Resize" press=resize testId="to-resize"
+`, [], async page => {
+  await frames(page);
+  const height = id => page.getByTestId(id).evaluate(n => n.clientHeight);
+  const sizes = () => Promise.all([height('box'), height('full'), height('short'), height('percent')]);
+  const initial = await sizes();
+  await press(page, 'resize');
+  const smaller = await sizes();
+  await press(page, 'resize');
+  expect([initial, smaller, await sizes()]).toEqual([[100, 80, 0, 50], [20, 0, 20, 50], [100, 80, 0, 50]]);
+}), 60000);

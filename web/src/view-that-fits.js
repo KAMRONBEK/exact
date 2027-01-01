@@ -1,5 +1,5 @@
 {
-// A box shows the first of its children that fits its width, or else the last one. Its own natural
+// A box shows the first of its children that fits, or else the last one. Its own natural
 // width is that of the first child, so its width never depends on the choice.
 const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits',apart='dialog,[popover]',known=new Map(),
   // What a turn writes to a box, its attributes and its style, holds nothing of this script: the
@@ -10,17 +10,23 @@ const root=/*root*/null,name='data-exact-view-that-fits',shown='data-exact-fits'
 // Forgets the changes that this script makes. A page that never changes has no need of it.
 let settle=()=>{};
 const px=value=>parseFloat(value)||0;
-function width(box){
+const edges=s=>px(s.paddingTop)+px(s.paddingBottom)+px(s.borderTopWidth)+px(s.borderBottomWidth);
+function outerHeight(version){
+  const s=getComputedStyle(version);
+  return px(s.height)+(s.boxSizing==='border-box'?0:edges(s))+px(s.marginTop)+px(s.marginBottom);
+}
+function room(box,vertical){
   const style=getComputedStyle(box);
+  if(vertical)return px(style.height)-(style.boxSizing==='border-box'?edges(style):0);
   return px(style.width)-(style.boxSizing==='border-box'?
     px(style.paddingLeft)+px(style.paddingRight)+px(style.borderLeftWidth)+px(style.borderRightWidth):0);
 }
-// What the choice depends on besides the contents: the width of the box and of the window, and the
-// font that the versions inherit.
+// A vertical choice also depends on width, since it determines where text wraps.
+const vertical=box=>box.getAttribute(name)==='vertical';
 function around(box){
   if(!box.getClientRects().length)return '';
   const {fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing}=getComputedStyle(box);
-  return [width(box),innerWidth,fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing].join();
+  return [room(box,false),vertical(box)&&room(box,true),innerWidth,innerHeight,fontFamily,fontSize,fontWeight,fontStyle,fontStretch,letterSpacing,wordSpacing].join();
 }
 const moved=box=>box.isConnected&&around(box)!==known.get(box).around;
 const depth=box=>{let n=0;while(box=box.parentElement)n++;return n;};
@@ -41,7 +47,7 @@ function choose(box,at){
 // Lays the boxes out no more often than they are nested, however many there are.
 function fit(boxes){
   const levels=[];
-  for(const box of boxes)(levels[depth(box)]??=[]).push({box});
+  for(const box of boxes)(levels[depth(box)]??=[]).push({box,vertical:vertical(box)});
   // A box in a version that is not on screen gets its boxes when the box around it measures. One
   // that is hidden for another reason has none.
   const order=levels.filter(Boolean).map(level=>{
@@ -60,31 +66,49 @@ function fit(boxes){
     }
     for(const {box,widths} of level)known.get(box).rule.style.setProperty(intrinsic,(widths[0]??0)+'px','important');
   }
+  // In block flow a percentage height follows the panel only when its height is definite.
+  // A nested choice can change a version's height, so read the inner boxes first.
   for(const level of order.reverse()){
-    for(const item of level)choose(item,0);
-    for(const {box} of level)box.removeAttribute(measuring);
-    // A choice can add or remove a scrollbar. A box then only goes on to a later version, so that
-    // it cannot alternate between two. One that has not come to rest after eight layouts shows its
-    // last version, as in the shared engine.
-    for(let more=true,left=8;more;left--){
-      const next=level.map(({box,widths,versions,at})=>{
-        const room=width(box)+.02,first=widths.findIndex(natural=>natural<=room);
-        return Math.max(at,Math.min(first<0?1e9:first,versions.length-1));
-      });
-      more=false;
-      level.forEach((item,i)=>{
-        if(next[i]>item.at){
-          choose(item,left>1?next[i]:item.versions.length-1);
-          more=true;
-        }
-      });
-    }
+    for(const item of level)if(item.vertical)item.box.setAttribute(measuring,'h');
+    show(level.filter(item=>!item.vertical));
+  }
+  for(const level of order.reverse()){
+    const rows=level.filter(item=>item.vertical);
+    for(const item of rows)item.heights=item.versions.map(outerHeight);
+    show(rows);
+  }
+}
+function show(level){
+  for(const item of level)choose(item,0);
+  for(const {box} of level)box.removeAttribute(measuring);
+  // A choice can add or remove a scrollbar. A box then only goes on to a later version, so that
+  // it cannot alternate between two. One that has not come to rest after eight layouts shows its
+  // last version, as in the shared engine.
+  for(let more=true,left=8;more;left--){
+    const next=level.map(({box,widths,heights,vertical,versions,at})=>{
+      const limit=room(box,vertical)+.02,first=(heights??widths).findIndex(natural=>natural<=limit);
+      return Math.max(at,Math.min(first<0?1e9:first,versions.length-1));
+    });
+    more=false;
+    level.forEach((item,i)=>{
+      if(next[i]>item.at){
+        choose(item,left>1?next[i]:item.versions.length-1);
+        more=true;
+      }
+    });
   }
 }
 function refit(boxes,observing=now=>now()){
-  // A choice can show or hide the boxes inside the versions, so they choose with it.
+  // A resized child can change which version fits a vertical ancestor. Every box that
+  // ancestor might reveal has to choose in the same frame.
   const changed=new Set(boxes);
-  boxes=[...known.keys()].filter(box=>box.isConnected&&box.hasAttribute(name)&&(changed.has(box)||boxes.some(outer=>outer.contains(box))));
+  for(const box of boxes)for(let p=box.parentElement;p;p=p.parentElement)
+    if(known.has(p)&&vertical(p))changed.add(p);
+  boxes=[...known.keys()].filter(box=>{
+    if(!box.isConnected||!box.hasAttribute(name))return false;
+    for(let p=box;p;p=p.parentElement)if(changed.has(p))return true;
+    return false;
+  });
   if(!boxes.length)return;
   const sheets=root.getRootNode().adoptedStyleSheets;
   if(!sheets.includes(sheet))sheets.push(sheet);
