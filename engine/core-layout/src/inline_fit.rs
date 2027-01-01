@@ -5,7 +5,7 @@ use exact_core::layout_seam::{
     MeasureFont, Measurement, OwnedTextRun, TextMeasurer, TextSource, FIELD_SAMPLES,
 };
 use exact_text::{
-    items::Items,
+    items::{ItemKind, Items},
     lines::{Line, Prepared, Settings},
 };
 
@@ -50,9 +50,26 @@ fn lines_in(
         None => vec![hyphens::divided_text(text, (divide, rows.language))],
     });
     for (number, run) in runs.iter().enumerate() {
-        let text = divided.as_ref().map_or(&run.text, |it| &it[number]);
-        items.push_text(text, at, styles.len());
-        at += text.len();
+        let text = divided.as_ref().map_or(laid_text(run), |it| &it[number]);
+        let end = at + text.len();
+        match run
+            .image
+            .map(|sides| sides.map(|v| LayoutUnit::from_raw((v * 64.) as i32)))
+        {
+            Some([width, height]) => {
+                let image = ItemKind::AtomicInline {
+                    node: NodeKey::default(),
+                    width,
+                    height,
+                    baseline: height,
+                    vertical_align: VerticalAlign::Baseline,
+                    out_of_flow: false,
+                };
+                items.push(image, at..end, styles.len());
+            }
+            None => items.push_text(text, at, styles.len()),
+        }
+        at = end;
         styles.push(run_text_style(
             &styles[0],
             run,

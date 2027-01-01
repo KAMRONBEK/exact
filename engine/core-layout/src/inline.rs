@@ -122,11 +122,18 @@ impl InlineState {
 /// its element and after it at the end side (CSS 2.2 §8.6).
 #[cfg(exact_run_room)]
 fn run_box(plain: &Rc<BoxStyle>, run: &OwnedTextRun) -> Rc<BoxStyle> {
-    if run.room == [0.; 2] {
+    let mut room = run.room;
+    if room == [0.; 2] && run.image.is_none() {
         return plain.clone();
     }
     let mut style = BoxStyle::clone(plain);
-    let [mut left, mut right] = run.room.map(LengthValue::Px);
+    if let Some([width, height]) = run.image {
+        // A box without lines stands on the baseline (CSS 2.2 §10.8.1).
+        style.display = Display::InlineBlock;
+        style.size = [width, height].map(LengthValue::Px);
+        room[0] -= width;
+    }
+    let [mut left, mut right] = room.map(LengthValue::Px);
     if run.turned {
         style.writing.direction = Direction::Rtl;
         (left, right) = (right, left);
@@ -463,9 +470,26 @@ fn font_style(font: FontSize, typo: &TypographyRows, lang: Lang) -> TextStyle {
     }
 }
 
+/// The text of a run in the engine's lines, where an image takes one byte. As it collapses, the box
+/// of the image has no line.
+fn laid_text(run: &OwnedTextRun) -> &str {
+    match run.image {
+        Some(_) => " ",
+        None => &run.text,
+    }
+}
+
 /// Build a `TextStyle` for one styled span inside a multi-run Tier-2 paragraph. The core has
 /// given the run what it inherits, so an unset property here is its initial value.
 fn run_text_style(base: &TextStyle, run: &OwnedTextRun, lang: Lang) -> TextStyle {
+    if run.image.is_some() {
+        // Whether a line can break beside it is up to the paragraph (CSS Text 3 §5.1). A layout is
+        // kept when only the text style of the elements around an image changes.
+        return TextStyle {
+            white_space: WhiteSpace::Normal,
+            ..base.clone()
+        };
+    }
     let size = run.size;
     let font = if run.face.family != 0 || run.face.slant != 0 {
         face_font_id(run.face, size)
@@ -1094,8 +1118,8 @@ impl CoreLayoutDriver {
             self.job
                 .txn_set_shared_style(child, run_box(&inline.inline_box, run));
             let divided = divided.as_mut().and_then(Iterator::next);
-            if self.job.tree().text(child) != divided.as_ref().unwrap_or(&run.text) {
-                let wanted = divided.unwrap_or_else(|| run.text.clone());
+            if self.job.tree().text(child) != divided.as_deref().unwrap_or(laid_text(run)) {
+                let wanted = divided.unwrap_or_else(|| laid_text(run).into());
                 self.job.txn_set_text(child, wanted);
             }
         }
@@ -1303,7 +1327,7 @@ impl CoreLayoutDriver {
             run_styles.reserve_exact(runs.len());
             for run in runs.iter() {
                 let start = owned_source.len();
-                owned_source.push_str(&run.text);
+                owned_source.push_str(laid_text(run));
                 run_styles.push(RunPresentation {
                     range: start..owned_source.len(),
                     size: run.size,

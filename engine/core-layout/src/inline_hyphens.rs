@@ -78,7 +78,7 @@ pub(super) fn divided_runs(runs: &[OwnedTextRun], divide: Divide) -> Vec<String>
         let before = others.find_map(|it| it.text.chars().last());
         let after = runs[at + 1..].iter().find_map(|it| it.text.chars().next());
         divided(
-            &run.text,
+            laid_text(run),
             [joins(before), joins(after)],
             (divide, run.language),
         )

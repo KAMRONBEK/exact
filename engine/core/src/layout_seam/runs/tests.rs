@@ -239,6 +239,16 @@ fn an_image_in_a_paragraph_has_its_width_in_front_of_a_word_joiner() {
             .collect::<Vec<_>>()
     };
     assert_eq!(runs(&s).last().unwrap(), &("\u{2060}".into(), [12., 0.]));
+    // A host that measures the text gets a letter: on Linux it is as large as the image is high.
+    let mut list = Runs::default();
+    s.layout
+        .collect_descendant_runs(root, Ink::default(), &mut list)
+        .unwrap();
+    let run = list.list.last().unwrap();
+    assert_eq!(run.image, Some([12., 10.]));
+    let own = font_size(LayoutKind::Image, &ComputedStyle::default()).points();
+    let size = if cfg!(target_os = "linux") { 10. } else { own };
+    assert_eq!((run.size, run.leading), (size, None));
     let row = s.layout.row(image).unwrap();
     let padding = row.extended(None, &s.layout).unwrap().bounds.padding;
     assert_eq!(padding, [10 * 64, 0, 12 * 64, 12 * 64]);

@@ -122,74 +122,361 @@ fn an_empty_element_keeps_its_padding_beside_words() {
     }
 }
 
-/// An image is a word joiner with the width of the image before it.
+/// An image of 12px by `height` in a text.
+fn image(session: &mut CoreSession, text: SlotId, height: i32) -> SlotId {
+    let site = StyleSite::new(StyleIr::compile(&[]).unwrap());
+    let made = session.turn(|t| {
+        let id = t.layout_node("", Some(text), LayoutKind::Image, Default::default(), site)?;
+        for (side, points) in [(P::WIDTH, 12), (P::HEIGHT, height)] {
+            t.set_style_value(id, side, Some(StyleOperand::Value(px(points))))?;
+        }
+        Ok(id)
+    });
+    made.unwrap()
+}
+
+/// Each line of `before`, an image of 12px by 30px and `after`: its letters, where it begins, its
+/// baseline and its height.
+fn around(before: &str, after: &str, rules: &[(P, V)]) -> Vec<(String, [f32; 3])> {
+    let (mut session, root) = label_session();
+    let text = label(&mut session, root, "", rules.iter().copied());
+    label(&mut session, text, before, []);
+    let icon = image(&mut session, text, 30);
+    // As it inherits them.
+    for &(rule, value) in rules {
+        let value = Some(StyleOperand::Value(value));
+        session
+            .turn(|t| t.set_style_value(icon, rule, value))
+            .unwrap();
+    }
+    label(&mut session, text, after, []);
+    let doc = exact_scene::exgl::decode_base64(&session.glyph_lines(text).unwrap()).unwrap();
+    let places = doc.lines.iter().map(|l| [l.origin_y, l.baseline, l.height]);
+    let letters = lines(&session, text).into_iter();
+    let words = letters.map(|line| line.into_iter().map(|(letter, _)| letter).collect());
+    words.zip(places).collect()
+}
+
 #[test]
 fn an_image_takes_its_width_on_the_line() {
-    let image = |session: &mut CoreSession, text| {
-        let site = StyleSite::new(StyleIr::compile(&[]).unwrap());
-        let made = session.turn(|t| {
-            let id = t.layout_node("", Some(text), LayoutKind::Image, Default::default(), site)?;
-            for side in [P::WIDTH, P::HEIGHT] {
-                t.set_style_value(id, side, Some(StyleOperand::Value(px(12))))?;
-            }
-            Ok(id)
-        });
-        made.unwrap();
-    };
-    for (before, after, wanted) in [
-        ("a", "b", &[&[('a', 0.), ('b', 28.)][..]][..]),
-        ("", "b", &[&[('b', 12.)]]),
-        ("a", "", &[&[('a', 0.)]]),
-        // The line breaks at the space before the image.
-        (
-            "abcdefgh ",
-            "j",
-            &[
-                &[
-                    ('a', 0.),
-                    ('b', 16.),
-                    ('c', 32.),
-                    ('d', 48.),
-                    ('e', 64.),
-                    ('f', 80.),
-                    ('g', 96.),
-                    ('h', 112.),
-                ],
-                &[('j', 12.)],
-            ],
-        ),
-        // The words alone fit on one line. A joiner stays with the word before it.
-        (
-            "abcdef ghi",
-            "j",
-            &[
-                &[
-                    ('a', 0.),
-                    ('b', 16.),
-                    ('c', 32.),
-                    ('d', 48.),
-                    ('e', 64.),
-                    ('f', 80.),
-                ],
-                &[('g', 0.), ('h', 16.), ('i', 32.), ('j', 60.)],
-            ],
-        ),
+    for (sides, wanted) in [
+        ([0, 0], [('a', 0.), ('b', 28.)]),
+        ([8, 4], [('a', 0.), ('b', 40.)]),
     ] {
         let (mut session, root) = label_session();
         let text = label(&mut session, root, "", []);
-        if !before.is_empty() {
-            label(&mut session, text, before, []);
-        }
-        image(&mut session, text);
-        if !after.is_empty() {
-            label(&mut session, text, after, []);
-        }
-        let mut found = lines(&session, text);
-        for line in &mut found {
-            line.retain(|(letter, _)| *letter != '\u{2060}');
-        }
-        assert_eq!(found, wanted, "{before}|{after}");
+        label(&mut session, text, "a", []);
+        let sides = [(LEFT, px(sides[0])), (RIGHT, px(sides[1]))];
+        let element = label(&mut session, text, "", sides);
+        image(&mut session, element, 12);
+        label(&mut session, text, "b", []);
+        assert_eq!(lines(&session, text), [wanted]);
     }
+}
+
+/// The lower edge of an image is on the baseline (CSS 2.2 §10.8.1). The letters have 12.8px over it
+/// and 3.2px under it, which are rounded up to 1/64px.
+#[test]
+fn a_line_with_an_image_is_as_high_as_the_image_and_the_letters_under_it() {
+    let (high, low) = ([30., 33.203125], [12.796875, 16.015625]);
+    let justified = (P::TEXT_ALIGN, V::Keyword(4));
+    let pre_wrap = (P::WHITE_SPACE, V::Keyword(1));
+    for rules in [&[][..], &[justified], &[pre_wrap]] {
+        assert_eq!(
+            around("abcdef ", "g", rules),
+            [("abcdefg".into(), [0., high[0], high[1]])]
+        );
+        let first = ("abcdef".into(), [0., low[0], low[1]]);
+        let second = ("ghijg".into(), [low[1], high[0], high[1]]);
+        assert_eq!(around("abcdef ghij", "g", rules), [first, second]);
+    }
+
+    let (mut session, root) = label_session();
+    let text = label(&mut session, root, "", []);
+    label(&mut session, text, "a", []);
+    let icon = image(&mut session, text, 8);
+    let height = |session: &CoreSession| session.layout_output(text).unwrap().rect.height;
+    assert_eq!(height(&session), 16 * 64 + 1);
+    let (high, low) = (33 * 64 + 13, 16 * 64 + 1);
+    for (property, points, wanted) in [
+        (P::HEIGHT, 30, high),
+        (P::WIDTH, 0, high),
+        (P::HEIGHT, 8, low),
+    ] {
+        let value = Some(StyleOperand::Value(px(points)));
+        session
+            .turn(|t| t.set_style_value(icon, property, value))
+            .unwrap();
+        assert_eq!(height(&session), wanted, "{property:?} {points}");
+    }
+}
+
+/// A line may break on both sides of an image (CSS Text 3 §5.1).
+#[test]
+fn a_line_breaks_beside_an_image() {
+    let words = |before, after| -> Vec<_> {
+        let lines = around(before, after, &[]).into_iter();
+        lines
+            .map(|(letters, [.., height])| (letters, height > 33.))
+            .collect()
+    };
+    let line = |letters: &str, image| (String::from(letters), image);
+    // 8 letters, a space and the image are 156px of 165px.
+    assert_eq!(
+        words("abcdefgh ", "j"),
+        [line("abcdefgh", true), line("j", false)]
+    );
+    // 10 letters are 160px.
+    assert_eq!(
+        words("abcdefghij", "k"),
+        [line("abcdefghij", false), line("k", true)]
+    );
+}
+
+/// The break beside an image is up to the paragraph (CSS Text 3 §5.1), so the text style of an
+/// element around the image alone changes nothing, in a kept paragraph and in a new one.
+#[test]
+fn the_text_style_around_an_image_does_not_move_the_line() {
+    let anywhere = V::Keyword(2);
+    let page = |sides: [Option<V>; 2]| {
+        let (mut session, root) = label_session();
+        let wrap = |side: Option<V>| side.map(|value| (P::OVERFLOW_WRAP, value));
+        let rules = [(P::WIDTH, px(70))].into_iter().chain(wrap(sides[0]));
+        let text = label(&mut session, root, "", rules);
+        let element = label(&mut session, text, "", wrap(sides[1]));
+        image(&mut session, element, 10);
+        label(&mut session, text, "\u{a0}abc", []);
+        (session, [text, element])
+    };
+    let seen = |session: &CoreSession, text| {
+        let height = session.layout_output(text).unwrap().rect.height;
+        (lines(session, text), height)
+    };
+    for around in [None, Some(anywhere)] {
+        let (mut session, ids) = page([around, None]);
+        let before = seen(&session, ids[0]);
+        for (own, size) in [(Some(anywhere), 40), (None, 8), (Some(V::Keyword(1)), 16)] {
+            session
+                .turn(|t| {
+                    t.set_style_value(ids[1], P::OVERFLOW_WRAP, own.map(StyleOperand::Value))?;
+                    t.set_style_value(ids[1], P::FONT_SIZE, Some(StyleOperand::Value(px(size))))
+                })
+                .unwrap();
+            assert_eq!(seen(&session, ids[0]), before, "{around:?} {own:?}");
+            let (new, ids) = page([around, own]);
+            assert_eq!(seen(&new, ids[0]), before, "new, {around:?} {own:?}");
+        }
+    }
+}
+
+#[test]
+fn an_element_around_an_image_has_one_part() {
+    for (height, top) in [(8, 0.), (30, 30. - 12.796875)] {
+        let (mut session, root) = label_session_with(fragments::Square(false));
+        let text = label(&mut session, root, "", []);
+        label(&mut session, text, "z ", []);
+        let element = label(&mut session, text, "", []);
+        label(&mut session, element, "ab", []);
+        image(&mut session, element, height);
+        label(&mut session, element, "c", []);
+        let placed = session.run_fragments(text, &|id| id == element).unwrap();
+        let [part] = &placed[0].1[..] else {
+            panic!("{placed:?}")
+        };
+        let found = [part.x, part.y, part.width, part.height];
+        assert_eq!(found, [32., top - 1. / 64., 60., 16.015625], "{height}");
+    }
+}
+
+/// The padding of an element around an image and a word stays on its side. As in Chromium and Firefox.
+#[test]
+fn padding_beside_an_image_stays_on_its_side() {
+    for number in 0..4 {
+        let [rtl, first] = [1, 2].map(|bit| number & bit != 0);
+        let direction = |rtl| {
+            let direction = if rtl { Direction::Rtl } else { Direction::Ltr };
+            (P::DIRECTION, V::Direction(direction))
+        };
+        let (mut session, root) = label_session_with(fragments::Square(false));
+        let text = label(&mut session, root, "", [direction(rtl)]);
+        let rules = [direction(rtl), (LEFT, px(8)), (RIGHT, px(24))];
+        let element = label(&mut session, text, "", rules);
+        if first {
+            image(&mut session, element, 10);
+        }
+        label(&mut session, element, "a", [direction(rtl)]);
+        if !first {
+            image(&mut session, element, 10);
+        }
+        let said = format!("right to left {rtl}, image first {first}");
+        let start = if rtl { 165. - 60. } else { 0. };
+        let image_left = first != rtl;
+        let letter = start + 8. + if image_left { 12. } else { 0. };
+        assert_eq!(lines(&session, text), [[('a', letter)]], "{said}");
+        let placed = session.run_fragments(text, &|id| id == element).unwrap();
+        let part = placed[0].1[0];
+        assert_eq!([part.x, part.width], [start, 60.], "{said}");
+        assert!(part.start && part.end, "{said}");
+    }
+}
+
+/// An image past the last shown line that an edit changes is in its new size when it shows.
+#[test]
+fn a_hidden_image_follows_its_edits() {
+    let page = |clamp: Option<u32>, size: [i32; 2], first: &str| {
+        let (mut session, root) = label_session_with(fragments::Square(false));
+        let text = label(&mut session, root, "", []);
+        let clamp = clamp.map(|lines| StyleOperand::Value(V::Integer(lines)));
+        session
+            .turn(|t| t.set_style_value(text, P::LINE_CLAMP, clamp))
+            .unwrap();
+        let word = label(&mut session, text, first, []);
+        let element = label(&mut session, text, "", [(LEFT, px(16))]);
+        let icon = image(&mut session, element, size[1]);
+        let width = Some(StyleOperand::Value(px(size[0])));
+        session
+            .turn(|t| t.set_style_value(icon, P::WIDTH, width))
+            .unwrap();
+        label(&mut session, text, " bc", []);
+        (session, [text, word, element, icon])
+    };
+    let seen = |session: &mut CoreSession, [text, _, element, _]: [SlotId; 4]| {
+        let parts = session.run_fragments(text, &|id| id == element);
+        let parts = parts.unwrap().into_iter().flat_map(|(_, parts)| parts);
+        let parts: Vec<_> = parts.map(|p| [p.x, p.y, p.width]).collect();
+        let height = session.layout_output(text).unwrap().rect.height;
+        (lines(session, text), parts, height)
+    };
+    let long = "abcdefgh ijklmnop ";
+    for (clamp, size, shown_by) in [1, 2]
+        .into_iter()
+        .flat_map(|clamp| [[40, 10], [12, 30], [90, 40]].map(|size| (clamp, size)))
+        .flat_map(|(clamp, size)| [0, 1, 2].map(|by| (clamp, size, by)))
+    {
+        let said = format!("{clamp} lines, {size:?}, shown by {shown_by}");
+        let (mut session, ids) = page(Some(clamp), [12, 10], long);
+        let hidden = seen(&mut session, ids);
+        assert!(hidden.1.is_empty(), "{said}: {hidden:?}");
+        for (side, points) in [P::WIDTH, P::HEIGHT].into_iter().zip(size) {
+            let value = Some(StyleOperand::Value(px(points)));
+            session
+                .turn(|t| t.set_style_value(ids[3], side, value))
+                .unwrap();
+            assert_eq!(seen(&mut session, ids), hidden, "{said}");
+        }
+        let (now, first) = match shown_by {
+            0 => (None, long),
+            1 => (Some(3), long),
+            _ => (Some(clamp), "a "),
+        };
+        session
+            .turn(|t| {
+                t.set_text(ids[1], first)?;
+                let lines = now.map(|lines| StyleOperand::Value(V::Integer(lines)));
+                t.set_style_value(ids[0], P::LINE_CLAMP, lines)
+            })
+            .unwrap();
+        let (mut new, new_ids) = page(now, size, first);
+        let wanted = seen(&mut new, new_ids);
+        assert!(!wanted.1.is_empty(), "{said}");
+        assert_eq!(seen(&mut session, ids), wanted, "{said}");
+    }
+}
+
+/// The background goes from border to border of an element, wherever its image stands.
+#[test]
+fn the_part_of_a_padded_element_reaches_past_its_image() {
+    let border = |side, style| [(side, V::Factor(1f32.to_bits())), (style, V::Keyword(2))];
+    let edges = [
+        &[(P::PAD_LEFT, px(8)), (P::PAD_RIGHT, px(4))][..],
+        &border(P::BORDER_WIDTH_LEFT, P::BORDER_STYLE_LEFT),
+        &border(P::BORDER_WIDTH_RIGHT, P::BORDER_STYLE_RIGHT),
+    ]
+    .concat();
+    // `*` is the image, and what is in brackets is in a second element with the same edges.
+    let parts = |content: &str, rules: &[(P, V)]| {
+        let (mut session, root) = label_session_with(fragments::Square(false));
+        let text = label(&mut session, root, "", rules.iter().copied());
+        let outer = label(&mut session, text, "", edges.iter().copied());
+        let (mut within, mut boxes) = (vec![outer], vec![outer]);
+        for piece in content.split_inclusive(['*', '[', ']']) {
+            let letters = piece.trim_end_matches(['*', '[', ']']);
+            let parent = *within.last().unwrap();
+            if !letters.is_empty() {
+                label(&mut session, parent, letters, []);
+            }
+            match piece.chars().last() {
+                Some('*') => drop(image(&mut session, parent, 10)),
+                Some('[') => {
+                    let inner = label(&mut session, parent, "", edges.iter().copied());
+                    within.push(inner);
+                    boxes.push(inner);
+                }
+                Some(']') => drop(within.pop()),
+                _ => {}
+            }
+        }
+        let placed = session.run_fragments(text, &|id| boxes.contains(&id));
+        let sides = placed.unwrap().into_iter().map(|(_, parts)| {
+            let parts = parts.iter().map(|f| (f.x, f.x + f.width, f.start, f.end));
+            parts.collect::<Vec<_>>()
+        });
+        sides.collect::<Vec<_>>()
+    };
+    let whole = |left, right| vec![(left, right, true, true)];
+    assert_eq!(parts("*", &[]), [whole(1., 25.)]);
+    for content in ["*a", "a*"] {
+        assert_eq!(parts(content, &[]), [whole(1., 41.)], "{content}");
+    }
+    assert_eq!(parts("a*b", &[]), [whole(1., 57.)]);
+    assert_eq!(parts("[*]", &[]), [whole(1., 39.), whole(10., 34.)]);
+    assert_eq!(parts("[*]a", &[]), [whole(1., 55.), whole(10., 34.)]);
+    assert_eq!(parts("a[b*]", &[]), [whole(1., 71.), whole(26., 66.)]);
+    let rtl = [(
+        P::DIRECTION,
+        V::Direction(exact_core::style_ir::Direction::Rtl),
+    )];
+    for content in ["*", "*\u{5d0}", "\u{5d0}*"] {
+        let width = 24. + 16. * (content.chars().count() - 1) as f32;
+        let wanted = [whole(164. - width, 164.)];
+        assert_eq!(parts(content, &rtl), wanted, "{content}");
+    }
+    // The line breaks after the image, then before it.
+    let after = vec![(1., 149., true, false), (0., 20., false, true)];
+    assert_eq!(parts("abcdefgh*i", &[]), [after]);
+    let before = vec![(1., 153., true, false), (0., 16., false, true)];
+    assert_eq!(parts("abcdefghi*", &[]), [before]);
+}
+
+#[test]
+fn a_text_that_shrinks_has_its_image_on_the_baseline() {
+    let shaper = Rc::new(RefCell::new(fragments::Square(true)));
+    let driver = crate::with_text_fit(driver_all_with_inline(shaper)).unwrap();
+    let mut session = CoreSession::new(1);
+    session.set_layout_driver(Some(driver));
+    let space = Constraints::new(165 * 64, 600 * 64);
+    let root = session
+        .turn(|t| t.layout_node("", None, LayoutKind::Container, space, text_site([])))
+        .unwrap();
+    let rules = [
+        (P::WHITE_SPACE, V::Keyword(2)),
+        (P::TEXT_FIT, V::Factor(50_f32.to_bits())),
+    ];
+    let text = label(&mut session, root, "", rules);
+    label(&mut session, text, "abcde", []);
+    image(&mut session, text, 30);
+    label(&mut session, text, "fghij", []);
+    let doc = exact_scene::exgl::decode_base64(&session.glyph_lines(text).unwrap()).unwrap();
+    let [line] = &doc.lines[..] else {
+        panic!("{doc:?}")
+    };
+    // Ten letters and the 12px of the image, which does not shrink, fill the 165px.
+    let size = f32::from_bits(line.runs[0].size_bits);
+    assert_eq!((size, line.used), (15.296875, 164.96875));
+    assert_eq!(lines(&session, text)[0][5], ('f', 5. * size + 12.));
+    assert_eq!([line.baseline, line.height], [30., 33.0625]);
+    let height = session.layout_output(text).unwrap().rect.height;
+    assert_eq!(height as f32 / 64., line.height);
 }
 
 /// Lines that are trimmed or stand apart keep their places when an element on them has padding.
@@ -257,6 +544,24 @@ fn padding_counts_beside_and_in_justified_text() {
     assert_eq!(justified[1], second);
 }
 
+/// An image is a choice to end a line at, as a word is.
+#[test]
+fn a_balanced_text_with_images_has_lines_of_similar_length() {
+    let pictures = |rules: &[_]| {
+        let (mut session, root) = label_session();
+        let text = label(&mut session, root, "", rules.iter().copied());
+        for words in ["abc ", "d ", "ef "] {
+            label(&mut session, text, words, []);
+            image(&mut session, text, 10);
+        }
+        let lines = lines(&session, text);
+        lines.iter().map(Vec::len).collect::<Vec<_>>()
+    };
+    assert_eq!(pictures(&[]), [6, 0]);
+    // 76px and 104px. After the second image they would be 120px and 60px.
+    assert_eq!(pictures(&[(P::TEXT_WRAP_STYLE, V::Keyword(1))]), [3, 3]);
+}
+
 /// The word fits and the padding after it does not, so the line ends before the space, where no break
 /// is listed.
 #[test]
@@ -287,7 +592,9 @@ fn padding_follows_a_new_direction_of_the_text() {
         let text = label(&mut session, root, "", [direction(first)]);
         label(&mut session, text, "a", []);
         let edges = [direction(Direction::Rtl), (RIGHT, px(6))];
-        label(&mut session, text, "b", edges);
+        let element = label(&mut session, text, "", edges);
+        label(&mut session, element, "b", []);
+        image(&mut session, element, 10);
         for &turn in turns {
             let value = Some(StyleOperand::Value(V::Direction(turn)));
             session
