@@ -410,6 +410,7 @@ pub(crate) fn project(
                 });
                 let publishes_runtime = !shared.routed
                     || routes::varies(document_plan, url)
+                    || native_route::shows_context(plan, url, &runner)
                     || resource::sources::platforms(plan)
                     || window_mode::repaints(plan);
                 let activates = !census.native && publishes_runtime;

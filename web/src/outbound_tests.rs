@@ -166,15 +166,21 @@ const share=(raw,...given)=>{{turn(...given);outbound(['share',null,'Invite',raw
 share('/a',fails('AbortError'));share('/b',async()=>{{}});
 share('/c',fails('NotAllowedError'));await new Promise(r=>setTimeout(r));
 share('/d',undefined);share('/e',undefined,false);share('https://me:secret@app.example/');
+openHere(['//secret.example/']);
 console.log(said.join('\n'));"#,
         chosen(false, false)
+            + &crate::control_emission::select(
+                &super::with_address(include_str!("open-here.js")),
+                &[("answer", false), ("routed", false)],
+            )
     ));
     assert_eq!(
             String::from_utf8(said).unwrap(),
             "share did nothing. NotAllowedError: Denied\n\
              share did nothing. This browser has no share sheet. Offer copyText where canShare of exactPage() is false.\n\
              share did nothing. Call it directly from a press.\n\
-             share did nothing. Pass a whole http or https URL.\n"
+             share did nothing. Use an http or https URL or a path starting with a single /.\n\
+             openURL did nothing. Use an http or https URL or a path starting with a single /.\n"
         );
 }
 
@@ -313,7 +319,7 @@ denied Refused NotAllowedError: Permission denied
 nothing opened null
 nothing Refused undefined
 relative opened null
-relative Refused Pass a whole http or https URL.
+relative Refused Use an http or https URL or a path starting with a single /.
 late opened null
 late Refused Call it directly from a press.
 files opened null

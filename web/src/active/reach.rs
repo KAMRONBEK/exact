@@ -20,6 +20,25 @@ pub(crate) struct Reached {
     pub(crate) record: bool,
     /// The tab of a visit, or the whole visit, which leads to it.
     pub(crate) visit_tab: bool,
+    pub(crate) visit_id: bool,
+}
+
+/// Whether `codes` read more of the router than the destination of the top visit. The tab that
+/// `_context` names in an address decides the rest, and the ID of the visit.
+pub(crate) fn reads_context(plan: &Plan, codes: Vec<Code>) -> bool {
+    let Some(router) = plan.router else {
+        return false;
+    };
+    let mut reads = Reached::default();
+    visit_bodies(plan, codes, |_, ops, inputs, pending| {
+        let live = live_operations(plan, ops);
+        reads.router_reads(plan, router, &live);
+        // A state shows what it starts with, which can be a part of the router.
+        let slots = live.iter().filter(|i| i.op == Opcode::LoadSlot);
+        pending.extend(slots.map(|i| plan.slots[i.args[0] as usize].init));
+        pending.extend_from_slice(inputs);
+    });
+    reads.shows_stack() || reads.visit_id
 }
 
 pub(crate) fn reached<'a>(plan: &'a Plan) -> &'a Reached {
@@ -105,22 +124,26 @@ impl Reached {
                 O::LoadDerive => entry(plan.derives[id].ty),
                 _ => false,
             };
-            self.visit_tab |= is_visit
-                && ops.get(at + 1).is_some_and(|next| match next.op {
-                    // A function that takes the visit is inlined, and reads it from a local.
-                    O::BindLocal => {
-                        let count = |op| ops[..at].iter().filter(|i| i.op == op).count() as u64;
-                        let (bound, dropped) = (count(O::BindLocal), count(O::DropLocal));
-                        ops[at + 2..].windows(2).any(|read| {
-                            read[0].op == O::LoadLocal
-                                && read[0].args[0] + dropped == bound
-                                && (read[1].op != O::Field || read[1].args[0] == 3)
-                        })
-                    }
-                    O::Field => next.args[0] == 3,
-                    // A derive that answers the visit is followed where it is read.
-                    op => op != O::Return,
-                });
+            let reads_field = |field| {
+                is_visit
+                    && ops.get(at + 1).is_some_and(|next| match next.op {
+                        // A function that takes the visit is inlined, and reads it from a local.
+                        O::BindLocal => {
+                            let count = |op| ops[..at].iter().filter(|i| i.op == op).count() as u64;
+                            let (bound, dropped) = (count(O::BindLocal), count(O::DropLocal));
+                            ops[at + 2..].windows(2).any(|read| {
+                                read[0].op == O::LoadLocal
+                                    && read[0].args[0] + dropped == bound
+                                    && (read[1].op != O::Field || read[1].args[0] == field)
+                            })
+                        }
+                        O::Field => next.args[0] == field,
+                        // A derive that answers the visit is followed where it is read.
+                        op => op != O::Return,
+                    })
+            };
+            self.visit_id |= reads_field(0);
+            self.visit_tab |= reads_field(3);
             let is_router = match op.op {
                 O::LoadSlot => plan.slots[id].ty == ty,
                 O::LoadDerive => plan.derives[id].ty == ty,

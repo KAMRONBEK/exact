@@ -539,21 +539,6 @@ private def tabRoot (t : Table) (tab name : String) : Bool :=
     row.presentation == "peer" && row.name == name &&
       (row.parent.bind (t[·]?)).any (fun (r : RouteDecl) => r.name == tab)
 
-/-- Rewrite the top visit, keeping its id. -/
-def replace (t : Table) (r : Router) (location : String) : Verb :=
-  if r.tabs.isEmpty then «open» t r location else do
-  let d ← destination t r location
-  let index ← selected r
-  let .some tab := r.tabs[index]? | throw "router has no top"
-  let .some root := tab.stack.head? | throw "router has no top"
-  if tab.stack.length == 1 && d.name != root.name &&
-      !(tabRoot t r.tab root.name && tabRoot t r.tab d.name) then
-    throw "replace cannot change the tab's root route"
-  let .some old := tab.stack.getLast? | throw "router has no top"
-  let e : Entry := { id := old.id, name := d.name, url := d.url, tab := d.tab, params := d.params,
-                     fragment := fragmentOf location }
-  return setStack r index fun s => s.dropLast ++ [e]
-
 /-- Rewrite the visit that `target` picks from the selected stack, minting a
 fresh id when the route, any path parameter, or any declared identity query
 parameter changes (LLP 1212 D1). No pick leaves the router alone. -/
@@ -578,9 +563,20 @@ def replaceAt (t : Table) (r : Router) (location : String) (identityQueries : Li
     return setStack out index (·.set position { e with fragment })
 
 /-- Rewrite the top visit at the same stack depth. -/
-def replaceEntity (t : Table) (r : Router) (location : String) (identityQueries : List String := []) : Verb :=
+def replace (t : Table) (r : Router) (location : String) (identityQueries : List String := []) : Verb :=
   if r.tabs.isEmpty then «open» t r location else
   replaceAt t r location identityQueries fun s => if s.isEmpty then .none else .some (s.length - 1)
+
+#guard
+  let rows : Table := [{name := "home", pattern := "/"}, {name := "item", pattern := "/item", parent := some 0},
+                       {name := "help", pattern := "/help", parent := some 0}]
+  match «open» rows {} "/item" with
+  | .error _ => false
+  | .ok r =>
+    match replace rows r "/help", replace rows r "/item#part" with
+    | .ok other, .ok same =>
+      (top other).map Entry.id == some r.next && (top same).map Entry.id == (top r).map Entry.id
+    | _, _ => false
 
 /-- Rewrite `visit` below the top of the selected stack. Any other id, the
 top's included, leaves the router alone. -/

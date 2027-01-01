@@ -940,6 +940,8 @@ In Feed, use `nav = replace(nav, "/feed/new")` to change the filter and `nav = r
 
 The first tab's path must be `/`, or the app needs a `notfound` route.
 
+On the web, a link can open a page over a different tab. In the mail app, `/message/1` opens over Mail. To open it over Search, add the encoded path of that tab as `_context`. At `/message/1?_context=%2Fsearch`, `top(nav).tab` is `"search"` and `depth(nav)` is `2`.
+
 A tab bar is native on iOS and on macOS, but each asks for different content:
 
 | Host | When it draws its own control |

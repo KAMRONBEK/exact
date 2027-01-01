@@ -977,6 +977,31 @@ fn node_codes(plan: &Plan, cold: bool, stack_views: &BTreeSet<usize>) -> Vec<Cod
     codes
 }
 
+/// The code that decides what the page of `runner` shows. `navigationKey` shows nothing itself.
+pub(crate) fn shown_codes(plan: &Plan, runner: &DevStyleSnapshot) -> Vec<Code> {
+    let mut page = plan.selection();
+    page.facts.route_arms = Some(selection(plan, runner)).into();
+    let key = exact_kernel_style::PropId::NavigationKey as u16;
+    let nodes = page.nodes.iter().filter(|n| emitted_node(&page, n));
+    let mut codes: Vec<_> = nodes
+        .flat_map(|n| crate::plan::bindings(plan, &n))
+        .filter(|b| b.kind != exact_plan::BindingKind::Prop || b.id != key)
+        .map(|b| b.expr)
+        .collect();
+    let regions = plan.regions.iter();
+    codes.extend(
+        regions
+            .filter(|r| included(&page, r.parent, r.arm))
+            .flat_map(|r| [r.subject, r.key]),
+    );
+    let uses = plan.component_uses.iter();
+    codes.extend(
+        uses.filter(|u| included(&page, u.parent, u.arm))
+            .flat_map(|u| u.args.iter().map(|a| plan.arg(a).expr)),
+    );
+    codes
+}
+
 pub(crate) fn has_multi_route_guards(plan: &Plan) -> bool {
     let guards = name_guards(plan);
     guards.names.len() + guards.other.len() >= 2

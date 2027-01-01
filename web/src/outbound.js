@@ -21,7 +21,7 @@ function outbound([method,title,text,raw/*files{*/,paths/*}else{*//*}files*/],re
         return navigator.share(data);
       }):/*}else{*//*}files*/navigator.share(data)/*files{*/)/*}else{*//*}files*/./*send{*/then(()=>done?.('handoff'),e=>e?.name!=='AbortError'||done&&!/cancel/i.test(e.message)?refuse(e):done?.('cancelled'))/*}else{*/catch(e=>e.name==='AbortError'||refuse(e))/*}send*/;
     }else refuse('This browser has no share sheet. Offer copyText where canShare of exactPage() is false.');
-  }catch{refuse('Pass a whole http or https URL.');}
+  }catch{refuse('Use an http or https URL or a path starting with a single /.');}
 }
 /*send{*/// Runs within the press that sent it, while the browser still lets the page share.
 function shareStart(entry){

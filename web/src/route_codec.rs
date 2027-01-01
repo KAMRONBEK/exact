@@ -258,12 +258,15 @@ impl CodecSpec {
 
 pub(crate) fn prelude_encodes(plan: &Plan) -> bool {
     let mut routes = plan.routes.iter();
-    !plan.query_params.is_empty()
-        || plan.route_params.iter().any(|p| p.is_query)
+    declares_queries(plan)
         || !plan.redirects.is_empty()
         || crate::route_window::enabled(plan)
         || super::tab_contexts(plan)
         || routes.any(|r| r.notfound || parameterized(plan.str(r.pattern)))
+}
+
+pub(crate) fn declares_queries(plan: &Plan) -> bool {
+    !plan.query_params.is_empty() || plan.route_params.iter().any(|p| p.is_query)
 }
 
 pub(crate) fn parameterized(pattern: &str) -> bool {

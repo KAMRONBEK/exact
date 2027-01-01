@@ -792,6 +792,8 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
             "reserved",
             reads_depth && plan.facts.route_options.reserve_literals,
         ),
+        ("tab-contexts", crate::native_route::page_contexts(plan)),
+        ("context-query", codec::declares_queries(plan)),
         ("peers", has_peers(plan)),
         ("depth", reads_depth),
         ("tabs", expanded(plan)),

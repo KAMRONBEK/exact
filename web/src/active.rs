@@ -21,7 +21,7 @@ pub(crate) use operations::{
     reads_host, reads_host_or_url, reads_mutation, reads_request_state, reads_resource,
     uses_resource,
 };
-pub(crate) use reach::{reached, Reached};
+pub(crate) use reach::{reached, reads_context, Reached};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,

@@ -11,7 +11,7 @@ function openHere([raw/*answer{*/,id/*}else{*//*}answer*/]/*answer{*/,key/*}else
     /*}else{*/location.assign(url.href);
   /*}routed*/}catch{
     /*answer{*/value='failed';
-    /*}else{*//*}answer*/console.warn('openURL did nothing. Pass a whole http or https URL.');
+    /*}else{*//*}answer*/console.warn('openURL did nothing. Use an http or https URL or a path starting with a single /.');
   }
   /*answer{*/if(id!=null)focusById(id,key,node=>queueMicrotask(()=>{
     const event=new Event('change');

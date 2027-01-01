@@ -72,6 +72,8 @@ pub(super) const ANSWERS_REFUSAL: &str = "A Linux window that shows a collection
 
 pub const OPEN_REPAIR: &str = "This Linux window cannot run `openURL`. Where it takes links, put the address in `href`, which opens in the browser.";
 
+pub const OPEN_REPLY_REPAIR: &str = "Linux cannot report the result of `openURL(url, id)`. Use `openURL(url)` to open the address without a reply.";
+
 /// Ends the protocol of a presenter that runs `openURL`.
 pub const LINKS: &str = "+links";
 
@@ -251,6 +253,7 @@ pub fn unsupported(missing: &BTreeMap<String, usize>) -> String {
         "handlers.event.compositionend" => Some("Use submit instead."),
         "command.hideWindow" => Some(HIDE_REPAIR),
         "command.openURL" => Some(OPEN_REPAIR),
+        "command.openURL.reply" => Some(OPEN_REPLY_REPAIR),
         "value.prop.dropAccept" => Some(DROP_REPAIR),
         super::videos::CONTROLS => Some(super::videos::CONTROLS_REPAIR),
         _ => None,

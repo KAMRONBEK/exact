@@ -1,10 +1,123 @@
 import {expect, test} from 'bun:test';
+import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {staticPublication} from '../serve/static-publication.mjs';
 import {heading, press, prose, publishedPages, requested, rows, sections} from './support/published-pages.mjs';
 
 const {publish, published} = publishedPages();
+
+const visitFields = '${top(nav).tab} ${top(nav).id} ${depth(nav)}';
+const savedPost = '/posts/one?_context=%2Fsaved';
+for (const [mode, render, read, saved, home] of [
+  ['with the URL', '', visitFields + ' ${top(nav).url}', 'saved 2 2 ' + savedPost, 'home 3 3 /posts/one'],
+  ['without the URL', '', visitFields, 'saved 2 2', 'home 3 3'],
+  ['built ahead', ' render=build', '${top(nav).tab}', 'saved', 'home'],
+  ['from the router', '', '${nav.tab}', 'saved', 'home'],
+]) {
+  published(`a page without navigation reads the tab named by its address, ${mode}`,
+    'address-tab-' + mode, `routes nav:
+  tab home "/":
+    posts "/posts":
+      post "/posts/one"${render}
+  tab saved "/saved"
+  notfound render=build
+component App:
+  view:
+    text \`${read}\` testId="visit"
+`, savedPost, async page => {
+    const visit = () => page.getByTestId('visit').textContent();
+    expect(await visit()).toBe(saved);
+    await page.goto(new URL('/posts/one', page.url()).href);
+    expect(await visit()).toBe(home);
+  });
+}
+
+// A query in the context opens the tab again, so the page over it gets the next visit.
+for (const [mode, render, query, address, id] of [
+  ['the ID alone', '', '', savedPost, '2'],
+  ['the ID alone, built ahead', ' render=build', '', savedPost, '2'],
+  ['a tab with a query', '', ' ?q: string = ""', savedPost + '%3Fq%3D1', '3'],
+  ['a tab without its query', '', ' ?q: string = ""', savedPost, '2'],
+]) {
+  for (const session of [false, true]) {
+    published(`the visit ID of an address with a context, ${mode}, ${session ? 'with' : 'without'} a session`,
+      'address-visit-' + mode + session, `routes nav:
+  tab home "/":
+    posts "/posts":
+      post "/posts/one"${render}
+  tab saved "/saved"${query}
+  notfound render=build
+component App:
+  action follow(url: string):
+    nav = go(nav, url)
+  view:
+    column${session ? ' navigationKey=`${top(nav).id}` navigate=follow' : ''}:
+      text \`\${top(nav).id}\` testId="visit"
+${session ? '      link "Posts" href="/posts"\n' : ''}`, address, async page => {
+      expect(await page.getByTestId('visit').textContent()).toBe(id);
+    });
+  }
+}
+
+for (const [read, saved, home] of [
+  ['top(nav).tab', 'saved', 'home'],
+  ['`${top(nav).id}`', '2', '3'],
+  ['`${depth(nav)}`', '2', '3'],
+]) {
+  published(`a page built ahead shows a state that starts with ${read}`, 'address-state-' + read.replace(/\W/g, ''), `routes nav:
+  tab home "/":
+    posts "/posts":
+      post "/posts/one" render=build
+  tab saved "/saved"
+  notfound render=build
+component App:
+  state opened = ${read}
+  state count = 0
+  action next:
+    count = count + 1
+  view:
+    column:
+      text opened testId="visit"
+      if top(nav).name == "posts":
+        button "Next" press=next
+        text \`\${count}\`
+`, savedPost, async page => {
+    const visit = () => page.getByTestId('visit').textContent();
+    expect(await visit()).toBe(saved);
+    await page.goto(new URL('/posts/one', page.url()).href);
+    expect(await visit()).toBe(home);
+  });
+}
+
+test('only a page that shows its place loads a script to read its context', () => {
+  const routes = query => `routes nav:
+  tab home "/":
+    plain "/plain" render=build
+    keyed "/keyed" render=build
+    place "/place" render=build
+  tab saved "/saved"${query}
+  notfound render=build
+component App:
+  view:
+    column:
+      if top(nav).name == "plain":
+        text "Plain"
+      if top(nav).name == "keyed":
+        column navigationKey=\`\${top(nav).id}\`:
+          text "Keyed"
+      if top(nav).name == "place":
+        text \`\${top(nav).tab}\`
+`;
+  const scripted = (name, source) => {
+    const {site} = publish(name, source);
+    return ['plain', 'keyed', 'place'].filter(route =>
+      readFileSync(join(site, route, 'index.html'), 'utf8').includes('currentScript'));
+  };
+  expect(scripted('address-scripts', routes(''))).toEqual(['place']);
+  // An address cannot name a tab with a required query, which leaves no other tab to open.
+  expect(scripted('address-required', routes(' ?q: string'))).toEqual([]);
+});
 
 // Each page is built once for its path, and its address chooses another arm of an `if`.
 const arms = declared => `routes nav:

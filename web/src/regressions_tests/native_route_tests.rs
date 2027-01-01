@@ -146,7 +146,11 @@ component App:
             }
         }
     }
-    // The computed list of another tab is not on the page.
+    // The computed list of another tab is not on the page. The page of a route below a tab shows
+    // another stack when its address names another tab.
+    let context = Proof::Refused(Reason::Unproved {
+        why: "the address can open this page over another tab",
+    });
     let tabs =
         "tab other \"/other\" render=build:\n    deep \"/other/deep\" render=build\n  tab home";
     let tabs = source
@@ -159,7 +163,7 @@ component App:
     for (url, expected) in [
         ("/detail", &width),
         ("/other", &Proof::Static),
-        ("/other/deep", &Proof::Static),
+        ("/other/deep", &context),
     ] {
         let proved = prove_in(&tabs, "", computed, text, url);
         assert_eq!(proved, *expected, "{url}");

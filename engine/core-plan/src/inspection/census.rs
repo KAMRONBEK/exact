@@ -122,6 +122,10 @@ pub(super) fn count<'a, const DATA: bool, const SELECT: u32>(
     }
     let commands = SELECT & HOST_COMMANDS != 0;
     let one_way_url = commands && url_opener(host, apple, preview);
+    #[cfg(feature = "web-links")]
+    let one_way_url = one_way_url
+        || matches!(host, AdmissionHost::Portable | Gtk)
+            && links.native.is_some_and(|tables| tables.web_links);
     // Products check even scalar bodies against the evaluator they link.
     // Charge every reference when a body is shared.
     let keep_codes = links.product.is_some() && links.body.admits.is_some();

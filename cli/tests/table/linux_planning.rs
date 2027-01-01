@@ -788,6 +788,36 @@ component App:
 }
 
 #[test]
+fn linux_refuses_an_address_that_requests_a_result() {
+    let source = r#"component App:
+  action help:
+    openURL("https://help.example/")
+  action ask:
+    openURL("https://help.example/", "status")
+  action here:
+    openURL("https://help.example/", "status", target="_self")
+  view:
+    column id="status":
+      button "Help" press=help
+      button "Ask" press=ask
+      button "Here" press=here
+"#;
+    let app = br#"{"app":{"id":"org.example.help","name":"Help"}}"#;
+    let files: Files = &[("app.contract", source.as_bytes()), ("app.json", app)];
+    let (out, _) = run("exact check linux", files);
+    let key = "command.openURL.reply";
+    assert_eq!(
+        super::finding_sites(&out, key),
+        [("app.contract", 5), ("app.contract", 7)]
+    );
+    let [found] = &out.findings[..] else {
+        panic!("{:?}", out.findings)
+    };
+    let repair = found.expected.as_deref().unwrap_or_default();
+    assert!(repair.contains("Use `openURL(url)`"), "{repair}");
+}
+
+#[test]
 fn linux_names_the_source_of_each_style_and_property_it_refuses() {
     let styles = r#"style Plain:
   border="1px solid -exact-separator"
