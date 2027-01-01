@@ -396,6 +396,29 @@ component Save:
       text "Saving" animation=(saving ? "breathe 1.6s ease-in-out infinite" : "none")
 ```
 
+You can also choose between blocks, in a `derive` or in the argument of a function. Each name in the choice needs its own `keyframes`, or is `none`.
+
+```contract
+keyframes breathe:
+  50% opacity=0.4
+keyframes nudge:
+  50% translate="6px 0"
+
+fn looped(name: string) -> string = `${name} 1.6s ease-in-out infinite`
+
+component Status:
+  state late = false
+  derive motion = looped(late ? "nudge" : "breathe")
+  action toggle:
+    late = !late
+  view:
+    column padding=16 gap=12:
+      button "Change" press=toggle
+      text (late ? "Running late" : "Saving") animation=motion
+```
+
+`exact check` refuses such a choice when it contains a name without `keyframes` (`lower-animation-name`). A name from state or data is read while the app runs, and one without `keyframes` plays nothing. In a longhand, write each choice as CSS does: `animation-direction=(back ? "reverse" : "normal")`, and a time with its unit.
+
 A `translate` in a keyframe takes pixels and percentages of the box. For a distance that follows the window, bind a state to the box’s `translate`.
 
 A keyframe also takes a `transform` list. Give each stop the same functions in the same order, or `none`. Exact can split these lists into individual properties if they use only `translate()`, `rotate()` and `scale()`, each at most once and in that order. The boxes that play them must have no `transform`, `translate`, `rotate` or `scale` of their own, no `gesture` and no other animation that sets different ones. The app must also not use `reorderdrop`, `reorderFor`, `transformDragFor` or a state block that scales a named child, because each can move any box. A computed `animation`, such as a template with a duration, can name any keyframes, so an app with one keeps the list too.

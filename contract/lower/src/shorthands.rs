@@ -1135,6 +1135,19 @@ fn texts_in<'e>(
             env.pop();
             either(some?, texts_in(none, body, one, env, depth)?)?
         }
+        Expr::EnumMatch { arms, .. } => {
+            let mut out = Vec::new();
+            for arm in arms {
+                let outer = env.len();
+                if let contract_syntax::MatchPattern::Variant { bindings, .. } = &arm.pattern {
+                    env.extend(bindings.iter().map(|name| (name.as_str(), None)));
+                }
+                let texts = texts_in(&arm.body, body, one, env, depth);
+                env.truncate(outer);
+                out = either(out, texts?)?;
+            }
+            out
+        }
         Expr::Let {
             name,
             value,

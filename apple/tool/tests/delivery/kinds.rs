@@ -47,7 +47,7 @@ fn switch_update(add_input: bool) {
       input type="checkbox" switch aria-label="On"
 "#;
     let good = installed.replace("Embedded", "Updated");
-    let bad = good.replace("margin-top=24", r#"margin-top="-21474836.48%""#);
+    let bad = good.replace("margin-top=24", r#"margin-top="-33.333%""#);
     let (name, bad, reason) = if add_input {
         (
             "switch-input",
@@ -388,7 +388,7 @@ fn a_release_reads_the_first_safe_area_padding_on_the_first_launch() {
     let calc = next.replace("env(safe-area-inset-top)", "calc(33.333% + 8px)");
     let overflow = next
         .replace("padding-top", "margin-top")
-        .replace("env(safe-area-inset-top)", "-21474836.48%");
+        .replace("env(safe-area-inset-top)", "-33.333%");
     let (mut journey, origin, [damaged, unlinked, outside, good]) = install_with(
         dir.path(),
         "f3-update-lengths",

@@ -143,6 +143,13 @@ fn whole_i64(n: f64) -> bool {
 }
 /// A CSS-text row's refusal with the kernel's own reason (LLP 1077).
 fn named(e: &StyleValueError, v: &exact_kernel_style::StyleValue) -> Option<&'static str> {
+    if let (StyleValueError::OutOfRange { style }, Some(_)) = (e, crate::cx::percentage(v)) {
+        return Some(match style {
+            // A percentage of the font size, which ends where an `em` does.
+            StyleId::LineHeight => "this percentage is at most 209,715,187%",
+            _ => "this percentage is at most 21,474,836.47%",
+        });
+    }
     let exact_kernel_style::StyleValue::Text(t) = v else {
         return None;
     };
@@ -180,12 +187,10 @@ pub(crate) fn describe(e: &StyleValueError) -> String {
         ),
         StyleValueError::AutoNotAdmitted { .. } => "`auto` is not admitted here".into(),
         StyleValueError::OutOfRange { style: StyleId::FontWeight } => "a weight is a whole number from 1 to 1000".into(),
-        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels".into(),
-        StyleValueError::OutOfRange {
-            style: StyleId::RowGap | StyleId::ColumnGap | StyleId::LineHeight
-                | StyleId::BorderWidthTop | StyleId::BorderWidthRight
-                | StyleId::BorderWidthBottom | StyleId::BorderWidthLeft,
-        } => "this length is at most 33,554,430 pixels".into(),
+        StyleValueError::OutOfRange { style: StyleId::FontSize } => "a font size is at most 3,355,443 pixels (209,715rem)".into(),
+        StyleValueError::OutOfRange { style } if crate::cx::ends_at_length(*style) => {
+            "this length is at most 33,554,430 pixels (2,097,151rem)".into()
+        }
         StyleValueError::OutOfRange { .. } => "out of the row's range".into(),
         StyleValueError::BadColor { .. } => "a color is a CSS colour: hex, `rgb()`, `hsl()`, `hwb()`, a named colour, `transparent`, or one in its own space: `color(display-p3 1 0 0)`, `oklch()`, `oklab()`, `lab()`, `lch()` — `light-dark(a, b)` of two, a role (`\"-exact-secondary-label\"`, `\"CanvasText\"`), or `-exact-platform-color(ios <name>Color, …, <fallback>)` written whole as a string literal".into(),
         StyleValueError::BadShapeOutside { .. } => "expected none, circle(), ellipse(), inset() with one round radius, or polygon() with at most 64 vertices; lengths are points/px or percentages".into(),
@@ -745,7 +750,7 @@ fn style_value(
         if syntax == StyleSyntax::IntrinsicHeight
             && !matches!(
                 value,
-                Expr::Ternary(..) | Expr::Match { .. } | Expr::Let { .. }
+                Expr::Ternary(..) | Expr::Match { .. } | Expr::EnumMatch { .. } | Expr::Let { .. }
             )
         {
             crate::containment::check_contain_intrinsic_height_leaf(value, &a.name, span)?;
@@ -1111,6 +1116,7 @@ fn css_wide_branches(e: &Expr, rows: &[StyleId]) -> bool {
         Expr::Match { some, none, .. } => {
             css_wide_branches(some, rows) && css_wide_branches(none, rows)
         }
+        Expr::EnumMatch { arms, .. } => arms.iter().all(|arm| css_wide_branches(&arm.body, rows)),
         Expr::Let { body, .. } | Expr::Typed(body, _, _) => css_wide_branches(body, rows),
         _ => false,
     }
@@ -1196,6 +1202,7 @@ fn computed_string_arm<'a>(
         {
             None
         }
+        Expr::EnumMatch { .. } if css_wide_branches(e, rows) => None,
         _ => match scope.probe(e, shapes) {
             Ok(Ty::String | Ty::Enum(_)) => Some(e.span()),
             Err(("type-branches", span)) => Some(span),

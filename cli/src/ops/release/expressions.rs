@@ -295,7 +295,7 @@ fn ios_update_checks_target_admission_even_when_the_build_has_a_length_reader() 
     let check = |p: &exact_plan::Plan| build.verify(&bootstrap, &[], &p.encode());
     check(&plan(r#""-21474836.47%""#)).unwrap();
     let mut refused = 0;
-    for value in [r#""-21474836.48%""#, "-1e38", "1e38"] {
+    for value in [r#""-33.333%""#, "-1e38", "1e38"] {
         let mut candidate = plan(value);
         let index = candidate.bindings.iter().position(|b| b.written).unwrap();
         for id in StyleId::ALL {

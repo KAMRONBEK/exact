@@ -253,6 +253,150 @@ component Card(v: string)
     }
 }
 
+/// An animation that a choice picks: its source, and where `written` last stands in it.
+fn chosen(declared: &str, attrs: &str, written: &str) -> (String, (u32, u32)) {
+    let source = format!(
+        "keyframes breathe\n  from opacity=0\nenum Kind = One | Two\nfn timed(name: string) -> string = `${{name}} 1s`\nfn pick(on: bool) -> string = on ? \"breathe 1s\" : \"pulse 1s\"\nfn plain(name: string) -> string = name == \"still\" ? \"none\" : `${{name}} 1s`\nfn way(on: bool) -> number = on ? 0 : 2\ncomponent App\n  state on = true\n  state kind = Kind.One\n{declared}  view\n    text \"a\" {attrs}\n"
+    );
+    let (before, _) = source.rsplit_once(written).unwrap();
+    let line = before.matches('\n').count() as u32 + 1;
+    let col = before.rsplit('\n').next().unwrap().len() as u32 + 1;
+    (source, (line, col))
+}
+
+#[test]
+fn a_chosen_animation_without_keyframes_is_refused_where_its_name_is_written() {
+    for (declared, attrs, written) in [
+        (
+            "",
+            "animation=timed(on ? \"breathe\" : \"pulse\")",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation=timed(match kind { case One => \"breathe\", case Two => \"pulse\" })",
+            "\"pulse\"",
+        ),
+        ("  derive d = pick(on)\n", "animation=d", "pick(on)"),
+        (
+            "  derive d = on ? \"breathe 1s\" : \"pulse 1s\"\n",
+            "animation=d",
+            "\"pulse 1s\"",
+        ),
+        (
+            "  derive name = on ? \"breathe\" : \"pulse\"\n  derive d = timed(name)\n",
+            "animation=d",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"breathe\" : \"pulse\")",
+            "\"pulse\"",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(match kind { case One => \"breathe\", case Two => \"pulse\" })",
+            "\"pulse\"",
+        ),
+    ] {
+        let (source, place) = chosen(declared, attrs, written);
+        let error = contract::compile(&source).expect_err(&source);
+        assert_eq!(
+            (error.id.as_str(), error.span.line, error.span.col),
+            ("lower-animation-name", place.0, place.1),
+            "{source}"
+        );
+        assert!(error.message.contains("names `pulse`"), "{error}");
+    }
+    for (declared, attrs) in [
+        ("", "animation=timed(on ? \"breathe\" : \"none\")"),
+        ("", "animation=plain(on ? \"still\" : \"breathe\")"),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"breathe\" : \"none\")",
+        ),
+        (
+            "",
+            "animation-duration=\"1s\" animation-name=(on ? \"'breathe'\" : \"none\")",
+        ),
+        (
+            "  derive name = on ? \"breathe\" : \"none\"\n  derive d = timed(name)\n",
+            "animation=d",
+        ),
+        ("  state name = \"breathe\"\n", "animation=timed(name)"),
+    ] {
+        booted(&chosen(declared, attrs, attrs).0);
+    }
+}
+
+#[test]
+fn each_arm_of_a_computed_longhand_is_checked_as_a_literal() {
+    for (declared, longhand, written, says) in [
+        (
+            "",
+            "animation-direction=(on ? \"reverse\" : 2)",
+            "2",
+            "`2` is not a direction: normal, reverse, alternate or alternate-reverse",
+        ),
+        (
+            "",
+            "animation-direction=(on ? \"reverse\" : \"back\")",
+            "\"back\"",
+            "`back` is not a direction",
+        ),
+        (
+            "",
+            "animation-direction=way(on)",
+            "way(on)",
+            "is not a direction",
+        ),
+        (
+            "  derive d = on ? 7 : 2\n",
+            "animation-direction=d",
+            "7",
+            "`7` is not a direction",
+        ),
+        (
+            "",
+            "animation-fill-mode=(match kind { case One => 3, case Two => 2 })",
+            "3",
+            "`3` is not a fill mode",
+        ),
+        (
+            "",
+            "animation-play-state=(on ? true : false)",
+            "true",
+            "`true` is not a play state: running or paused",
+        ),
+        (
+            "",
+            "animation-delay=(on ? 3 : 2)",
+            "3",
+            "a time is a number with `s` or `ms`",
+        ),
+    ] {
+        let attrs = format!("animation-name=\"breathe\" animation-duration=\"1s\" {longhand}");
+        let (source, place) = chosen(declared, &attrs, written);
+        let error = contract::compile(&source).expect_err(&source);
+        assert_eq!(
+            (error.id.as_str(), error.span.line, error.span.col),
+            ("lower-animation-longhand", place.0, place.1),
+            "{error}\n{source}"
+        );
+        assert!(error.message.contains(says), "{error}");
+    }
+    for longhand in [
+        "animation-direction=(on ? \"reverse\" : \"normal\")",
+        "animation-iteration-count=(on ? 2 : \"infinite\")",
+        "animation-iteration-count=(on ? 1 : 2)",
+        "animation-delay=(on ? \"0s\" : \"40ms\")",
+        "animation-play-state=(match kind { case One => \"running\", case Two => \"paused\" })",
+    ] {
+        let attrs = format!("animation-name=\"breathe\" animation-duration=\"1s\" {longhand}");
+        booted(&chosen("", &attrs, &attrs).0);
+    }
+}
+
 #[test]
 fn keyframes_format_and_keep_their_percentages_whole() {
     let source = "keyframes k\n  0%,   100% opacity=0.4    scale=0.9\n  50% opacity=1\ncomponent App\n  view\n    text \"a\" animation=\"k 1s\"\n";

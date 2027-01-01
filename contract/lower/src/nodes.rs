@@ -459,6 +459,7 @@ impl Lowerer<'_> {
         // compose with their shorthand.
         let timed = crate::motion::attrs(expanded, crate::theme::motion_tokens(&self.cx));
         let expanded = timed.as_deref().unwrap_or(expanded);
+        self.check_longhands(expanded, scope)?;
         let composed = self.compose_animation(expanded)?;
         if shadow_part == Some(false) {
             grouped::shadow::check_animations(expanded, &self.keyframes)?;
@@ -503,7 +504,7 @@ impl Lowerer<'_> {
         if let Some(a) = (boxed.iter().flatten()).find(|a| a.name == "transform") {
             self.note_transform(&a.value, a.span);
         }
-        self.check_svg(tag, parent_tag, expanded)?;
+        self.check_svg(tag, parent_tag, expanded, scope)?;
         self.check_video_cuts(tag, positional, expanded)?;
         let vertical =
             self.check_inline_content(tag, parent_tag, attrs, expanded, in_text, in_svg)?;

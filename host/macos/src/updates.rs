@@ -935,7 +935,7 @@ fn signed_mac_updates_refuse_every_style_gap_in_target_admission() {
     let config = crate::MacosAppConfig::defaults_for("Reader");
     let source = |value| format!("component App:\n  view:\n    view margin-top={value}\n");
     let mut refused = 0;
-    for value in [r#""-21474836.48%""#, "-1e38", "1e38"] {
+    for value in [r#""-33.333%""#, "-1e38", "1e38"] {
         let mut plan = contract::compile(&source(value)).unwrap();
         let selected = crate::select::select_for_plan(&plan, &config, true);
         let index = plan.bindings.iter().position(|b| b.written).unwrap();

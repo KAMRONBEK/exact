@@ -61,7 +61,7 @@ fn percentage_advice_keeps_the_other_refused_choice() {
     let source = r#"component App:
   state wide = false
   view:
-    column(width=wide ? "21474836.48%" : "33.333%")
+    scroll(height=200, scroll-padding-top=wide ? "10vw" : "33.333%")
 "#;
     let check = |text: &str| run("exact check ios", &[("app.contract", text.as_bytes())]).0;
     let out = check(source);
@@ -70,7 +70,7 @@ fn percentage_advice_keeps_the_other_refused_choice() {
     };
     assert_eq!(precision.actual.as_deref(), Some("style-binding.computed"));
     assert!(precision.message.contains("33.33%"));
-    assert!(!precision.message.contains("21474836.48%"));
+    assert!(!precision.message.contains("10vw"));
     assert_eq!(range.range, precision.range);
     let rounded = check(&source.replace("33.333%", "33.33%"));
     assert_eq!(rounded.findings.as_slice(), std::slice::from_ref(range));
@@ -142,15 +142,24 @@ fn percentage_plan_locates_the_imported_property_in_json_and_text() {
 }
 
 #[test]
-fn percentage_precision_advice_excludes_out_of_range_literals() {
+fn percentage_precision_advice_follows_the_check_of_the_range() {
     let source = r#"component App:
   view:
     column:
       row max-width="1.2347e1%"
       row max-width="21474836.48%"
 "#;
-    let (out, _) = run("exact check ios", &[("app.contract", source.as_bytes())]);
-    let [precision, range] = out.findings.as_slice() else {
+    let check = |text: &str| run("exact check ios", &[("app.contract", text.as_bytes())]).0;
+    let out = check(source);
+    let [range] = out.findings.as_slice() else {
+        panic!("{:?}", out.findings);
+    };
+    assert_eq!(range.range.as_ref().unwrap().line, 5);
+    assert!(range
+        .message
+        .contains("this percentage is at most 21,474,836.47%"));
+    let out = check(&source.replace("21474836.48%", "50%"));
+    let [precision] = out.findings.as_slice() else {
         panic!("{:?}", out.findings);
     };
     assert_eq!(precision.actual.as_deref(), Some("value.style.max_width"));
@@ -159,7 +168,4 @@ fn percentage_precision_advice_excludes_out_of_range_literals() {
         assert!(precision.message.contains(term), "{precision:?}");
     }
     assert!(precision.related.is_empty());
-    assert_eq!(range.range.as_ref().unwrap().line, 5);
-    assert_eq!(range.actual, precision.actual);
-    assert!(range.expected.is_none());
 }

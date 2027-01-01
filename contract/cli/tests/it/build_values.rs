@@ -60,8 +60,8 @@ fn forms(property: &str, value: &str, other: &str) -> Vec<(String, (u32, u32))> 
 /// The largest value of each range starts, and the next one is refused where it is written.
 #[test]
 fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
-    let length = "`: this length is at most 33,554,430 pixels";
-    let size = "`: a font size is at most 3,355,443 pixels";
+    let length = "`: this length is at most 33,554,430 pixels (2,097,151rem)";
+    let size = "`: a font size is at most 3,355,443 pixels (209,715rem)";
     let weight = "`: a weight is a whole number from 1 to 1000";
     for (property, held, refusals, says) in [
         (
@@ -72,7 +72,12 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
         ),
         (
             "font-size",
-            &["3355443", "\"3355443px\""],
+            &[
+                "3355443",
+                "\"3355443px\"",
+                "\"max(209715rem, 1px)\"",
+                "\"min(300000rem, 1px)\"",
+            ],
             &[
                 "3355444",
                 "100000000",
@@ -80,6 +85,9 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
                 "\"300000rem\"",
                 "\"calc(3355443px + 1px)\"",
                 "\"min(4000000px, 5000000px)\"",
+                "\"max(300000rem, 1px)\"",
+                "\"calc(300000rem - 1px)\"",
+                "\"300000em\"",
             ],
             size,
         ),
@@ -90,18 +98,39 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
                 "33554431",
                 "\"33554432px\"",
                 "\"3000000rem\"",
+                "\"2097152em\"",
                 "\"calc(33554430px + 9px)\"",
             ],
             length,
         ),
-        ("column-gap", &["33554430"], &["33554431"], length),
-        ("gap", &["33554430"], &["33554431"], length),
+        (
+            "column-gap",
+            &["33554430", "\"2097151em\""],
+            &["33554431", "\"2097152em\""],
+            length,
+        ),
+        (
+            "gap",
+            &["33554430", "\"2097151em\""],
+            &["33554431", "\"2097152em\""],
+            length,
+        ),
         ("border-width", &["33554430"], &["33554431"], length),
         (
             "line-height",
-            &["\"33554430px\""],
-            &["\"33554432px\""],
+            &["\"33554430px\"", "\"2097151em\""],
+            &[
+                "\"33554432px\"",
+                "\"2097152em\"",
+                "\"calc(3000000rem + 1px)\"",
+            ],
             length,
+        ),
+        (
+            "line-height",
+            &["\"209715187%\"", "\" 209715187% \""],
+            &["\"209715200%\"", "\" 209715200% \""],
+            "`: this percentage is at most 209,715,187%",
         ),
     ] {
         for value in held {
@@ -125,6 +154,124 @@ fn a_value_outside_the_engines_range_is_refused_where_it_is_written() {
                 assert!(message.contains(says), "{message}\n{src}");
             }
         }
+    }
+}
+
+/// The rows whose `rem`, `em` and percentages the engine turns into whole numbers of 32 bits.
+#[test]
+fn a_relative_length_outside_the_engines_range_is_refused_where_it_is_written() {
+    let length = "`: this length is at most 33,554,430 pixels (2,097,151rem)";
+    let share = "`: this percentage is at most 21,474,836.47%";
+    let sizes = [
+        "width",
+        "height",
+        "min-width",
+        "min-height",
+        "max-width",
+        "max-height",
+        "flex-basis",
+        "padding",
+        "padding-inline",
+        "scroll-padding",
+    ];
+    let signed = [
+        "margin",
+        "margin-inline",
+        "top",
+        "inset",
+        "inset-inline-start",
+        "inset-inline-end",
+        "text-underline-offset",
+    ];
+    let without_percent = ["letter-spacing", "scroll-margin"];
+    let lengths = ["\"2097151rem\"", "\"2097151em\""];
+    let shares = ["\"21474836%\"", "\"50%\"", "\" 21474836% \""];
+    let rows = (sizes.iter().map(|p| (p, false, true)))
+        .chain(signed.iter().map(|p| (p, true, true)))
+        .chain(without_percent.iter().map(|p| (p, true, false)));
+    for (property, negative, percent) in rows {
+        let held = lengths.iter().chain(shares.iter().filter(|_| percent));
+        for value in held {
+            for (src, _) in forms(property, value, value) {
+                starts(&src);
+            }
+        }
+        let mut refusals = vec![("\"1e8rem\"", length), ("\"2097152em\"", length)];
+        if negative {
+            refusals.push(("\"-1e8rem\"", length));
+        }
+        if percent {
+            refusals.extend([("\"1e8%\"", share), ("\" 1e8% \"", share)]);
+        }
+        if negative && percent {
+            refusals.push(("\"-21474837%\"", share));
+        }
+        for (value, says) in refusals {
+            for (src, place) in forms(property, value, "\"2px\"") {
+                let (id, at, message) = refused(&src);
+                assert_eq!(
+                    (id.as_str(), at),
+                    ("lower-attr-value", place),
+                    "{message}\n{src}"
+                );
+                assert!(message.contains(says), "{message}\n{src}");
+            }
+        }
+    }
+    // Pixels and the rows that keep a length as written have no such limit.
+    for (property, value) in [
+        ("width", "\"1e8px\""),
+        ("letter-spacing", "\"1e8px\""),
+        ("border-radius", "\"1e8rem\""),
+        ("text-indent", "\"1e8rem\""),
+    ] {
+        for (src, _) in forms(property, value, "\"2px\"") {
+            starts(&src);
+        }
+    }
+}
+
+/// An enum `match` may leave a row unset in every arm, as a ternary may.
+#[test]
+fn an_enum_match_takes_the_values_of_a_ternary() {
+    let app = |view: &str| {
+        format!(
+            "enum Kind = One | Two\ncomponent App\n  state on = true\n  state kind = Kind.Two\n  view\n    {view}\n      text \"a\"\n"
+        )
+    };
+    for (row, one, two) in [
+        ("opacity", "\"unset\"", "\"unset\""),
+        ("z-index", "\"unset\"", "\"unset\""),
+        ("contain-intrinsic-height", "\"auto 36px\"", "\"none\""),
+        ("contain-intrinsic-height", "\"auto 36px\"", "\"unset\""),
+        ("content-visibility", "\"auto\"", "\"visible\""),
+    ] {
+        starts(&app(&format!("column {row}=(on ? {one} : {two})")));
+        starts(&app(&format!(
+            "column {row}=(match kind {{ case One => {one}, case Two => {two} }})"
+        )));
+    }
+    for (row, one, two, says) in [
+        (
+            "contain-intrinsic-height",
+            "\"none\"",
+            "\"36px\"",
+            "write `auto 36px`",
+        ),
+        (
+            "content-visibility",
+            "\"auto\"",
+            "\"hidden\"",
+            "Write one of visible, auto",
+        ),
+    ] {
+        let src = app(&format!(
+            "column {row}=(match kind {{ case One => {one}, case Two => {two} }})"
+        ));
+        let (id, (line, col), message) = refused(&src);
+        let written = src.lines().nth(5).unwrap().find(two).unwrap() as u32 + 1;
+        assert_eq!((id.as_str(), line, col), ("lower-attr-value", 6, written));
+        assert!(message.contains(says), "{message}");
     }
 }
 

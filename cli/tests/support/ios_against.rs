@@ -38,7 +38,7 @@ fn ios_against_checks_the_source_with_the_pinned_release_links() {
         why.contains("element") && why.contains("padding-top at offset"),
         "{why}"
     );
-    let out = check(r#"margin-top="-21474836.48%""#, &pin, "", &bootstrap);
+    let out = check(r#"margin-top="-33.333%""#, &pin, "", &bootstrap);
     assert_eq!(out.result["ios_admission"]["status"], "refused", "{out:?}");
     assert!(out.findings[0].message.contains("margin-top"));
     let out = check(inset, "wrong", "", &bootstrap);
@@ -221,7 +221,7 @@ fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
         .body
         .as_str();
     let (_, bootstrap) = ios_fixture();
-    let changed = source.replace("margin-top=24", r#"margin-top="-21474836.48%""#);
+    let changed = source.replace("margin-top=24", r#"margin-top="-33.333%""#);
     let out = source_check(source, &changed, &bootstrap);
     assert_eq!(out.result["ios_admission"]["status"], "refused", "{out:?}");
     let why = &out.findings[0].message;
@@ -232,7 +232,7 @@ fn ios_against_reports_one_site_when_uikit_refuses_the_guide_example() {
     for check in ["ios_styles", "ios_expressions", "ios_kinds"] {
         assert_eq!(out.result[check]["status"], "not checked");
     }
-    let fixed = changed.replacen(r#"margin-top="-21474836.48%""#, "margin-top=24", 1);
+    let fixed = changed.replacen(r#"margin-top="-33.333%""#, "margin-top=24", 1);
     let next = source_check(source, &fixed, &bootstrap);
     assert!(
         next.findings[0].message.contains("element 1, margin-top"),

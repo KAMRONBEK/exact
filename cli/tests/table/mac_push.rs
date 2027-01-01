@@ -152,7 +152,7 @@ component App:
         }
         files
     };
-    edit("Overflow", 2, r#" margin-top="-21474836.48%""#);
+    edit("Overflow", 2, r#" margin-top="-33.333%""#);
     let refused = run("push macos --against installed/Reader.app --check", false);
     let why = format!("{:?}", refused.findings);
     assert!(why.contains("margin-top") && why.contains("Text"), "{why}");

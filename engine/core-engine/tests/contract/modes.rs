@@ -268,6 +268,7 @@ theme
 const ANY: &str = r#"component App:
   state wanted = "dim"
   state oversized = false
+  state rems = 99999999
   action want(value: string):
     wanted = value
   action mode:
@@ -278,7 +279,7 @@ const ANY: &str = r#"component App:
   view:
     column background-color="surface.bar" testId="bar":
       if oversized:
-        text "Hello" width="99999999rem"
+        text "Hello" width=`${rems}rem`
       button "None" press=want("sepia") testId="none"
       button "Blue" press=want("blue") testId="blue"
       button "Mode" press=mode testId="mode"

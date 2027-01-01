@@ -13,6 +13,7 @@ use contract_syntax::inline::{is_popover, resolved_derives, subst_values};
 use contract_syntax::{Attr, BinOp, Component, Expr, Node, Owner, Span, TemplatePart, VisitSpans};
 use contract_types::Scope;
 use exact_plan::SlotsId;
+use std::borrow::Cow;
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
@@ -186,6 +187,34 @@ impl<'a> Lowerer<'a> {
             (literal && derive.name == name).then(|| (name, derive.expr.clone()))
         });
         subst_values(value, &literals.collect())
+    }
+
+    /// `value` with each derive that it reads written in, and those that they read.
+    pub(crate) fn with_derives<'e>(&self, value: &'e Expr, scope: &Scope) -> Cow<'e, Expr> {
+        // Derives that read each other twice double the value at each step.
+        const MOST: usize = 1024;
+        let mut out = Cow::Borrowed(value);
+        for _ in &self.root.derives {
+            let derives: BTreeMap<_, _> = free_names(&out)
+                .into_iter()
+                .filter_map(|name| {
+                    let Some((Ref::Derive(at), _)) = scope.lookup(&name) else {
+                        return None;
+                    };
+                    let derive = self.root.derives.get(at as usize)?;
+                    (derive.name == name).then(|| (name, derive.expr.clone()))
+                })
+                .collect();
+            if derives.is_empty() {
+                break;
+            }
+            let next = subst_values(&out, &derives);
+            if next.walk().count() > MOST {
+                break;
+            }
+            out = Cow::Owned(next);
+        }
+        out
     }
 
     /// The declarations that the calls need: one for each context in `defs` and set of rows
@@ -624,7 +653,7 @@ impl<'a> Lowerer<'a> {
                 if animation && next != a.value {
                     let class = self.class_rows(attrs)?.map(|(_, rows)| rows);
                     let attrs = [attrs, class.unwrap_or_default().as_slice()].concat();
-                    self.check_animation(tag, &row(next), &attrs)?;
+                    self.check_animation(tag, &row(next), &attrs, scope)?;
                 }
             }
         }
