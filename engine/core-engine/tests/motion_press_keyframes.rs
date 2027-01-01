@@ -817,6 +817,7 @@ component App:
       button "Before" press=before testId="before"
       button "Stop" press=stop testId="stop"
       box testId="fixed" animation="pass 2s linear both" -exact-animation-start-time=16777217
+      box testId="chosen" animation="pass 2s linear both" -exact-animation-start-time=(start == none ? none : 60000)
       box testId="still" -exact-animation-start-time=start
       for note in notes key=note.at:
         box testId=`note-${note.at}` animation="pass 2s linear both" -exact-animation-start-time=(start == none ? none : some((start ?? 0) + note.at - 1000))
@@ -833,7 +834,8 @@ component App:
         let mut snapshot = Snapshot::default();
         engine.open("/").unwrap();
         apply_next(&mut engine, &mut snapshot);
-        let boxes = ["fixed", "note-1000", "note-60000"].map(|id| find_by_test_id(&mut engine, id));
+        let boxes = ["fixed", "chosen", "note-1000", "note-60000"]
+            .map(|id| find_by_test_id(&mut engine, id));
         let still = find_by_test_id(&mut engine, "still");
         let timed = anim_flag::HAS_ENTER | anim_flag::HAS_START;
         let at = |start| (timed, start);
@@ -854,7 +856,16 @@ component App:
                 let (row, _) = snapshot.row::<KeyframeAnim>(node).unwrap();
                 (row.flags, row.start)
             });
-            assert_eq!(rows, [at(16_777_217), notes[0], notes[1]], "{press:?}");
+            let chosen = if notes == [unset; 2] {
+                unset
+            } else {
+                at(60_000)
+            };
+            assert_eq!(
+                rows,
+                [at(16_777_217), chosen, notes[0], notes[1]],
+                "{press:?}"
+            );
             // A start without an animation asks the host for nothing.
             assert!(snapshot.row::<KeyframeAnim>(still).is_none());
             // The host moves the notes, so the session arms no turn for them.

@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { APP_CODE_LIBRARY, HTTP_LIBRARY, PROVIDER_LIBRARY, SURFACE_LIBRARY, SYSTEM_LIBRARY, UNPACKED_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
+import { APP_CODE_LIBRARY, HTTP_LIBRARY, PROBED_LIBRARY, PROVIDER_LIBRARY, SERVICE_LIBRARY, SURFACE_LIBRARY, SYSTEM_LIBRARY, UNPACKED_LIBRARY, scanCargoManifestText, scanRepoReloadPolicy, scanSourceText } from '../policy.mjs';
 
 const REPO = resolve(import.meta.dir, '../../..');
 
@@ -181,7 +181,7 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     // The window hands over the digest in the app's package.
     const caller = readFileSync(join(REPO, 'host/linux/src/desktop/activity.rs'), 'utf8');
     expect(caller.split('AppCode::open_file(').length).toBe(2);
-    expect(caller).toContain('AppCode::open_file(&path, Some(digest), ');
+    expect(caller).toMatch(/AppCode::open_file\(\s*&path,\s*Some\(digest\),/);
   });
 
   test("W1 seeded changes to the loader of the system's HTTP library are refused", () => {
@@ -198,6 +198,25 @@ describe('LLP 1229 static policy & zero-release-bytes containment', () => {
     const soup = 'open_so(c"libsoup-3.0.so.0")?';
     expect(kinds(changed(soup, 'open_so(&newest())?'))).toEqual(['library-path']);
     expect(kinds(changed(soup, 'open_so(c"libnewer.so")?'))).toEqual(['library-path']);
+  });
+
+  test("W1 seeded changes to the loaders of the system's service libraries are refused", () => {
+    const kinds = (path, from, to) => {
+      const loader = readFileSync(join(REPO, path), 'utf8');
+      expect(loader.split(from).length).toBe(2);
+      return scanSourceText(path, loader.replace(from, to)).map(v => v.kind);
+    };
+    const load = 'let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };';
+    expect(kinds(SERVICE_LIBRARY, load, load)).toEqual([]);
+    expect(kinds(SERVICE_LIBRARY, load, `${load} unsafe { dlopen(newer, 1) };`)).toEqual(['second-library-load']);
+    expect(kinds(SERVICE_LIBRARY, load, `${load} unsafe { dlclose(handle) };`)).toEqual(['library-unload']);
+    expect(kinds(SERVICE_LIBRARY, "open_so(name: &'static CStr)", 'open_so(name: &CStr)')).toEqual(['library-path']);
+
+    const probe = 'let h = unsafe { dlopen(name.as_ptr(), 1) };';
+    expect(kinds(PROBED_LIBRARY, probe, probe)).toEqual([]);
+    expect(kinds(PROBED_LIBRARY, probe, `${probe} unsafe { dlopen(newer, 1) };`)).toEqual(['second-library-load', 'library-use']);
+    expect(kinds(PROBED_LIBRARY, 'dlclose(h);', 'dlsym(h, start)();')).toEqual(['library-use']);
+    expect(kinds(PROBED_LIBRARY, "name: &'static std::ffi::CStr", 'name: &std::ffi::CStr')).toEqual(['library-path']);
   });
 
   test('W1 seeded DevCallExported verifies every dev-reload Wasm export is listed in CHECK_ONLY.exports and gated in exports.rs', () => {

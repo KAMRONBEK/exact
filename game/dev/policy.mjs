@@ -90,11 +90,32 @@ export const HTTP_LIBRARY = 'host/linux/src/library_http/soup_ffi.rs';
 const HTTP_LIBRARY_RULES = [
   ['second-library-load', 'loads a library in more than one place', code =>
     (code.match(LOADERS) ?? []).length === 2 && /\bfn dlopen\(/.test(code) &&
-      /\bfn open_so\(name: &CStr\)[^{]*\{\s*let handle = unsafe \{ dlopen\(name\.as_ptr\(\), RTLD_NOW\) \};/.test(code) &&
+      /\bfn open_so\(name: &(?:'static )?CStr\)[^{]*\{\s*let handle = unsafe \{ dlopen\(name\.as_ptr\(\), RTLD_NOW\) \};/.test(code) &&
       !code.match(FORBIDDEN_CRATES_ANYWHERE)],
   PROVIDER_LIBRARY_RULES[1],
   ['library-path', 'takes a name that the program does not hold as a constant', code =>
     (code.match(/\bopen_so\(/g) ?? []).length === 1 + (code.match(/\bopen_so\(c"lib(?:glib|gobject|gio)-2\.0\.so\.0"\)|\bopen_so\(c"libsoup-3\.0\.so\.0"\)/g) ?? []).length],
+];
+
+/** Opens the system's libraries for the services of an app's compiled code, while the file holds `SERVICE_LIBRARY_RULES`. */
+export const SERVICE_LIBRARY = 'host/linux/src/app_code_services/linux_dbus.rs';
+const SERVICE_LIBRARY_RULES = [
+  HTTP_LIBRARY_RULES[0],
+  PROVIDER_LIBRARY_RULES[1],
+  ['library-path', 'takes a name that the program does not hold as a constant', code =>
+    /\bfn open_so\(name: &'static CStr\)/.test(code)],
+];
+
+/** Asks whether the build machine has a library and runs none of its code, while the file holds `PROBED_LIBRARY_RULES`. */
+export const PROBED_LIBRARY = 'cli/src/ops/release/service_probes.rs';
+const PROBED_LIBRARY_RULES = [
+  ['second-library-load', 'loads a library in more than one place', code =>
+    (code.match(LOADERS) ?? []).length === 2 && /\bfn dlopen\(/.test(code) && !code.match(FORBIDDEN_CRATES_ANYWHERE)],
+  ['library-use', 'does more with a library than close it', code =>
+    /let h = unsafe \{ dlopen\(name\.as_ptr\(\), 1\) \};\s*if h\.is_null\(\) \{\s*false\s*\} else \{\s*unsafe \{\s*dlclose\(h\);\s*\}\s*true\s*\}/.test(code) &&
+      !/\bdlsym\b/.test(code)],
+  ['library-path', 'takes a name that the program does not hold as a constant', code =>
+    /\bfn has_shared_lib\(name: &'static std::ffi::CStr\)/.test(code)],
 ];
 
 /** Unpacks the libraries that a single-file program holds, while it keeps `UNPACKED_LIBRARY_RULES`. */
@@ -111,6 +132,8 @@ const LOADED_LIBRARIES = new Map([
   [SURFACE_LIBRARY, SURFACE_LIBRARY_RULES],
   [APP_CODE_LIBRARY, APP_CODE_LIBRARY_RULES],
   [HTTP_LIBRARY, HTTP_LIBRARY_RULES],
+  [SERVICE_LIBRARY, SERVICE_LIBRARY_RULES],
+  [PROBED_LIBRARY, PROBED_LIBRARY_RULES],
   [UNPACKED_LIBRARY, UNPACKED_LIBRARY_RULES],
 ]);
 

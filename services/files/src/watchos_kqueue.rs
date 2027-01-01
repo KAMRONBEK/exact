@@ -434,18 +434,27 @@ mod tests {
     #[test]
     fn b20_failed_thread_spawn_closes_kqueue_fd() {
         let mut hub = WatchosKqueueHub::new(Arc::new(|_| {}));
-        let probe = unsafe { libc::dup(0) };
-        assert!(probe >= 0);
-        unsafe { libc::close(probe) };
-        assert_eq!(
-            hub.ensure_started_with(|_| Err(std::io::Error::other("injected")))
-                .unwrap_err()
-                .code,
-            "E_IO"
+        let lowest_free = || {
+            let fd = unsafe { libc::dup(0) };
+            assert!(fd >= 0);
+            unsafe { libc::close(fd) };
+            fd
+        };
+        let before = lowest_free();
+        // The other tests of this process hold a few descriptors at the same time.
+        const STARTS: RawFd = 64;
+        for _ in 0..STARTS {
+            assert_eq!(
+                hub.ensure_started_with(|_| Err(std::io::Error::other("injected")))
+                    .unwrap_err()
+                    .code,
+                "E_IO"
+            );
+            assert_eq!(hub.kq, -1);
+        }
+        assert!(
+            lowest_free() < before + STARTS / 2,
+            "kqueue fd leaked on spawn failure"
         );
-        assert_eq!(hub.kq, -1);
-        let next = unsafe { libc::dup(0) };
-        unsafe { libc::close(next) };
-        assert_eq!(next, probe, "kqueue fd leaked on spawn failure");
     }
 }

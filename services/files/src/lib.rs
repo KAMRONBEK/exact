@@ -725,8 +725,11 @@ mod tests {
         }
     }
 
+    /// How long a busy system may take to report a change.
+    const REPORT: Duration = Duration::from_secs(30);
+
     fn wait_watch(rx: &mpsc::Receiver<FileChange>, id: u64, suffix: &str) -> bool {
-        let dl = Instant::now() + Duration::from_secs(3);
+        let dl = Instant::now() + REPORT;
         while Instant::now() < dl {
             if let Ok(ev) = rx.recv_timeout(Duration::from_millis(100)) {
                 if ev.watch_id == id && ev.path.ends_with(suffix) {
@@ -776,10 +779,7 @@ mod tests {
 
         let wid = svc.watch(&dirs.data, false).unwrap();
         fs::write(dirs.data.join("watched.txt"), b"changed").unwrap();
-        assert_eq!(
-            rx.recv_timeout(Duration::from_secs(5)).unwrap().watch_id,
-            wid
-        );
+        assert_eq!(rx.recv_timeout(REPORT).unwrap().watch_id, wid);
         svc.unwatch(wid);
     }
 

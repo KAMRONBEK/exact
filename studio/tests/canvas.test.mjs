@@ -336,7 +336,7 @@ test('seeded: a select that launches another scenario', async () => {
 
 test('seeded: a canvas that swallows a refusal', async () => {
   const seeded = site(scratch(), s => replaceOnce(s,
-    /(case some\(r\)\n\s+column role="alert" testId="refused"\n)[\s\S]*?(\n\s+case none)/,
+    /(some\(r\):\n\s+column role="alert" testId="refused":\n)[\s\S]*?(\n\s+none:)/,
     '$1                    text "" testId="refused-message"$2'));
   const found = await check(seeded);
   expect(found.failed.get('refusal-shown')).toBe('the page shows no refusal');

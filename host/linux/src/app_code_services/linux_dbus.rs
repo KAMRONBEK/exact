@@ -18,7 +18,7 @@ fn last_dlerror() -> String {
     )
 }
 
-pub(super) fn open_so(name: &CStr) -> Result<*mut c_void, String> {
+pub(super) fn open_so(name: &'static CStr) -> Result<*mut c_void, String> {
     let handle = unsafe { dlopen(name.as_ptr(), RTLD_NOW) };
     if handle.is_null() {
         return Err(format!(

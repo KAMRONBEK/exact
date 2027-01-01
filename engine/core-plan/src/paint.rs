@@ -1042,8 +1042,16 @@ fn read<'a, const BOUND: bool, const DYNAMIC: bool>(
         }
     }
     #[cfg(exact_visibility_keyframes)]
-    if !out.animations[0].is_empty() && out.animation_start.is_none() {
-        out.animation_start = props.style_choice(crate::vocab::StyleId::AnimationStartTime as u16);
+    {
+        const START: u16 = crate::vocab::StyleId::AnimationStartTime as u16;
+        // A start that the app chooses leaves the number of its choice there, not a time.
+        let chosen = |s: &Source| matches!(s, Source::Choice(START, _));
+        if !out.animations[0].is_empty()
+            && out.animation_start.is_none()
+            && !entries.iter().any(chosen)
+        {
+            out.animation_start = props.style_choice(START);
+        }
     }
     Some(out)
 }

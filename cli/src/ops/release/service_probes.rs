@@ -31,7 +31,7 @@ pub(crate) fn linux_service_gaps() -> Vec<String> {
 }
 
 #[cfg(target_os = "linux")]
-fn has_shared_lib(name: &std::ffi::CStr) -> bool {
+fn has_shared_lib(name: &'static std::ffi::CStr) -> bool {
     use std::ffi::{c_char, c_int, c_void};
     unsafe extern "C" {
         fn dlopen(file: *const c_char, flags: c_int) -> *mut c_void;

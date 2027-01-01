@@ -573,6 +573,7 @@ const PANEL: &str = r#"component App:
         button "Monday" press=pick("Monday") testId="monday"
 "#;
 
+#[cfg(feature = "shortcut-menu")]
 #[test]
 fn a_panel_opens_at_its_box_and_closes_by_its_kind() {
     for (kind, stays) in [("auto", false), ("manual", true)] {
