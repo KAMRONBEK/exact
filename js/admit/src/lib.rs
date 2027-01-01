@@ -31,6 +31,9 @@ pub const CONVEX_UPLOAD: &str = "@exact/convex/upload";
 /// The part of [`CONVEX`] that keeps a sign-in in a web page.
 pub const CONVEX_STORAGE: &str = "@exact/convex/storage";
 
+/// The part of [`CONVEX`] that leaves a sign-in in a cookie of the auth server.
+pub const CONVEX_COOKIE: &str = "@exact/convex/cookie";
+
 /// Why a function outside the session actor cannot use [`CONVEX`].
 pub const CONVEX_NEEDS_ACTOR: &str = "`@exact/convex` keeps a connection open, which needs a session actor. In app.json, name its functions in `dataActor`, as in \"dataActor\": {\"scope\": \"session-reset\", \"sources\": [\"messages\"]}.";
 
@@ -38,8 +41,8 @@ pub const CONVEX_NEEDS_ACTOR: &str = "`@exact/convex` keeps a connection open, w
 pub const CONVEX_NEEDS_MODULE: &str =
     "`@exact/convex` runs in the page. In app.json, add \"modules\": [\"app-sources\"].";
 
-/// Why a native host cannot use the browser store of [`CONVEX`].
-pub const CONVEX_KEPT_IN_PAGE: &str = "`keptInStorage` of `@exact/convex` needs a web page. On Linux, iOS and macOS, pass `convexAccount` the `read`, `write` and `remove` of `exact:secrets` for a `secret.keep` name. Test a web app with `exact test web`.";
+/// Why a native host cannot use the browser stores of [`CONVEX`].
+pub const CONVEX_KEPT_IN_PAGE: &str = "`keptInStorage` and `cookieAccount` of `@exact/convex` need a web page. On Linux, iOS and macOS, pass `convexAccount` the `read`, `write` and `remove` of `exact:secrets` for a `secret.keep` name. Test a web app with `exact test web`.";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ModuleOrigin {

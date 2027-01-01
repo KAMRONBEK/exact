@@ -74,6 +74,9 @@ pub(crate) fn written(id: &str) -> Option<&'static str> {
         exact_js_admit::CONVEX_STORAGE => Some(include_str!(
             "../../../../modules/packages/convex/storage.ts"
         )),
+        exact_js_admit::CONVEX_COOKIE => Some(include_str!(
+            "../../../../modules/packages/convex/cookie.ts"
+        )),
         _ => None,
     }
 }

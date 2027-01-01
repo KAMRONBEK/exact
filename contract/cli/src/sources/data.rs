@@ -915,6 +915,7 @@ fn imported(
                 && !spec.starts_with("node:")
                 && spec != exact_js_admit::CONVEX
                 && spec != exact_js_admit::CONVEX_STORAGE
+                && spec != exact_js_admit::CONVEX_COOKIE
             {
                 let key = (dir.to_path_buf(), spec.clone());
                 if bindings.star {

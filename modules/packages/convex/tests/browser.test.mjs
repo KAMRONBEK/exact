@@ -2,34 +2,13 @@
 // The test's server is the site, a Convex deployment with Convex Auth. It needs
 // SDK_MATRIX, a directory with `convex` in its node_modules.
 import { afterAll, afterEach, beforeAll, expect, test } from 'bun:test';
-import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { webPublisher } from '../../../../web/tests/support/browser.mjs';
 import { suiteBrowser } from '../../../../tools/browser/launch.mjs';
+import { access, blocks, connect, message, publish, swap } from './support.mjs';
 
-const guide = readFileSync(join(import.meta.dir, '../../../../docs/site/pages/typescript.md'), 'utf8');
-const between = (text, from, to) => {
-  const start = text.indexOf(from);
-  if (start < 0) throw Error('The guide has no ' + from);
-  return text.slice(start + from.length, text.indexOf(to, start + from.length));
-};
-const section = heading => between(guide, `\n### ${heading}\n`, '\n### ');
-const blocks = (heading, name) => section(heading).split('```' + name + '\n').slice(1).map(text => text.split('```\n')[0]);
 const KEEP = 'Keep the Convex sign-in on the web';
-
-const API = `import { anyApi, type FunctionReference as F } from "convex/server"
-type Tokens = { accessToken: string; refreshToken: string }
-type SignIn = { status: "complete"; tokens: Tokens } | { status: "error"; userError: { error: string } }
-export const api = anyApi as unknown as {
-  auth: {
-    signInWithUsernamePassword: F<"mutation", "public", { username: string; password: string }, SignIn>
-    refreshSession: F<"mutation", "public", { refreshToken: string }, { kind: "rotated"; tokens: Tokens } | { kind: "noSession" }>
-    signOut: F<"mutation", "public", { refreshToken: string }, null>
-  }
-  messages: { list: F<"query", "public", { channel: string }, string[]> }
-}
-`;
 
 const root = mkdtempSync(join(tmpdir(), 'exact-convex-'));
 const site = join(root, 'app/site');
@@ -42,17 +21,11 @@ const fresh = () => ({
   signIn: null, signOut: null, refresh: null,
 });
 
-function access(user) {
-  const iat = Math.floor(Date.now() / 1000), part = value => Buffer.from(JSON.stringify(value)).toString('base64url');
-  const token = [part({ alg: 'none' }), part({ sub: user, iat, exp: iat + play.life, n: ++play.serial }), 'SIGNATURE'].join('.');
-  play.access.set(token, user);
-  return token;
-}
 function tokens(user, family = {}) {
   const refreshToken = 'REFRESH' + ++play.serial;
   play.newest = refreshToken;
   play.sessions.set(refreshToken, { user, used: false, family });
-  return { accessToken: access(user), refreshToken };
+  return { accessToken: access(play, user), refreshToken };
 }
 
 const functions = {
@@ -82,57 +55,11 @@ const functions = {
   },
 };
 
-const stamp = n => { const bytes = Buffer.alloc(8); bytes.writeBigUInt64LE(BigInt(n)); return bytes.toString('base64'); };
-function transition(socket, change) {
-  const { data } = socket, wire = v => ({ ...v, ts: stamp(v.ts) }), startVersion = wire(data.version);
-  data.version = { ...data.version, ...change, ts: data.version.ts + 1 };
-  const modifications = !data.user ? [] : [...data.queries].map(queryId =>
-    ({ type: 'QueryUpdated', queryId, value: ['for ' + data.user], logLines: [], journal: null }));
-  socket.send(JSON.stringify({ type: 'Transition', startVersion, endVersion: wire(data.version), modifications }));
-}
-async function message(socket, text) {
-  const m = JSON.parse(text), { data } = socket;
-  if (m.type === 'Authenticate') {
-    data.user = play.access.get(m.value);
-    transition(socket, { identity: m.baseVersion + 1 });
-  } else if (m.type === 'ModifyQuerySet') {
-    for (const { type, queryId } of m.modifications) type === 'Add' ? data.queries.add(queryId) : data.queries.delete(queryId);
-    transition(socket, { querySet: m.newVersion });
-  } else if (m.type === 'Mutation') {
-    play.most = Math.max(play.most, ++play.running);
-    const result = await functions[m.udfPath](m.args[0]);
-    play.running--;
-    socket.send(JSON.stringify({ type: 'MutationResponse', requestId: m.requestId, success: true, result, ts: stamp(data.version.ts + 1), logLines: [] }));
-    transition(socket, {});
-  }
-}
-
-/** Publishes the guide's app with the store of the guide. */
-function publish() {
-  const app = join(root, 'app'), [source] = blocks('Sign in to Convex', 'ts app.ts');
-  const origin = 'ws://127.0.0.1:' + server.port, [imported, client] = blocks(KEEP, 'ts')[0].split('\n\n');
-  const manifest = JSON.parse(blocks('Use Convex', 'json')[0]);
-  manifest.dataActor.sources = ['messages', 'connection', 'account', 'resume', 'signIn', 'signOut'];
-  const swap = (text, from, to) => { if (!text.includes(from)) throw Error('The guide has no ' + from); return text.replace(from, to); };
-  // The buttons do what the guide's screen has no control for: a sign-in on top of another or during
-  // a sign-out, a reset alone, and a sign-out during a restore or while nobody is signed in.
-  let contract = swap(blocks('Sign in to Convex', 'contract app.contract')[0], '    column gap=8 padding=16:\n',
-    '    column gap=8 padding=16:\n      button "Enter again" press=again\n      button "Enter wrongly" press=wrongly\n      button "Start over" press=restart\n      button "Leave" press=exit\n      for row in list key=row:\n        text row\n');
-  contract = swap(contract, '  action exit:\n', '  action again:\n    send entered = signIn("robin", "right")\n  action wrongly:\n    send entered = signIn("robin", "wrong")\n  action restart:\n    nav = reset(nav, path("home"))\n  action exit:\n');
-  mkdirSync(join(app, 'convex/_generated'), { recursive: true });
-  cpSync(join(process.env.SDK_MATRIX, 'node_modules/convex'), join(app, 'node_modules/convex'), { recursive: true });
-  const written = {
-    'app.json': JSON.stringify(manifest), 'app.contract': contract, 'convex/_generated/api.ts': API,
-    'app.ts': imported + '\n' + swap(swap(source, 'wss://happy-animal-123.convex.cloud', origin),
-      'const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))', 
-      // An exchange over HTTP fails without a network, where the Convex client waits.
-      swap(client.trim(), 'convexAuth(api.auth)', '{ ...auth, refresh: (mutate, token) => "offline" in globalThis ? Promise.reject(Error("offline")) : auth.refresh(mutate, token) }')
-        .replace('const client', 'const auth = convexAuth(api.auth)\nconst client')),
-  };
-  for (const [file, text] of Object.entries(written)) writeFileSync(join(app, file), text);
-  const run = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site],
-    { env: { ...process.env, CONVEX_URL: 'http://127.0.0.1:' + server.port } });
-  expect(run.exitCode, run.stdout.toString() + run.stderr.toString()).toBe(0);
+async function mutate(name, args) {
+  play.most = Math.max(play.most, ++play.running);
+  const result = await functions[name](args);
+  play.running--;
+  return result;
 }
 
 beforeAll(async () => {
@@ -141,15 +68,21 @@ beforeAll(async () => {
     async fetch(request, server) {
       const { pathname } = new URL(request.url);
       if (pathname.startsWith('/api/')) {
-        const data = { version: { querySet: 0, identity: 0, ts: 0 }, queries: new Set() };
-        return server.upgrade(request, { data }) ? undefined : new Response(null, { status: 400 });
+        return connect(request, server);
       }
       const file = Bun.file(join(site, pathname));
       return new Response(await file.exists() ? file : Bun.file(join(site, 'index.html')));
     },
-    websocket: { message },
+    websocket: { message: (socket, text) => message(play, socket, text, mutate) },
   });
-  publish();
+  const [source] = blocks('Sign in to Convex', 'ts app.ts'), [imported, client] = blocks(KEEP, 'ts')[0].split('\n\n');
+  publish(join(root, 'app'), site, server, {
+    'app.ts': imported + '\n' + swap(source, 'const client = convexAccount(import.meta.env.CONVEX_URL, convexAuth(api.auth))',
+      // An exchange over HTTP fails without a network, where the Convex client waits. Whatever the
+      // error is called, the package asks again.
+      swap(client.trim(), 'convexAuth(api.auth)', '{ ...auth, refresh: (mutate, token) => "offline" in globalThis ? Promise.reject(new DOMException("offline", "NotSupportedError")) : auth.refresh(mutate, token) }')
+        .replace('const client', 'const auth = convexAuth(api.auth)\nconst client')),
+  });
   browser = await suiteBrowser();
 }, 300_000);
 afterEach(async () => {
@@ -186,6 +119,11 @@ const signedOut = page => page.getByRole('button', { name: 'Sign in', exact: tru
 async function exchanged(count) {
   for (const end = Date.now() + 15_000; play.exchanges < count; await Bun.sleep(50)) {
     if (Date.now() > end) throw Error(`${play.exchanges} of ${count} exchanges`);
+  }
+}
+async function revoked(count) {
+  for (const end = Date.now() + 5_000; play.revoked.length < count; await Bun.sleep(50)) {
+    if (Date.now() > end) throw Error('The server heard of no sign-out');
   }
 }
 const stored = page => page.evaluate(() => localStorage.getItem('exact.convex messages'));
@@ -282,8 +220,14 @@ test('one tab at a time exchanges the token, also after a reset during an exchan
   const pages = [await tab(), await tab(), await tab()];
   await signIn(pages[0], 'kit');
   for (const page of pages) await shows(page, 'for kit');
+  // Only the cookie store has requests to cancel.
+  await pages[0].evaluate(() => {
+    globalThis.controllers = 0;
+    globalThis.AbortController = class extends AbortController { constructor() { super(); controllers++; } };
+  });
   await exchanged(12);
   expect(play.most).toBe(1);
+  expect(await pages[0].evaluate(() => controllers)).toBe(0);
   for (const page of pages) await shows(page, 'for kit');
 
   await pages[1].close();
@@ -314,6 +258,24 @@ test('a sign-out ends the session whose token another tab has exchanged', async 
   await signedOut(first);
   await signedOut(second);
   expect(play.revoked).toEqual([play.newest]);
+}, 60_000);
+
+test('a sign-out during a restore ends the session whose token another tab exchanges', async () => {
+  const errors = await start();
+  const first = await tab(), second = await tab();
+  await signIn(first, 'kit');
+  for (const page of [first, second]) await shows(page, 'for kit');
+  await during('refresh', async answer => {
+    await first.reload();
+    await first.waitForFunction(async () => (await navigator.locks.query()).pending.length === 1);
+    await press(first, 'Leave');
+    answer();
+    await revoked(1);
+  }, () => press(second, 'Start over'));
+  for (const page of [first, second]) await signedOut(page);
+  expect(play.revoked).toEqual([play.newest]);
+  await removed(first);
+  expect(errors).toEqual([]);
 }, 60_000);
 
 for (const answers of [true, false]) {
@@ -405,8 +367,11 @@ test('signing out during a restore leaves nobody signed in', async () => {
   await during('refresh', async () => {
     await press(page, 'Leave');
     await signedOut(page);
+    await removed(page);
+    // The server ends the session of a token whose exchange still runs.
+    await revoked(1);
   }, () => page.reload());
-  await removed(page);
+  expect(play.revoked).toEqual(['REFRESH1']);
   await page.reload();
   await signedOut(page);
   expect(play.exchanges).toBe(1);
@@ -476,3 +441,51 @@ test('a browser without Web Locks keeps and shares the sign-in', async () => {
   await signedOut(second);
   expect(errors).toEqual([]);
 }, 60_000);
+
+/** The package alone, with connections that open and never answer. `open` has those not closed. */
+async function alone(name, run) {
+  const app = join(root, name), open = new Set(), { WebSocket } = globalThis;
+  mkdirSync(app);
+  cpSync(join(import.meta.dir, '../index.ts'), join(app, 'index.ts'));
+  symlinkSync(join(process.env.SDK_MATRIX, 'node_modules'), join(app, 'node_modules'));
+  const { convexAccount } = await import(join(app, 'index.ts'));
+  globalThis.WebSocket = class extends EventTarget {
+    constructor() {
+      super();
+      open.add(this);
+      setTimeout(() => this.onopen?.(), 0);
+    }
+    send() {}
+    close() { open.delete(this); setTimeout(() => this.onclose?.({ code: 1000 }), 0); }
+  };
+  try { await run(auth => convexAccount('https://example.com', auth), open); } finally { Object.assign(globalThis, { WebSocket }); }
+}
+
+test('a request that throws at once leaves no connection open', () => alone('throws', async (account, open) => {
+  let opened;
+  const { signIn } = account({
+    signIn(mutate) {
+      void mutate('auth:start', {}).catch(() => {});
+      opened = open.size;
+      throw Error('The second request was not ready');
+    },
+  });
+  await expect(signIn()).rejects.toThrow('not ready');
+  await Bun.sleep(100);
+  expect([opened, open.size]).toEqual([1, 0]);
+}), 60_000);
+
+test('a sign-out reaches the connection before a sign-in of the same turn closes it', () => alone('turn', async (account, open) => {
+  const heard = [];
+  const { signIn, signOut } = account({
+    async signIn() { heard.push('sign-in'); return { accessToken: 'ACCESS', refreshToken: 'REFRESH' }; },
+    async signOut(_, token) { heard.push(`sign-out of ${token} with ${open.size} open`); },
+  });
+  void signIn();
+  while (!open.size) await Bun.sleep(5);
+  const left = signOut();
+  void signIn();
+  expect(await left).toBe(true);
+  expect(heard).toEqual(['sign-in', 'sign-out of REFRESH with 1 open', 'sign-in']);
+  await signOut();
+}), 60_000);

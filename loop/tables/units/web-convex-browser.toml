@@ -7,7 +7,7 @@ bun install --cwd "$work" --frozen-lockfile --ignore-scripts
 bun install --frozen-lockfile
 CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact
 '''
-check = 'SDK_MATRIX="$EXACT_HOURLY_PRODUCTS" CHROME_NO_SANDBOX=1 bun test --timeout 60000 modules/packages/convex/tests/browser.test.mjs modules/packages/convex/tests/stand-in.test.mjs'
+check = 'SDK_MATRIX="$EXACT_HOURLY_PRODUCTS" CHROME_NO_SANDBOX=1 bun test --timeout 60000 modules/packages/convex/tests/browser.test.mjs modules/packages/convex/tests/cookie.test.mjs modules/packages/convex/tests/stand-in.test.mjs'
 
 builds = "Install the pinned Convex client and build the publisher before the browser tests start their timers."
 exclusive = ["build-directory", "browser", "bun-install"]
@@ -27,4 +27,4 @@ requires = [
     'root="${EXACT_TS_TOOLS_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/exact/ts-tools/esbuild-0.28.2-tsc-7.0.2}"; test -x "$root/bin/esbuild" && { test -x "$root/lib/tsc" || test -x "$root/bin/tsc"; }',
 ]
 
-reason = "Hostless and browser tests answer live Convex clients. Chromium keeps the sign-in of `@exact/convex` across reloads, resets and tabs, using the guide's apps and a local stand-in for Convex Auth."
+reason = "Hostless and browser tests answer live Convex clients. Chromium keeps the sign-in of `@exact/convex` across reloads, resets and tabs, using the guide's apps and a local stand-in for Convex Auth. A cookie that scripts cannot read does the same with a local auth server."
