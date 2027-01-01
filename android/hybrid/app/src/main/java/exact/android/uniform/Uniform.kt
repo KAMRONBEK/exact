@@ -210,6 +210,8 @@ internal class UniformPage {
     private val tiles = HashMap<Int, Bitmap>()
     /** What the last refresh shows of the page for 0 and of each dialog or sheet, and of the boxes that move in it. */
     private val shows = HashMap<Int, HashMap<Int, Shown>>()
+    /** The page and the dialogs whose views [begin] has taken. */
+    private val begun = HashSet<Int>()
     private var page: ExactCanvasView? = null
     /** What shows whole frames of the page, its surface, and whether the renderer has that. */
     private var screen: UniformScreen? = null
@@ -360,7 +362,7 @@ internal class UniformPage {
         val density = host.resources.displayMetrics.density
         giveLetters(host, fonts, density)
         val top = host.renderRootOverride
-        if (top !in shows) begin(host, top)
+        if (begun.add(top)) begin(host, top)
         if (KEYBOARD_MOTION) place(scene)
         val moves = moves(host)
         if (HOVER_LOOK) giveLooks(host, top)
@@ -843,6 +845,7 @@ internal class UniformPage {
             override fun onViewAttachedToWindow(of: View) = Unit
             override fun onViewDetachedFromWindow(of: View) {
                 host.removeOnAttachStateChangeListener(this)
+                begun.remove(top)
                 shows.remove(top)
                 if (looks.remove(top) != null && view != 0L) giveLooks()
                 if (view != 0L) UniformNative.end(view, top)
