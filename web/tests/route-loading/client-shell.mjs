@@ -256,6 +256,19 @@ export function clientShellTests(engines, work, publish) {
       assert.deepEqual(errors, []);
     });
 
+    run('draws the page that Back opens when its view has not loaded', 'kept', async ({page, asked, errors, at, origin}) => {
+      await page.goto(origin + 'verify');
+      await page.getByTestId('enter').click();
+      await at('page3');
+      await page.reload();
+      await at('page3');
+      asked.length = 0;
+      await page.goBack();
+      await at('verify');
+      assert.deepEqual(asked, ['verify']);
+      assert.deepEqual(errors, []);
+    });
+
     run('never requests the view that a guard refuses', 'kept', async ({page, asked, errors, at, origin}) => {
       await page.goto(origin + 'page2#part');
       await at('verify', '/verify?next=%2Fpage2%23part');

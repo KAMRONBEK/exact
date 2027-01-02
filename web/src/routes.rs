@@ -32,7 +32,9 @@ mod fragments;
 mod moves;
 use crate::sanitize::wrap_fragment_href as fragment_href;
 pub(crate) use fragments::{fragment_link, unmatched_link};
-pub(crate) use moves::{back_or_select, declared, moves_router, operations, Operations};
+pub(crate) use moves::{
+    back_or_select, declared, moves_links, moves_router, operations, Operations,
+};
 #[path = "route_requests.rs"]
 pub(crate) mod requests;
 #[path = "route_slide.rs"]
