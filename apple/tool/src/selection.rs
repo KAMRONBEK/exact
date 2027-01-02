@@ -267,6 +267,7 @@ pub fn native_hints(plan: &Plan) -> bool {
         || selects_style(plan, |id| {
             exact_core_plan::paint::field(id.name()).is_some_and(|field| field.is_timeline())
         })
+        || editor_lines(plan)
         || exact_core_plan::field_decorations(plan)
         || !plan.result_actions().is_empty()
 }
