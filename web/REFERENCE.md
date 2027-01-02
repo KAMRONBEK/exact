@@ -1859,10 +1859,33 @@ component Meter:
 Inside a component a chain can be 100 values long. Declare a longer one in the
 root component and pass its last value as a prop.
 
-What counts is how many different results the tests can combine to. If a
-style has too many, `web.static-required` names the derived value that holds
-them: `` `label` has more combinations of alternatives than the build can
-check``. Read fewer conditions in it, or choose between fewer literals.
+A tab can choose between two colours even when several conditions decide
+which tab is selected. The browser evaluates the condition. The build
+checks both colours.
+
+```contract
+component App:
+  state verified = false
+  action toggle:
+    verified = !verified
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(signedIn=true, verified=verified)
+      Tab(signedIn=false, verified=verified)
+
+component Tab(signedIn: bool, verified: bool):
+  derive mayAct = signedIn && verified
+  derive selected = mayAct
+  view:
+    text "Account" color=(selected ? "#ff0000" : "#0000ff")
+```
+
+Joining several independent choices into one string can still produce too
+many values to check. In a `web.static-required` finding, follow the path
+from the style to the derived value, for example
+`` `background-color` → `box` → `shade` ``. Choose between complete colour
+values in `shade` instead of assembling them one digit at a time.
 
 A string field of a live record has no finite alternatives. The publisher
 follows it through a derive, an option, nested list rows and list

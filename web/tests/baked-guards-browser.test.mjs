@@ -139,6 +139,37 @@ for (const kind of ['routed', 'local']) {
   }
 }
 
+for (const count of [4, 40, 400]) {
+  test(`both shared tabs change colour with ${count} filter conditions`, async () => {
+    const server = await serve(join(root, 'conditions', 'tabs', String(count)));
+    const page = await browser.newPage();
+    try {
+      // Count evaluations of the tab list, including any skipped by the outer test.
+      await page.addInitScript(size => {
+        const filter = Array.prototype.filter;
+        window.tabReads = 0;
+        Array.prototype.filter = function (...args) {
+          if (this.length === size && this[0] === 0 && this[size - 1] === size - 1) {
+            window.tabReads++;
+          }
+          return filter.apply(this, args);
+        };
+      }, count);
+      await page.goto(new URL('/shop', server.url).href);
+      const colours = () => page.getByTestId('tab').evaluateAll(
+        tabs => tabs.map(tab => getComputedStyle(tab).color));
+      expect(await colours()).toEqual(['rgb(0, 0, 255)', 'rgb(0, 0, 255)']);
+      expect(await page.evaluate(() => window.tabReads)).toBe(0);
+      await page.getByText('Toggle', { exact: true }).click();
+      expect(await colours()).toEqual(['rgb(255, 0, 0)', 'rgb(255, 0, 0)']);
+      expect(await page.evaluate(() => window.tabReads)).toBeGreaterThan(0);
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  });
+}
+
 for (const mode of ['release', 'development']) {
   for (const links of [14, 30, 90]) {
     test(`two calls of a component each show ${links} derived values in ${mode}`, async () => {

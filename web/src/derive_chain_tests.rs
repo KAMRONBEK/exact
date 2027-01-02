@@ -276,8 +276,80 @@ fn on_the_program_stack<T: Send>(work: impl FnOnce() -> T + Send) -> T {
     })
 }
 
+fn tabs(count: usize) -> String {
+    fn balanced(parts: &[String], op: &str) -> String {
+        if let [part] = parts {
+            return part.clone();
+        }
+        let (a, b) = parts.split_at(parts.len() / 2);
+        format!("({} {op} {})", balanced(a, op), balanced(b, op))
+    }
+    let rows = (0..count)
+        .map(|i| i.to_string())
+        .collect::<Vec<_>>()
+        .join(", ");
+    let guards = (0..count)
+        .map(|i| format!("(mayAct && x == {i})"))
+        .collect::<Vec<_>>();
+    // Stay within the component's limit on repeated reads.
+    let tests = (2..=count.min(200))
+        .map(|i| format!("chosen < {i}"))
+        .collect::<Vec<_>>();
+    let guards = balanced(&guards, "||");
+    let tests = balanced(&tests, "&&");
+    format!(
+        r##"type User = {{ signedIn: bool, verified: bool }}
+routes nav:
+  home "/" render=build
+  shop "/shop" render=build
+  profile "/profile" render=build
+component App:
+  state user = User(signedIn=true, verified=false)
+  action toggle:
+    user = User(signedIn=true, verified=!user.verified)
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tabs(person=user):
+        text top(nav).name
+      Tabs(person=user):
+        text "Other"
+component Tabs(person: User):
+  slot
+  derive mayAct = person.signedIn && person.verified
+  derive tabs = [{rows}].filter(x => x > 0 || {guards}).map(x => mayAct ? x : x + 1)
+  derive chosen = tabs.at(0) ?? 1
+  derive selected = chosen == 0 && {tests}
+  view:
+    column:
+      children
+      text "Tab" color=(selected ? "#ff0000" : "#0000ff") testId="tab"
+"##
+    )
+}
+
+#[test]
+fn shared_tabs_have_two_colours() {
+    for count in [40, 400] {
+        let (_temp, mut request) = fixture(&tabs(count));
+        request.development = false;
+        let built = on_the_program_stack(|| crate::build(&request));
+        assert!(built.findings.is_empty(), "{built:?}");
+        let page = std::fs::read_to_string(request.out.join("index.html")).unwrap();
+        assert!(page.matches(".filter(").count() <= 2);
+    }
+}
+
 /// Publishes the pages that `web/tests/baked-guards-browser.test.mjs` opens.
 pub(crate) fn publish_conditions(root: &std::path::Path) {
+    for count in [4, 40, 400] {
+        let source = tabs(count).replace("selected ?", "mayAct && selected ?");
+        let (_temp, mut request) = fixture(&source);
+        request.development = false;
+        request.out = root.join("tabs").join(count.to_string());
+        let built = on_the_program_stack(|| crate::build(&request));
+        assert!(built.findings.is_empty(), "{built:?}");
+    }
     for (mode, development) in [("release", false), ("development", true)] {
         for links in COMPONENT_CHAINS {
             let (_temp, mut request) = fixture(&component_chain(links));
@@ -469,7 +541,7 @@ fn too_many_alternatives_name_the_value_that_has_them() {
     let links = (1..30)
         .map(|i| {
             format!(
-                "  derive size{i} = `${{size{}}}${{b{i} ? \" \" : \"  \"}}`\n",
+                "  derive size{i} = `${{size{}}}${{b{i} ? \"0\" : \"1\"}}`\n",
                 i - 1
             )
         })
@@ -482,6 +554,11 @@ fn too_many_alternatives_name_the_value_that_has_them() {
     let refusal = on_the_program_stack(|| refused(&request, why));
     let (name, _) = refusal.message.split_once(" has ").unwrap();
     assert!(name.starts_with("`size"), "{}", refusal.message);
+    let actual = refusal.actual.unwrap();
+    assert!(
+        actual.contains("`background-color` → `box` → `size29`"),
+        "{actual}"
+    );
     let line = refusal.range.unwrap().line as usize;
     assert!(source
         .lines()

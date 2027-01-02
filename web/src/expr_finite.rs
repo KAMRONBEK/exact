@@ -717,18 +717,64 @@ fn is_const_derive(plan: &Plan, id: usize) -> bool {
     is_const
 }
 
-/// Say in the refusal which derives hold the alternatives that used up the budget.
+fn derive_name(plan: &Plan, id: u32) -> String {
+    // The compiler adds `#n` to the name in a copy of a component.
+    let name = plan.str(plan.derives[id as usize].name);
+    let name = name.split('#').next().unwrap();
+    let name = name.strip_prefix("@argument:").unwrap_or(name);
+    format!("`{name}`")
+}
+
+fn reads<'a>(plan: &'a Plan<'_>, code: Code) -> impl Iterator<Item = u32> + 'a {
+    instructions(plan.code(code))
+        .flatten()
+        .filter(|op| op.op == Opcode::LoadDerive)
+        .map(|op| op.args[0] as u32)
+}
+
+/// Find a shortest chain of reads, visiting a shared body at most once.
+pub(crate) fn alternative_path(plan: &Plan, code: Code, message: &str) -> Option<String> {
+    let suffix = alternatives::EXHAUSTED.strip_prefix("this expression")?;
+    let target = message.strip_suffix(suffix)?;
+    // Only name_reads combines names, and all of them are direct reads.
+    if target.contains(" with ") {
+        return Some(target.to_owned());
+    }
+    let mut parents = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([(code, None)]);
+    while let Some((body, parent)) = queue.pop_front() {
+        for id in reads(plan, body) {
+            if parents.contains_key(&id) {
+                continue;
+            }
+            parents.insert(id, parent);
+            if derive_name(plan, id) == target {
+                let mut path = vec![target.to_owned()];
+                let mut next = parent;
+                while let Some(from) = next {
+                    path.push(derive_name(plan, from));
+                    next = parents[&from];
+                }
+                path.reverse();
+                if path.len() > 3 {
+                    path.truncate(2);
+                    path.push(format!("… → {target}"));
+                }
+                return Some(path.join(" → "));
+            }
+            queue.push_back((plan.derives[id as usize].body, Some(id)));
+        }
+    }
+    None
+}
+
 pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why: String) -> String {
     if why != alternatives::EXHAUSTED {
         return why;
     }
     let mut names = Vec::new();
     for id in ids {
-        // The compiler adds `#n` to the name in a copy of a component.
-        let name = plan.str(plan.derives[id as usize].name);
-        let name = name.split('#').next().unwrap();
-        let name = name.strip_prefix("@argument:").unwrap_or(name);
-        let name = format!("`{name}`");
+        let name = derive_name(plan, id);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -740,9 +786,7 @@ pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why:
 }
 
 fn name_reads(plan: &Plan, code: Code, why: String) -> String {
-    let reads = instructions(plan.code(code)).flatten();
-    let reads = reads.filter(|op| op.op == Opcode::LoadDerive);
-    name_derives(plan, reads.map(|op| op.args[0] as u32), why)
+    name_derives(plan, reads(plan, code), why)
 }
 
 /// The scalar that a constant derive always has. Its body can repeat a long chain of others.
@@ -1143,6 +1187,7 @@ pub(super) fn lazy_derive_entry(
             // The call is the same condition as its body written out.
             let body = evidence(plan, id, d.owner, scope, traps)?;
             call.condition_key = Some(body.condition_identity().to_owned());
+            call.condition_taken = body.condition_taken.or_else(|| body.literal_bool());
             call.negates = body.negates.map(|mut positive| {
                 positive.js = format!("!{}", call.js);
                 positive
