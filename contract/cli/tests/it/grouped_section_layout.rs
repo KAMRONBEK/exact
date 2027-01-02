@@ -208,7 +208,7 @@ fn automatic_card_inset_keeps_the_encoded_sheet() {
     // The list owns the closing gap after its last footer (LLP 1245.000 S3).
     assert_eq!(
         contract::plan_digest(&digests::without_digests(plan.encode())),
-        "d271341c141b653acc0c2d09be8495d95bd82041bac902ca1f98ea16bec93cb4"
+        "7c90ad194cd104eafc0e05ce434145688699dd33114cfc41859b274e9450b638"
     );
 }
 
