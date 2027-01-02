@@ -853,7 +853,7 @@ pub(super) fn link(
         }
         hooks.scroll_zoom = scroll && own.config.scroll_zoom;
         if hooks.scroll_zoom {
-            scroll_zoom::emit(companion, &mut header, &mut registry);
+            scroll_zoom::emit_ios(&plan, companion, reloadable, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
         hover_look::emit_uikit(

@@ -32,7 +32,7 @@ pub(crate) fn pan_off(properties: &exact_core::scene_delta::Properties) -> bool 
     })
 }
 
-fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
+pub(super) fn parse_n(s: &str, expected: usize) -> Option<Vec<f64>> {
     if s.len() > 256 {
         return None;
     }

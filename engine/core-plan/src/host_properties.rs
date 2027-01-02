@@ -315,3 +315,14 @@ pub fn full_size_content(plan: &Plan) -> bool {
 pub fn max_zoom(plan: &Plan) -> bool {
     binds_property(plan, crate::vocab::PropId::MaxZoom)
 }
+
+/// Whether a scroll saves or restores the position of its zoomed child.
+pub fn zoom_state(plan: &Plan) -> bool {
+    use crate::vocab::PropId::*;
+    plan.handlers
+        .iter()
+        .any(|h| h.event == exact_plan::EventKind::Zoomend)
+        || [InitialZoom, ZoomCenterX, ZoomCenterY]
+            .into_iter()
+            .any(|p| binds_property(plan, p))
+}

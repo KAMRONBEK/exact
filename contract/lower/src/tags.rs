@@ -818,6 +818,10 @@ pub fn attr(name: &str) -> Option<AttrTarget> {
         // transcript), CSS Scroll Snap 2's container-level `scroll-start`.
         "scroll-start" => Prop(ScrollStart),
         "-exact-max-zoom" => Prop(MaxZoom),
+        "-exact-initial-zoom" => Prop(InitialZoom),
+        "-exact-zoom-center-x" => Prop(ZoomCenterX),
+        "-exact-zoom-center-y" => Prop(ZoomCenterY),
+        "zoomend" => Handler("zoomend"),
         "fadeDuration" => Prop(FadeDuration),
         // @ref LLP 1145 D4 — how far ahead a virtualized list's edges fire.
         "reach-margin" => Prop(ReachMargin),

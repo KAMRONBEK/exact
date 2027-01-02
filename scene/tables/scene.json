@@ -5620,7 +5620,11 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."]
+        ["max", "f32", "The most that a person can zoom the scroller's child, at least 1."],
+        ["initial", "f32", "Scale on the first mount."],
+        ["center_x", "f32", "Fraction of the child width at the centre of the port."],
+        ["center_y", "f32", "Fraction of the child height at the centre of the port."],
+        ["reports", "u32", "Whether to deliver zoomend."]
       ]
     },
     {
@@ -7209,6 +7213,10 @@
     [
       "beforeunload",
       82
+    ],
+    [
+      "zoom-end",
+      83
     ]
   ],
   "geometry_events": [

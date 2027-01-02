@@ -56,6 +56,7 @@ pub struct Node {
     pub content_width: f32,
     pub content_height: f32,
     pub max_zoom: Option<f32>,
+    pub zoom_state: Option<[f32; 4]>,
     pub background: u32,
     pub light_icons: Option<bool>,
     pub light_navigation: Option<bool>,
@@ -513,6 +514,7 @@ impl Mirror {
                 let zooms =
                     node.kind == KIND_SCROLL && node.flags & exact_android::FLAG_SCROLL_ZOOM != 0;
                 node.max_zoom = zooms.then(|| r.f32());
+                node.zoom_state = zooms.then(|| [r.f32(), r.f32(), r.f32(), r.f32()]);
             }
             if mask & MASK_CHILDREN != 0 {
                 let count = r.u32();

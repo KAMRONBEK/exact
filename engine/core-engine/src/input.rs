@@ -1263,6 +1263,27 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             #[cfg(exact_access_focus)]
             NativeEvent::AccessibilityFocus => self.move_access_focus(target, value, writes),
+            #[cfg(any(exact_scroll_zoom, not(exact_core_product)))]
+            NativeEvent::ZoomEnd => {
+                let Some(id) = listener(event_kind) else {
+                    return Verdict::Dropped;
+                };
+                let Some(args) = gesture_commit::parse_n(value, 3) else {
+                    return Verdict::AppRefused;
+                };
+                if request != 0
+                    || !(1.0..=f32::MAX as f64).contains(&args[0])
+                    || !args[1..].iter().all(|n| (0.0..=1.0).contains(n))
+                {
+                    return Verdict::AppRefused;
+                }
+                self.deliver_action_args(
+                    id,
+                    event_kind,
+                    &[args[0], args[1], args[2]].map(Value::Number),
+                    writes,
+                )
+            }
             #[cfg(exact_snap_changes)]
             NativeEvent::ScrollSnapChange => {
                 self.dispatch_snap_change(target, request, value, writes)

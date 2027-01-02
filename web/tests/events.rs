@@ -64,11 +64,12 @@ fn every_generated_event_has_one_disposition() {
             ),
         }
     }
-    assert_eq!(kinds.len(), 103);
+    assert_eq!(kinds.len(), 104);
     let capture = admit(E::Pointerdowncapture).unwrap();
     assert_eq!(capture.dom, "pointerdown");
     assert_eq!(capture.attachment, Attachment::DownCapture);
     assert!(admit(E::ExactDetentChange).is_err());
+    assert!(admit(E::Zoomend).is_err());
     assert!(admit(E::Accessibilityfocuschange).is_err());
     assert_eq!(
         admit(E::Truncationchange).unwrap().attachment,

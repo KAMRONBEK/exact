@@ -701,22 +701,7 @@ impl Lowerer<'_> {
         let keyed = self.keyed_by_visit(first, expanded, scope)?;
         let expanded = keyed.as_deref().unwrap_or(expanded);
         controls::check_material_placement(tag, t.node_type, expanded)?;
-        let has = |names: &[&str]| expanded.iter().any(|a| names.contains(&a.name.as_str()));
-        if has(&["keyboardgeometrychange"]) && !(first && tag == "main") {
-            return err(
-                "lower-keyboardgeometrychange-root",
-                "`keyboardgeometrychange` belongs to the root `main`".to_string(),
-                *span,
-            );
-        }
-        if tag == "scroll" {
-            let named =
-                (positional.iter()).any(|word| contract_syntax::is_scroll_document(tag, word));
-            scroll_bounds::check(expanded, named, self.parents, *span)?;
-        }
-        crate::scroll_zoom::check(tag, expanded, children, *span)?;
-        crate::image_fade::check(tag, positional.first(), expanded)?;
-        controls::check_zero_size(tag, expanded, children, *span)?;
+        self.check_viewport(tag, first, positional, expanded, children, *span)?;
         let defaults = self.stack_default(tag, *span, wrapper, expanded, &mut carried)?;
         let expanded = defaults.as_deref().unwrap_or(expanded);
         let site = self.sites.as_mut().map(|s| &mut s.system_spacing);

@@ -86,6 +86,7 @@ internal fun ExactCanvasView.scrollByWheel(event: MotionEvent, nativeFirst: Bool
                 wheelEnd = null
                 releaseScroll(owner = -1, index = -1)
                 if (LIST_PLACEMENT && !flinging) restPlaced()
+                if (SCROLL_ZOOM && !flinging) reportPan(scene.nodes[activeScrollId])
                 if (!flinging) reports.end()
             }
         } else {

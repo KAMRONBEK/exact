@@ -213,6 +213,10 @@ impl Host {
 #[test]
 fn the_image_snapshot_exports_the_shelf_margin() {
     unsafe extern "C" {
+        fn exact_images_snapshot_zoom_settings(
+            raw: *const c_void,
+            node: u32,
+        ) -> *const scene::ScrollZoom;
         fn exact_images_snapshot_scroll_zoom(raw: *const c_void, node: u32) -> f32;
         fn exact_images_revision_scroll_zooms(
             raw: *const c_void,
@@ -226,7 +230,7 @@ fn the_image_snapshot_exports_the_shelf_margin() {
     let plan = contract::compile(
         r#"component App:
   view:
-    scroll height=120 overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8 -exact-max-zoom=4:
+    scroll height=120 overflow-x="scroll" overflow-y="hidden" -exact-scroll-clip-margin=8 -exact-max-zoom=4 -exact-initial-zoom=2 -exact-zoom-center-x=0.25 -exact-zoom-center-y=0.75:
       image "symbol:star" alt="" width=500 height=120
 "#,
     )
@@ -245,6 +249,14 @@ fn the_image_snapshot_exports_the_shelf_margin() {
             exact_images_revision_scroll_zooms(std::ptr::from_ref(&revision).cast(), &mut count);
         assert_eq!(count, 1);
         assert_eq!(((*rows).node, (*rows).max), (node, 4.));
+        let settings = exact_images_snapshot_zoom_settings(raw, node)
+            .as_ref()
+            .unwrap();
+        assert_eq!(
+            (settings.initial, settings.center_x, settings.center_y),
+            (2., 0.25, 0.75)
+        );
+        assert!(exact_images_snapshot_zoom_settings(raw, u32::MAX).is_null());
         assert_eq!(exact_images_snapshot_scroll_zoom(raw, node), 4.);
         assert_eq!(exact_images_snapshot_scroll_zoom(raw, u32::MAX), 0.);
         let row = exact_images_snapshot_scroll_clip(raw, node)

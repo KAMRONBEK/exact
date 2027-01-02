@@ -32,7 +32,18 @@ fn a_zoomed_photo_keeps_its_name_and_focus() -> Result<()> {
     let source = dir.path().join("main.swift");
     let binary = dir.path().join("zoom");
     let mut swift = String::new();
-    build::scroll_zoom::emit(false, &mut String::new(), &mut swift);
+    let plan = contract::compile(
+        r#"component App:
+  state scale = 1
+  action save(z: number, x: number, y: number):
+    scale = z
+  view:
+    scroll height=200 -exact-max-zoom=4 zoomend=save:
+      column height=200
+"#,
+    )
+    .unwrap();
+    build::scroll_zoom::emit_ios(&plan, false, false, &mut String::new(), &mut swift);
     let mut sources = vec![root().join("apple/scroll/ScrollZoom.swift")];
     build::link_moments(dir.path(), &mut sources)?;
     for path in sources {

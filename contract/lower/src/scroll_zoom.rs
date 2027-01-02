@@ -12,15 +12,37 @@ pub(crate) fn check(
     attrs: &[Attr],
     children: &[Node],
     span: Span,
-) -> Result<(), LowerError> {
+) -> Result<Option<Span>, LowerError> {
+    let mut state = None;
+    for a in attrs {
+        let valid = match a.name.as_str() {
+            "zoomend" => true,
+            "-exact-initial-zoom" => takes(&a.value, scale),
+            "-exact-zoom-center-x" | "-exact-zoom-center-y" => {
+                takes(&a.value, |v| (0.0..=1.0).contains(&v))
+            }
+            _ => continue,
+        };
+        if !valid {
+            return err("lower-attr-value", format!("`{}` needs a number. Use a scale of at least 1 and centre coordinates between 0 and 1", a.name), a.span);
+        }
+        state.get_or_insert(a.span);
+    }
     let Some(zoom) = attrs.iter().find(|a| a.name == NAME) else {
-        return Ok(());
+        if let Some(at) = state {
+            return err(
+                "lower-attr-tag",
+                "To save or restore zoom, put `-exact-max-zoom=4` on the same `scroll`",
+                at,
+            );
+        }
+        return Ok(None);
     };
     if tag != "scroll" {
         let message = format!("`{NAME}` belongs on a `scroll`. Put a `scroll` with a height around this `{tag}` and write it there");
         return err("lower-attr-tag", message, zoom.span);
     }
-    if !takes(&zoom.value) {
+    if !takes(&zoom.value, scale) {
         let message = format!("`{NAME}` takes a number of at least 1, without quotes: `{NAME}=4` lets the content grow to 4 times its size");
         return err("lower-attr-value", message, zoom.span);
     }
@@ -37,16 +59,20 @@ pub(crate) fn check(
             let message = format!("`{NAME}` moves and scales this element, so `{}` cannot be on it. Put it on an element inside, or remove `{NAME}`", a.name);
             err("lower-scroll-zoom-child", message, a.span)
         }
-        None => Ok(()),
+        None => Ok(state),
     }
 }
 
 /// A computed number has its floor of 1 when the page runs.
-fn takes(value: &Expr) -> bool {
+fn scale(n: f64) -> bool {
+    n.is_finite() && n >= 1.
+}
+
+fn takes(value: &Expr, valid: fn(f64) -> bool) -> bool {
     match value {
         Expr::Str(..) => false,
-        Expr::Ternary(_, yes, no, _) => takes(yes) && takes(no),
-        _ => numeric_literal(value).is_none_or(|n| n.is_finite() && n >= 1.),
+        Expr::Ternary(_, yes, no, _) => takes(yes, valid) && takes(no, valid),
+        _ => numeric_literal(value).is_none_or(valid),
     }
 }
 

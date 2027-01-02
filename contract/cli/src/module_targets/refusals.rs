@@ -682,6 +682,17 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
     errors
 }
 
+pub(crate) fn zoom_state_refusal(target: &str, span: Span) -> Option<CompileError> {
+    if matches!(target, "ios" | "android") {
+        return None;
+    }
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot save and restore scroll zoom. Remove `zoomend`, `-exact-initial-zoom`, `-exact-zoom-center-x` and `-exact-zoom-center-y`, or build for iOS or Android."),
+    }.into())
+}
+
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {
     if matches!(target, "web" | "android" | "ios" | "macos") {
         return None;

@@ -191,6 +191,11 @@ impl SourceMap {
             errors.push(error);
         }
         errors.extend(crate::module_targets::drag_file_refusals(target, sites));
+        errors.extend(
+            sites
+                .zoom_state
+                .and_then(|span| crate::module_targets::zoom_state_refusal(target, span)),
+        );
         if let Some(error) = sites
             .max_zoom
             .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))

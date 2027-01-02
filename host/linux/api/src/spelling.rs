@@ -125,6 +125,9 @@ pub fn property(id: PropId) -> String {
         | ScrollClipMargin
         | TextAxis
         | MaxZoom
+        | InitialZoom
+        | ZoomCenterX
+        | ZoomCenterY
         | EnabledMin
         | EnabledMax
         | KeyboardAccessory

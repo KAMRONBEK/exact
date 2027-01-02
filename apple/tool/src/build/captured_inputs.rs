@@ -59,8 +59,8 @@ impl CapturedInputs {
                 Press | Input | Change | Key | Keyup | Keycapture | Hover | Submit => true,
                 Focus | Blur | Focusin | Focusout => true,
                 Accessibilityfocuschange | ExactDetentChange | Selectionchange => true,
-                Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend | Load
-                | Error | Message | Atompress => true,
+                Intersect | Resize | Truncationchange | Scrolldragstart | Scrolldragend
+                | Zoomend | Load | Error | Message | Atompress => true,
                 event => super::swift_hooks::is_gesture_commit(event),
             });
         (clock || shown || scroll || companion).then_some(Self { clock, shown })
@@ -358,6 +358,7 @@ pub(super) fn add_event_sources(
     let native = observe
         || other_native
         || exact_core_plan::scroll_drags(plan)
+        || crate::selection::listens(plan, exact_plan::EventKind::Zoomend)
         || crate::selection::listens(plan, exact_plan::EventKind::ExactDetentChange)
         || exact_core_plan::snap_changes(plan)
         || exact_core_plan::presentation::has_swipe_toggles(plan)

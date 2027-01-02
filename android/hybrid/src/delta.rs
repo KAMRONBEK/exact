@@ -1063,8 +1063,8 @@ impl Session {
                     [0.0, 0.0, f32::INFINITY, f32::NEG_INFINITY]
                 };
                 push_floats(&mut buf, scroll);
-                if let Some(max) = sparse::max_zoom(&self.snapshot, id) {
-                    push_f32(&mut buf, max);
+                if let Some(zoom) = sparse::scroll_zoom(&self.snapshot, id) {
+                    push_floats(&mut buf, zoom);
                 }
             }
 

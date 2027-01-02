@@ -12,6 +12,19 @@ pub unsafe extern "C" fn exact_snapshot_scroll_zoom(raw: *const c_void, node: u3
 }
 
 /// # Safety
+/// The returned row is borrowed from a live snapshot.
+#[no_mangle]
+pub unsafe extern "C" fn exact_snapshot_zoom_settings(
+    raw: *const c_void,
+    node: u32,
+) -> *const ScrollZoom {
+    (*raw.cast::<snapshot::Held>())
+        .scene
+        .row::<ScrollZoom>(node)
+        .map_or(core::ptr::null(), |(row, _)| row as *const _)
+}
+
+/// # Safety
 /// The revision is live and count writable. The rows are borrowed until release.
 #[no_mangle]
 pub unsafe extern "C" fn exact_revision_scroll_zooms(
@@ -19,7 +32,7 @@ pub unsafe extern "C" fn exact_revision_scroll_zooms(
     count: *mut usize,
 ) -> *const ScrollZoom {
     const _: () =
-        assert!(size_of::<ScrollZoom>() == 8 && core::mem::offset_of!(ScrollZoom, max) == 4);
+        assert!(size_of::<ScrollZoom>() == 24 && core::mem::offset_of!(ScrollZoom, max) == 4);
     let rows = &(*raw.cast::<Revision>()).scroll_zooms;
     *count = rows.len();
     rows.as_ptr()

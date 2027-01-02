@@ -1855,12 +1855,37 @@ component App:
 - The `scroll` moves over the enlarged photo. While the photo is smaller than the `scroll`, it stays in the middle.
 - In a [row of pages](#rest-on-a-card-or-a-page), a swipe turns the page. On an enlarged photo, a swipe moves the photo first, and a swipe that begins at its edge turns the page.
 - Put one element in the `scroll`. To zoom a photo together with its caption, put both in a `column`. The `scroll` moves and scales that element, so give it no `transform`, `translate`, `rotate`, `scale` or `gesture`.
-- A new image source starts again at the full size.
+- When an `image` is the direct child, changing its source resets zoom to 1×. To replace a thumbnail with the full image without losing the zoom or pan, keep the same `column` around the image. Give each photo its own keyed scroll.
 - Two taps on a button, a link or a field inside press it and do not zoom. To turn the double tap off everywhere, set `touch-action="manipulation"` on the `scroll`.
 - TalkBack offers "Zoom in" and "Zoom out" as actions of the photo. On iOS 17 and later, VoiceOver can zoom the `scroll` in and out.
 - On Android a `scroll` action receives positions within the size before the zoom.
 
 `exact check` refuses `-exact-max-zoom` for Linux and Windows. On those hosts, let a button give the photo a larger `width` and `height`.
+
+On iOS and Android, `zoomend` gives an action the scale and the point at the centre of the scroll when a zoom or pan settles. The coordinates run from 0 to 1 across and down the child. Save all three numbers in app state to return to that point even when the scroll changes size.
+
+```contract
+component App:
+  state scale = 1
+  state x = 0.5
+  state y = 0.5
+  action save(z: number, cx: number, cy: number):
+    scale = z
+    x = cx
+    y = cy
+  state visible = true
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button (visible ? "Hide" : "Show") press=toggle
+      if visible:
+        scroll height=300 -exact-max-zoom=4 -exact-initial-zoom=scale -exact-zoom-center-x=x -exact-zoom-center-y=y zoomend=save:
+          column width="100%" height="100%":
+            image "https://picsum.photos/id/10/1200/800" width="100%" height="100%" object-fit="contain" alt="Lake"
+```
+
+The scroll reads the three initial values once when it mounts. It limits the scale to the allowed range and pans as close to the point as it can. For a private photo, show the scroll only after checking access and use saved values only for the same photo. For another photo, start with `1`, `0.5` and `0.5`.
 
 ### Open a sideways scroll at its end
 
