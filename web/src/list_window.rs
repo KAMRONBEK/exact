@@ -35,7 +35,8 @@ pub(crate) struct Window {
     pub section_spacing: Option<(f64, f64)>,
     /// Set where a section label chooses the margin next to it.
     pub section_gap: Option<SectionGap>,
-    project_sections: bool,
+    /// Its changing role is projected into the rows that the array yields.
+    pub project_sections: bool,
     pub port: Option<f64>,
     pub document: bool,
     /// The rows follow each other from left to right.

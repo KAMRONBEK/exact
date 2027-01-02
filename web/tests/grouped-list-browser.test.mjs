@@ -1233,6 +1233,19 @@ test('windowed sections keep the card edges, gap and row roles across a list rol
   }
 }, 30000);
 
+test('a list that shows the sections of its caller follows a change of its role', async () => {
+  const roles = "[...document.querySelectorAll('section>div:first-child')].map(card=>card.role).filter((role,i,all)=>role!==all[i-1]).join()";
+  for (const development of modes) {
+    const name = `window-supplied-${development}`;
+    await navigate(page, name);
+    await page.send('Page.bringToFront');
+    for (const expected of ['list,group', 'group,list', 'list,group']) {
+      await fixtureReady(page, name, `${roles}==='${expected}'`);
+      await page.evaluate("document.querySelector('button').click()");
+    }
+  }
+});
+
 test('a measured section carries only its own height across a change of first key', async () => {
   for (const development of modes) {
     const name = `window-${development}`;
