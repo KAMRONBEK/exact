@@ -710,12 +710,12 @@ fn an_image_with_a_ratio_of_its_own_is_laid_out_as_another() {
                 let mut drawn = style(Display::Block);
                 drawn.align_self = AlignSelf::FlexStart;
                 edit(&mut drawn, half);
-                // Left to the general solver: percentages of a height in a grid, a width that a
-                // height gives in a grid or a block, and the natural width of a flex container.
+                // Left to the general solver: percentages of a height in a grid, and a width that a
+                // height gives in a grid or a block.
                 let skips = match container.display {
                     Display::Grid => drawn.size[1].is_percentage() || which == 2,
                     Display::Block => which == 2,
-                    _ => width == auto,
+                    _ => false,
                 };
                 let page = |image| {
                     let mut around = container.clone();
@@ -820,6 +820,30 @@ fn a_ratio_rounds_the_limited_natural_width_of_an_image() {
             for layout in LAYOUTS {
                 assert_eq!(boxes(&layout(&root))[1][2], wide, "{display:?} {width:?}");
             }
+        }
+    }
+}
+
+/// A flex container as wide as such an image takes its rounded width: 33.3 wide, the image is 24.953
+/// high, which gives it a width of 33.281.
+#[test]
+fn a_flex_container_is_as_wide_as_an_image_whose_width_its_ratio_rounds() {
+    let auto = LengthValue::Auto;
+    for (limits, expected) in [([auto, px(33.3)], 33.28125), ([px(50.3), auto], 50.296875)] {
+        let mut photo = style(Display::Block);
+        (photo.min_size[0], photo.max_size[0]) = (limits[0], limits[1]);
+        let mut photo = host_image(photo);
+        photo.0.aspect_ratio = Some(AspectRatio::new(4., 3.));
+        photo.0.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: false,
+        };
+        let mut column = style(Display::Flex);
+        column.flex_direction = FlexDirection::Column;
+        let mut around = column.clone();
+        around.align_items = AlignItems::FlexStart;
+        let root = node(around, vec![node(column, vec![photo])]);
+        for layout in LAYOUTS {
+            assert_eq!(boxes(&layout(&root))[1][2], expected, "{limits:?}");
         }
     }
 }
