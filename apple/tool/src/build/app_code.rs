@@ -108,6 +108,9 @@ pub const HEADER: &str = "bool exact_app_libraries_install(void *, const void *)
 pub const ACCOUNT_HEADER: &str =
     "bool exact_account_origin_install_app_libraries(void *, const void *);\nconst void *exact_app_libraries(void);\n";
 
+pub const ACCOUNT_STREAM_HEADER: &str =
+    "bool exact_account_view_has_pending_latest(void *);\nbool exact_account_view_calls_pump_frame(void *);\n";
+
 pub const ACCOUNT_HTTP_HEADER: &str =
     "bool exact_account_origin_install_library_http(void *, void *(*)(void *, void (*)(void *, uint64_t, bool, uint16_t, const uint8_t *, size_t, const uint8_t *, size_t), void (*)(void *)), void (*)(void *, uint64_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t, uint64_t), void (*)(void *, uint64_t), void (*)(void *));\n";
 

@@ -459,6 +459,9 @@ void exact_mac_calls_close(void *);
         }
         if account_calls && archive.app_code {
             app_code::account_links(archive.development, archive.app_http, header, swift);
+            if archive.app_services.streams {
+                header.push_str(app_code::ACCOUNT_STREAM_HEADER);
+            }
         }
         swift.push_str("@inline(__always) func startMacCalls(_ host: SessionView, _ plan: Data) -> Bool { true }\n");
         swift_sources!(swift; archive.app_modules => ["@MainActor func pumpMacCalls(_ host: SessionView) { host.pumpAppModules() }\n"]

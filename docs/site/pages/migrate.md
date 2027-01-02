@@ -245,10 +245,10 @@ action follow(url: string):
 
 On every host, replace the `answer` dispatcher with [one named export per app source](typescript.md#export-a-function) in `app.ts`. Declare HTTP reads and writes in Contract `source` blocks. Standalone iOS and macOS account apps can display images. The iOS app can also run TypeScript. On macOS, an account app can run `app.ts` only if `app.json` declares [`dataActor`](sign-in.md#keep-records-per-account). Each window keeps its own actor under the shared login. Keep private records in the account collection.
 
-In an iOS or macOS app with a local collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. Declare the resource in the component that shows the room.
+In a standalone iOS or macOS app with a local or account collection, a [compiled stream](rust.md#stream-values-to-a-screen) can update a transcript beside the room list. In an account app, use the [sign-in state](sign-in.md#keep-records-per-account) to start reading when the person signs in. In a local app, omit `when signedIn`.
 
 ```text
-resource caption = transcript("general") as shape string else empty()
+resource caption = transcript("general") when signedIn as shape string else empty()
 ```
 
 In `app.rs`, send partial captions as they arrive. Each window shows the latest caption on its next frame. This example sends two captions and keeps the stream open for the next one.
@@ -258,7 +258,7 @@ use exact_app::{Error, Stream};
 
 #[derive(Default)]
 struct Rooms {
-    feed: std::sync::Mutex<Option<Stream<String>>>,
+    feeds: std::sync::Mutex<Vec<Stream<String>>>,
 }
 
 exact_app::export!(Rooms: transcript);
@@ -267,7 +267,9 @@ impl Rooms {
     async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
         out.send(format!("{room}-draft")).await?;
         out.send(format!("{room}-done")).await?;
-        *self.feed.lock().unwrap() = Some(out);
+        let mut feeds = self.feeds.lock().unwrap();
+        feeds.retain(|feed| !feed.is_closed());
+        feeds.push(out);
         Ok(())
     }
 }
@@ -277,7 +279,7 @@ Use `EveryStream<T>` if the reader needs every update in order. The [Mac collect
 
 In an iOS or Mac account app, export compiled sources and call them from Contract instead of importing `exact:app` or `exact:table` in `app.ts`. On macOS, the check and build refuse either import. On iOS, `exact check ios` accepts them, but calls through `app.ts` fail in the built app.
 
-A Mac account collection can call a compiled source that returns one value, even when another source in the same library streams. For example, to request a caption only while the draft has text, export a compiled `caption` function that returns a string and bind it in the room view.
+The same library can also answer a request once. For example, to request a caption only while the draft has text, export a compiled `caption` function that returns a string and bind it in the room view.
 
 ```text
 resource preview = caption(draftText) when draftText != "" as shape string else empty()
@@ -285,11 +287,7 @@ resource preview = caption(draftText) when draftText != "" as shape string else 
 
 If you clear the draft or close the window before the host starts the call, the library never receives it. If the call is already running, the host cancels it on its next pass. Another window can keep waiting for its own caption.
 
-The Mac check refuses a call to a method whose signature declares a stream. If a callback opens a stream at run time, the host cancels it before showing a sample and the resource fails once.
-
-> Streams of compiled code do not reach an account collection yet. Return one value from `transcript` or stream from a TypeScript dataActor.
-
-For a live feed in an account collection, return an async iterator from the window’s [TypeScript actor](typescript.md#share-typescript-state-across-calls).
+Each call has its own sender. Closing a window closes its senders. Refreshing the access token keeps them open. Signing out or switching logins closes them in every window and discards any pending captions.
 
 For a chat app on the web and Mac, keep the selected room in the root and [choose the list by platform](contract.md#use-another-file-on-one-platform). Put the shared view in `app.contract`.
 

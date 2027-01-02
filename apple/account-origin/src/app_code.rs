@@ -2,11 +2,11 @@
 //! (LLP 1279). Calls exported by compiled libraries run on their library thread; remaining calls
 //! stay with `app.ts` / `dataActor`. Each change of login resets open libraries immediately.
 use exact_auth_door::DoorCapability;
-use exact_engine_api::{Call, CallFailure, CallFailureKind, Reply};
+use exact_engine_api::{Call, Reply};
 pub use exact_library_session::AppLibraries;
 #[cfg(not(exact_app_http))]
 use exact_library_session::NoNetwork;
-use exact_library_session::{abi, Libraries as SessionLibraries, StreamNotice};
+use exact_library_session::{abi, Libraries as SessionLibraries};
 use std::sync::Arc;
 
 type Scope = (u64, u64);
@@ -14,7 +14,6 @@ type Scope = (u64, u64);
 struct Pending {
     id: u64,
     capability: DoorCapability,
-    source: String,
 }
 
 pub(crate) struct Libraries {
@@ -89,7 +88,6 @@ impl Libraries {
                     capability: Pending {
                         id: *requests,
                         capability: call.capability,
-                        source: call.source.clone(),
                     },
                     target: call.target,
                     source: call.source,
@@ -97,7 +95,8 @@ impl Libraries {
                 }
             })
             .collect();
-        self.inner.take(&mut compiled, |pending| pending.id);
+        self.inner
+            .take_window_calls(&mut compiled, |pending| pending.id, cfg!(exact_app_streams));
     }
 
     pub fn retain(&mut self, mut live: impl FnMut(&DoorCapability) -> bool) {
@@ -110,32 +109,82 @@ impl Libraries {
     }
 
     pub fn answers(&mut self) -> Vec<(DoorCapability, Reply)> {
-        let mut answers: Vec<_> = self
-            .inner
+        self.inner
             .answers()
             .into_iter()
             .map(|(pending, reply)| (pending.capability, reply))
-            .collect();
-        if self.inner.iter_active_call_ids().next().is_none() {
-            return answers;
-        }
-        // An open can arrive with samples and an end in the same batch.
-        // Only the open spends the door capability.
-        let mut refused = std::collections::BTreeSet::new();
-        self.inner.drain_streams(false, |notice| {
-            if let StreamNotice::Opened { cap, .. } = notice {
-                refused.insert(cap.id);
-                let failure = CallFailure::new(
-                    CallFailureKind::Unavailable,
-                    format!("Streams of compiled code do not reach an account collection yet. Return one value from `{}` or stream from a TypeScript dataActor.", cap.source),
-                );
-                answers.push((cap.capability.clone(), Reply::Called(Err(failure))));
-            }
-        });
-        if !refused.is_empty() {
-            self.inner.retain(|pending| !refused.contains(&pending.id));
-        }
-        answers
+            .collect()
+    }
+
+    #[cfg(exact_app_streams)]
+    pub fn retired(&self, generation: u64) -> bool {
+        self.scope.is_some_and(|(prior, _)| prior != generation)
+    }
+
+    #[cfg(exact_app_streams)]
+    pub fn buffered(&self) -> bool {
+        self.inner.has_unparked(|_| true)
+    }
+
+    #[cfg(exact_app_streams)]
+    pub fn pending(&self, window: u64) -> bool {
+        self.inner
+            .has_pending_latest_for(|p| p.capability.window() == window)
+    }
+
+    #[cfg(all(test, exact_app_streams))]
+    pub fn busy(&self) -> bool {
+        self.inner.is_busy()
+    }
+
+    #[cfg(all(test, exact_app_streams))]
+    pub fn active_stream(&self) -> DoorCapability {
+        let (lib, id) = self.inner.iter_active_call_ids().next().unwrap();
+        self.inner.cap_for_call(lib, id).unwrap().capability.clone()
+    }
+
+    #[cfg(exact_app_streams)]
+    /// Drain samples left in the inbox when a login retires, even if
+    /// its window will never get another display callback.
+    pub fn drain<
+        B: exact_secrets::LeasedBackend + 'static,
+        D: exact_store_api::StoreDirectory + 'static,
+        W: crate::Shows,
+    >(
+        &mut self,
+        door: &mut exact_auth_door::AccountDoor<B, D, W>,
+        frame: Option<u64>,
+    ) {
+        use exact_auth_door::CompiledRead;
+        use exact_library_session::{StreamNotice, StreamSampleData};
+        let generation = door.generation();
+        self.inner.drain_window_streams(
+            |p| frame == Some(p.capability.window()) || p.capability.generation() != generation,
+            |notice| {
+                let (cap, step) = match notice {
+                    StreamNotice::Opened { cap, lossless } => {
+                        (&cap.capability, CompiledRead::Open { lossless })
+                    }
+                    StreamNotice::Sample {
+                        cap,
+                        sequence,
+                        sample,
+                    } => {
+                        let value = match sample {
+                            StreamSampleData::Bytes(b) => CompiledRead::Value(sequence, b),
+                            StreamSampleData::RawBytes(b) => CompiledRead::Bytes(sequence, b),
+                            StreamSampleData::Table(t) => CompiledRead::Table(sequence, t),
+                        };
+                        (&cap.capability, value)
+                    }
+                    StreamNotice::Ended { ref cap } => (&cap.capability, CompiledRead::End),
+                    StreamNotice::Failed { ref cap, failure } => {
+                        (&cap.capability, CompiledRead::Failed(failure))
+                    }
+                };
+                door.compiled_read(cap, step);
+            },
+        );
     }
 }
 

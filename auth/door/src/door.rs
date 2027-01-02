@@ -260,7 +260,9 @@ where
     /// The last read of the record found the store's lease held: account work waits.
     pub(crate) contended: bool,
     /// Replies delivered while the lease was held, delivered once the record reads again.
-    replies: Vec<(DoorCapability, Delivery)>,
+    pub(crate) replies: Vec<(DoorCapability, Delivery)>,
+    #[cfg(feature = "compiled-streams")]
+    pub(crate) stale_compiled: u64,
     pub(crate) stage: Stage<W>,
     /// The login changed and the windows still show the old one: what answers the calls that
     /// changed it, held until [`AccountDoor::views_gone`].
@@ -512,6 +514,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
             backend,
             committed: backend.committed(),
             replies: Vec::new(),
+            #[cfg(feature = "compiled-streams")]
+            stale_compiled: 0,
             id: u128::from_ne_bytes(id),
             verified,
             opened: verified,
@@ -903,24 +907,6 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         self.deliver_step(capability, Delivery::Reply(reply))
     }
 
-    pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
-        // A lease can become available between samples, before the scheduled pump.
-        if cfg!(any(feature = "account-modules", feature = "account-actor"))
-            && !self.replies.is_empty()
-        {
-            self.pump();
-        } else {
-            self.follow();
-        }
-        if self.contended {
-            self.replies.push((capability.clone(), reply));
-            return Verdict::Queued;
-        }
-        let verdict = self.hand_delivery(capability, reply);
-        self.pump();
-        verdict
-    }
-
     /// Hand a reply to the shown engine, when it is live, holding the store's lease while it
     /// goes in, under which the persisted login must still be the one the engine opened
     /// under: another session's write since the door last read the record, through any
@@ -931,7 +917,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         self.hand_delivery(capability, Delivery::Reply(reply))
     }
 
-    fn hand_delivery(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
+    pub(crate) fn try_delivery(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
         if !self.is_live(capability) {
             return Verdict::StaleGeneration;
         }
@@ -948,7 +934,11 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
                     reply => reply,
                 })
             }
-            #[cfg(any(feature = "account-actor", feature = "account-modules"))]
+            #[cfg(any(
+                feature = "account-actor",
+                feature = "account-modules",
+                feature = "compiled-streams"
+            ))]
             read => read,
         };
         let (committed, opened) = (&self.committed, self.opened);

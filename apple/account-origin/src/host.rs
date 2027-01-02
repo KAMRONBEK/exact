@@ -377,17 +377,33 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
                 return self.loaded();
             }
         }
-        self.pump_door()
+        self.receive();
+        self.dispatch()
     }
 
-    fn pump_door(&mut self) -> bool {
-        let Some(door) = self.door.as_mut() else {
+    #[cfg(all(exact_app_library, exact_app_streams))]
+    /// A probe asks whether to schedule a frame. A flush reports whether this view can take it.
+    pub(crate) fn compiled_frame(&mut self, window: u64, flush: bool) -> bool {
+        let Some(door) = &mut self.door else {
             return false;
         };
-        let auth = self
-            .auth
-            .as_ref()
-            .expect("an open door has a configuration");
+        if door.contended() || !self.libraries.pending(window) {
+            return false;
+        }
+        if !flush {
+            return true;
+        }
+        let generation = door.generation();
+        self.libraries.drain(door, Some(window));
+        // Dispatch work the sample released, or arm the retry if this frame lost the lease.
+        self.inbox.wake();
+        !door.contended() && door.generation() == generation
+    }
+
+    fn receive(&mut self) {
+        let Some(door) = self.door.as_mut() else {
+            return;
+        };
         #[cfg(exact_app_library)]
         for (capability, reply) in self.libraries.answers() {
             let verdict = door.deliver(&capability, reply);
@@ -464,6 +480,22 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
             }
         }
         door.pump();
+        #[cfg(all(exact_app_library, exact_app_streams))]
+        if !door.contended() && !self.libraries.retired(door.generation()) {
+            self.libraries.drain(door, None);
+        }
+    }
+
+    fn dispatch(&mut self) -> bool {
+        let Some(door) = self.door.as_mut() else {
+            return false;
+        };
+        let auth = self
+            .auth
+            .as_ref()
+            .expect("an open door has a configuration");
+        #[cfg(all(exact_app_library, exact_app_streams))]
+        let deferred = door.contended();
         for work in door.take_sign_in() {
             let ticket = work.ticket().clone();
             match work.step() {
@@ -613,6 +645,14 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         let mut calls = door.take_calls();
         #[cfg(feature = "account-modules")]
         self.providers.collect(door, &mut calls);
+        #[cfg(all(exact_app_library, exact_app_streams))]
+        if self.libraries.retired(door.generation()) {
+            // Dispatch can discover a new login. Count old samples before dropping their tickets.
+            self.libraries.drain(door, None);
+        } else if deferred && !door.contended() && self.libraries.buffered() {
+            // A later lease check cleared the deadline. A nonempty queue gets no second wake.
+            self.inbox.wake();
+        }
         #[cfg(any(feature = "app-sources", exact_app_library))]
         let scope = (door.generation(), door.snapshot().generation);
         #[cfg(exact_app_library)]
@@ -833,6 +873,10 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
 
     /// Completions refused because the engine that asked had retired.
     pub fn stale(&self) -> u64 {
+        #[cfg(all(exact_app_library, exact_app_streams))]
+        if let Some(door) = &self.door {
+            return self.stale + door.stale_compiled_reads();
+        }
         self.stale
     }
 

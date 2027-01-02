@@ -265,6 +265,14 @@ In an [account app](sign-in.md#keep-records-per-account), each window has its ow
 
 The web, Linux, Android, iOS and macOS support this declaration. On iOS, use a standalone direct, App Drop or App Store build. To try the release in Simulator, run `exact build ios --release --sdk simulator`. Release builds on iOS, macOS and Android require secure WebSockets. For the web, run `exact dev web` or `exact build web`, and read [what differs there](#keep-a-client-on-the-web). For Linux, [install one more presenter](#keep-a-client-on-linux), then run `exact dev linux`, or `exact build linux --release` for a package. With the CLI built from source on a Mac with Xcode, use `exact build ios` for the simulator or `exact build macos --release` for a Mac release. On either Apple host, omit `delivery.json`. The app binary fixes which sources share state and whether it includes WebSocket support. For a device, `exact build ios --sdk device --unsigned` produces a bundle that you must sign separately. Installed host packs cannot include the actor.
 
+If your feed comes from compiled code, [export a stream](migrate.md#move-app-logic-and-data) and call it directly from Contract. For example, with `transcript` in `app.rs` and `signedIn` derived from `exactAccount()`, use this resource alongside the actor’s resources.
+
+```text
+resource caption = transcript("general") when signedIn as shape string else empty()
+```
+
+On iOS and macOS each window reads its own captions. A token refresh keeps the stream open. Changing the login drops pending captions in all windows.
+
 For Android, run `exact dev android` or `exact build android` from a clone of the Exact repository on macOS or Linux, and read [how the client lives there](#keep-a-client-on-android). The APK fixes the source list. Use a standalone APK without a host pack, the Play profile or `delivery.json`. Android supports `dataActor` with a device collection. For an account collection on Android, omit `dataActor`.
 
 An Android actor can keep a client and await `exact:http` for a resource. It can also await the `async` operations that app-owned modules and [standard packages expose to TypeScript on Android](../../@main/modules/PACKAGES.md#call-a-package-from-typescript). For example, with the `storage.files` grant, a source can read a persistent preference with `getItem` from [`local/kv-storage`](../../@main/modules/AUTHORING.md#keep-drafts-and-preferences).

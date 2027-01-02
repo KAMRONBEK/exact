@@ -335,8 +335,9 @@ impl SwiftHooks {
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
-        let library_services = self.app_code && self.app_services.any();
-        let library_streams = worker && self.app_code && self.app_services.streams;
+        let library_services = !self.account_view && self.app_code && self.app_services.any();
+        let library_streams =
+            (worker || self.account_view) && self.app_code && self.app_services.streams;
         header.when(ibex_http, super::super::APP_HTTP_HEADER);
         sources.swift(ibex_http, "native-views/HttpSender");
         header.when(library_http, super::super::LIBRARY_HTTP_HEADER);
@@ -356,10 +357,19 @@ impl SwiftHooks {
         header.when(library_services, super::super::LIBRARY_SERVICES_HEADER);
         sources.swift(library_services, "native-views/LibraryServices");
         header.when(
-            library_streams,
+            library_streams && worker,
             super::super::library_streams_header(self.local_collection),
         );
+        header.when(
+            library_streams && self.account_view,
+            super::super::app_code::ACCOUNT_STREAM_HEADER,
+        );
         sources.swift(library_streams, "native-views/StreamFramePacer");
+        sources.swift(library_streams && worker, "native-views/WorkerStreamFrames");
+        sources.swift(
+            library_streams && self.account_view,
+            "account-origin/swift/AccountStreamFrames",
+        );
         header.when(self.app_upload, super::super::APP_UPLOAD_HEADER);
         sources.swift(self.app_upload, "native-views/HttpUpload");
         header.when(self.app_download, super::super::APP_DOWNLOAD_HEADER);

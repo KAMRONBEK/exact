@@ -44,8 +44,10 @@ class AccountOriginStartup: ScreenController, UIWindowSceneDelegate {
       self.host?.onUpdate = { [weak self] in
         self?.mounted?.take()
         pumpAccountModules(self?.mounted)
+        scheduleAccountStreamFrame(self?.mounted)
       }
       self.mount(session, pictures: self.host?.entries.showPictures)
+      scheduleAccountStreamFrame(self.mounted)
     }
     host.onRefusal = { [weak self] why in self?.show(why) }
     host.onAuthorize = { [weak self] url, callback, done in
@@ -349,3 +351,5 @@ private func waitingForLogin<T>(_: T) -> Bool { false }
   _: some UIViewController, _: UISceneSession, _: UIScene.ConnectionOptions
 ) {}
 @MainActor private func takeOriginRecord(_: some UIViewController) -> NSUserActivity? { nil }
+
+@MainActor private func scheduleAccountStreamFrame<T>(_ view: @autoclosure () -> T?) {}

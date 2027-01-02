@@ -341,8 +341,8 @@ pub(super) fn link_and_finalize(
         hooks.resident || hooks.linked_live, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
         ctx.own.phone || hooks.phone_live, "`exact dev ios --phone`", "the clients in apple/phone" => ["PhoneSaves", "Pairing"];
         hooks.ibex_http() && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
-        hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
-        !hooks.account_view && hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame", "exact_origin_app_calls_pump_frame"];
+        !hooks.account_view && hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
+        hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame", "exact_origin_app_calls_pump_frame", "exact_account_view_calls_pump_frame"];
         hooks.app_code && hooks.app_services.transfers, "compiled app background transfers", "LibraryHttpTransfers.swift" => ["LibraryBackgroundTransferManager", "exactHandleLibraryBackgroundURLSession"];
         hooks.app_code && hooks.app_services.sockets, "compiled app WebSockets", "LibrarySockets.swift" => ["LibrarySocketsPool", "exact_library_sockets_install"];
         hooks.app_upload, "an uploaded app file", "HttpUpload.swift" => ["HttpUpload"];
