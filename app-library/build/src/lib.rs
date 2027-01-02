@@ -89,7 +89,8 @@ pub use desktop::{
 };
 pub use host_test::{build_host_libraries, BuiltHostLibrary};
 pub use kotlin::{
-    check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source, KotlinDevCompiler,
+    android_dependency_inputs, check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source,
+    stage_android_dependencies, KotlinDevCompiler,
 };
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use kotlin_native::{

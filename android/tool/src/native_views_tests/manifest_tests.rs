@@ -632,3 +632,26 @@ fn an_app_without_a_share_target_stages_nothing_and_a_wrong_one_is_refused() {
         );
     }
 }
+
+#[test]
+fn unused_app_code_keeps_explicit_android_declarations() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app");
+    fs::create_dir(&app).unwrap();
+    fs::write(
+        app.join("app.kt"),
+        "val exactApp = exactExport(::App, \"unused\")",
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.json"),
+        r#"{"host":{"android":{"features":[{"name":"android.hardware.nfc"}]}}}"#,
+    )
+    .unwrap();
+    let plan = contract::compile("component App:\n  view:\n    text \"Hello\"\n").unwrap();
+    let out = dir.path().join("out");
+    stage_android_native_views(&plan, &app, &out).unwrap();
+    let xml = fs::read_to_string(out.join("AndroidManifest.xml")).unwrap();
+    assert!(xml.contains("android.hardware.nfc"), "{xml}");
+}

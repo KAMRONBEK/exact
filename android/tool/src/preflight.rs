@@ -75,6 +75,7 @@ pub(crate) const NO_SURFACES: &str =
 
 /// What no Android build on Windows supports.
 pub(crate) fn check_contract_app(app: &Path) -> Result<()> {
+    crate::app_code_aars::check_inputs(app, true)?;
     if app.join("app.ts").try_exists().map_err(|e| e.to_string())? {
         return Err("Windows Android builds do not support TypeScript.".into());
     }

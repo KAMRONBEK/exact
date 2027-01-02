@@ -30,13 +30,49 @@ pub(crate) use verify_receipt::{
     verify_components_and_services,
 };
 
+/// Check the author's XML even when the plan links no compiled library.
+/// Packaging repeats the merge against the actual module and AAR manifests.
+pub(crate) fn check_inputs(app: &Path, pack: bool) -> Result<()> {
+    let path = app.join("AndroidManifest.xml");
+    let dependencies = exact_library_build::android_dependency_inputs(app)?;
+    if pack {
+        let input = if path.is_file() {
+            "AndroidManifest.xml"
+        } else if !dependencies.is_empty() {
+            "code.kotlin dependencies in app.json"
+        } else {
+            return Ok(());
+        };
+        return Err(format!(
+            "Android host packs cannot merge {input}. Build on macOS or Linux without --host-pack."
+        ));
+    }
+    if path.is_file() {
+        let config = crate::hybrid_verify::app_config(app)?;
+        let package = crate::hybrid_verify::hybrid_package(&config)?;
+        let draws = crate::world_table::parse_worlds_value(&config)?.is_some()
+            || !crate::world_table::surfaces::declared(&config)?.is_empty();
+        let api = crate::minimum_sdk(&config, draws)?;
+        let placeholders = exact_library_build::kotlin_manifest_placeholders(app)?;
+        merge_manifests_with_author(
+            &crate::hybrid_verify::hybrid_manifest(api, crate::TARGET_SDK),
+            &[],
+            Some(&path),
+            &placeholders,
+            &package,
+            api,
+        )?;
+    }
+    Ok(())
+}
+
 #[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 enum ServiceOrder {
     #[serde(rename = "module-first")]
     ModuleFirst,
 }
 
-/// Only apps with compiled `app.kt` code may carry this receipt (P9).
+/// Records what the root manifest and Android dependencies added to the package.
 #[derive(Clone, Debug, Default, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct KotlinAarsReceipt {
@@ -932,7 +968,7 @@ fn collect_java_files(dir: &Path, out: &mut Vec<PathBuf>) -> Result<()> {
     Ok(())
 }
 
-fn java_bin(name: &str) -> PathBuf {
+pub(crate) fn java_bin(name: &str) -> PathBuf {
     for env_key in ["EXACT_JAVA_HOME", "JAVA_HOME"] {
         if let Some(home) = std::env::var_os(env_key) {
             let candidate = PathBuf::from(home).join("bin").join(name);

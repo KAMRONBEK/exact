@@ -137,7 +137,8 @@ def archive_libraries(base, names):
             check("dex/classes.dex" in dex and all(f"dex/classes{i}.dex" in dex for i in range(2, len(dex) + 1)),
                   "Android DEX files must be contiguous. Use classes.dex, classes2.dex, and so on.")
             classes = {cls for path in dex for cls in dex_classes(z.read(path))}
-            check(b"LExactAppEntry;" in classes, f"{KOTLIN} requires app.kt in DEX")
+            if b"Lexact/app/JniBridge;" in classes:
+                check(b"LExactAppEntry;" in classes, "The Kotlin bridge requires ExactAppEntry in DEX")
             actual = {name[len(SERVICES):] for name in names if name.startswith(SERVICES)}
             check(isinstance(services, dict) and services.keys() <= actual, f"missing service of {KOTLIN}")
             modules = {}

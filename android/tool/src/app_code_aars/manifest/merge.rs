@@ -219,7 +219,7 @@ pub(super) fn merge_application_attrs(
                     .get(key)
                     .is_some_and(|a| a.value != base.value);
                 reject_if!(changed || auth.app_tools.remove_attrs.contains(key) =>
-                    "Remove {key} and its directives from AndroidManifest.xml beside app.kt. Set exclusions in host.android.backupExcludes.");
+                    "Remove {key} and its directives from the root AndroidManifest.xml. Set exclusions in host.android.backupExcludes.");
             }
         }
         apply_author_attrs(

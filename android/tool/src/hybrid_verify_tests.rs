@@ -1181,7 +1181,6 @@ fn seeded_hybrid_verify_checks_the_app_backup_policy() {
 fn seeded_kotlin_backup_requires_the_apps_own_declaration() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    std::fs::write(app.join("app.kt"), "").unwrap();
     std::fs::write(app.join("app.json"), "{}").unwrap();
     let declare = |value| {
         let xml = format!(

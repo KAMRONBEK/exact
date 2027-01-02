@@ -59,7 +59,7 @@ pub(crate) struct KotlinConfig {
 }
 
 /// One unpacked JAR or AAR artifact with all of its Android/JVM contributions preserved.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub(crate) struct StagedArtifact {
     pub(crate) coordinate: String,
     pub(crate) group: String,
@@ -614,11 +614,11 @@ pub(crate) fn resolve_dependencies(
     } else if release {
         if lock_path.is_file() {
             return Err(format!(
-                "kotlin.lock.json does not match code.kotlin.dependencies ({target_key}) in app.json; run `exact check android` to update {LOCK_FILE} before a release build."
+                "kotlin.lock.json does not match code.kotlin.dependencies ({target_key}) in app.json. Run `exact dev android` to update {LOCK_FILE} before a release build."
             ));
         }
         return Err(format!(
-            "Release builds with code.kotlin.dependencies require {LOCK_FILE} beside app.kt; run `exact check android` to generate it."
+            "Release builds with code.kotlin.dependencies require {LOCK_FILE} in the app directory. Run `exact dev android` to generate it."
         ));
     } else {
         let resolved = resolve_maven_graph(&cfg.dependencies, &repos, &cache_root, gradle_target)?;

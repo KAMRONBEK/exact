@@ -100,6 +100,7 @@ sound_library() {{ :; }}
 widget_library() {{ :; }}
 build() (
     stage=$PWD/$1
+    kotlin_work="$stage/kotlin"
     mkdir -p "$stage/unstripped" "$stage/dex"
     touch "$stage/features" "$stage/dex/classes.dex"
     {selection}

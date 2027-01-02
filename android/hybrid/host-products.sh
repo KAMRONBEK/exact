@@ -118,6 +118,7 @@ PYEOF
 host_dex() {
     [ ! -f "$nv_stage/src/LauncherIcons.kt" ] || return 1
     [ "${app_code_kotlin:-0}" = 0 ] || return 1
+    [ ! -d "$stage/kotlin-aars" ] || return 1
     [ "$profile" = host-dev ] && [ "$has_native_views$has_local_calls$has_frame_tabs$has_share_pictures$has_show_file$has_share_target" = "000000" ] && [ -z "$drawn$kotlin_compiler_jar" ] && [ -f "$r8_jar" ] || return 1
     host_product dex "$1"
 }

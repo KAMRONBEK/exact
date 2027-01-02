@@ -512,11 +512,7 @@ pub(crate) fn stage_or_check_with_cleartext(
     // An app that calls nothing in its `app.ts` ships without the bytecode.
     let module = module.filter(|_| exact_core_plan::has_app_sources(plan));
     let app_code_present = crate::app_code::uses_any(app, plan);
-    let app_code_manifest = if app_code_present {
-        crate::app_code::manifest_contributions(app, &config)?
-    } else {
-        Vec::new()
-    };
+    let app_code_manifest = crate::app_code::manifest_contributions(app, &config)?;
     let app_code_sends = crate::app_code::sends_http(app, &config);
     if offline {
         network::check_offline_with_app_code(plan, module, app_code_present, app_code_sends)?;

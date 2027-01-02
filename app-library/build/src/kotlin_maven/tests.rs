@@ -637,3 +637,42 @@ fn aar_ingestion_preserves_manifest_res_assets_services_r8_rules_and_jni() {
     assert_eq!(art.proguard_files, [cached.join("proguard.txt")]);
     assert_eq!(art.jni_libs["arm64-v8a"].len(), 1);
 }
+
+#[cfg(unix)]
+#[test]
+fn root_manifest_builds_reuse_locked_libraries_across_stages() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let repo = app.join("repo");
+    write_pom_and_jar(
+        &repo,
+        "dev.test",
+        "lib",
+        "1",
+        "<project><groupId>dev.test</groupId><artifactId>lib</artifactId><version>1</version></project>",
+        b"library",
+    );
+    let config = serde_json::json!({"code":{"kotlin":{
+        "dependencies":["dev.test:lib:1"],
+        "repositories":[format!("file://{}",repo.display())]
+    }}});
+    fs::write(app.join("app.json"), config.to_string()).unwrap();
+    let stage = |name: &str, release| {
+        let out = app.join(name);
+        // An empty jar listing means the library contributes no service providers.
+        crate::stage_android_dependencies(
+            app,
+            &out,
+            &app.join("work"),
+            Path::new("/usr/bin/true"),
+            release,
+        )?;
+        assert!(out.join("kotlin-deps.json").is_file());
+        Ok::<_, String>(())
+    };
+    let missing = stage("missing", true).unwrap_err();
+    stage("dev", false).unwrap();
+    fs::rename(repo, app.join("offline")).unwrap();
+    stage("release", true).unwrap();
+    assert!(missing.contains("exact dev android"), "{missing}");
+}

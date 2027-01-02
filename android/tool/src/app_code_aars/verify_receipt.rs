@@ -18,7 +18,7 @@ pub(crate) fn verify_cleartext_and_network(
     if author_cleartext {
         if let Some(app) = app_dir {
             reject_if!(!app.join("AndroidManifest.xml").is_file() =>
-                "{RECEIPT_ASSET} claims author cleartext without AndroidManifest.xml beside app.kt");
+                "{RECEIPT_ASSET} claims author cleartext without a root AndroidManifest.xml");
         }
     }
     crate::hybrid_verify::check_cleartext(tree, allow_cleartext || author_cleartext)?;
@@ -63,10 +63,14 @@ pub(crate) fn parse_receipt(
     let Some(bytes) = bytes else {
         return Ok(None);
     };
-    let has_kotlin_app = app_dir.is_some_and(|app| app.join("app.kt").is_file())
-        || dex_classes.contains("ExactAppEntry");
-    reject_if!(!has_kotlin_app =>
-        "{RECEIPT_ASSET} present on APK without compiled app.kt (violates P9)");
+    reject_if!(dex_classes.contains("exact.app.JniBridge") && !dex_classes.contains("ExactAppEntry") =>
+        "The Kotlin bridge requires ExactAppEntry in DEX. Rebuild the app.");
+    if let Some(app) = app_dir {
+        reject_if!(!dex_classes.contains("ExactAppEntry")
+            && !app.join("AndroidManifest.xml").is_file()
+            && exact_library_build::android_dependency_inputs(app)?.is_empty() =>
+            "{RECEIPT_ASSET} present without AndroidManifest.xml or Android dependencies (violates P9)");
+    }
     let parsed: KotlinAarsReceipt =
         serde_json::from_slice(bytes).map_err(|e| format!("{RECEIPT_ASSET}: {e}"))?;
     reject_if!(parsed.is_empty() => "Empty {RECEIPT_ASSET}. Rebuild the app.");

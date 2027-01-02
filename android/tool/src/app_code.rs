@@ -125,6 +125,7 @@ fn has_rust_module_queries(app: &Path) -> Result<bool> {
 /// Checks compiled app code on Android (host support, host pack availability, grants, source
 /// ownership, and Kotlin toolchain).
 pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: bool) -> Result<()> {
+    crate::app_code_aars::check_inputs(app, has_pack)?;
     let langs = detect_all_for(app, Host::Android)?;
     if langs.is_empty() {
         return Ok(());
@@ -180,6 +181,7 @@ pub struct Info {
 pub fn info(app: &Path, plan: &Plan, has_collection: bool, has_pack: bool) -> Result<Info> {
     let langs = detect_all_for(app, Host::Android)?;
     if langs.is_empty() {
+        crate::app_code_aars::check_inputs(app, has_pack)?;
         return Ok(Info {
             has_app_code: false,
             is_kotlin: false,
@@ -584,6 +586,28 @@ mod tests {
 
     fn plan(contract: &str) -> Plan {
         contract::compile(contract).expect("contract compiles")
+    }
+
+    #[test]
+    fn root_manifest_is_checked_without_compiled_code() {
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let p = plan("component App:\n  view:\n    text \"Hello\"\n");
+        let file = app.join("AndroidManifest.xml");
+        fs::write(&file, "<manifest><unknown/></manifest>").unwrap();
+        let error = check_android(app, &p, false, false).unwrap_err();
+        assert!(
+            error.contains("AndroidManifest.xml") && error.contains("unknown"),
+            "{error}"
+        );
+        fs::write(&file, "<manifest/>").unwrap();
+        check_android(app, &p, false, false).unwrap();
+        assert!(info(app, &p, false, true).is_err());
+        let error = check_android(app, &p, false, true).unwrap_err();
+        assert!(
+            error.contains("AndroidManifest.xml") && error.contains("--host-pack"),
+            "{error}"
+        );
     }
 
     #[test]

@@ -10,11 +10,16 @@ pub(super) fn parse_manifest_doc(
 ) -> Result<ParsedManifest> {
     let mut opts = roxmltree::ParsingOptions::default();
     opts.allow_dtd = true;
+    let file = if origin == AUTHOR_ORIGIN {
+        origin.to_owned()
+    } else {
+        format!("{origin} AndroidManifest.xml")
+    };
     let doc = roxmltree::Document::parse_with_options(xml_text, opts)
-        .map_err(|e| format!("{origin} AndroidManifest.xml: {e}"))?;
+        .map_err(|e| format!("{file}: {e}"))?;
     let root = doc.root_element();
     if !root.has_tag_name("manifest") {
-        bail!("{origin} AndroidManifest.xml: expected `<manifest>` root element.");
+        bail!("{file}: expected `<manifest>` root element.");
     }
 
     let pkg_attr = root.attribute("package").unwrap_or("").trim();

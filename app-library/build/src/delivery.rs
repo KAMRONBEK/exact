@@ -335,7 +335,7 @@ fn insert_file(
 
 /// Names `path` relative to the app, with `..` for a file outside it, so that every checkout of
 /// one commit gives the same digest.
-fn display_rel(root: &Path, path: &Path) -> String {
+pub fn display_rel(root: &Path, path: &Path) -> String {
     let canon = path.canonicalize().unwrap_or_else(|_| path.to_path_buf());
     let shared = root
         .components()

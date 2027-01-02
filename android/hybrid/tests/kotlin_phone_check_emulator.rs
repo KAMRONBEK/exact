@@ -1247,24 +1247,7 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
     );
     assert!(app_dir.join("kotlin.lock.json").is_file());
 
-    let ts_tools_dir = dir.path().join("ts-tools");
-    fs::create_dir_all(ts_tools_dir.join("bin")).unwrap();
-    let cached_ts_tools =
-        PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cache/exact/ts-tools");
-    if let Ok(entries) = fs::read_dir(&cached_ts_tools) {
-        for entry in entries.flatten() {
-            let dst = ts_tools_dir.join(entry.file_name());
-            if !dst.exists() {
-                #[cfg(unix)]
-                let _ = std::os::unix::fs::symlink(entry.path(), &dst);
-            }
-        }
-    }
-    fs::copy(
-        &tools["exact-ts-build"],
-        ts_tools_dir.join("bin/exact-ts-build"),
-    )
-    .expect("stage exact-ts-build");
+    let ts_tools_dir = ts_tools(dir.path(), &tools["exact-ts-build"]);
 
     // 2. Build & verify release APK directly into target/phone-check/android/PhoneCheckKotlin.apk.
     let out_dir = root.join("target/phone-check/android");
@@ -1412,3 +1395,25 @@ fn kotlin_standalone_release_phone_check_on_android_emulator() {
         );
     }
 }
+
+fn ts_tools(dir: &std::path::Path, driver: &std::path::Path) -> PathBuf {
+    let ts_tools_dir = dir.join("ts-tools");
+    fs::create_dir_all(ts_tools_dir.join("bin")).unwrap();
+    let cached_ts_tools =
+        PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".cache/exact/ts-tools");
+    if let Ok(entries) = fs::read_dir(&cached_ts_tools) {
+        for entry in entries.flatten() {
+            let dst = ts_tools_dir.join(entry.file_name());
+            if !dst.exists() {
+                #[cfg(unix)]
+                let _ = std::os::unix::fs::symlink(entry.path(), &dst);
+            }
+        }
+    }
+    fs::copy(driver, ts_tools_dir.join("bin/exact-ts-build")).expect("stage exact-ts-build");
+
+    ts_tools_dir
+}
+
+#[path = "kotlin_phone_check_emulator/manifest.rs"]
+mod manifest;

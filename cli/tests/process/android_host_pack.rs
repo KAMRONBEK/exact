@@ -763,3 +763,47 @@ fn android_checks_and_build_plans_apply_the_direct_apk_version_rules() {
         .unwrap();
     assert!(closed.status.success(), "{closed:?}");
 }
+
+#[test]
+fn root_manifest_and_dependencies_need_an_android_builder() {
+    use std::fs;
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let check = |installed: bool, pack: bool, expected: Option<&str>| {
+        let mut cmd = Command::new(env!("CARGO_BIN_EXE_exact"));
+        cmd.current_dir(app)
+            .env_remove("EXACT_TOOLCHAIN_ROOT")
+            .args(["check", "android", "--strict", "--json"]);
+        if installed {
+            cmd.env("EXACT_TOOLCHAIN_ROOT", app);
+        }
+        if pack {
+            cmd.args(["--host-pack", "pack"]);
+        }
+        let output = cmd.output().unwrap();
+        let text = String::from_utf8(output.stdout).unwrap();
+        assert_eq!(output.status.success(), expected.is_none(), "{text}");
+        if let Some(reason) = expected {
+            assert!(text.contains(reason), "{text}");
+        }
+    };
+    let xml = app.join("AndroidManifest.xml");
+    fs::write(&xml, "<manifest><unknown/></manifest>").unwrap();
+    check(false, false, Some("unknown"));
+    let config = r#"{"app":{"id":"dev.exact.probe","name":"Probe"},"code":{"kotlin":{"dependencies":["dev.test:a:1"]}}}"#;
+    for (file, content, input) in [
+        (xml, "<manifest/>", "AndroidManifest.xml"),
+        (app.join("app.json"), config, "code.kotlin dependencies"),
+    ] {
+        fs::write(&file, content).unwrap();
+        check(false, false, None);
+        check(false, true, Some(input));
+        check(true, false, Some(input));
+        fs::remove_file(file).unwrap();
+    }
+}

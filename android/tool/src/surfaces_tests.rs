@@ -585,3 +585,15 @@ fn a_surface_needs_the_main_page() {
         why
     );
 }
+
+#[test]
+fn root_manifest_uses_the_drawing_hosts_minimum() {
+    for config in [
+        json!({"surfaces":{"meter":METER}}),
+        json!({"worlds":{"world":"exact-game-plant-life"}}),
+    ] {
+        let dir = app(config);
+        fs::write(dir.path().join("AndroidManifest.xml"), r#"<manifest xmlns:android="http://schemas.android.com/apk/res/android"><uses-sdk android:minSdkVersion="30"/></manifest>"#).unwrap();
+        crate::app_code_aars::check_inputs(dir.path(), false).unwrap();
+    }
+}

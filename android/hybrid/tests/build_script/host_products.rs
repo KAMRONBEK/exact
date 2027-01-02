@@ -46,6 +46,9 @@ host_product dex save
 host_product dex load
 profile=host-dev has_native_views=0 has_local_calls=0 has_frame_tabs=0 has_share_pictures=0 has_show_file=0 has_share_target=0 kotlin_compiler_jar=
 host_dex load
+mkdir "$stage/kotlin-aars"
+if host_dex load || host_dex save; then echo "cached app-specific shrinker inputs" >&2; exit 1; fi
+mv "$stage/kotlin-aars" "$stage/previous"
 # A drawn host can carry world-specific keep rules outside the shared DEX key.
 if drawn=1 host_dex load || drawn=1 host_dex save; then echo "cached a drawn host" >&2; exit 1; fi
 mkdir "$nv_stage/src"
@@ -150,7 +153,9 @@ fn world_models_and_surface_editors_select_their_own_helpers() {
         .find("if [ -n \"$world_game\" ]; then\n    set --")
         .unwrap()..build.find("[ \"$has_quiet_push\" = 0 ]").unwrap()];
     let r8 = &build[build.find("set -- --release --min-api").unwrap()..];
-    let r8 = &r8[..r8.find("if [ \"$app_code_kotlin\"").unwrap()];
+    let r8 = &r8[..r8
+        .find("if [ -f \"$stage/kotlin-aars/proguard.list\"")
+        .unwrap()];
     let rules = include_str!("../../app/proguard-world-models.pro");
     let active: Vec<_> = rules
         .lines()

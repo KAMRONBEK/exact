@@ -486,3 +486,107 @@ component App:
         .unwrap_err()
         .contains("another plan"));
 }
+
+#[test]
+fn signed_updates_pin_the_merged_manifest_without_compiled_code() {
+    let staged = Staged::new();
+    let merged = staged.dir.path().join("kotlin-aars");
+    std::fs::create_dir(&merged).unwrap();
+    std::fs::write(merged.join("AndroidManifest.xml"), b"merged").unwrap();
+    staged.stage(FACTS).unwrap();
+    let json = String::from_utf8(staged.read("delivery.json")).unwrap();
+    let pin = format!("host.android.v1.manifest:{}", &digest(b"merged")[..16]);
+    assert!(json.contains(&pin), "{json}");
+    let app = staged.app.path();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},"code":{"kotlin":{"libraries":["probe.aar","second.aar"]}}}"#,
+    )
+    .unwrap();
+    std::fs::write(app.join("probe.aar"), b"library").unwrap();
+    std::fs::write(app.join("second.aar"), b"second").unwrap();
+    staged.stage(FACTS).unwrap();
+    let json = String::from_utf8(staged.read("delivery.json")).unwrap();
+    assert!(json.contains(&format!("{pin}#")));
+    std::fs::write(app.join("probe.aar"), b"changed").unwrap();
+    staged.stage(FACTS).unwrap();
+    let updated = String::from_utf8(staged.read("delivery.json")).unwrap();
+    let pins = |text: &str| {
+        let bootstrap: serde_json::Value = serde_json::from_str(text).unwrap();
+        bootstrap["linked_capabilities"].clone()
+    };
+    assert_ne!(pins(&json), pins(&updated));
+    let config = std::fs::read_to_string(app.join("app.json")).unwrap();
+    std::fs::rename(app.join("probe.aar"), app.join("other.aar")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        config.replace("probe.aar", "other.aar"),
+    )
+    .unwrap();
+    staged.stage(FACTS).unwrap();
+    let renamed = String::from_utf8(staged.read("delivery.json")).unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        config
+            .replace("libraries", "dependencies")
+            .replace(r#"probe.aar","second.aar"#, "dev.test:a:1"),
+    )
+    .unwrap();
+    let missing = staged.stage(FACTS).unwrap_err();
+    assert!(missing.contains("exact dev android"), "{missing}");
+    assert_ne!(pins(&updated), pins(&renamed));
+}
+
+#[test]
+fn signed_updates_pin_a_sibling_library_with_and_without_a_kotlin_call() {
+    let staged = Staged::new();
+    let root = staged.app.path();
+    let app = root.join("app");
+    std::fs::create_dir(&app).unwrap();
+    std::fs::copy(root.join("delivery.json"), app.join("delivery.json")).unwrap();
+    std::fs::write(root.join("net.aar"), b"library").unwrap();
+    std::fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.manifest","name":"Manifest"},"code":{"kotlin":{"libraries":["../net.aar"]}}}"#,
+    ).unwrap();
+    std::fs::write(
+        app.join("app.kt"),
+        r#"import exact.app.*
+class App { fun label(): String = "ok" }
+val exactApp = exactExport(::App, "label")
+"#,
+    )
+    .unwrap();
+    let stage = staged.dir.path();
+    std::fs::create_dir(stage.join("kotlin-aars")).unwrap();
+    let facts = stage.join("facts");
+    let pin = |called: bool| {
+        let contract = if called {
+            "component App:\n  resource b = label() as shape string\n  view:\n    text b\n"
+        } else {
+            "component App:\n  view:\n    text \"ok\"\n"
+        };
+        std::fs::write(app.join("app.contract"), contract).unwrap();
+        build_android_plan(&app, &stage.join("assets"));
+        std::fs::write(&facts, format!("{FACTS}app-code={}\n", u8::from(called))).unwrap();
+        stage_delivery(&app, stage, &facts, &stage.join("modules")).unwrap();
+        let bootstrap: exact_delivery::DeliveryBootstrap =
+            serde_json::from_slice(&staged.read("delivery.json")).unwrap();
+        assert_eq!(
+            bootstrap
+                .linked_capabilities
+                .iter()
+                .any(|c| c.starts_with(exact_delivery::ANDROID_APP_CODE)),
+            called
+        );
+        bootstrap
+            .linked_capabilities
+            .into_iter()
+            .find(|c| c.starts_with("host.android.v1.manifest:"))
+            .unwrap()
+    };
+    let first = pin(true);
+    assert_eq!(first, pin(false));
+    std::fs::write(root.join("net.aar"), b"changed").unwrap();
+    assert_ne!(first, pin(false));
+}

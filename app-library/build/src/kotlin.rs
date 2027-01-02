@@ -498,6 +498,53 @@ fn jar_provides_coroutines(jar: &Path) -> bool {
     fs::read(jar).is_ok_and(|bytes| bytes.windows(MARKER.len()).any(|w| w == MARKER))
 }
 
+fn write_android_dependencies(
+    path: &Path,
+    artifacts: &[kotlin_maven::StagedArtifact],
+) -> Result<(), String> {
+    if artifacts.is_empty() {
+        return Ok(());
+    }
+    let doc = serde_json::json!({ "version": 1, "artifacts": artifacts });
+    let text = serde_json::to_string_pretty(&doc)
+        .map_err(|e| format!("serialize kotlin-deps.json: {e}"))?;
+    write_changed(path, &(text + "\n"))?;
+    Ok(())
+}
+
+/// Local archives and the lock file that pins downloaded Android dependencies.
+pub fn android_dependency_inputs(app: &Path) -> Result<Vec<PathBuf>, String> {
+    let cfg = kotlin_maven::load_kotlin_config(app, "aarch64-linux-android")?;
+    let mut inputs = cfg.local_jars;
+    if !cfg.dependencies.is_empty() {
+        inputs.push(
+            app.canonicalize()
+                .map_err(|e| e.to_string())?
+                .join(kotlin_maven::LOCK_FILE),
+        );
+    }
+    Ok(inputs)
+}
+
+/// Resolve the APK inputs without compiling app.kt. The caller supplies a fresh
+/// directory so no app JAR from an earlier plan can reach the shrinker.
+pub fn stage_android_dependencies(
+    app: &Path,
+    stage: &Path,
+    work: &Path,
+    jar: &Path,
+    release: bool,
+) -> Result<(), String> {
+    let target = "aarch64-linux-android";
+    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+    if cfg.dependencies.is_empty() && cfg.local_jars.is_empty() {
+        return Ok(());
+    }
+    let deps = kotlin_maven::resolve_dependencies(app, work, jar, &cfg, target, release)?;
+    fs::create_dir_all(stage).map_err(|e| format!("{}: {e}", stage.display()))?;
+    write_android_dependencies(&stage.join("kotlin-deps.json"), &deps.artifacts)
+}
+
 struct PreparedJvmInputs {
     all_sources: Vec<PathBuf>,
     compile_cp: String,
@@ -850,58 +897,15 @@ impl Package<'_> {
                 }
             }
         }
-        if !prepared.artifacts.is_empty() {
-            let entries: Vec<serde_json::Value> = prepared
-                .artifacts
-                .iter()
-                .map(|a| {
-                    let jars: Vec<String> = a
-                        .jars
-                        .iter()
-                        .map(|j| {
-                            src_to_staged
-                                .get(j)
-                                .unwrap_or(j)
-                                .display()
-                                .to_string()
-                        })
-                        .collect();
-                    let jni_obj: serde_json::Map<String, serde_json::Value> = a
-                        .jni_libs
-                        .iter()
-                        .map(|(abi, list)| {
-                            (
-                                abi.clone(),
-                                serde_json::Value::Array(
-                                    list.iter()
-                                        .map(|p| serde_json::Value::String(p.display().to_string()))
-                                        .collect(),
-                                ),
-                            )
-                        })
-                        .collect();
-                    serde_json::json!({
-                        "coordinate": a.coordinate,
-                        "group": a.group,
-                        "artifact": a.artifact,
-                        "version": a.version,
-                        "packaging": a.packaging,
-                        "jars": jars,
-                        "manifest": a.manifest.as_ref().map(|p| p.display().to_string()),
-                        "res_dir": a.res_dir.as_ref().map(|p| p.display().to_string()),
-                        "assets_dir": a.assets_dir.as_ref().map(|p| p.display().to_string()),
-                        "services_dir": a.services_dir.as_ref().map(|p| p.display().to_string()),
-                        "proguard_files": a.proguard_files.iter().map(|p| p.display().to_string()).collect::<Vec<_>>(),
-                        "jni_libs": jni_obj,
-                    })
-                })
-                .collect();
-            let doc = serde_json::json!({ "version": 1, "artifacts": entries });
-            let text = serde_json::to_string_pretty(&doc)
-                .map_err(|e| format!("serialize kotlin-deps.json: {e}"))?
-                + "\n";
-            write_changed(&deps_manifest, &text)?;
+        let mut artifacts = prepared.artifacts;
+        for artifact in &mut artifacts {
+            for jar in &mut artifact.jars {
+                if let Some(staged) = src_to_staged.get(jar) {
+                    *jar = staged.clone();
+                }
+            }
         }
+        write_android_dependencies(&deps_manifest, &artifacts)?;
 
         let is_hostless_cdylib =
             self.crate_type == CrateType::Cdylib && !self.target.contains("android");

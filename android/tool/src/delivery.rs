@@ -265,7 +265,7 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         "{ANDROID_HOST}.schema:{:016x}{:016x}",
         schema.0, schema.1
     ));
-    linked.extend(features(assets, &facts, modules)?);
+    linked.extend(features(app, stage, &facts, modules)?);
     let mut packaged = BTreeMap::new();
     for (folder, prefix) in [("assets", "assets/"), ("lib", "lib/"), ("dex", "")] {
         for (name, path) in files(&stage.join(folder))? {
@@ -299,7 +299,8 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
 /// the value the build compiled in if it has one, the manifest, the sources generated for
 /// the app's modules, account and links, and each bundled image, font and video.
 fn features(
-    assets: &Path,
+    app: &Path,
+    stage: &Path,
     facts: &BTreeMap<&str, &str>,
     modules: &Path,
 ) -> Result<BTreeSet<String>> {
@@ -319,12 +320,38 @@ fn features(
     let digest = |path: &PathBuf| -> Result<String> {
         io(fs::read(path), "read a packaged file").map(|bytes| short(&bytes))
     };
+    let assets = stage.join("assets");
     let mut sources = files(modules)?;
+    let merged = stage.join("kotlin-aars/AndroidManifest.xml");
+    if merged.is_file() {
+        sources.insert("AndroidManifest.xml".into(), merged);
+    }
     // Without one the host's own manifest is packaged, which grants less.
-    let manifest = match sources.remove("AndroidManifest.xml") {
+    let mut manifest = match sources.remove("AndroidManifest.xml") {
         Some(manifest) => digest(&manifest)?,
         None => "none".into(),
     };
+    // The first pass runs before dependency resolution can write the lock file.
+    // Pin the archives on the final pass, including apps that link no app code.
+    if stage.join("kotlin-aars").is_dir() {
+        let mut archives = Sha256::new();
+        let inputs = exact_library_build::android_dependency_inputs(app)?;
+        if !inputs.is_empty() {
+            let root = io(app.canonicalize(), "locate app directory")?;
+            for input in inputs {
+                let relative = exact_library_build::delivery::display_rel(&root, &input);
+                if relative == "kotlin.lock.json" && !input.is_file() {
+                    return Err("Missing kotlin.lock.json. Run `exact dev android` to resolve Android dependencies.".into());
+                }
+                archives.update(relative.as_bytes());
+                archives.update([0]);
+                let bytes = io(fs::read(&input), &format!("read {}", input.display()))?;
+                archives.update(Sha256::digest(bytes));
+            }
+            manifest.push('#');
+            manifest.push_str(&encode_hex(archives.finalize().into()));
+        }
+    }
     linked.insert(format!("{ANDROID_HOST}.manifest:{manifest}"));
     sources.retain(|name, _| [".kt", ".json"].iter().any(|kind| name.ends_with(kind)));
     let code: Result<String> = sources

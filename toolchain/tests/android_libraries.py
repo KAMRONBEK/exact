@@ -253,11 +253,15 @@ class AndroidLibraries:
                           asset: b"style", lib: b"render", service: b"sdk.Provider\n"}
         with patch.object(release, "elf", return_value=(meta["native"], "code")):
             self.preview_module(root, meta, entries)
+            self.preview_module(root, meta, entries | {"dex/classes.dex": dex(classes[1:])})
+            bridge = ["exact.app.JniBridge", *classes[1:]]
+            with self.assertRaisesRegex(ValueError, "ExactAppEntry"):
+                self.preview_module(root, meta, entries | {"dex/classes.dex": dex(bridge)})
             for change in [{"assets/unlisted": b"extra"}, {release.KOTLIN: json.dumps(receipt | {"assets": {}})}]:
                 with self.subTest(change=change), self.assertRaisesRegex(ValueError, "unexpected base module entry"):
                     self.preview_module(root, meta, entries | change)
             for change in [{asset: b"other"}, {lib: b"other"}, {service: b"sdk.Other\n"},
-                           {service: b"sdk.Provider\nsdk.Provider\n"}, {"dex/classes.dex": dex(classes[1:])},
+                           {service: b"sdk.Provider\nsdk.Provider\n"}, {"dex/classes.dex": dex(classes[::2])},
                            {"dex/classes.dex": dex(classes[:-1])}, {"assets/ExactKotlinAars.json": "{}"}]:
                 with self.subTest(change=change), self.assertRaises(ValueError):
                     self.preview_module(root, meta, entries | change)
