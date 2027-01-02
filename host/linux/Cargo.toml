@@ -346,6 +346,8 @@ nearby = ["providers"]
 # Open the app at login, and follow that setting.
 login-item = ["providers"]
 camera = ["providers", "dep:gstreamer", "dep:gstreamer-app"]
+# Transitions, animations, transforms and gestures in the program of an app with packages.
+package-motion = ["providers"]
 providers = ["desktop", "provider-images", "dep:exact-fs", "dep:qrcodegen"]
 provider-images = ["services", "exact-linux-api/providers"]
 # Run an app's native modules for a window on any system (LLP 1271.008).

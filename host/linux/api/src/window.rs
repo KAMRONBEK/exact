@@ -54,6 +54,11 @@ pub(super) fn command_control(name: &str) -> bool {
     ) || (cfg!(feature = "commands") && name == "file")
 }
 
+/// Whether the window plays a transition, an animation, a transform or a gesture.
+pub fn moves(plan: &Plan) -> bool {
+    interactions(plan, false).motion
+}
+
 pub(super) fn interactions(plan: &Plan, drawing: bool) -> Interactions {
     let mut used = beside_decorations(plan, drawing);
     used.collection_commands |= exact_core_plan::field_decorations(plan);

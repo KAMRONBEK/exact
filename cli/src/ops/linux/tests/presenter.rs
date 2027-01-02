@@ -53,7 +53,7 @@ pub(in crate::ops::linux) fn open(
         }
         Account | AccountCommands | AccountScript => api::account::decode(&bytes).map(drop),
         Providers if matches!(app.payload, Some(api::Payload::Account(_))) => {
-            api::account::decode(&bytes).map(drop)
+            api::account::decode_with_plan::<true>(&bytes).map(drop)
         }
         Providers => api::providers::decode(&bytes, Sha256::digest(&bytes).into()).map(drop),
         Activities => api::activity::decode(&bytes).map(drop),

@@ -1,6 +1,6 @@
 /// Whether a program linked for an app plays motion, whatever kind of program it is.
 #[allow(dead_code)]
-const LINKED_MOTION: bool = cfg!(feature = "uniform");
+const LINKED_MOTION: bool = cfg!(any(feature = "uniform", feature = "package-motion"));
 
 #[derive(Default)]
 struct Options {

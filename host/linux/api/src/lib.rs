@@ -241,7 +241,7 @@ mod window;
 #[cfg(any(feature = "activities", feature = "signed-live"))]
 pub(crate) use window::recolours;
 pub use window::{
-    before_unload, desktop_links, keydown, opened, opens_browser, reads_page, status_item,
+    before_unload, desktop_links, keydown, moves, opened, opens_browser, reads_page, status_item,
     window_links,
 };
 use window::{command_control, interactions, key_routes, Interactions};

@@ -420,3 +420,52 @@ fn a_window_with_reminders_links_the_browser_for_an_address() {
         assert_eq!(linked, (features.to_owned(), lock.to_owned()));
     }
 }
+
+/// Alone, and beside a device or an account collection.
+#[test]
+fn an_app_with_packages_links_the_player_only_if_it_moves_something() {
+    let fixture = contract::root::checkout().join("modules/packages/login-item/tests/notes");
+    let notes = contract::root::checkout().join("apps/notes/release");
+    let read = |root: &Path, file: &str| fs::read_to_string(root.join(file)).unwrap();
+    let account = read(&notes, "app.contract").replacen(
+        "  action add:",
+        "  action add:\n    copyText(\"Tea\")",
+        1,
+    );
+    let alone = "component App:\n  action share:\n    copyText(\"Tea\")\n  view:\n    column gap=8:\n      button \"Share\" press=share\n";
+    let own = read(&fixture, "app.json");
+    let clipboard = r#"{"app":{"id":"org.example.tea","name":"Tea"}}"#;
+    let fade = " opacity=0.5 transition=\"opacity 1s\"";
+    let swipe = " gesture=\"swipe(left, knee=56, commit=110)\" swipeleft=ACTION";
+    for (source, manifest, takes_gestures) in [
+        (alone.to_owned(), clipboard.to_owned(), true),
+        (read(&fixture, "app.contract"), own, false),
+        (account, read(&notes, "app.json"), false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+        manifest["grants"] = serde_json::json!(["clipboard.write"]);
+        fs::write(root.join("app.json"), manifest.to_string()).unwrap();
+        let (head, view) = source.split_once("  view:\n").unwrap();
+        let build = |moves: &str| {
+            let view = view.replacen("column gap=8:", &format!("column gap=8{moves}:"), 1);
+            let source = format!("{head}  view:\n{view}");
+            fs::write(root.join("app.contract"), source).unwrap();
+            linux::compile(root, false, None).map(|(app, plan, _)| {
+                assert_eq!(app.provider(&plan), api::Provider::Providers);
+                linux::tests::open(&app, &plan, root).unwrap();
+                linked_for(root, &app, &plan).0.contains("\"package-motion")
+            })
+        };
+        assert_eq!(build(""), Ok(false));
+        assert_eq!(build(fade), Ok(true));
+        match takes_gestures {
+            true => assert_eq!(build(&swipe.replace("ACTION", "share")), Ok(true)),
+            false => {
+                let refused = build(&swipe.replace("ACTION", "add")).unwrap_err();
+                assert!(refused.contains("takes no gesture"), "{refused}");
+            }
+        }
+    }
+}

@@ -466,6 +466,9 @@ pub(super) fn admit(
     #[cfg(not(feature = "queries"))]
     app.images.open_saved(plan, data);
     entry.check(plan)?;
+    if !LINKED_MOTION && api::moves(plan) {
+        return Err("This program plays no transition, animation, transform or gesture. Link it with the `package-motion` feature.".into());
+    }
     if dev && !app.dev {
         return Err("wrong Linux module launch mode".into());
     }
@@ -709,6 +712,9 @@ pub(super) fn show_providers(
     if let Some(envelope) = api::origin::collection(&app)? {
         fonts()?;
         let mut options = Options::collection(&app.id, commands, &plan, dev);
+        if LINKED_MOTION {
+            options.play(&plan);
+        }
         options.entry = entry;
         options.size = size;
         options.hint_delays = app.hint_delays;
@@ -726,7 +732,7 @@ pub(super) fn show_providers(
             options.badges = badges;
         }
         return window(app.name.clone(), options, move |font, channels| {
-            origin::run::<false>(
+            origin::run::<LINKED_MOTION>(
                 data_dir(&app)?,
                 app,
                 envelope,
@@ -923,7 +929,7 @@ pub(super) fn provider_windows<'a>(
     };
     #[cfg(feature = "collection-windows")]
     if api::origin::collection(&app)?.is_some() {
-        return origin::several::run::<false>(
+        return origin::several::run::<LINKED_MOTION>(
             data_dir(&app)?,
             app.clone(),
             &plan,

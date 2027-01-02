@@ -10,14 +10,16 @@ use exact_motion::{
 };
 use exact_plan::NodesId;
 
-/// Whether the app's window has a runner for motion. With the uniform renderer more windows have one,
-/// because their program is linked for the app.
+/// Whether the app's window has a runner for motion. The program of an app with packages is linked
+/// for that app, and so are more programs with the uniform renderer.
 pub(super) fn plays(app: &App, presenter: Provider) -> bool {
+    #[cfg(feature = "providers")]
+    if presenter == Provider::Providers {
+        return true;
+    }
     let linked = app.uniform
         && match &app.payload {
             None => true,
-            #[cfg(feature = "providers")]
-            Some(Payload::Providers(data)) => data.collection.is_none(),
             #[cfg(feature = "facts")]
             Some(Payload::Facts(_)) => true,
             #[cfg(feature = "activities")]
@@ -37,8 +39,6 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
     let part = match &app.payload {
         _ if app.regions.is_some() => "server regions",
         _ if app.world.is_some() => "a game",
-        #[cfg(feature = "providers")]
-        Some(Payload::Providers(_)) => "Rust packages",
         #[cfg(feature = "activities")]
         Some(Payload::Activities(_)) => "live activities",
         #[cfg(feature = "activity-queries")]
@@ -53,8 +53,6 @@ pub(super) fn owned(app: &App, p: &Plan, presenter: Provider, drags: bool) -> Re
         Some(Payload::DeviceScript(..)) => "a collection and app.ts",
         #[cfg(feature = "account")]
         Some(Payload::Account(_)) if drags => "an account",
-        #[cfg(feature = "account")]
-        Some(Payload::Account(account)) if account.is_linked() => "an account and native packages",
         #[cfg(feature = "account")]
         Some(Payload::Account(_)) => "an account and compiled app code",
         Some(Payload::Device(_)) => "a collection",

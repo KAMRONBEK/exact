@@ -42,7 +42,25 @@ cargo install --locked --profile linux --path host/linux --features local,sends,
 
 The `linux` profile keeps the presenters small, and compiles for speed what a page waits for while it opens. The `wayland-desktop` feature lets a [plain app draw its own window](#run-and-build-the-app) and adds about 2 MB to every app you build. Leave it out if your apps open in GTK windows.
 
-`exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one. Apps that use optional Linux capabilities such as collections or accounts need the matching Cargo features from [host/linux/Cargo.toml](https://github.com/expo/exact/blob/main/host/linux/Cargo.toml).
+`exact setup` then reports `linux ready`. Until then it reports `linux unavailable` and names the presenter it is missing, such as `exact-linux-desktop`. On a computer other than Linux x86-64, it reports that Linux builds need one.
+
+Some apps need more presenters. Add a feature for each of these that your apps have:
+
+| Your app has | Feature |
+| --- | --- |
+| [A collection](../data.md) | `origin` |
+| [An account](../sign-in.md) | `account`, which needs `libsecret-1-dev` |
+| A document store | `documents` |
+| Live activities | `activities`, or `activity-queries` with queries in Rust |
+| Server regions | `region-provider` |
+
+This command installs the presenters for collections and accounts beside the core ones:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,account,wayland-desktop --bins
+```
+
+`exact dev linux` and `exact build linux` name the presenter that is missing, or the feature that an installed one lacks.
 
 An app whose TypeScript [shares state across calls](../typescript.md#keep-a-client-on-linux) with `dataActor` needs a presenter that you install by itself, and another one if it has a collection, a document store or signed updates.
 
@@ -579,6 +597,12 @@ The windows of an app share its [local collection](../data.md#keep-records-in-a-
 
 ```sh
 cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,origin,collection-windows,wayland-desktop --bins
+```
+
+If the app's `app.ts` [keeps a client](../typescript.md#keep-a-client-on-linux) with `dataActor`, install its presenter with the same feature:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features origin,script-actor,collection-windows --bin exact-linux-origin-script-actor
 ```
 
 An app with native modules, the clipboard or [compiled app code](../compiled-app-code.md) needs no other presenter, because `exact build` compiles its window. Leave the feature out if none of your apps opens a second window over a collection.

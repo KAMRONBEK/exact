@@ -1,4 +1,5 @@
 mod actor;
+mod guide;
 mod notebook;
 mod packages;
 mod presenter;

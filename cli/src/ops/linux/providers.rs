@@ -1253,6 +1253,9 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
     }
+    if api::moves(plan) {
+        features.push_str(r#"", "package-motion"#);
+    }
     if exact_core_link::plan_uses_refresh(plan) {
         features.push_str(r#"", "gtk-refresh"#);
     }

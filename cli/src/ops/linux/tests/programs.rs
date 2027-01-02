@@ -11,12 +11,12 @@ const APP: &str = "component App:
       text words
 ";
 
-fn host() -> toml::Value {
+pub(super) fn host() -> toml::Value {
     toml::from_str(include_str!("../../../../../host/linux/Cargo.toml")).unwrap()
 }
 
 /// `names` and every feature of the host that they bring.
-fn closure(host: &toml::Value, names: &[&str]) -> BTreeSet<String> {
+pub(super) fn closure(host: &toml::Value, names: &[&str]) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
     let mut next: Vec<String> = names.iter().map(|name| name.to_string()).collect();
     while let Some(name) = next.pop() {
