@@ -140,7 +140,6 @@ impl SourceMap {
             .map(|&(id, span)| (REQUIRED_SEGMENTS, u64::from(id), span, self.end(span)));
         let styles = self.style_sites(plan)?;
         let mut keys = std::collections::HashSet::new();
-        let mut line_starts = std::collections::HashMap::new();
         for (kind, id, span, end) in nodes
             .chain(writes)
             .chain(regions)
@@ -161,9 +160,7 @@ impl SourceMap {
             }
             let at = DevelopmentLocation {
                 path: path.into(),
-                range: self
-                    .source_range(span, end, &mut line_starts)
-                    .map_err(|e| problem(&e))?,
+                range: self.source_range(span, end).map_err(|e| problem(&e))?,
                 position: [span.line, span.col, end.line, end.end_col],
             };
             if !at.valid_range() {
@@ -212,21 +209,12 @@ impl SourceMap {
             })
     }
 
-    pub(super) fn source_range(
-        &self,
-        span: Span,
-        end: Span,
-        line_starts: &mut std::collections::HashMap<u32, Vec<usize>>,
-    ) -> Result<[u32; 2], String> {
+    pub(super) fn source_range(&self, span: Span, end: Span) -> Result<[u32; 2], String> {
         if span.source_id != end.source_id {
             return Err("development sites: invalid source range".into());
         }
         let text = &self.sources.texts[span.source_id as usize];
-        let starts = line_starts.entry(span.source_id).or_insert_with(|| {
-            std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                .collect()
-        });
+        let starts = self.line_starts(span.source_id);
         let offset = |line: u32, col: u32| -> Result<u32, String> {
             let start = starts
                 .get(

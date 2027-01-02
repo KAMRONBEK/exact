@@ -242,7 +242,7 @@ fn indexed_range(text: &str, breaks: &mut Vec<usize>, span: Span) -> Option<(usi
     Some(on_line(&text[start..breaks[line]], start, span))
 }
 
-fn on_line(line: &str, start: usize, span: Span) -> (usize, usize) {
+pub(crate) fn on_line(line: &str, start: usize, span: Span) -> (usize, usize) {
     let at = |col: u32| start + line.floor_char_boundary(col.saturating_sub(1) as usize);
     (at(span.col), at(span.end_col.max(span.col)))
 }

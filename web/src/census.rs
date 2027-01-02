@@ -238,6 +238,8 @@ pub(crate) struct Census {
     pub emitted: Records,
     /// The handler records of the document being projected; `emitted` holds every document's.
     pub document_handlers: Records,
+    /// The shared scripts that `emitted` and `route_selectors` hold.
+    pub(crate) taken_scripts: crate::activation_cache::Taken,
     #[cfg(test)]
     pub omit: Option<String>,
     #[cfg(test)]
@@ -448,6 +450,8 @@ impl Census {
         next_sheet: crate::css_sheet::Sheet,
         next_mixed: bool,
     ) -> WorkerCensusDelta {
+        // The tables that hold these scripts leave with the delta.
+        self.taken_scripts = Default::default();
         let styles = std::mem::take(&mut self.styles);
         let mut site_patches = Vec::new();
         if !self.sites.is_empty() {

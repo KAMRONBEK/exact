@@ -91,7 +91,6 @@ impl SourceMap {
             }
         }
         let mut files = std::collections::HashMap::new();
-        let mut lines = Default::default();
         let mut location = |span: Span, end: Span| -> Result<FileRange, String> {
             let file = match files.entry(span.source_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => *entry.get(),
@@ -102,7 +101,7 @@ impl SourceMap {
                     *entry.insert(index)
                 }
             };
-            let range = self.source_range(span, end, &mut lines)?;
+            let range = self.source_range(span, end)?;
             Ok((file, range))
         };
         for &(span, _) in &self.sites.component_uses {

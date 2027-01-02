@@ -763,16 +763,8 @@ impl SourceMap {
     fn site_ranges(&self, sites: BTreeSet<(&Path, Span)>) -> Vec<exact_diag::Range> {
         sites
             .into_iter()
-            .filter_map(|(file, span)| {
-                let (_, text, _) = self.source_at(span)?;
-                let (start, end) = crate::edits::span_byte_range(text, span)?;
-                Some(exact_diag::Range::in_text(
-                    file.to_string_lossy(),
-                    text,
-                    start,
-                    end,
-                ))
-            })
+            .filter_map(|(file, span)| self.diagnostic_range(&file.to_string_lossy(), span))
+            .map(|(_, range)| range)
             .collect()
     }
 }

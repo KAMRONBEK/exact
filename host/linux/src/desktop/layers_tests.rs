@@ -690,7 +690,7 @@ fn a_menu_with_a_limited_height_scrolls() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("app.contract");
     let (mut plan, map) = contract::compile_path_source_mapped(&path, TALL).unwrap();
-    map.select_scroll_views(&mut plan, |p| {
+    map.select_scroll_views(&mut plan, |p, _| {
         api::describe(root.path(), p, false).err().map(String::from)
     });
     in_window(

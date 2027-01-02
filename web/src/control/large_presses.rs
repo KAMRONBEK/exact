@@ -34,16 +34,48 @@ pub(crate) fn presses<'a>(plan: &'a Plan) -> &'a Presses {
     plan.facts.early_presses.get_or_init(|| sort(plan))
 }
 
+/// What the presses of every page depend on, whatever its route shows.
+pub(crate) struct Surroundings {
+    /// The slots set by an action that is no press or submit.
+    around: BTreeSet<u32>,
+    /// Those of them that no edit sets either.
+    moving: BTreeSet<u32>,
+    commands: bool,
+    contains_control: Vec<bool>,
+}
+
+impl Surroundings {
+    fn new(plan: &Plan) -> Self {
+        use EventKind::{Change, Input, Press, Submit};
+        Self {
+            // The browser can put a value into a field that the start then delivers as an edit.
+            around: stores(plan, &[Press, Submit]),
+            moving: stores(plan, &[Press, Submit, Input, Change]),
+            commands: intrudes(plan),
+            contains_control: control_ancestors(plan),
+        }
+    }
+}
+
 fn sort(plan: &Plan) -> Presses {
-    use EventKind::{Change, Input, Press, Submit};
-    // The browser can put a value into a field that the start then delivers as an edit.
-    let around = stores(plan, &[Press, Submit]);
-    let commands = intrudes(plan);
+    use EventKind::Press;
+    let own;
+    let Surroundings {
+        around,
+        moving,
+        commands,
+        contains_control,
+    } = if plan.timers.is_whole() {
+        let shared = &plan.facts.view.press_surroundings;
+        shared.get_or_init(|| Surroundings::new(plan))
+    } else {
+        // A selection of timers can set fewer slots.
+        own = Surroundings::new(plan);
+        &own
+    };
     let placement: Vec<_> = active::placement(plan).collect();
     let trip = routes(plan, placement.clone());
-    let settles = settled(plan, placement, &around);
-    let moving = stores(plan, &[Press, Submit, Input, Change]);
-    let contains_control = std::cell::LazyCell::new(|| control_ancestors(plan));
+    let settles = settled(plan, placement, around);
     let mut presses = Presses {
         still: settles && !trip,
         ..Presses::default()
@@ -61,12 +93,12 @@ fn sort(plan: &Plan) -> Presses {
             "it has another event handler"
         } else if contains_control[site] {
             "a control in it has an action of its own"
-        } else if commands {
+        } else if *commands {
             "another action of the app can run a command, which can open a dialog or change a field, before this press"
         } else {
             let codes = codes(plan, handler);
             let held = held(plan, &node);
-            if !settled(plan, codes.clone(), &moving) {
+            if !settled(plan, codes.clone(), moving) {
                 "its action needs more than the state that the page shows"
             } else if !settles && held {
                 "it is in a loop, a condition or a component, and a loop or condition of the app needs more than the state that the page shows"
@@ -192,6 +224,7 @@ pub(crate) fn picks(plan: &Plan, node: &NodesRow, request: bool) -> Option<super
 fn control_ancestors(plan: &Plan) -> Vec<bool> {
     let mut marked = vec![false; plan.nodes.len()];
     for node in plan.nodes.iter() {
+        plan.count_shared_visits(1);
         if node.node_type == NodeType::Pressable as u8
             || !authored(plan, &node).any(|h| h.event == EventKind::Press)
             || crate::press_keys::widget(plan, &node)
@@ -413,13 +446,16 @@ fn among(presses: &Presses, chosen: &BTreeSet<usize>, [every, of, except]: [&str
 }
 
 /// The places whose element the recorder can take for a button.
-fn buttons<'a>(plan: &'a Plan<'a>) -> impl Iterator<Item = usize> + 'a {
-    let button = |(site, node): (usize, _)| {
-        let tag = crate::projection::nodes::plan_element(plan, &node).map(|(tag, _)| tag);
-        tag.is_ok_and(|tag| tag == "button" || tag == "label")
-            .then_some(site)
-    };
-    plan.nodes.iter().enumerate().filter_map(button)
+fn buttons<'a>(plan: &'a Plan) -> &'a [usize] {
+    plan.facts.view.recorded_buttons.get_or_init(|| {
+        let button = |(site, node): (usize, _)| {
+            plan.count_shared_visits(1);
+            let tag = crate::projection::nodes::plan_element(plan, &node).map(|(tag, _)| tag);
+            tag.is_ok_and(|tag| tag == "button" || tag == "label")
+                .then_some(site)
+        };
+        plan.nodes.iter().enumerate().filter_map(button).collect()
+    })
 }
 
 /// Takes the edits and choices since the last press, which the next press then finds. A text that
@@ -460,7 +496,7 @@ pub(crate) fn forget(cold: ColdControls) -> &'static str {
 pub(super) fn drain(plan: &Plan, cold: ColdControls) -> String {
     let media = cold.logged("if(e.call){e(refused);continue;}");
     let presses = presses(plan);
-    let kept = match brief(&presses.kept, buttons(plan)) {
+    let kept = match brief(&presses.kept, buttons(plan).iter().copied()) {
         Ok(kept) => format!("({kept})"),
         Err(rest) if rest.is_empty() => "(\\d+)".into(),
         Err(rest) => format!("(?!(?:{rest})(?!\\d))(\\d+)"),

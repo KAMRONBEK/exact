@@ -413,7 +413,38 @@ fn invalid_development_rows_name_the_authored_site() {
         Span::at(100_000, 1, 1, start.source_id + 1);
     check(&map, start, "invalid source range");
     let error = map
-        .declaration_span(start.source_id as usize, 0, 1, &mut Default::default())
+        .declaration_span(start.source_id as usize, 0, 1)
         .unwrap_err();
     assert!(error.contains("invalid line"), "{error}");
+}
+
+/// A finding names the attribute of a style, which the map looks up in the source.
+#[test]
+fn more_written_styles_take_no_more_scans_of_the_source() {
+    use exact_kernel_style::StyleId;
+    use std::sync::atomic::Ordering::Relaxed;
+    let scans = |boxes: usize, apart: bool| {
+        let mut source = String::from("component App\n  view\n    column\n");
+        for _ in 0..boxes {
+            source += "      view width=40 height=40\n";
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.contract");
+        std::fs::write(&path, source).unwrap();
+        let (plan, mut map) = crate::compile_path_mapped(&path).unwrap();
+        let before = map.line_scans.load(Relaxed);
+        let mut written = 0;
+        for node in 0..plan.nodes.len() {
+            if apart {
+                let sources = map.sources.texts.iter();
+                map.line_starts = sources.map(|_| Default::default()).collect();
+            }
+            written += usize::from(map.written_style(node, StyleId::Width).is_some());
+        }
+        assert_eq!(written, boxes);
+        map.line_scans.load(Relaxed) - before
+    };
+    assert!(scans(4, false) <= 1 && scans(32, false) <= 1);
+    // Without the kept lines each style reads the whole source again.
+    assert_eq!((scans(4, true), scans(32, true)), (4, 32));
 }

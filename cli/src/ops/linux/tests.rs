@@ -6,6 +6,7 @@ mod programs;
 mod ranges;
 mod refresh;
 mod reminders;
+mod scroll_boxes;
 mod sounds;
 mod videos;
 

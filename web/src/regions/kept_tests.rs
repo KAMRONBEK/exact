@@ -107,3 +107,32 @@ fn a_save_parses_only_the_statement_it_changed() {
     // The same text again.
     assert!(agrees(&new, &new) < 200);
 }
+
+/// The pages of most apps print one script, so the split of an app with more routes reads no more.
+#[test]
+fn routes_with_one_script_read_it_once() {
+    use crate::regions::data_library::share;
+    let code = script(&LINES);
+    let changed = code.replace("x+c", "x-c");
+    let split = |routes: usize| {
+        let names: Vec<_> = (0..routes).map(|i| format!("r{i:02}")).collect();
+        let mut modules: BTreeMap<_, _> =
+            names.iter().map(|n| (n.as_str(), code.clone())).collect();
+        modules.insert("other", changed.clone());
+        let mut kept = Kept::default();
+        let (library, rest) = share(&modules, &[], true, Some(&mut kept))
+            .unwrap()
+            .unwrap();
+        let rest: Vec<_> = rest.into_iter().map(|(n, m)| (n.to_owned(), m)).collect();
+        (kept.parsed, library, rest)
+    };
+    let (few, library, rest) = split(2);
+    let (many, same, more) = split(40);
+    assert_eq!((few, &library), (many, &same));
+    assert!(few < 3 * code.len(), "{few}");
+    assert_eq!((rest.len(), more.len()), (3, 41));
+    let of = |name: &str| &more.iter().find(|(n, _)| n == name).unwrap().1;
+    assert!(more.iter().all(|(n, m)| n == "other" || m == of("r00")));
+    assert!(of("other") == &rest[0].1 && of("r00") == &rest[1].1);
+    assert_ne!(of("other"), of("r00"));
+}

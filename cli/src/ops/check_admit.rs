@@ -219,16 +219,12 @@ const FORMAT_REPAIR: &str = "Remove `format` here and edit the Markdown source d
 
 const DROP_ACCEPT: &str = "value.prop.dropAccept";
 
-/// Report the refusals that name their places, or expand the link refusal the presenter actually
-/// returned. An earlier packaging error (for example an invalid app id) keeps its own diagnostic.
-pub(super) fn linux_findings(
-    ctx: &AdmissionContext<'_>,
-    refusals: &exact_linux_api::Refusals,
-    findings: &mut Vec<Diagnostic>,
-) -> bool {
-    let message: &str = refusals;
+/// What the links of a Linux window lack when that is why it refused the plan, and where.
+pub(super) fn linux_missing(
+    plan: &Plan,
+    message: &str,
+) -> Option<(BTreeMap<String, usize>, Sites)> {
     use exact_linux_api as linux;
-    let plan = ctx.plan;
     let windows = [
         linux::window_links(plan),
         linux::providers::links(plan),
@@ -241,7 +237,7 @@ pub(super) fn linux_findings(
             .into_iter()
             .chain([linux::delivery::live_links(drawn)])
     });
-    let Some((missing, mut sites)) = links.into_iter().find_map(|links| {
+    links.into_iter().find_map(|links| {
         let mut sites = Sites::new();
         let missing = links
             .admit_with_sites(plan, |id, key| {
@@ -250,7 +246,19 @@ pub(super) fn linux_findings(
             .ok()?
             .missing;
         (!missing.is_empty() && linux::unsupported(&missing) == message).then_some((missing, sites))
-    }) else {
+    })
+}
+
+/// Report the refusals that name their places, or expand the link refusal the presenter actually
+/// returned. An earlier packaging error (for example an invalid app id) keeps its own diagnostic.
+pub(super) fn linux_findings(
+    ctx: &AdmissionContext<'_>,
+    refusals: &exact_linux_api::Refusals,
+    findings: &mut Vec<Diagnostic>,
+) -> bool {
+    use exact_linux_api as linux;
+    let plan = ctx.plan;
+    let Some((missing, mut sites)) = linux_missing(plan, refusals) else {
         return push_placed(ctx, refusals, findings);
     };
     if let Some(drops) = sites.get_mut(DROP_ACCEPT) {

@@ -68,6 +68,11 @@ pub struct SourceMap {
     sites: std::sync::Arc<Sites>,
     unpruned: Option<std::sync::Arc<(exact_plan::Plan, SourceMap)>>,
     sources: std::sync::Arc<Sources>,
+    /// The offset of each line of a source, by source id, found when a place in it is first read.
+    line_starts: std::sync::Arc<[std::sync::OnceLock<Vec<usize>>]>,
+    /// How often a source was searched for its lines.
+    #[cfg(test)]
+    line_scans: std::sync::Arc<std::sync::atomic::AtomicUsize>,
     snapshot_input: Option<std::sync::Arc<(std::path::PathBuf, contract_syntax::File)>>,
     graph_base: std::sync::Arc<crate::sources::GraphBase>,
     event_streams: Result<Vec<(String, crate::EventStream)>, String>,
@@ -316,6 +321,9 @@ impl SourceMap {
                 || Ok(Vec::new()),
                 |manifest| manifest.event_streams(file.components.first()),
             ),
+            line_starts: sources.texts.iter().map(|_| Default::default()).collect(),
+            #[cfg(test)]
+            line_scans: Default::default(),
             sources: sources.into(),
             wrote_notfound: contract_syntax::implicit_notfound(&file),
             walks_visits: contract_lower::walks_visits(&file),
@@ -575,10 +583,9 @@ impl SourceMap {
 
     /// The first authored call to `name` in a collection resource, fallback or send.
     pub fn collection_call(&self, name: &str) -> Option<(&Path, &str, std::ops::Range<usize>)> {
-        let mut lines = Default::default();
         self.collection.as_ref()?.calls.iter().find_map(|&span| {
             let (file, text, _) = self.source_at(span)?;
-            let [start, end] = self.source_range(span, span, &mut lines).ok()?;
+            let [start, end] = self.source_range(span, span).ok()?;
             let range = start as usize..end as usize;
             (text.get(range.clone())? == name).then_some((file, text, range))
         })
@@ -653,26 +660,46 @@ impl SourceMap {
         std::sync::Arc::make_mut(&mut self.sources).relocate(moves)
     }
 
+    fn line_starts(&self, source: u32) -> &[usize] {
+        let source = source as usize;
+        self.line_starts[source].get_or_init(|| {
+            #[cfg(test)]
+            (self.line_scans).fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let text = &self.sources.texts[source];
+            let after = text.match_indices('\n').map(|(at, _)| at + 1);
+            std::iter::once(0).chain(after).collect()
+        })
+    }
+
+    /// The text at `span` and its range in a diagnostic, which names the source `file`.
+    fn diagnostic_range(&self, file: &str, span: Span) -> Option<(&str, exact_diag::Range)> {
+        let (_, text, _) = self.source_at(span)?;
+        let line = span.line.checked_sub(1)? as usize;
+        let starts = self.line_starts(span.source_id);
+        let first = *starts.get(line)?;
+        let last = starts.get(line + 1).map_or(text.len(), |next| next - 1);
+        let (start, end) = crate::edits::on_line(&text[first..last], first, span);
+        let range = exact_diag::Range {
+            file: file.into(),
+            start,
+            end,
+            line: line + 1,
+            column: text[first..start].chars().count() + 1,
+        };
+        Some((&text[start..end], range))
+    }
+
     /// Whether the source as compiled says `w` where it says it was
     /// written: its name at its place, then `=`. A row the compiler
     /// composed or renamed (an animation's longhands, a symbol's tint, a
     /// grouped field's `flex` made `flex-grow`) keeps another attribute's
-    /// span and says nowhere (LLP 1122 D6, fail closed). `lines` keeps
-    /// each source's line starts.
-    fn written_there(
-        &self,
-        lines: &mut std::collections::HashMap<u32, Vec<usize>>,
-        w: &contract_lower::Written,
-    ) -> bool {
+    /// span and says nowhere (LLP 1122 D6, fail closed).
+    fn written_there(&self, w: &contract_lower::Written) -> bool {
         let id = w.span.source_id;
         let Some(text) = self.sources.texts.get(id as usize) else {
             return false;
         };
-        let starts = lines.entry(id).or_insert_with(|| {
-            std::iter::once(0)
-                .chain(text.match_indices('\n').map(|(i, _)| i + 1))
-                .collect()
-        });
+        let starts = self.line_starts(id);
         let Some(&start) = starts.get((w.span.line as usize).wrapping_sub(1)) else {
             return false;
         };
@@ -685,13 +712,8 @@ impl SourceMap {
     /// The attribute a base row came from (LLP 1122 D6), `set-row`'s
     /// address, and its name as written (a shorthand's for an expansion:
     /// `padding` for `padding_top`).
-    fn written(
-        &self,
-        out: &mut Vec<u8>,
-        lines: &mut std::collections::HashMap<u32, Vec<usize>>,
-        origin: &Origin,
-    ) {
-        let Some(w) = origin.written().filter(|w| self.written_there(lines, w)) else {
+    fn written(&self, out: &mut Vec<u8>, origin: &Origin) {
+        let Some(w) = origin.written().filter(|w| self.written_there(w)) else {
             return;
         };
         out.extend_from_slice(b",\"at\":{");
@@ -984,9 +1006,7 @@ impl SourceMap {
     /// The compiler holds the public name and text even for a built-in component.
     pub fn source_token(&self, span: Span) -> Option<(&str, &str)> {
         let (_, text, _) = self.source_at(span)?;
-        let [a, b] = self
-            .source_range(span, span, &mut Default::default())
-            .ok()?;
+        let [a, b] = self.source_range(span, span).ok()?;
         Some((
             self.public_name(span).ok()?,
             text.get(a as usize..b as usize)?,
@@ -1013,9 +1033,7 @@ impl SourceMap {
     }
 
     fn authored_style<'a>(&self, origin: &'a Origin) -> Option<&'a contract_lower::Written> {
-        origin
-            .written()
-            .filter(|w| self.written_there(&mut Default::default(), w))
+        origin.written().filter(|w| self.written_there(w))
     }
 
     /// The source and full authored extent of a compiled use in plan order.
@@ -1177,7 +1195,6 @@ impl SourceMap {
         // Serialize directly: no second tree of JSON objects proportional to
         // all nodes and repeated call chains on the edit-to-plan path.
         let mut out = Vec::with_capacity(self.sites.nodes.len() * 256);
-        let mut lines = std::collections::HashMap::new();
         out.extend_from_slice(b"{\"digest\":");
         quote(&mut out, &plan_digest(plan_bytes));
         out.extend_from_slice(b",\"nodes\":[");
@@ -1321,7 +1338,7 @@ impl SourceMap {
                 if let Some(origin) = base {
                     out.extend_from_slice(b",\"origin\":");
                     quote(&mut out, &origin.label());
-                    self.written(&mut out, &mut lines, origin);
+                    self.written(&mut out, origin);
                 }
                 // Each state part's row: its state, origin and where it is written (LLP 1121 D8).
                 for (i, part) in states.iter().enumerate() {

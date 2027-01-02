@@ -468,8 +468,15 @@ pub(super) fn share<'a>(
     if modules.is_empty() {
         return Ok(None);
     }
-    let mut read_all = Vec::with_capacity(modules.len());
+    let mut read_all: Vec<(&str, Activation)> = Vec::new();
+    // Routes that share a printed script have equal modules. One of them stands for all of them, so
+    // the work follows the code and not the code of each route.
+    let mut alike = BTreeMap::new();
     for (route, module) in modules {
+        if let Some((first, _)) = read_all.iter().find(|(_, a)| a.source == *module) {
+            alike.insert(*route, *first);
+            continue;
+        }
         if !module.starts_with(HEAD) {
             return Err(format!("The {route} module does not open as an activation"));
         }
@@ -648,6 +655,9 @@ pub(super) fn share<'a>(
             ));
         }
         split.insert(*route, module);
+    }
+    for (route, first) in alike {
+        split.insert(route, split[first].clone());
     }
 
     let returned: Vec<String> = returned

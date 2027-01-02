@@ -452,162 +452,159 @@ impl Selection {
 }
 
 pub(crate) fn selected<'a>(plan: &'a Plan) -> &'a Selection {
-    plan.facts.commands.get_or_init(|| {
-        let mut seen = Selection::default();
-        seen.context = crate::plan::has_prop(
-            plan.view_bindings(),
-            exact_kernel_style::PropId::ContextPopover,
-        );
-        let mut select = |ops: &[exact_plan::bytecode::Instruction], at: usize| {
-            let instruction = &ops[at];
-            if instruction.op == Opcode::Call {
-                use exact_plan::Stdlib;
-                match Stdlib::from_wire(instruction.args[0] as u8) {
-                    Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
-                    Some(Stdlib::RangeFrame) => seen.range = true,
-                    Some(Stdlib::ScrollMetrics) => seen.metrics = true,
-                    Some(Stdlib::LangOf) => seen.lang = true,
-                    Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
-                    Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
-                    Some(Stdlib::QuerySelectorAll) => seen.browser = true,
-                    _ => {}
-                }
+    (plan.facts.commands).get_or_init(|| plan.facts.view.commands.get(plan, select))
+}
+
+fn select(plan: &Plan) -> Selection {
+    let mut seen = Selection::default();
+    seen.context = crate::plan::has_prop(
+        plan.view_bindings(),
+        exact_kernel_style::PropId::ContextPopover,
+    );
+    let mut select = |ops: &[exact_plan::bytecode::Instruction], at: usize| {
+        let instruction = &ops[at];
+        if instruction.op == Opcode::Call {
+            use exact_plan::Stdlib;
+            match Stdlib::from_wire(instruction.args[0] as u8) {
+                Some(Stdlib::Frame | Stdlib::Measure) => seen.geometry = true,
+                Some(Stdlib::RangeFrame) => seen.range = true,
+                Some(Stdlib::ScrollMetrics) => seen.metrics = true,
+                Some(Stdlib::LangOf) => seen.lang = true,
+                Some(Stdlib::ElementFromPoint) => seen.point.0 = true,
+                Some(Stdlib::ElementsFromPoint) => seen.point.1 = true,
+                Some(Stdlib::QuerySelectorAll) => seen.browser = true,
+                _ => {}
             }
-            if instruction.op != Opcode::Command {
-                seen.share_send |= crate::outbound::sent(plan, instruction);
-                seen.permission_send |= crate::world::permission::sent(plan, instruction);
-                seen.model_send |= crate::world::model::sent(plan, instruction);
-                seen.copy_sends |= instruction.op == Opcode::Send
-                    && crate::modules::copies(
-                        plan,
-                        plan.str(exact_plan::StrId(instruction.args[1] as u32)),
-                    );
-                return;
-            }
-            let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
-            if instruction.args[1] == 7 && name == "scrollIntoView" {
-                seen.seek = true;
-                // The final argument is None only when the call omits offset.
-                seen.seek_offset |= at > 0 && ops[at - 1].op != Opcode::None;
-            }
-            match name {
-                "setMode" => seen.window = true,
-                "setScheme" => seen.scheme = true,
-                "setLocale" => seen.locale = true,
-                exact_plan::FORGET => {
-                    seen.browser = true;
-                    seen.forgets = true;
-                }
-                "openWindow" => seen.open_window = true,
-                "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
-                "sendGameMessage" => seen.game_message = true,
-                // Without a declared file no voice can exist to change or stop.
-                "setSounds" | "stopSounds" if plan.sounds.is_empty() => {}
-                _ if plan.facts.modules.has_command(name) => {
-                    seen.module_command = true;
-                    seen.copy_commands |= crate::modules::copies(plan, name);
-                    seen.browser = true;
-                }
-                "focus" if instruction.args[1] == 0 => seen.window_focus = true,
-                "scrollBy" if instruction.args[1] == 2 => {
-                    seen.browser = true;
-                    seen.scrolls = true;
-                    seen.scrolls_window = true;
-                }
-                _ => {
-                    seen.browser = true;
-                    seen.popover |= matches!(name, "showPopover" | "hidePopover" | "togglePopover");
-                    seen.module_command |= name == "saveFile";
-                    seen.element_command |=
-                        matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
-                    seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
-                    seen.reveal_end |= name.starts_with(exact_plan::REVEAL_THEN);
-                    seen.motion_end |= name.starts_with(exact_plan::MOTION_THEN);
-                    seen.picture |=
-                        matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
-                    seen.media_seek |= name == "fastSeek";
-                    seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
-                    seen.outbound |= matches!(name, "openURL" | "share");
-                    let here = name == exact_plan::OPEN_HERE;
-                    seen.open_here |= here;
-                    seen.open_here_answer |= here && instruction.args[1] == 2;
-                    seen.show_file |= name == "showFile";
-                    seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
-                    seen.fields |= matches!(name, "format" | "setRangeText");
-                    seen.show_dialog |= name == "showModal";
-                    seen.close_dialog |= name == "close";
-                    let element = instruction.args[1] != 0;
-                    seen.request_fullscreen |= name == "requestFullscreen" && element;
-                    seen.page_fullscreen |= name == "requestFullscreen" && !element;
-                    seen.exit_fullscreen |= name == "exitFullscreen";
-                    seen.reveal |= name == "scrollIntoView";
-                    seen.scrolls |=
-                        matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
-                    seen.select_text |= name == "selectText";
-                    seen.claims_focus |= matches!(name, "focus" | "selectText");
-                    seen.focus |= name == "focus"
-                        || seen.select_text
-                        || seen.reveal
-                        || seen.request_fullscreen;
-                    seen.blur |= name == "blur";
-                    seen.clear_selection |= name == "removeAllRanges";
-                    seen.root_font |= name == "setRootFontSize";
-                    seen.haptic |= name == "haptic";
-                    seen.still |= name == "motion";
-                    seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
-                    // A literal session follows the loop flag or its absent placeholder.
-                    seen.sound_loops |= name == "playSound"
-                        && match instruction.args[1] {
-                            7 => true,
-                            8 => at >= 2 && ops[at - 2].op != Opcode::None,
-                            _ => false,
-                        };
-                    seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
-                }
-            }
-        };
-        crate::active::visit(plan, command_roots(plan), |ops, _| {
-            seen.smooth_seek |= smooth_seek(plan, ops);
-            for at in 0..ops.len() {
-                if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
-                    select(ops, at);
-                }
-            }
-        });
-        seen.focus |= seen.context
-            || plan.facts.mounted_refs
-            || seen.geometry
-            || seen.range
-            || seen.metrics
-            || seen.lang
-            || seen.point != (false, false)
-            || seen.popover
-            || seen.element_command
-            || seen.motion_end
-            || seen.open_here_answer
-            || seen.fields;
-        seen.browser |= seen.focus || seen.window_focus;
-        seen.dialog = !plan.facts.mounted_refs && (seen.show_dialog || seen.close_dialog);
-        if seen.dialog {
-            // Defer when one handler can both navigate and open a dialog.
-            // A separate navigation button must preserve dialog rollback.
-            seen.defer_dialog = plan.view_handlers().any(|h| h.event == EventKind::Close)
-                || plan.router.is_some_and(|router| {
-                    command_roots(plan).into_iter().any(|body| {
-                        reached(plan, vec![body], "showModal")
-                            && crate::active::access(plan, body, Opcode::StoreSlot)
-                                .contains(&router.0)
-                    })
-                });
-            seen.field_dialog = plan.router.is_some() && field_opens_dialog(plan);
         }
-        let sync_handler_codes = crate::active::handler_roots(plan, |e| {
-            matches!(e, EventKind::Press | EventKind::Submit)
-        });
-        seen.activation_gated_handler =
-            plan.any_instruction(sync_handler_codes, |op| gated(plan, op));
-        seen
-    })
+        if instruction.op != Opcode::Command {
+            seen.share_send |= crate::outbound::sent(plan, instruction);
+            seen.permission_send |= crate::world::permission::sent(plan, instruction);
+            seen.model_send |= crate::world::model::sent(plan, instruction);
+            seen.copy_sends |= instruction.op == Opcode::Send
+                && crate::modules::copies(
+                    plan,
+                    plan.str(exact_plan::StrId(instruction.args[1] as u32)),
+                );
+            return;
+        }
+        let name = plan.str(exact_plan::StrId(instruction.args[0] as u32));
+        if instruction.args[1] == 7 && name == "scrollIntoView" {
+            seen.seek = true;
+            // The final argument is None only when the call omits offset.
+            seen.seek_offset |= at > 0 && ops[at - 1].op != Opcode::None;
+        }
+        match name {
+            "setMode" => seen.window = true,
+            "setScheme" => seen.scheme = true,
+            "setLocale" => seen.locale = true,
+            exact_plan::FORGET => {
+                seen.browser = true;
+                seen.forgets = true;
+            }
+            "openWindow" => seen.open_window = true,
+            "postMessage" if plan.facts.worlds.enabled() => seen.post_message = true,
+            "sendGameMessage" => seen.game_message = true,
+            // Without a declared file no voice can exist to change or stop.
+            "setSounds" | "stopSounds" if plan.sounds.is_empty() => {}
+            _ if plan.facts.modules.has_command(name) => {
+                seen.module_command = true;
+                seen.copy_commands |= crate::modules::copies(plan, name);
+                seen.browser = true;
+            }
+            "focus" if instruction.args[1] == 0 => seen.window_focus = true,
+            "scrollBy" if instruction.args[1] == 2 => {
+                seen.browser = true;
+                seen.scrolls = true;
+                seen.scrolls_window = true;
+            }
+            _ => {
+                seen.browser = true;
+                seen.popover |= matches!(name, "showPopover" | "hidePopover" | "togglePopover");
+                seen.module_command |= name == "saveFile";
+                seen.element_command |=
+                    matches!(name, "scrollBy" | "setSelectionRange" | "showPicker");
+                seen.selection_result |= name.starts_with(exact_plan::SELECTION_THEN);
+                seen.reveal_end |= name.starts_with(exact_plan::REVEAL_THEN);
+                seen.motion_end |= name.starts_with(exact_plan::MOTION_THEN);
+                seen.picture |= matches!(name, "requestPictureInPicture" | "exitPictureInPicture");
+                seen.media_seek |= name == "fastSeek";
+                seen.focus |= matches!(name, "requestPictureInPicture" | "fastSeek");
+                seen.outbound |= matches!(name, "openURL" | "share");
+                let here = name == exact_plan::OPEN_HERE;
+                seen.open_here |= here;
+                seen.open_here_answer |= here && instruction.args[1] == 2;
+                seen.show_file |= name == "showFile";
+                seen.copy_text |= name == "copyText" && plan.facts.modules.copies;
+                seen.fields |= matches!(name, "format" | "setRangeText");
+                seen.show_dialog |= name == "showModal";
+                seen.close_dialog |= name == "close";
+                let element = instruction.args[1] != 0;
+                seen.request_fullscreen |= name == "requestFullscreen" && element;
+                seen.page_fullscreen |= name == "requestFullscreen" && !element;
+                seen.exit_fullscreen |= name == "exitFullscreen";
+                seen.reveal |= name == "scrollIntoView";
+                seen.scrolls |=
+                    matches!(name, "scrollIntoView" | "scrollBy" | "focus" | "selectText");
+                seen.select_text |= name == "selectText";
+                seen.claims_focus |= matches!(name, "focus" | "selectText");
+                seen.focus |=
+                    name == "focus" || seen.select_text || seen.reveal || seen.request_fullscreen;
+                seen.blur |= name == "blur";
+                seen.clear_selection |= name == "removeAllRanges";
+                seen.root_font |= name == "setRootFontSize";
+                seen.haptic |= name == "haptic";
+                seen.still |= name == "motion";
+                seen.sounds |= exact_plan::SOUND_COMMANDS.contains(&name);
+                // A literal session follows the loop flag or its absent placeholder.
+                seen.sound_loops |= name == "playSound"
+                    && match instruction.args[1] {
+                        7 => true,
+                        8 => at >= 2 && ops[at - 2].op != Opcode::None,
+                        _ => false,
+                    };
+                seen.event_commands |= matches!(name, "preventDefault" | "stopPropagation");
+            }
+        }
+    };
+    crate::active::visit(plan, command_roots(plan), |ops, _| {
+        plan.count_shared_visits(1);
+        seen.smooth_seek |= smooth_seek(plan, ops);
+        for at in 0..ops.len() {
+            if !exact_plan_analysis::page::skips_command(plan, ops, at, "web") {
+                select(ops, at);
+            }
+        }
+    });
+    seen.focus |= seen.context
+        || plan.facts.mounted_refs
+        || seen.geometry
+        || seen.range
+        || seen.metrics
+        || seen.lang
+        || seen.point != (false, false)
+        || seen.popover
+        || seen.element_command
+        || seen.motion_end
+        || seen.open_here_answer
+        || seen.fields;
+    seen.browser |= seen.focus || seen.window_focus;
+    seen.dialog = !plan.facts.mounted_refs && (seen.show_dialog || seen.close_dialog);
+    if seen.dialog {
+        // Defer when one handler can both navigate and open a dialog.
+        // A separate navigation button must preserve dialog rollback.
+        seen.defer_dialog = plan.view_handlers().any(|h| h.event == EventKind::Close)
+            || plan.router.is_some_and(|router| {
+                command_roots(plan).into_iter().any(|body| {
+                    reached(plan, vec![body], "showModal")
+                        && crate::active::access(plan, body, Opcode::StoreSlot).contains(&router.0)
+                })
+            });
+        seen.field_dialog = plan.router.is_some() && field_opens_dialog(plan);
+    }
+    let sync_handler_codes =
+        crate::active::handler_roots(plan, |e| matches!(e, EventKind::Press | EventKind::Submit));
+    seen.activation_gated_handler = plan.any_instruction(sync_handler_codes, |op| gated(plan, op));
+    seen
 }
 /// The key of the row that runs a command. Timer and mutation continuations can run outside any
 /// mounted row.

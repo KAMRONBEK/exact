@@ -17,13 +17,12 @@ impl SourceMap {
         if !uses.is_empty() {
             doc["moduleUses"] = json!(uses);
         }
-        let mut lines = Default::default();
         for (i, node) in plan.nodes.iter().enumerate() {
             let entry = &mut doc["nodes"][i];
             place(entry, node.parent, node.arm, node.order);
             let span = self.sites.nodes[i].span;
             let text = &self.sources.texts[span.source_id as usize];
-            let range = self.source_range(span, span, &mut lines).ok();
+            let range = self.source_range(span, span).ok();
             entry["tag"] = json!(range.and_then(|[a, b]| text.get(a as usize..b as usize)));
             entry["props"] = json!({});
             entry["styles"] = json!({});

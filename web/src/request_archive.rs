@@ -182,10 +182,10 @@ impl Server {
             // Inactive for a standalone release.
             development, test_hooks, embedded_faces,
             // Recomputed from the plan and the view, or used only to emit browser code.
-            anchor_rows, fixed_ancestors, early_input, early_presses, command_key,
+            anchor_rows, early_input, early_presses, command_key,
             app_mutations, web_tools, id_declarations, id_lookups, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
-            slider_css, dims_alike, materials, dialog_row_ids, dialog_row_handlers,
+            slider_css, materials, dialog_row_ids, dialog_row_handlers,
             scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
             option_lines, formats, adoption, viewport_bake, derive_cache, styles,
             snapshot_index, shapes, live_rows, shares_list_budget, expr_helpers, expr_finite,
@@ -247,7 +247,7 @@ impl Server {
             paired_documents, edit_only, check_only, unpublished, dev_previews, jobs, outer_fit,
             keep_omitted_style_reader, edit_environment, shadow_edit, paint, edit_scripts,
             asset_cache, app_bundle, app_code, dev_site, scripted, expected, emitted_handlers,
-            emitted, document_handlers
+            emitted, document_handlers, taken_scripts
         } tests {
             publication_work, scan_route_patterns, asset_work, omit, first_expression_refusal,
             omitted_records, seed_release_omissions, route_cases

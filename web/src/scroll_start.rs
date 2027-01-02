@@ -6,7 +6,7 @@ use crate::{
     projection::{props::direct, Page},
 };
 use exact_kernel_style::{NodeType, PropId};
-use exact_plan::NodesRow;
+use exact_plan::{NodesId, NodesRow};
 
 pub(crate) const ATTRIBUTE: &str = "data-exact-scroll-start";
 /// A page can keep the elements of an embedded module that it has ended.
@@ -42,8 +42,11 @@ pub(crate) struct BoxScript {
 
 impl BoxScript {
     pub(crate) fn selected(&self, plan: &Plan) -> bool {
-        plan.view_nodes()
-            .any(|(site, node)| (self.holds)(plan, site, &node))
+        !self.sites(plan).is_empty()
+    }
+
+    fn sites(&self, plan: &Plan) -> std::sync::Arc<[u32]> {
+        plan.sites(self.attribute, self.holds)
     }
 
     pub(crate) fn script(&self, plan: &Plan, root: &str, live: bool, more: &str) -> String {
@@ -94,10 +97,8 @@ impl BoxScript {
         let live = !page.activation.is_empty();
         let shared = plan.facts.tx_split || census.shared_region_url;
         let later = || {
-            plan.view_nodes().any(|(site, node)| {
-                (self.holds)(plan, site, &node)
-                    && (shared || crate::regions::emitted_node(plan, &node))
-            })
+            (self.sites(plan).iter())
+                .any(|&id| shared || crate::regions::emitted_node(plan, &plan.node(NodesId(id))))
         };
         page.html.contains(self.attribute) || live && later()
     }

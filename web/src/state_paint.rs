@@ -186,14 +186,16 @@ pub(crate) fn press_styles(
 /// around it, and a block menu disables buttons of its own.
 pub(super) fn dims_alike(plan: &crate::plan::Plan, census: &crate::census::Census) -> bool {
     let own_look = |(site, node): (usize, exact_plan::NodesRow)| {
+        plan.count_shared_visits(1);
         crate::expr::dataset::block_handles(plan, site) == Ok(true)
             || can_disable(plan, site, &node)
                 && super::nodes::plan_element(plan, &node).is_ok_and(|(tag, _)| tag == "button")
                 && (!dims_disabled(plan, site, &node) || looks_at(plan, site).next().is_some())
     };
-    *plan.facts.dims_alike.get_or_init(|| {
-        census.fragment.is_none() && census.embed.is_none() && !plan.view_nodes().any(own_look)
-    })
+    let alike = &plan.facts.view.dims_alike;
+    census.fragment.is_none()
+        && census.embed.is_none()
+        && *alike.get_or_init(|| !plan.view_nodes().any(own_look))
 }
 
 pub(crate) fn control_paint(

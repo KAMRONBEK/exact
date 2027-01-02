@@ -12,8 +12,9 @@ use std::sync::{
 };
 
 pub(crate) fn fixed_ancestors<'a>(plan: &'a Plan) -> &'a BTreeSet<NodesId> {
-    plan.facts.fixed_ancestors.get_or_init(|| {
+    plan.facts.view.fixed_ancestors.get_or_init(|| {
         plan.ancestors_of(plan.view_nodes().filter_map(|(_, node)| {
+            plan.count_shared_visits(1);
             crate::plan::bindings(plan, &node)
                 .any(|b| exact_core_plan::fixed_position(plan, &b))
                 .then_some((node.parent, node.arm))

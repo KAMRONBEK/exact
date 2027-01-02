@@ -50,7 +50,7 @@ fn accepted(root: &Path, dir: &Path) -> Option<(String, Runner)> {
     let name = name.replace('\\', "/");
     let fixture = name.starts_with("web-fixture");
     let app = describe(dir, false).unwrap_or_default();
-    map.select_scroll_views(&mut plan, |plan| scrolling(plan, &app));
+    map.select_scroll_views(&mut plan, |plan, site| scrolling(plan, &app, site));
     let packed = admit(&plan, &app).and_then(|runner| Ok((runner, Art::collect(dir, &plan)?)));
     match packed {
         Ok((runner, art)) => {

@@ -137,7 +137,7 @@ fn streams(root: &Path, plan: &Plan, dev: bool) -> Result<String, String> {
 
 pub(super) fn select_scroll_views(root: &Path, map: &contract::SourceMap, plan: &mut Plan) {
     let app = api::describe(root, false).unwrap_or_default();
-    map.select_scroll_views(plan, |plan| api::scrolling(plan, &app));
+    map.select_scroll_views(plan, |plan, site| api::scrolling(plan, &app, site));
 }
 
 /// The bytecode of app.ts.

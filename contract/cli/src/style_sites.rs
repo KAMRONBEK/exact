@@ -12,11 +12,8 @@ impl SourceMap {
         binding: &exact_plan::BindingsRow,
     ) -> Option<(&str, exact_diag::Range)> {
         let (file, span) = self.binding_source(node, binding.kind, binding.id)?;
-        let (_, text, _) = self.source_at(span)?;
-        let (start, end) = crate::edits::span_byte_range(text, span)?;
         let file = file.strip_prefix(self.compiled_app_root()).ok()?.to_str()?;
-        let range = exact_diag::Range::in_text(file, text, start, end);
-        Some((text.get(start..end)?, range))
+        self.diagnostic_range(file, span)
     }
 
     /// The spelling and source count for a style with its own longhand.
@@ -30,14 +27,13 @@ impl SourceMap {
         if !self.compiled_sources().any(|(_, text)| text.contains(name)) {
             return Some((name, 0));
         }
-        let mut lines = Default::default();
         let count = self
             .sites
             .extents
             .keys()
             .filter_map(|&span| {
                 let (_, text, _) = self.source_at(span)?;
-                let [start, end] = self.source_range(span, span, &mut lines).ok()?;
+                let [start, end] = self.source_range(span, span).ok()?;
                 text.get(start as usize..end as usize)
             })
             .filter(|&token| token == name)
@@ -78,11 +74,10 @@ impl SourceMap {
             return Ok(rows);
         };
         let folded = &design.folded;
-        let mut lines = Default::default();
         let mut declarations = HashMap::new();
-        let mut span = |name: &exact_forma::At<String>| {
+        let span = |name: &exact_forma::At<String>| {
             let (source, line) = design.location(name.line)?;
-            self.declaration_span(source, line, name.col, &mut lines)
+            self.declaration_span(source, line, name.col)
         };
         for (token, checked) in folded.design.tokens.iter().zip(&folded.tokens) {
             if !design.authored(token.name.line) {

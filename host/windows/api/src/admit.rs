@@ -674,11 +674,16 @@ const OVERLAY: &str =
 const OVERFLOW: &str =
     "Windows scrolls only a `scroll` or a list. Use one in place of `overflow` on this element.";
 
-/// What stops a box from becoming a scroll view, for the compiler's search.
-pub fn scrolling(plan: &Plan, app: &App) -> Vec<String> {
-    let refusals = admit(plan, app).err().unwrap_or_default();
-    let messages = refusals.into_iter().map(|r| r.message);
-    messages.filter(|m| m != OVERFLOW).collect()
+/// What stops a box from becoming a scroll view, for the compiler's search. Each place goes to
+/// `site`.
+pub fn scrolling(plan: &Plan, app: &App, site: &mut dyn FnMut(AdmissionSite, &str)) -> Vec<String> {
+    let mut refusals = admit(plan, app).err().unwrap_or_default();
+    refusals.retain(|r| r.message != OVERFLOW);
+    for refusal in &refusals {
+        let sites = refusal.sites.iter();
+        sites.for_each(|&id| site(id, &refusal.message));
+    }
+    refusals.into_iter().map(|r| r.message).collect()
 }
 
 #[cfg(feature = "video")]
@@ -750,16 +755,22 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
     for (index, node) in plan.nodes.iter().enumerate() {
         report.node(NodesId(index as u32), &node, &leaf);
     }
+    let owners = std::cell::LazyCell::new(|| {
+        let mut owners = vec![None; plan.handlers.len()];
+        for (index, node) in plan.nodes.iter().enumerate() {
+            for id in node.handlers.iter() {
+                owners[id.0 as usize].get_or_insert(index);
+            }
+        }
+        owners
+    });
     for (index, handler) in plan.handlers.iter().enumerate() {
         #[cfg(feature = "pull-refresh")]
         if handler.event == EventKind::Refresh {
             continue;
         }
         if !EVENTS.contains(&handler.event) {
-            let owner = plan
-                .nodes
-                .iter()
-                .position(|n| n.handlers.iter().any(|id| id.0 == index as u32));
+            let owner = owners[index];
             #[cfg(feature = "video")]
             if video && MEDIA_EVENTS.contains(&handler.event) {
                 let node = owner.map(|n| NodesId(n as u32));

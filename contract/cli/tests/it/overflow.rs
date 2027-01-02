@@ -425,6 +425,74 @@ fn a_refusal_without_a_site_leaves_only_its_own_box_alone() {
     }
 }
 
+/// The choice that the search has to match: each box in plan order, with an inspection of its own.
+fn select_one_by_one<E: Eq>(
+    map: &contract::SourceMap,
+    plan: &mut Plan,
+    inspect: impl Fn(&Plan) -> E,
+) {
+    // A search that refuses nothing marks every box that it tries.
+    let mut all = plan.clone();
+    map.select_scroll_views(&mut all, |_, _| ());
+    let original = inspect(plan);
+    for id in 0..plan.nodes.len() {
+        let was = plan.node(exact_plan::NodesId(id as u32)).node_type;
+        if all.node(exact_plan::NodesId(id as u32)).node_type == was {
+            continue;
+        }
+        plan.nodes.to_mut()[id].node_type = NodeType::ScrollView as u8;
+        if inspect(plan) != original {
+            plan.nodes.to_mut()[id].node_type = was;
+        }
+    }
+}
+
+/// A target that stops at its first kind of refusal, as Linux and Windows do, names the boxes of
+/// the next kind only once those of the first are views again.
+#[test]
+fn the_inspections_do_not_grow_with_the_scroll_boxes() {
+    let inspections = |boxes: u32| {
+        let mut source = String::from("component App:\n  view:\n    column:\n");
+        for i in 0..boxes {
+            source += &format!("      column testId=\"{i}\" height=40 overflow-y=\"auto\"\n");
+        }
+        let (mut plan, map) =
+            contract::compile_path_source_mapped(std::path::Path::new("app.contract"), &source)
+                .unwrap();
+        let count = std::cell::Cell::new(0);
+        let inspect = |p: &Plan| {
+            let refused = |rest: u32| {
+                (1..=boxes)
+                    .filter(|id| id % 3 == rest)
+                    .map(NodesId)
+                    .filter(|&id| p.node(id).node_type == NodeType::ScrollView as u8)
+                    .collect::<Vec<_>>()
+            };
+            let first = refused(1);
+            match first.is_empty() {
+                true => refused(2),
+                false => first,
+            }
+        };
+        let mut sequential = plan.clone();
+        select_one_by_one(&map, &mut sequential, |p| !inspect(p).is_empty());
+        map.select_scroll_views(&mut plan, |p, site| {
+            count.set(count.get() + 1);
+            let refused = inspect(p);
+            for &id in &refused {
+                site(exact_core_plan::AdmissionSite::Node(id), "refused");
+            }
+            !refused.is_empty()
+        });
+        let kinds = |p: &Plan| p.nodes.iter().map(|n| n.node_type).collect::<Vec<_>>();
+        assert_eq!(kinds(&plan), kinds(&sequential));
+        count.get()
+    };
+    let few = inspections(6);
+    assert_eq!(few, inspections(48));
+    assert!(few <= 6, "{few}");
+}
+
 #[test]
 fn batch_scroll_selection_matches_sequential_with_mixed_refusals() {
     let source = r#"component App:
@@ -456,7 +524,7 @@ fn batch_scroll_selection_matches_sequential_with_mixed_refusals() {
                 .unwrap();
         let mut sequential = batched.clone();
         map.select_native_scroll_views(&mut batched, host, |_, _| ());
-        map.select_scroll_views(&mut sequential, |p| {
+        select_one_by_one(&map, &mut sequential, |p| {
             let (links, target) = contract::target_links(host, p);
             let mut sites = Vec::new();
             let missing = links
@@ -505,7 +573,7 @@ fn equal_refusal_counts_can_refer_to_different_scroll_boxes() {
     assert!(missing(&both).is_empty());
     both.nodes.to_mut()[3].node_type = NodeType::ScrollView as u8;
     assert_eq!(missing(&both), missing(&plan));
-    map.select_scroll_views(&mut plan, missing);
+    select_one_by_one(&map, &mut plan, missing);
     for id in [1, 3] {
         assert_eq!(plan.node(NodesId(id)).node_type, NodeType::View as u8);
     }
