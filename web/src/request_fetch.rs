@@ -1,5 +1,5 @@
 //! Single-hop transport and bounded, concurrent reads for a request document.
-use super::{io, public, Answer, Instant, Read, Reply, Request, Resolve};
+use super::{io, public, Answer, Instant, Read, Refusal, Reply, Request, Resolve};
 use exact_core_engine::{Capability, CoreEngine, HttpOwner};
 use exact_engine_api::{FailureKind, Work};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -137,13 +137,16 @@ impl<'a> Budget<'a> {
                 .map(|request| {
                     std::thread::Builder::new()
                         .spawn_scoped(scope, move || send(request))
-                        .map_err(|e| Answer::refused(e.to_string()))
+                        .map_err(|e| Answer::refused(Refusal::environment(e.to_string())))
                 })
                 .collect::<Result<Vec<_>, _>>()?;
             jobs.into_iter()
                 .map(|job| {
                     job.join()
-                        .map_err(|_| Answer::refused("The host stopped while it answered a read"))?
+                        .map_err(|_| {
+                            Refusal::environment("The host stopped while it answered a read")
+                        })
+                        .map_err(Answer::refused)?
                 })
                 .collect()
         })
@@ -212,15 +215,16 @@ fn failure(error: io::Error) -> Reply {
 }
 
 fn validate(engine: &CoreEngine, request: &Work<Capability>) -> Result<(), Answer> {
+    let refused = |why: &str| Answer::refused(Refusal::resource(&request.target, why));
     let plan = engine.plan();
     let fetch = match engine.http_owner(&request.capability) {
         Some(HttpOwner::Resource(source)) => plan.fetch_named(source),
         _ => None,
     }
-    .ok_or_else(|| Answer::refused("Use a declared HTTP resource"))?;
-    let url = url::Url::parse(&request.url).map_err(|e| Answer::refused(e.to_string()))?;
+    .ok_or_else(|| refused("Use a declared HTTP resource"))?;
+    let url = url::Url::parse(&request.url).map_err(|e| refused(&e.to_string()))?;
     if request.method != "GET" || !request.body.is_empty() {
-        return Err(Answer::refused("Use a GET without a body"));
+        return Err(refused("Use a GET without a body"));
     }
     // The compiler normalizes host case and default ports. The path and
     // query must already be encoded exactly as the transport will send them.
@@ -242,7 +246,7 @@ fn validate(engine: &CoreEngine, request: &Work<Capability>) -> Result<(), Answe
                 || value.contains(['\r', '\n'])
         })
     {
-        return Err(Answer::refused(
+        return Err(refused(
             "Use the declared origin and an encoded GET destination",
         ));
     }

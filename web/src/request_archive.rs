@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-4/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-5/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -91,6 +91,7 @@ pub(crate) struct Archive {
     plan: String,
     public: BTreeSet<String>,
     pages: Pages,
+    places: Places,
     options: crate::routes::codec::Options,
     #[serde(skip_serializing_if = "Option::is_none")]
     drawings: Option<crate::drawing::Drawings>,
@@ -147,7 +148,7 @@ impl Server {
         for route in self.policies.keys() {
             match self.interactive.get(route) {
                 Some((Policy::Shell, _)) | Some((Policy::Render(..), Some(_))) => {}
-                Some((Policy::Refuse(why), _)) => return Err(why.clone()),
+                Some((Policy::Refuse(why), _)) => return Err(why.why.clone()),
                 _ => return Err("Missing request document. Rebuild the publication.".into()),
             }
         }
@@ -307,6 +308,7 @@ impl Server {
                 .public
                 .clone(),
             pages: self.pages,
+            places: self.places,
             options: self.options,
             drawings: drawings.enabled().then_some(drawings),
             app_module,
@@ -565,8 +567,9 @@ fn restore(
     plan.facts.shortcuts = census.shortcuts.clone();
     plan.facts.mounted_refs = census.mounted_refs;
     plan.facts.release_single_session = archive.release_single_session;
+    let (pages, places) = (archive.pages, archive.places);
     let server =
-        Server::from_pages(&plan, &census, archive.pages, files, true).map_err(|d| d.message)?;
+        Server::from_pages(&plan, &census, pages, places, files, true).map_err(|d| d.message)?;
     server.check_documents()?;
     Ok(server)
 }

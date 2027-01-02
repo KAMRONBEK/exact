@@ -634,14 +634,19 @@ fn documents_and_fragments_both_check_source_arguments() {
 #[test]
 fn preparation_refusal_keeps_the_reason_in_the_server_log() {
     let answer = |log: &mut dyn io::Write| {
-        let page = Answer::preparation_refused("/details/:id", "private/file", log);
+        let mut page = Answer::refused("private/file");
+        Places::default().explain(&mut page, "/details/:id", true);
+        let page = page.logged(log);
         assert_eq!(page.status, 500);
         assert!(page.html.contains("This route cannot be served"));
         assert!(!page.html.contains("private/file"));
     };
     let mut log = Vec::new();
     answer(&mut log);
-    assert_eq!(log, b"Cannot serve /details/:id: private/file\n");
+    assert_eq!(
+        log,
+        b"Cannot serve /details/:id: web.static-required: private/file\n"
+    );
 
     let (reader, mut writer) = io::pipe().unwrap();
     drop(reader);
@@ -732,13 +737,15 @@ fn app_source_active_package_names_the_read_and_route() {
         let page =
             render_public(server, url, LIMITS, no_get, |_| panic!("unexpected call")).unwrap();
         assert_eq!(page.status, 500);
-        if server.refusals().next().is_some() {
-            assert!(page.html.contains("This route cannot be served"));
-            assert!(!page.html.contains("notificationStatus"));
-        } else {
-            assert!(page.html.is_empty());
-        }
+        assert!(page.html.contains("This route cannot be served"));
+        assert!(!page.html.contains("notificationStatus"));
         let why = page.refusal.unwrap();
+        // Only the build's reason is known to hold nothing of the request.
+        let prepared = server.refusals().next().is_some();
+        let log = page.log.unwrap();
+        let place = log.split_once("app.contract:").expect("a place").1;
+        assert!(place.contains(": web.static-required"), "{log}");
+        assert_eq!(log.contains(&why), prepared, "{log}");
         let needs = format!("{route} needs notificationStatus()");
         assert!(why.starts_with(&needs) && why.contains("package"), "{why}");
     };
@@ -775,7 +782,19 @@ fn app_source_reply_opens_a_package_read() {
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Eight" })));
     assert_eq!((page.status, page.refusal), (200, None));
     let page = ask(&server, LIMITS, |_| Ok(json!({ "title": "Seven" })));
-    assert!(page.html.is_empty());
+    assert!(page.html.contains("This route cannot be served"));
+    let log = page.log.unwrap();
+    let line = source.lines().position(|l| l.contains("resource status"));
+    let place = format!("app.contract:{}:", line.unwrap() + 1);
+    assert!(log.starts_with("Cannot serve /details/:id: "), "{log}");
+    assert!(
+        log.contains(&place) && log.ends_with(": web.static-required"),
+        "{log}"
+    );
+    assert!(
+        !log.contains("Seven") && !log.contains("/details/7"),
+        "{log}"
+    );
     let why = page.refusal.unwrap();
     assert!(
         why.starts_with("/details/7 needs notificationStatus()"),

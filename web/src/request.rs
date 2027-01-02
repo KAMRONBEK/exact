@@ -31,6 +31,9 @@ use archive::Pages;
 pub use archive::{build_public, load_public, load_public_at};
 use public::Asked;
 pub use public::{Ask, Resolve};
+#[path = "request_refusal.rs"]
+mod refusal;
+use refusal::{Cause, Places, Refusal};
 pub use transport::{Get, Limits, Upstream};
 
 #[derive(Debug)]
@@ -38,7 +41,8 @@ pub struct Answer {
     pub status: u16,
     pub location: Option<String>,
     pub html: String,
-    /// For server diagnostics only. Never include this in the response body.
+    /// For server diagnostics only. Never include this in the response body. It can quote a
+    /// parameter or a reply.
     pub refusal: Option<String>,
     /// The resources that the browser asks for: their answer is too long for the document, their
     /// request needs a value that only the browser has, or no host answers their `app.ts` source.
@@ -46,6 +50,8 @@ pub struct Answer {
     /// Why reads failed, by resource. For server diagnostics only: the text can name addresses
     /// inside your network, which the page never shows.
     pub failures: Vec<String>,
+    cause: Option<Cause>,
+    log: Option<String>,
 }
 
 impl Answer {
@@ -66,6 +72,8 @@ impl Answer {
             refusal: None,
             left_out: BTreeSet::new(),
             failures: Vec::new(),
+            cause: None,
+            log: None,
         }
     }
 
@@ -83,17 +91,19 @@ impl Answer {
         }
     }
 
-    fn preparation_refused(pattern: &str, why: &str, mut log: impl io::Write) -> Self {
-        let _ = writeln!(log, "Cannot serve {pattern}: {why}");
+    fn refused(refusal: impl Into<Refusal>) -> Self {
+        let Refusal { why, cause } = refusal.into();
         Self {
-            html: "<!doctype html><title>Server error</title><h1>This route cannot be served</h1>"
-                .into(),
-            ..Self::refused(why)
+            cause: Some(cause),
+            ..Self::error(500, why)
         }
     }
 
-    fn refused(why: impl Into<String>) -> Self {
-        Self::error(500, why)
+    fn logged(self, mut log: impl io::Write) -> Self {
+        if let Some(line) = &self.log {
+            let _ = writeln!(log, "{line}");
+        }
+        self
     }
 }
 
@@ -120,6 +130,7 @@ pub struct Server {
     control_aliases: BTreeMap<usize, usize>,
     pointer: crate::viewport_pointer::Sheet,
     page_scroll: crate::page_scroll::Facts,
+    places: Places,
 }
 
 /// Compile, admit and project the ordinary release once. Serve its files alongside this renderer.
@@ -252,7 +263,8 @@ pub fn render_compiled<'a, R: Read>(
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
-    server.respond(url, limits, fetch, None, Instant::now, false)
+    let answer = server.respond(url, limits, fetch, None, Instant::now, false)?;
+    Some(answer.logged(io::stderr()))
 }
 
 /// Render the page as [`render_compiled`] does, with the scripts of the published page and the
@@ -263,7 +275,8 @@ pub fn render_interactive<'a, R: Read>(
     limits: Limits,
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
 ) -> Option<Answer> {
-    server.respond(url, limits, fetch, None, Instant::now, true)
+    let answer = server.respond(url, limits, fetch, None, Instant::now, true)?;
+    Some(answer.logged(io::stderr()))
 }
 
 /// Render the page as [`render_interactive`] does. `resolve` answers the sources that
@@ -275,7 +288,8 @@ pub fn render_public<'a, R: Read>(
     fetch: impl Fn(Get<'_>) -> io::Result<Upstream<R>> + Sync,
     resolve: impl Fn(Ask<'_>) -> Result<Json, CallFailure> + Sync,
 ) -> Option<Answer> {
-    server.respond(url, limits, fetch, Some(&resolve), Instant::now, true)
+    let answer = server.respond(url, limits, fetch, Some(&resolve), Instant::now, true)?;
+    Some(answer.logged(io::stderr()))
 }
 
 fn request_refusal(why: String) -> Box<Diagnostic> {
@@ -340,7 +354,9 @@ impl Server {
     pub fn refusals(&self) -> impl Iterator<Item = (&str, &str)> {
         let routes = self.interactive.iter();
         routes.filter_map(|(&route, (policy, _))| match policy {
-            Policy::Refuse(why) => Some((&*self.routes.table.routes[route].pattern, &**why)),
+            Policy::Refuse(refusal) => {
+                Some((&*self.routes.table.routes[route].pattern, &*refusal.why))
+            }
             _ => None,
         })
     }
@@ -355,13 +371,19 @@ impl Server {
         row_paths: BTreeSet<String>,
     ) -> Result<Self, Box<Diagnostic>> {
         let pages = Pages::new(shared, openers, keys, row_paths)?;
-        Self::from_pages(plan, census, pages, files, false)
+        let places = if census.check_only {
+            Places::default()
+        } else {
+            Places::new(plan)
+        };
+        Self::from_pages(plan, census, pages, places, files, false)
     }
 
     fn from_pages(
         plan: &Plan,
         census: &Census,
         shared: Pages,
+        places: Places,
         files: &BTreeMap<String, Vec<u8>>,
         loading: bool,
     ) -> Result<Self, Box<Diagnostic>> {
@@ -432,15 +454,16 @@ impl Server {
                 .get(file)
                 .and_then(|bytes| std::str::from_utf8(bytes).ok());
             let page = html
-                .ok_or_else(|| "Missing request document".to_owned())
+                .ok_or_else(|| Refusal::from("Missing request document"))
                 .and_then(|html| {
                     Shell::new(plan, census, &recipe, &shared, (published, file), html)
                 });
             match page {
                 Ok(page) if keep => *shell = Some(page),
                 Ok(_) => {}
-                Err(why) => {
-                    *decision = Policy::Refuse(format!("{why} ({file})"));
+                Err(mut refusal) => {
+                    refusal.why += &format!(" ({file})");
+                    *decision = Policy::Refuse(refusal);
                     *shell = None;
                 }
             }
@@ -483,6 +506,7 @@ impl Server {
             recipe,
             pages: shared,
             page_scroll: crate::page_scroll::facts(plan),
+            places,
         })
     }
 
@@ -520,14 +544,13 @@ impl Server {
         } else {
             (self.policies.get(&route)?, None)
         };
+        let pattern = &routes.table.routes[route].pattern;
         let (opening, atom_css) = match policy {
             Policy::Shell => return None,
-            Policy::Refuse(why) => {
-                return Some(Answer::preparation_refused(
-                    &routes.table.routes[route].pattern,
-                    why,
-                    io::stderr(),
-                ));
+            Policy::Refuse(refusal) => {
+                let mut answer = Answer::refused(refusal.clone());
+                self.places.explain(&mut answer, pattern, true);
+                return Some(answer);
             }
             Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
             Policy::Render(opening, css) => (opening, css),
@@ -600,8 +623,10 @@ impl Server {
             budget.check()?;
             Ok(document)
         })();
-        let answer = result.unwrap_or_else(|response| response);
-        Some(Answer { failures, ..answer })
+        let mut answer = result.unwrap_or_else(|response| response);
+        answer.failures = failures;
+        self.places.explain(&mut answer, pattern, false);
+        Some(answer)
     }
 
     fn document(
@@ -634,9 +659,9 @@ impl Server {
             &mut census,
             (false, false),
         )
-        .map_err(|d| Answer::refused(d.message))?;
-        if let Some(d) = census.refusals.values().next() {
-            return Err(Answer::refused(&d.message));
+        .map_err(|d| Answer::refused(*d))?;
+        if let Some(((site, ..), d)) = census.refusals.pop_first() {
+            return Err(Answer::refused(Refusal::at(site, d)));
         }
         if page.has_inline_script
             || !page.activation.is_empty()
@@ -662,7 +687,7 @@ impl Server {
             None,
             &source.facts.replies.icons,
         )
-        .map_err(|d| Answer::refused(d.message))?;
+        .map_err(|d| Answer::refused(*d))?;
         let html = output::open_document(
             &self.pages.title,
             non_base_language(&source, language).map_or_else(
@@ -732,7 +757,7 @@ fn chooses_server(plan: &Plan, resource: &exact_plan::ResourcesRow) -> bool {
 
 enum Policy {
     Shell,
-    Refuse(String),
+    Refuse(Refusal),
     Render(Opening, Box<str>),
 }
 
@@ -858,7 +883,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     let checked = if config.is_some_and(|c| c.export) && plan.facts.replies.editor {
         let (runner, arms) = match select() {
             Ok(pair) => pair,
-            Err(d) => return Policy::Refuse(d.message),
+            Err(d) => return Policy::Refuse(d.message.into()),
         };
         use exact_kernel_style::PropId;
         let mut selected = plan.selection();
@@ -872,7 +897,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
                     && projection::props::has_prop(&selected, site, prop)
                     && crate::regions::emitted_node(&selected, &node)
             }) {
-                return Policy::Refuse(format!("--request-server cannot export {feature}"));
+                return Policy::Refuse(format!("--request-server cannot export {feature}").into());
             }
         }
         Some((runner, arms))
@@ -889,7 +914,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     if !plan.route_guards.is_empty() {
         let (router, refusal) = routes.table.launch(sample, false);
         if let Some(error) = refusal {
-            return Policy::Refuse(error.message);
+            return Policy::Refuse(error.message.into());
         }
         let mut pending: Vec<_> = router
             .tabs
@@ -925,9 +950,10 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
                 || app_read(plan, resource)
                 || plan.module_named(plan.str(resource.source)).is_some());
         if browser_source(plan, resource) && !settles {
-            return Policy::Refuse(format!(
-                "Serve the published shell for {}()",
-                plan.str(resource.source)
+            let source = plan.str(resource.source);
+            return Policy::Refuse(Refusal::resource(
+                plan.str(resource.name),
+                format!("Serve the published shell for {source}()"),
             ));
         }
     }
@@ -945,7 +971,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     }
     let (runner, mut arms) = match checked.map(Ok).unwrap_or_else(select) {
         Ok(pair) => pair,
-        Err(d) => return Policy::Refuse(d.message),
+        Err(d) => return Policy::Refuse(d.message.into()),
     };
     if interactive && crate::page_scroll::offset(plan) {
         if let Ok(name) = crate::regions::route_name(&runner) {
@@ -983,7 +1009,7 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
                 .and_then(|(map, app)| crate::provenance::binding(map, site, &binding, app))
                 .map(|(_, at)| format!("{}:{}", at.file, at.line))
                 .unwrap_or_else(|| format!("node {site}"));
-            return Policy::Refuse(format!("{place} `scroll document` needs a browser value for `{}`. Use a number, initial state or a public answer for the opening offset.", axis.name()));
+            return Policy::Refuse(format!("{place} `scroll document` needs a browser value for `{}`. Use a number, initial state or a public answer for the opening offset.", axis.name()).into());
         };
     }
     let mut css = String::new();
@@ -1048,12 +1074,17 @@ fn settle<R: Read>(
             work.retain(|request| !answers.needs_browser(request.target()));
             for call in calls {
                 if !answers.needs_browser(&call.target) {
-                    let asked = Asked::new(engine.plan(), call).map_err(Answer::refused)?;
+                    let target = call.target.clone();
+                    let asked = Asked::new(engine.plan(), call)
+                        .map_err(|why| Answer::refused(Refusal::resource(&target, why)))?;
                     work.push(Request::Ask(asked));
                 }
             }
-        } else if !calls.is_empty() {
-            return Err(Answer::refused("Serve the published shell for app calls"));
+        } else if let Some(call) = calls.first() {
+            return Err(Answer::refused(Refusal::resource(
+                &call.target,
+                "Serve the published shell for app calls",
+            )));
         }
         deferred.retain(|w| engine.accepts_reply(w.capability()));
         work.append(&mut deferred);
@@ -1074,9 +1105,9 @@ fn settle<R: Read>(
         for request in &work {
             if let Request::Ask(asked) = request {
                 if engine.plan().module_named(&asked.source).is_some() {
-                    return Err(Answer::refused(public::package_refusal(
-                        &asked.source,
-                        canonical,
+                    return Err(Answer::refused(Refusal::resource(
+                        &asked.target,
+                        public::package_refusal(&asked.source, canonical),
                     )));
                 }
             }
@@ -1118,16 +1149,16 @@ fn settle<R: Read>(
 fn deliver(engine: &mut CoreEngine, request: &Request, reply: Reply) -> Result<(), Answer> {
     let reply = match (request, reply) {
         (Request::Ask(asked), Reply::Response { body, .. }) => {
-            asked.reply(engine.plan(), &body).map_err(Answer::refused)?
+            let reply = asked.reply(engine.plan(), &body);
+            reply.map_err(|why| Answer::refused(Refusal::resource(&asked.target, why)))?
         }
         (_, reply) => reply,
     };
     let verdict = engine.deliver(request.capability(), reply);
     if verdict != Verdict::Accepted {
-        return Err(Answer::refused(format!(
-            "Reply to {} refused. {verdict:?}",
-            request.target()
-        )));
+        let target = request.target();
+        let why = format!("Reply to {target} refused. {verdict:?}");
+        return Err(Answer::refused(Refusal::resource(target, why)));
     }
     Ok(())
 }

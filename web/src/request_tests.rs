@@ -618,7 +618,7 @@ fn guard_inputs_include_prerequisites_in_the_plan() {
                 assert!(inputs["key"].guard && inputs["session"].guard);
             }
             Policy::Shell => assert_eq!(source, "exactTime()"),
-            Policy::Refuse(why) => panic!("{why}"),
+            Policy::Refuse(why) => panic!("{why:?}"),
         }
     }
 }

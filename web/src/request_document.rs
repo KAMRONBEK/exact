@@ -90,7 +90,7 @@ impl Recipe {
         documents: &[(String, String)],
         shell: &Shell,
         answered: bool,
-    ) -> Result<Page, String> {
+    ) -> Result<Page, Refusal> {
         let source = Plan::with_facts(view.plan(), (self.facts)());
         let mut census = (self.census)();
         census.drawings.clone_from(&source.facts.drawings);
@@ -111,9 +111,9 @@ impl Recipe {
             &mut census,
             (true, self.turn_candidate),
         )
-        .map_err(|d| d.message)?;
-        match census.refusals.into_values().next() {
-            Some(d) => Err(d.message),
+        .map_err(|d| *d)?;
+        match census.refusals.pop_first() {
+            Some(((site, ..), d)) => Err(Refusal::at(site, d)),
             None => Ok(page),
         }
     }
@@ -133,8 +133,8 @@ impl Shell {
         shared: &Pages,
         (url, file): (&str, &str),
         html: &str,
-    ) -> Result<Self, String> {
-        let whole = || "The published page has no reader of answers".to_owned();
+    ) -> Result<Self, Refusal> {
+        let whole = || Refusal::from("The published page has no reader of answers");
         if !recipe.reads {
             return Err(whole());
         }

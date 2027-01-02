@@ -189,8 +189,27 @@ impl<'a> NodeRanges<'a> {
     }
 
     pub(crate) fn range(&mut self, node: usize, app: &Path) -> Result<Range, String> {
-        use std::collections::btree_map::Entry;
         let (file, at) = node_span(self.map, node)?;
+        self.at(file, at, app)
+    }
+
+    pub(crate) fn binding(
+        &mut self,
+        node: usize,
+        binding: &exact_plan::BindingsRow,
+        app: &Path,
+    ) -> Option<Range> {
+        let (file, span) = self.map.binding_source(node, binding.kind, binding.id)?;
+        self.at(file, coordinates((span, span)), app).ok()
+    }
+
+    pub(crate) fn resource(&mut self, id: exact_plan::ResourcesId, app: &Path) -> Option<Range> {
+        let (file, span) = self.map.resource_source(id)?;
+        self.at(file, coordinates((span, span)), app).ok()
+    }
+
+    fn at(&mut self, file: &'a Path, at: [u32; 4], app: &Path) -> Result<Range, String> {
+        use std::collections::btree_map::Entry;
         let lines = match self.files.entry(file) {
             Entry::Occupied(e) => e.into_mut(),
             Entry::Vacant(e) => e.insert(Lines::new(source(self.map, file)?)),

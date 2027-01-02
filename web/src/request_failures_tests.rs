@@ -319,3 +319,48 @@ fn the_log_has_the_message_of_the_host() {
     assert!(!page.html.contains("vault"));
     assert_eq!(page.failures, ["item: no row in vault"]);
 }
+
+/// The refusal names the link, which holds a part of the address or of a reply.
+#[test]
+fn a_page_refused_while_it_settles_shows_and_logs_nothing_of_the_request() {
+    let link = "link href=\"/\" testId=\"list-link\"";
+    let fixture = include_str!("../tests/route-requests/app.contract");
+    for (value, url, reply) in [
+        (
+            r#"(id.includes("vault") ? `/${id}` : "/")"#,
+            "/items/vault-7?q=blue",
+            "first",
+        ),
+        ("first.value", "/items/7?q=blue", "/vault-7"),
+    ] {
+        let source = edit(fixture, &[(link, &link.replace("\"/\"", value))]);
+        let server = prepared(&source, None, &[]);
+        let at = source
+            .lines()
+            .position(|l| l.contains("list-link"))
+            .unwrap();
+        let column = source.lines().nth(at).unwrap().find("href").unwrap() + 1;
+        let place = format!("app.contract:{}:{column}: web.static-required", at + 1);
+        let fetch = |_: Get<'_>| response(200, &json!({"value": reply}).to_string());
+        for page in [
+            render_compiled(&server, url, LIMITS, fetch).unwrap(),
+            render_interactive(&server, url, LIMITS, fetch).unwrap(),
+        ] {
+            assert_eq!(page.status, 500, "{page:?}");
+            assert!(
+                page.html.contains("This route cannot be served"),
+                "{page:?}"
+            );
+            assert!(page.refusal.as_ref().unwrap().contains("/vault-7"));
+            let mut log = Vec::new();
+            let page = page.logged(&mut log);
+            let log = String::from_utf8(log).unwrap();
+            assert!(log.starts_with("Cannot serve /items/:id: "), "{log}");
+            assert!(log.ends_with(&format!("{place}\n")), "{log} {place}");
+            assert_eq!(log.lines().count(), 1);
+            for text in [&page.html, &log] {
+                assert!(!text.contains("vault") && !text.contains("blue"), "{text}");
+            }
+        }
+    }
+}

@@ -1,5 +1,5 @@
 //! Reads of `app.ts` that a host answers in its own process (LLP 1153.004 §9).
-use super::{app_read, Call, CallFailure, Capability, Instant, Json, Plan, Reply};
+use super::{app_read, Call, CallFailure, Capability, Instant, Json, Plan, Refusal, Reply};
 use exact_engine_api::CallFailureKind;
 use exact_js_value::{from_json_text, mended, project_json, to_json, PlanShapes, Shape};
 use exact_plan::launch_set::{Launch, LaunchSet};
@@ -154,9 +154,9 @@ pub(super) fn check(plan: &Plan, public: &BTreeSet<String>) -> Result<(), String
     Ok(())
 }
 
-/// The reads of package operations, each with its source and its gate at launch. A guard can
-/// redirect before the read, so an app with guards leaves every gate to the request engine.
-pub(super) fn package_reads(plan: &exact_plan::Plan) -> Vec<(&str, Launch)> {
+/// The reads of package operations, each with its resource, its source and its gate at launch. A
+/// guard can redirect before the read, so an app with guards leaves every gate to the request engine.
+pub(super) fn package_reads(plan: &exact_plan::Plan) -> Vec<(&str, &str, Launch)> {
     if plan.modules.is_empty() || !plan.route_guards.is_empty() {
         return Vec::new();
     }
@@ -166,7 +166,7 @@ pub(super) fn package_reads(plan: &exact_plan::Plan) -> Vec<(&str, Launch)> {
         let source = plan.str(row.source);
         plan.module_named(source)?;
         let gate = gates.remove(plan.str(row.name))??;
-        (row.each.is_empty() && row.initial.len == 0).then_some((source, gate))
+        (row.each.is_empty() && row.initial.len == 0).then_some((plan.str(row.name), source, gate))
     });
     reads.collect()
 }
@@ -174,12 +174,14 @@ pub(super) fn package_reads(plan: &exact_plan::Plan) -> Vec<(&str, Launch)> {
 /// Why no document can be rendered for `route`: it asks for a package operation at every address.
 pub(super) fn required_package(
     plan: &Plan,
-    reads: &[(&str, Launch)],
+    reads: &[(&str, &str, Launch)],
     route: usize,
-) -> Option<String> {
+) -> Option<Refusal> {
     let mut reads = reads.iter();
-    let (source, _) = reads.find(|(_, gate)| crate::routes::requests::holds(plan, gate, route))?;
-    Some(package_refusal(source, plan.str(plan.routes[route].name)))
+    let (resource, source, _) =
+        reads.find(|(.., gate)| crate::routes::requests::holds(plan, gate, route))?;
+    let why = package_refusal(source, plan.str(plan.routes[route].name));
+    Some(Refusal::resource(resource, why))
 }
 
 pub(super) fn package_refusal(source: &str, route: &str) -> String {

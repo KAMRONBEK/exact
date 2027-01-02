@@ -1041,9 +1041,21 @@ send the settled page with its scripts.
 
 Preparation can refuse one route and keep the others, such as a page that needs a package operation
 that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
-request for a refused route answers 500 with “This route cannot be served”. The renderer writes the
-route pattern and reason to standard error. Keep `answer.refusal` out of the response because it
-can contain private paths. To serve the published pages instead, identify the routes at startup:
+request for a refused route answers 500 with “This route cannot be served”. A parameter or a reply can
+also lead to a view that the server cannot render, such as `link href=item.link` with an address that
+no route matches. That request gets the same page, and other addresses of the route still render.
+
+For both, the renderer writes one line to standard error, with the route pattern, the place in the
+app if it is known, and the code of the [refusal](#refusals):
+
+```text
+Cannot serve /products/:id: shop/app.contract:31:14: web.static-required
+```
+
+If the route was refused at preparation, the reason follows the code. Otherwise only `answer.refusal`
+has the reason, because it can quote the parameter or the reply. Keep `answer.refusal` out of the
+response, and log it only where such values may be stored. To serve the published pages of the routes
+refused at preparation instead, identify them at startup:
 
 ```rust
 for (route, why) in server.refusals() {
@@ -1081,7 +1093,7 @@ component App:
 ```
 
 - The function receives a single `Get` and returns an `Upstream` with status, headers and a readable body. Send only the supplied headers. Disable redirects and cookies. Apply `Get::deadline` to connection setup and each read. Independent GETs can run concurrently. A fetch timeout gives the page a failure with code `timeout`. The server returns 504 if the whole render runs out of time.
-- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Keep `answer.refusal` and `answer.failures` in server logs. For `None`, use the published route, including the shell for a guard that needs browser state.
+- For `Some(answer)`, send `answer.status`, `answer.headers()` and `answer.html`. Never send `answer.refusal` or `answer.failures`. They are for the server and can quote a parameter or a reply. For `None`, use the published route, including the shell for a guard that needs browser state.
 - An interactive document holds each whole reply, with the fields that the page does not show. Call only sources whose reply any visitor may read. A successful answer over 512 KiB stays out: the browser fetches it, and `answer.left_out` names the resource for your development log. An answer that a guard waits for is always in the document. The browser stores the answer of a `keep` resource as if it had fetched it, unless your `Upstream` headers say `Cache-Control: no-store` or `Vary: *`.
 - If a reply fails, does not decode or has another shape, the interactive document holds only its status or the kind of failure. It adds `code` and `reason` when the app reads `failure(resource)`.
 - A rendered page gives `failure(resource).message` a text for an HTTP status, such as `stock: HTTP 503 from https://shop.example`. That text has the declared origin of the source. For any other failed reply the message is empty, because its text can name addresses inside your network: show a text of your own for `code`, as in `failed(shelf) ? "Ask in the shop" : ...`. `answer.failures` has the full text for your log, such as `shelf: Connection refused (os error 111)`.
@@ -1207,7 +1219,7 @@ Name only `lookup` in `prepare_public`. On `/details/7`, the document shows the 
 
 The page beneath the requested one reads its resources too. Give a package read in its component a gate on the route, such as `when top(nav).name == "list"`. Buttons and other actions can use package operations anywhere, because the server runs no action.
 
-If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. If an answer of your resolver opens the gate, the refusal follows that answer. Other routes still render. Log the refusal and serve the published shell or your own error page. Keep the diagnostic out of the response.
+If a page needs a package operation, `answer.refusal` names the operation with its route or address, and your resolver is not asked in that wave. If an answer of your resolver opens the gate, the refusal follows that answer. Other routes still render. Serve the page of the answer, the published shell or your own error page. Keep the refusal out of the response.
 
 ### URL snapshots
 

@@ -643,3 +643,21 @@ fn request_export_checks_the_staged_server_before_publishing() {
     assert!(error.message.contains("routes/1.html"), "{error:?}");
     assert_eq!(parent.path().read_dir().unwrap().count(), 0);
 }
+
+#[test]
+fn a_deployed_server_logs_where_the_app_declares_what_it_refused() {
+    let source = edit(&[(
+        "link href=\"/\" testId=\"back\"",
+        "link href=item.title testId=\"back\"",
+    )]);
+    let page = ask(&export_editor_app(MANIFEST, &source), LIMITS, |_| {
+        Ok(json!({"title": "/vault"}))
+    });
+    assert_eq!(page.status, 500, "{page:?}");
+    let line = source.lines().position(|l| l.contains("\"back\"")).unwrap();
+    let place = format!("app.contract:{}:14: web.static-required", line + 1);
+    let log = page.log.unwrap();
+    assert!(log.starts_with("Cannot serve /details/:id: "), "{log}");
+    assert!(log.ends_with(&place), "{log} {place}");
+    assert!(!page.html.contains("vault"));
+}
