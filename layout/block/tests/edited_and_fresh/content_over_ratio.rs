@@ -249,3 +249,57 @@ fn an_edit_keeps_the_lines_of_a_wrapping_column_in_the_box() {
         }
     }
 }
+
+/// The same box in a block, as a row that centres or stretches what is in it and as a column. Its
+/// text passes the height from the ratio and comes back, and its style and the page change.
+#[test]
+fn a_container_in_a_block_follows_its_text_and_the_page() {
+    let centred = |s: &mut BoxStyle| {
+        (s.justify_content, s.align_items) = (JustifyContent::Center, AlignItems::Center);
+    };
+    let row = |s: &mut BoxStyle| s.flex_direction = FlexDirection::Row;
+    let wide = |s: &mut BoxStyle| s.size[0] = LengthValue::Auto;
+    let frames: [&dyn Fn(&mut BoxStyle); 4] = [
+        &|s| (row(s), centred(s), wide(s)).0,
+        &|s| (row(s), wide(s)).0,
+        &|s| (centred(s), wide(s)).0,
+        &wide,
+    ];
+    for frame in frames {
+        let card = |edit: &dyn Fn(&mut BoxStyle)| {
+            square(|s| {
+                s.aspect_ratio = Some(AspectRatio::new(4., 1.));
+                frame(s);
+                edit(s);
+            })
+        };
+        let inside = || {
+            let bar = sized(px(20.), LengthValue::Percent(0.5));
+            vec![block(vec![words(3)]), node(bar, vec![])]
+        };
+        let page = block(vec![
+            node(card(&|_| {}), inside()),
+            words(2),
+            node(card(&|_| {}), inside()),
+        ]);
+        let to = |edit: &dyn Fn(&mut BoxStyle)| Edit::Style(1, card(edit));
+        let edits = [
+            Edit::Text(3, 4),
+            Edit::Text(3, 60),
+            Edit::Text(3, 61),
+            Edit::Text(3, 5),
+            Edit::Window(100),
+            Edit::Text(8, 9),
+            Edit::Window(400),
+            Edit::Together(vec![Edit::Text(3, 90), Edit::Text(8, 90)]),
+            to(&|s| s.min_size[1] = px(0.)),
+            Edit::Text(3, 2),
+            to(&|s| s.aspect_ratio = Some(AspectRatio::new(9., 1.))),
+            to(&|s| s.aspect_ratio = None),
+            to(&|_| {}),
+            Edit::Text(3, 3),
+        ];
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
+}

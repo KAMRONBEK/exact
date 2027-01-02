@@ -241,6 +241,7 @@ pub(super) fn try_patch_prev_flex(
         // A patch lays out no leaf again.
         has_image: false,
         lines_break: false,
+        rises: false,
     };
     let (stands, old_h, old_bl, laid_out) = ctx.arena.with_space(pf, |f, kept| {
         let ok = f.node == node

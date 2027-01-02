@@ -118,7 +118,7 @@ fn styled_child<'a>(
         Display::GridLanes => non_scrolling_overflow(cs) && cold.has_builtin(Solver::Grid),
         _ => false,
     };
-    let sized = info.children.is_empty() || !cs.uses_ratio();
+    let sized = info.children.is_empty() || cs.display == Display::Flex || !cs.uses_ratio();
     let simple = supported && !info.has_leaf && sized;
     simple.then_some(None)
 }

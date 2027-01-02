@@ -1056,6 +1056,8 @@ fn an_edit_does_not_go_past_a_box_that_may_keep_its_height() {
         s.align_items = AlignItems::FlexStart;
     });
     let ratio = AspectRatio::new(100., 60.);
+    let mut block_over_ratio = block();
+    block_over_ratio.aspect_ratio = Some(ratio);
     let positioned = with(&|s| s.position = Position::Absolute);
     let higher = [sized(60.)];
     for (what, keeps, beside, between) in [
@@ -1068,6 +1070,7 @@ fn an_edit_does_not_go_past_a_box_that_may_keep_its_height() {
             &[],
             column(),
         ),
+        ("ratio of a block", block_over_ratio, &[], column()),
         ("row", row, &higher, column()),
         (
             "positioned",

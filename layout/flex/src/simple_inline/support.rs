@@ -761,9 +761,10 @@ pub(super) struct ContainerMetrics {
     /// Whether the width of a box in it can depend on a height.
     pub(super) reads_height: bool,
     pub(super) has_image: bool,
-    /// Whether a line of a wrapping column, itself or one inside it, can break and widen the column
-    /// once the height found is definite.
+    /// Whether a line of a wrapping column, itself or one in it, can break at the height found.
     pub(super) lines_break: bool,
+    /// Whether its content can raise it over the height from its ratio, `c_inner[1]`.
+    pub(super) rises: bool,
 }
 
 impl ContainerMetrics {
