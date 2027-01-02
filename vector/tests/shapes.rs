@@ -57,6 +57,14 @@ fn app(shape: &str) -> String {
 }
 
 #[test]
+fn a_desktop_outline_keeps_every_segment_at_the_app_limit() {
+    let path = format!("M1 1{}", "H9".repeat(16_383));
+    let record = drawing(&app(&format!(r#"path d=(on ? "{path}" : d)"#)));
+    let shape = record.nodes[0].shape.as_ref().unwrap();
+    assert_eq!(shape.geometry.segments().len(), 16_384);
+}
+
+#[test]
 fn a_bound_shape_equals_the_literal_one() {
     for (bound, literal) in [
         ("circle cx=9 cy=9 r=n", "circle cx=9 cy=9 r=3"),

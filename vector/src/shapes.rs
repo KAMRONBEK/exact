@@ -185,8 +185,8 @@ impl Drawing {
                     }
                 }
                 Dynamic::Path(_) => {
-                    let outline = values.and_then(|v| decode_runtime(&v.outline).ok());
-                    let drawn = outline.and_then(|mut r| r.nodes.pop()?.shape);
+                    let outline = values.and_then(|v| decode_drawing(&v.outline).ok());
+                    let drawn = outline.and_then(|mut r| r.record.nodes.pop()?.shape);
                     shape.geometry = drawn.map_or(Geometry::Path(Vec::new()), |s| s.geometry);
                 }
                 Dynamic::StrokeWidth(_) => {

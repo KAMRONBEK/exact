@@ -374,7 +374,7 @@ public final class VectorView: UIView {
     #if VECTOR_MOTION
       var (outline, closed): (CGPath?, Bool) = (nil, false)
     #endif
-    if let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeRuntime(data),
+    if let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeOutline(data),
       decoded.nodes.count == 1, let shape = decoded.nodes[0].shape
     {
       #if VECTOR_MOTION

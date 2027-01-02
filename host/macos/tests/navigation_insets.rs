@@ -976,14 +976,17 @@ let pathSite: UInt32 = {}
 let circleSite: UInt32 = {}
 let catalogueData = Data({:?})
 let wire1 = Data({:?}).base64EncodedString()
-let wire2 = Data({:?}).base64EncodedString()
+let wire2 = "{}"
 "#,
         site(NodeType::Svg),
         site(NodeType::SvgPath),
         site(NodeType::SvgCircle),
         exact_vector::bake_uikit(&plan).unwrap(),
         exact_vector::lower::path_wire("M0 0 L12 12").unwrap(),
-        exact_vector::lower::path_wire("M2 4 L20 18").unwrap(),
+        base64::Engine::encode(
+            &base64::engine::general_purpose::STANDARD,
+            exact_vector::lower::path_wire(&format!("M2 4{}", "L20 18".repeat(16_383))).unwrap(),
+        ),
     );
     let (scene_h, scene_swift) = exact_apple_tool::build::scene_headers(
         selected.scene_admission,

@@ -152,7 +152,7 @@ pub fn has_bound_path(plan: &Plan, site: u32) -> bool {
 }
 
 pub fn path_wire_reporting(d: &str, report: impl FnOnce(OutlineLimit)) -> Option<Vec<u8>> {
-    if d.len() > RUNTIME_MAX_WIRE_BYTES {
+    if d.len() > OUTLINE_MAX_BYTES {
         report(OutlineLimit::Bytes);
         return None;
     }
@@ -163,7 +163,7 @@ pub fn path_wire_reporting(d: &str, report: impl FnOnce(OutlineLimit)) -> Option
 }
 
 pub fn points_wire_reporting(points: &str, closed: bool, report: impl FnOnce(OutlineLimit)) -> Option<Vec<u8>> {
-    if points.len() > RUNTIME_MAX_WIRE_BYTES {
+    if points.len() > OUTLINE_MAX_BYTES {
         report(OutlineLimit::Bytes);
         return None;
     }
@@ -195,7 +195,7 @@ fn outline_header(kind: u8, extra: usize) -> Vec<u8> {
 
 fn outline_wire(path: svg::Path, report: impl FnOnce(OutlineLimit)) -> Option<Vec<u8>> {
     let n = path.0.len();
-    if n > RUNTIME_MAX_SEGMENTS {
+    if n > OUTLINE_MAX_SEGMENTS {
         report(OutlineLimit::Segments);
         return None;
     }
@@ -206,7 +206,7 @@ fn outline_wire(path: svg::Path, report: impl FnOnce(OutlineLimit)) -> Option<Ve
         }
         total += seg_coord_bytes(seg(segment));
     }
-    if total + OUTLINE_HEADER.len() > RUNTIME_MAX_WIRE_BYTES {
+    if total + OUTLINE_HEADER.len() > OUTLINE_MAX_BYTES {
         report(OutlineLimit::Bytes);
         return None;
     }

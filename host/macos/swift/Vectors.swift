@@ -262,7 +262,7 @@ final class SceneVectorView: SceneDrawingView, MacAccessibilityLeaf {
     #endif
     guard bindings[node]?.wire != wire else { return }
     bindings[node, default: BoundShape()].wire = wire
-    guard let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeRuntime(data),
+    guard let data = Data(base64Encoded: wire), let decoded = try? VectorRecord.decodeOutline(data),
       decoded.nodes.count == 1, let shape = decoded.nodes[0].shape
     else { return setOutline(node, CGMutablePath()) }
     setOutline(node, shape.path)

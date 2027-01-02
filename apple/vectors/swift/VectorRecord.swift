@@ -124,6 +124,9 @@ let maxComputedDashes: CGFloat = 1000
 private let minDashPeriod: CGFloat = 0.25
 let dashScale: CGFloat = 64
 private let runtimeMaxWireBytes = 65_536
+/// The ceilings of an outline that follows an app's own state, in `vector/src/record.rs`.
+private let outlineMaxBytes = 524_288
+private let outlineMaxSegments = 16_384
 private let runtimeMaxNodes = 256
 private let runtimeMaxSegments = 2_048
 private let runtimeMaxDepth = 8
@@ -189,7 +192,17 @@ extension VectorRecord {
 
   /// Decode an untrusted runtime `VectorScene` record enforcing LLP 1210.000 D6.2 ceilings.
   public static func decodeRuntime(_ data: Data) throws -> VectorRecord {
-    guard data.count <= runtimeMaxWireBytes, (data.first ?? 0) < 8 else {
+    try decodeBounded(data, bytes: runtimeMaxWireBytes, segments: runtimeMaxSegments)
+  }
+
+  /// Decode an outline that the app's own engine made from `d` or `points`.
+  public static func decodeOutline(_ data: Data) throws -> VectorRecord {
+    try decodeBounded(data, bytes: outlineMaxBytes, segments: outlineMaxSegments)
+  }
+
+  private static func decodeBounded(_ data: Data, bytes: Int, segments: Int) throws -> VectorRecord
+  {
+    guard data.count <= bytes, (data.first ?? 0) < 8 else {
       throw VectorRecordError.budgetExceeded
     }
     let (record, end) = try decode(data, range: 0..<data.count)
@@ -214,7 +227,7 @@ extension VectorRecord {
           throw VectorRecordError.budgetExceeded
         }
         s.path.applyWithBlock { _ in totalSegments += 1 }
-        guard totalSegments <= runtimeMaxSegments else { throw VectorRecordError.budgetExceeded }
+        guard totalSegments <= segments else { throw VectorRecordError.budgetExceeded }
         let box = s.path.boundingBoxOfPath
         if !box.isNull {
           guard abs(box.minX) <= runtimeMaxCoord, abs(box.maxX) <= runtimeMaxCoord,

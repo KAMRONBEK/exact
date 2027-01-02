@@ -2,6 +2,7 @@
 use exact_apple_tool::root;
 use exact_schema::StyleId;
 use exact_vector::lower::{path_wire, shape_wire};
+use exact_vector::record::OUTLINE_MAX_SEGMENTS;
 use std::{
     fs,
     path::{Path, PathBuf},
@@ -109,6 +110,24 @@ fn moving_dashes_cover_the_pixels_of_still_ones() {
     bake(dir.path(), "solid", &line(&format!("d=\"{long}\"")));
     fs::write(dir.path().join("long"), path_wire(long).unwrap()).unwrap();
     run(dir.path(), &OFFSETS.map(|n| n.to_string()));
+}
+
+#[test]
+fn a_path_from_data_can_have_as_many_segments_as_the_engine_sends() {
+    let dir = tempfile::tempdir().unwrap();
+    let zigzag: String = (0..OUTLINE_MAX_SEGMENTS - 1)
+        .map(|i| format!("L{} {}", i % 100, i / 170))
+        .collect();
+    let long = format!("M0 0{zigzag}");
+    let line = |path: &str| format!("      path {path} fill=\"none\" stroke=\"red\"\n");
+    bake(
+        dir.path(),
+        "bound",
+        &line("d=(on ? \"M0 0H9\" : \"M0 9H9\")"),
+    );
+    bake(dir.path(), "literal", &line(&format!("d=\"{long}\"")));
+    fs::write(dir.path().join("long"), path_wire(&long).unwrap()).unwrap();
+    run(dir.path(), &["segments".into()]);
 }
 
 /// The outline that the engine sends for the first shape of a drawing.

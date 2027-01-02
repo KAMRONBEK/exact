@@ -193,7 +193,7 @@ impl<const SELECT: u32> Sites<SELECT> {
     ) {
         use exact_vector::{
             lower::OutlineLimit,
-            record::{RUNTIME_MAX_SEGMENTS, RUNTIME_MAX_WIRE_BYTES},
+            record::{OUTLINE_MAX_BYTES, OUTLINE_MAX_SEGMENTS},
         };
         let mut log = self.undrawn.get_or_init(Default::default).borrow_mut();
         if !log.reported.insert(node) {
@@ -203,8 +203,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             .string(StringProperty::TestId)
             .map_or_else(String::new, |id| id.with_str(|id| format!(" `{id}`")));
         let bound = match limit {
-            OutlineLimit::Segments => format!("{RUNTIME_MAX_SEGMENTS} segments"),
-            OutlineLimit::Bytes => format!("{} KiB", RUNTIME_MAX_WIRE_BYTES / 1024),
+            OutlineLimit::Segments => format!("{OUTLINE_MAX_SEGMENTS} segments"),
+            OutlineLimit::Bytes => format!("{} KiB", OUTLINE_MAX_BYTES / 1024),
         };
         log.pending.push(format!(
             "The {element}{name} draws nothing because its data exceeds {bound}. Split it into several elements."

@@ -648,6 +648,9 @@ pub fn try_encode(r: &Record) -> Result<Vec<u8>, String> {
 /// Runtime ceilings for untrusted/streamed `VectorScene` records (`LLP 1210.000` D6.2).
 pub const RUNTIME_MAX_NODES: usize = 256;
 pub const RUNTIME_MAX_SEGMENTS: usize = 2_048;
+/// Ceilings for an outline that follows an app's own state. They bound what one drawing can cost.
+pub const OUTLINE_MAX_SEGMENTS: usize = 16_384;
+pub const OUTLINE_MAX_BYTES: usize = 524_288;
 pub const RUNTIME_MAX_DEPTH: usize = 8;
 pub const RUNTIME_MAX_WIRE_BYTES: usize = 65_536;
 pub const RUNTIME_MAX_COMPUTED_DASHES: usize = 1_000;

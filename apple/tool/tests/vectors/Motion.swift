@@ -127,6 +127,22 @@ func difference(_ a: [UInt8], _ b: [UInt8], over limit: Int = 8) -> Int {
   precondition(difference(line, screen.pixels()) == 0, "a stroke of too many dashes is solid")
 }
 
+/// The longest outline from data draws what the same literal draws.
+@MainActor func segments() throws {
+  let screen = Screen()
+  let bound = try drawing("bound")
+  screen.show(bound)
+  let short = screen.pixels()
+  let data = try bytes("long")
+  precondition((try? VectorRecord.decodeRuntime(data)) == nil)
+  bound.setPath(0, wire: data.base64EncodedString())
+  screen.show(bound)
+  let long = screen.pixels()
+  precondition(difference(short, long) > 0, "the outline changes")
+  screen.show(try drawing("literal"))
+  precondition(difference(long, screen.pixels()) == 0, "the outline is the literal's")
+}
+
 typealias Step = @MainActor (VectorView) throws -> Void
 
 /// Halfway through a linear change, a drawing covers the pixels of its middle
@@ -315,6 +331,7 @@ typealias Step = @MainActor (VectorView) throws -> Void
 @main struct Motion {
   @MainActor static func main() throws {
     let arguments = CommandLine.arguments.dropFirst()
+    if arguments.first == "segments" { return try segments() }
     guard arguments.first == "transitions" else {
       return try dashes(arguments.map { CGFloat(Double($0)!) })
     }

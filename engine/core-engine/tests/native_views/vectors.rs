@@ -228,7 +228,7 @@ fn a_bound_dash_list_follows_the_outline_in_the_text_of_its_row() {
 #[cfg(any(exact_names_issuers, exact_android_diagnostics))]
 #[test]
 fn a_drawing_over_the_limit_is_named_once_in_the_development_log() {
-    let at_limit = format!("M0 0{}", "h1".repeat(2_047));
+    let at_limit = format!("M0 0{}", "h1".repeat(16_383));
     let source = format!(
         r#"component App:
   state d = "M0 0"
@@ -264,7 +264,7 @@ fn a_drawing_over_the_limit_is_named_once_in_the_development_log() {
         if logged {
             let line = engine.next_limit().unwrap();
             assert!(
-                line.contains("path `code`") && line.contains("2048 segments"),
+                line.contains("path `code`") && line.contains("16384 segments"),
                 "{line}"
             );
         }
@@ -276,7 +276,7 @@ fn a_drawing_over_the_limit_is_named_once_in_the_development_log() {
 #[test]
 fn only_bound_outlines_refused_for_size_report_a_limit() {
     // After each close, the next line starts a new subpath with an implicit move.
-    let compact = format!("M0 0{}", "h1v1h-1z".repeat(410));
+    let compact = format!("M0 0{}", "h1v1h-1z".repeat(3_277));
     let source = format!(
         r#"component App:
   state closed = "{compact}"
@@ -295,9 +295,9 @@ fn only_bound_outlines_refused_for_size_report_a_limit() {
       path d=over testId="bytes"
 "#,
         valid = " L1 1".repeat(1_000),
-        literal = "h1".repeat(2_048),
-        points = "0 0 ".repeat(2_049),
-        full = format!("M0 0L1 1{}", " ".repeat(65_536 - 8)),
+        literal = "h1".repeat(16_384),
+        points = "0 0 ".repeat(16_385),
+        full = format!("M0 0L1 1{}", " ".repeat(524_288 - 8)),
     );
     let plan = contract::compile(&source).unwrap();
     exact_vector::bake_uikit(&plan).unwrap();
@@ -321,10 +321,10 @@ fn only_bound_outlines_refused_for_size_report_a_limit() {
         assert_eq!(!outline.is_empty(), drawn, "{id}");
     }
     for (shape, limit) in [
-        ("path `compact`", "2048 segments"),
-        ("polygon `closed`", "2048 segments"),
-        ("polyline `open`", "2048 segments"),
-        ("path `bytes`", "64 KiB"),
+        ("path `compact`", "16384 segments"),
+        ("polygon `closed`", "16384 segments"),
+        ("polyline `open`", "16384 segments"),
+        ("path `bytes`", "512 KiB"),
     ] {
         let line = lines
             .iter()

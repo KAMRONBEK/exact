@@ -432,9 +432,29 @@ fn baking_keeps_the_fixture_and_names_the_bound_path_target() {
     let good = wire("M0 0L4 4").unwrap();
     assert!(exact_vector::record::decode_runtime(&good).is_ok());
     assert_ne!(good, wire("M0 0L1 2").unwrap());
-    for bad in ["", "M0 0 L1 1 Q", "M0 0;M0 2", &"M0 0".repeat(2200)] {
+    for bad in ["", "M0 0 L1 1 Q", "M0 0;M0 2", &"M0 0".repeat(16_385)] {
         assert!(wire(bad).is_none());
     }
+}
+
+#[test]
+fn bound_points_allow_longer_outlines_than_server_drawings() {
+    use exact_vector::{lower::points_wire, record::decode_runtime};
+
+    let server = "0 0 ".repeat(2_048);
+    assert!(decode_runtime(&points_wire(&server, false).unwrap()).is_ok());
+    assert!(decode_runtime(&points_wire(&server, true).unwrap()).is_err());
+
+    let points = "0 0 ".repeat(16_383);
+    assert!(points_wire(&points, true).is_some());
+    let full = format!("{points}1 1");
+    assert!(points_wire(&full, false).is_some());
+    assert!(points_wire(&full, true).is_none());
+    assert!(points_wire(&format!("{full} 2 2"), false).is_none());
+
+    let padded = format!("{full}{}", " ".repeat(524_288 - full.len()));
+    assert!(points_wire(&padded, false).is_some());
+    assert!(points_wire(&format!("{padded} "), false).is_none());
 }
 
 #[test]
