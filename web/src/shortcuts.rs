@@ -163,7 +163,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page) {
         .replace("/*pad-names*/", include_str!("pad-names.js"));
     if !policy.when_hidden.is_empty() {
         use crate::projection::props::idref::field;
-        source = field::read_authored(field::authored(plan), &source);
+        source = field::read_authored(|| field::authored(plan), &source);
     }
     page.run_once(&format!("(()=>{{const policy={flags};{source}}})();"));
 }

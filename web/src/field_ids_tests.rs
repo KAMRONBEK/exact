@@ -203,6 +203,17 @@ fn field_ids_share_the_publications_constant_guards() {
 }
 
 #[test]
+fn a_script_without_ids_asks_for_none() {
+    let asked = || panic!("the script reads no id");
+    assert_eq!(super::read_authored(asked, "turn()"), "turn()");
+    let suffix = || Some(".trim()".to_owned());
+    assert_eq!(
+        super::read_authored(suffix, "e.target.id"),
+        "e.target.id?.trim()"
+    );
+}
+
+#[test]
 fn row_suffixes_follow_list_ids_and_dialog_copies() {
     use super::{authored, Plan};
     for (view, repeated) in [

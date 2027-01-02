@@ -34,11 +34,14 @@ enum Test {
     Subject,
 }
 
-/// What chose an arm: the region itself, or a value read without locations.
+/// The one row of each list on which a value depends.
+type Rows = Vec<(u32, usize)>;
+
+/// What chose an arm: the region itself, or a value read without locations in those rows.
 #[derive(Clone, PartialEq)]
 enum Choice {
     Region(usize),
-    Read(Test, Expr),
+    Read(Test, Expr, Rows),
 }
 
 /// An arm around the walk, with the number that only this meeting of it has.
@@ -195,8 +198,8 @@ impl<'a> Walk<'a> {
                     let exclusive = self.exclusive(cond);
                     let cond = self.read(cond);
                     let guard = cond.as_ref().map(|cond| (Test::Cond, cond));
-                    self.arm(*tag, false, then, exclusive, guard);
-                    self.arm(*tag, true, otherwise, exclusive, guard);
+                    self.arm(*tag, false, then, exclusive.as_ref(), guard);
+                    self.arm(*tag, true, otherwise, exclusive.as_ref(), guard);
                 }
                 Node::Match {
                     tag,
@@ -212,11 +215,11 @@ impl<'a> Walk<'a> {
                     let known_arm = match_arm(subject);
                     if known_arm != Some(true) {
                         self.bind(&some.0, *tag, self.dependencies(subject));
-                        self.arm(*tag, false, &some.1, exclusive, guard);
+                        self.arm(*tag, false, &some.1, exclusive.as_ref(), guard);
                     }
                     self.locals.truncate(count);
                     if known_arm != Some(false) {
-                        self.arm(*tag, true, none, exclusive, guard);
+                        self.arm(*tag, true, none, exclusive.as_ref(), guard);
                     }
                 }
                 Node::Each {
@@ -261,7 +264,8 @@ impl<'a> Walk<'a> {
                     tag, subject, arms, ..
                 } => {
                     let deps = self.dependencies(subject);
-                    let region = self.exclusive(subject).map(Choice::Region);
+                    let region =
+                        (self.exclusive(subject)).map(|(region, _)| Choice::Region(region));
                     for (at, arm) in arms.iter().enumerate() {
                         let count = self.locals.len();
                         let choices = self.choices.len();
@@ -301,7 +305,7 @@ impl<'a> Walk<'a> {
         tag: u32,
         arm: bool,
         nodes: &'a [Node],
-        exclusive: Option<usize>,
+        exclusive: Option<&(usize, Rows)>,
         guard: Option<(Test, &Expr)>,
     ) {
         let saved: Vec<_> = self.loops.iter().map(|l| l.eligible.clone()).collect();
@@ -334,14 +338,14 @@ impl<'a> Walk<'a> {
             .loops
             .iter()
             .any(|l| l.eligible.as_ref().is_some_and(Vec::is_empty));
-        if let Some(region) = exclusive {
+        if let Some((region, rows)) = exclusive {
             let (choice, arm) = match guard {
                 Some((Test::Cond, guard)) => {
                     let (guard, arm) = polarity(guard, arm);
-                    (Choice::Read(Test::Cond, guard), arm)
+                    (Choice::Read(Test::Cond, guard, rows.clone()), arm)
                 }
-                Some((test, guard)) => (Choice::Read(test, guard.clone()), arm),
-                None => (Choice::Region(region), arm),
+                Some((test, guard)) => (Choice::Read(test, guard.clone(), rows.clone()), arm),
+                None => (Choice::Region(*region), arm),
             };
             self.choices.push((choice, usize::from(arm)));
         }
@@ -396,25 +400,22 @@ impl<'a> Walk<'a> {
         simple(&value).then_some(value)
     }
 
-    /// The number of this region if every row takes the same arm of it.
-    fn exclusive(&mut self, value: &Expr) -> Option<usize> {
+    /// The number of this region if every row takes the same arm of it, with the rows that
+    /// `value` is of. Shared state and derives choose the same arm in every row. Lifted
+    /// child state belongs to its region instance, even with a shared initializer.
+    /// Expansion substitutes child derives with their bodies; root derives are shared.
+    fn exclusive(&mut self, value: &Expr) -> Option<(usize, Rows)> {
         self.met += 1;
-        (!self.varies(value)).then_some(self.met)
+        let lists = self.dependencies(value);
+        let read = self.loops.iter().filter(|l| lists.contains(&l.tag));
+        let rows = read.filter_map(|l| Some((l.tag, *l.eligible.as_ref()?.first()?)));
+        (!lists.iter().any(|tag| self.multiple(*tag))).then(|| (self.met, rows.collect()))
     }
 
     /// The arms around here that own the state `name`.
     fn owners<'s>(&'s self, name: &'s str) -> impl Iterator<Item = &'s Arm> {
         let scoped = self.scoped.iter().filter(move |(n, _)| *n == name);
         scoped.filter_map(|(_, tag)| self.regions.iter().find(|arm| arm.tag == *tag))
-    }
-
-    /// Shared state and derives choose the same arm in every row. Lifted
-    /// child state belongs to its region instance, even with a shared initializer.
-    /// Expansion substitutes child derives with their bodies; root derives are shared.
-    fn varies(&self, value: &Expr) -> bool {
-        self.dependencies(value)
-            .iter()
-            .any(|tag| self.multiple(*tag))
     }
 
     fn dependencies(&self, value: &Expr) -> BTreeSet<u32> {

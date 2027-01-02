@@ -143,8 +143,9 @@ function instrument(source, id, profile, archived, seed) {
     'for(const [i,v]of edits)applyWrite(i,v===7?0:v);');
   if (seed === 'memory') source = once(source, /requests\.delete\(key\);\s*(?=if\(active\))/, '');
   if (seed === 'always-push') source = once(source,
-    'stamp(url,nav.tabs.some(([,stack])=>stack.some(e=>e===request.visit)));', 'stamp(url,true);');
-  if (seed === 'forward') source = once(source, /routeRestore\((?:request)?\);/, 'globalThis.dropForward();$&');
+    'stamp(url,nav.tabs.some(([,stack])=>stack.includes(request.visit)));', 'stamp(url,true);');
+  // The receipt of an authored Back ends here.
+  if (seed === 'forward') source = once(source, /stamp\(url\);\s*(?=\}\s*else\s*\{\s*requests\.clear)/, 'globalThis.dropForward();$&');
   source = once(source, /function routeCommit\((?:visit)?\)\{publishing\+\+;try\{if\(publishing>1\)return;/,
     `globalThis.requestsRemembered=()=>typeof requests==='undefined'?Number(typeof pending!=='undefined'&&!!pending):requests.size;
      globalThis.routeVisits=()=>({
