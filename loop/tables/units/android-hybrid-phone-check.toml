@@ -8,7 +8,7 @@ gate = false
 daily = true
 platform = "macos"
 package = "exact-android"
-paths = ["android/hybrid", "android/tool", "app-library", "apple/tool/tests/gestures/down-capture", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
+paths = ["js/ibex/tests/support/deadlines.rs", "android/hybrid", "android/tool", "app-library", "apple/tool/tests/gestures/down-capture", "cli", "services", "modules/packages/background", "tools/browser/cargo.rs"]
 requires = ["command -v adb", "command -v java"]
 
 reason = "Drive compiled app services through Phone Check on Android, including Keystore, document picking and a background job. Tap a card and its children to check which of three listeners hear the press before the button."

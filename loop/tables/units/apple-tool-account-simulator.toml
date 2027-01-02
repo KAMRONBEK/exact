@@ -8,6 +8,7 @@ gate = true
 package = "exact-apple-tool"
 
 paths = [
+  "js/ibex/tests/support/deadlines.rs",
   "app-library/fixtures/combined",
   "docs/site/pages/typescript.md",
   "kernel/schema/tests/support/title_groups.rs",

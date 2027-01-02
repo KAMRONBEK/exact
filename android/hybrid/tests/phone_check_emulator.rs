@@ -88,6 +88,10 @@ struct OwnedEmulator {
 
 impl OwnedEmulator {
     fn boot_fresh() -> Self {
+        Self::named("exact_phone_check")
+    }
+
+    fn named(prefix: &str) -> Self {
         let sdk = sdk_root();
         let emu_bin = sdk.join("emulator/emulator");
         assert!(
@@ -113,7 +117,7 @@ impl OwnedEmulator {
         let home = PathBuf::from(std::env::var_os("HOME").expect("HOME"));
         let avd_root = home.join(".android/avd");
         fs::create_dir_all(&avd_root).expect("create Android AVD directory");
-        let name = format!("exact_phone_check_{}", std::process::id());
+        let name = format!("{prefix}_{}", std::process::id());
         let avd_ini = avd_root.join(format!("{name}.ini"));
         let avd_dir = avd_root.join(format!("{name}.avd"));
         fs::create_dir_all(&avd_dir).expect("create temp AVD dir");
@@ -1179,4 +1183,40 @@ fn drive_apps(apps: Vec<(PathBuf, &str, &str, &str)>) {
         }
         assert!(adb(serial, &["uninstall", id]).0);
     }
+}
+
+#[path = "../../../js/ibex/tests/support/deadlines.rs"]
+mod deadlines;
+
+#[test]
+#[ignore = "runs the Kotlin HTTP sender in a release APK on a fresh emulator"]
+fn actor_deadlines() {
+    let app = tempfile::tempdir().unwrap();
+    let server = deadlines::install(app.path());
+    let port = format!("tcp:{}", server.origin.rsplit_once(':').unwrap().1);
+    let out = tempfile::tempdir().unwrap();
+    build_release(&repo_root(), app.path(), out.path());
+    let emu = OwnedEmulator::named("f3-actor-deadlines-on-devices");
+    let serial = &emu.serial;
+    let run = |args: &[&str]| {
+        let (ok, out, err) = adb(serial, args);
+        assert!(ok, "{args:?}: {out} {err}");
+    };
+    run(&["reverse", &port, &port]);
+    run(&["install", out.path().join("app.apk").to_str().unwrap()]);
+    run(&[
+        "shell",
+        "am",
+        "start",
+        "-W",
+        "-n",
+        "dev.exact.deadlines/exact.android.ExactActivity",
+    ]);
+    tap_button(serial, "probe", "Probe");
+    let peer = thread::spawn(move || deadlines::serve(server));
+    wait_status(serial, "Ready to retire", Duration::from_secs(45));
+    tap_button(serial, "retire", "Retire");
+    tap_button(serial, "verify", "Verify");
+    wait_status(serial, "Retired", Duration::from_secs(20));
+    peer.join().unwrap();
 }

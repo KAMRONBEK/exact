@@ -8,6 +8,7 @@ gate = true
 package = "exact-android"
 
 paths = [
+  "js/ibex/tests/support/deadlines.rs",
   "app-library/fixtures/combined",
     "android/hybrid",
     "tools/browser/cargo.rs",

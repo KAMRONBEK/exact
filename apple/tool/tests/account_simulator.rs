@@ -19,6 +19,8 @@
 mod actor_release;
 #[path = "account_simulator/cover.rs"]
 mod cover;
+#[path = "account_simulator/deadlines.rs"]
+mod deadlines;
 #[path = "account_origin/link.rs"]
 mod link;
 #[path = "account_simulator/links.rs"]

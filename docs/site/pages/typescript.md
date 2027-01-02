@@ -326,7 +326,7 @@ To read a reply in parts, use [`exact:fetch`](#read-a-reply-as-it-arrives). `exa
 
 With `exact:http`, use `await fetch(url, {})` for a GET. The options also accept string headers and a text or binary body. The reply contains `status`, lowercase `headers` and the complete `body` as an `ArrayBuffer`.
 
-We’ve tested request deadlines on macOS and Linux. A source listed in `dataActor.sources` can give a buffered `exact:http` request an `exactTimeout` of 1 through 30000 whole milliseconds. The five seconds in the example include redirects and reading the reply. If the deadline expires first, the host cancels the request and the promise rejects with `kind` set to `"Timeout"`. Network errors can still end the request sooner. On Linux a timeout closes the active HTTP/1.1 connection. The same actor can send another request to that server.
+On iOS, Android, macOS and Linux, a source listed in `dataActor.sources` can give a buffered `exact:http` request an `exactTimeout` of 1 through 30000 whole milliseconds. The five seconds in the example include redirects and reading the reply. If the deadline expires first, the host cancels the request and the promise rejects with `kind` set to `"Timeout"`. Network errors can still end the request sooner. On iOS, Android and Linux a timeout closes the active HTTP/1.1 connection. The same actor can send another request to that server. Two calls with the same limit each get their own deadline, measured from the start of that call.
 
 Omit `exactTimeout` outside the actor, with `exactBodyTo`, and when reading in parts with `exact:fetch`. In `exact test`, a held reply waits for the script to release it. Wall time does not expire it.
 
