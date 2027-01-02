@@ -1029,7 +1029,7 @@ fn reader() -> tempfile::TempDir {
     file("app/logic/Cargo.toml", &format!("[package]\nname='reader-logic'\n[lib]\ncrate-type=['cdylib']\n[dependencies]\nreader-data={{path='../data'}}\nexact-logic-abi={{path={abi}}}\n"));
     file(
         "app/logic/src/lib.rs",
-        "exact_logic_abi::export!(reader_data::Queries,reader_data::Queries);",
+        "exact_logic_abi::export!(reader_data::Queries,reader_data::Queries); exact_logic_abi::export_draw!(reader_data::Queries);",
     );
     file("app/data/Cargo.toml", &format!("[package]\nname='reader-data'\nversion='0.1.0'\nedition='2021'\n[dependencies]\nshared.workspace=true\nexact-data-seam={{path={seam}}}\n"));
     file("app/data/src/lib.rs", "pub struct Queries;");
@@ -1280,7 +1280,7 @@ fn app_rs_combines_with_rust_queries_surfaces_and_modules_on_windows() {
     .unwrap();
     std::fs::write(
         root.join("logic/src/lib.rs"),
-        "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+        "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default()); exact_logic_abi::export_draw!(combo_data::Reader);\n",
     )
     .unwrap();
     std::fs::write(
@@ -1373,7 +1373,7 @@ fn multi_language_compiled_apps_combine_on_windows_and_refuse_laser() {
         .unwrap();
         std::fs::write(
             root.join("logic/src/lib.rs"),
-            "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default());\n",
+            "exact_logic_abi::export!(combo_data::Reader, combo_data::Reader::default()); exact_logic_abi::export_draw!(combo_data::Reader);\n",
         )
         .unwrap();
         std::fs::write(

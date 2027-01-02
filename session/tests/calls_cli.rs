@@ -4,7 +4,7 @@
 //! issued by its source, settled; `exact record` shows a call's issue and its delivery.
 //!
 //! The hourly leg runs the `exact-session` that `exact open` starts, which builds the
-//! carrier from Caltrain's data crate (cold, then warm from its cache).
+//! library from Caltrain’s app.rs (cold, then warm from its cache).
 mod support;
 
 use serde_json::Value;
@@ -17,31 +17,10 @@ fn tree() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("..")
 }
 
-/// A copy of Caltrain at `to`, without session state, whose `data` names the tree's data
-/// crate: the crate's own manifest finds its dependencies from where it is.
-pub fn caltrain_copy(to: &Path) {
-    let from = tree().join("apps/caltrain");
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(&from).unwrap().flatten() {
-        let (name, path) = (entry.file_name(), entry.path());
-        match name.to_str() {
-            Some(".exact" | "target") => {}
-            Some("data") => {
-                std::os::unix::fs::symlink(path.canonicalize().unwrap(), to.join(name)).unwrap()
-            }
-            _ => copy(&path, &to.join(name)),
-        }
-    }
-}
-
-fn copy(from: &Path, to: &Path) {
-    if !from.is_dir() {
-        std::fs::copy(from, to).unwrap();
-        return;
-    }
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        copy(&entry.path(), &to.join(entry.file_name()));
+fn caltrain_copy(to: &Path) {
+    exact_session::copy_app(&tree().join("apps/caltrain"), to).unwrap();
+    for dir in ["data", "logic"] {
+        std::fs::remove_dir_all(to.join(dir)).unwrap();
     }
 }
 
@@ -122,8 +101,8 @@ fn close(app: &Path) {
     let _ = exact_session::close(&exact_session::default_dir(app).unwrap());
 }
 
-/// Through the `exact-session` `exact open` starts: the carrier is built from Caltrain's
-/// data crate on the first open, and taken from its cache on the second.
+/// Through the `exact-session` `exact open` starts: the library is built from Caltrain’s
+/// app.rs on the first open, and taken from its cache on the second.
 #[test]
 #[ignore = "hourly: the carrier's cold build"]
 fn hourly_the_built_carrier_reaches_home() {
@@ -146,19 +125,20 @@ fn hourly_the_built_carrier_reaches_home() {
 }
 
 /// This test binary as a carrier process: re-run with `EXACT_TEST_CARRIER` naming a log, its
-/// test `carrier` serves Caltrain's crate, logging each call, and, for a search for
+/// test `carrier` serves Caltrain’s app.rs, logging each call, and, for a search for
 /// `panic`, `abort` or `wrong`, panics, dies, or answers a value of another type.
 #[test]
 fn carrier() {
     if let Some(log) = std::env::var_os("EXACT_TEST_CARRIER") {
         let log = PathBuf::from(log);
         logged(&log, &format!("pid {}", std::process::id()));
-        exact_engine_carrier::serve(Probed(caltrain_data::Caltrain, log));
+        let app = caltrain::app_evaluator(&caltrain::compile().unwrap()).unwrap();
+        exact_engine_carrier::serve(Probed(app, log));
         std::process::exit(0);
     }
 }
 
-struct Probed(caltrain_data::Caltrain, PathBuf);
+struct Probed(exact_library_session::bake::Evaluator, PathBuf);
 
 impl exact_data_seam::DataSource for Probed {
     fn query(
@@ -172,7 +152,10 @@ impl exact_data_seam::DataSource for Probed {
             Some("panic") => panic!("asked to panic"),
             Some("abort") => std::process::abort(),
             Some("wrong") => Ok(exact_plan::Value::str("not a list")),
-            _ => self.0.query(source, args),
+            _ => self
+                .0
+                .evaluate(source, args)
+                .map_err(|e| exact_data_seam::DataError::Unavailable(e.to_string())),
         }
     }
 }
@@ -228,6 +211,8 @@ fn caltrain_home_and_its_carrier_through_exact() {
     let scratch = Scratch::new("calls");
     let app = scratch.0.join("caltrain");
     caltrain_copy(&app);
+    // Route calls through the fault-injecting child, which loads the original app.rs.
+    std::fs::remove_file(app.join("app.rs")).unwrap();
     let log = scratch.0.join("carrier.log");
     let starts = std::sync::Arc::new(AtomicUsize::new(0));
     let (counted, logs) = (starts.clone(), log.clone());

@@ -49,6 +49,7 @@ sample-data={path="../data"}
 exact-logic-abi={path="../../sdk/logic/abi"}"#;
     let data = br#"[package]
 name="sample-data"
+edition="2021"
 version="0.1.0"
 [dependencies]
 exact-data-seam={path="../../sdk/data/seam"}"#;
@@ -63,7 +64,7 @@ exact-data-seam={path="../../sdk/data/seam"}"#;
         ),
         (
             "logic/src/lib.rs",
-            b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);",
+            b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);exact_logic_abi::export_draw!(sample_data::Queries);",
         ),
     ]
 }
@@ -118,6 +119,27 @@ fn live_rust_queries_refuse_a_data_actor_with_or_without_a_source_map() {
     assert!(error.contains("dataActor"), "{error}");
 }
 
+const APP: &[u8] = br#"{"app":{"id":"org.example.live","name":"Live"}}"#;
+const ARTICLES: &[u8] = br#"exact_app::export!(App: articles);
+
+#[derive(Default)]
+struct App;
+
+impl App {
+    async fn articles(&self, page: f64) -> Result<f64, exact_app::Error> {
+        Ok(page)
+    }
+}
+"#;
+
+fn compiled<'a>(contract: &'a [u8], rust: &'a [u8]) -> [(&'static str, &'a [u8]); 3] {
+    [
+        ("app.contract", contract),
+        ("app.json", APP),
+        ("app.rs", rust),
+    ]
+}
+
 #[test]
 fn live_rust_answers_mutations_beside_other_providers() {
     let source = r#"api desk:
@@ -151,10 +173,22 @@ component App:
         "exact check android",
         "exact check windows",
     ] {
-        let (out, _) = run(command, &live_files(source.as_bytes(), LIVE_APP));
+        let (out, _) = run(command, &compiled(source.as_bytes(), ARTICLES));
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
-    // An app can send to its data crate without any resource.
+    // An app can send to app.rs without any resource.
+    let keep = r#"impl App {
+    async fn keep(&self, page: f64) -> Result<bool, exact_app::Error> {
+        Ok(page > 0.0)
+    }
+}
+"#;
+    let both = std::str::from_utf8(ARTICLES)
+        .unwrap()
+        .replace("App: articles", "App: articles, keep")
+        + keep;
+    let mutation =
+        format!("exact_app::export!(App: keep);\n#[derive(Default)]\nstruct App;\n{keep}");
     let sends = r#"component App:
   resource count = articles(1) as shape number
   mutation saved as shape bool refreshes count
@@ -168,23 +202,23 @@ component App:
         .replace(" refreshes count", "")
         .replace("count.toString()", "\"Save\"");
     for host in ["ios", "macos", "android", "windows", "linux"] {
-        for source in [sends, &only] {
+        for (source, rust) in [(sends, &both), (&*only, &mutation)] {
             let (out, _) = run(
                 &format!("exact check {host}"),
-                &live_files(source.as_bytes(), LIVE_APP),
+                &compiled(source.as_bytes(), rust.as_bytes()),
             );
             assert_eq!(out.exit_code, 0, "{host}: {:?}", out.findings);
         }
     }
     for command in ["exact check ios", "exact check macos"] {
-        let (out, _) = run(command, &live_files(builtin, LIVE_APP));
+        let (out, _) = run(command, &compiled(builtin, ARTICLES));
         assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
     }
 }
 
 #[test]
 fn live_rust_queries_allow_local_module_sends() {
-    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"],"rust":{"module":{"package":"sample-logic"}}}"#;
+    let manifest = br#"{"app":{"id":"org.example.live","name":"Live"},"packages":["local/meter"]}"#;
     let source = br#"use read from "local/meter"
 component App:
   resource count = articles(1) as shape number
@@ -194,7 +228,11 @@ component App:
   view:
     button count.toString() press=measure
 "#;
-    let mut files = live_files(source, manifest);
+    let mut files: Vec<(&str, &[u8])> = vec![
+        ("app.contract", source),
+        ("app.json", manifest),
+        ("app.rs", ARTICLES),
+    ];
     files.push((
         "modules/meter/module.contract",
         b"module:\n  async read() -> string\n",
@@ -228,16 +266,13 @@ fn live_rust_queries_require_a_linked_provider() {
         );
     }
 
-    let mut drawing = files.clone();
-    let logic = drawing.last_mut().unwrap();
-    assert_eq!(logic.0, "logic/src/lib.rs");
-    logic.1 = b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);exact_logic_abi::export_draw!(sample_data::Queries);";
+    let app = compiled(LIVE_QUERY, ARTICLES);
     for (command, files) in [
+        ("exact check android", &app[..]),
         ("exact check android", &files),
-        ("exact check android", &drawing),
-        ("exact check macos", &files),
+        ("exact check macos", &app),
+        ("exact check ios", &app),
         ("exact check ios", &files),
-        ("exact check ios", &drawing),
         ("exact build ios --sdk simulator --plan", &files),
         (
             "exact build ios --release --profile app-store --plan",
@@ -251,7 +286,7 @@ fn live_rust_queries_require_a_linked_provider() {
             assert_eq!(answer.result["build_mode"], "local-xcode");
         }
     }
-    let (mac, _) = run("exact check macos", &drawing);
+    let (mac, _) = run("exact check macos", &files);
     assert_ne!(mac.exit_code, 0);
     let refused = |d: &exact_diag::Diagnostic| d.message.contains("cannot show its canvas");
     assert!(mac.findings.iter().any(refused), "{:?}", mac.findings);
@@ -308,7 +343,7 @@ fn live_rust_queries_require_a_linked_provider() {
         "{:?}",
         host.findings
     );
-    files.last_mut().unwrap().1 = b"exact_logic_abi::export!(other::Queries,other::Queries);";
+    files.last_mut().unwrap().1 = b"exact_logic_abi::export!(other::Queries,other::Queries);exact_logic_abi::export_draw!(other::Queries);";
     for command in [
         "exact check ios",
         "exact check macos",
@@ -354,12 +389,16 @@ fn seeded_live_rust_queries_select_the_declared_export_without_building() {
         "exact_logic_abi::export!(sample_data::Queries,sample_data::Other);",
         "#[cfg(any())] exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);",
         "exact_logic_abi::export!(sample_data::Queries,sample_data::Queries); mod extra;",
-        "// exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);",
     ] {
         let mut variant = files.clone();
+        let bad = format!("exact_logic_abi::export_draw!(sample_data::Queries); {bad}");
         variant.last_mut().unwrap().1 = bad.as_bytes();
         assert_ne!(run("exact check linux", &variant).0.exit_code, 0, "{bad}");
     }
+    let mut commented = files.clone();
+    commented.last_mut().unwrap().1 =
+        b"// exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);";
+    assert_ne!(run("exact check linux", &commented).0.exit_code, 0);
     for prefix in ["sdk/", "../../sdk", ""] {
         let mut variant = files.clone();
         let manifests = [2, 3].map(|i| {

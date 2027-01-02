@@ -108,7 +108,7 @@ fn compiled_device_calls_share_a_screen_with_live_queries() {
             .replace("2:30", "2:43");
         fs::write(app.join("app.test.contract"), &script).unwrap();
         assert_all_tests_passed(&exact(&["test"], app), lang.file_name());
-        let data = app.join("data/src/lib.rs");
+        let data = app.join("app.rs");
         let code = fs::read_to_string(&data).unwrap();
         fs::write(data, code.replace("41.0", "40.0")).unwrap();
         let wrong = exact(&["test"], app);

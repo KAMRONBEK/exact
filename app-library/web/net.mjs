@@ -1,5 +1,5 @@
 // Step 5b web networking for compiled app libraries: streaming fetch replies (no 16 MiB cap),
-// streaming request bodies, OPFS file transfers, method-override write safety, and browser
+// streaming request bodies, private and picked files, method-override write safety, and browser
 // WebSockets (LLP 1279 step 5b, P12, P15).
 
 import {
@@ -9,6 +9,10 @@ import {
   EVENT_HTTP_FAILED,
   EVENT_HTTP_FILE_DONE,
   EVENT_TRANSFER_RESULT,
+  EVENT_TRANSFER_EVENT,
+  TRANSFER_EVENT_COMPLETED,
+  TRANSFER_EVENT_FAILED,
+  TRANSFER_EVENT_CANCELLED,
   EVENT_HTTP_PROGRESS,
   EVENT_WS_OPENED,
   EVENT_WS_MESSAGE,
@@ -20,6 +24,11 @@ import {
   WORK_HTTP_BODY_CHUNK,
   WORK_HTTP_CANCEL,
   WORK_TRANSFER,
+  TRANSFER_START_UPLOAD,
+  TRANSFER_LIST,
+  TRANSFER_CANCEL,
+  TRANSFER_STATUS,
+  TRANSFER_FORGET,
   WORK_WS_CONNECT,
   WORK_WS_SEND,
   WORK_WS_READ,
@@ -311,6 +320,10 @@ export function writeNetEvent(events, kind, p, handleFn) {
       events.writer.value(p.ok ? p.value : undefined);
       events.writer.text(p.code ?? '');
       events.writer.text(p.message ?? '');
+      if (p.event) {
+        events.begin(EVENT_TRANSFER_EVENT, 8);
+        for (const field of p.event) events.writer.value(field);
+      }
       break;
     case EVENT_WS_OPENED: {
       const headers = p.headers ?? [];
@@ -429,6 +442,9 @@ function validateHttpRequest(req, allowHttp) {
   }
   let headers;
   if (req.headers && req.headers.length) {
+    if (!req.headers.every(pair => Array.isArray(pair) && pair.length === 2)) {
+      return { error: 'Invalid HTTP header pair', errorKind: NET_ERR_INVALID_INPUT };
+    }
     headers = new Headers();
     for (const [name, value] of req.headers) {
       const lower = String(name).toLowerCase();
@@ -467,6 +483,29 @@ function validateHttpRequest(req, allowHttp) {
   return { target, method, headers };
 }
 
+function fetchOptions({ target, method, headers }, signal, file, allowHttp) {
+  const init = { method, headers, credentials: 'omit', redirect: 'error', signal };
+  if (headers?.get('cache-control')?.split(',').some(v => v.trim().toLowerCase() === 'only-if-cached')) {
+    init.cache = 'only-if-cached';
+    init.mode = 'same-origin';
+  }
+  // Fetch can replay a Blob on a 307/308. Constrain every hop, including a change to GET on 303.
+  if (file && target.origin === globalThis.location?.origin && allowHttp(target, 'GET')) {
+    init.mode = 'same-origin';
+    init.redirect = 'follow';
+  }
+  return init;
+}
+
+function base64(bytes) {
+  if (bytes.toBase64) return bytes.toBase64();
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 16384) {
+    raw += String.fromCharCode(...bytes.subarray(i, i + 16384));
+  }
+  return btoa(raw);
+}
+
 /**
  * Browser networking service for compiled WebAssembly app libraries.
  * Supports streaming `fetch` replies (no 16 MiB cap), streaming uploads (`ReadableStream` with
@@ -476,6 +515,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
   return (replies, opfs) => {
     const httpActive = new Map();
     const wsActive = new Map();
+    const uploads = new Map();
 
     const httpKey = (t) => `${t.opening}:${t.request}`;
     const wsKey = (t) => `${t.opening}:${t.socket}`;
@@ -679,14 +719,7 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
         armHttpTimeout(entry, req.timeout);
         httpActive.set(key, entry);
         const body = req.body && req.body.byteLength ? req.body : undefined;
-        fetch(checked.target, {
-          method: checked.method,
-          headers: checked.headers,
-          body,
-          credentials: 'omit',
-          redirect: 'error',
-          signal: ac.signal,
-        })
+        fetch(checked.target, { ...fetchOptions(checked, ac.signal, false, allowHttp), body })
           .then(async (res) => {
             const bytes = new Uint8Array(await res.arrayBuffer());
             clearTimer(entry);
@@ -706,6 +739,79 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
               });
             }
           });
+      },
+
+      clearTransfers() {
+        uploads.clear();
+      },
+
+      // There is no browser upload daemon. Keep the call alive through the reply and
+      // expose its record only to this opening of the library.
+      async transfer(token, { action, transferId, extra }) {
+        const reply = payload => replies.giveService(token, EVENT_TRANSFER_RESULT, payload);
+        const ok = value => reply({ ok: true, value });
+        const fail = (code, message) => reply({ ok: false, code, message });
+        const prior = uploads.get(transferId);
+        switch (action) {
+          case TRANSFER_LIST:
+            return ok(Array.from(uploads.values(), u => u.info));
+          case TRANSFER_STATUS:
+            return ok(prior ? { some: prior.info } : null);
+          case TRANSFER_FORGET:
+            return ok(!prior?.ac && uploads.delete(transferId));
+          case TRANSFER_CANCEL:
+            prior?.ac?.abort();
+            return ok(Boolean(prior?.ac));
+          case TRANSFER_START_UPLOAD:
+            if (prior?.ac) return fail('E_ALREADY_RUNNING', 'This upload is already running.');
+            break;
+          default:
+            return fail('E_UNSUPPORTED', WEB_REFUSAL_BACKGROUND_TRANSFER);
+        }
+        if (!Array.isArray(extra) || !Array.isArray(extra[2])) return fail('E_INVALID', 'Invalid upload.');
+        const [method, url, headers, path] = extra;
+        const checked = validateHttpRequest({ method, url, headers }, allowHttp);
+        if (checked.error) {
+          return fail(checked.errorKind === NET_ERR_REFUSED_BY_GRANT ? 'E_DENIED' : 'E_INVALID', checked.error);
+        }
+        const key = httpKey(token);
+        const id = transferId || crypto.randomUUID();
+        const ac = new AbortController();
+        const record = { ac, timer: null, closed: false, info: [id, 'upload', url, path, 'running', 0, null, null, null, [], null] };
+        uploads.set(id, record);
+        httpActive.set(key, record);
+        try {
+          const init = fetchOptions(checked, ac.signal, true, allowHttp);
+          init.body = await opfs.openReadBlob(path, 0, null, ac.signal);
+          const size = init.body.size ?? init.body.byteLength;
+          record.info[6] = { some: size };
+          ac.signal.throwIfAborted();
+          const res = await fetch(checked.target, init);
+          const body = new Uint8Array(await res.arrayBuffer());
+          record.info = [
+            id, 'upload', url, path, res.ok ? 'completed' : 'failed', size, { some: size },
+            { some: res.status }, res.ok ? null : { some: `HTTP ${res.status}` },
+            [...res.headers], { some: base64(body) },
+          ];
+          if (record.closed) return;
+          const kind = res.ok ? TRANSFER_EVENT_COMPLETED : TRANSFER_EVENT_FAILED;
+          reply({ ok: true, value: record.info, event: [id, kind, ...record.info.slice(5)] });
+        } catch (err) {
+          if (record.closed) {
+            if (uploads.get(id) === record) uploads.delete(id);
+            return;
+          }
+          const cancelled = ac.signal.aborted;
+          const message = String(err.message ?? err);
+          const kind = cancelled ? TRANSFER_EVENT_CANCELLED : TRANSFER_EVENT_FAILED;
+          const code = cancelled ? 'E_CANCELLED' : typeof err.code === 'string' ? err.code : 'E_NETWORK';
+          record.info[4] = cancelled ? 'cancelled' : 'failed';
+          record.info[8] = { some: message };
+          reply({ ok: false, code, message, event: [id, kind, ...record.info.slice(5)] });
+        } finally {
+          record.ac = null;
+          httpActive.delete(key);
+        }
       },
 
       async httpOpen(token, req) {
@@ -745,19 +851,13 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
         armHttpTimeout(entry, req.timeout);
         httpActive.set(key, entry);
 
-        const init = {
-          method: checked.method,
-          headers: checked.headers,
-          credentials: 'omit',
-          redirect: 'error',
-          signal: ac.signal,
-        };
+        const init = fetchOptions(checked, ac.signal, req.body.kind === HTTP_BODY_FILE, allowHttp);
         let fixedUploadBytes = 0;
         try {
-          if (req.body.kind === 1 && req.body.bytes && req.body.bytes.byteLength > 0) {
+          if (req.body.kind === HTTP_BODY_BYTES && req.body.bytes && req.body.bytes.byteLength > 0) {
             init.body = req.body.bytes;
             fixedUploadBytes = req.body.bytes.byteLength;
-          } else if (req.body.kind === 2) {
+          } else if (req.body.kind === HTTP_BODY_STREAM) {
             entry.uploadTotal = req.body.length ?? null;
             init.duplex = 'half';
             init.body = new ReadableStream({
@@ -771,8 +871,8 @@ export function createWebNetService({ allowHttp = () => false, allowWs = () => f
                 entry.uploadCtrl = null;
               },
             });
-          } else if (req.body.kind === 3) {
-            const blob = await opfs.openReadBlob(req.body.path, req.body.start, req.body.length);
+          } else if (req.body.kind === HTTP_BODY_FILE) {
+            const blob = await opfs.openReadBlob(req.body.path, req.body.start, req.body.length, ac.signal);
             init.body = blob;
             fixedUploadBytes = blob.size ?? blob.byteLength ?? 0;
           }

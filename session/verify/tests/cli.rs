@@ -181,8 +181,7 @@ component App:
 #[test]
 fn a_button_can_run_a_tool_action_and_replay_without_preview_commands() {
     let app = Copy::of("tests/apps/unnamed", "tool-replay");
-    std::fs::create_dir(app.0.join("data")).unwrap();
-    std::fs::write(app.0.join("data/Cargo.toml"), "invalid data program").unwrap();
+    std::fs::write(app.0.join("app.rs"), "invalid app code").unwrap();
     let source = r#"component App:
   state label = "Clear"
   mutation reply as shape string
@@ -1078,10 +1077,7 @@ fn seeded_skipping_the_due_timer_is_refused() {
 
 fn call_app(fixture: &str, name: &str) -> Copy {
     let here = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let app = Copy::in_dir(&format!("tests/apps/{fixture}"), name, &here.join("../../target"));
-    let data = here.join("tests/apps/call-data");
-    std::os::unix::fs::symlink(data, app.0.join("data")).unwrap();
-    app
+    Copy::in_dir(&format!("tests/apps/{fixture}"), name, &here.join("../../target"))
 }
 
 fn failure_witness(held: &Value, unresolved: &Value, reproduced: &Value) -> Result<(), String> {
@@ -1207,6 +1203,7 @@ test "decline"
 #[test]
 fn before_data_keeps_a_typescript_call_pending_until_the_first_data_turn() {
     let app = Copy::of("tests/apps/call-shown", "typescript");
+    std::fs::remove_file(app.0.join("app.rs")).unwrap();
     std::fs::write(
         app.0.join("app.ts"),
         r#"export async function load() { return { title: "ok" }; }"#,

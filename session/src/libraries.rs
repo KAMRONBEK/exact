@@ -101,6 +101,77 @@ pub(crate) fn build_library(
     })
 }
 
+/// The verifier caches each answer by source, arguments and target. Give an uncached call
+/// a fresh opening so a previous fork cannot affect it. As for app.ts, leave calls that
+/// request external work or start streams pending.
+pub(crate) fn verification_worker(
+    built: BuiltLibrary,
+    plan: &exact_plan::Plan,
+) -> crate::ModuleWorker {
+    use exact_library_session::{ClockSample, Request, ServiceOp, Services, Token};
+
+    enum Notice {
+        Ready,
+        Withheld,
+    }
+    struct Offline(Sender<Notice>);
+
+    impl Services for Offline {
+        fn send(&mut self, _: Token, _: Request) {
+            let _ = self.0.send(Notice::Withheld);
+        }
+        fn service(&mut self, _: ServiceOp) {
+            let _ = self.0.send(Notice::Withheld);
+        }
+        fn stop(&mut self, _: Token) {}
+        fn close_opening(&mut self, _: u64) {}
+        fn clock(&mut self) -> Option<ClockSample> {
+            None
+        }
+    }
+
+    let plan = plan.clone();
+    let expected = built.sources.join("\n");
+    Box::new(move |issued, source, args| {
+        let (tell, hear) = std::sync::mpsc::channel();
+        let wake = tell.clone();
+        let mut libraries = Libraries::new(move || {
+            let _ = wake.send(Notice::Ready);
+        });
+        if let Err(why) =
+            libraries.install_loaded_all(&built.entries, &built.grants, &expected, |_| {
+                let tell = tell.clone();
+                Ok((move |_| Offline(tell), ()))
+            })
+        {
+            return Some(crate::carried::failed(&source, &why));
+        }
+        libraries.set_plan(&plan);
+        let call = EngineCall {
+            capability: issued.capability.ticket,
+            target: issued.target,
+            source,
+            args,
+        };
+        let mut calls = vec![call];
+        libraries.take(&mut calls, |ticket| *ticket);
+        if !calls.is_empty() {
+            return None;
+        }
+        while let Ok(Notice::Ready) = hear.recv_timeout(crate::test_driver::VERIFY_CALL_TIMEOUT) {
+            if let Some((_, reply)) = libraries.answers().pop() {
+                return Some(reply);
+            }
+            let mut stream = false;
+            libraries.drain_streams(true, |_| stream = true);
+            if stream {
+                break;
+            }
+        }
+        None
+    })
+}
+
 /// Synthetic capability for session-owned (`EXACT_SESSION`) requests, which belong to no call.
 /// Engine tickets start at 1, so ticket 0 never collides with an engine capability.
 fn session_capability() -> CapabilityInfo {

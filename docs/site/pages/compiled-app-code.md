@@ -252,8 +252,6 @@ runs its WebAssembly build in Chrome. See
   4,096 records and 16 MiB and caps kept tables at 256 MiB per open library.
   Streaming HTTP replies lift the 16 MiB response limit on the web.
 - **When to choose another layer:** use [`app.ts`](typescript.md) for ordinary
-  app logic or code that needs over-the-air updates,
-  [Answer data requests in Rust](rust-data.md) for legacy `exact-data-seam`
-  fixed answers or `rust.module.package` query crates, and
+  app logic or code that needs over-the-air updates and
   [app-owned modules](../../@main/modules/AUTHORING.md) for custom native UI
   views or reusable packages shared across apps.

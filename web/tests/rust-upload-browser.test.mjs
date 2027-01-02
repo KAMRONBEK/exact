@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs';
+import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { staticPublication } from '../serve/static-publication.mjs';
 import { webPublisher, withBrowserApp } from './support/browser.mjs';
@@ -31,7 +31,7 @@ component App:
       text path testId="path"
       input type="file" aria-label="Clip" change=choose testId="file"
       button "Part" press=send(1, some(4))
-      button "Rest" press=send(4, none)
+      button "Rest" press=send(4, some(6))
       button "Past" press=send(4, some(9))
       button "Stray" press=stray
       button "Crash" press=crash
@@ -46,99 +46,64 @@ component App:
             text \`\${sent?.status ?? 0} \${sent?.etag ?? "-"} \${(sent?.tags ?? []).length}\` testId="answer"
 `;
 
-const APP = `export const grants = "net.fetch self\\nfs.read app:/data/clip"
-export async function pickFiles(files: File[]) {
-  await import.meta.storage.fs.writeFile('app:/data/clip', files[0])
-  await import.meta.storage.fs.writeFile('app:/data/other', files[0])
-  return [{path: 'app:/data/clip', name: files[0].name, type: files[0].type, size: files[0].size}]
+const APP = `export function pickFiles(files: File[]) {
+  return files.map(file => ({path: URL.createObjectURL(file), name: file.name, type: file.type, size: file.size}))
 }`;
 
-const RUST = `use exact_data_seam::{Answer, DataError, DataSource, Outcome, Request, Store, Value};
+const RUST = `use exact_app::{http, Error};
+use exact_types::{Part, Sent};
+use std::cell::Cell;
+
+exact_app::export!(Upload: greet, sendPart);
 
 #[derive(Default)]
-struct Upload { asked: u32 }
+struct Upload(Cell<u32>);
 
-fn text(value: &Value) -> &str { value.as_str().unwrap_or_default() }
-
-impl DataSource for Upload {
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        match (source, args) {
-            ("greet", [name, Value::List(marks)]) => Ok(Value::str(&format!("{} {}", text(name), marks.len()))),
-            _ => Err(DataError::UnknownSource(source.into())),
-        }
-    }
-    fn answer(&mut self, store: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
-        let (true, [Value::Record(part)]) = (source == "sendPart", args) else {
-            return self.answer_now(store, source, args);
-        };
-        let [path, start, Value::Option(end)] = &part[..] else { unreachable!() };
-        assert!(!text(path).is_empty(), "no path");
-        while text(path) == "hang" { std::hint::spin_loop(); }
-        self.asked += 1;
-        let end = end.as_deref().and_then(Value::as_number).map(|n| n as u64);
-        let mut request = Request::post_json("/part", "").body_from(text(path))
-            .body_range(start.as_number().unwrap() as u64, end);
-        request.method = "PUT".into();
-        request.headers = vec![("x-asked".into(), self.asked.to_string())];
-        Ok(Answer::Later(request))
-    }
-    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
-        match outcome {
-            Outcome::Response(reply) => {
-                let etag = reply.headers.iter().find(|(name, _)| name == "etag").map(|(_, tag)| Value::str(tag));
-                let tags = reply.body.split(|b| *b == b',').map(|_| Value::str("t")).collect();
-                Ok(Answer::Now(Value::record(vec![
-                    Value::Number(reply.status as f64), Value::Option(etag.map(Into::into)), Value::list(tags),
-                ])))
-            }
-            Outcome::Failed { kind, message } => Err(DataError::Unavailable(format!("{kind:?}: {message}"))),
-            _ => unreachable!(),
-        }
-    }
-}
 impl Upload {
-    fn answer_now(&mut self, _: &mut Store, source: &str, args: &[Value]) -> Result<Answer, DataError> {
-        self.query(source, args).map(Answer::Now)
+    async fn greet(&self, name: String, marks: Vec<String>) -> Result<String, Error> {
+        Ok(format!("{name} {}", marks.len()))
+    }
+
+    async fn send_part(&self, part: Part) -> Result<Sent, Error> {
+        assert!(!part.path.is_empty(), "no path");
+        if part.path == "hang" {
+            std::future::pending::<()>().await;
+        }
+        self.0.set(self.0.get() + 1);
+        let request = http::put("/part").header("x-asked", self.0.get().to_string());
+        let request = match part.end {
+            Some(end) => request.body_file_range(part.path, part.start as u64, (end - part.start) as u64),
+            None => request.body_file(part.path),
+        };
+        let reply = request.send().await?;
+        Ok(Sent {
+            status: reply.status.into(),
+            etag: reply.header("etag").map(str::to_owned),
+            tags: reply.body.split(|b| *b == b',').map(|_| "t".to_owned()).collect(),
+        })
     }
 }
-exact_logic_abi::export!(Upload, Upload::default());
 `;
 
-/** Publishes the app with this crate in `logic/`. Returns the site and the policy of its page. */
-async function publish(app, contract, typescript, rust) {
+async function publish(app, contract, rust, script, c) {
   const site = join(app, 'site');
   const write = (file, text) => writeFileSync(join(app, file), text);
-  mkdirSync(join(app, 'logic/src'), {recursive: true});
-  copyFileSync('rust-toolchain.toml', join(app, 'rust-toolchain.toml'));
-  // A page with a policy of its own must still let the worker run the module.
   write('app.json', JSON.stringify({
-    app: {id: 'org.exact.fixture.rust-upload', name: 'Upload'}, modules: ['app-sources'],
-    rust: {module: {package: 'upload-logic'}},
+    app: {id: 'org.exact.fixture.rust-upload', name: 'Upload'},
+    modules: ['app-sources'],
+    grants: ['net.fetch self'],
     host: {web: {csp: {'img-src': ['https://pictures.example.com']}}},
   }));
   write('app.contract', contract);
-  write('app.ts', typescript);
-  write('logic/src/lib.rs', rust);
-  write('logic/Cargo.toml', `[workspace]
-[package]
-name = "upload-logic"
-version = "0.1.0"
-edition = "2021"
-[lib]
-crate-type = ["cdylib"]
-[dependencies]
-exact-data-seam = { path = ${JSON.stringify(join(process.cwd(), 'data/seam'))} }
-exact-logic-abi = { path = ${JSON.stringify(join(process.cwd(), 'logic/abi'))} }
-`);
-  // Later runs compile only the source above.
-  const env = {...process.env, CARGO_TARGET_DIR: join(process.cwd(), 'target/rust-upload')};
-  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--json'], {env});
+  if (script) write('app.ts', script);
+  write('app.rs', rust);
+  if (c) write('app.c', c);
+  const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--json']);
   expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
   writeFileSync(site + '.json', build.stdout);
   return {site, policy: (await staticPublication(site)('/')).found.policy};
 }
 
-/** Serves the published files. `answer` takes every request for another path. */
 function serve({site, policy}, answer) {
   return Bun.serve({
     hostname: '127.0.0.1', port: 0,
@@ -151,13 +116,26 @@ function serve({site, policy}, answer) {
   });
 }
 
-test('a Rust source sends a range of a picked file', async () => {
-  await withBrowserApp('rust-upload', async (app, browser) => {
-    const published = await publish(app, CONTRACT, APP, RUST);
-    const {policy} = published;
-    expect(policy).toContain("'wasm-unsafe-eval'");
-    expect(policy).toContain('worker-src blob:');
+async function open(browser, url) {
+  const page = await browser.newPage();
+  page.on('pageerror', error => console.error(error.message));
+  page.setDefaultTimeout(10000);
+  await page.goto(url);
+  return page;
+}
 
+async function click(page, name, field, text) {
+  await page.getByRole('button', {name, exact: true}).click();
+  const output = page.getByTestId(field);
+  await output.filter({hasText: text}).waitFor().catch(async error => {
+    throw Error(`${name} showed ${await output.textContent()} instead of ${text}: ${error}`);
+  });
+}
+
+test('a compiled source sends a range of a picked file', async () => {
+  await withBrowserApp('rust-upload', async (app, browser) => {
+    const published = await publish(app, CONTRACT, RUST, APP);
+    expect(published.policy).toContain("'wasm-unsafe-eval'");
     const received = [];
     const answers = [
       new Response(null, {status: 307, headers: {location: '/moved'}}), new Response(null, {status: 503}),
@@ -170,17 +148,15 @@ test('a Rust source sends a range of a picked file', async () => {
       return answers.shift();
     });
     try {
-      const page = await browser.newPage();
-      page.setDefaultTimeout(10000);
-      const answer = async (button, text) => {
-        await page.getByRole('button', {name: button}).click();
-        await page.getByTestId('answer').filter({hasText: text}).waitFor();
-      };
+      const page = await open(browser, server.url.href);
+      const answer = (button, text) => click(page, button, 'answer', text);
       const choose = async text => {
+        const path = page.getByTestId('path');
+        const before = await path.textContent();
         await page.getByTestId('file').setInputFiles({name: 'clip.mp4', mimeType: 'video/mp4', buffer: Buffer.from(text)});
-        await page.getByTestId('path').filter({hasText: 'app:/data/clip'}).waitFor();
+        await path.filter({hasText: 'blob:'}).waitFor();
+        await page.waitForFunction(last => document.querySelector('[data-testid=path]').textContent !== last, before);
       };
-      await page.goto(server.url.href);
       await page.getByTestId('note').filter({hasText: 'Ada 2'}).waitFor();
       await choose('abcdef');
       await answer('Part', '503 - 1');
@@ -192,25 +168,15 @@ test('a Rust source sends a range of a picked file', async () => {
         ['/part', 'ef', '2', null, '3'],
       ];
       expect(received).toEqual(sent);
-
-      await answer('Past', 'Refused: exactBodyFrom: app:/data/clip has 6 bytes, not the bytes from 4 to 9');
-      await answer('Stray', 'Refused: Grant fs.read for the exactBodyFrom path');
+      await answer('Past', 'exceeds remaining bytes 2');
+      await answer('Stray', 'private');
       await choose('ab');
-      await answer('Part', 'has 2 bytes, not the bytes from 1 to 4');
-
-      // A module that stopped lost what it counted, so no new one takes its place.
-      const stopped = 'The Rust module stopped until the page reloads: ';
-      await answer('Crash', stopped + 'unreachable');
-      await answer('Part', stopped + 'unreachable');
-
-      await page.clock.install();
-      await page.reload();
-      await page.getByTestId('note').filter({hasText: 'Ada 2'}).waitFor();
+      await answer('Part', 'exceeds remaining bytes 1');
+      await page.evaluate(() => URL.revokeObjectURL(document.querySelector('[data-testid=path]').textContent));
+      await answer('Part', 'picked file');
       await answer('Hang', 'Sending');
-      await page.getByRole('button', {name: 'Tap'}).click();
-      await page.getByTestId('taps').filter({hasText: '1 taps'}).waitFor();
-      await page.clock.runFor(61000);
-      await page.getByTestId('answer').filter({hasText: stopped + 'a call took 60 seconds'}).waitFor();
+      await click(page, 'Tap', 'taps', '1 taps');
+      await answer('Crash', /unreachable|trap|panic/i);
       expect(received).toEqual(sent);
     } finally {
       server.stop(true);
@@ -218,40 +184,19 @@ test('a Rust source sends a range of a picked file', async () => {
   });
 }, 180000);
 
-// By source argument: the Rust request, the answer that the page shows and whether a request went out.
-const FULL = 16 * 1024 * 1024;
-const WORK = {
-  get: ['get().independent_http(9)', '200 9', true],
-  cached: ['Request::get("/get").cache(exact_data_seam::CacheMode::OnlyIfCached)', '200 9', false],
-  post: ['post()', '200 9', true],
-  long: ['get().independent_http(8)', 'Refused: The reply is larger than 8 bytes', true],
-  full: ['get()', 'Refused: The reply is larger than 167', true],
-  none: ['get().independent_http(0)', 'from 1 byte to 64 MiB', false],
-  far: ['Request::post_json("/far", "").body_from("app:/data/clip").body_range((1 << 53) + 1, None)', 'start must be a whole number', false],
-  stream: ['{ let mut request = get().independent_http(9); request.stream = true; request }', 'cannot run a stream', false],
-  ordered: ['{ let mut request = get(); request.stream = true; request }', 'cannot run a stream', false],
-  native: ['Request::native(vec![])', 'cannot run a native call', false],
-  process: ['Request::process(vec![], false, 100)', 'cannot run a process', false],
-  socket: ['Request::socket("wss://example.com/")', 'cannot run a WebSocket', false],
-  storage: ['Request::storage(vec![1])', 'cannot run storage', false],
-  topic: ['{ store.observe_topic("news"); get() }', 'cannot watch a topic', false],
-  secret: ['{ store.set("token", "value")?; get() }', 'secret token is not granted', false],
-  scope: ['{ let mut request = get(); request.grants = Some("net.fetch self".into()); request }', 'cannot narrow the grants', false],
-  lane: ['post()', '200 9', true],
-  apart: ['post().independent_http(9)', '200 9', true],
-};
-const WORK_CONTRACT = `component App:
+const WORK = `component App:
+  state path = ""
   mutation told as shape string
-  mutation also as shape string
+  action choose(files: Picked[]):
+    path = files.map(file => file.path).join("")
   action ask(kind: string):
-    send told = tell(kind)
-  action twice(kind: string):
-    send told = tell(kind)
-    send also = tell(kind)
+    send told = tell(kind, path)
   view:
     column:
-${Object.keys(WORK).map(kind => `      button "${kind}" press=${['lane', 'apart'].includes(kind) ? 'twice' : 'ask'}("${kind}")`).join('\n')}
-      if pending(told) || pending(also):
+      input type="file" aria-label="Clip" change=choose testId="file"
+      text path testId="path"
+${['get', 'post', 'cached', 'miss', 'large', 'denied', 'transfer', 'escape'].map(kind => `      button "${kind}" press=ask("${kind}")`).join('\n')}
+      if pending(told):
         text "Asking" testId="told"
       else:
         match failure(told):
@@ -260,124 +205,151 @@ ${Object.keys(WORK).map(kind => `      button "${kind}" press=${['lane', 'apart'
           none:
             text told ?? "-" testId="told"
 `;
-const WORK_RUST = `use exact_data_seam::{Answer, DataError, DataSource, Outcome, Request, Store, Value};
 
+const WORK_RUST = `use exact_app::{http, Error};
+
+exact_app::export!(Work: tell);
+
+#[derive(Default)]
 struct Work;
 
-impl DataSource for Work {
-    fn grants(&self) -> &str { "secret.keep token" }
-    fn activate(&mut self) -> Result<(), DataError> { ACTIVATE }
-    fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
-        Err(DataError::UnknownSource(source.into()))
-    }
-    fn answer(&mut self, store: &mut Store, _: &str, args: &[Value]) -> Result<Answer, DataError> {
-        let kind = args[0].as_str().unwrap().trim_end();
-        let get = || Request::get(&format!("/{kind}"));
-        let post = || Request::post_json(&format!("/{kind}"), "{}");
-        Ok(Answer::Later(match kind {
-${Object.entries(WORK).map(([kind, [request]]) => `            "${kind}" => ${request},`).join('\n')}
-            "bare" | "body" => get(),
-            "error" => Request::get(&format!("https://{}.example.com", "x".repeat(60))),
-            _ => unreachable!(),
-        }))
-    }
-    fn parse(&mut self, _: &mut Store, _: &str, _: &[Value], outcome: Outcome) -> Result<Answer, DataError> {
-        Ok(Answer::Now(Value::str(&match outcome {
-            Outcome::Response(reply) => format!("{} {}", reply.status, reply.body.len()),
-            Outcome::Failed { kind, message } => format!("{kind:?}: {message}"),
-            _ => unreachable!(),
-        })))
+impl Work {
+    async fn tell(&self, kind: String, path: String) -> Result<String, Error> {
+        let request = match kind.as_str() {
+            "transfer" => {
+                let mut events = http::transfer_events();
+                let info = http::background_upload("/start", path).id("part").start().await?;
+                let event = events.next().await.unwrap();
+                assert!(matches!(event, http::TransferEvent::Completed { status: 201, bytes_done: 6, .. }));
+                let saved = http::background_transfer("part").await?.unwrap();
+                assert_eq!(saved.bytes_done, info.bytes_done);
+                assert!(http::forget_background_transfer("part").await?);
+                return Ok(format!("{} {} {}", info.status.unwrap(), info.bytes_done,
+                    String::from_utf8_lossy(&info.response_body.unwrap())));
+            }
+            "escape" => http::put("/escape").body_file(path),
+            "cached" => http::get("/get").header("Cache-Control", "only-if-cached"),
+            "miss" => http::get("/missing").header("Cache-Control", "only-if-cached"),
+            "denied" => http::get("https://denied.invalid/path"),
+            "post" => http::post("/post").body("{}"),
+            other => http::get(format!("/{other}")),
+        };
+        let reply = request.send().await?;
+        Ok(format!("{} {}", reply.status, reply.body.len()))
     }
 }
-exact_logic_abi::export!(Work, Work);
 `;
-const WORK_APP = `export const grants = "net.fetch self\\nfs.read app:/data/clip"\n`;
 
-test('a Rust source makes other HTTP requests, and the page names the work it cannot do', async () => {
+const UPLOAD_C = `#include "exact_types.h"
+
+typedef struct { int unused; } App;
+
+static void done(exact_call *call, const exact_transfer_reply *reply, void *context) {
+    (void)context;
+    if (!reply->ok) {
+        exact_fail_str(call, reply->code, reply->message);
+        return;
+    }
+    exact_answer_sendClip(call, exact_str_lit("sent"));
+}
+
+static void sendClip(App *app, exact_call *call, exact_str path) {
+    (void)app;
+    exact_str file = exact_str_dup(path);
+    exact_transfer_opts opts = {0};
+    opts.upload = true;
+    opts.url = "/clip";
+    opts.file_path = file.data;
+    exact_transfer_start(call, &opts, done, NULL, NULL);
+    exact_str_free(&file);
+}
+
+EXACT_EXPORT(App, sendClip);
+`;
+
+test('compiled HTTP obeys cache policy, upload redirects and origin grants', async () => {
   await withBrowserApp('rust-work', async (app, browser) => {
-    const published = await publish(app, WORK_CONTRACT, WORK_APP, WORK_RUST.replace('ACTIVATE', 'Ok(())'));
-    const received = [], open = {lane: 0, apart: 0}, most = {lane: 0, apart: 0};
+    const contract = WORK.replace('  view:', '  action clip:\n    send told = sendClip(path)\n  view:');
+    const published = await publish(app, contract, WORK_RUST, APP, UPLOAD_C);
+    const received = [];
+    const other = Bun.serve({hostname: '127.0.0.1', port: 0, fetch() {
+      received.push('ungranted');
+      return new Response('leaked', {headers: {'access-control-allow-origin': '*'}});
+    }});
     const server = serve(published, async (path, request) => {
-      const kind = path.slice(1);
-      received.push([kind, request.method, await request.text()]);
-      if (kind in open) {
-        most[kind] = Math.max(most[kind], ++open[kind]);
-        // Long enough for a second request that does not wait for this reply.
-        await Bun.sleep(300);
-        open[kind]--;
-      }
-      const headers = kind === 'get' ? {'cache-control': 'max-age=600'} : {'x-large': 'x'.repeat(200)};
-      return new Response(kind === 'bare' ? null : new Uint8Array(kind === 'full' ? FULL : 9), {headers});
+      received.push([path, request.method, await request.text()]);
+      if (path === '/post') return new Response('ok');
+      if (path === '/escape') return Response.redirect(other.url.href, 307);
+      if (path === '/start') return new Response(null, {status: 308, headers: {location: '/finish'}});
+      if (path === '/finish') return new Response('saved', {status: 201});
+      return new Response(new Uint8Array(path === '/large' ? 16777217 : 9), {headers: {'cache-control': 'max-age=600'}});
     });
     try {
-      const page = await browser.newPage();
-      page.setDefaultTimeout(10000);
-      await page.goto(server.url.href);
-      const sent = [];
-      for (const [kind, [work, answer, asks]] of Object.entries(WORK)) {
-        const request = work.startsWith('post') ? [kind, 'POST', '{}'] : [kind, 'GET', ''];
-        if (asks) sent.push(request);
-        if (kind in open) sent.push(request);
-        await page.getByRole('button', {name: kind, exact: true}).click();
-        await page.getByTestId('told').filter({hasText: answer}).waitFor();
-        await page.getByTestId('told').filter({hasNotText: 'Asking'}).waitFor();
-        expect(received).toEqual(sent);
-      }
-      expect(most).toEqual({lane: 1, apart: 2});
-
-      // The first size leaves 73 bytes for an outcome, and the second leaves too few for any.
-      const [entry] = new Bun.Glob('exact-app-modules/*/index.mjs').scanSync(published.site);
-      const told = await page.evaluate(async ([entry, sizes]) => {
-        const {tell} = await import('/' + entry);
-        const told = [];
-        for (const [kind, size] of sizes) told.push(await tell(kind.padEnd(size)).catch(String));
-        return told;
-      }, [entry, [['bare', FULL - 110], ['body', FULL - 110], ['error', FULL - 110], ['post', FULL - 41]]]);
-      expect(told).toEqual([
-        'Refused: No room is left for the reply', 'Refused: No room is left for the reply',
-        'Refused: ' + ('Grant net.fetch for https://' + 'x'.repeat(60)).slice(0, 68),
-        'RangeError: A call to a Rust source holds at most 16 MiB',
+      const page = await open(browser, server.url.href);
+      const ask = (name, text) => click(page, name, 'told', text);
+      await ask('get', '200 9');
+      await ask('post', '200 2');
+      await ask('cached', '200 9');
+      await ask('miss', /504|cache|fetch/i);
+      await ask('denied', 'Grant net.fetch');
+      await ask('large', '200 16777217');
+      await page.getByTestId('file').setInputFiles({name: 'clip', mimeType: 'text/plain', buffer: Buffer.from('abcdef')});
+      await page.getByTestId('path').filter({hasText: 'blob:'}).waitFor();
+      const [entry] = new Bun.Glob('assets/app.*.mjs').scanSync(published.site);
+      const result = await page.evaluate(async entry => {
+        const {sendClip} = await import('/' + entry);
+        const create = URL.createObjectURL;
+        let temporary;
+        URL.createObjectURL = file => temporary = create.call(URL, file);
+        try {
+          const answer = await sendClip(new File(['xyz'], 'direct.txt'));
+          const live = await fetch(temporary).then(() => true, () => false);
+          return [answer, temporary.startsWith('blob:'), live];
+        } finally {
+          URL.createObjectURL = create;
+        }
+      }, entry);
+      expect(result).toEqual(['sent', true, false]);
+      await ask('transfer', '201 6 saved');
+      await ask('escape', /fetch|redirect/i);
+      expect(received).toEqual([
+        ['/get', 'GET', ''], ['/post', 'POST', '{}'], ['/large', 'GET', ''],
+        ['/clip', 'PUT', 'xyz'], ['/start', 'PUT', 'abcdef'], ['/finish', 'PUT', 'abcdef'], ['/escape', 'PUT', 'abcdef'],
       ]);
-      expect(received).toEqual([...sent, ['bare', 'GET', ''], ['body', 'GET', '']]);
     } finally {
+      other.stop(true);
       server.stop(true);
     }
   });
 }, 180000);
 
-test('a Rust module that cannot start leaves no worker', async () => {
+test('a compiled source that fails to start leaves no worker and can retry', async () => {
   await withBrowserApp('rust-start', async (app, browser) => {
-    const refusal = 'Err(DataError::Unavailable("no table".into()))';
-    const published = await publish(app, WORK_CONTRACT, WORK_APP, WORK_RUST.replace('ACTIVATE', refusal));
-    const server = serve(published, () => new Response(null, {status: 404}));
+    const published = await publish(app, WORK, WORK_RUST, APP);
+    const sent = [];
+    const server = serve(published, path => {
+      sent.push(path);
+      return new Response('ok');
+    });
     try {
       const page = await browser.newPage();
-      page.setDefaultTimeout(10000);
       const workers = [];
       page.on('worker', worker => workers.push(worker));
+      page.setDefaultTimeout(10000);
+      let failures = 0;
+      await page.route('**/*.wasm', route => {
+        if (failures++ < 2) return route.fulfill({contentType: 'application/wasm', body: 'broken'});
+        return route.continue();
+      });
       await page.goto(server.url.href);
-      for (const kind of ['get', 'post']) {
-        await page.getByRole('button', {name: kind, exact: true}).click();
-        await page.getByTestId('told').filter({hasText: 'The Rust module stopped until the page reloads: no table'}).waitFor();
+      for (const name of ['get', 'post']) {
+        await click(page, name, 'told', /WebAssembly|magic word|compile/i);
+        expect(sent).toEqual([]);
       }
-      expect(workers.length).toBe(1);
-      if (page.workers().length) await workers[0].waitForEvent('close');
-
-      // The page answers for the error of a worker whose script fails.
-      const [entry] = new Bun.Glob('exact-app-modules/*/index.mjs').scanSync(published.site);
-      const failed = await page.evaluate(async entry => {
-        let fault;
-        window.Worker = class extends Worker {
-          constructor() {
-            super(URL.createObjectURL(new Blob(["throw Error('no script')"])));
-            this.addEventListener('error', event => { fault = event; });
-          }
-        };
-        const {tell} = await import('/' + entry + '?script');
-        const told = await Promise.all(['get', 'post'].map(kind => tell(kind).catch(error => error.message)));
-        return [fault.defaultPrevented, ...told.map(text => text.includes('no script'))];
-      }, entry);
-      expect(failed).toEqual([true, true, true]);
+      await click(page, 'get', 'told', '200 2');
+      expect(sent).toEqual(['/get']);
+      expect(failures).toBe(3);
+      expect(workers).toEqual([]);
     } finally {
       server.stop(true);
     }

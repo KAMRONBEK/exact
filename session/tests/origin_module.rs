@@ -727,15 +727,18 @@ fn a_collection_process_launcher_can_supply_heading_without_a_data_crate() {
 }
 
 #[test]
-fn a_collection_without_a_data_crate_reports_the_built_in_launcher_refusal() {
+fn a_collection_without_an_implementation_names_the_source_files() {
     let scratch = Scratch::new("missing-process-origin");
     let app = fixture(&scratch.0, SOURCE);
     fs::remove_file(app.join("app.ts")).unwrap();
     let session = scratch.0.join("session");
     let started = start_app_verifying(&session, &app, Hosts::default(), built_carrier(), None);
     let why = refused_start(&session, started);
-    assert!(why.contains("data/Cargo.toml"), "{why}");
-    assert!(why.contains("a Cargo package at `data/`"), "{why}");
+    assert!(why.contains("app.ts"), "{why}");
+    assert!(
+        why.contains("exact_app::export!") && why.contains("app.rs"),
+        "{why}"
+    );
     assert!(!app.join(".exact/data").exists());
 }
 

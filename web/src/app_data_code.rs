@@ -1015,12 +1015,14 @@ fn generate_esm(
             }
         }
         let mut encode = String::new();
-        let args_expr = if scalar_params.is_empty() {
+        // A File argument borrows an object URL until the call or its returned stream ends.
+        let has_writer = !scalar_params.is_empty();
+        let args_expr = if !has_writer {
             "$A0"
         } else {
             writeln!(
                 encode,
-                "const $w=new $Wr();$w.c(6,{});",
+                "const $w=new $Wr();try{{$w.c(6,{});",
                 scalar_params.len()
             )
             .unwrap();
@@ -1040,24 +1042,24 @@ fn generate_esm(
             TypeKind::String => "if($raw)return $b64($b);",
             _ => "if($raw)throw $bad('a string');",
         };
-        if let Some(ret_layout) = exact_slab::flat_list_layout(plan, row.ty) {
-            let spec = ibsl_spec_js(plan, row.ty, &ret_layout)?;
-            writeln!(
-                body,
-                "async function $f{i}({}){{{encode}const $dec=($b,$raw)=>{{{raw_expr}if($b.byteLength>=64&&$b[0]===73&&$b[1]===66&&$b[2]===83&&$b[3]===76)return $dibsl($b,{spec});const $r=new $Rd($b),$v={decode};$r.end();return $v;}};const $res=await $ask({},{args_expr}{tables_arg});if($res&&$res.__exactStream)return $strm($res,s=>$dec(s.bytes,s.isBytes));return $dec($res,false);}}",
-                params.join(","),
-                quote(name),
-            )
-            .unwrap();
+        let table_decode = if let Some(layout) = exact_slab::flat_list_layout(plan, row.ty) {
+            let spec = ibsl_spec_js(plan, row.ty, &layout)?;
+            format!("if($b.byteLength>=64&&$b[0]===73&&$b[1]===66&&$b[2]===83&&$b[3]===76)return $dibsl($b,{spec});")
         } else {
-            writeln!(
-                body,
-                "async function $f{i}({}){{{encode}const $dec=($b,$raw)=>{{{raw_expr}const $r=new $Rd($b),$v={decode};$r.end();return $v;}};const $res=await $ask({},{args_expr}{tables_arg});if($res&&$res.__exactStream)return $strm($res,s=>$dec(s.bytes,s.isBytes));return $dec($res,false);}}",
-                params.join(","),
-                quote(name),
-            )
-            .unwrap();
-        }
+            String::new()
+        };
+        let (stream_writer, cleanup) = if has_writer {
+            (",$w", "}finally{$w.close();}")
+        } else {
+            ("", "")
+        };
+        writeln!(
+            body,
+            "async function $f{i}({}){{{encode}const $dec=($b,$raw)=>{{{raw_expr}{table_decode}const $r=new $Rd($b),$v={decode};$r.end();return $v;}};const $res=await $ask({},{args_expr}{tables_arg});if($res&&$res.__exactStream)return $strm($res,$dec{stream_writer});return $dec($res,false);{cleanup}}}",
+            params.join(","),
+            quote(name),
+        )
+        .unwrap();
     }
 
     js.push_str(LIBRARY_JS);
@@ -1329,7 +1331,7 @@ function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
 function $with(s,f,ns=false){const p=$s,pn=$ns;$s=s;$ns=!!ns;try{return f();}finally{$s=p;$ns=pn;}}\n\
 function $host(h){$h=h;}\n\
 function $b64(u){let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}\n\
-function $strm(h,fn){const rd=h.readable.getReader();return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value));}catch(e){c.error(e);rd.cancel().catch(()=>{});}},cancel(r){return rd.cancel(r);}});}\n\
+function $strm(h,fn,w){const rd=h.readable.getReader();w?.hold(rd);return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value.bytes,value.isBytes));}catch(e){c.error(e);rd.cancel().catch(()=>{});}},cancel(r){return rd.cancel(r);}});}\n\
 function $open(mod){\
 const pkgAborts=new Map(),pkgSubs=new Map();\
 return start(mod,(replies,opfs)=>{\
@@ -1358,7 +1360,10 @@ constructor(){this.b=new Uint8Array(64);this.v=new DataView(this.b.buffer);this.
 g(x){let m=this.n+x;if(m<=this.b.length)return;let c=this.b.length;while(c<m)c*=2;const b=new Uint8Array(c);b.set(this.b.subarray(0,this.n));this.b=b;this.v=new DataView(b.buffer);}\n\
 f(x){this.g(9);this.b[this.n++]=0;this.v.setFloat64(this.n,x,true);this.n+=8;}\n\
 o(x){this.g(2);this.b[this.n++]=1;this.b[this.n++]=x?1:0;}\n\
-s(x){const u=$e.encode(x);this.g(5+u.length);this.b[this.n++]=2;this.v.setUint32(this.n,u.length,true);this.n+=4;this.b.set(u,this.n);this.n+=u.length;}\n\
+hold(rd){if(!this.urls)return;const release=()=>this.revoke();rd.closed.then(release,release);this.held=true;}\n\
+revoke(){this.urls?.forEach(x=>URL.revokeObjectURL(x));}\n\
+close(){if(!this.held)this.revoke();}\n\
+s(x){if(typeof x==='object'&&x instanceof Blob){x=URL.createObjectURL(x);(this.urls??=[]).push(x);}const u=$e.encode(x);this.g(5+u.length);this.b[this.n++]=2;this.v.setUint32(this.n,u.length,true);this.n+=4;this.b.set(u,this.n);this.n+=u.length;}\n\
 u(){this.g(1);this.b[this.n++]=3;}\n\
 q(x,f){if(x==null){this.g(1);this.b[this.n++]=4;}else{this.g(1);this.b[this.n++]=5;f(x);}}\n\
 c(t,k){this.g(5);this.b[this.n++]=t;this.v.setUint32(this.n,k,true);this.n+=4;}\n\

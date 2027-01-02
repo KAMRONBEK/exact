@@ -52,6 +52,8 @@ import {
   WORK_HTTP_BODY_CHUNK,
   WORK_HTTP_CANCEL,
   WORK_TRANSFER,
+  TRANSFER_START_UPLOAD,
+  TRANSFER_CANCEL,
   WORK_WS_CONNECT,
   WORK_WS_SEND,
   WORK_WS_READ,
@@ -825,6 +827,19 @@ export function start(module, services) {
         state.lastRequest = item.request;
         state.requests.set(item.request, item.call);
         const token = { opening: state.number, request: item.request };
+        if (item.call !== SESSION && !isLiveCall(state, item.call)) {
+          replies.giveService(token, EVENT_TRANSFER_RESULT, {
+            ok: false, code: 'E_CANCELLED', message: 'nobody waits for this call any more',
+          });
+          break;
+        }
+        if (hostServices.transfer) {
+          if (item.call !== SESSION && (item.action === TRANSFER_START_UPLOAD || item.action === TRANSFER_CANCEL)) {
+            state.calls.get(item.call).wrote = true;
+          }
+          hostServices.transfer(token, item);
+          break;
+        }
         replies.giveService(token, EVENT_TRANSFER_RESULT, {
           ok: false,
           code: 'E_UNSUPPORTED',
@@ -1260,6 +1275,7 @@ export function start(module, services) {
       hostServices.stop?.({ opening: state.number, request });
     }
     state.requests.clear();
+    hostServices.clearTransfers?.();
     state.streamBridged.clear();
     for (const socket of state.sockets) {
       hostServices.wsDrop?.({ opening: state.number, socket });

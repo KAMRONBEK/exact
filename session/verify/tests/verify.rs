@@ -7,7 +7,7 @@ use exact_session::cli::{AppBuilder, TypeScriptInput};
 use exact_session_verify::api::{
     CoverageOutcome, Evidence, ExecutionOutcome, Fact, Merge, Outcome, Receipt, Walked,
 };
-use exact_session_verify::{verify, Answers, Options, Refusal, Seed};
+use exact_session_verify::{verify, Options, Refusal, Seed};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
@@ -203,11 +203,9 @@ fn hourly_the_routed_fixture_at_the_default_bound() {
 /// Caltrain's root scenes offer controls and routes once their app calls have answers.
 #[test]
 fn caltrain_reaches_home_through_its_answers() {
-    let mut adapter = exact_engine_carrier::Adapter(caltrain_data::Caltrain);
-    let answers: Box<dyn Answers> = Box::new(move |s: &str, a: &[u8]| adapter.answer(s, a));
     let app = tree().join("apps/caltrain");
     let options = Options { depth: 0, ..Options::default() };
-    let r = verify(&app, &options, exact_session::built_carrier(), Some(answers)).unwrap();
+    let r = receipt(&app, &options);
     caltrain_claims(&r);
 }
 
@@ -247,45 +245,17 @@ fn caltrain_claims(r: &Receipt) {
     }
 }
 
-/// A copy of Caltrain, whose `data` is the tree's data crate: building its carrier writes
-/// under the app's directory, which must not be the tree's.
-fn caltrain_copy(to: &Path) {
-    let from = tree().join("apps/caltrain");
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(&from).unwrap().flatten() {
-        let (name, path) = (entry.file_name(), entry.path());
-        match name.to_str() {
-            Some(".exact" | "target") => {}
-            Some("data") => {
-                std::os::unix::fs::symlink(path.canonicalize().unwrap(), to.join(name)).unwrap()
-            }
-            _ if path.is_dir() => caltrain_copy_dir(&path, &to.join(name)),
-            _ => drop(std::fs::copy(&path, to.join(name)).unwrap()),
-        }
-    }
-}
-
-fn caltrain_copy_dir(from: &Path, to: &Path) {
-    std::fs::create_dir_all(to).unwrap();
-    for entry in std::fs::read_dir(from).unwrap().flatten() {
-        let (path, to) = (entry.path(), to.join(entry.file_name()));
-        match path.is_dir() {
-            true => caltrain_copy_dir(&path, &to),
-            false => drop(std::fs::copy(&path, &to).unwrap()),
-        }
-    }
-}
-
-/// The hourly leg: the same through the carrier `exact-session` builds from the data crate,
-/// on a copy of Caltrain.
+/// A clean checkout of the authored sources must work without a data process.
 #[test]
-#[ignore = "hourly: builds Caltrain's carrier"]
+#[ignore = "hourly: builds a fresh copy of Caltrain"]
 fn hourly_caltrain_through_its_built_carrier() {
-    let copy = std::env::temp_dir().join(format!("exact-verify-caltrain-{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&copy);
-    caltrain_copy(&copy);
-    let r = receipt(&copy, &Options { depth: 0, ..Options::default() });
-    let _ = std::fs::remove_dir_all(&copy);
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("caltrain");
+    exact_session::copy_app(&tree().join("apps/caltrain"), &app).unwrap();
+    for folder in ["data", "logic"] {
+        std::fs::remove_dir_all(app.join(folder)).unwrap();
+    }
+    let r = receipt(&app, &Options { depth: 0, ..Options::default() });
     caltrain_claims(&r);
 }
 

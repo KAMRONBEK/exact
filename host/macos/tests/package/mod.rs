@@ -770,37 +770,17 @@ fn localized_window(declarations: &str, list: &str) {
 
 mod helpers;
 
-fn query_app(dir: &Path, origin: &str) {
+#[test]
+#[ignore = "links the Rust query product with each Apple session archive"]
+fn live_rust_queries_link_each_archive() {
+    use exact_apple_tool::build::{build_target_core_archive, queries, CoreArchivePlan};
+    let app = tempfile::tempdir().unwrap();
+    let dir = app.path().canonicalize().unwrap();
     let write = |file: &str, text: &str| {
         let path = dir.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     };
-    write(
-        "app.json",
-        r#"{"app":{"id":"org.example.queries","name":"Queries"},"rust":{"module":{"package":"reader-logic"}}}"#,
-    );
-    write(
-        "app.contract",
-        &r#"api desk:
-  url "ORIGIN"
-  source label() -> string:
-    get "/label"
-component App:
-  state page = 1
-  action next:
-    page = page + 1
-  resource title = article(page) as shape string
-  resource label = desk.label() as shape string
-  view:
-    column:
-      text title
-      if label != "":
-        text label testId="remote"
-      button "Next" press=next testId="next"
-"#
-        .replace("ORIGIN", origin),
-    );
     let sdk = workspace_root();
     write(
         "logic/Cargo.toml",
@@ -848,15 +828,6 @@ impl DataSource for Reader {
 }
 "#,
     );
-}
-
-#[test]
-#[ignore = "links the Rust query product with each Apple session archive"]
-fn live_rust_queries_link_each_archive() {
-    use exact_apple_tool::build::{build_target_core_archive, queries, CoreArchivePlan};
-    let app = tempfile::tempdir().unwrap();
-    let dir = app.path().canonicalize().unwrap();
-    query_app(&dir, "https://example.com");
     let source = queries::select(&dir, "reader-logic", false).unwrap();
     // App calls currently select the clock even without an authored timer. Exercise
     // the HTTP and shown-input archives independently of that selection.
@@ -876,8 +847,59 @@ fn live_rust_queries_link_each_archive() {
     }
 }
 
+fn query_app(dir: &Path, origin: &str) {
+    let write = |file: &str, text: &str| {
+        let path = dir.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    };
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.queries","name":"Queries"}}"#,
+    );
+    write(
+        "app.contract",
+        &r#"api desk:
+  url "ORIGIN"
+  source label() -> string:
+    get "/label"
+component App:
+  state page = 1
+  action next:
+    page = page + 1
+  resource title = article(page) as shape string
+  resource label = desk.label() as shape string
+  view:
+    column:
+      text title
+      if label != "":
+        text label testId="remote"
+      button "Next" press=next testId="next"
+"#
+        .replace("ORIGIN", origin),
+    );
+    write(
+        "app.rs",
+        r#"use std::cell::Cell;
+
+exact_app::export!(Reader: article);
+
+#[derive(Default)]
+struct Reader(Cell<u32>);
+
+impl Reader {
+    async fn article(&self, page: f64) -> Result<String, exact_app::Error> {
+        let calls = self.0.get() + 1;
+        self.0.set(calls);
+        Ok(format!("article {page} call {calls}"))
+    }
+}
+"#,
+    );
+}
+
 #[test]
-#[ignore = "builds a linked data crate and presses a button in AppKit"]
+#[ignore = "builds app.rs and presses a button in AppKit"]
 fn live_rust_queries_keep_one_source_per_window() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();

@@ -16,6 +16,10 @@ use std::sync::Arc;
 pub use crate::origin::observed::start_observed_module_collection;
 pub use crate::origin::verification_collection;
 pub use crate::startup::SuitePlan;
+
+/// A verifier walk cannot wait indefinitely for an app call that never replies.
+pub const VERIFY_CALL_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
+
 pub use crate::test_faults::{call_names, offline_account};
 pub use crate::test_faults::{Failure, Hit};
 pub use exact_js_ibex::LocalRequest;

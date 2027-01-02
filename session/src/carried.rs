@@ -22,6 +22,9 @@ pub type Starts = Box<dyn Fn() -> Command + Send>;
 /// [`exact_engine_carrier::built`].
 pub fn built() -> Carrying {
     Arc::new(|app| {
+        if !app.join("data/Cargo.toml").is_file() {
+            return Err("No app source implementation found. Export the source from app.ts or use exact_app::export! in app.rs beside app.contract.".into());
+        }
         let exe = exact_engine_carrier::built(app, &contract::root::checkout())?;
         Ok(Box::new(move || Command::new(&exe)))
     })
@@ -1125,6 +1128,12 @@ fn answers(
             }))
         }
         Module::TypeScript(bytes) => Some(script_worker(plan, bytes, faults, mode)?),
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        Module::Compiled {
+            library,
+            script: None,
+            queries: false,
+        } => Some(crate::libraries::verification_worker(library, plan)),
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         Module::Compiled { .. } => None,
     })

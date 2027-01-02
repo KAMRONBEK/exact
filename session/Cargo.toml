@@ -73,7 +73,7 @@ exact-store-sqlite = { path = "../store/sqlite" }
 [dev-dependencies]
 exact-core-link = { path = "../engine/core-link" }
 exact-auth-door = { path = "../auth/door" }
-caltrain-data = { path = "../apps/caltrain/data" }
+caltrain = { path = "../apps/caltrain/harness" }
 exact-data-seam = { path = "../data/seam" }
 exact-engine-slice = { path = "../engine/slice" }
 exact-session-host-engine = { path = "host/engine" }
@@ -119,7 +119,6 @@ path = "tests/origin_plain.rs"
 name = "origin_session"
 path = "tests/origin_session.rs"
 
-# Each launches its own test binary with --exact carrier.
 [[test]]
 name = "secrets"
 path = "tests/secrets.rs"

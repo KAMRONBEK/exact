@@ -63,11 +63,12 @@ fn app_ordering(claim: &Value, coverage: &str) -> Result<(), String> {
 fn assert_retired_call_refused(app: &Path) {
     use exact_core_engine::{Compiled, CoreEngine};
     use exact_engine_api::{Calls, Engine, Verdict};
-    use exact_session_verify::{Answers, Process};
+    use exact_session::{test_driver::SuitePlan, Issued};
 
     let compiled = Compiled::new(&app.join("app.contract")).unwrap();
-    let start = exact_session::built_carrier()(app).unwrap();
-    let mut carrier = Process::start(start()).unwrap();
+    let (_, map) = contract::compile_path_mapped(&app.join("app.contract")).unwrap();
+    let suite = SuitePlan::verification(compiled.plan(), map, None, None);
+    let answer = suite.module_worker(app).unwrap().unwrap();
     let open = |url| {
         let mut engine = CoreEngine::compiled(&compiled, 1).unwrap();
         engine.open(url).unwrap();
@@ -85,7 +86,9 @@ fn assert_retired_call_refused(app: &Path) {
     let before = restored.screen().unwrap();
     assert!(before.is_empty(), "{before:?}");
     let turn = restored.turns(0).len() as u64;
-    let reply = carrier.answer(&retired.source, &retired.args);
+    let reply =
+        answer(Issued { capability: old, target: retired.target }, retired.source, retired.args)
+            .unwrap();
     let mut admissions = 0;
     let verdict = restored.deliver_recorded(&retired.capability, reply, |_| admissions += 1);
     let after = restored.screen().unwrap();
@@ -99,7 +102,9 @@ fn assert_retired_call_refused(app: &Path) {
     assert_eq!(admissions, 0);
     assert!(new_turns.is_empty(), "{new_turns:?}");
 
-    let reply = carrier.answer(&current.source, &current.args);
+    let reply =
+        answer(Issued { capability: new, target: current.target }, current.source, current.args)
+            .unwrap();
     assert_eq!(restored.deliver(&current.capability, reply), Verdict::Accepted);
     assert_eq!(restored.screen().unwrap(), ["next"]);
     assert_eq!(restored.turns(turn).len(), 1);
