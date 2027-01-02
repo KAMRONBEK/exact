@@ -611,7 +611,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
 
     /// Whether an event reaches `next` after an action heard it. An action that calls
     /// `stopPropagation()`, opens or closes a dialog, or removes the target ends it.
-    pub(super) fn event_goes_on(
+    fn event_goes_on(
         &self,
         target: Option<SlotId>,
         next: SlotId,

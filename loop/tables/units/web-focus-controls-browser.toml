@@ -15,6 +15,7 @@ paths = [
     "apps/web-fixture/dialog-command",
     "cli",
     "engine/core-engine/tests/contract/choice-keys.json",
+    "engine/core-engine/tests/contract/nested_press.contract",
     "web/src",
     "web/tests/focus-controls-browser.test.mjs",
     "web/tests/focus-controls.mjs",

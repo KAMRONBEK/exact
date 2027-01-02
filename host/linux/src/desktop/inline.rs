@@ -6,7 +6,7 @@ use crate::{
 };
 use exact_scene::Paint;
 
-/// An element with a box of its own, or one that hears the pointer.
+/// An element with a box of its own, one that hears the pointer or one that takes a press.
 #[derive(Clone, PartialEq)]
 pub(super) struct Span {
     pub target: Target,
@@ -18,6 +18,7 @@ pub(super) struct Span {
     /// Its `hover` action takes a `PointerEvent`.
     pub crosses: bool,
     pub paint: Paint,
+    pub word: Option<Box<native::Word>>,
 }
 
 #[derive(Clone, Default, PartialEq)]
@@ -28,6 +29,8 @@ pub(super) struct Parts {
     pub line_looks: Vec<(usize, crate::paint::LineLook)>,
     /// The bytes and the address of each link of a Markdown text. A label has links of its own.
     pub links: Vec<(std::ops::Range<usize>, String)>,
+    /// A box with a press is around the text, and takes each press beside its links and words.
+    pub in_press: bool,
 }
 
 impl Parts {
@@ -36,6 +39,16 @@ impl Parts {
         // The uniform renderer draws every line of a paragraph.
         let moves = cfg!(not(feature = "uniform")) && self.moves_lines();
         self.spans.is_empty() && self.spaces.is_empty() && !moves
+    }
+
+    /// Leave each press on the text to the button around it.
+    pub fn drop_words(&mut self) {
+        // An element that ignores the pointer hears it over the elements inside that take it.
+        let through = self.spans.iter().any(|span| span.hears && span.passes);
+        self.spans.retain_mut(|span| {
+            let word = span.word.take();
+            word.is_none() || span.hears || through || shows(&span.paint)
+        });
     }
 
     fn moves_lines(&self) -> bool {
@@ -63,6 +76,12 @@ pub(super) fn needs_paragraph(c: &Control) -> bool {
 
 pub(super) fn parts(c: &Control) -> Option<&Parts> {
     Some(&c.inner.as_ref()?.parts).filter(|p| !p.is_empty())
+}
+
+/// The word of a text that is this node.
+pub(super) fn word(c: &Control, node: u32) -> Option<(Target, &native::Word)> {
+    let span = parts(c)?.spans.iter().find(|s| s.target.node == node)?;
+    Some((span.target, span.word.as_deref()?))
 }
 
 #[derive(Clone, PartialEq)]
@@ -313,7 +332,7 @@ fn lines(label: &Label) -> Vec<Line> {
 
 glib::wrapper! {
     /// A label with the boxes of its elements behind its text, and its symbols and the underlines
-    /// that Pango cannot place over it.
+    /// that Pango cannot place over it. Each word with a press is a widget over the label.
     pub(super) struct Paragraph(ObjectSubclass<ParagraphData>)
         @extends Widget,
         @implements gtk4::Accessible, gtk4::Buildable, gtk4::ConstraintTarget;
@@ -322,7 +341,12 @@ glib::wrapper! {
 #[derive(Default)]
 pub(super) struct ParagraphData {
     label: std::cell::OnceCell<Label>,
+    input: std::cell::OnceCell<Sender<Action>>,
     parts: RefCell<Parts>,
+    /// In the order of the text.
+    words: RefCell<Vec<Widget>>,
+    /// Where the lines stood when the words were last placed over them.
+    align: Cell<f32>,
     moved: RefCell<Vec<Moved>>,
     /// The pixels that the underlines lie on, and what tells when these change.
     pixels: Cell<Pixels>,
@@ -346,9 +370,6 @@ impl ObjectSubclass for ParagraphData {
     const NAME: &'static str = "ExactDesktopParagraph";
     type Type = Paragraph;
     type ParentType = Widget;
-    fn class_init(class: &mut Self::Class) {
-        class.set_layout_manager_type::<gtk4::BinLayout>();
-    }
 }
 
 // SAFETY: A paragraph has no class structure of its own, so its subclass inherits only that of `Widget`.
@@ -356,11 +377,29 @@ unsafe impl<T: WidgetImpl> IsSubclassable<T> for Paragraph {}
 
 impl ObjectImpl for ParagraphData {
     fn dispose(&self) {
+        self.words.take().iter().for_each(WidgetExt::unparent);
         self.label.get().inspect(|label| label.unparent());
     }
 }
 
 impl WidgetImpl for ParagraphData {
+    fn request_mode(&self) -> gtk4::SizeRequestMode {
+        let label = self.label.get();
+        label.map_or(gtk4::SizeRequestMode::ConstantSize, |l| l.request_mode())
+    }
+
+    fn measure(&self, orientation: gtk4::Orientation, across: i32) -> (i32, i32, i32, i32) {
+        let label = self.label.get();
+        label.map_or((0, 0, -1, -1), |l| l.measure(orientation, across))
+    }
+
+    fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+        if let Some(label) = self.label.get() {
+            label.allocate(width, height, baseline, None);
+            self.place_words(label);
+        }
+    }
+
     fn unmap(&self) {
         self.leave_pixels();
         self.parent_unmap();
@@ -369,6 +408,10 @@ impl WidgetImpl for ParagraphData {
     fn snapshot(&self, snapshot: &gtk4::Snapshot) {
         #[cfg(feature = "uniform")]
         if self.obj().has_css_class(uniform::DRAWN) {
+            // A word draws only the ring of the focus.
+            for word in self.words.borrow().iter() {
+                self.obj().snapshot_child(word, snapshot);
+            }
             return;
         }
         let Some(label) = self.label.get() else {
@@ -404,6 +447,44 @@ impl WidgetImpl for ParagraphData {
 }
 
 impl ParagraphData {
+    /// Give each element with a press a widget, and keep that of the last frame.
+    fn bind_words(&self) {
+        let (parts, paragraph) = (self.parts.borrow(), self.obj());
+        let Some(input) = self.input.get() else {
+            return;
+        };
+        let mut old = self.words.take();
+        let mut words: Vec<Widget> = Vec::new();
+        for span in &parts.spans {
+            let Some(word) = &span.word else { continue };
+            let kept = old.iter().position(|w| word.fits(w, span.target));
+            let widget = kept.map(|at| old.swap_remove(at));
+            let widget = widget.unwrap_or_else(|| word.mount(span.target, input));
+            let before = words.last().or(paragraph.first_child().as_ref()).cloned();
+            widget.insert_after(&*paragraph, before.as_ref());
+            word.apply(&widget);
+            words.push(widget);
+        }
+        old.iter().for_each(WidgetExt::unparent);
+        self.words.replace(words);
+    }
+
+    /// Put each word over its boxes. One that the ellipsis hides shows nowhere.
+    fn place_words(&self, label: &Label) {
+        let words = self.words.borrow();
+        if words.is_empty() {
+            return;
+        }
+        let parts = self.parts.borrow();
+        let fragments = fragments(&label.text(), &lines(label), &parts.spans);
+        for word in words.iter() {
+            let own = fragments
+                .iter()
+                .filter(|f| Some(f.span.target) == native::target(word));
+            native::place_word(word, own.map(|f| f.rect).collect());
+        }
+    }
+
     fn underline(&self, snapshot: &gtk4::Snapshot, label: &Label, lines: &[Line]) {
         let moved = self.moved.borrow();
         if moved.is_empty() {
@@ -560,6 +641,7 @@ impl ParagraphData {
                 passes: false,
                 crosses: false,
                 paint: Paint::default(),
+                word: None,
             };
             if let Some(corner) = native::aim::bounds(self.obj().upcast_ref()) {
                 selection.lines = fragments(&text, lines, &[span])
@@ -627,6 +709,7 @@ impl Paragraph {
     pub fn reading(self, label: Label, tx: Sender<Action>) -> Self {
         label.connect_copy_clipboard(copy_label);
         let this = self.holding(label);
+        this.imp().input.get_or_init(|| tx.clone());
         let motion = gtk4::EventControllerMotion::new();
         let previous = Rc::new(RefCell::new(Hits::new()));
         let last = Rc::new(Cell::new((0., 0.)));
@@ -672,12 +755,28 @@ impl Paragraph {
         let imp = self.imp();
         self.set_overflow(self.label().overflow());
         imp.dark.set(c.palette.dark);
-        imp.parts.replace(parts(c).cloned().unwrap_or_default());
+        let old = imp.parts.replace(parts(c).cloned().unwrap_or_default());
         imp.moved.replace(text::moved(c));
         if imp.moved.borrow().is_empty() {
             imp.leave_pixels();
         }
+        let changed = old.spans != imp.parts.borrow().spans;
+        if changed {
+            imp.bind_words();
+        }
+        // GTK places the text again after every change but this one.
+        let align = self.label().xalign();
+        let moved = imp.align.replace(align) != align;
+        if (changed || moved) && !imp.words.borrow().is_empty() {
+            self.queue_allocate();
+        }
         self.queue_draw();
+    }
+
+    pub fn word(&self, target: Target) -> Option<Widget> {
+        let words = self.imp().words.borrow();
+        let mut words = words.iter();
+        words.find(|w| native::target(w) == Some(target)).cloned()
     }
 
     #[cfg(test)]

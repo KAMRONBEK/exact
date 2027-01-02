@@ -507,11 +507,19 @@ impl WindowState {
         // A new dialog gives the focus to its first control that can take it, or takes it itself.
         let first = stops.filter(|_| focus.is_none()).map(|stops| {
             let mut stops = stops.iter().filter_map(|target| {
-                let widget = &self.widgets.get(target)?.widget;
+                let own = self.widgets.get(target).map(|n| n.widget.clone());
+                let (at, shown, widget) = match own {
+                    Some(widget) => (*target, widget.clone(), widget),
+                    None => {
+                        let word = native::aim::shown_word(&self.widgets, *target)?;
+                        let text = word.parent()?;
+                        (native::target(&text)?, text, word)
+                    }
+                };
                 // `can-focus` does not tell of a label that is hidden.
                 let motion = self.motion.as_ref();
-                let hides = motion.is_some_and(|m| m.hides(*target, widget));
-                native::stop(widget).filter(|_| !hides)
+                let hides = motion.is_some_and(|m| m.hides(at, &shown));
+                native::stop(&widget).filter(|_| !hides)
             });
             stops.next()
         });

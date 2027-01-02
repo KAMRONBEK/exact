@@ -1373,7 +1373,7 @@ component App:
             text name
 ```
 
-This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and with `row` and `gridcell` in a grid. As in a browser, Space does not press an `a` with `href`, or a box or text with `role="link"`. It presses a `button` with that role. A `button` inside the box keeps its own press, and a screen reader finds it as a control of its own. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
+This works with `button`, `link`, `checkbox`, `switch`, `radio`, `tab`, `option`, `treeitem`, `menuitem`, `menuitemcheckbox` and `menuitemradio`, and with `row` and `gridcell` in a grid. As in a browser, Space does not press an `a` with `href`, or a box or text with `role="link"`. It presses a `button` with that role. A `button` inside the box [keeps its own press](#press-one-control-inside-another), and a screen reader finds it as a control of its own. With `tabindex=-1`, Tab passes over the box, and a click still presses it.
 
 A tree item can hold other items. Put them in a `role="group"`, and a screen reader reads each one by itself. On every host the name of the outer item leaves the group out, so the first item here is "Verbs".
 
@@ -1390,6 +1390,31 @@ component App:
           text "Present" role="treeitem" aria-selected=(chosen == "Present") press=pick("Present")
           text "Past" role="treeitem" aria-selected=(chosen == "Past") press=pick("Past")
 ```
+
+## Press one control inside another
+
+A press runs one action: that of the innermost element with `press` under the pointer. The elements around it do not hear the press, so a button in a pressed card needs no `stopPropagation()`. On the web and Windows, a button without an action leaves the press to the card.
+
+A word in a text can have a `press` of its own. Put it in a nested `text`, and give it `role="link"` if it goes somewhere or `role="button"` if it does something. Here "Share" and "terms" each act alone, and a press anywhere else in the card opens it:
+
+```contract
+component App:
+  state last = "Nothing yet"
+  action run(name: string):
+    last = name
+  view:
+    column gap=12 padding=16:
+      column role="button" aria-label="Open the song" press=run("Opened") gap=8 padding=12:
+        text "Evening Song"
+        button "Share" press=run("Shared")
+        text:
+          text "Read the "
+          text "terms" role="link" press=run("Terms") text-decoration="underline"
+          text " before you share it."
+      text last
+```
+
+In a GTK window on Linux, Tab stops at the word, also when it wraps over two lines, and the focus ring goes around each part. Enter runs its action, and Space does too if its role is `button`. Orca finds the word by its role and its name, which is its `aria-label` or else its text. With `aria-hidden=true` on the word or on an element around it, Tab and a screen reader pass over the word, and a click still presses it. A word inside a `button` is part of that button and has no press of its own there.
 
 ## Sliders and progress
 

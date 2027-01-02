@@ -41,6 +41,17 @@ for (const mode of modes) {
     expect(accepted.length).toBe(9);
   }, 120000);
 
+  // Linux and Windows press the same page.
+  test(`${mode} a control in a pressed box acts alone`, async () => {
+    const source = readFileSync('engine/core-engine/tests/contract/nested_press.contract', 'utf8');
+    await page(mode, source, async p => {
+      for (const [id, log] of [['share', 'Log share'], ['terms', 'Log share terms'], ['song', 'Log share terms card']]) {
+        await press(p, byTestId(id));
+        expect(await p.evaluate(`document.querySelector('${byTestId('log')}').textContent`)).toBe(log);
+      }
+    });
+  }, 30000);
+
   test(`${mode} blur has one native delivery and no work when nothing holds focus`, async () => {
     const frames = await page(mode, blurSource(), async p => {
       const frames = [];

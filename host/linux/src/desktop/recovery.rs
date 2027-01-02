@@ -11,7 +11,12 @@ pub(super) fn allowed(
     aim: &[(u32, crate::host::Aimed)],
     controls: &[Control],
 ) -> bool {
-    let takes = |node: u32| controls.iter().any(|c| c.target.node == node && c.enabled);
+    let takes = |node: u32| {
+        controls.iter().any(|c| match c.target.node == node {
+            true => c.enabled,
+            false => inline::word(c, node).is_some_and(|(_, word)| word.takes_focus()),
+        })
+    };
     active
         && !aim
             .iter()

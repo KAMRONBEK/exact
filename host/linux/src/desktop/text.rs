@@ -52,6 +52,7 @@ pub(super) fn runs(
         spaces,
         line_looks,
         links,
+        ..
     } = parts;
     let owners = |id| native::hover::ink_owners(scene, companion, id);
     let own = owners(node);
@@ -84,7 +85,11 @@ pub(super) fn runs(
         // An element that ignores the pointer hears it over an element inside that takes it.
         let takes = !passes && spans.iter().any(|span| span.hears && span.passes);
         let paint = palette.box_paint(scene, id).filter(inline::shows);
-        if id != node && (hears || takes || paint.is_some()) {
+        let word = match id == node {
+            true => None,
+            false => native::Word::read(scene, item, node, companion),
+        };
+        if id != node && (hears || takes || paint.is_some() || word.is_some()) {
             stack.push((id, palette, Some(spans.len())));
             spans.push(inline::Span {
                 target: Target {
@@ -98,6 +103,7 @@ pub(super) fn runs(
                 passes,
                 crosses: hears && meta.is_some_and(|m| layers::crosses(m)),
                 paint: paint.unwrap_or_default(),
+                word: word.map(Box::new),
             });
         }
         let children = item.children.iter().rev();
@@ -439,7 +445,8 @@ pub(super) fn apply(label: &Label, c: &Control) {
     let (width, alignment) = placed(label, c, cut, alignment);
     label.set_width_request(width);
     label.set_max_width_chars(1);
-    label.set_selectable(!c.meta.pointer_ignored && !c.presses_itself());
+    let in_press = c.inner.as_ref().is_some_and(|inner| inner.parts.in_press);
+    label.set_selectable(!c.meta.pointer_ignored && !c.presses_itself() && !in_press);
     // A selectable label can trap Tab even when its focusable flag is off. One with links needs
     // the focus to reach them.
     label.set_can_focus(!links(c).is_empty());

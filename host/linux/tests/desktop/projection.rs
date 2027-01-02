@@ -49,6 +49,8 @@ mod opacity;
 mod pointers;
 #[path = "pressed_boxes.rs"]
 mod pressed_boxes;
+#[path = "pressed_words.rs"]
+mod pressed_words;
 #[path = "row_program.rs"]
 mod row_program;
 #[path = "schemes.rs"]

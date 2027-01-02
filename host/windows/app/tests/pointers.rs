@@ -687,28 +687,20 @@ fn seeded_a_scroll_bar_keeps_the_pointer() {
     assert_eq!(heard(&mut display), "");
 }
 
+/// The log that every host gives. The tests of the web and of Linux press the same page.
 #[test]
-fn nested_press_can_stop_at_the_child() {
-    for (stop, expected) in [("stopPropagation()", "C"), ("", "CP")] {
-        let mut display = open(&format!(
-            r#"component App:
-  state log = ""
-  action child:
-    log = `${{log}}C`
-    {stop}
-  action parent:
-    log = `${{log}}P`
-  view:
-    button press=parent aria-label="Parent":
-      button "Child" press=child testId="child"
-      button "Plain" testId="plain"
-      text log testId="log"
-"#
-        ));
-        support::click(&mut display, "child");
-        assert_eq!(display.host.text("log").unwrap(), expected);
-        support::click(&mut display, "plain");
-        assert_eq!(display.host.text("log").unwrap(), format!("{expected}P"));
+fn a_control_in_a_pressed_box_acts_alone() {
+    let mut display = open(include_str!(
+        "../../../../engine/core-engine/tests/contract/nested_press.contract"
+    ));
+    let [x, y, w, h] = support::bounds(&display, "song");
+    for (at, log) in [
+        (support::middle(&display, "share"), "Log share"),
+        (support::middle(&display, "terms"), "Log share terms"),
+        ((x + w / 2, y + h / 2), "Log share terms card"),
+    ] {
+        support::press(&mut display, at.0, at.1);
+        assert_eq!(display.host.text("log").as_deref(), Some(log));
     }
 }
 
@@ -787,14 +779,12 @@ fn parent_reads_press_in_its_own_padding_box() {
     let mut display = open(
         r#"component App:
   state log = ""
-  action child:
-    preventDefault()
   action parent(e: MouseEvent):
-    log = `${e.offsetX},${e.offsetY},${e.target},${e.defaultPrevented},${e.pointerType}`
+    log = `${e.offsetX},${e.offsetY},${e.target},${e.pointerType}`
   view:
     column:
       button press=parent padding=12 aria-label="Parent":
-        button "Child" id="inner" press=child testId="child"
+        button "Child" id="inner" testId="child"
       text log testId="log"
 "#,
     );
@@ -802,7 +792,7 @@ fn parent_reads_press_in_its_own_padding_box() {
     support::click(&mut display, "child");
     assert_eq!(
         display.host.text("log").unwrap(),
-        format!("{x},{y},inner,true,mouse")
+        format!("{x},{y},inner,mouse")
     );
 }
 
@@ -835,7 +825,7 @@ fn buttons_without_handlers_and_dialog_commands_bubble() {
         support::click(&mut display, "done");
         logs.push(display.host.text("log").unwrap_or_default().to_owned());
     }
-    assert_eq!(logs, ["PP", "PCP", "PS"]);
+    assert_eq!(logs, ["PP", "PC", "PS"]);
 }
 
 #[test]

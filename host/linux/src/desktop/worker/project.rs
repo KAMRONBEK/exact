@@ -962,10 +962,18 @@ pub(super) fn project<const MOTION: bool>(
                 rect.h += amount;
             }
         }
-        // The text of a button cannot be selected and has no links, so a press on it reaches the
-        // button. In a box with a press, a text with links keeps them.
+        if let Some(inner) = inner.as_mut().filter(|_| hidden) {
+            let words = inner.parts.spans.iter_mut();
+            let words = words.filter_map(|span| span.word.as_mut());
+            words.for_each(|word| word.hide());
+        }
+        // The text of a button cannot be selected and has no links and no words with a press, so a
+        // press on it reaches the button. In a box with a press, a text with any keeps them.
         if kind == Kind::Text {
-            let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
+            let parts = inner.as_ref().map(|inner| &inner.parts);
+            let links = parts.is_some_and(|p| {
+                !p.links.is_empty() || p.spans.iter().any(|span| span.word.is_some())
+            });
             let own = links || meta.has_press || meta.href.is_some();
             if inside == Within::Button || inside == Within::Box && !own {
                 in_button = inside == Within::Button && !meta.pointer_ignored;
@@ -973,7 +981,10 @@ pub(super) fn project<const MOTION: bool>(
                 meta.has_press = false;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
+                    inner.parts.drop_words();
                 }
+            } else if let Some(inner) = inner.as_mut().filter(|_| inside == Within::Box) {
+                inner.parts.in_press = true;
             }
         }
         if let Some(origin) = offset {

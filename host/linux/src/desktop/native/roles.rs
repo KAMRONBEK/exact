@@ -92,20 +92,65 @@ pub(super) fn role(c: &Control) -> Option<Ar> {
     if standalone_image(c) {
         return Some(Ar::Img);
     }
-    Some(match c.role {
-        Role::Button if c.presses_itself() => Ar::Button,
-        Role::Checkbox if toggles(c) => Ar::Checkbox,
-        Role::Switch if toggles(c) => Ar::Switch,
+    match c.role {
+        Role::Button if !c.presses_itself() => None,
+        Role::Checkbox | Role::Switch if !toggles(c) => None,
+        Role::Searchbox if c.kind == Kind::Field && !c.multiline => Some(Ar::SearchBox),
+        Role::Meter if c.kind == Kind::Progress && c.state & state::VALUED != 0 => Some(Ar::Meter),
+        Role::Treeitem | Role::Option | Role::Row | Role::Gridcell => structure(c.role),
+        role => widget(role).or_else(|| {
+            let holds = matches!(c.kind, Kind::Box | Kind::Text | Kind::Scroll);
+            structure(role).filter(|_| holds)
+        }),
+    }
+}
+
+fn widget(role: Role) -> Option<Ar> {
+    Some(match role {
+        Role::Button => Ar::Button,
+        Role::Checkbox => Ar::Checkbox,
+        Role::Switch => Ar::Switch,
         Role::Tab => Ar::Tab,
         Role::Menuitem => Ar::MenuItem,
         Role::Menuitemcheckbox => Ar::MenuItemCheckbox,
         Role::Menuitemradio => Ar::MenuItemRadio,
         Role::Radio => Ar::Radio,
         Role::Link => Ar::Link,
-        Role::Searchbox if c.kind == Kind::Field && !c.multiline => Ar::SearchBox,
-        Role::Meter if c.kind == Kind::Progress && c.state & state::VALUED != 0 => Ar::Meter,
-        Role::Treeitem | Role::Option | Role::Row | Role::Gridcell => return structure(c.role),
-        role if matches!(c.kind, Kind::Box | Kind::Text | Kind::Scroll) => return structure(role),
         _ => return None,
     })
+}
+
+/// The role of a text with a press.
+pub(super) fn pressed_role(role: Role) -> Option<Ar> {
+    widget(role).or_else(|| structure(role))
+}
+
+/// Say whether a control is selected, checked or pressed. `said` notes the last of these, which
+/// only a toggle has.
+pub(super) fn say_on(w: &Widget, role: Role, state: u32, toggle: bool, said: &mut bool) {
+    let on = |bit| state & bit != 0;
+    let tri = |on| if on { Tri::True } else { Tri::False };
+    let selected = on(state::SELECTED);
+    match role {
+        Role::Tab | Role::Treeitem | Role::Option => {
+            w.update_state(&[State::Selected(Some(selected))])
+        }
+        Role::Row | Role::Gridcell if selected => w.update_state(&[State::Selected(Some(true))]),
+        Role::Row | Role::Gridcell => w.reset_state(gtk4::AccessibleState::Selected),
+        Role::Radio
+        | Role::Menuitemradio
+        | Role::Menuitemcheckbox
+        | Role::Checkbox
+        | Role::Switch => w.update_state(&[State::Checked(tri(on(state::CHECKED)))]),
+        _ if toggle || on(state::PRESSED) => {
+            *said = true;
+            w.update_state(&[State::Pressed(tri(on(state::PRESSED)))]);
+        }
+        _ if *said => {
+            // An unpressed toggle still has a state. An ordinary button has none.
+            w.reset_state(gtk4::AccessibleState::Pressed);
+            *said = false;
+        }
+        _ => {}
+    }
 }
