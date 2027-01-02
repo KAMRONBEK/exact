@@ -1291,7 +1291,8 @@ impl<const SELECT: u32> Sites<SELECT> {
             {
                 use exact_core::style_ir::{Display, FlexDirection};
                 if computed_style.as_ref().is_some_and(|style| {
-                    style.display == Display::Flex && style.flex_direction == FlexDirection::Row
+                    style.display.blockified() == Display::Flex
+                        && style.flex_direction == FlexDirection::Row
                 }) {
                     state.0 |= exact_scene::state::HORIZONTALGROUP;
                     if carried_ref

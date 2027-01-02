@@ -1300,7 +1300,7 @@ impl CoreLayoutDriver {
                 .and_then(|p| self.key_of(p))
                 .map(|p| tree.style(p))
             {
-                if parent.display == Display::Flex {
+                if matches!(parent.display, Display::Flex | Display::InlineFlex) {
                     let main = usize::from(matches!(
                         parent.flex_direction,
                         FlexDirection::Column | FlexDirection::ColumnReverse

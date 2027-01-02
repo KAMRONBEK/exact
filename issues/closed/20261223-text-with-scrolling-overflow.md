@@ -1,10 +1,14 @@
 # A text with `overflow="auto"` does not scroll on native hosts
 
-**Status** Open · 2026-12-23
+**Status** Closed · 2027-01-01
+
+**Resolution** The text's own box scrolls its paragraph with the padding. The ID, role and
+input handlers stay on that box. The label reports selection, truncation and presses on atoms.
+The layout tests in `contract/cli/tests/it/overflow.rs` check both axes.
 
 **Systems** Contract, Native hosts
 
-**Related** LLP 1186 S9, [`overflow.rs`](../contract/lower/src/overflow.rs)
+**Related** LLP 1186 S9, [`overflow.rs`](../../contract/lower/src/overflow.rs)
 
 `text width=100 height=40 overflow="auto" "…"` compiles without a word about the overflow. The web
 scrolls it. A native host scrolls only what the plan makes a scroll view, and `requests_scroll` in

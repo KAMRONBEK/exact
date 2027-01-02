@@ -239,12 +239,12 @@ fn display_edit(text: &str) -> Option<String> {
     let text = text.trim();
     let why = match text {
         "inline" | "inline-block" => "a box here is a block, or a flex or grid item; an item of a `row` (`display=\"flex\"`) is as wide as its content, as an inline-block is, so leave `display` off there, and in block flow put the box in a `row`; a `text` inside a `text` is a run of its line",
-        "inline-flex" | "inline-grid" => "write `display=\"flex\"` (or `grid`), and to size it to its content make it an item of a `row`",
+        "inline-grid" => "write `display=\"flex\"` (or `grid`), and to size it to its content make it an item of a `row`",
         "list-item" => "a list here draws no marker; a bullet is a `text \"•\"` before the item's text in a row",
         _ => return None,
     };
     Some(format!(
-        "`display=\"{text}\"` is not a `display` here (block, flex, grid or none): {why}"
+        "`display=\"{text}\"` is not a `display` here (block, flex, inline-flex, grid or none): {why}"
     ))
 }
 

@@ -81,7 +81,7 @@ fn text_edges(meta: &NodeMeta) -> [Edge; 2] {
 fn stack(meta: &NodeMeta) -> bool {
     let style = &meta.style;
     meta.kind == LayoutKind::Container
-        && style.display == exact_core::style_ir::Display::Flex
+        && style.display.blockified() == exact_core::style_ir::Display::Flex
         && style.wrap == 0
 }
 

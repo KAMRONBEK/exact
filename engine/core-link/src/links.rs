@@ -59,7 +59,11 @@ pub const DYNAMIC: Links = Links {
         | exact_core_plan::HOST_COMMANDS,
     style_column: None,
     uikit_row_inset: None,
-    layout: Some(exact_core_layout::driver_all_without_inline),
+    layout: Some(if cfg!(exact_inline_flex) {
+        exact_core_layout::driver_inline_flex::<true, true>
+    } else {
+        exact_core_layout::driver_all_without_inline
+    }),
     body: exact_core_plan::Bodies {
         admits: None,
         lower: exact_core_eval::lower,

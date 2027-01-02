@@ -186,6 +186,7 @@ pub(crate) fn account_flags(
         pointer_capture => "pointer-capture",
         bottom_bar => "bottom-bar",
         fenced_sends => "fenced-sends",
+        inline_flex => "inline-flex",
     }
 }
 

@@ -141,6 +141,34 @@ fn state_only_mapped_selection_indexes_no_authored_attributes() {
     }
 }
 
+/// The words of such a text have a node of their own, which carries the rows that draw them.
+#[test]
+fn a_choice_on_the_words_of_a_container_names_their_node() {
+    for container in ["display=\"flex\"", "overflow=\"auto\""] {
+        let source = format!(
+            "component App\n  state on = true\n  view\n    text \"A\" {container} line-clamp=(on ? 1 : 2) opacity=(on ? 1 : 0.5)\n"
+        );
+        let file = contract_syntax::parse(&source).unwrap();
+        let checked = contract_types::check_all(&file, true, crate::tags::style, None).unwrap();
+        let analysis = contract_analyze::check_all(&checked).unwrap();
+        let capture = CaptureSites::Selection;
+        let (plan, sites) =
+            crate::lower_all(&checked, &analysis, None, capture, Profile::Web, None).unwrap();
+        let words = plan.nodes.len() as u64 - 1;
+        let arms = sites.unwrap().attribute_arms;
+        let keys: BTreeSet<_> = arms.iter().map(|arm| arm.key).collect();
+        let key = |node: u64, row: StyleId| (node << 32) | row as u64;
+        assert_eq!(
+            keys,
+            BTreeSet::from([
+                key(words - 1, StyleId::Opacity),
+                key(words, StyleId::LineClamp)
+            ]),
+            "{container}"
+        );
+    }
+}
+
 #[test]
 fn only_selection_capture_builds_an_attribute_evaluator() {
     let file = contract_syntax::parse(

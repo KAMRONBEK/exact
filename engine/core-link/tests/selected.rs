@@ -145,13 +145,13 @@ fn an_alias_and_a_literal_absent_from_the_links_are_refused() {
 }
 
 /// Every plan selects the narrowest LLP 1186 driver it needs (block, flex, buttons, grid)
-/// without linking the inline text shaper, and lays out identically to `driver_all_without_inline`.
+/// and lays out identically to the driver with every solver.
 /// A plan whose only solver is grid selects grid alone, and a display bound to an
 /// expression selects the solvers its alternatives name.
 #[test]
 fn plans_select_the_narrowest_delegated_driver_without_inline() {
     type Driver = exact_core::layout_seam::LayoutDriverFactory;
-    let shipped: [(&str, &str, Driver); 5] = [
+    let shipped: [(&str, &str, Driver); 7] = [
         (
             include_str!("fixtures/products/flex.contract"),
             "exact_core_layout::driver_rows_without_inline",
@@ -172,7 +172,17 @@ fn plans_select_the_narrowest_delegated_driver_without_inline() {
             "exact_core_layout::driver_block_without_inline",
             exact_core_layout::driver_block_without_inline,
         ),
-        // A text marked as a grid is a measured leaf: its display names no solver.
+        (
+            "component App\n  view\n    text \"Grid\" display=\"grid\"\n",
+            "exact_core_layout::driver_grid_without_inline",
+            exact_core_layout::driver_grid_without_inline,
+        ),
+        (
+            "component App\n  view\n    view width=120\n      strong \"A\" display=\"inline-flex\"\n",
+            "exact_core_layout::driver_inline_flex::<false, false>",
+            exact_core_layout::driver_inline_flex::<false, false>,
+        ),
+        // A paragraph measures its runs together, even when a run names a grid.
         (
             include_str!("fixtures/products/textgrid.contract"),
             "exact_core_layout::driver_block_without_inline",
@@ -204,7 +214,19 @@ fn plans_select_the_narrowest_delegated_driver_without_inline() {
                     .collect::<Vec<_>>(),
             )
         };
-        let full = frames(exact_core_layout::driver_all_without_inline).unwrap();
+        assert_eq!(
+            links.contains(exact_plan::code_links::INLINE_FLEX),
+            source.contains("inline-flex")
+        );
+        if source.contains("inline-flex") {
+            let mut updates = links.clone();
+            exact_core_link::enable_plan_updates(&mut updates);
+            assert!(
+                updates.contains("driver_inline_flex::<false, true>")
+                    && updates.contains("grid: true")
+            );
+        }
+        let full = frames(exact_core_layout::driver_inline_flex::<true, true>).unwrap();
         assert!(
             full.iter().any(|f| f != "None"),
             "{source} lays nothing out"
@@ -271,12 +293,11 @@ fn only_a_plan_with_a_column_selects_the_flex_driver_that_keeps_one() {
         let (may_be_a_column, selected) = link(column);
         assert!(may_be_a_column, "{why}");
         // A display of any value links every solver.
-        let solvers = if why == "a column of any display" {
-            "grid_flex"
+        let flex = if why == "a column of any display" {
+            "Some(exact_core_layout::driver_inline_flex::<true, true>)"
         } else {
-            "flex"
+            "Some(exact_core_layout::driver_flex_without_inline)"
         };
-        let flex = format!("Some(exact_core_layout::driver_{solvers}_without_inline)");
         assert_eq!(selected, flex, "{why}");
     }
 }
@@ -302,7 +323,11 @@ const ROWS: [(&str, &str); 4] = [
 ];
 
 /// Sources no row-only plan is: each has one container that may be a column.
-const COLUMNS: [(&str, &str); 5] = [
+const COLUMNS: [(&str, &str); 6] = [
+    (
+        "component App\n  view\n    row\n      text \"Leaf\" display=\"flex\" flex-direction=\"column\"\n",
+        "a text that lays its words out in a column",
+    ),
     (
         "component App\n  view\n    column width=100\n      view height=10\n",
         "a declared column",
@@ -942,5 +967,28 @@ fn kept_mutation_rows_select_only_their_product_reader() {
             plan_product::Selection::fixed(&links).kept_mutations,
             expected
         );
+    }
+}
+
+#[test]
+fn plan_updates_keep_inline_layout_only_where_linked() {
+    for display in ["block", "flex", "inline-flex"] {
+        let source = format!("component App:\n  view:\n    view:\n      text \"A\" display=\"{display}\"\n      button \"B\" appearance=\"none\"\n");
+        let plan = contract::compile(&source).unwrap();
+        let mut links = exact_core_link::emit(&plan).unwrap();
+        assert!(links.contains("buttons: true"));
+        exact_core_link::enable_plan_updates(&mut links);
+        let inline = display == "inline-flex";
+        assert_eq!(
+            exact_core_link::archive_code(&plan).links(exact_plan::code_links::INLINE_FLEX),
+            inline,
+            "{display}"
+        );
+        assert_eq!(
+            links.contains(exact_plan::code_links::INLINE_FLEX),
+            inline,
+            "{display}"
+        );
+        assert_eq!(links.contains("driver_inline_flex"), inline, "{display}");
     }
 }

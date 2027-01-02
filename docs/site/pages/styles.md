@@ -65,7 +65,11 @@ You can also write `top=(open ? some("3px") : none)`. Use one kind of present va
 
 A choice can give a property a number in one arm and `"unset"` in another. For example, given `enum Status = Ready | Busy`, use `opacity=(match status { case Ready => "unset", case Busy => 0.5 })` to dim a busy control and restore its usual opacity when ready.
 
-A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. For content that scrolls, use a `scroll`. To remember the choice with `persist`, save the `bool` and not the keyword.
+A state can also show or hide a text, as in `display=(shown ? "block" : "none")`, and clip what is inside a box or a text, as in `overflow=(open ? "visible" : "hidden")`. The clip can choose between `visible`, `hidden` and `clip`. To remember the choice with `persist`, save the `bool`.
+
+To scroll a text, give it a size and set `overflow="auto"`, as in `text "A long passage" width=160 height=60 padding=8 overflow="auto"`. The padding scrolls with the words. You can also set `overflow-x` or `overflow-y` to `"auto"` or `"scroll"`. To switch between scrolling and clipping, put the two versions under an `if`.
+
+With `display="flex"` or `display="inline-flex"`, the words of a text form one item. For example, `text "AB" display="flex" width=80 height=80 align-items="center" justify-content="center"` centres the letters in the square. With `display="grid"`, the words go in the first available cell. Each child is a separate item. When only the children hold words, give each child its own paragraph styles such as `line-clamp` and `text-decoration`. Write the keyword in the attribute, also in a choice such as `display=(open ? "flex" : "none")`. On a native host, a text whose `display` is only the name of a state or a `derive` keeps its words in a block.
 
 A `scroll` or a virtualized list inside a part that `display="none"` hides keeps its place on the web, iOS, macOS and Android. A person who switches between two such parts finds each where they left it.
 

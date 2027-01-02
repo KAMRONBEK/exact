@@ -25,6 +25,19 @@ pub enum Display {
     Flex,
     None,
     Grid,
+    #[cfg(exact_inline_flex)]
+    InlineFlex,
+}
+
+impl Display {
+    /// The inner formatting context, independent of placement in a line.
+    pub fn blockified(self) -> Self {
+        match self {
+            #[cfg(exact_inline_flex)]
+            Self::InlineFlex => Self::Flex,
+            other => other,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum FlexDirection {

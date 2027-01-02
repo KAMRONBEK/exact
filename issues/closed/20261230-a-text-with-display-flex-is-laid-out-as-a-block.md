@@ -1,6 +1,9 @@
 # A text with `display: flex` or `grid` is laid out as a block
 
-**Status** Open · 2026-12-30
+**Status** Closed · 2027-01-01
+
+**Resolution** A flex or grid text gives its words an anonymous item. The layout tests in
+`contract/cli/tests/it/overflow.rs` check alignment, the longest word and the first grid column.
 
 **Systems** Layout (`engine/core-layout/src/convert.rs`), Contract warnings
 (`contract/lower/src/warnings/container.rs`)

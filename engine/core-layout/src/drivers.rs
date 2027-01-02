@@ -46,6 +46,27 @@ fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
     CoreLayoutDriver::new(registry::<false, GRID>(flex))
 }
 
+/// An inline flex box participates in a line even when the host measures all text.
+pub fn driver_inline_flex<const COLUMNS: bool, const GRID: bool>() -> Box<dyn LayoutDriver> {
+    let flex = if COLUMNS {
+        FlexMode::Full
+    } else {
+        FlexMode::Rows
+    };
+    let mut reg = registry::<true, GRID>(flex.factory(true));
+    reg.block = |_, kind| {
+        Ok(Box::new(
+            exact_layout_block::BlockFrame::new(kind).with_block_alignment(),
+        ))
+    };
+    // Only the line strut needs metrics here. The host measures the words inside each box.
+    let mut driver = CoreLayoutDriver::new(reg);
+    driver
+        .job
+        .set_shaper(Some(Box::new(DeterministicShaper::default())));
+    Box::new(driver)
+}
+
 /// Resolve the solver's margins after viewport units, host insets and CSS math have settled.
 pub fn root_margins(
     driver: &dyn LayoutDriver,

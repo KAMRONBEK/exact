@@ -589,3 +589,286 @@ fn equal_refusal_counts_can_refer_to_different_scroll_boxes() {
         }
     }
 }
+
+#[test]
+fn text_containers_place_their_words_and_scroll_the_padding() {
+    use exact_scene::{Kind, ScrollExtent};
+    let source = r#"component App:
+  view:
+    column align-items="start" font-size=16:
+      text "AB" testId="center" display="flex" align-items="center" justify-content="center" width=80 height=80
+      text "a abcd abc abcdefg" testId="minimum" display="flex" width=24
+      text "AB CD EF" testId="tracks" display="grid" grid-template-columns="32px 88px" width=120
+      text "first second third fourth fifth sixth seventh" testId="scroller" width=100 height=40 overflow="auto" box-sizing="border-box" padding=6
+      text "abcdefghijklmno" testId="wide" width=80 height=36 padding=6 white-space="nowrap" overflow-x="auto"
+"#;
+    let (snapshot, scene) = crate::exact_runner::first_scene(native(source, "macos"), 402., 700.);
+    let id = |name| snapshot.find_by_test_id(name).unwrap();
+    let item = |name| scene.item(id(name)).unwrap();
+    let words = |name| scene.item(item(name).children[0]).unwrap().node;
+    let center = words("center");
+    assert!((center.x * 2. + center.width - 80.).abs() <= 1. / 64.);
+    assert!((center.y * 2. + center.height - 80.).abs() <= 1. / 64.);
+    assert!((words("minimum").width - 3.5 * center.width).abs() <= 1. / 64.);
+    for name in ["minimum", "tracks"] {
+        assert!(
+            (item(name).node.height - 3. * center.height).abs() <= 1. / 64.,
+            "{name}"
+        );
+    }
+    assert_eq!(words("tracks").width, 32.);
+    assert_eq!(item("scroller").node.kind, Kind::Scroll as u32);
+    let extent = scene.row::<ScrollExtent>(id("scroller")).unwrap().0;
+    let content = words("scroller");
+    assert_eq!((content.x, content.y, content.width), (6., 6., 88.));
+    assert_eq!(extent.height, content.height + 12.);
+    assert!(extent.height > item("scroller").node.height);
+    let horizontal = scene.row::<ScrollExtent>(id("wide")).unwrap().0;
+    assert!(horizontal.width > item("wide").node.width);
+    // The native label must draw the last letter at the far end of the scroll.
+    assert_eq!(horizontal.width, words("wide").width + 12.);
+}
+
+#[test]
+fn text_containers_keep_the_authored_target_and_name_in_the_engine() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::PropId;
+    use exact_scene::{Kind, Role};
+    for tag in [
+        "text", "p", "h1", "h2", "h3", "h4", "h5", "h6", "strong", "em",
+    ] {
+        let source = format!(
+            r#"component App:
+  state on = true
+  action flip:
+    on = !on
+  view:
+    column:
+      {tag} (on ? "Hello" : "Bye") id="title" testId="name" display="flex" width=144 height=48 pointerdown=flip
+"#
+        );
+        let plan = native(&source, "ios");
+        let outer = plan.node(NodesId(1));
+        assert_eq!(outer.handlers.len, 1);
+        assert!(node_bindings(&plan, &outer)
+            .any(|b| b.is_prop(PropId::Id) && b.direct_text(&plan) == Some("title")));
+        let (snapshot, scene) = crate::exact_runner::first_scene(plan, 320., 480.);
+        let id = snapshot.find_by_test_id("name").unwrap();
+        let outer = scene.item(id).unwrap();
+        assert_eq!(outer.node.kind, Kind::Box as u32, "{tag}");
+        assert_eq!(outer.children.len(), 1);
+        let role = match tag {
+            "p" => Role::Paragraph,
+            _ if tag.starts_with('h') => Role::Heading,
+            _ => Role::Text,
+        };
+        assert_eq!(scene.role(id), Some(role), "{tag}");
+        let name = if tag == "p" { "" } else { "Hello" };
+        assert_eq!(scene.name(id).as_deref(), Some(name), "{tag}");
+    }
+}
+
+#[test]
+fn text_containers_inline_flex_and_grid_scroll_without_an_extra_wrapper() {
+    for display in ["inline-flex", "grid"] {
+        let plan = native(
+            &format!(
+                r#"component App:
+  view:
+    column:
+      em "AB" width=80 height=80 display="{display}" overflow-x="scroll" overflow-y="hidden"
+"#
+            ),
+            "android",
+        );
+        assert_eq!(plan.nodes.len(), 3);
+        assert_eq!(plan.node(NodesId(1)).node_type, NodeType::ScrollView as u8);
+        assert_eq!(plan.node(NodesId(2)).node_type, NodeType::Text as u8);
+    }
+}
+
+#[test]
+fn text_containers_inline_flex_shares_a_line_in_block_flow() {
+    let source = r#"component App:
+  view:
+    view width=250:
+      text "A" testId="a" display="inline-flex"
+      text "B" testId="b" display="inline-flex"
+"#;
+    let (snapshot, scene) = crate::exact_runner::first_scene(native(source, "ios"), 320., 480.);
+    let item = |name| {
+        scene
+            .item(snapshot.find_by_test_id(name).unwrap())
+            .unwrap()
+            .node
+    };
+    let (a, b) = (item("a"), item("b"));
+    assert!(a.width > 0. && a.width < 20.);
+    assert_eq!((b.x, b.y), (a.x + a.width, a.y));
+    // The build's check of the first frame has a layout of its own.
+    contract::check(&contract::compile(source).unwrap()).unwrap();
+}
+
+#[test]
+fn text_containers_keep_inline_runs_in_a_paragraph_and_order_flex_items() {
+    let source = r#"component App:
+  view:
+    column:
+      text "A" testId="row" width=200 display="flex" justify-content="space-between":
+        strong "B"
+        em "C"
+      text testId="port" width=80 height=40 overflow-y="scroll":
+        strong "B"
+        em "C"
+"#;
+    let (snapshot, scene) = crate::exact_runner::first_scene(native(source, "macos"), 320., 480.);
+    let item = |test| scene.item(snapshot.find_by_test_id(test).unwrap()).unwrap();
+    let children = &item("row").children;
+    assert_eq!(children.len(), 3);
+    for (&id, name) in children.iter().zip(["A", "B", "C"]) {
+        assert_eq!(scene.name(id).as_deref(), Some(name));
+    }
+    let last = scene.item(children[2]).unwrap().node;
+    assert_eq!(last.x + last.width, 200.);
+    assert_eq!(item("port").children.len(), 1);
+}
+
+#[test]
+fn text_containers_give_the_words_every_style_that_draws_them() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::StyleId;
+    for container in [r#"display="flex""#, r#"overflow-x="auto""#] {
+        for (style, id) in [
+            (
+                r#"white-space="nowrap" text-fit="shrink 50%""#,
+                StyleId::Fit,
+            ),
+            ("-exact-allows-tightening=true", StyleId::AllowsTightening),
+            (
+                r#"-exact-content-transition="numeric""#,
+                StyleId::ContentTransition,
+            ),
+        ] {
+            let source = format!("component App:\n  view:\n    column:\n      text \"12\" width=80 height=40 {container} {style}\n");
+            let plan = native(&source, "ios");
+            let has =
+                |node| node_bindings(&plan, &plan.node(NodesId(node))).any(|b| b.is_style(id));
+            assert_eq!([has(1), has(2)], [false, true], "{container} {style}");
+        }
+    }
+}
+
+/// The line shrinks to the scrollport, as in a browser. A flex item keeps the width of its words.
+#[test]
+fn text_containers_shrink_a_line_to_the_scrollport() {
+    for (style, width) in [
+        (r#"overflow-x="auto" text-fit="shrink 50%""#, 80.),
+        (r#"overflow-x="auto" text-fit="none""#, 144.),
+        (
+            r#"overflow-x="auto" text-fit=(on ? "shrink 50%" : "none")"#,
+            144.,
+        ),
+        (
+            r#"overflow-x="auto" text-fit=(on ? "none" : "shrink 50%")"#,
+            80.,
+        ),
+        (r#"display="flex" text-fit="shrink 50%""#, 144.),
+    ] {
+        let source = format!("component App:\n  state on = false\n  view:\n    column:\n      text \"abcdefghijklmno\" testId=\"fit\" width=80 height=40 white-space=\"nowrap\" {style}\n");
+        let (snapshot, scene) =
+            crate::exact_runner::first_scene(native(&source, "macos"), 320., 480.);
+        let outer = scene
+            .item(snapshot.find_by_test_id("fit").unwrap())
+            .unwrap();
+        let words = scene.item(outer.children[0]).unwrap().node;
+        assert_eq!(words.width, width, "{style}");
+    }
+}
+
+#[test]
+fn text_containers_draw_and_observe_the_inner_text() {
+    use exact_core_plan::{node_bindings, BindingKey};
+    use exact_kernel_style::{PropId, StyleId};
+    use exact_plan::EventKind;
+    let source = r##"decoration found background-color="#ffe08a"
+atom note link="note:" color="#006600"
+
+component App:
+  state cut = false
+  state selected = ""
+  action check(truncated: bool):
+    cut = truncated
+  action remember(e: Selection):
+    selected = e.text
+  action open(e: AtomEvent):
+    selected = e.href
+  view:
+    column:
+      text "**Words**" display="flex" markup="markdown" decorations=TextDecorations(value="Words", spans=[TextDecorationSpan(name="found", start=0, end=2)])
+      text "Words" overflow="auto" text-shadow="0 1px 2px #000000" -webkit-text-stroke="2px #000000"
+      text "Words Words Words" display="grid" line-clamp=1 truncationchange=check
+      text "Words" overflow="auto" user-select="text" selectionchange=remember
+      text "[Words](note:1)" display="grid" markup="markdown" atoms="note" atomFaces=[] atompress=open
+"##;
+    let p = native(source, "macos");
+    for (node, prop) in [
+        (2, PropId::Markup),
+        (2, PropId::Decorations),
+        (2, PropId::DecorationStyles),
+        (10, PropId::Atoms),
+        (10, PropId::AtomStyles),
+        (10, PropId::AtomFaces),
+    ] {
+        assert!(
+            node_bindings(&p, &p.node(NodesId(node))).any(|b| b.is_prop(prop)),
+            "{prop:?}"
+        );
+    }
+    for row in [
+        StyleId::TextShadow,
+        StyleId::TextStrokeWidth,
+        StyleId::TextStrokeColor,
+    ] {
+        assert!(
+            node_bindings(&p, &p.node(NodesId(4))).any(|b| b.is_style(row)),
+            "{row:?}"
+        );
+    }
+    for (node, event) in [
+        (6, EventKind::Truncationchange),
+        (8, EventKind::Selectionchange),
+        (10, EventKind::Atompress),
+    ] {
+        assert!(
+            p.node(NodesId(node))
+                .handlers
+                .iter()
+                .any(|h| p.handler(h).event == event),
+            "{event:?}"
+        );
+    }
+}
+
+#[test]
+fn a_flex_or_grid_text_with_only_children_names_where_to_style_the_words() {
+    for (display, attr) in [
+        ("flex", r#"text-decoration="underline""#),
+        ("grid", "line-clamp=2"),
+        ("flex", r#"text-fit="shrink 50%""#),
+    ] {
+        let source = format!("component App:\n  view:\n    text display=\"{display}\" overflow=\"auto\" {attr}:\n      strong \"A\"\n");
+        let error = contract::compile(&source).err().expect(attr);
+        assert_eq!(error.id, "lower-attr-tag");
+        assert!(
+            error.message.contains(attr.split('=').next().unwrap())
+                && error.message.contains("child"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn svg_text_keeps_its_kind_with_a_display() {
+    let p = native("component App:\n  view:\n    svg width=100 height=50:\n      text \"A\" x=1 y=2 display=\"flex\"\n", "macos");
+    assert_eq!(p.node(NodesId(1)).node_type, NodeType::SvgText as u8);
+}

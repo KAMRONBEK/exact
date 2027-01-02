@@ -924,5 +924,5 @@ pub(super) fn written_row(style: &exact_core::style_ir::ComputedStyle) -> bool {
         style.flex_direction,
         FlexDirection::Row | FlexDirection::RowReverse
     ) && (style.written(StylePropId::FLEX_DIRECTION)
-        || style.display == Display::Flex && style.written(StylePropId::DISPLAY))
+        || style.display.blockified() == Display::Flex && style.written(StylePropId::DISPLAY))
 }

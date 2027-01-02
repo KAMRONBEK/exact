@@ -1348,7 +1348,7 @@ impl<'a> Lowerer<'a> {
             Err(e) => return Err(e),
         };
         self.swap_inside(&mut inside);
-        let mut next = 0;
+        let mut next = step.first_child;
         let depth = self.inherited_styles.len();
         if !step.carried.is_empty() {
             self.inherited_styles.push(step.carried);

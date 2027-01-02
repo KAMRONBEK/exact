@@ -190,6 +190,7 @@ pub fn archive_code(plan: &Plan) -> exact_plan::code_links::Archive {
         action_calls: calls_actions(plan),
         bottom_bar: exact_core_plan::has_bottom_bar(plan),
         fenced_sends: fenced_sends(plan),
+        inline_flex: layout::inline_flex(plan),
     }
 }
 
@@ -431,6 +432,10 @@ fn link_product<const EMIT: bool>(
     if any || has("style.order") {
         out.push_str(exact_plan::code_links::ITEM_ORDER);
     }
+    let inline_flex = layout::inline_flex(p);
+    if inline_flex {
+        out.push_str(exact_plan::code_links::INLINE_FLEX);
+    }
     if any || exact_core_plan::uses_safe_alignment(p) {
         out.push_str(exact_plan::code_links::SAFE_ALIGNMENT);
     }
@@ -626,7 +631,15 @@ fn link_product<const EMIT: bool>(
     let (layout, layout_mask) = if terminal_surface {
         ("Some(exact_core_layout::driver_terminal)", 0)
     } else {
-        driver(p, flex, grid, buttons, tier2, reach != Reach::Expressions)
+        driver(
+            p,
+            flex,
+            grid,
+            buttons,
+            tier2,
+            inline_flex,
+            reach != Reach::Expressions,
+        )
     };
     let uses_data = exact_core_plan::uses_data(p, used);
     let routes = match (p.router.is_some(), uses_data) {

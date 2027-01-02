@@ -1,7 +1,13 @@
 use super::*;
 
-pub(super) const DISPLAYS: [Display; 4] =
-    [Display::Block, Display::Flex, Display::None, Display::Grid];
+pub(super) const DISPLAYS: [Display; 4 + cfg!(exact_inline_flex) as usize] = [
+    Display::Block,
+    Display::Flex,
+    Display::None,
+    Display::Grid,
+    #[cfg(exact_inline_flex)]
+    Display::InlineFlex,
+];
 pub(super) const ALIGNS: &[Align] = &[
     Align::Start,
     Align::Center,

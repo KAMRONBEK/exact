@@ -21,7 +21,7 @@ pub(in super::super) fn material_row_in(
     };
     let resolve_auto_gap = |style: &exact_core::style_ir::ComputedStyle| {
         let gap_px = |raw| spacing(raw).unwrap_or_default().clamp(0.0, 10000.0);
-        match (style.display, style.flex_direction) {
+        match (style.display.blockified(), style.flex_direction) {
             (Display::Flex, FlexDirection::Row | FlexDirection::RowReverse) => gap_px(style.gap[1]),
             (Display::Flex, _) => gap_px(style.gap[0]),
             (Display::Grid, _) => gap_px(style.gap[0]).min(gap_px(style.gap[1])),

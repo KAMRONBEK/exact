@@ -2430,7 +2430,8 @@
         "block",
         "flex",
         "grid",
-        "none"
+        "none",
+        "inline-flex"
       ],
       "default": "block"
     },

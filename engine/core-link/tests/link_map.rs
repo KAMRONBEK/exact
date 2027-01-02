@@ -55,7 +55,7 @@ const PRODUCTS: [Product; 19] = [
     fixture!("grid"),
     fixture!("send"),
     fixture!("queued"),
-    // Its one node is a text marked as a grid: a measured leaf, which no grid solver lays out.
+    // A paragraph measures its runs together. A grid on one run needs no grid solver.
     fixture!("textgrid"),
     // A text that carries two properties as columns, one of them bound.
     fixture!("carried"),

@@ -57,7 +57,7 @@ pub(super) fn read(
             .and_then(|l| l.parent)
             .and_then(|p| core.with_row(p, |row| row.layout))
             .flatten()
-            .is_some_and(|p| matches!(p.display, Display::Flex | Display::Grid));
+            .is_some_and(|p| matches!(p.display.blockified(), Display::Flex | Display::Grid));
     let kind = NodeType::from_wire(site.node_type);
     let tint = paint.as_ref().is_some_and(|p| p.tint.is_some());
     let symbol = row
@@ -111,7 +111,7 @@ pub(super) fn read(
     };
     Inputs(
         own,
-        layout.is_some_and(|l| matches!(l.display, Display::Flex | Display::Grid)),
+        layout.is_some_and(|l| matches!(l.display.blockified(), Display::Flex | Display::Grid)),
         fixed,
     )
 }

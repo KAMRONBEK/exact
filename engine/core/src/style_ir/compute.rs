@@ -471,7 +471,10 @@ impl ComputedStyle {
         match self.overflow {
             [2 | 3, 0 | 1 | 4] | [0, 1] => true,
             [1 | 4, 2 | 3] | [1, 0] => false,
-            _ => self.display == Display::Flex && self.flex_direction == super::FlexDirection::Row,
+            _ => {
+                self.display.blockified() == Display::Flex
+                    && self.flex_direction == super::FlexDirection::Row
+            }
         }
     }
 
@@ -480,7 +483,7 @@ impl ComputedStyle {
     /// Content that is hidden at the left stays there.
     pub fn scrolls_left(&self) -> bool {
         use super::{Direction, FlexDirection};
-        let wraps_back = self.display == Display::Flex
+        let wraps_back = self.display.blockified() == Display::Flex
             && self.flex_direction == FlexDirection::Column
             && self.wrap == 2;
         !matches!(self.overflow[0], 1 | 4) && (self.direction == Direction::Rtl) != wraps_back

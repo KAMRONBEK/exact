@@ -1,3 +1,4 @@
 component App:
   view:
-    text "Grid" display="grid"
+    text:
+      text "Grid" display="grid"

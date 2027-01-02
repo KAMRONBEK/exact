@@ -117,7 +117,8 @@ impl CoreLayoutDriver {
                     style.flex_basis,
                 ];
                 let stacked = around.display == Display::Block
-                    || around.display == Display::Flex && around.flex_direction.is_column();
+                    || matches!(around.display, Display::Flex | Display::InlineFlex)
+                        && around.flex_direction.is_column();
                 given == [LengthValue::Auto; 4]
                     && style.flex_grow == 0.
                     && !style.is_scroll_container()

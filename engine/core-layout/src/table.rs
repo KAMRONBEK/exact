@@ -174,7 +174,10 @@ impl CoreLayoutDriver {
     fn table_context(&self, slot: SlotId) -> Option<Context> {
         let meta = self.nodes.find(&slot_key(slot))?;
         let own = || {
-            if matches!(meta.style.display, CoreDisplay::Flex | CoreDisplay::Grid) {
+            if matches!(
+                meta.style.display.blockified(),
+                CoreDisplay::Flex | CoreDisplay::Grid
+            ) {
                 Context::Items
             } else {
                 Context::Block
@@ -248,7 +251,10 @@ impl CoreLayoutDriver {
         })
         .any(|meta| {
             meta.kind == LayoutKind::TableCell
-                || matches!(meta.style.display, CoreDisplay::Flex | CoreDisplay::Grid)
+                || matches!(
+                    meta.style.display.blockified(),
+                    CoreDisplay::Flex | CoreDisplay::Grid
+                )
                 || self.fills_anonymous_cell(meta)
         })
     }

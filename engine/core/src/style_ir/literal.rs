@@ -374,6 +374,8 @@ pub fn value_in(
             "flex" => Display::Flex,
             "none" => Display::None,
             "grid" => Display::Grid,
+            #[cfg(exact_inline_flex)]
+            "inline-flex" => Display::InlineFlex,
             _ => return None,
         })),
         (P::FLEX_DIRECTION, Literal::Str(s)) => FlexDirection::from_word(s).map(V::FlexDirection),

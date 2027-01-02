@@ -34,14 +34,15 @@ pub(crate) fn record_scroll_box(
 /// A box whose tag adds only a role scrolls like a `column`. A `dialog`, a `label` and a
 /// `details` keep their view, because hosts give those tags a behavior of their own.
 fn requests_scroll((name, tag): (&str, &crate::tags::Tag), attrs: &[Attr]) -> bool {
-    let scrolls = |value| matches!(value, Some("auto" | "scroll"));
     let plain = crate::warnings::BOXES.contains(&name)
         || matches!(name, "blockquote" | "fieldset" | "ul" | "ol" | "li");
-    let popover = scrolls_by_default(attrs);
+    tag.node_type == NodeType::View && plain && declared_scroll(attrs, scrolls_by_default(attrs))
+}
+
+pub(crate) fn declared_scroll(attrs: &[Attr], popover: bool) -> bool {
+    let scrolls = |value| matches!(value, Some("auto" | "scroll"));
     let default = if popover { "auto" } else { "visible" };
-    tag.node_type == NodeType::View
-        && plain
-        && (popover || attrs.iter().any(|a| a.name.starts_with("overflow")))
+    (popover || attrs.iter().any(|a| a.name.starts_with("overflow")))
         && Overflow::declared(
             attrs,
             (default, default),

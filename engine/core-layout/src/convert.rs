@@ -261,6 +261,8 @@ impl CoreLayoutDriver {
         let display = match style.display {
             CoreDisplay::Block => Display::Block,
             CoreDisplay::Flex => Display::Flex,
+            #[cfg(exact_inline_flex)]
+            CoreDisplay::InlineFlex => Display::InlineFlex,
             CoreDisplay::None => Display::None,
             CoreDisplay::Grid => Display::Grid,
         };
