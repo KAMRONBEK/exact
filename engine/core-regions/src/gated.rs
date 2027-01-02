@@ -530,9 +530,11 @@ impl<G: Gate> Walk<'_, G> {
     ) -> Result<(), Trap> {
         let (forest, p) = (self.forest, self.p);
         let children = forest.tree.children(at);
-        let marked = super::LIST_MARKS
-            && self.windows
-            && children.len() > 1
+        let window_children = self.windows
+            && match children {
+                [only] => COMPONENT_CALLS && matches!(only.unpack(), Site::Slot(_)),
+                _ => super::LIST_MARKS && children.len() > 1,
+            }
             && matches!(at, Group::Node(id) if {
                 let node = p.node(NodesId(id));
                 node.node_type == exact_schema::NodeType::List as u8
@@ -543,13 +545,15 @@ impl<G: Gate> Walk<'_, G> {
                             && super::store::literal(&p.code_at(b.expr)) == Some((Opcode::Bool, 1))
                     })
             });
+        let marked = super::LIST_MARKS && window_children && children.len() > 1;
         if marked {
             self.holder = Some(prefix.len());
         }
         // An empty arm must still retire the children it had before.
-        // The window mounts its own children. Splitting here would number the
-        // footer after a loop that took no position in the outer render.
-        let parts = (!marked && (!children.is_empty() || matches!(at, Group::Arm(_))))
+        // The window owns the rows. Reusing the slot alone would skip its
+        // window hook and reconcile an empty slot against the mounted rows.
+        // A fixed footer also needs the window to count the rows before it.
+        let parts = (!window_children && (!children.is_empty() || matches!(at, Group::Arm(_))))
             .then(|| scope.siblings())
             .flatten();
         let split = parts.is_some();

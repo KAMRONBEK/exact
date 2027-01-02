@@ -573,6 +573,48 @@ component Feed(id: string, title: string):
 }
 
 #[test]
+fn shared_slot_rows_change_with_the_enclosing_region() {
+    let source = r#"component App:
+  state open = true
+  action flip:
+    open = !open
+  view:
+    column width=340 height=900:
+      if true:
+        column:
+          button (open ? "On" : "Off") press=flip testId="flip"
+          Feed(title="A"):
+            for d in range(3) key=d:
+              text `A ${d}`
+          Feed(title="B"):
+            for d in range(3) key=d:
+              text (open ? "Yes" : "No")
+component Feed(title: string):
+  slot
+  view:
+    column:
+      list height=144 listStyle="none" virtualized=true estimated-item-height=60:
+        children
+"#;
+    let open = |source: &str| {
+        let plan = contract::compile(source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        let mut engine = exact_core_engine::CoreEngine::new(&plan, 1, host(VIEWPORT)).unwrap();
+        engine.open("/").unwrap();
+        let mut scene = Snapshot::default();
+        present(&mut engine, &mut scene);
+        (engine, scene)
+    };
+    let (mut engine, mut scene) = open(source);
+    let node = find(&mut engine, "flip").unwrap();
+    assert_eq!(engine.post(Event::Press { node }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(&mut engine, &mut scene);
+    let (_, expected) = open(&source.replace("open = true", "open = false"));
+    assert_eq!(scene.tables(), expected.tables());
+}
+
+#[test]
 fn a_shared_list_keeps_state_in_the_rows_of_its_caller() {
     let source = r#"component App:
   state focus = ""
