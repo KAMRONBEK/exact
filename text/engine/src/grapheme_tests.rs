@@ -59,3 +59,31 @@ fn compact_bounds_match_explicit_across_ascii_crlf_and_unicode() {
         assert_eq!(boundaries(text), expected);
     }
 }
+
+#[test]
+fn the_first_multibyte_scalar_can_join_the_ascii_prefix() {
+    use crate::items::Flow;
+    for tail in ["…", "\u{301}a", "🏽🧑‍🚀", "\n\u{301}", "\u{20e3}", "🇦🇧🇨"] {
+        let text = "a".repeat(4096) + tail;
+        let mut work = crate::work::Work::scheduled(Default::default());
+        let flow = crate::work::finish(Flow::from_plain_text_steps(
+            &text,
+            text.chars().count(),
+            &mut work,
+        ));
+        let bounds = crate::work::finish(GraphemeBounds::for_flow(&flow, &mut work));
+        let GraphemeBounds::Explicit(rest) = &bounds else {
+            panic!()
+        };
+        assert!(rest.capacity() <= tail.chars().count() + 2);
+        let expected = boundaries(&text);
+        assert!(bounds.iter().eq(expected.iter().copied()));
+        for byte in 4094..=text.len() {
+            assert_eq!(bounds.contains(byte), expected.contains(&byte));
+            assert_eq!(
+                bounds.ceil(byte),
+                expected[expected.partition_point(|&b| b < byte)]
+            );
+        }
+    }
+}

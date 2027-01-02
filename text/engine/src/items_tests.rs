@@ -70,3 +70,22 @@ fn plain_text_chunks_preserve_scalar_offsets_and_the_paragraph_hash() {
             .eq(text.char_indices()));
     }
 }
+
+#[test]
+fn byte_indices_start_at_the_first_multibyte_cell() {
+    for at in [0, 1, 255, 256, 1023, 1024, 4096] {
+        let text = "a".repeat(at) + "é👍🏽" + &"b".repeat(4096 - at);
+        let flow = crate::work::finish(Flow::from_plain_text_steps(
+            &text,
+            text.chars().count(),
+            &mut Default::default(),
+        ));
+        assert_eq!(flow.indices.len(), text.len() - at);
+        for byte in 0..=text.len() + 1 {
+            assert_eq!(
+                flow.index(byte),
+                flow.cells.partition_point(|cell| cell.byte() < byte)
+            );
+        }
+    }
+}
