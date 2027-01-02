@@ -1026,6 +1026,30 @@ fn a_submenu_choice_can_close_the_panel_that_opened_the_menu() {
 }
 
 #[test]
+fn a_menu_joins_a_caption_column_beside_its_symbol() {
+    let page = PAGE.replace(
+        r#"button "Pin" press=pin aria-checked=low"#,
+        r#"button press=pin display="flex":
+          column:
+            text "Archive Folder"
+            text "Excludes this folder from updates."
+          image "symbol:archive" aria-hidden=true"#,
+    );
+    let mut display = open(&page);
+    let menu = press_open(&mut display);
+    assert_eq!(
+        rows(&menu),
+        [
+            "Save",
+            "-",
+            "Archive Folder Excludes this folder from updates."
+        ]
+    );
+    let row = menu.menu.rows[2].as_ref().unwrap();
+    assert!(menu.icons.contains_key(&row.node));
+}
+
+#[test]
 fn checked_command_keeps_its_symbol_and_name() {
     let page = PAGE.replace(
         r#"button "Pin" press=pin aria-checked=low"#,

@@ -52,6 +52,7 @@ fn menu_interaction_predicate_only_scans_when_a_provider_is_selected() {
         assert!(no_menus.contains("func bindButtonMenu"));
         hooks.select_menus(&mut plain, &mut sources, false, true, false);
         assert!(!plain.contains("BarPop"));
+        assert!(!plain.contains("SceneKind.image"));
         assert_eq!(
             sources,
             [crate::root().join("apple/swift/ButtonMenu.swift")]
@@ -501,7 +502,7 @@ fn list_menu_links_row_interactions() {
     use exact_core_plan::BindingKey;
     let source = include_str!("../../tests/gestures/list-menu/app.contract");
     let plan = contract::compile(source).unwrap();
-    for value in ["Archive", "symbol:sf/archivebox"] {
+    for value in ["Archive", "symbol:archive"] {
         let copies = plan
             .bindings
             .iter()

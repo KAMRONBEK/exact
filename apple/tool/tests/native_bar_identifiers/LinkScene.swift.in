@@ -1,5 +1,6 @@
 import UIKit
 
+@MainActor func liftPreview(_: some UIView, _: UInt32, _: NSObject) {}
 @MainActor
 func linkLiftParameters(_ scene: Snapshot, _ id: UInt32, _ view: UIView) -> UIDragPreviewParameters? {
   guard scene.hasOffer && id == 8 else { return nil }
@@ -28,7 +29,10 @@ struct ExactSceneHref {}
 let barMenuTap: UInt32 = 1 << 30
 struct ExactSceneImageSource { var kind: UInt32 }
 struct ExactSceneImageStyle { var tint: UInt32 }
-struct ExactSceneAuthored { var state: UInt32 }
+struct ExactSceneAuthored {
+  static let vertical: UInt32 = 16
+  var state: UInt32
+}
 struct ExactSceneInvocation {
   let target: UInt32
   var command: UInt32 = 6
@@ -36,7 +40,7 @@ struct ExactSceneInvocation {
 }
 struct ExactSceneContextMenu { var target: UInt32, menu_order: UInt32 = 0 }
 struct ExactSceneDialogPart { var owner: UInt32, part: UInt32 = 4, style: UInt32 = 0, preferred: UInt32 = 0 }
-enum SceneKind: UInt32 { case button, text, image }
+enum SceneKind: UInt32 { case button, text, image, box }
 struct ExactSceneNode {
   var node: UInt32, generation: UInt32 = 1, flags: UInt32 = 0, kind: UInt32 = 0
   var tier = 0, children_offset = 0, children_count = 0
@@ -96,17 +100,21 @@ final class Snapshot {
     if id == 20 { return .group }
     return id == 2 || id == 4 ? .menu : .none
   }
+  var captionColumn = false
+  var verticalCaption = true
   func node(_ id: UInt32) -> ExactSceneNode? {
     if id == 40 || id == 41 { return nil }
     let inert = id == 9 && previewInert || id == 2 && menuInert || id == 20 && sectionInert
     let flags: UInt32 = id == 18 ? SceneFlag.nativeContextMenu : inert ? SceneFlag.authoredInert : 0
     return ExactSceneNode(node: id, generation: id == 3 ? generation : id >= 30 ? dialogGeneration : 1,
-      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
+      flags: id == 3 && !enabled ? SceneFlag.disabled : flags, kind: id == 25 ? 3 : id == 14 ? 2 : id >= 12 && id != 16 ? 1 : 0)
   }
   func children(_ id: UInt32) -> [UInt32] {
     if id == 2 { return preview ? [9, 3, 4] : [3, 4] }
     if preview && id == 9 { return [16] }
     if id == 16 { return [12, 13] }
+    if id == 25 { return [12, 13] }
+    if id == 5 && captionColumn { return [25, 14] }
     if id == 3 { return decorated ? [14, 12, 13] : [12] }
     if palette {
       if id == 4 { return [20, 6] }
@@ -175,6 +183,7 @@ final class Snapshot {
         preferred: id == 9 && preview ? 1 : 0) as? T
     case .label: return explicitLabel(id) == nil ? nil : ExactSceneLabel() as? T
     case .authored:
+      if id == 25 { return ExactSceneAuthored(state: verticalCaption ? ExactSceneAuthored.vertical : 0) as? T }
       if id == 14 && symbolHidden { return ExactSceneAuthored(state: SceneState.hidden) as? T }
       if horizontal && palette && id == 20 && !hidden.contains(id) { return ExactSceneAuthored(state: SceneState.horizontalGroup) as? T }
       if palette && id == (center ? 8 : 5) { return ExactSceneAuthored(state: SceneState.checked) as? T }

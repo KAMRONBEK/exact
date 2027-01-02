@@ -1284,6 +1284,31 @@ impl<const SELECT: u32> Sites<SELECT> {
         let placed = carried_ref.is_some_and(carried::places_touch);
         #[cfg(not(all(exact_access_options, not(exact_host_appkit))))]
         let placed = false;
+        // A closed menu has no measured frames from which to read a caption's axis.
+        #[cfg(exact_native)]
+        if self.has_dialogs()
+            && (crate::native::UIKIT_BAR_MENUS || cfg!(exact_host_appkit))
+            && kind == Kind::Box
+            && row
+                .layout
+                .and_then(|l| l.parent)
+                .and_then(|id| self.site(core, id))
+                .is_some_and(|(kind, _)| matches!(kind, Kind::Button | Kind::Pressable))
+            && core.any_parent(row, |parent| {
+                parent
+                    .properties
+                    .carried()
+                    .is_some_and(|c| c.get(PropId::Popover as u16).is_some())
+            })
+        {
+            state.0 &= !exact_scene::state::VERTICAL;
+            if computed_style
+                .as_deref()
+                .is_some_and(|s| s.is_flex_column())
+            {
+                state.0 |= exact_scene::state::VERTICAL;
+            }
+        }
         if authored.is_some() || state.0 != 0 || placed {
             #[cfg(exact_native)]
             if (cfg!(any(exact_host_appkit, exact_bar_groups)) || crate::native::UIKIT_BAR_MENUS)
