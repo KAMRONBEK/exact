@@ -686,10 +686,10 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
-    /// Whether the rows of `node` are saved, for the general solver to go on from.
+    /// Whether the general solver can go on from the rows that `node` saved, in `space`.
     #[inline]
-    pub fn has_rows(&self, node: NodeKey) -> bool {
-        self.state.bookmarks.get(&node).is_some()
+    pub fn has_rows(&self, node: NodeKey, space: &ConstraintSpace) -> bool {
+        self.state.has_rows(node, space)
     }
 
     /// Whether `fragment`, which `prev` placed for `node`, holds a layout that a boundary has

@@ -245,6 +245,34 @@ fn a_scroller_records_what_it_asked_an_edited_row() {
     }
 }
 
+/// An edit makes one row higher, and the next turn gives the list a new width. None of the rows that
+/// the list saved is as wide, so the fast path lays them out as in a resize without an edit. The
+/// general solver asks one question less of each row.
+#[test]
+#[cfg(debug_assertions)]
+fn a_scroller_of_a_new_width_lays_out_its_rows_as_before_an_edit() {
+    let asked = [FEW, 40].map(|count| {
+        let mut title = flex(FlexDirection::Column);
+        (title.flex_grow, title.flex_basis) = (1., LengthValue::Percent(0.));
+        let rows = (0..count).map(|_| {
+            let image = node(sized(px(40.), px(40.)), vec![]);
+            let lines = [1, 2].map(|words| text(style(Display::Block), words));
+            let title = node(title.clone(), lines.into());
+            node(flex(FlexDirection::Row), vec![image, title])
+        });
+        let list = node(placed(320., 60.), rows.collect());
+        let root = node(window(200.), vec![list, text(style(Display::Block), 1)]);
+        let edits = [Edit::Window(300), Edit::Text(6, 20), Edit::Window(290)];
+        QUESTIONS.take();
+        assert_fresh(root, &edits);
+        QUESTIONS.take()
+    });
+    let of_more_rows = |turn: usize| asked[1][turn] - asked[0][turn];
+    assert_eq!(of_more_rows(3), of_more_rows(1));
+    // The edit itself goes on from the saved rows.
+    assert_eq!(of_more_rows(2), 0);
+}
+
 /// Rows of several kinds, edited, restyled, added, taken out and moved, in a scroller that gets
 /// other sizes.
 fn random_rows(seed: u64) {
@@ -288,7 +316,7 @@ fn random_rows(seed: u64) {
         let at = random.below(rows.len());
         let [row, inside] = rows[at];
         let words = |row: [usize; 2], words| Edit::Text(row[1], words);
-        edits.push(match random.below(26) {
+        edits.push(match random.below(29) {
             20 | 21 => port_height(random.of(&[30., 60., 90.])),
             22 | 23 => {
                 // At the end, or moved from there.
@@ -304,6 +332,7 @@ fn random_rows(seed: u64) {
                 next += 2;
                 Edit::AtOnce(added)
             }
+            26..=28 => Edit::Window(random.of(&[290, 305, 320])),
             24 | 25 if rows.len() > 3 => {
                 rows.remove(at);
                 Edit::AtOnce(vec![Edit::Remove(inside), Edit::Remove(row)])
