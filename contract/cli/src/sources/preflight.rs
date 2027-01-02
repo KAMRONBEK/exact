@@ -709,10 +709,10 @@ impl Loader<'_, '_> {
                 self.edge_errors.extend(errors);
             }
         }
-        let mut scripts = Vec::new();
+        let (mut scripts, mut refused) = (Vec::new(), Vec::new());
         if let Some(module) = data_module.filter(|_| primary) {
             match self.load_data_packages(module, target, Some(manifest)) {
-                Ok(files) => scripts = files,
+                Ok(found) => (scripts, refused) = found,
                 Err(errors) => self.edge_errors.extend(errors),
             }
         }
@@ -738,9 +738,8 @@ impl Loader<'_, '_> {
         });
         // The whole program needs the declarations of every arm.
         let judged = target.filter(|_| selected.is_none());
-        let select_scripts = matches!(target, Some("linux" | "windows"))
-            && selected.is_some()
-            && !scripts.is_empty();
+        let select_scripts =
+            super::data::selects_scripts(target) && selected.is_some() && !scripts.is_empty();
         let (mut written, mut placements) = self.calls(
             &mut imports,
             primary,
@@ -769,8 +768,19 @@ impl Loader<'_, '_> {
         self.imports = imports;
         #[cfg(feature = "ts-imports")]
         if let Some(run) = run.as_ref().filter(|_| select_scripts) {
-            self.select_script(&scripts, &compiled, &mut written, run);
+            let client = manifest.data_actor();
+            self.select_script(
+                &scripts,
+                &compiled,
+                &mut written,
+                run,
+                &mut refused,
+                &client,
+            );
         }
+        let refused = refused.into_iter().next();
+        self.edge_errors
+            .extend(refused.map(|refused| refused.error));
         #[cfg(feature = "ts-imports")]
         if target == Some("web") && !scripts.is_empty() {
             self.select_page_script(&scripts, &compiled, &manifest.json, &mut written, &mut run);

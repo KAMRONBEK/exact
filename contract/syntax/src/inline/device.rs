@@ -24,6 +24,19 @@ pub fn reads_device(r: &ResourceDecl) -> bool {
     device_fact(r) && r.gate.is_none()
 }
 
+/// Remove each `exactPage` resource that nothing in `file` reads.
+pub fn drop_unread_pages(file: &mut File) {
+    let reads = crate::scope::reads(file);
+    for Component {
+        name, resources, ..
+    } in &mut file.components
+    {
+        resources.retain(|r| {
+            r.source != "exactPage" || !reads_device(r) || reads.resource(name, &r.name)
+        });
+    }
+}
+
 /// The root's name for child `component`'s device-fact resource `name`:
 /// one for every instance, as the answer is. `@` cannot appear in an
 /// authored identifier.

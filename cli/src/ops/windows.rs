@@ -395,6 +395,7 @@ fn compile_in(
     };
     let app_code = stage::check_app_code(root, exact_library_build::Host::Windows, &plan)?;
     let mut app = api::describe(root, dev)?;
+    app.script = super::linux::has_script(&map, &plan);
     if let Some(code) = app_code.as_ref().filter(|c| c.used) {
         if portable && root.join("app.swift").is_file() {
             return Err("app.swift needs the Swift runtime DLLs beside the program. Choose a folder for --out so the release includes them.".into());

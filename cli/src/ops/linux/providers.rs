@@ -291,7 +291,7 @@ pub(super) fn describe(
     app_code: Option<&exact_library_build::DesktopAppCode>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
-    let actor = super::actor::sources(root, plan)?;
+    let actor = super::actor::sources(map, plan)?;
     // Compiled code that answers every source leaves the crate without a call.
     let package = package.filter(|_| app_code.is_none_or(|code| !code.script_sources.is_empty()));
     if let Some(name) = package {
@@ -311,7 +311,7 @@ pub(super) fn describe(
     if script {
         let omit = if sources.camera {
             "a module that uses the camera"
-        } else if actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+        } else if actor.is_empty() && !super::kept_secrets(map, plan).is_empty() {
             "kept secrets, or name the sources that use them in `dataActor` in app.json"
         } else {
             ""
@@ -382,9 +382,9 @@ pub(super) fn window(
     if root.join("app.ibc").exists() || package.is_some() {
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
-    let actor = super::actor::sources(root, plan)?;
+    let actor = super::actor::sources(map, plan)?;
     let compiled_store = !script && app_code.is_some_and(|code| code.services.secrets);
-    if !compiled_store && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+    if !compiled_store && actor.is_empty() && !super::kept_secrets(map, plan).is_empty() {
         return Err(format!("To use {uses} on Linux, omit kept secrets, or name the sources that use them in `dataActor` in app.json.").into());
     }
     let module = script

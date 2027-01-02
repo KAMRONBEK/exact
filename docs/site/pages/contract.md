@@ -242,6 +242,27 @@ component App:
 
 A build for Android leaves out the first text. If the function also takes a value of the running app, the build keeps both sides, even when the function does not use that value.
 
+A condition also decides which functions of [`app.ts`](typescript.md) a build needs. Here only iOS calls `lastBackup`:
+
+```contract
+type Page = { platform: string }
+
+component Backup:
+  resource label = lastBackup() as shape string
+  view:
+    text label
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "ios":
+        Backup()
+      text "Inbox"
+```
+
+A Linux or Windows build leaves out `lastBackup` and the package calls and secrets that only it uses, such as `setAppBadge()`, which a desktop refuses in `app.ts`. Import these calls by name: if one function that stays reads an `import * as` name, every call through that name counts. Name the functions of your own files too: after `import * as helpers from './helpers'`, every package call and secret in `app.ts` and its files counts. If nothing in `app.ts` is left, the app runs no script, and a Linux app takes [signed updates](platforms/linux.md#signed-updates) as one without `app.ts` does.
+
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
 ```text
