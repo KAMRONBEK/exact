@@ -1355,6 +1355,8 @@ mod sizes;
 #[path = "components_families.rs"]
 mod families;
 
+#[path = "components_ids_tests.rs"]
+mod ids;
 #[path = "components_verdicts.rs"]
 mod verdicts;
 

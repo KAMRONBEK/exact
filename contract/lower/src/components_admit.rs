@@ -26,7 +26,7 @@ mod ids;
 #[path = "components_sites.rs"]
 mod sites;
 pub(crate) use ids::names_elsewhere;
-use ids::needs_expanded_ids;
+use ids::RepeatedIds;
 use sites::{site_step, SiteStep};
 
 /// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
@@ -167,6 +167,7 @@ fn use_contexts<'a>(
     untyped_actions: &BTreeMap<&str, Signatures<'_>>,
     boxed: &dyn Fn(&str) -> bool,
     around: &Around<'_>,
+    repeated: Option<&RepeatedIds<'_>>,
     strict: bool,
     root_plain: bool,
     scrollers: &BTreeSet<&str>,
@@ -270,6 +271,10 @@ fn use_contexts<'a>(
                     (None, Some("unproved_tint"))
                 } else if at.pinned && caller_mode.is_some_and(|reads| reads(name)) {
                     (None, Some("caller_mode"))
+                } else if repeated
+                    .is_some_and(|ids| ids.in_call(file, name, args, caller, &shadowed))
+                {
+                    (None, Some("repeated-id"))
                 } else if !guard_ok {
                     (None, Some("open-guard"))
                 } else if holds_page(children) {
@@ -485,30 +490,6 @@ impl<'a> Around<'a> {
             _ => false,
         })
     }
-
-    /// Whether the component `name`, or the `children` of its call, can name an element of the
-    /// dialog around the call or have one that the dialog names.
-    fn reads_dialog(&self, file: &File, name: &str, args: &[Attr], children: &[Node]) -> bool {
-        let tied = |name: &str, args: &[Attr]| match &self.mounted {
-            None => self.tied.contains(name),
-            Some(naming) => naming.get(name).is_some_and(|props| {
-                !(props.as_ref())
-                    .is_some_and(|p| components_empty::passes(file, name, args, p, |_| false))
-            }),
-        };
-        let places = |a: &Attr| match &self.mounted {
-            None => a.name == "id" || ID_REFS.contains(&a.name.as_str()),
-            Some(_) => {
-                ID_REFS.contains(&a.name.as_str())
-                    && !matches!(untyped(&a.value), Expr::Str(s, _) if s.is_empty())
-            }
-        };
-        tied(name, args)
-            || Node::walk(children).any(|n| {
-                attrs_of(n).any(places)
-                    || matches!(n, Node::Use { name, args, .. } if tied(name, args))
-            })
-    }
 }
 
 pub(crate) struct Prepared {
@@ -647,7 +628,6 @@ pub(crate) fn prepare_with_expanded_tier(
             inline_edits.insert(component);
         }
     }
-    let keep_ids = needs_expanded_ids(file, expanded);
     // The classes that give a button the native look, or `None` when some class is placed.
     let native = file
         .styles
@@ -696,6 +676,11 @@ pub(crate) fn prepare_with_expanded_tier(
     let mut candidates = BTreeMap::new();
     let mut images = BTreeMap::new();
     let web = options.web_target.then_some(options.web_mounted_references);
+    // Native hosts and mounted references look for the element when the command runs.
+    let repeated = (web == Some(false))
+        .then(|| RepeatedIds::new(file))
+        .flatten();
+    let writes_repeated = |c: &Component| repeated.as_ref().is_some_and(|ids| ids.in_body(c));
     let panels = std::cell::LazyCell::new(|| crate::components_frames::panel_parts(file));
     let around = std::cell::LazyCell::new(|| Around::new(file, !options.android_target, web));
     let signatures = std::cell::LazyCell::new(|| {
@@ -757,6 +742,8 @@ pub(crate) fn prepare_with_expanded_tier(
             Err("has-host-or-ambient-decls")
         } else if !c.tasks.is_empty() && !c.supports_frame_tasks(keeps_task(c)) {
             Err("task-needs-inline-owner")
+        } else if writes_repeated(c) {
+            Err("repeated-id")
         } else if stateless && typed && display_only(c, classes.is_some()) {
             Ok((false, Signatures::new()))
         } else if inline_edits.contains(&c.name) {
@@ -797,7 +784,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 file,
                 &options.declared_views,
                 &family_tokens,
-                (keep_ids, strict, keyed.contains(c.name.as_str())),
+                (strict, keyed.contains(c.name.as_str())),
                 &style_map,
             )
             .and_then(|inputs| {
@@ -899,7 +886,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 file,
                 &options.declared_views,
                 &family_tokens,
-                (keep_ids, strict, false),
+                (strict, false),
                 &style_map,
             ) {
                 // The body's label would include text that the caller's value hides.
@@ -1093,6 +1080,7 @@ pub(crate) fn prepare_with_expanded_tier(
             &untyped_actions,
             &boxed,
             &around,
+            repeated.as_ref(),
             strict,
             false,
             scrollers,
@@ -1150,6 +1138,7 @@ pub(crate) fn prepare_with_expanded_tier(
                         &untyped_actions,
                         &boxed,
                         &around,
+                        repeated.as_ref(),
                         strict,
                         true,
                         scrollers,
