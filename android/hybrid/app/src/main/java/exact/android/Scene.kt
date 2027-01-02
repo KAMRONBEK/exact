@@ -990,6 +990,7 @@ class SceneState : SlotOwner() {
                 (LINE_INKS && oldLineInks != node.lineInks) ||
                 oldLineHeight != node.lineHeight ||
                 oldTextAlign != node.textAlign
+            if (LINE_INKS && !isNew && (textChanged || oldParent != node.parentId)) invalidateUnderlines(node)
             if (isNew ||
                 (INLINE_PARAGRAPHS && childrenChanged && node.kind == KIND_TEXT) ||
                 textChanged ||

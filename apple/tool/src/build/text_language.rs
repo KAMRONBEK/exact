@@ -1,9 +1,11 @@
 //! The functions through which the Swift code of both hosts reads the language and line colours of a text.
 
 pub const AUTO_UNDERLINE: &str = r#"typealias DecorationMetrics = Float
+@inline(__always) func adaptiveUnderline(_: Float) -> Bool { false }
 @inline(__always) func strokeWidth(_ width: Float) -> Float { width }
 @inline(__always) func readOffset(_: inout Float, _: ExactTextLineInk) {}
-@inline(__always) func markOffset(_: Float, _: inout [NSAttributedString.Key: Any]) {}
+@inline(__always) func readUnderlines(_: inout Float, _: SessionView, _: Snapshot, _: UInt32) {}
+@inline(__always) func markOffset(_: Float, _: inout [NSAttributedString.Key: Any], colour: (UInt32, UInt32) -> Any) {}
 "#;
 
 pub fn underline_offset(plan: &exact_plan::Plan) -> bool {
@@ -11,6 +13,7 @@ pub fn underline_offset(plan: &exact_plan::Plan) -> bool {
     plan.bindings
         .unique_iter()
         .any(|b| b.is_style(exact_schema::StyleId::TextUnderlineOffset))
+        || exact_core_plan::underlines_children(plan)
 }
 
 pub(super) fn link_ink(
@@ -55,6 +58,24 @@ let exact_snapshot_text_language = exact_images_snapshot_text_language
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn an_underline_around_text_links_the_painter_without_a_colour_or_distance() {
+        for (parent, linked) in [
+            (r#"column text-decoration="underline""#, true),
+            (r#"button text-decoration="underline""#, true),
+            (r#"text text-decoration="underline""#, true),
+            (r#"column text-decoration="none""#, false),
+            ("column", false),
+        ] {
+            let plan = contract::compile(&format!(
+                "component App:\n  view:\n    {parent}:\n      text \"Word\" font-size=30 text-decoration=\"underline\"\n"
+            ))
+            .unwrap();
+            assert_eq!(super::underline_offset(&plan), linked, "{parent}");
+            assert_eq!(exact_core_plan::decoration_ink(&plan), linked, "{parent}");
+        }
+    }
+
     #[test]
     fn only_an_outline_or_coloured_decoration_links_the_line_reader() {
         for (ink, linked) in [

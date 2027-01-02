@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 mod dials;
+mod lines;
 mod platform_paint;
 mod steps;
 mod uniform;

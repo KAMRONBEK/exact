@@ -302,6 +302,23 @@ fn a_line_colour_follows_the_scheme_and_leaves_the_other_line_to_the_letters() {
 
 #[test]
 #[cfg(any(exact_text_line_ink, not(exact_native)))]
+fn a_plain_underline_on_a_parent_sends_its_size_and_the_start_of_the_inner_line() {
+    for kind in ["column", "button"] {
+        let body = format!(
+            r#"      {kind} testId="owner" font-size=48 text-decoration=(on ? "underline" : "none"):
+        text "Read" testId="text" font-size=20 text-decoration="underline"
+"#
+        );
+        let outer = frames_of("owner", "", &body);
+        assert_eq!(outer[0].font_size, 48.);
+        assert_eq!(outer.map(|n| n.text_flags & 4), [4, 0, 4]);
+        let inner = frames_of("text", "", &body);
+        assert_eq!(inner.map(|n| n.underlines_again), [true, false, true]);
+    }
+}
+
+#[test]
+#[cfg(any(exact_text_line_ink, not(exact_native)))]
 fn a_text_says_that_it_underlines_again_what_a_text_around_it_underlines() {
     let inner = frames_of(
         "text",

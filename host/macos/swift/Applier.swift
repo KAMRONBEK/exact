@@ -403,6 +403,7 @@ extension SessionView {
       for row in revision.scroll_extents { scrollExtentDirty.insert(row.node) }
       for row in revision.clips { extentTriggers.insert(row.node) }
       if !extentTriggers.isEmpty { markScrollAncestors(extentTriggers) }
+      includeUnderlinedText(&set, moved: &placementOnly, snapshot)
       addGlyphTextTouched(&set, revision)
       addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
@@ -1470,6 +1471,8 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func includeUnderlinedText<T>(_: inout T, moved _: inout T, _: Snapshot) {
+}
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}

@@ -22,6 +22,12 @@ import kotlin.math.ceil
 import kotlin.math.floor
 import kotlin.math.roundToInt
 
+internal fun SceneNode.captionTint(color: Int): Int {
+    if (!isDisabled) return color
+    val alpha = ((color ushr 24) * 0.38f).roundToInt()
+    return (alpha shl 24) or (color and 0xffffff)
+}
+
 internal fun ExactCanvasView.isStackedVideo(node: SceneNode) =
     VIDEO_ALPHA && node.kind == KIND_VIDEO && videoPaint?.stacked?.invoke(node, null, 0f, 0f) == true
 
@@ -369,15 +375,12 @@ internal class CanvasPrimitives(
     ) {
         val caption = scene.buttonCaption(node)
         val symbol = caption.symbol
-        fun tint(part: SceneNode): Int {
-            val color = captionInk(node, part, fallbackInk)
-            val alpha = (color ushr 24) * (if (node.isDisabled) 0.38f else 1f)
-            return (alpha.roundToInt() shl 24) or (color and 0xffffff)
-        }
+        fun tint(part: SceneNode) = node.captionTint(captionInk(node, part, fallbackInk))
         val menu = SELECT_MENUS && scene.isSelect(node.id) && !node.isFieldBare
         if (menu) canvas.drawArrow(node, wPx, hPx, density, fillPaint.apply { color = tint(node) })
         val face = caption.face ?: symbol ?: return
         val paint = measurer.drawPaintFor(face, tint(face))
+        val lines = linesFor(scene, face, fallbackInk).forCaption(node)
         val hints = if (menu) besideArrow(node) else node.fieldHints
         val packed = hints?.traits ?: 0
         val placement = packed and 7
@@ -412,7 +415,7 @@ internal class CanvasPrimitives(
                 val y = if (placement == 3) topY + size + spacing else topY
                 val x = alignedX(textWidth)
                 val baseline = y - paint.ascent()
-                canvas.drawInkedLine(face, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
+                canvas.drawInkedLine(lines, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val y = if (placement == 3) topY else topY + textHeight + spacing
@@ -436,7 +439,7 @@ internal class CanvasPrimitives(
             if (label.isNotEmpty()) {
                 val x = if (leading) left + size + spacing else left
                 val baseline = midY - (paint.ascent() + paint.descent()) / 2f
-                canvas.drawInkedLine(face, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
+                canvas.drawInkedLine(lines, x, baseline, textWidth, paint, density) { canvas.drawText(label, x, baseline, paint) }
             }
             if (symbol != null) {
                 val x = if (leading) left else left + textWidth + spacing
@@ -740,7 +743,7 @@ internal class CanvasPrimitives(
             if (node.singleLineState == 1) return false
             val color = if (node.hasTextColor) node.textColor else fallbackInk
             if (fitsLine(node, measurer.drawPaintFor(node, color), wPx)) return false
-            obtainLayout(node, wPx, color) { node.text }
+            obtainLayout(node, wPx, color, scene, fallbackInk) { node.text }
         }
         return node.singleLineWidthPx > wPx + LINE_ROUNDING_PX
     }
@@ -773,14 +776,14 @@ internal class CanvasPrimitives(
                 val left = lineLeft(node, wPx)
                 val baseline = leading(node, drawPaint) - drawPaint.ascent()
                 scene.drawInk(node, canvas, drawPaint, density) {
-                    canvas.drawInkedLine(node, left, baseline, node.singleLineWidthPx, drawPaint, density) {
+                    canvas.drawInkedLine(linesFor(scene, node, fallbackInk), left, baseline, node.singleLineWidthPx, drawPaint, density) {
                         canvas.drawText(node.text, left, baseline, drawPaint)
                     }
                 }
                 return
             }
         }
-        val layout = obtainLayout(node, wPx, color) { node.text }
+        val layout = obtainLayout(node, wPx, color, scene, fallbackInk) { node.text }
         val shiftPx = textLeading(node, layout)
         val save = if (shiftPx != 0f) canvas.save() else -1
         if (save >= 0) canvas.translate(0f, shiftPx)
@@ -789,14 +792,17 @@ internal class CanvasPrimitives(
     }
 
     /** The lines that [drawTextFast] shows. [at] receives where they begin in the box of the text. */
-    inline fun linesOf(node: SceneNode, fallbackInk: Int, at: (Float, Float) -> Unit): StaticLayout {
+    inline fun linesOf(
+        node: SceneNode, fallbackInk: Int, scene: SceneState? = null, at: (Float, Float) -> Unit,
+    ): StaticLayout {
         val edges = node.fieldHints
         val box = (if (edges == null) node.width else node.width - edges.left - edges.right).coerceAtLeast(0f) * density
         val color = if (node.hasTextColor) node.textColor else fallbackInk
         val single = node.singleLineState == 1 ||
             node.singleLineState == 0 && fitsLine(node, measurer.drawPaintFor(node, color), box)
         // A pixel more keeps a single line from wrapping. The layout can put it at either end of this width.
-        val layout = obtainLayout(node, if (single) node.singleLineWidthPx + 1f else box, color) { node.text }
+        val width = if (single) node.singleLineWidthPx + 1f else box
+        val layout = obtainLayout(node, width, color, scene, fallbackInk) { node.text }
         at(if (single) lineLeft(node, box) - layout.getLineLeft(0) else 0f, textLeading(node, layout))
         return layout
     }
@@ -820,6 +826,8 @@ internal class CanvasPrimitives(
         node: SceneNode,
         wPx: Float,
         color: Int,
+        scene: SceneState? = null,
+        fallbackInk: Int = color,
         content: () -> CharSequence,
     ): StaticLayout {
         val widthInt = ceil(wPx).toInt().coerceAtLeast(1)
@@ -837,7 +845,7 @@ internal class CanvasPrimitives(
         }
         val source = content()
         val plain = if (source is String) node.layoutText(source) else source
-        val text = node.inked(plain, density)
+        val text = inked(plain, scene, node, fallbackInk)
         if (INLINE_CONTROLS) drawPaint.density = density
         // Without an ellipsis, setMaxLines still wraps. Give nowrap text its natural width and clip the ink.
         val lineWidth = if (node.cutsLine) {

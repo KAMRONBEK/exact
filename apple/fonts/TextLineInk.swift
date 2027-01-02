@@ -5,7 +5,7 @@
 #endif
 
 struct TextLineInk: Hashable {
-  fileprivate struct Pair: Hashable {
+  struct Pair: Hashable {
     let light, dark: UInt32
   }
 
@@ -30,6 +30,7 @@ struct TextLineInk: Hashable {
 
   @MainActor mutating func resolve(_ host: SessionView, _ scene: Snapshot, _ id: UInt32) {
     self = TextLineInk(scene, id)
+    readUnderlines(&metrics, host, scene, id)
     guard underline != nil || through != nil else { return }
     let ink = platformLines(host, scene, id)
     guard ink.count == 2 else { return }
@@ -45,7 +46,7 @@ struct TextLineInk: Hashable {
   fileprivate func mark(
     _ attrs: inout [NSAttributedString.Key: Any], colour: (UInt32, UInt32) -> Any
   ) {
-    markOffset(metrics, &attrs)
+    markOffset(metrics, &attrs, colour: colour)
     if let underline { attrs[.underlineColor] = colour(underline.light, underline.dark) }
     if let through { attrs[.strikethroughColor] = colour(through.light, through.dark) }
   }
@@ -67,7 +68,7 @@ struct TextLineInk: Hashable {
   #else
     var changesWithAppearance: Bool {
       underline?.light != underline?.dark || through?.light != through?.dark
-        || outline?.light != outline?.dark
+        || outline?.light != outline?.dark || adaptiveUnderline(metrics)
     }
 
     func mark(_ attrs: inout [NSAttributedString.Key: Any], dark: Bool) {
@@ -76,8 +77,7 @@ struct TextLineInk: Hashable {
   #endif
 }
 
-@inline(__always) private func platformLines<T>(_: T, _: Snapshot, _: UInt32) -> [(UInt32, UInt32)?]
-{ [] }
+@inline(__always) func platformLines<T>(_: T, _: Snapshot, _: UInt32) -> [(UInt32, UInt32)?] { [] }
 
 func initialLineInk(_: CGColor.Type) -> TextLineInk { .init() }
 
