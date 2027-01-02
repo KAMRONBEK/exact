@@ -59,7 +59,8 @@ fn span_bit(span: Span, words: usize) -> (usize, u64) {
 }
 
 pub(super) struct Sharing<'a> {
-    pub(super) request_arms: BTreeSet<u32>,
+    /// The arms that own a request, a mutation or a task of an inlined call.
+    work_arms: BTreeSet<u32>,
     thunks: &'a [Thunk],
     by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
     thunk_spans: Vec<u64>,
@@ -93,6 +94,14 @@ pub(super) struct SharingMeter {
 }
 
 impl<'a> Sharing<'a> {
+    /// Whether an arm in `region`, or `region` itself, owns work of an inlined call.
+    pub(super) fn owns_work(&self, region: &Node) -> bool {
+        Node::walk(std::slice::from_ref(region)).any(|n| {
+            matches!(n, Node::When { tag, .. } | Node::Each { tag, .. }
+                | Node::Match { tag, .. } | Node::MatchArms { tag, .. } if self.work_arms.contains(tag))
+        })
+    }
+
     pub fn new(ex: &'a contract_syntax::Expanded) -> Self {
         let thunks = &ex.thunks;
         let mut by_inst_span =
@@ -119,10 +128,9 @@ impl<'a> Sharing<'a> {
         let max_bucket = by_inst_span.values().map(Vec::len).max().unwrap_or(0);
         Self {
             svg_fold: SvgFold::default(),
-            request_arms: ex
-                .requests
-                .values()
-                .filter_map(|(owner, _)| match owner {
+            work_arms: (ex.requests.values().map(|(owner, _)| owner))
+                .chain(ex.visit_tasks.iter().map(|(owner, ..)| owner))
+                .filter_map(|owner| match owner {
                     Owner::Arm { tag, .. } => Some(*tag),
                     _ => None,
                 })

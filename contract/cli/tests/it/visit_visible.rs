@@ -271,28 +271,23 @@ fn a_route_can_run_a_task_in_its_visit_but_a_child_needs_state() {
 }
 
 #[test]
-fn screen_task_remedies_name_the_missing_state_or_option() {
+fn a_screen_runs_a_task_without_state_or_with_scheduling_options() {
     let empty = SCREEN
         .replace("  state beats = 0\n", "")
         .replace("    beats = beats + 1", "    nav = push(nav, \"/\")")
         .replace("text `${beats}`", "text \"Reader\"");
-    for (source, remedy) in [
-        (empty, "declare a `state` in `Reader`"),
-        (
-            SCREEN.replace("1000, beat", "1000, beat, wait=idle"),
-            "`wait=`",
-        ),
-        (
-            SCREEN.replace("1000, beat", "1000, beat, tolerance=50"),
-            "`tolerance=`",
-        ),
+    assert_eq!(refusals(&empty, "ios"), [vec![], vec![]]);
+    let option = |option: &str| SCREEN.replace("1000, beat", &format!("1000, beat, {option}"));
+    for source in [
+        empty,
+        option("wait=update"),
+        option("wait=idle, max=500"),
+        option("tolerance=50"),
     ] {
-        let error = contract::compile(&source).unwrap_err();
-        assert_eq!(error.id, "syntax-child-request-place");
-        assert!(error.message.contains(remedy), "{error}");
-        // A host that runs no such task gives the same remedy.
-        let host = refusals(&SCREEN.replace("when visitVisible()", "mount"), "tvos");
-        for said in [&error.message, &host[0][0].2] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!((plan.root_timers(), plan.timers.len()), (0, 1), "{source}");
+        for errors in refusals(&source.replace("when visitVisible()", "mount"), "tvos") {
+            let said = &errors[0].2;
             for step in ["Move the task and the state that it uses to the root component, `provide` them there", "with `inject` (`contract vocab task`)"] {
                 assert!(said.contains(step), "{said}");
             }
@@ -463,14 +458,13 @@ fn the_timer_remedy_distinguishes_a_visit_mount_from_a_child_frame() {
         let nested = page.replace("    Clock()", "    column:\n      Clock()");
         for (source, can_keep) in [(page, true), (nested, false)] {
             let with_option = source.replace("1000, beat", "1000, beat, tolerance=50");
-            let error = contract::compile(&with_option).unwrap_err();
-            assert_eq!(error.id, "syntax-child-request-place", "{error}");
-            assert!(error.message.contains("root component"), "{error}");
-            assert_eq!(
-                error.message.contains("remove `tolerance=`"),
-                can_keep,
-                "{error}"
-            );
+            let kept = contract::compile(&with_option);
+            assert_eq!(kept.is_ok(), can_keep, "{kept:?}");
+            if let Err(error) = kept {
+                assert_eq!(error.id, "syntax-child-request-place", "{error}");
+                assert!(error.message.contains("root component"), "{error}");
+                assert!(!error.message.contains("remove `tolerance=`"), "{error}");
+            }
             let result = contract::compile(&source);
             if can_keep {
                 assert_eq!(result.unwrap().timers.len(), 1);
@@ -513,7 +507,37 @@ component Card(id: string):
             "    text `${note}${shown}`\n",
             "    column:\n      text note\n      if note != \"\":\n        Hint()\n\ncomponent Hint:\n  state shown = false\n  action show:\n    shown = true\n  task later mount:\n    after(3000, show)\n  view:\n    text `${shown}`\n",
         );
-    for source in [source, &nested] {
+    // A screen that a provider presents stands in a loop of its own.
+    let provider = SCREEN
+        .replace("  reader \"/\" Reader\n", "  home \"/\" Home:\n    reader \"/reader\" Reader\n")
+        .replace("component Reader:", "component Home:\n  state draft = 1\n  provide:\n    draft = draft\n  view:\n    text \"Home\"\n\ncomponent Reader:\n  inject:\n    draft: number")
+        .replace("${beats}", "${beats}${draft}")
+        .replace("when visitVisible()", "mount");
+    for errors in refusals(&provider, "tvos") {
+        let screen = |e: &(_, _, String)| e.2.contains("a task in a component on a route screen");
+        assert!(errors.iter().any(screen), "{errors:?}");
+    }
+    // Beside the routes, a saved plan has to tell the call from a screen.
+    let routed = nested
+        .replace(
+            "component App:",
+            "routes nav:\n  home \"/\" Home\n\ncomponent App:",
+        )
+        .replace(
+            "    column:\n      Card(",
+            "    main:\n      outlet\n      Card(",
+        )
+        + "\ncomponent Home:\n  view:\n    text \"Home\"\n";
+    let by_route = routed.replace("key=selected", "key=top(nav).id");
+    // A child that no definition can keep mounts its timer in the arm around it.
+    let expanded = by_route.replace(
+        "component Hint:\n",
+        "component Hint:\n  mutation saved as shape string\n",
+    );
+    assert_ne!(expanded, by_route);
+    let plan = contract::compile(&expanded).unwrap();
+    assert!(plan.component_uses.iter().any(|u| plan.visit_timers(u.def)));
+    for source in [source, &nested, &routed, &by_route, &expanded] {
         assert_eq!(refusals(source, "tvos"), [vec![], vec![]], "{source}");
     }
 }

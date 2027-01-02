@@ -899,11 +899,18 @@ pub(super) fn lift(
         // A status belongs to the key. Only an answer needs the row's place in the view.
         renamed = renamed.with_resources(asked);
     }
+    // A keyed call has one row, so a request finds an earlier answer without the view's index.
+    let index = row.as_ref().and_then(|row| row.index.clone());
+    let only = (index.iter().filter(|_| keyed))
+        .map(|index| (index.clone(), Expr::Number(0.0, span)))
+        .collect();
+    let mut first = Subst::new(&only, ctx.records);
     let mut resources = Vec::new();
     for r in c.resources.iter().filter(|r| owned.contains_key(&r.name)) {
         let (mut args, mut pages) = super::subst::subst_request(r, &mut renamed);
         for arg in &mut args {
             hold_lets(arg, &ctx.lets);
+            *arg = subst_expr(arg, &mut first);
         }
         if let Some(pages) = &mut pages {
             hold_lets(&mut pages.next, &ctx.lets);
@@ -911,7 +918,8 @@ pub(super) fn lift(
         let own = r
             .gate
             .as_ref()
-            .map(|g| with_lets(subst_expr(g, &mut renamed), &ctx.lets));
+            .map(|g| with_lets(subst_expr(g, &mut renamed), &ctx.lets))
+            .map(|g| subst_expr(&g, &mut first));
         let gate = gated(&shown, own, span);
         let mut lifted = ResourceDecl {
             name: owned[&r.name].clone(),
@@ -942,16 +950,10 @@ pub(super) fn lift(
             lifted.placeholder = None;
         }
         let reads = lifted.request_reads();
-        if let Some(index) = row.as_ref().and_then(|row| row.index.as_ref()) {
-            if reads.contains(index) {
-                let message = if keyed {
-                    format!("Keyed resource `{}` cannot read an answer from the same call. Use the call's props, its own state, the status of a resource declared above it or a value from the root.", r.name)
-                } else {
-                    format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name)
-                };
-                ctx.refuse("syntax-child-request-state", message, r.span);
-                return None;
-            }
+        if index.as_ref().is_some_and(|index| reads.contains(index)) {
+            let message = format!("Row resource `{}` needs a key and inputs from the row item or the root. Use the item instead of the row index or another row answer.", r.name);
+            ctx.refuse("syntax-child-request-state", message, r.span);
+            return None;
         }
         let read = reads.into_iter().find(|id| framed.contains(id));
         if let Some(state) = read {
@@ -1213,7 +1215,6 @@ pub(super) fn lift_tasks(
     child: &mut Subst<'_, Expr>,
     span: crate::Span,
     routed: bool,
-    visit_mount: bool,
     ctx: &mut Ctx<'_>,
 ) -> Option<Vec<Action>> {
     let shown = placement(ctx, span).filter(|_| !routed);
@@ -1227,13 +1228,9 @@ pub(super) fn lift_tasks(
         let task = &timer.name;
         let page = ctx.route_entry.is_some();
         let mut frame = String::new();
-        if visit_mount || (framed_row(ctx) && c.frame_blocker().is_none()) {
-            let condition = if visit_mount {
-                "To run tasks on this visit"
-            } else {
-                "If this call can keep a component frame"
-            };
-            frame = format!(" {condition}, {}.", c.frame_task_steps());
+        if framed_row(ctx) && c.frame_blocker().is_none() {
+            let steps = c.frame_task_steps();
+            frame = format!(" If this call can keep a component frame, {steps}.");
         }
         let rule = match page {
             true => format!("`{name}` owns task `{task}`, which cannot run on this route screen. Move the task and the state that it uses to the root component, `provide` them there and take them in `{name}` with `inject` (`contract vocab task`)."),

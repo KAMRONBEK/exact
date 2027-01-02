@@ -640,3 +640,137 @@ test('a constant key scopes the child timer to each preview', async () => {
     await show('Waiting');
   });
 }, 30000);
+
+const feed = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/keyed-feed.contract', import.meta.url), 'utf8');
+const posts = feed
+  .replace('  resource post = feed(user.name) when current(user)\n', '')
+  .replace('      text `', `      Posts(name=user.name, ready=current(user))
+
+component Posts(name: string, ready: bool):
+  resource post = feed(name) when ready
+  view:
+    text \``)
+  .replace('${user.name}', '${name}');
+for (const [form, source] of Object.entries({
+  'its own call': feed,
+  'a child': posts,
+  'a child through a view let': posts.replace('      Posts(name=user.name,', '      let who = user.name\n      Posts(name=who,'),
+})) test(`a keyed request asks with the answer of an earlier one in ${form}`, async () => {
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.addInitScript(() => {
+      // Let even a cancelled read deliver its response.
+      const fetch = window.fetch;
+      window.asked = [];
+      window.fetch = (url, options) => {
+        if (!String(url).startsWith('https://notes.example/')) return fetch(url, options);
+        return new Promise(resolve => asked.push({
+          path:new URL(url).pathname,
+          signal:options.signal,
+          finish:body => resolve(Response.json(body)),
+        }));
+      };
+    });
+    await page.goto('https://app.test/');
+    const answer = (i, body) => page.evaluate(args => asked[args.i].finish(args.body), {i, body});
+    const asks = paths => page.waitForFunction(
+      paths => JSON.stringify(asked.map(a => a.path)) === JSON.stringify(paths), paths);
+    const live = () => page.evaluate(() => asked.flatMap((a, i) => a.signal.aborted ? [] : [i]));
+    const paths = ['/user/a', '/user/b'];
+    // The key changes while the first read waits.
+    await click('A');
+    await click('B');
+    await asks(paths);
+    expect(await live()).toEqual([1]);
+    await answer(0, {name:'old'});
+    await answer(1, {name:'bo'});
+    paths.push('/feed/bo');
+    await asks(paths);
+    // The key changes while the second read waits.
+    await click('A');
+    paths.push('/user/a');
+    await asks(paths);
+    expect(await live()).toEqual([1, 3]);
+    await answer(2, {title:'late'});
+    await show('|-');
+    // Both answer. The second asks again only for another answer of the first.
+    await answer(3, {name:'al'});
+    paths.push('/feed/al');
+    await asks(paths);
+    await answer(4, {title:'hello'});
+    await show('al|hello');
+    await click('Again');
+    paths.push('/user/a');
+    await asks(paths);
+    await answer(5, {name:'al'});
+    await show('al|hello');
+    await click('Again');
+    paths.push('/user/a');
+    await asks(paths);
+    await answer(6, {name:'ann'});
+    paths.push('/feed/ann');
+    await asks(paths);
+    await answer(7, {title:'new'});
+    await show('ann|new');
+    // The key changes after both, and closing leaves no request either.
+    await click('B');
+    paths.push('/user/b');
+    await asks(paths);
+    await show('|-');
+    await click('Close');
+    await answer(8, {name:'bo'});
+    await asks(paths);
+    expect((await live()).includes(8)).toBe(false);
+  });
+}, 30000);
+
+test('a keyed task without state fires once and ends with its key', async () => {
+  const source = `component App:
+  state id = 1
+  state open = true
+  state fired = ""
+  action next:
+    id = id + 1
+  action toggle:
+    open = !open
+  action done(n: number):
+    fired = \`\${fired}\${n}\`
+  view:
+    column:
+      button "Next" press=next
+      button "Toggle" press=toggle
+      text \`fired \${fired}\` testId="fired"
+      if open:
+        Card(id=id, done=done) key=id
+component Card(id: number, done: action(number)):
+  action end:
+    done(id)
+  task later mount:
+    after(3000, end)
+  view:
+    text "card"
+`;
+  await exerciseSource(source, [[], ['--dev']], async (page, {click}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    await page.goto('https://app.test/');
+    const fired = async text => expect(await page.getByTestId('fired').textContent()).toBe('fired ' + text);
+    await page.clock.runFor(1000);
+    await click('Next');
+    await page.clock.runFor(2999);
+    await fired('');
+    await page.clock.runFor(1);
+    await fired('2');
+    await page.clock.runFor(9000);
+    await fired('2');
+    await click('Next');
+    await page.clock.runFor(1000);
+    await click('Toggle');
+    await page.clock.runFor(4000);
+    await fired('2');
+    await click('Toggle');
+    await page.clock.runFor(2999);
+    await fired('2');
+    await page.clock.runFor(1);
+    await fired('23');
+  });
+}, 30000);

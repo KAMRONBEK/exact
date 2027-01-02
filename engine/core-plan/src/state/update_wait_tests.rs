@@ -1,5 +1,10 @@
 use super::*;
-use crate::{boot_linked, Constraints, PlanRef, DYNAMIC};
+use crate::{boot_linked, Constraints, Links, PlanRef};
+
+const DYNAMIC: Links = Links {
+    property_mask: crate::DYNAMIC.property_mask | crate::COMPONENTS,
+    ..crate::DYNAMIC
+};
 
 const UPDATE: &str = r#"component App:
   state tick = 0
@@ -16,18 +21,38 @@ const UPDATE: &str = r#"component App:
     text `${label} ${tick}`
 "#;
 
+/// The same tasks, with the waiting one in a component called with `key=`.
+fn keyed() -> String {
+    let source = UPDATE
+        .replace(
+            "  task joined mount:\n    every(10, observe, wait=update)\n",
+            "",
+        )
+        .replace(
+            "    text `",
+            "    column:\n      Card(seen=observe) key=\"one\"\n      text `",
+        );
+    source
+        + "component Card(seen: action):\n  task joined mount:\n    every(10, seen, wait=update)\n  view:\n    text \"card\"\n"
+}
+
 #[test]
 fn appkit_admits_only_the_update_wait() {
-    let plan = contract::compile(UPDATE).unwrap();
+    for source in [UPDATE, &keyed()] {
+        appkit_admits_only_the_update_wait_in(source);
+    }
+}
+
+fn appkit_admits_only_the_update_wait_in(source: &str) {
+    let plan = contract::compile(source).unwrap();
     let report = DYNAMIC.admit_appkit(&plan).unwrap();
     assert!(report.missing.is_empty(), "{:?}", report.missing);
     assert_eq!(report.used.get("timers.wait.2"), Some(&1));
-    for wait in ["frame", "scrollend", "idle"] {
-        let other =
-            contract::compile(&UPDATE.replace("wait=update", &format!("wait={wait}"))).unwrap();
+    for option in ["wait=frame", "wait=scrollend", "wait=idle", "tolerance=5"] {
+        let other = contract::compile(&source.replace("wait=update", option)).unwrap();
         assert!(
             !DYNAMIC.admit_appkit(&other).unwrap().missing.is_empty(),
-            "{wait}"
+            "{option}"
         );
     }
     for host in [
@@ -46,8 +71,9 @@ fn appkit_admits_only_the_update_wait() {
     }
 }
 
-fn mounted() -> crate::Session<true, { u32::MAX }> {
-    let plain = contract::compile(&UPDATE.replace(", wait=update", "")).unwrap();
+/// The session, and the rows of the waiting timer and the other one.
+fn mounted(source: &str) -> (crate::Session<true, { u32::MAX }>, [usize; 2]) {
+    let plain = contract::compile(&source.replace(", wait=update", "")).unwrap();
     let mut session = boot_linked::<true, { u32::MAX }>(
         &plain,
         1,
@@ -58,13 +84,15 @@ fn mounted() -> crate::Session<true, { u32::MAX }> {
     )
     .unwrap();
     // Isolate the scheduler from the build host's admission rules.
-    PlanRef::make_mut(&mut session.plan).timers[0].wait = 2;
-    session
+    let timers = &mut PlanRef::make_mut(&mut session.plan).timers;
+    let joined = timers.iter().position(|t| t.interval_ms == 10).unwrap();
+    timers[joined].wait = 2;
+    (session, [joined, 1 - joined])
 }
 
 #[test]
 fn virtual_advance_observes_every_nominal_beat_even_with_a_frozen_revision() {
-    let mut session = mounted();
+    let (mut session, _) = mounted(UPDATE);
     let _frozen = session.take_revision().unwrap();
     assert!(session.visit_due(100., |session, at, _| {
         session.advance(at - session.now()).unwrap();
@@ -77,16 +105,22 @@ fn virtual_advance_observes_every_nominal_beat_even_with_a_frozen_revision() {
 
 #[test]
 fn update_wait_tracks_pending_and_in_flight_layout_without_holding_other_timers() {
-    let mut session = mounted();
+    for source in [UPDATE, &keyed()] {
+        update_wait_tracks_layout_in(source);
+    }
+}
+
+fn update_wait_tracks_layout_in(source: &str) {
+    let (mut session, [joined, normal]) = mounted(source);
     assert_eq!(
         session.due_for_clock(true),
-        Some((12., crate::Due::Timer(1)))
+        Some((12., crate::Due::Timer(normal)))
     );
     session.advance(15.).unwrap();
     let start = session.take_revision().unwrap();
     assert!(
         session.visit_clock_due(15., true, true, |session, at, due| {
-            assert_eq!((at, due), (12., crate::Due::Timer(1)));
+            assert_eq!((at, due), (12., crate::Due::Timer(normal)));
             assert_eq!(
                 session.run_due_at(true, 15.).unwrap(),
                 [exact_plan::SlotsId(1)]
@@ -105,7 +139,7 @@ fn update_wait_tracks_pending_and_in_flight_layout_without_holding_other_timers(
         session.run_due_at(true, 15.).unwrap(),
         [exact_plan::SlotsId(0)]
     );
-    assert_eq!(session.due(), Some((20., crate::Due::Timer(0))));
+    assert_eq!(session.due(), Some((20., crate::Due::Timer(joined))));
     let observed = session.take_revision().unwrap();
     session.acknowledge(observed.epoch).unwrap();
     session.advance(5.).unwrap();
