@@ -466,6 +466,9 @@ test "the focus action moves the focus on":
     let out = run_fixture(EDITS, "test \"lost\":\n  type \"off\" \"x\"\n");
     let why = &out.findings[0].message;
     assert!(why.contains("the target did not receive focus"), "{why}");
+    let out = run_fixture(EDITS, "test \"locked\":\n  type \"locked\" \"x\"\n");
+    let why = &out.findings[0].message;
+    assert!(why.contains("the field is read-only"), "{why}");
 }
 
 #[test]
@@ -492,11 +495,44 @@ fn a_picker_of_a_phone_takes_no_focus() {
 }
 
 #[test]
+fn append_uses_the_value_set_on_focus_and_keeps_a_password_out_of_the_record() {
+    let out = run_fixture(
+        r#"component App:
+  state value = ""
+  state complete = false
+  action fill:
+    value = "start"
+  action edit(text: string):
+    value = text
+    complete = text == "start-end"
+  view:
+    input type="password" value=value focus=fill input=edit aria-label="Password" testId="pwd"
+"#,
+        r#"test "finish the password":
+  type "pwd" "-end" append
+  expect state complete == true
+"#,
+    );
+    assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
+    assert_eq!(
+        out.result["tests"][0]["inputs"],
+        serde_json::json!(["open /", r#"type pwd "•••""#])
+    );
+}
+
+#[test]
 fn an_edit_that_moves_the_focus_replays() {
     let dir = Dir::fresh().unwrap();
     std::fs::write(dir.0.join("app.contract"), EDITS).unwrap();
     let mode = CompileMode::Authored;
-    let source = "test \"edits\"\n  type \"first\" \"a\"\n  type \"day\" \"2026-02-30\" expect refusal\n  type \"day\" \"2026-10-10\"\n";
+    let source = r#"test "boot":
+  expect state closed == false
+test "edits":
+  type "off" "x" expect refusal
+  type "first" "a"
+  type "day" "2026-02-30" expect refusal
+  type "day" "2026-10-10"
+"#;
     let test = parse(&dir.0, source, mode).unwrap();
     run(
         &dir.0,
@@ -505,6 +541,35 @@ fn an_edit_that_moves_the_focus_replays() {
         mode,
         |client, result| {
             assert!(result.failures.is_empty(), "{result:?}");
+            let steps = &test[1].steps;
+            // The field disables itself. No control retains the focus.
+            let boot = client.checkpoint();
+            run_step(client, &steps[0])?;
+            let disabled = client.checkpoint();
+            assert_ne!(disabled, boot);
+            assert!(matches!(call(client, Op::Reopen(disabled))?, Answer::Url(_)));
+            assert!(matches!(
+                call(client, Op::TestValue("closed".into()))?,
+                Answer::TestValue(Ok(crate::api::TestValue::Bool(true)))
+            ));
+            assert!(matches!(call(client, Op::Reopen(boot))?, Answer::Url(_)));
+            assert!(matches!(
+                call(client, Op::TestValue("closed".into()))?,
+                Answer::TestValue(Ok(crate::api::TestValue::Bool(false)))
+            ));
+            run_step(client, &steps[1])?;
+            let before = client.checkpoint();
+            run_step(client, &steps[2])?;
+            let refused = client.checkpoint();
+            assert_ne!(before, refused);
+            assert!(matches!(call(client, Op::Reopen(refused))?, Answer::Url(_)));
+            assert!(matches!(
+                call(client, Op::TestFocus("day".into()))?,
+                Answer::TestFocus(Ok(true))
+            ));
+            assert!(matches!(call(client, Op::TestValue("log".into()))?,
+                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "F;a;f;D;"));
+            run_step(client, &steps[3])?;
             let after = client.checkpoint();
             assert!(matches!(
                 call(client, Op::Reopen(after.clone()))?,

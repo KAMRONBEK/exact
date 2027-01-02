@@ -590,11 +590,23 @@ fn expect_refusal_preserves_checkpoint_and_reopen_state() {
                 "{result:?}"
             );
             let before = client.checkpoint();
-            // CommitRefused steps leave the checkpoint unchanged.
+            // The first attempt moves focus even though the date is refused.
             run_step(client, &steps[0])?;
-            assert_eq!(client.checkpoint(), before);
+            let focused = client.checkpoint();
+            assert_ne!(focused, before);
+            assert!(matches!(
+                call(client, Op::Reopen(focused.clone()))?,
+                Answer::Url(_)
+            ));
+            assert!(matches!(
+                call(client, Op::TestFocus("day".into()))?,
+                Answer::TestFocus(Ok(true))
+            ));
+            // With no focus change or write, a refusal leaves the checkpoint alone.
+            run_step(client, &steps[0])?;
+            assert_eq!(client.checkpoint(), focused);
             run_step(client, &steps[1])?;
-            assert_eq!(client.checkpoint(), before);
+            assert_eq!(client.checkpoint(), focused);
             // Dropped step leaves state unchanged and replays cleanly.
             run_step(client, &steps[2])?;
             assert!(matches!(

@@ -278,6 +278,12 @@ pub enum Event {
         node: Node,
         key: String,
     },
+    /// Append this text to the value the field shows after focus in an authored test.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Append {
+        node: Node,
+        text: String,
+    },
     /// Reveal a mounted target in an authored test without activating it.
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Reveal {

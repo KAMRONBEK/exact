@@ -554,12 +554,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         event: &mut Event,
         writes: &mut Vec<Write>,
-        #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
+        #[cfg(exact_engine_development)] mut detail: Option<&mut Detail>,
     ) -> Verdict {
         #[cfg(exact_engine_development)]
-        if let Event::Text { node, .. } | Event::Paste { node, .. } = event {
-            if let Some(verdict) = self.authored_edit_focus(*node, writes) {
+        if let Event::Text { node, .. } | Event::Append { node, .. } | Event::Paste { node, .. } =
+            event
+        {
+            if let Some(verdict) = self.authored_edit_focus(*node, writes, detail.as_deref_mut()) {
                 return verdict;
+            }
+            // Record the whole replacement, as for an ordinary text edit.
+            if let Event::Append { node, text } = event {
+                *event = Event::Text {
+                    node: *node,
+                    text: match self.authored_append(*node, text) {
+                        Ok(value) => value,
+                        Err(verdict) => return verdict,
+                    },
+                };
             }
         }
         let Some(session) = &mut self.session else {
@@ -599,6 +611,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Module { event, payload } => self.authored_module_event(event, payload, writes),
             #[cfg(all(not(exact_core_no_std), not(exact_engine_development)))]
             Event::Pick { .. } => Verdict::AppRefused,
+            #[cfg(not(any(exact_core_product, exact_core_no_std)))]
+            Event::Append { .. } => Verdict::AppRefused,
             #[cfg(not(any(exact_core_product, exact_core_no_std, exact_engine_development)))]
             Event::Key { .. }
             | Event::Reveal { .. }

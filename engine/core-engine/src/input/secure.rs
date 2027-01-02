@@ -15,6 +15,11 @@ pub(crate) enum SecureEdit {
 #[cfg(any(exact_native, exact_engine_development))]
 pub(crate) fn mask(event: &mut Event) -> SecureEdit {
     match event {
+        #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+        Event::Append { text, .. } => {
+            text.clear();
+            return SecureEdit::Text;
+        }
         Event::Text { text, .. }
         | Event::Paste { text, .. }
         | Event::Field {
@@ -86,7 +91,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 action: FieldAction::Change(_),
             } => *node,
             #[cfg(not(any(exact_core_no_std, exact_core_product)))]
-            Event::Key { node, .. } => *node,
+            Event::Key { node, .. } | Event::Append { node, .. } => *node,
             Event::Shown { input, .. } => return self.secure(input),
             #[cfg(exact_native)]
             Event::Native {

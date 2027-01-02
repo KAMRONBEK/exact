@@ -127,18 +127,20 @@ function select(host,watch,target){
 }
 // The browser draws the list of a `select` and the picker of a date outside the page, so the choice
 // is made in the page.
-// Returns why it cannot be made, or `false` for another element.
-async function choose(host,watch,{target,text}){
-  const node=host.node(target),list=node.localName==='select';
-  if(!list&&!/^(date|time|datetime-local|range)$/.test(node.type))return false;
-  // The `focus` handler can change the value, its limits, the options or the control itself.
+function focusChoice(host,watch,{target}){
+  const node=host.node(target);
+  if(node.localName!=='select'&&!/^(date|time|datetime-local|range)$/.test(node.type))return false;
+  // A focus action can replace the control with one that has the same test ID.
+  exactGesture.choice=node;
   node.focus();
-  // The browser takes the focus from a control that is now disabled, hidden or inert as it renders.
-  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
-  if(document.activeElement!==node)return 'the target did not receive focus';
+  return true;
+}
+function choose(host,watch,{target,text}){
+  const node=exactGesture.choice;
+  if(document.activeElement!==node||host.node(target)!==node)return 'the target did not receive focus';
   if(node.readOnly)return 'the field is read-only';
   const send=()=>['input','change'].forEach(type=>node.dispatchEvent(new Event(type,{bubbles:true})));
-  if(!list){
+  if(node.localName!=='select'){
     const before=node.value;
     node.value=text;
     if(node.value!==text||node.validity.rangeUnderflow||node.validity.rangeOverflow){
@@ -295,8 +297,8 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     }],
     // A field can cancel the browser's edit and make its own, so its `input` is no proof.
     type:['beforeinput',async(point,{target,text,append,refused})=>{
-      const before=append?await evaluate(`${surface}.node(${JSON.stringify(target)}).value`):'';
       await enter(target,append?'moveToEndOfDocument':'selectAll');
+      const before=append?await evaluate(`${surface}.node(${JSON.stringify(target)}).value`):'';
       await typeText(text);
       if(refused)await evaluate(surface+'.delivery?.finish()');
       else await observe('type',{test_id:target,text:before+text});
@@ -385,16 +387,24 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     }
     if(!('x' in point))fail(point.disabled??point.reason,point.missing);
     if(!step.offer&&step.mouse!==false&&form!=='pinch')await mouse('mouseMoved',point);
-    const chosen=form==='type'?await page(choose,step):false;
-    if(chosen)fail(chosen);
-    if(chosen===false)await perform(point,{...step,fail});
+    const choice=form==='type'&&await page(focusChoice,step);
+    if(choice){
+      // Read the value, limits and options from the revision presented after focus.
+      await observe('gesture');
+      const reason=await page(choose,step);
+      if(reason){
+        await evaluate('exactGesture()');
+        if(refused)return;
+        fail(reason);
+      }
+    }else await perform(point,{...step,fail});
     await observe('gesture');
     const {received,refusal}=await evaluate('exactGesture()');
     if(form==='drop'&&refused){
       if(received)fail('the element took the offer');
       return;
     }
-    if(!received&&chosen===false)fail(form==='drop'?'the element does not take this offer':'the browser sent no `'+type+'` to the element');
+    if(!received&&!choice)fail(form==='drop'?'the element does not take this offer':'the browser sent no `'+type+'` to the element');
     if(refused&&!refusal)fail('the app accepted the input');
     if(refusal&&!refused)fail('the app refused the input: '+refusal);
   };

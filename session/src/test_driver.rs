@@ -1017,13 +1017,12 @@ fn drive(
                     why
                 }
             })?;
-            let text = if *append {
-                let current = read_text(client, node, target)?;
-                format!("{current}{text}")
+            let text = text.clone();
+            if *append {
+                Event::Append { node, text }
             } else {
-                text.clone()
-            };
-            Event::Text { node, text }
+                Event::Text { node, text }
+            }
         }
         Step::Emit {
             target,

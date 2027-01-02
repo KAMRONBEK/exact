@@ -296,10 +296,12 @@ impl<E: crate::Carries + Resolved + Provenance> State<E> {
             Cause::Event(Event::Press { node } | Event::MousePress { node, .. }) => Input::Press {
                 target: label(*node),
             },
-            Cause::Event(Event::Text { node, text }) => Input::Type {
-                target: label(*node),
-                text: recorded(text),
-            },
+            Cause::Event(Event::Text { node, text } | Event::Append { node, text }) => {
+                Input::Type {
+                    target: label(*node),
+                    text: recorded(text),
+                }
+            }
             Cause::Event(Event::Paste { node, text }) => Input::Paste {
                 target: label(*node),
                 text: recorded(text),

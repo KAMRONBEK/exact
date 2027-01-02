@@ -1058,20 +1058,17 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let turns = self.engine.turns(self.turns());
         let moved = !turns.is_empty();
         for turn in turns {
-            let refused = turn.verdict == Verdict::CommitRefused;
-            let unchanged = refused
+            // A refused edit can follow a committed focus transfer in the same turn.
+            let detail = self.engine.read_engine().detail(turn.index);
+            let unchanged = turn.verdict == Verdict::CommitRefused
+                && turn.writes.is_empty()
+                && turn.released.is_empty()
+                && turn.cancelled.is_empty()
+                && !detail.is_some_and(|d| d.focus_changed)
                 && matches!(&turn.cause, Cause::Event(event) if !matches!(event, Event::Clock { .. }));
             let entry = match turn.cause {
                 Cause::Open(url) => Entry::Open(url),
-                Cause::Event(_)
-                    if self
-                        .engine
-                        .read_engine()
-                        .detail(turn.index)
-                        .is_some_and(|d| d.secure_input) =>
-                {
-                    Entry::SecureInput
-                }
+                Cause::Event(_) if detail.is_some_and(|d| d.secure_input) => Entry::SecureInput,
                 Cause::Event(Event::Clock { .. })
                     if matches!(admitted, Some((_, Entry::StreamChange))) =>
                 {

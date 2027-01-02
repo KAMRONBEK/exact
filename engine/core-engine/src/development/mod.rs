@@ -52,6 +52,8 @@ fn mount(row: &TextNode, style: &Reader<'_>) -> Mount {
 pub struct Detail {
     /// The cause omits secure text and cannot be replayed.
     pub secure_input: bool,
+    /// The focus moved before the edit, even if the edit itself was refused.
+    pub focus_changed: bool,
     /// The test id of the node the input was aimed at.
     pub target: Option<String>,
     /// The action the node's handler for the input names.
@@ -776,6 +778,38 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         })
     }
 
+    /// Read the editor after the focus or paste handler. The text a test can
+    /// inspect is masked for a password, so it cannot supply the prefix.
+    fn append_to_field(&self, id: SlotId, data: &str) -> Result<String, Verdict> {
+        let row = self
+            .session
+            .as_ref()
+            .unwrap()
+            .reader()
+            .get(id)
+            .ok_or(Verdict::Dropped)?;
+        let mut text = row
+            .properties
+            .owned(StringProperty::Value)
+            .map_err(|_| Verdict::CommitRefused)?
+            .unwrap_or_default();
+        text.push_str(data);
+        Ok(text)
+    }
+
+    pub(super) fn authored_append(&self, node: u32, data: &str) -> Result<String, Verdict> {
+        let (session, id) = self.mounted_node(node).ok_or(Verdict::Dropped)?;
+        if matches!(
+            self.view.sites.site(session.core(), id),
+            Some((Kind::Field, _))
+        ) {
+            return self.append_to_field(id, data);
+        }
+        let mut text = self.texts(node)?.concat();
+        text.push_str(data);
+        Ok(text)
+    }
+
     pub(super) fn authored_text(
         &mut self,
         id: exact_core::SlotId,
@@ -820,14 +854,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
         }
         let (text, input_type) = if paste {
-            // The clipboard handler can have replaced the value read before it ran.
-            let row = self.session.as_ref().unwrap().reader().get(id);
-            let props = row.as_ref().map_or(props, |row| &row.properties);
-            let Ok(current) = props.owned(StringProperty::Value) else {
-                return Verdict::CommitRefused;
+            let text = match self.append_to_field(id, data) {
+                Ok(text) => text,
+                Err(verdict) => return verdict,
             };
-            let mut text = current.unwrap_or_default();
-            text.push_str(data);
             (std::borrow::Cow::Owned(text), "insertFromPaste")
         } else {
             (std::borrow::Cow::Borrowed(data), "insertText")
@@ -916,9 +946,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 node,
                 wire: Some(wire),
             } if wire.is_empty() => (*node, EventKind::Error),
-            Event::Text { node, .. } | Event::Paste { node, .. } | Event::Pick { node, .. } => {
-                (*node, EventKind::Input)
-            }
+            Event::Text { node, .. }
+            | Event::Append { node, .. }
+            | Event::Paste { node, .. }
+            | Event::Pick { node, .. } => (*node, EventKind::Input),
             #[cfg(exact_native)]
             Event::Submit { target } => (target.node, EventKind::Submit),
             Event::Reveal { node, .. } | Event::Pan { node, .. } => (*node, EventKind::Scroll),
@@ -938,7 +969,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             .get(id)
             .and_then(|row| row.properties.owned(StringProperty::TestId).ok().flatten());
         let kind = match event {
-            Event::Text { .. } => self.authored_kind(id, self.edit_kind(id).unwrap_or(kind)),
+            Event::Text { .. } | Event::Append { .. } => {
+                self.authored_kind(id, self.edit_kind(id).unwrap_or(kind))
+            }
             Event::Paste { .. } if session.handler(id, EventKind::Paste).is_some() => {
                 EventKind::Paste
             }
@@ -1045,6 +1078,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         detail.change_handler = input.change_handler;
         detail.skipped_action = input.skipped_action;
         detail.secure_input = secure;
+        detail.focus_changed = input.focus_changed;
         for (old, write) in detail.old.iter_mut().zip(&turn.writes) {
             if let Some((_, value)) = old_slots.iter().find(|(slot, _)| *slot == write.slot) {
                 let mut value = value.clone();

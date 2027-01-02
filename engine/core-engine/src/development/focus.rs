@@ -159,6 +159,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         &mut self,
         node: u32,
         writes: &mut Vec<Write>,
+        detail: Option<&mut Detail>,
     ) -> Option<Verdict> {
         if !self.authored_test() {
             return None;
@@ -179,20 +180,31 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             return None;
         }
         let target = self.focus_mount(id)?;
-        if self.live_focus() == Some(target) {
+        let before = self.live_focus();
+        if before == Some(target) {
             return None;
         }
         let moved = self.transfer_focus(Some(target), writes);
         // The handler can move the focus on with `focus` or `blur`, or take the control away.
-        match self.present_authored(moved, writes) {
-            Verdict::Accepted if self.live_focus() == Some(target) => None,
-            Verdict::Accepted => {
-                let reason = refusal::Reason::Named("the target did not receive focus");
-                self.log.refused.push((self.recorded(), reason));
-                Some(Verdict::CommitRefused)
-            }
-            refused => Some(refused),
+        let verdict = self.present_authored(moved, writes);
+        let after = self.live_focus();
+        if let Some(detail) = detail {
+            detail.focus_changed = before != after;
         }
+        if verdict != Verdict::Accepted {
+            return Some(verdict);
+        }
+        let reason = if after != Some(target) {
+            "the target did not receive focus"
+        } else if self.locked_field(id) {
+            "the field is read-only"
+        } else {
+            return None;
+        };
+        self.log
+            .refused
+            .push((self.recorded(), refusal::Reason::Named(reason)));
+        Some(Verdict::CommitRefused)
     }
 
     fn autofocus_candidates(&mut self) -> Vec<Mount> {

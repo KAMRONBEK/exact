@@ -139,7 +139,14 @@ fn seeded_a_choice_comes_after_the_focus_handler() {
   state shapes = ["line"]
   state first = "2026-01-01"
   state closed = false
+  state draft = "old"
   state log = ""
+  action edit(value: string):
+    draft = value
+  action fill:
+    draft = "new"
+  action away:
+    focus("draft")
   action note:
     log = log + "focus;"
   action pick(value: string):
@@ -181,6 +188,8 @@ fn seeded_a_choice_comes_after_the_focus_handler() {
       input type="date" value=day change=pick focus=close disabled=closed aria-label="Off" testId="off"
       input type="date" value=day change=pick focus=close display=(closed ? "none" : "block") aria-label="Hidden" testId="hidden"
       input type="date" value=day change=pick focus=close readonly=closed aria-label="Fixed" testId="fixed"
+      input type="date" value=day change=pick focus=away aria-label="Away" testId="away"
+      input id="draft" value=draft input=edit focus=fill aria-label="Draft" testId="draft"
 "#;
     let suite = r#"test "the handler changes another state":
   type "day" "2026-10-10"
@@ -211,14 +220,87 @@ test "the handler hides the field":
   type "hidden" "2026-10-10" // wrong: the target did not receive focus
 test "the handler makes the field read-only":
   type "fixed" "2026-10-10" // wrong: the field is read-only
+test "the handler moves the focus away":
+  type "away" "2026-10-10" expect refusal
+  expect focused "draft"
+  expect state day == "2026-01-02"
+test "the test expects a read-only field":
+  type "fixed" "2026-10-10" expect refusal
+  expect state closed == true
+  expect state log == ""
+test "the test expects the new limit":
+  type "later" "2026-10-10" expect refusal
+  expect state day == "2026-01-02"
+test "the test expects refusal of an option the handler did not load":
+  type "shape" "missing" expect refusal
+  expect state shape == "line"
+test "the test expects refusal of a valid date":
+  type "day" "2026-10-10" expect refusal // wrong: accepted
+test "append to what the handler wrote":
+  type "draft" "!" append
+  expect state draft == "new!"
 "#;
-    wrong_lines_fail(&["exact test"], MANIFEST, app, "", suite);
+    let messages = wrong_lines_fail(&["exact test"], MANIFEST, app, "", suite);
+    assert!(
+        messages
+            .iter()
+            .any(|m| m.contains("the field is read-only")),
+        "{messages:?}"
+    );
     check(
         &[
             ("app.json", MANIFEST.as_bytes()),
             ("app.contract", app.as_bytes()),
         ],
         suite,
+    );
+}
+
+#[test]
+#[ignore = "launches a browser"]
+fn a_choice_waits_for_the_presented_limits() {
+    let app = br#"component App:
+  state day = "2026-01-02"
+  state frame = 0
+  resource ready = installed() as shape string
+  action tick:
+    frame = frame + 1
+  action pick(value: string):
+    day = value
+  view:
+    column:
+      text ready testId="ready"
+      input type="date" value=day min=(frame < 3 ? "2026-01-01" : "2026-11-01") change=pick aria-label="Day" testId="day"
+      button "Advance" press=tick testId="tick"
+      text `${frame}`
+"#;
+    let module = br#"
+export const installed = async (): Promise<string> => {
+  document.addEventListener("focusin", async () => {
+    const tick = document.querySelector<HTMLElement>('[data-testid=tick]')!;
+    for (let i = 0; i < 3; i++) {
+      await new Promise(requestAnimationFrame);
+      tick.click();
+    }
+  }, {once: true});
+  return "installed";
+};
+"#;
+    check(
+        &[
+            (
+                "app.json",
+                br#"{"app":{"id":"example.test","name":"Test"},"modules":["app-sources"]}"#,
+            ),
+            ("app.contract", app),
+            ("app.ts", module),
+        ],
+        r#"test "the limit changes on the third frame" on web:
+  expect text "ready" == "installed"
+  type "day" "2026-10-10" expect refusal
+  expect state frame == 3
+  expect state day == "2026-01-02"
+"#,
     );
 }
 
