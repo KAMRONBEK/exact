@@ -105,6 +105,70 @@ component App
 }
 
 #[test]
+fn a_page_allows_the_blobs_that_its_picture_calls_load() {
+    let temp = tempfile::tempdir().unwrap();
+    use exact_module_schema::local::{clipboard, vision};
+    let (vision, clipboard) = (vision::PACKAGE_ID, clipboard::PACKAGE_ID);
+    let crop = "cropImage(image=photo, crop=VisionBox(x=0, y=0, width=1, height=1))";
+    let resize = "resizeImage(image=photo)";
+    for (package, names, shape, call, fetches, shows) in [
+        (vision, "cropImage, VisionBox", "string", crop, true, false),
+        (
+            vision,
+            "resizeImage, ResizedImage",
+            "ResizedImage",
+            resize,
+            true,
+            true,
+        ),
+        (
+            clipboard,
+            "writeImage",
+            "unit",
+            "writeImage(source=photo)",
+            true,
+            false,
+        ),
+        (
+            clipboard,
+            "readImage, ClipboardImage",
+            "ClipboardImage",
+            "readImage()",
+            false,
+            true,
+        ),
+    ] {
+        let name = &call[..call.find('(').unwrap()];
+        let (app, out) = (temp.path().join(name), temp.path().join("site").join(name));
+        std::fs::create_dir(&app).unwrap();
+        let contract = format!(
+            "use {names} from \"{package}\"\n\ncomponent App:\n  state photo = \"\"\n  mutation done as shape {shape}\n  action run:\n    send done = {call}\n  view:\n    button \"Run\" press=run\n"
+        );
+        std::fs::write(app.join("app.contract"), contract).unwrap();
+        let manifest = serde_json::json!({
+            "app": {"id": "org.exact.fixture.blobs", "name": "Blobs"},
+            "packages": [package],
+            "grants": ["clipboard.read", "clipboard.write"],
+            "host": {"web": {"csp": {
+                "connect-src": ["https://example.com"],
+                "img-src": ["https://example.com"],
+            }}},
+        });
+        std::fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+        let built = crate::build(&crate::tests::options(&app, &out));
+        let built = serde_json::to_string(&built).unwrap();
+        for (policy, blobs) in [
+            ("connect-src 'self' https://example.com", fetches),
+            ("img-src 'self' data: https://example.com", shows),
+        ] {
+            assert!(built.contains(policy), "{name}: {built}");
+            let allowed = built.contains(&format!("{policy} blob:"));
+            assert_eq!(allowed, blobs, "{name}: {policy}");
+        }
+    }
+}
+
+#[test]
 fn only_a_page_that_pastes_pictures_links_their_reader() {
     let temp = tempfile::tempdir().unwrap();
     let samples = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))

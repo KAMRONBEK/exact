@@ -15,7 +15,7 @@ const BROWSER: &str =
     Uint16Array Uint32Array Uint8Array Uint8ClampedArray WeakMap WeakSet WebAssembly WebSocket \
     WheelEvent Worker WritableStream XMLHttpRequest \
     addEventListener arguments atob btoa caches cancelAnimationFrame clearInterval clearTimeout \
-    clients console crypto customElements decodeURIComponent devicePixelRatio document \
+    clients console createImageBitmap crypto customElements decodeURIComponent devicePixelRatio document \
     encodeURIComponent eval fetch getComputedStyle getSelection globalThis history indexedDB innerHeight \
     innerWidth isFinite isNaN localStorage location matchMedia navigation navigator onmessage \
     parseFloat parseInt performance postMessage queueMicrotask registration removeEventListener \
