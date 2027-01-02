@@ -356,6 +356,12 @@ impl SimpleTree {
             )
     }
 
+    /// Whether `k` has a measurement whose natural height is not final, which may follow the
+    /// height it is offered.
+    fn leaf_follows_offer(&self, k: NodeKey) -> bool {
+        (self.measured_leaf(k)).is_some_and(|s| !s.natural_block_is_final())
+    }
+
     /// Update ancestor `SubtreeDeps` and `SubtreeHints` and invoke `on_crossed` for any ancestor
     /// whose zero/non-zero summary bitmask changed (the only condition that alters
     /// normalization), and for the parent of the topmost one.
@@ -888,9 +894,10 @@ impl SimpleTree {
         mut crossed: Option<&mut impl FnMut(NodeKey)>,
     ) {
         let local = crossed.is_some();
-        let old = self.text_style(k).dependencies(&self.calc);
+        let mut old = self.text_style(k).dependencies(&self.calc);
+        old.available_block += u32::from(self.leaf_follows_offer(k));
         let old_unproven = self.text_style_unproven(k);
-        let new = style.dependencies(&self.calc);
+        let mut new = style.dependencies(&self.calc);
         let restyled = *self.text_style(k) != style;
         if let Some(table) = self.leaves.as_mut().filter(|_| restyled) {
             if matches!(table.get(k), Some(Some(_))) {
@@ -914,6 +921,8 @@ impl SimpleTree {
             self.adjust_child_refusal(k, visible, new_visible);
             self.notify_ancestors(self.parent(k), crossed.as_deref_mut());
         }
+        // Another style outdates what was measured.
+        new.available_block += u32::from(self.leaf_follows_offer(k));
         let new_unproven = self.text_style_unproven(k);
         self.adjust_maybe_crossed(
             Some(k),
@@ -1018,23 +1027,6 @@ impl SimpleTree {
         self.asked_otherwise(given_heights, crossed);
         self.touch_mode(p, local);
         self.bump_natural_gen();
-    }
-    pub(super) fn retire_node_slot(&mut self, k: NodeKey) -> Box<TreeNode> {
-        if let Some(table) = &mut self.leaves {
-            table.set(k, None);
-        }
-        let slot = &mut self.slots[k.index as usize];
-        let node = slot.1.take().unwrap();
-        slot.0 += 1;
-        assert!(
-            slot.0 < NodeKey::ANONYMOUS_TEXT,
-            "node generation exhausted"
-        );
-        self.free.push(k.index);
-        if let Some(removed) = &mut self.removed {
-            removed.push(k);
-        }
-        node
     }
     /// Detach `k` from its parent and promote its direct children to roots, without
     /// walking ancestor epochs. Returns the removed node's former children.
@@ -1260,9 +1252,9 @@ impl SimpleTree {
     pub(super) fn previous_box_deps(&self, k: NodeKey) -> SubtreeDeps {
         let n = self.node(k);
         if n.children().is_empty() && alloc::rc::Rc::ptr_eq(&n.text_style, &self.plain_text) {
-            // A measured leaf contributes one block read. Plain text contributes none.
+            // A leaf can contribute one block read. Plain text contributes none.
             let mut deps = n.deps;
-            deps.available_block -= u32::from(n.has_leaf);
+            deps.available_block -= u32::from(self.leaf_follows_offer(k));
             return deps;
         }
         self.box_deps_for(k)
@@ -1317,9 +1309,7 @@ impl SimpleTree {
             SubtreeDeps::default(),
             n.text_style.dependencies(&self.calc),
         );
-        if self.has_measured_leaf(k) {
-            d.available_block += 1;
-        }
+        d.available_block += u32::from(self.leaf_follows_offer(k));
         d
     }
 
@@ -1345,49 +1335,6 @@ impl SimpleTree {
             self.free.push(k.index);
         }
         self.bump_natural_gen();
-    }
-    pub(crate) fn slot_count(&self) -> usize {
-        self.slots.len()
-    }
-    pub(crate) fn will_grow_slots(&self) -> bool {
-        self.free.is_empty()
-    }
-    /// Rebuild the free list from high to low so the next insert takes the
-    /// lowest hole. Only a committed turn can change the order of reuse.
-    pub(crate) fn trim_post_burst(&mut self, start: bool, commit: bool) -> bool {
-        if start && commit && !self.free.is_empty() {
-            self.free.clear();
-            self.trim_cursor = self.slots.len() as u32;
-        }
-        if !start && self.trim_cursor == 0 {
-            return true;
-        }
-        let stop = self.trim_cursor.saturating_sub(256);
-        while self.trim_cursor > stop {
-            self.trim_cursor -= 1;
-            let i = self.trim_cursor as usize;
-            let (generation, node) = &self.slots[i];
-            if node.is_none() {
-                if i + 1 == self.slots.len() {
-                    self.min_generation = self.min_generation.max(*generation);
-                    self.slots.pop();
-                } else {
-                    self.free.push(self.trim_cursor);
-                }
-            }
-        }
-        if stop != 0 {
-            return false;
-        }
-        fn shrink<T>(buffer: &mut Vec<T>) {
-            let keep = (buffer.len() + 32).max(64);
-            if buffer.capacity() > keep * 2 {
-                buffer.shrink_to(keep);
-            }
-        }
-        shrink(&mut self.slots);
-        shrink(&mut self.free);
-        true
     }
     /// Remove a single node while capturing everything needed for exact O(1) rollback.
     /// Its children are orphaned after, by `orphan_children`.

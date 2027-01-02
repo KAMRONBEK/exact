@@ -1439,14 +1439,16 @@ impl LayoutJob {
         }
     }
 
-    /// The first measured leaf adds the available block size to each ancestor's
-    /// canonical space. Recover the full offer from the nearest unchanged parent.
-    pub(crate) fn changed_leaf_membership(&mut self, mut child: NodeKey, added: bool) {
+    /// `child` became a measured leaf or is none any more, or began or ceased to follow the height
+    /// it is offered (`follows_offer`, before and now). The first leaf that does adds that height
+    /// to each ancestor's canonical space. Recover the full offer from the nearest unchanged parent.
+    pub(crate) fn changed_leaf_membership(&mut self, mut child: NodeKey, follows_offer: [bool; 2]) {
+        let [before, now] = follows_offer;
         while let Some(p) = self.tree.parent(child) {
             self.child_changed(child);
             self.touch_local_with_undo(p);
             self.state.txn.mark_dirty(p);
-            if self.tree.deps(p).available_block != u32::from(added) {
+            if before == now || self.tree.deps(p).available_block != u32::from(now) {
                 break;
             }
             child = p;

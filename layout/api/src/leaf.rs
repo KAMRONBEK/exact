@@ -169,19 +169,21 @@ impl SimpleTree {
         if was != present || old_final != new_final {
             self.bump_natural_gen();
         }
-        if was != present || was_unfinal != now_unfinal {
-            let reads_d = |on: bool| SubtreeDeps {
-                available_block: u32::from(on),
+        // A natural height that is final is the same whatever height is offered.
+        let follows_offer = [old_final, new_final].map(|natural| natural == Some(false));
+        if was_unfinal != now_unfinal || follows_offer[0] != follows_offer[1] {
+            let [old, new] = follows_offer.map(|follows| SubtreeDeps {
+                available_block: u32::from(follows),
                 ..Default::default()
-            };
+            });
             let reads_h = |unfinal: bool| SubtreeHints {
                 unproven_natural_height: u32::from(unfinal),
                 ..Default::default()
             };
             self.adjust(
                 Some(node),
-                reads_d(was),
-                reads_d(present),
+                old,
+                new,
                 reads_h(was_unfinal),
                 reads_h(now_unfinal),
             );

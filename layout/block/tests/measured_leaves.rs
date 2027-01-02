@@ -1086,3 +1086,115 @@ fn an_edit_after_an_empty_contents_box_keeps_one_layout_of_the_text() {
         assert_eq!(edited, page(before, 16).3, "{before:?}");
     }
 }
+
+/// A leaf whose block size is open between 10 and 50 takes its 30 where a height is offered, and
+/// one of a final height takes that everywhere. Either can take the other's place. The final height
+/// is the one that the open leaf has where none is offered, so the leaf alone shows no change.
+#[test]
+fn only_a_leaf_without_a_final_height_follows_the_one_it_is_offered() {
+    struct Open;
+    impl MeasureLeaf for Open {
+        fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            let size = [known[0].unwrap_or(px(60)), known[1].unwrap_or(px(30))];
+            let mut metrics = LeafMetrics::fixed(size);
+            metrics.contributions[1] = MinMaxSizes {
+                min_content: px(10),
+                max_content: px(50),
+            };
+            Ok(metrics)
+        }
+    }
+    struct Final;
+    impl MeasureLeaf for Final {
+        fn natural_block_is_final(&self) -> bool {
+            true
+        }
+        fn measure(&self, known: [Option<LayoutUnit>; 2]) -> Result<LeafMetrics, LeafFailure> {
+            let mut metrics = LeafMetrics::fixed([known[0].unwrap_or(px(60)), px(50)]);
+            metrics.size[1] = known[1].unwrap_or(px(50));
+            Ok(metrics)
+        }
+    }
+    let lay_out = |job: &mut LayoutSession, root, leaf| {
+        let slices = LayoutCheckpoints::default();
+        let roots = [(root, space(200), Solver::Block)];
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        (slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX))).unwrap();
+        drop(task);
+        while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+        let layout = job.accepted_fragment(leaf).unwrap();
+        job.arena().get(layout).size.height
+    };
+    let larger = |size| {
+        let mut style = TextStyle::default();
+        style.font.size = size;
+        style
+    };
+    for around in [Display::Block, Display::Flex, Display::Grid] {
+        let sized = |height: Option<f32>| BoxStyle {
+            size: [
+                LengthValue::Auto,
+                height.map_or(LengthValue::Auto, LengthValue::Px),
+            ],
+            ..block()
+        };
+        let change = |job: &mut LayoutSession, holder, leaf, (is_final, height)| {
+            if *job.tree().style(holder) != sized(height) {
+                job.txn_set_style(holder, sized(height));
+            }
+            let source: Rc<dyn MeasureLeaf> = match is_final {
+                true => Rc::new(Final),
+                false => Rc::new(Open),
+            };
+            job.txn_set_leaf(leaf, Some(source));
+        };
+        let page = |now| {
+            let tree = SimpleTree::default();
+            let mut job = LayoutReleases::default().into_job(1, 1, tree, leaf_registry());
+            job.begin_txn();
+            let root = job.txn_insert(None, block());
+            let style = BoxStyle {
+                display: around,
+                ..block()
+            };
+            let outer = job.txn_insert(Some(root), style);
+            let holder = job.txn_insert(Some(outer), sized(None));
+            let leaf = job.txn_insert(Some(holder), block());
+            change(&mut job, holder, leaf, now);
+            let height = lay_out(&mut job, root, leaf);
+            (job, [root, holder, leaf], height)
+        };
+        let (mut job, [root, holder, leaf], _) = page((true, None));
+        let states = [
+            (false, None),
+            (false, Some(100.)),
+            (true, Some(100.)),
+            (false, Some(100.)),
+            (false, None),
+            (true, None),
+            (false, Some(100.)),
+            (true, Some(100.)),
+        ];
+        for (step, (is_final, height)) in states.into_iter().cycle().take(16).enumerate() {
+            job.begin_txn();
+            if step >= states.len() {
+                // What was measured in another style does not count.
+                job.txn_set_text_style(leaf, larger(20. + step as f32));
+                assert_eq!(job.tree().deps(root).available_block, 0);
+            }
+            change(&mut job, holder, leaf, (is_final, height));
+            let follows = job.tree().deps(root).available_block;
+            assert_eq!(follows, u32::from(!is_final));
+            let edited = lay_out(&mut job, root, leaf);
+            let what = format!("{around:?} {is_final} {height:?}");
+            assert_eq!(edited, page((is_final, height)).2, "{what}");
+            match (is_final, height) {
+                (true, _) => assert_eq!(edited, px(50), "{what}"),
+                (false, Some(_)) => assert_eq!(edited, px(30), "{what}"),
+                // A row gives an item that it stretches a height.
+                (false, None) if around == Display::Block => assert_eq!(edited, px(50)),
+                (false, None) => {}
+            }
+        }
+    }
+}

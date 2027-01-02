@@ -68,6 +68,66 @@ impl SimpleTree {
             .is_some_and(|leaves| leaves.retire_saved())
     }
 
+    pub(super) fn retire_node_slot(&mut self, k: NodeKey) -> Box<TreeNode> {
+        if let Some(table) = &mut self.leaves {
+            table.set(k, None);
+        }
+        let slot = &mut self.slots[k.index as usize];
+        let node = slot.1.take().unwrap();
+        slot.0 += 1;
+        assert!(
+            slot.0 < NodeKey::ANONYMOUS_TEXT,
+            "node generation exhausted"
+        );
+        self.free.push(k.index);
+        if let Some(removed) = &mut self.removed {
+            removed.push(k);
+        }
+        node
+    }
+    pub(crate) fn slot_count(&self) -> usize {
+        self.slots.len()
+    }
+    pub(crate) fn will_grow_slots(&self) -> bool {
+        self.free.is_empty()
+    }
+    /// Rebuild the free list from high to low so the next insert takes the
+    /// lowest hole. Only a committed turn can change the order of reuse.
+    pub(crate) fn trim_post_burst(&mut self, start: bool, commit: bool) -> bool {
+        if start && commit && !self.free.is_empty() {
+            self.free.clear();
+            self.trim_cursor = self.slots.len() as u32;
+        }
+        if !start && self.trim_cursor == 0 {
+            return true;
+        }
+        let stop = self.trim_cursor.saturating_sub(256);
+        while self.trim_cursor > stop {
+            self.trim_cursor -= 1;
+            let i = self.trim_cursor as usize;
+            let (generation, node) = &self.slots[i];
+            if node.is_none() {
+                if i + 1 == self.slots.len() {
+                    self.min_generation = self.min_generation.max(*generation);
+                    self.slots.pop();
+                } else {
+                    self.free.push(self.trim_cursor);
+                }
+            }
+        }
+        if stop != 0 {
+            return false;
+        }
+        fn shrink<T>(buffer: &mut Vec<T>) {
+            let keep = (buffer.len() + 32).max(64);
+            if buffer.capacity() > keep * 2 {
+                buffer.shrink_to(keep);
+            }
+        }
+        shrink(&mut self.slots);
+        shrink(&mut self.free);
+        true
+    }
     pub fn turn(&self) -> Epoch {
         self.turn
     }

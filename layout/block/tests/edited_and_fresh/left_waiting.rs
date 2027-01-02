@@ -472,8 +472,26 @@ fn an_edit_asks_boxes_beside_it_whose_records_wait() {
             width(250.),
             Edit::Text(text, 12),
         ];
-        let waiting = waiting_in(&page, &edits);
-        assert!(waiting[1] < waiting[0] - 50 && waiting[2..4].iter().all(|&n| n > 90));
+        // The card in the other column of the first row, which the texts given are in.
+        let beside = if text < first + 6 {
+            first + 4
+        } else {
+            first - 2
+        };
+        let waits_after = |turns: usize| {
+            let (job, keys, ..) = job_after(&in_width(320), &page, &edits[..turns], Lay::Edited);
+            let state = job.state_text();
+            let waits = |at: usize| {
+                let asker = format!(": {:?} of run", keys[at]);
+                let mut lines = state.lines();
+                lines.any(|line| line.starts_with("waits") && line.contains(&asker))
+            };
+            (waits(beside), (beside + 1..beside + 5).any(waits))
+        };
+        assert_eq!(waits_after(1), (true, true), "{text}");
+        for turns in 2..5 {
+            assert_eq!(waits_after(turns), (false, true), "{text} {turns}");
+        }
         assert_fresh(page.clone(), &edits);
     }
 }
