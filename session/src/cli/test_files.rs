@@ -457,7 +457,7 @@ fn consoles(rows: &[Value]) -> String {
         let Some(lines) = row["console"].as_array() else {
             continue;
         };
-        let file = row["file"].as_str().unwrap_or_default();
+        let file = one_line(row["file"].as_str().unwrap_or_default());
         text.push('\n');
         if let Some(platform) = row["platform"].as_str() {
             text.push_str(&format!("{platform}: "));
@@ -691,6 +691,15 @@ mod tests {
     fn places(outcome: &Outcome) -> Vec<(&str, usize)> {
         let ranges = outcome.findings.iter().map(|f| f.range.as_ref().unwrap());
         ranges.map(|r| (r.file.as_str(), r.line)).collect()
+    }
+
+    #[test]
+    fn a_console_heading_escapes_the_file_name() {
+        let row = json!({"file": "a\u{1b}[2J.test.contract", "name": "b", "console": ["[log] hi"]});
+        assert_eq!(
+            consoles(&[row]),
+            "\nConsole of \"b\" in a\\u{1b}[2J.test.contract:\n  [log] hi"
+        );
     }
 
     #[test]

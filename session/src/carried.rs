@@ -1223,7 +1223,7 @@ fn script(
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
     let test = faults.and_then(|faults| {
         let table = faults.lock();
-        Some((table.clock.clone()?, table.console.sink()))
+        Some((table.clock.clone()?, faults.console_sink()))
     });
     crate::scripts::Script::start(plan.encode(), bytes, local, secrets, test, direct, streams)
 }

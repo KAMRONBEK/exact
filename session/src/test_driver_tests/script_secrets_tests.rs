@@ -244,12 +244,18 @@ const TALKATIVE_SCRIPT: &str = r#"import { read, write } from "exact:secrets";
 export const grants = "secret.keep totp.entries";
 async function talk(kind) {
   console.log("start", kind);
-  if (kind === "read") console.log("read", await read("totp.entries"));
+  if (kind === "read") {
+    const token = await read("totp.entries");
+    console.log(token);
+    console.log({token});
+    if (token[0] === "[") console.log(JSON.parse(token)[0]);
+  }
   const rounds = kind === "read" ? 0 : kind === "renew" ? 9 : 1;
   for (let i = 0; i < rounds; i++) {
     const entries = JSON.stringify([["private", kind, i].join("-")]);
-    console.log("before", entries);
+    if (kind !== "renew") console.log("before", entries);
     await write("totp.entries", entries);
+    if (kind === "renew") console.log("after", entries);
   }
   if (kind === "throw") throw new Error("after the write");
   return "done";
@@ -268,7 +274,15 @@ fn a_report_shows_no_console_line_that_holds_a_secret() {
         })
         .concat();
     let tests = format!(
-        "{tests}test \"refused\":\n  fail secret \"totp.entries\" as unavailable\n  tap \"write\"\n  expect text \"here\" == \"\"\n"
+        r#"{tests}test "escaped":
+  stored secret "totp.entries" "private-\"a\\b"
+  tap "read"
+  expect text "here" == ""
+test "refused":
+  fail secret "totp.entries" as unavailable
+  tap "write"
+  expect text "here" == ""
+"#
     );
     let actor = r#","dataActor":{"scope":"session-reset","sources":["talk"]}"#;
     for actor in ["", actor] {
@@ -282,10 +296,11 @@ fn a_report_shows_no_console_line_that_holds_a_secret() {
         let outcome = super::script_http_tests::outcome_on(None, SECRETS, &files);
         let rows = outcome.result["tests"].as_array().unwrap();
         for (row, (kind, lines)) in rows.iter().zip([
-            ("read", 1),
+            ("read", 3),
             ("write", 1),
             ("throw", 1),
             ("renew", 9),
+            ("read", 2),
             ("write", 1),
         ]) {
             let withheld =
@@ -298,7 +313,7 @@ fn a_report_shows_no_console_line_that_holds_a_secret() {
                 "{actor}: {row}"
             );
         }
-        assert_eq!(rows.len(), 5, "{:?}", outcome.findings);
+        assert_eq!(rows.len(), 6, "{:?}", outcome.findings);
         for shown in [
             outcome.text.clone(),
             outcome.result.to_string(),

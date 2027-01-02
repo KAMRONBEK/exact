@@ -1380,11 +1380,19 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
 pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
 
 impl KeptSecrets {
-    fn table(&self, name: &str) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
+    fn table(
+        &self,
+        name: &str,
+        write: Option<&str>,
+    ) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
         let Some(faults) = &self.0 else {
             return Ok(None);
         };
         let mut table = faults.lock();
+        // Check the report against the value even if the store refuses this write.
+        if let Some(value) = write {
+            table.secrets.disclosure.record(name, value);
+        }
         if table.secret_faults.remove(name).is_some() {
             return Err(format!("`fail secret {name:?}` failed this operation"));
         }
@@ -1394,7 +1402,7 @@ impl KeptSecrets {
 
 impl exact_service_secrets::SecretStore for KeptSecrets {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
-        Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
+        Ok(self.table(name, None)?.and_then(|t| t.secrets.read(name)))
     }
 
     fn write(
@@ -1403,11 +1411,7 @@ impl exact_service_secrets::SecretStore for KeptSecrets {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String> {
-        // Also a value that then fails to be kept must stay out of the test's report.
-        if let (Some(faults), Some(value)) = (&self.0, value) {
-            faults.lock().secrets.hide(name, value);
-        }
-        let table = self.table(name)?;
+        let table = self.table(name, value)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
     }
 }

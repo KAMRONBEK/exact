@@ -793,7 +793,7 @@ fn run_case<T>(
         result.failures.append(&mut table.errors);
         let passed = result.failures.is_empty() && result.assertions.is_empty();
         if result.unknown.is_some() || !passed {
-            result.console = table.console.report(&table.secrets);
+            result.console = table.console_report();
         }
         result.hits = std::mem::take(&mut table.hits);
         result.carrier_asks = table.carrier_asks;
