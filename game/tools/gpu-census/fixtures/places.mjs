@@ -89,7 +89,7 @@ export const notGames = ['fixtures/arena-shooter example:arena_pins', 'fixtures/
   'fixtures/greybox example:platform_loop', 'fixtures/greybox example:playtest',
   'fixtures/greybox example:schema', 'fixtures/greybox example:sounds',
   'native example:rejected-shader', 'script/stage example:schema', 'script/stage example:stock',
-  'starter/2d example:drive', 'starter/2d example:schema',
+  'starter/2d example:bake_shaders', 'starter/2d example:drive', 'starter/2d example:schema',
   'starter/3d example:drive', 'starter/3d example:schema',
   'web cdylib', 'web example:canvas2d_schema', 'web/fixture example:kept', 'web/fixture example:refusal_probes',
   'web/fixture example:schema', 'web/sounding example:kept', 'web/sounding example:rollback',
