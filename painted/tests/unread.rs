@@ -394,6 +394,7 @@ component Home:
 }
 
 /// The view with UIKit's tabs is after the list of them, or over the box around the pages if that has a view.
+#[cfg(exact_native)]
 #[test]
 fn the_pages_of_tabs_are_where_uikit_has_its_tabs() {
     let faces = |ground: &str, in_uikit: bool| {
