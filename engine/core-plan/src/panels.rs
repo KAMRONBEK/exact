@@ -37,7 +37,15 @@ pub(super) fn sites<const DERIVED: bool>(p: &Plan) -> impl Iterator<Item = (Node
             }
             at = enclosing(p, a);
         }
-        None
+        // A caller's children have no lexical parent above their fill arm.
+        // Follow their outlet to the nearest navigation key.
+        if node.arm.is_none() || p.component_slots.is_empty() {
+            return None;
+        }
+        let owner = crate::ancestor_nodes(p, node.parent, node.arm)
+            .into_iter()
+            .find(|&a| binds(a, PropId::NavigationKey))?;
+        binds(owner, PropId::NavigationBack).then_some((n, direct.is_some()))
     })
 }
 

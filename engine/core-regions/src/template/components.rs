@@ -203,7 +203,17 @@ impl Forest {
                             stack.push(Group::Arm(fill.0));
                         }
                     }
-                    Site::Slot(_) => {}
+                    Site::Slot(id) => {
+                        // A walk that starts inside a shared body never passed its calls.
+                        let def = p.component_slots[id as usize].def;
+                        for (call, &scope) in p.component_uses.iter().zip(&self.scopes) {
+                            if call.def == def {
+                                if let Some(fill) = ComponentScope::unpack(scope).slot_arm {
+                                    stack.push(Group::Arm(fill.0));
+                                }
+                            }
+                        }
+                    }
                 }
             }
         }

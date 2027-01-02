@@ -1202,3 +1202,50 @@ fn fixed_views_stay_in_an_empty_panel_window() {
         assert_eq!(children.get(rows + 1), s.target("foot"));
     }
 }
+
+#[test]
+fn a_shared_list_opens_the_tab_panel_in_its_callers_row() {
+    let source = r#"component App:
+  state selected = false
+  action pick:
+    selected = true
+  view:
+    main navigationKey=(selected ? "b" : "a") navigationBack="back":
+      row role="tablist":
+        button role="tab" aria-controls="a" aria-selected=(!selected) aria-label="A" height=24
+        button role="tab" aria-controls="b" aria-selected=selected aria-label="B" press=pick height=24
+      column role="tabpanel" id="a" position="static":
+        view navigationKey="a" height=12 testId="body-a"
+      Feed(name="first"):
+        for i in range(100) key=i:
+          view height=24
+      Feed(name="second"):
+        for i in range(100) key=i:
+          column height=24:
+            if i == 50:
+              column role="tabpanel" id="b" testId="panel-b" height=12:
+                view height=12 testId="body-b"
+component Feed(name: string):
+  slot
+  view:
+    list testId=name virtualized=true listStyle="none" estimated-item-height=24 height=96:
+      view height=17
+      children
+"#;
+    for source in [
+        source.to_owned(),
+        source.replace("      view height=17\n", ""),
+    ] {
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(plan.component_uses.len(), 2);
+        let mut links = DYNAMIC;
+        links.property_mask |= COMPONENTS;
+        let mut s = panel_windows_with(&plan, links);
+        let port = s.target("second").unwrap();
+        s.report_window(port, 1200.).unwrap();
+        assert!(s.target("panel-b").is_some());
+        assert_eq!(bodies(&s), [true, false]);
+        s.action(exact_plan::ActionsId(0), &[]).unwrap();
+        assert!(s.target("body-b").is_some());
+    }
+}

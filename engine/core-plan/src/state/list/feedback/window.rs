@@ -473,6 +473,7 @@ impl List {
         stands: bool,
         bands: [Range<usize>; 4],
         (handles_start, handles_end): (bool, bool),
+        marks: [f32; 2],
     ) -> Result<WindowFeedback, CoreFault> {
         let index = self.index.borrow();
         let measured = index.bands_measured(bands) && self.sections_measured();
@@ -483,14 +484,22 @@ impl List {
             let rows = index
                 .window_band(self.offset, height, margin)
                 .map_err(|_| CoreFault::InvalidPlan)?;
-            // An end view is itself the box whose intersection signals that edge.
+            // In row coordinates the first view ends at zero and the last
+            // starts at the end of the rows. Padding lies outside both boxes.
+            let intersects = |top: f64, bottom: f64| {
+                index.len() != 0
+                    && bottom > top
+                    && top < self.offset + height + margin[1]
+                    && bottom > self.offset - margin[0]
+            };
             let start = if exact_core_regions::template::LIST_MARKS && self.marks[0] {
-                index.len() != 0 && self.offset < margin[0]
+                intersects(-f64::from(marks[0]), 0.)
             } else {
                 rows.contains(&0)
             };
             let end = if exact_core_regions::template::LIST_MARKS && self.marks[1] {
-                index.len() != 0 && self.offset + height + margin[1] > index.total_height()
+                let top = index.total_height();
+                intersects(top, top + f64::from(marks[1]))
             } else {
                 !rows.is_empty() && rows.end == index.len()
             };
@@ -564,4 +573,60 @@ impl crate::paint::Reader<'_> {
             .chain(foot.then_some(None));
         Some((list.index.borrow(), children))
     }
+}
+
+#[test]
+fn fixed_views_must_intersect_even_in_deep_padding() {
+    let plan = contract::compile(
+        r#"component App:
+  state count = 100
+  action reached:
+    count = count + 1
+  view:
+    list testId="list" virtualized=true listStyle="none" height=90 width=120 box-sizing="border-box" padding-top=200 padding-bottom=240 estimated-item-height=30 reach-margin="7px 11px" reachstart=reached reachend=reached:
+      view height=17
+      for i in range(count) key=i:
+        view height=30
+      view height=23
+"#,
+    ).unwrap();
+    let mut s = crate::boot_selected(
+        &plan,
+        1,
+        exact_core::layout_seam::Constraints::new(120 * 64, 480 * 64),
+        "/",
+        0.,
+        crate::DYNAMIC.in_column(crate::StyleColumn::Ios),
+    )
+    .unwrap();
+    let id = s.target("list").unwrap();
+    s.report_window(id, 1000.).unwrap();
+    let (_, marks) = s.port_with_marks(id).unwrap();
+    let mut list = s.list(id).unwrap().clone();
+    let before = {
+        let index = list.index.borrow();
+        (index.leading(), index.scroll_extent())
+    };
+    // A 90 point clip can lie entirely in either padding.
+    // The views span 200..217 and 3217..3240. Touching the expanded port is not enough.
+    let edges = [99., 100., 224., 3247., 3246., 3116., 3117.].map(|at| {
+        list.offset = at - before.0;
+        let bands = core::array::from_fn(|_| 0..0);
+        list.feedback(90., before, true, bands, (true, true), marks)
+            .unwrap()
+            .edge
+    });
+    use EventKind::{Reachend, Reachstart};
+    assert_eq!(
+        edges,
+        [
+            None,
+            Some(Reachstart),
+            None,
+            None,
+            Some(Reachend),
+            None,
+            Some(Reachend)
+        ]
+    );
 }

@@ -358,3 +358,40 @@ fn only_apps_that_can_show_tab_lists_link_the_reuse_check() {
         );
     }
 }
+
+#[test]
+fn fixed_views_use_the_device_hosts_dynamic_core() {
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    list virtualized=true height=120 listStyle="none" estimated-item-height=30:
+      view height=17
+      for i in range(100) key=i:
+        text i
+"#,
+    )
+    .unwrap();
+    let configure = |core| -> Result<Selected> {
+        let mut selected = Selected::for_build(&BuildAction::LinkOwn(core), true);
+        selected.configure_plan_providers(
+            &plan,
+            &serde_json::Value::Null,
+            (false, false, false),
+        )?;
+        Ok(selected)
+    };
+    let host = configure(Own::DynamicCore).unwrap();
+    assert!(host.is_dynamic_core());
+    let args = ios_dynamic_recipe(
+        "out",
+        "aarch64-apple-ios",
+        ("rust-native", "session"),
+        &host,
+    );
+    assert!(args.iter().any(|arg| arg.contains("exact_core_dynamic")));
+    let error = configure(Own::Seed).err().unwrap().to_string();
+    assert!(
+        error.contains("fixed views") && error.contains("core-seed"),
+        "{error}"
+    );
+}

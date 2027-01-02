@@ -174,7 +174,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// A list's scroll port as its window reads it: the rows follow each other along `height`,
     /// so a horizontal list has its sides turned.
     pub(super) fn list_port(&self, id: SlotId) -> Option<exact_core::layout_seam::ScrollPort> {
+        self.port_with_marks(id).map(|(port, _)| port)
+    }
+
+    fn port_with_marks(
+        &self,
+        id: SlotId,
+    ) -> Option<(exact_core::layout_seam::ScrollPort, [f32; 2])> {
         let mut port = self.core.scroll_port(id)?;
+        let mut marks = [0.; 2];
         if !self.lists_across(id) {
             // Layout already counts both views in the scroll extent. The row
             // index sees their frames as additional space outside the rows.
@@ -186,13 +194,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 let order = self.reader().child_order(id);
                 let height = |i| self.core.reader_frame(order.get(i)?).map(|f| f[3]);
                 if list.marks[0] {
-                    port.padding[0] += height(0)?;
+                    marks[0] = height(0)?;
+                    port.padding[0] += marks[0];
                 }
                 if list.marks[1] {
-                    port.padding[2] += height(order.len().checked_sub(1)?)?;
+                    marks[1] = height(order.len().checked_sub(1)?)?;
+                    port.padding[2] += marks[1];
                 }
             }
-            return Some(port);
+            return Some((port, marks));
         }
         let [top, right, bottom, left] = port.padding;
         let (leading, trailing) = if self.strip_leftward(id) {
@@ -200,15 +210,18 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         } else {
             (left, right)
         };
-        Some(exact_core::layout_seam::ScrollPort {
-            left: port.top,
-            top: port.left,
-            width: port.height,
-            height: port.width,
-            horizontal_maximum: port.maximum,
-            maximum: port.horizontal_maximum,
-            padding: [leading, bottom, trailing, top],
-        })
+        Some((
+            exact_core::layout_seam::ScrollPort {
+                left: port.top,
+                top: port.left,
+                width: port.height,
+                height: port.width,
+                horizontal_maximum: port.maximum,
+                maximum: port.horizontal_maximum,
+                padding: [leading, bottom, trailing, top],
+            },
+            marks,
+        ))
     }
 
     /// Whether the first item is at the right edge of a horizontal window.
@@ -945,8 +958,8 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             .ok_or_else(|| fault(CoreFault::StaleSlot))?;
         let handles_start = self.handler(id, EventKind::Reachstart).is_some();
         let handles_end = self.handler(id, EventKind::Reachend).is_some();
-        let port = self
-            .list_port(id)
+        let (port, marks) = self
+            .port_with_marks(id)
             .ok_or_else(|| fault(CoreFault::InvalidPlan))?;
         let (height, width) = (f64::from(port.height), row_width(&port));
         let leading = f64::from(port.padding[0]);
@@ -1328,7 +1341,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                     };
                     let stands = report && confirmed && step == 0. && list.stands_as(old);
                     let handles = (handles_start, handles_end);
-                    let feedback = list.feedback(height, before, stands, bands, handles)?;
+                    let feedback = list.feedback(height, before, stands, bands, handles, marks)?;
                     let mut journal = core::mem::take(&mut image.turn.journal);
                     if let Some(columns) = state.columns::<SELECT>() {
                         (columns.store.lines)(turn, &mut journal);
