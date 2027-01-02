@@ -891,6 +891,25 @@ impl View {
         }
     }
 
+    /// When the host runs out of layers, the surrounding part can draw a plain
+    /// translated leaf. A box with its own layer or too far away reads as APART.
+    fn translate_leaf(&self, drawing: &mut exact_painted::Drawing) {
+        use exact_scene::Host;
+        let host = if cfg!(target_os = "macos") {
+            Host::Appkit
+        } else {
+            Host::Uikit
+        };
+        let node = drawing.node;
+        if let Some((row, _)) = self.scene.row::<Transform>(node)
+            && self.scene.plain_leaf(node, host, [row.tx, row.ty])
+        {
+            drawing.rectangle.0 += row.tx;
+            drawing.rectangle.1 += row.ty;
+            drawing.unread = None;
+        }
+    }
+
     /// A snapshot of one element and the live page use the same resolved paint.
     fn read(&mut self, part: Part) -> Result<Read, String> {
         #[cfg_attr(not(exact_platform_paint), allow(unused_mut))]
@@ -1250,8 +1269,14 @@ impl View {
                         self.surfaces.get(&node).is_some_and(presented)
                             && self.scene.row::<Dialog>(node).is_some()
                     };
-                    read.display
-                        .retain(|it| it.unread != Some(APART) || !covers(it.node));
+                    read.display.retain_mut(|it| match it.unread {
+                        Some(APART) => !covers(it.node),
+                        Some(exact_painted::TRANSFORM) => {
+                            self.translate_leaf(it);
+                            true
+                        }
+                        _ => true,
+                    });
                     if cfg!(target_os = "ios") {
                         read.place_pages(&self.scene);
                     }

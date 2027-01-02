@@ -782,6 +782,8 @@ fn inks(s: &Snapshot, node: u32, lines: &ExglDocument) -> Vec<Ink> {
 pub const APART: &str = "a part of the page in a view of its own";
 /// [`Drawing::unread`] of the top of another part that this one shows itself.
 pub const POSED: &str = "a box that a transform moves";
+/// [`Drawing::unread`] of a transform outside the top of a part.
+pub const TRANSFORM: &str = "a transform";
 /// [`Drawing::unread`] of a run whose words are in the glyph lines of its paragraph, where the scene does
 /// not say what place it has there.
 pub const RUN: &str = "the background or border of a run of text";
@@ -874,7 +876,7 @@ fn native_effect(s: &Snapshot, part: Part, node: u32) -> Option<&'static str> {
         ),
         (
             !own && s.row::<Transform>(node).is_some_and(|(row, _)| moved(row)),
-            "a transform",
+            TRANSFORM,
         ),
     ]
     .into_iter()

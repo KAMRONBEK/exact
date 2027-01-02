@@ -726,3 +726,68 @@ fn an_open_dialog_has_no_place_among_what_the_page_draws() {
         assert_eq!(nodes, drawn);
     }
 }
+
+#[test]
+fn a_translated_leaf_without_a_layer_moves_with_the_page() {
+    use exact_scene::{Item, Kind, Node, Paint, Producer, Side, Tables};
+    let mut scene = Tables::default();
+    for node in 1..=3 {
+        scene.roots.push(node);
+        scene.items.push(Item {
+            node: Node::new(node, 1, Kind::Box as u32, 0, 5., 6., 8., 8.),
+            children: vec![],
+        });
+        let paint = Paint {
+            node,
+            background_light: 0xff00_00ff,
+            ..Default::default()
+        };
+        Paint::of_mut(&mut scene.sides).insert(node.into(), (paint, String::new()));
+        let row = Transform {
+            node,
+            tx: 10.,
+            ty: -3.,
+            scale: 1.,
+            scale_y: 1.,
+            axis_z: 1.,
+            angle: if node == 3 { 45. } else { 0. },
+            ..Default::default()
+        };
+        Transform::of_mut(&mut scene.sides).insert(node.into(), (row, String::new()));
+    }
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut view = View::open(CALayer::new()).unwrap();
+    view.apply(&producer.next(scene.clone()).unwrap().unwrap())
+        .unwrap();
+    assert_eq!(view.apart(), [1, 2, 3]);
+    // The host has room for one layer. It moves that box itself.
+    view.part(1, Some([CALayer::new(), CALayer::new()]), true);
+    let check = |view: &mut View, x| {
+        let size = Size {
+            width: 48,
+            height: 32,
+        };
+        view.refresh(PAGE, size, 1., Scheme::Light, None, &crate::display::srgb());
+        let (read, _) = view.surfaces[&PAGE].read.as_ref().unwrap();
+        let rows = &read.display;
+        assert_eq!(rows[0].unread, Some(APART));
+        assert_eq!(rows[1].unread, None);
+        assert_eq!(rows[1].rectangle, (x, 3., 8., 8.));
+        assert_eq!(rows[2].unread, Some("a transform"));
+    };
+    check(&mut view, 15.);
+    producer
+        .acknowledge(&exact_scene::Acknowledgement {
+            session: 1,
+            generation: 1,
+            revision: 1,
+        })
+        .unwrap();
+    Transform::of_mut(&mut scene.sides)
+        .get_mut(&2)
+        .unwrap()
+        .0
+        .tx = 20.;
+    view.apply(&producer.next(scene).unwrap().unwrap()).unwrap();
+    check(&mut view, 25.);
+}
