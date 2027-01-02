@@ -1163,7 +1163,29 @@ component App:
 
 Keep at least two plain radio buttons side by side with no gap and one choice checked. Let all the buttons size themselves or give them the same height. Use one text label per button. On macOS, each button needs a `press` action and can use one untinted symbol with an `aria-label` instead of text. On iOS, an empty, absolutely positioned `box` with `pointer-events="none"` can draw a divider.
 
-You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
+You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups.
+
+Other hosts have no such control, so `exact check` refuses `requires="segmented-control"` on a row that they can show. In a file that they share, put the row in a branch for iOS and macOS. A check for another host leaves that branch out:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  state latest = false
+  action choose(value: bool):
+    latest = value
+  view:
+    column:
+      if page.platform == "ios" || page.platform == "macos":
+        row role="radiogroup" aria-label="Filter" requires="segmented-control":
+          button "Featured" role="radio" aria-checked=(!latest) press=choose(false)
+          button "Latest" role="radio" aria-checked=latest press=choose(true)
+      else:
+        row role="radiogroup" aria-label="Filter" gap=8:
+          button "Featured" role="radio" aria-checked=(!latest) press=choose(false)
+          button "Latest" role="radio" aria-checked=latest press=choose(true)
+```
 
 On the web, macOS, Linux and Windows, and on iPad and Android with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux, Windows and Android, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. On the web, Linux and Windows, the keys also move past an item with `aria-disabled` or `visibility="hidden"`, and the focus moves on from an item that gets `aria-disabled`. On Android, use `disabled` for an item that the keys must skip, because they still stop at one with `aria-disabled`. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 

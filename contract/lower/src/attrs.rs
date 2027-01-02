@@ -1367,7 +1367,7 @@ impl Lowerer<'_> {
                 if prop == PropId::NavigationDetent
                     && matches!(value, Expr::Str(s, _) if s == "auto")
                 {
-                    if self.cx.named_host.is_some_and(|host| host != "ios")
+                    if self.cx.refusing_host().is_some_and(|host| host != "ios")
                         || !siblings.iter().any(|other| other.name == "popover")
                     {
                         return err(

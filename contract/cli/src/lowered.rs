@@ -831,6 +831,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
         named_host,
+        every_arm: cx.selected.is_some(),
         hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
