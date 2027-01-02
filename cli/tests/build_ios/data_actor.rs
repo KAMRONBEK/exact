@@ -19,8 +19,12 @@ fn findings(dir: &Path, args: &[&str]) -> Vec<String> {
 }
 
 /// The findings of `check android`, without what this machine lacks for the build.
-fn android(dir: &Path) -> Vec<String> {
-    let mut found = findings(dir, &["check", "android"]);
+fn android(dir: &Path, release: bool) -> Vec<String> {
+    let args: &[&str] = match release {
+        true => &["check", "android", "--release"],
+        false => &["check", "android"],
+    };
+    let mut found = findings(dir, args);
     found.retain(|m| !m.starts_with("An Android build of this app will stop."));
     found
 }
@@ -256,7 +260,7 @@ export async function count() {
     if cfg!(windows) {
         refused(dir, "android", "source checkout");
     } else {
-        assert_eq!(android(dir), [""; 0]);
+        assert_eq!(android(dir, false), [""; 0]);
         write(
             "app.ts",
             r#"import { fetch } from "exact:fetch";
@@ -267,9 +271,9 @@ export async function count() {
   return reply.status;
 }"#,
         );
-        assert_eq!(android(dir), [""; 0]);
+        assert_eq!(android(dir, false), [""; 0]);
     }
-    // A release APK gives the actor HTTP alone.
+    // A release APK gives the actor secrets and secure WebSockets.
     for (grant, script) in [
         (
             "secret.keep",
@@ -297,11 +301,20 @@ export function count() { return new WebSocket("wss://api.example.test").readySt
         if cfg!(windows) {
             continue;
         }
-        assert_eq!(android(dir), [""; 0], "{grant}");
+        assert_eq!(android(dir, false), [""; 0], "{grant}");
+        assert_eq!(android(dir, true), [""; 0], "{grant} in a release");
+    }
+    write(
+        "app.ts",
+        r#"export const grants = "net.websocket ws://127.0.0.1";
+export function count() { return 1 }"#,
+    );
+    if cfg!(not(windows)) {
+        assert_eq!(android(dir, false), [""; 0]);
         for verb in ["check", "build"] {
             let release = findings(dir, &[verb, "android", "--release"]);
-            let named = |why: &String| why.contains("release APK") && why.contains(grant);
-            assert!(release.iter().any(named), "{verb} {grant}: {release:?}");
+            let secure = |why: &String| why.contains("needs secure WebSockets");
+            assert!(release.iter().any(secure), "{verb}: {release:?}");
         }
     }
     write("app.ts", "export function count() { return 1 }");

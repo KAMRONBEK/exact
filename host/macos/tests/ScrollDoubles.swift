@@ -134,6 +134,7 @@ final class SessionView: NSView {
   var rowRecycleAllowed = false
   var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
+  let restingCursor = (wake: {}, rests: false)
   var swipePresentation = MacSwipe.Presentation()
   let scrollGeometry = RecordingScrollGeometry()
   var hoverPath: [ExactSceneTarget] = []

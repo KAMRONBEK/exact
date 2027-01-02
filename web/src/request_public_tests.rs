@@ -491,8 +491,9 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
 fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
     let live = edit(&[("render=build", "render=client")]);
-    let answer = |manifest: &str, lookup: &str| {
-        let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
+    let import = "import { titles } from \"local/link\";";
+    let answer = |manifest: &str, titles: &str, lookup: &str| {
+        let app = format!("{titles}\n{lookup}");
         let files = [
             ("app.ts", app.as_str()),
             (
@@ -512,14 +513,15 @@ fn preparation_refuses_a_function_that_can_return_an_iterator() {
 
     let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
     let owned = manifest.replacen('{', r#"{"modules":["app-sources"],"#, 1);
-    for (manifest, why) in [
-        (manifest, "only a function of app.ts"),
-        (&owned, "async iterator"),
+    let own = "async function* titles() { yield 'Lamp'; }";
+    for (manifest, titles, why) in [
+        (manifest, import, "only a function of app.ts"),
+        (&owned, own, "async iterator"),
     ] {
-        let error = answer(manifest, &many).unwrap_err();
+        let error = answer(manifest, titles, &many).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
-    assert_eq!(answer(manifest, &one), Ok(()));
+    assert_eq!(answer(manifest, import, &one), Ok(()));
 }
 
 #[test]

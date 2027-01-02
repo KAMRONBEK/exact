@@ -106,5 +106,8 @@
 # A control with autofocus takes focus when its page or its row mounts (+9 lines).
 # A refused replace keeps the other writes of its action (+26 lines).
 # A button of a request page that keeps no state runs its commands (+10 lines).
+# A modal dialog of a covered page leaves the top layer and returns with its page, and Back finds
+# the recorded visit of an address (+73 lines).
+# A request and its answer stay with the account that started them (+16 lines).
 # Changes land side by side, so the limit keeps room for about thirty lines.
-lines = 6358
+lines = 6436

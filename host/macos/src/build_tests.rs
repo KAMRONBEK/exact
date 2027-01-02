@@ -2,6 +2,8 @@
 mod bundle;
 #[path = "relay_tests.rs"]
 mod relay;
+#[path = "build_widget_tests.rs"]
+mod widgets;
 use super::compiler_work_dir;
 use std::{fs, os::unix::fs::symlink};
 

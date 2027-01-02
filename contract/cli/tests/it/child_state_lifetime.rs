@@ -1064,8 +1064,8 @@ component Feed(beat: action()):
         }
     }
 
-    // `scrollIntoView` needs its target once for each place, so lowering inlines `Twice`,
-    // which the checker shares when the rows are large.
+    // On the web `scrollIntoView` needs its target once for each place, so lowering inlines
+    // `Twice`, which the checker shares when the rows are large.
     let row = format!("      row:\n{}", many.repeat(100)).repeat(17);
     for rows in [0, 8] {
         let rows = "      button(press=jump):\n        Row(name=\"row\")\n".repeat(rows);
@@ -1110,9 +1110,21 @@ component Second(beat: action()):
 "
             )
         };
-        assert_eq!(contract::compile(&src("150 + 50")).unwrap().timers.len(), 4);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("app.contract");
+        let web = |src: &str| {
+            std::fs::write(&path, src).unwrap();
+            contract::compile_web_source(&path, None, false)
+                .0
+                .map(|(plan, _)| plan)
+        };
+        let plan = web(&src("150 + 50")).unwrap();
+        assert_eq!(plan.timers.len(), 4);
         let zero = src("1 - 1");
-        let error = contract::compile(&zero).unwrap_err();
+        let errors = web(&zero).unwrap_err();
+        let [error] = errors.as_slice() else {
+            panic!("{errors:?}");
+        };
         assert_eq!(error.id, "lower-timer-interval");
         assert_eq!(error.span.line as usize, line_of(&zero, "1 - 1"));
     }
