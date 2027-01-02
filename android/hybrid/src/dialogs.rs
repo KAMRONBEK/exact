@@ -909,7 +909,7 @@ impl crate::Session {
         return self
             .snapshot
             .row::<Dialog>(_id)
-            .is_some_and(|(row, _)| row.kind == 3)
+            .is_some_and(|(row, _)| row.kind != 1)
             && self.engine.hears_popover_toggle(_id);
         #[cfg(not(any(exact_popovers, all(exact_android_canvas, not(exact_core_product)))))]
         false

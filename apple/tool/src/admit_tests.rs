@@ -1488,7 +1488,7 @@ component App:
 #[test]
 fn popover_toggle_guidance_names_the_supported_panel_roles() {
     let hint = format_refusal_guidance("handlers.toggle-target").1.unwrap();
-    for role in ["dialog", "group", "alert", "status"] {
+    for role in ["dialog", "alertdialog", "group", "alert", "status", "menu"] {
         assert!(hint.contains(&format!("`{role}`")), "{hint}");
     }
     // UIKit refuses to present this role in any panel.

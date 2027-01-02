@@ -791,14 +791,22 @@ pub(crate) fn has_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
     node_bindings(plan, node).any(|b| b.is_prop(prop))
 }
 
-/// Whether a popover of the plan handles `toggle`.
-pub(crate) fn popover_toggle(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
-        node.handlers
-            .iter()
-            .any(|h| plan.handler(h).event == EventKind::Toggle)
-            && has_prop(plan, &node, PropId::Popover)
-    })
+/// Whether a panel or an alert, and whether a menu of the plan handles `toggle`.
+pub(crate) fn popover_toggles(plan: &Plan) -> (bool, bool) {
+    let mut found = (false, false);
+    for node in plan.nodes.iter() {
+        let mut events = node.handlers.iter().map(|h| plan.handler(h).event);
+        if events.any(|event| event == EventKind::Toggle) && has_prop(plan, &node, PropId::Popover)
+        {
+            // UIKit takes a menu only with this constant role.
+            let menu = crate::admit::last_prop(plan, &node, PropId::AccessibilityRole)
+                .and_then(|role| exact_apple_stamp::popovers::single_constant_word(plan, &role))
+                .as_deref()
+                == Some("menu");
+            found = (found.0 | !menu, found.1 | menu);
+        }
+    }
+    found
 }
 
 pub(crate) fn property_values(plan: &Plan, prop: PropId) -> impl Iterator<Item = Code> + '_ {

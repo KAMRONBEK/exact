@@ -1160,7 +1160,10 @@ fn classify_plan(
         } else if let Some((id, rule)) = action.as_ref().or(boxed.first()) {
             Some((id, rule.as_str()))
         } else {
-            admission.refused.first().map(|id| (id, message.as_str()))
+            let first = admission.refused.first();
+            first
+                .or(admission.silent_menus.first())
+                .map(|id| (id, message.as_str()))
         };
         let location = site.and_then(|(id, rule)| {
             let index = id.0 as usize;

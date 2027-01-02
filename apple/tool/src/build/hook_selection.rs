@@ -114,7 +114,9 @@ impl SwiftHooks {
         self.recycled_glass_groups = self.ordered_materials
             && self.row_recycle
             && (reloadable || selection::native_property(plan, &[PropId::GlassGroup]));
-        self.popover_toggle = reloadable || selection::popover_toggle(plan);
+        let (panels, menus) = selection::popover_toggles(plan);
+        self.popover_toggle = reloadable || panels;
+        self.menu_toggle = reloadable || menus;
         self.alert_default = reloadable || selection::alert_default(plan);
         self.shortcut_only = reloadable
             || exact_core_plan::native_tables::plan_uses_menu_placement(plan, "shortcut");
@@ -364,6 +366,7 @@ impl SwiftHooks {
             sources.group("swift", &["BarMenu", "BarSelection"]);
         }
         sources.swift(menus, "swift/ButtonMenu");
+        sources.swift(menus && self.menu_toggle, "controls/MenuToggle");
         sources.swift(menus && contexts, "swift/LinkMenu");
         swift_sources! { out;
             chrome && menus => ["@MainActor @inline(__always) func settleBarSelection(_ host: SessionView, _ accepted: Bool) {\n  BarPop.settle(host, accepted)\n  refreshBarMenus(host)\n}\n"];

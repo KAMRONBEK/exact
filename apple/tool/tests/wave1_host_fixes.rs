@@ -569,7 +569,8 @@ fn dialogs_update_disabled_in_place_and_retry_show_mid_transition() {
         dir.join("Harness.swift"),
         concat!(
             include_str!("DialogsHarness.swift"),
-            include_str!("../../controls/PopoverToggle.swift")
+            include_str!("../../controls/PopoverToggle.swift"),
+            include_str!("../../controls/MenuToggle.swift")
         ),
     )
     .unwrap();

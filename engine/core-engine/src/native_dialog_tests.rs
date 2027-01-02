@@ -28,6 +28,7 @@ fn dialog_rows_follow_published_positions() {
                 #[cfg(exact_popover_side)]
                 side: 0,
                 popover: false,
+                reports_toggle: false,
             },
         );
     }
@@ -72,6 +73,55 @@ fn presented(source: &str) -> Host {
     let taken = host.apply(&Op::Present);
     assert!(taken.starts_with("taken"), "{opened}, {taken}");
     host
+}
+
+#[cfg(not(any(exact_host_appkit, exact_android_canvas)))]
+#[test]
+fn only_popovers_that_hear_toggle_ask_uikit_to_report_it() {
+    let plan = contract::compile(
+        r#"component App:
+  state open = false
+  action changed(e: ToggleEvent):
+    open = e.newState == "open"
+  action pick:
+    open = false
+  view:
+    column:
+      dialog id="plain" role="alertdialog" aria-label="Ready" testId="plain":
+        button "OK" press=pick commandfor="plain" command="close"
+      dialog id="quiet" popover="auto" role="alertdialog" aria-label="Later" testId="quiet":
+        button "OK" press=pick commandfor="quiet" command="close"
+      dialog id="ask" popover="auto" role="alertdialog" aria-label="Save?" toggle=changed testId="ask":
+        button "OK" press=pick commandfor="ask" command="close"
+      button "Sort" popovertarget="sort"
+      column id="sort" popover="auto" role="menu" toggle=changed testId="sort":
+        button "Name" press=pick popovertarget="sort" popovertargetaction="hide"
+      button "Edit" popovertarget="edit"
+      column id="edit" popover="auto" role="menu" testId="edit":
+        button "Copy" press=pick popovertarget="edit" popovertargetaction="hide"
+"#,
+    ).unwrap();
+    let input = crate::failure_tests::test_host(crate::DEFAULT_VIEWPORT);
+    let mut links = exact_core_link::dynamic(input.column);
+    links.native = Some(&NativeTables::UIKIT_TEST);
+    let mut host = Host {
+        engine: crate::CoreEngine::selected(&plan, 1, input, links).unwrap(),
+        scene: Default::default(),
+        last: None,
+    };
+    host.apply(&Op::Open("/"));
+    assert!(host.apply(&Op::Present).starts_with("taken"));
+    for (name, expected) in [
+        ("plain", 1),
+        ("quiet", 1),
+        ("ask", 2),
+        ("sort", 2),
+        ("edit", 1),
+    ] {
+        let node = host.node(name);
+        let row = host.scene.row::<exact_scene::Dialog>(node).unwrap().0;
+        assert_eq!(row.commanded, expected, "{name}");
+    }
 }
 
 #[test]

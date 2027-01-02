@@ -433,7 +433,7 @@ struct DialogsMain {
   }
 
   static func addBanner(_ scene: Snapshot) {
-    scene.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 1, closedby: 0)
+    scene.dialogs[2] = ExactSceneDialog(node: 2, kind: 3, commanded: 2, closedby: 0)
     scene.nodes[2] = scene.nodes[1]
     scene.nodes[2]?.node = 2
     scene.paint[2] = ExactScenePaint(background_light: 255)
@@ -465,7 +465,8 @@ struct DialogsMain {
     var drained = false
     DispatchQueue.main.async { drained = true }
     wait { drained }
-    let reopened = host.toggles == ["closed,open", "open,closed", "closed,open", "closed,open"]
+    let cycle = ["closed,open", "open,closed"]
+    let reopened = host.toggles == cycle + cycle + ["closed,open"]
     scene.inertNodes.insert(2)
     host.dialogues.close(2)
     scene.inertNodes.remove(2)
@@ -476,7 +477,7 @@ struct DialogsMain {
     host.dialogues.refresh(replaced: [])
     host.applyingRevision = false
     check(
-      deferred && reopened && skippedInert && host.toggles.count == 5 && host.refusals.isEmpty,
+      deferred && reopened && skippedInert && host.toggles.count == 6 && host.refusals.isEmpty,
       "deferred \(deferred), reopened \(reopened), inert \(skippedInert), events \(host.toggles), refusals \(host.refusals)"
     )
     scene.dialogs[2] = panel
@@ -514,7 +515,7 @@ struct DialogsMain {
       dialogs.close(2, timing: .afterPostedTurn)
     }
     // The sheet's row returns to its declared popover kind when the modal ends.
-    scene.dialogs[1] = ExactSceneDialog(node: 1, kind: 3, commanded: 1, closedby: 0)
+    scene.dialogs[1] = ExactSceneDialog(node: 1, kind: 3, commanded: 2, closedby: 0)
     scene.paint[1] = ExactScenePaint(background_light: 255)
     UIView.performWithoutAnimation {
       dialogs.close(1, timing: behindBanner ? .immediate : .afterPostedTurn)
@@ -676,6 +677,7 @@ struct DialogsMain {
     DispatchQueue.main.async { drained = true }
     wait { drained }
     check(drained, "the posted turn did not run")
+    check(host.toggles.isEmpty, "plain alert posted \(host.toggles)")
     if replaceAuthority {
       check(host.closes.isEmpty, "a Close crossed into another construction")
       let retired = host.dialogues.handlers[4]!
@@ -722,7 +724,40 @@ struct DialogsMain {
     window.isHidden = true
   }
 
+  static func checkReopenedAlert() {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    let owner = UIViewController()
+    owner.view = host
+    let window = UIWindow(frame: UIScreen.main.bounds)
+    window.rootViewController = owner
+    window.isHidden = false
+    defer { window.isHidden = true }
+    let dialogs = host.dialogues
+    scene.dialogs[1] = ExactSceneDialog(node: 1, kind: 0, commanded: 2, closedby: 1)
+    dialogs.refresh(replaced: [1], animated: false)
+    dialogs.show(1, animated: false)
+    // A new presenter can reopen the alert before the posted close runs.
+    let next = UIViewController()
+    owner.view = nil
+    next.view = host
+    window.rootViewController = next
+    UIView.performWithoutAnimation { dialogs.close(1, timing: .afterPostedTurn) }
+    dialogs.refresh(replaced: [1], animated: false)
+    dialogs.show(1, animated: false)
+    var drained = false
+    DispatchQueue.main.async { drained = true }
+    wait { drained }
+    check(dialogs.stands(1), "alert did not reopen")
+    check(
+      host.events.map(\.1) == [.toggle, .close, .toggle, .toggle]
+        && host.toggles == ["closed,open", "open,closed", "closed,open"],
+      "reopened alert: \(host.events), \(host.toggles)")
+  }
+
   static func main() {
+    checkReopenedAlert()
+    checkMenuReuse()
     checkSheet()
     checkOpeningSheetLayout()
     checkSheetGround()
@@ -735,5 +770,56 @@ struct DialogsMain {
     checkCloseTargets()
     print("DIALOGS_DYNAMIC_DISABLED_AND_RETRY_PASSED")
     exit(0)
+  }
+}
+
+final class SceneButton: UIButton { weak var host: SessionView? }
+final class ControlMenuButton: UIButton {
+  weak var host: SessionView?
+  weak var control: UIControl?
+}
+
+func menuTarget(_ scene: Snapshot, _ id: UInt32) -> UInt32? {
+  scene.invocations[id]?.target
+}
+
+extension DialogsMain {
+  static func checkMenuReuse() {
+    let host = makeSheet()
+    let scene = host.snapshot!
+    let button = SceneButton()
+    button.tag = 7
+    button.host = host
+    let interaction = UIContextMenuInteraction(delegate: button)
+    let first = UIContextMenuConfiguration()
+    let second = UIContextMenuConfiguration()
+    func open(_ menu: UIContextMenuConfiguration, _ target: UInt32) {
+      scene.invocations[7] = ExactSceneInvocation(target: target, command: 6)
+      button.contextMenuInteraction(interaction, willDisplayMenuFor: menu, animator: nil)
+    }
+    func end(_ menu: UIContextMenuConfiguration) {
+      button.contextMenuInteraction(interaction, willEndFor: menu, animator: nil)
+    }
+    addBanner(scene)
+    scene.dialogs[1]?.kind = 3
+    host.views[7] = button
+    open(first, 1)
+    end(first)
+    check(host.events.isEmpty, "menu without toggle posted \(host.events)")
+    host.views[7] = nil
+    open(first, 2)
+    end(first)
+    check(host.events.isEmpty, "detached opener posted \(host.events)")
+    host.views[7] = button
+    scene.dialogs[1]?.commanded = 2
+    open(first, 1)
+    // The button serves a new row before UIKit finishes the first dismissal.
+    open(second, 2)
+    end(first)
+    end(second)
+    check(
+      host.events.map(\.0) == [1, 2, 1, 2]
+        && host.toggles == ["closed,open", "closed,open", "open,closed", "open,closed"],
+      "recycled menu: \(host.events), \(host.toggles)")
   }
 }

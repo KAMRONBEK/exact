@@ -5,6 +5,8 @@ mod action_duplicates;
 mod applier_helpers;
 #[path = "navigation_forms/observer.rs"]
 mod observer;
+#[path = "alerts/toggle.rs"]
+mod toggle;
 #[path = "../../../tools/browser/cargo.rs"]
 mod tools;
 use exact_apple_tool::{

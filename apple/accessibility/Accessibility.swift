@@ -477,7 +477,7 @@ import UIKit
     }
     private func nativeDialogOwnsAccessibility(_ id: UInt32) -> Bool {
       #if ALERTS
-        return dialogues.row(id)?.commanded == 1
+        return dialogues.row(id) != nil
       #else
         return false
       #endif

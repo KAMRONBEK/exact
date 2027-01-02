@@ -529,7 +529,7 @@ impl Host {
         hooks.captured_shown = carrier.shown;
         hooks.captured_clock = hooks.clock;
         hooks.frame_timers = selection::frame_timers(plan);
-        hooks.popover_toggle = selection::popover_toggle(plan);
+        hooks.popover_toggle = selection::popover_toggles(plan).0;
         hooks.popover_rect = selection::popover_rect(plan);
         hooks.popover_side = hooks.popover_rect;
         hooks.popover_range = exact_core_plan::native_tables::popover_range(plan);

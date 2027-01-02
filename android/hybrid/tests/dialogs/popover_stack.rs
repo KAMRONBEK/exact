@@ -147,11 +147,15 @@ fn a_command_closes_only_what_it_can_have_opened() {
 #[test]
 fn a_popover_command_closes_a_native_alert() {
     let source = r#"component App:
+  state log = ""
+  action changed(e: ToggleEvent):
+    log = `${log} ${e.newState}`
   view:
     main:
+      text log testId="log"
       button "Toggle" popovertarget="d" testId="toggle"
       button "Hide" popovertarget="d" popovertargetaction="hide" testId="hide"
-      column id="d" popover="auto" role="alertdialog" aria-label="Saved":
+      column id="d" popover="auto" role="alertdialog" aria-label="Saved" toggle=changed:
         text "The file is saved."
         button "OK" popovertarget="d" popovertargetaction="hide"
 "#;
@@ -170,6 +174,75 @@ fn a_popover_command_closes_a_native_alert() {
         let tail = scene.dialogs.as_ref().unwrap();
         assert_ne!(tail.dialogs[0].kind, 3, "a native alert");
         assert_eq!(tail.open_stack.len(), open, "{presses:?}");
+        let log = scene.texts_under(scene.any_by_test_id("log")[0]).concat();
+        assert_eq!(log, if open == 1 { " open" } else { " open closed" });
+    }
+}
+
+/// An alert reports the ways it closes, and no change of its own rows.
+#[test]
+fn a_native_alert_reports_when_it_opens_and_closes() {
+    let (mut session, mut scene) = boot_popovers(
+        r#"component App:
+  state log = ""
+  state saves = 0
+  action note(what: string):
+    log = log + what + ";"
+  action changed(name: string, e: ToggleEvent):
+    log = `${log}${name}:${e.newState};`
+  action grow:
+    saves = saves + 1
+  action shut:
+    close("ask")
+  action swap:
+    close("ask")
+    showModal("next")
+  view:
+    main:
+      button "Show" testId="show" commandfor="ask" command="show-modal"
+      button "Grow" testId="grow" press=grow
+      button "Shut" testId="shut" press=shut
+      button "Swap" testId="swap" press=swap
+      text log testId="log"
+      dialog id="ask" popover="auto" role="alertdialog" closedby="any" aria-label="Save?" toggle=changed("ask") cancel=note("cancel") close=note("close"):
+        button "Save" testId="save" press=note("save") commandfor="ask" command="close"
+        for n in range(saves) key=n:
+          button `Copy ${n}` press=note("copy") commandfor="ask" command="close"
+      dialog id="next" popover="auto" role="alertdialog" aria-label="Saved" toggle=changed("next"):
+        text "The note is saved."
+        button "OK" testId="ok" commandfor="next" command="close"
+"#,
+    );
+    let mut expected = String::new();
+    for (now, (name, events)) in (1..).zip([
+        ("show", "ask:open;"),
+        ("save", "save;close;ask:closed;"),
+        ("show", "ask:open;"),
+        ("grow", ""),
+        ("back", "cancel;close;ask:closed;"),
+        ("show", "ask:open;"),
+        ("shut", "close;ask:closed;"),
+        ("show", "ask:open;"),
+        ("swap", "close;ask:closed;next:open;"),
+        ("ok", "next:closed;"),
+    ]) {
+        let dialogs = scene.dialogs.as_ref().unwrap();
+        if name == "back" {
+            let open = dialogs.open_stack[0];
+            let row = dialogs.dialogs.iter().find(|row| row.node == open).unwrap();
+            assert!(session.dismiss_dialog(row.node, row.generation, true, now));
+        } else {
+            let node = scene.any_by_test_id(name)[0];
+            let generation = scene.nodes[&node].generation;
+            assert!(
+                session.press(scene.revision, node, generation, now),
+                "{name}"
+            );
+        }
+        pump_all(&mut session, &mut scene);
+        expected.push_str(events);
+        let log = scene.texts_under(scene.any_by_test_id("log")[0]).concat();
+        assert_eq!(log, expected, "{name}");
     }
 }
 

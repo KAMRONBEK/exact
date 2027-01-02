@@ -159,6 +159,7 @@ struct DialogRoot {
     #[cfg(exact_popover_side)]
     side: u32,
     popover: bool,
+    reports_toggle: bool,
 }
 
 #[cfg(exact_popover_anchor)]
@@ -379,6 +380,13 @@ impl<const SELECT: u32> super::publication::Sites<SELECT> {
                     0
                 },
                 popover: has_popover,
+                reports_toggle: !HOST_POPOVERS
+                    && has_popover
+                    && exact_core_plan::handles(
+                        &self.plan,
+                        &self.plan.node(exact_plan::NodesId(site.declaration)),
+                        EventKind::Toggle,
+                    ),
             });
         }
         if links.is_some_and(|l| l.dialog_part.is_some())
@@ -992,7 +1000,11 @@ impl Dialogs {
             let dialog = Dialog::new(
                 node,
                 root.kind,
-                u32::from(root.accepts_modal || root.popover),
+                if root.reports_toggle {
+                    2
+                } else {
+                    u32::from(root.accepts_modal || root.popover)
+                },
                 root.closes,
                 u32::from(has_detents),
                 root.grabber,
