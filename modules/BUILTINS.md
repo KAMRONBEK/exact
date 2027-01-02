@@ -111,7 +111,7 @@ Every host accepts all nine fields of `exactTime()`.
 |---|---|---|
 | `epochAtZero` | `number` | Unix time in milliseconds when `performanceNow()` was 0 |
 | `utcOffset` | `number` | Minutes east of UTC |
-| `locale` | `string` | Language, such as `"en-US"` |
+| `locale` | `string` | Device or browser language, such as `"en-US"`, even if the app has no strings table for that language |
 | `formatLocale` | `string` | Locale for dates and numbers |
 | `resolvedLocale` | `string` | Locale of the strings table that `t` reads. Without a table, the device's or browser's `locale` on every host |
 | `direction` | `string` | `"ltr"` or `"rtl"`: the direction in which the page is laid out. It follows the strings table that `t` reads, and is `"ltr"` without a table |
