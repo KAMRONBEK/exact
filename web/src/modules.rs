@@ -724,6 +724,9 @@ impl Modules {
         let inert = crate::control::Inert::for_plan(plan);
         let modal = inert != crate::control::Inert::Ancestors;
         runtime = select_template(&runtime, "modal", modal);
+        // A local command still looks up its target to reject a missing view.
+        runtime = select_template(&runtime, "targets", local || !views.is_empty());
+        runtime = select_template(&runtime, "views", !views.is_empty());
         let runtime = inert.guard(&runtime).into_owned().into_bytes();
         let host = format!("exact-modules.{}.mjs", digest([("", &*runtime)]));
         assets.insert(host.clone(), runtime);

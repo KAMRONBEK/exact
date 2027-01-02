@@ -2,11 +2,11 @@
 // Supports both package modules (`implementation(ctx)`, `roster[tag].view`) and app-owned
 // `modules/web/index.js` ABI-1 modules (`abi === 1`, `roster`, `create`, `setProps`, `destroy`, `later`).
 // Loaded only by publications whose plan reaches a native package or app-owned native view; 0 B otherwise.
-const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
+/*views{*/const NATIVE_EVENT_NAMES = ["press", "change", "hover", "focus", "blur", "key", "submit", "load", "message"];
 // Invalid provider data never enters a turn. Say so without printing the data.
 const dropped = (event, {message}) => console.error(`exact: dropped the view event ${event}: ${message}`);
 
-/*streams{*/const standardStreams = {};
+/*}else{*//*}views*//*streams{*/const standardStreams = {};
 /*}else{*//*}streams*//*local{*/
 /*pinned*/
 
@@ -102,7 +102,7 @@ async function* latestValues(stream, clock, signal) {
 }
 
 /*}else{*//*}typed*/
-function viewProps(mod, name, raw) {
+/*views{*/function viewProps(mod, name, raw) {
   /*local{*/
   const api = mod?.__exact, schema = api?.props[name];
   if (!schema) return raw;
@@ -117,11 +117,12 @@ function viewProps(mod, name, raw) {
   /*}else{*/return raw;/*}local*/
 }
 
-export function modules(rows = {}, bound = {}, views = {}, events = {}, options = {}) {
+/*}else{*//*}views*/export function modules(rows = {}, bound = {}, views = {}, events = {}, options = {}) {
   /*write-queue{*/let queueOwner;
-  /*}else{*//*}write-queue*/let mountRoot = null, destroyed = false, callQueue = Promise.resolve(), nonce = 0;
-  const instances = new Map(), loading = new Map(), mountedViews = new Map();
-  /*typed{*/
+  /*}else{*//*}write-queue*/let mountRoot = null, destroyed = false, callQueue = Promise.resolve();
+  const instances = new Map(), loading = new Map();
+  /*targets{*/const mountedViews = new Map();
+  /*}else{*//*}targets*//*typed{*/
   const calls = new Set();
   /*local{*/let presenting = false, idle;/*}else{*//*}local*/
   /*}else{*//*}typed*/
@@ -445,7 +446,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
   mounted.command = (extension, op, args = []) => mounted.call(extension, op, args);
   mounted.later = (request) => mounted.call("app", "later", [request]);
 
-  function normalizeProps(props) {
+  /*views{*/function normalizeProps(props) {
     if (typeof props === "string") {
       try { return { json: props, obj: JSON.parse(props) }; }
       catch { return { json: "{}", obj: {} }; }
@@ -454,6 +455,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     return { json: JSON.stringify(obj), obj };
   }
 
+  let nonce = 0;
   const fallbacks = new Map();
   function clearFallback(node) {
     const retry = fallbacks.get(node);
@@ -620,7 +622,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
       for (const child of node.children) mounted.unmountView(child);
     }
   };
-  mounted.destroy = () => {
+  /*}else{*//*}views*/mounted.destroy = () => {
     if (destroyed) return;
     destroyed = true;/*local{*/
     if (idle != null) (globalThis.requestIdleCallback ? globalThis.cancelIdleCallback : clearTimeout)(idle);/*}else{*//*}local*/
@@ -630,10 +632,10 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     for (const lease of calls) lease.abort();
     calls.clear();
     /*}else{*//*}typed*/
-    for (const node of [...mountedViews.keys()]) mounted.unmountView(node);
+    /*views{*/for (const node of [...mountedViews.keys()]) mounted.unmountView(node);
     mountedViews.clear();
     for (const node of fallbacks.keys()) clearFallback(node);
-    for (const { impl/*named{*/, named/*}else{*//*}named*/ } of instances.values()) {/*named{*/
+    /*}else{*//*}views*/for (const { impl/*named{*/, named/*}else{*//*}named*/ } of instances.values()) {/*named{*/
       if (named) continue;/*}else{*//*}named*/
       try { impl?.destroy?.(); } catch {}
       try { impl?.dispose?.(); } catch {}
@@ -642,7 +644,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     loading.clear();
     mountRoot = null;
   };
-  function decode(value, shape) {
+  /*views{*/function decode(value, shape) {
     if (shape === null && value == null) return null;
     if (typeof shape === "string" && typeof value === shape && (shape !== "number" || Number.isFinite(value))) return value;
     switch (shape?.[0]) {
@@ -661,7 +663,7 @@ export function modules(rows = {}, bound = {}, views = {}, events = {}, options 
     try { return shapes.map((shape,i) => decode(args[i], shape)); }
     catch (error) { dropped(event.slice("exact:event:".length), error); return null; }
   };
-  mounted.rows = rows;
+  /*}else{*//*}views*/mounted.rows = rows;
   mounted.views = views;
   mounted.ready = () => Promise.all([...loading.values()]);
   return mounted;

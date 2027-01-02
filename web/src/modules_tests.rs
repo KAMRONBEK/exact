@@ -85,6 +85,10 @@ component App
         let load = format!("import(\"./{url}\")");
         assert!(html.contains(&load), "{load}: {html}");
     }
+    let host = std::fs::read_to_string(addressed(&out, scripts[0]).unwrap()).unwrap();
+    for unused in ["mountView", "viewProps", "mounted.decode"] {
+        assert!(!host.contains(unused), "viewless host included {unused}");
+    }
     let clipboard = std::fs::read_to_string(addressed(&out, scripts[2]).unwrap()).unwrap();
     assert!(clipboard.contains("writeText"));
     for unused in [
@@ -306,6 +310,8 @@ fn app_owned_native_view_bundles_modules_web_and_refuses_missing_module() {
     let html = crate::tests::publish(&app, &out);
     let host = addressed(&out, "exact-modules.*.mjs").unwrap();
     let host = std::fs::read_to_string(host).unwrap();
+    assert!(host.contains("mounted.mountView"));
+    assert!(host.contains("mounted.decode"));
     // The host loads once the session script has left the stack.
     assert!(
         html.contains("$modReady=Promise.resolve().then(()=>import("),
