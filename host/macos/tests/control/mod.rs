@@ -428,6 +428,59 @@ fn a_picture_of_a_hidden_window_shows_its_open_dialog() {
 }
 
 #[test]
+#[ignore = "drives a hidden development window through its control socket"]
+fn a_menu_opens_again_with_the_appearance_of_its_page() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write("app.json", include_str!("app.json"));
+    write(
+        "app.contract",
+        r##"component App:
+  view:
+    column:
+      button "Open" popovertarget="menu" testId="open"
+      column popover="auto" role="menu" id="menu":
+        button "One" testId="one"
+"##,
+    );
+    let cache = workspace_root().join("target/macos-control");
+    let host = exact_macos::build::build_or_stamp_dev_host(app.path(), &cache).unwrap();
+    for (appearance, light) in [("light", true), ("dark", false)] {
+        let window = Control::start(&host.executable, &["--exact-appearance", appearance]);
+        let press = || {
+            let sent = window.send(r#"{"op":"press","testId":"open"}"#);
+            assert_eq!(sent["ok"], true, "{sent}");
+        };
+        let one = |hidden: bool| {
+            until(
+                &window,
+                &json!({"op": "layout", "testId": "one"}),
+                |found| found["ok"] == true && found["nodes"][0]["hidden"] == hidden,
+            )
+        };
+        one(true);
+        for _ in 0..2 {
+            press();
+            let shown = one(false);
+            let png = app.path().join("picture.png");
+            let request = json!({"op": "snapshot", "path": png}).to_string();
+            assert_eq!(window.send(&request)["ok"], true);
+            let picture = Picture::read(&png);
+            let scale = picture.width as f64 / shown["width"].as_f64().unwrap();
+            let at = |key: &str, off: f64| {
+                ((shown["nodes"][0][key].as_f64().unwrap() + off) * scale) as usize
+            };
+            // The menu is at least 180 by 80 points, and its one row is at the top.
+            let ground = picture.pixel(at("x", 150.0), at("y", 60.0));
+            let agrees = |part: &u8| if light { *part > 220 } else { *part < 90 };
+            assert!(ground.iter().all(agrees), "{appearance} {ground:?} {shown}");
+            press();
+            one(true);
+        }
+    }
+}
+
+#[test]
 #[ignore = "drives a hidden development window with a toolbar, a sheet and a slow image"]
 fn a_control_socket_measures_a_toolbar_a_sheet_and_a_zoomed_page() {
     // The server takes the request and holds its answer.

@@ -679,7 +679,7 @@ final class MacDialogHost {
         let x = floor(max(8, min(surface.bounds.width - w - 8, point.x)))
         let y = floor(max(8, min(surface.bounds.height - h - 8, point.y)))
         let frame = NSRect(x: x, y: y, width: w, height: h)
-        let overlay = backgroundCard(content, cardFrame: frame, popover: true)
+        let overlay = backgroundCard(content, cardFrame: frame, popoverOn: surface)
         surface.addSubview(overlay)
         openBackgroundOverlays[dialogId] = overlay
       } else {
@@ -871,8 +871,10 @@ final class MacDialogHost {
     } else if alert == nil, let host, let content = host.views[dialogId] {
       content.removeFromSuperview()
       content.isHidden = true
-      let parent = host.snapshot.map { host.placement(dialogId, in: $0).parent } ?? host
-      parent.addSubview(content)
+      if host.snapshot?.role(dialogId) != .menu {
+        let parent = host.snapshot.map { host.placement(dialogId, in: $0).parent } ?? host
+        parent.addSubview(content)
+      }
       if let scene = host.snapshot { host.resnapDescendants(dialogId, in: scene) }
     }
     openBackgroundOverlays.removeValue(forKey: dialogId)?.removeFromSuperview()
@@ -940,14 +942,19 @@ private func sheetShadow(_ bounds: NSRect, radius: CGFloat = 12) -> CGPath {
   CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
 }
 
-private func backgroundCard(_ content: NSView, cardFrame: NSRect, popover: Bool = false) -> NSView {
+private func backgroundCard(_ content: NSView, cardFrame: NSRect, popoverOn surface: NSView? = nil)
+  -> NSView
+{
   let shadowHost = NSView(frame: cardFrame)
+  let popover = surface != nil
   let radius: CGFloat = popover ? 10 : 12
   shadowHost.wantsLayer = true
   if let layer = shadowHost.layer {
     if popover { layer.zPosition = 9_998 }
-    // A window of its own would paint this behind the content.
-    content.effectiveAppearance.performAsCurrentDrawingAppearance {
+    // A window of its own would paint this behind the content. A closed menu is in no window and
+    // has no appearance of the page yet.
+    let shown = content.window == nil ? surface ?? content : content
+    shown.effectiveAppearance.performAsCurrentDrawingAppearance {
       layer.backgroundColor = NSColor.windowBackgroundColor.cgColor
     }
     layer.cornerRadius = radius

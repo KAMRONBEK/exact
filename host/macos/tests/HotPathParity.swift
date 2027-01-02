@@ -1028,12 +1028,26 @@ private func checkKeyListenersFocusPlacementAndScrollExtent() {
   }
   precondition(snap.scrollExtentCallCount >= 1, "adding Dialog must recompute")
   precondition(scrollB.flippedDoc.frame.size == CGSize(width: 544, height: 40), "Dialog add size")
+  precondition(host.views[102]!.superview != nil, "a closed dialog stays where it is")
+  snap.roles[102] = .menu
+  update { rev, add in
+    add(102, .box, SceneFlag.nativeHover, 0, 40, 544, 111, [])
+    rev.dialogs.append(ExactSceneDialog(node: 102, commanded: 1))
+  }
+  precondition(host.views[102]!.superview == nil, "a closed menu must not be in the window")
+  update { rev, add in
+    add(102, .box, SceneFlag.nativeHover, 0, 40, 544, 110, [])
+    rev.dialogs.append(ExactSceneDialog(node: 102, commanded: 1))
+  }
+  snap.roles[102] = nil
   update { rev, _ in
     rev.removals.append(ExactSceneRemoval(table: SceneTable.sheet.rawValue, key: 102))
   }
   precondition(snap.scrollExtentCallCount >= 1, "removing Dialog must recompute")
   precondition(
     scrollB.flippedDoc.frame.size == CGSize(width: 544, height: 150), "Dialog remove size")
+  precondition(
+    host.views[102]!.superview === scrollB.flippedDoc, "a box that is no dialog any more is placed")
 
   // 9. Promote row 102 from scrollB to scene roots -> scrollB MUST recompute and shrink.
   update([1, 102]) { rev, add in
