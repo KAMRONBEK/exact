@@ -569,13 +569,13 @@ fn rows_have_width<const COMPONENTS: bool>(
             wide
         });
     }
-    if (p.regions.iter()).any(|r| directly(port, fills, r.parent, r.arm)) {
-        return keyed_min_width::<COMPONENTS>(p, port, fills);
-    }
-    p.nodes.iter().enumerate().all(|(i, n)| {
+    // A view beside the loop needs a width of its own, as one in a list without a loop does.
+    let views = p.nodes.iter().enumerate().all(|(i, n)| {
         !directly(port, fills, n.parent, n.arm)
             || positive_width::<COMPONENTS>(p, NodesId(i as u32), path)
-    })
+    });
+    let loops = (p.regions.iter()).any(|r| directly(port, fills, r.parent, r.arm));
+    views && (!loops || keyed_min_width::<COMPONENTS>(p, port, fills))
 }
 
 fn keyed_min_width<const COMPONENTS: bool>(
