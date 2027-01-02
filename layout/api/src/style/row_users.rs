@@ -49,10 +49,10 @@ pub(super) fn is_row_picture(style: &BoxStyle) -> bool {
 }
 
 /// Whether the width of `node` always counts as one that its height gives. Chromium counts each
-/// column that wraps, vertical text on a horizontal page, box with a ratio and picture that can
-/// read that height and is asked for its width, the picture even if that width is given. In a grid
-/// with a column of a given width none may be asked. Without `pictures`, one of a given width may
-/// be left out.
+/// column that wraps and holds a box, vertical text on a horizontal page, box with a ratio and
+/// picture that can read that height and is asked for its width, the picture even if that width is
+/// given. In a grid with a column of a given width none may be asked. Without `pictures`, one of a
+/// given width may be left out.
 pub fn always_uses_row(tree: &dyn LayoutTree, node: NodeKey, pictures: bool) -> bool {
     uses_row(
         tree,
@@ -86,11 +86,14 @@ fn uses_row(tree: &dyn LayoutTree, node: &NodeInfo<'_>, pictures: bool) -> bool 
         } else if inner.aspect_ratio.is_some() {
             hands_on_height(style, inner, calc)
         } else {
-            let can_use = !child.children.is_empty() || wraps_as_column(inner);
-            can_use && hands_on_height(style, inner, calc) && uses_row(tree, &child, pictures)
+            !child.children.is_empty()
+                && hands_on_height(style, inner, calc)
+                && uses_row(tree, &child, pictures)
         }
     };
-    wraps_as_column(style) || node.children.iter().any(uses)
+    let is_displayed = |&child: &NodeKey| tree.style(child).display != Display::None;
+    wraps_as_column(style) && node.children.iter().any(is_displayed)
+        || node.children.iter().any(uses)
 }
 
 impl SimpleTree {
@@ -100,6 +103,13 @@ impl SimpleTree {
     /// may hold one: to look here too would cost more than its check.
     #[inline]
     pub(super) fn tell_row_users(&self, k: NodeKey, on_crossed: &mut dyn FnMut(NodeKey)) {
+        // With its only box, a column that wraps starts or stops to count.
+        let is_only_box = |&column: &NodeKey| {
+            let hidden = |&child: &NodeKey| self.style(child).display == Display::None;
+            wraps_as_column(self.style(column))
+                && self.children(column).iter().all(|c| *c == k || hidden(c))
+        };
+        let k = self.parent(k).filter(is_only_box).unwrap_or(k);
         let is_vertical = self
             .parent(k)
             .is_some_and(|p| is_vertical_in(self.style(p), self.style(k)));

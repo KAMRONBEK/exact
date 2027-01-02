@@ -82,15 +82,6 @@ impl BoxStyle {
         ratio.transfer(from - e[1 - to], width) + e[to]
     }
 
-    /// The least height `min` of a box with a ratio. If it is only that of its edges, it leaves out
-    /// the scrollbar: browsers take that from the content, so an empty box gets no size from it.
-    pub fn least_ratio_height(&self, min: LayoutUnit, edges: [LayoutUnit; 2]) -> LayoutUnit {
-        match self.min_size[1].is_auto() && min == edges[1] {
-            true => min - self.gutter_extent(1),
-            false => min,
-        }
-    }
-
     /// A non-scrollable axis can use its content for an automatic minimum.
     /// The formatting context decides when that minimum applies.
     pub fn automatic_content_minimum(&self, axis: usize) -> bool {
@@ -510,7 +501,8 @@ impl InlineTransfer {
         block: Option<LayoutUnit>,
         [lo, hi]: [LayoutUnit; 2],
     ) -> Self {
-        let transfer = |v| style.transfer_border_size(ratio, edges, 0, v).max(edges[0]);
+        let least = edges[0] - style.gutter_extent(0);
+        let transfer = |v| style.transfer_border_size(ratio, edges, 0, v).max(least);
         let upper = if hi == LayoutUnit::MAX {
             hi
         } else {
@@ -518,7 +510,7 @@ impl InlineTransfer {
         };
         Self {
             size: block.map(transfer),
-            limits: [transfer(style.least_ratio_height(lo, edges)), upper],
+            limits: [transfer(lo), upper],
             content_minimum: style.ratio_can_grow_to_content(0),
         }
     }
@@ -670,7 +662,22 @@ impl crate::ConstraintSpace {
     }
 
     /// Numeric and stretch bounds before resolving intrinsic keywords.
+    #[inline]
     pub fn border_limits(
+        &self,
+        style: &BoxStyle,
+        axis: usize,
+        edges: LayoutUnit,
+        calc: &CalcTable,
+    ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
+        if style.min_size[axis].is_auto() && style.max_size[axis].is_auto() {
+            return Ok([edges - style.gutter_extent(axis), LayoutUnit::MAX]);
+        }
+        self.border_limits_given(style, axis, edges, calc)
+    }
+
+    #[inline(never)]
+    fn border_limits_given(
         &self,
         style: &BoxStyle,
         axis: usize,
@@ -679,7 +686,7 @@ impl crate::ConstraintSpace {
     ) -> Result<[LayoutUnit; 2], UnitDiagnostic> {
         Ok([
             self.border_minimum(style, axis, edges, calc)?
-                .unwrap_or(edges),
+                .unwrap_or_else(|| style.least_border_size(axis, edges)),
             self.border_size(style, axis, style.max_size[axis], edges, calc)?
                 .unwrap_or(LayoutUnit::MAX),
         ])
@@ -705,12 +712,29 @@ impl crate::ConstraintSpace {
     /// In a box of a given size a scrollbar gutter takes its room from the content area (CSS Overflow
     /// 3 §5.1). Where the edges, with the gutter, take more than the box has, they take what it has.
     #[inline]
-    pub fn fit_edges(&self, style: &BoxStyle, edges: &mut [LayoutUnit; 2]) {
+    pub fn fit_edges(
+        &self,
+        style: &BoxStyle,
+        edges: &mut [LayoutUnit; 2],
+        calc: &CalcTable,
+    ) -> Result<(), UnitDiagnostic> {
         if style.has_gutter() {
-            for (edges, fixed) in edges.iter_mut().zip(self.fixed) {
-                *edges = fixed.map_or(*edges, |(size, _)| size.min(*edges));
+            core::hint::cold_path();
+            for (a, edges) in edges.iter_mut().enumerate() {
+                let size = match self.fixed[a] {
+                    Some((size, _)) => Some(size),
+                    None if self.ignore_own_size[a] => None,
+                    None => self.border_size(style, a, style.size[a], *edges, calc)?,
+                };
+                let mut most = size.unwrap_or(LayoutUnit::MAX);
+                if !self.ignore_own_bounds[a] {
+                    let [min, max] = self.border_limits(style, a, *edges, calc)?;
+                    most = most.min(max).max(min);
+                }
+                *edges = most.min(*edges);
             }
         }
+        Ok(())
     }
 
     /// Resolve a preferred size or limit to the border box (CSS Sizing 4 §3.2).
@@ -740,6 +764,7 @@ impl crate::ConstraintSpace {
     ) -> Result<Option<LayoutUnit>, UnitDiagnostic> {
         let basis = self.percent_basis[axis];
         if value.is_stretch() {
+            let edges = edges - style.gutter_extent(axis);
             if let Some(room) = self.stretch_fit[axis] {
                 return Ok(Some(room.max(edges)));
             }

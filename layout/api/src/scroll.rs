@@ -75,11 +75,28 @@ impl BoxStyle {
     /// Whether a scrollbar gutter takes room in either axis.
     #[inline]
     pub fn has_gutter(&self) -> bool {
-        let g = self.scrollbar_gutter;
-        self.is_scroll_container() && [g.top, g.right, g.bottom, g.left].iter().any(|&g| g > Z)
+        self.gives_gutter() && [0, 1].iter().any(|&a| self.given_gutter_extent(a) > Z)
     }
 
+    /// Hardly a box gives its scrollbars room, so this is the only test that the others pay for.
+    #[inline]
+    fn gives_gutter(&self) -> bool {
+        let g = self.scrollbar_gutter;
+        (g.top.raw() | g.right.raw() | g.bottom.raw() | g.left.raw()) != 0
+    }
+
+    /// The room that scrollbars take in an axis.
+    #[inline]
     pub fn gutter_extent(&self, axis: usize) -> U {
+        match self.gives_gutter() {
+            true => self.given_gutter_extent(axis),
+            false => Z,
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn given_gutter_extent(&self, axis: usize) -> U {
         if !self.is_scroll_container() {
             return Z;
         }
@@ -92,11 +109,20 @@ impl BoxStyle {
         }
     }
 
+    /// The least border size that `edges` give a box. A scrollbar takes its room from the content
+    /// (CSS Overflow 3 §4.1), which an intrinsic minimum has to hold beside it.
+    #[inline]
+    pub fn least_border_size(&self, axis: usize, edges: U) -> U {
+        match self.gutter_extent(axis) {
+            gutter if gutter != Z && !self.min_size[axis].is_intrinsic_keyword() => edges - gutter,
+            _ => edges,
+        }
+    }
+
     /// A reserved gutter consumes space inside an explicitly sized box.
     pub fn specified_border_size(&self, length: U, axis: usize, edges: U) -> U {
         self.box_sizing
             .border_size(length, edges - self.gutter_extent(axis))
-            .max(edges)
     }
 
     pub fn scrollport(&self, size: LayoutSize) -> LayoutRect {

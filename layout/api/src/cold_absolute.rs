@@ -94,13 +94,7 @@ impl AbsoluteParent {
                 }
                 // An image keeps its natural size between two insets (CSS 2 §10.3.8, §10.6.5).
                 (Some(_), Some(_)) if style.size[axis].is_auto() && !is_image => {
-                    // Without limits of its own the box needs no call to `border_limits`.
-                    let [min, max] =
-                        if style.min_size[axis].is_auto() && style.max_size[axis].is_auto() {
-                            [edges[axis], U::MAX]
-                        } else {
-                            space.border_limits(style, axis, edges[axis], calc).ok()?
-                        };
+                    let [min, max] = space.border_limits(style, axis, edges[axis], calc).ok()?;
                     let size = room[axis].min(max).max(min);
                     space.fixed[axis] = Some((size, Definite(true)));
                 }

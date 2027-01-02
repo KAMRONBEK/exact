@@ -425,10 +425,10 @@ fn a_positioned_box_before_block_start_cannot_extend_inline_scroll() {
     }
 }
 
-/// A scrolling grid item's posted gutter belongs to its border-box floor, as
-/// the item's own box counts it (CSS Overflow 3 §3, CSS Grid 2 §6.6).
+/// A scrolling grid item takes the room of its posted gutter from its content, so its track has no
+/// floor but the item's padding (CSS Overflow 3 §4.1, CSS Grid 2 §6.6). Sizes from Chromium.
 #[test]
-fn a_scrolling_grid_items_gutter_is_in_its_track_floor() {
+fn a_scrolling_grid_items_gutter_is_not_in_its_track_floor() {
     for (direction, gutter, padding) in [
         (Direction::Ltr, 15, 5),
         (Direction::Ltr, 0, 5),
@@ -476,10 +476,11 @@ fn a_scrolling_grid_items_gutter_is_in_its_track_floor() {
             let f = job.arena().get(placed.root);
             let child = job.arena().get(f.children.get(0).unwrap().fragment);
             assert_eq!(child.node, item);
-            let floor = px(gutter + 2 * padding);
+            // The first track takes the room of the grid, 4px, or is as wide as the item's padding.
+            let floor = px(4.max(2 * padding));
             assert_eq!(child.size.width, floor, "{direction:?} {sizing:?} {gutter}");
-            assert_eq!(child.scroll.as_deref().unwrap().port.width, px(2 * padding));
-            // The first track is as wide as the item's border-box floor.
+            let port = child.scroll.as_deref().unwrap().port;
+            assert_eq!(port.width, (floor - px(gutter)).max(px(0)));
             let next = f.children.get(1).unwrap().offset.x;
             let track_end = if direction == Direction::Rtl {
                 px(4) - next

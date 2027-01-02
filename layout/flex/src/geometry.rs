@@ -113,7 +113,7 @@ impl BoxMetrics {
         } else {
             edges
         };
-        let mut min = edges;
+        let mut min = authored_edges;
         let mut size = [None; 2];
         let mut max = [None; 2];
         for a in 0..2 {
@@ -124,13 +124,20 @@ impl BoxMetrics {
                     }
                     return resolve_stretch(s, a, basis, inline_basis, edges[a], calc);
                 }
-                Ok(resolve_length(value, basis, calc)?
-                    .map(|n| s.box_sizing.border_size(n, authored_edges[a]).max(edges[a])))
+                Ok(resolve_length(value, basis, calc)?.map(|n| {
+                    s.box_sizing
+                        .border_size(n, authored_edges[a])
+                        .max(authored_edges[a])
+                }))
             };
             if !s.min_size[a].is_auto() && !s.min_size[a].is_zero_px() {
                 let value = s.min_size[a];
                 let basis = basis[a].or_else(|| (!value.is_stretch()).then_some(ZERO));
-                min[a] = resolve(value, basis)?.unwrap_or(edges[a]);
+                let least = match value.is_intrinsic_keyword() {
+                    true => edges[a],
+                    false => authored_edges[a],
+                };
+                min[a] = resolve(value, basis)?.unwrap_or(least);
             }
             if !s.size[a].is_auto() {
                 size[a] = resolve(s.size[a], basis[a])?;
@@ -174,6 +181,20 @@ impl BoxMetrics {
         space.fit_ratio_block(style, size[1], limits, || {
             Some(self.ratio(style, 1, size[0]? + inline)? - block)
         })
+    }
+    /// A box smaller than its edges with the scrollbar has no room for content, and edges of its
+    /// own size. A size that the ratio can still give comes first.
+    #[cold]
+    fn fit_edges(&mut self, inner: &mut [Option<U>; 2]) {
+        for a in 0..2 {
+            let least = (self.min[a] - self.edges[a]).min(ZERO);
+            inner[a] = inner[a].map(|v| v.max(least));
+            let most = inner[a].unwrap_or_else(|| self.clamp(a, U::MAX) - self.edges[a]);
+            if most < ZERO && (inner[a].is_some() || self.ratio.is_none()) {
+                self.edges[a] = self.edges[a] + most;
+                inner[a] = inner[a].map(|v| v - most);
+            }
+        }
     }
     pub fn has_ratio(&self) -> bool {
         self.ratio.is_some()
@@ -288,7 +309,7 @@ impl Container {
         let bounded = metrics;
         for a in 0..2 {
             if space.ignore_own_bounds[a] {
-                metrics.min[a] = metrics.edges[a];
+                metrics.min[a] = metrics.edges[a] - s.gutter_extent(a);
                 metrics.max[a] = None;
             }
         }
@@ -304,7 +325,7 @@ impl Container {
                 .map(|p| p.0)
                 .or_else(|| specified.map(|n| metrics.clamp(a, n)))?;
             definite[a] = space.fixed[a].is_none_or(|p| p.1 .0);
-            Some((used - metrics.edges[a]).max(ZERO))
+            Some((used - metrics.edges[a]).max(ZERO - s.gutter_extent(a)))
         });
         for a in 0..2 {
             if inner[a].is_none() && !space.ignore_own_size[a] && !(a == 0 && intrinsic_inline) {
@@ -337,6 +358,9 @@ impl Container {
         if let Some(block) = metrics.fit_inner_block(s, space, inner) {
             inner[1] = Some(block);
             definite[1] |= definite[0];
+        }
+        if s.has_gutter() {
+            metrics.fit_edges(&mut inner);
         }
         let main = usize::from(s.flex_direction.is_column());
         // Browsers take no percentage as a bound here.
@@ -465,8 +489,13 @@ impl Container {
                 self.ratio_axis = Some(1);
             }
             self.inner[1] = Some(block);
-            self.block_basis = Some(block);
             self.definite[1] = true;
+        }
+        if style.has_gutter() {
+            self.metrics.fit_edges(&mut self.inner);
+        }
+        if block.is_some() {
+            self.block_basis = self.inner[1];
         }
         self.gap = gaps(style, self.item_basis(false), calc)?;
         Ok(())

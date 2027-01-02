@@ -1017,7 +1017,10 @@ pub(crate) fn try_answer_cold_grid(
                 let edges_y = box_edges(cs, Some(col_w), calc).ok()?[1];
                 let min_b = resolve_minimum(cs.min_size[1], None, calc)
                     .ok()?
-                    .map_or(edges_y, |v| cs.specified_border_size(v, 1, edges_y));
+                    .map_or_else(
+                        || edges_y - cs.gutter_extent(1),
+                        |v| cs.specified_border_size(v, 1, edges_y),
+                    );
                 min_b + mb
             };
             row_track.base = row_track.base.max(min_h);
