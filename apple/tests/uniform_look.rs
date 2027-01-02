@@ -206,26 +206,36 @@ import Foundation
   }
 }
 
-@MainActor func exact_uniform_prepare() { Check.count += 1 }
+let prepared = Notification.Name("prepared")
+
+@MainActor func exact_uniform_prepare() {
+  NotificationCenter.default.post(name: prepared, object: nil)
+}
+
+@MainActor final class Calls: NSObject {
+  var count = 0
+  @objc func record(_ notice: Notification) { count += 1 }
+}
 
 @main @MainActor struct Check {
-  static var count = 0
-
   static func launch(_ configure: (UIApplication) -> Void) -> [Int] {
-    count = 0
+    let calls = Calls()
+    let center = NotificationCenter.default
+    center.addObserver(calls, selector: #selector(Calls.record), name: prepared, object: nil)
+    defer { center.removeObserver(calls) }
     let app = UIApplication()
     configure(app)
     configure(app)
     UIApplication().enter()
     app.enter()
-    var seen = [count]
+    var seen = [calls.count]
     app.applicationState = .inactive
     app.enter()
-    seen.append(count)
+    seen.append(calls.count)
     app.enter()
-    seen.append(count)
+    seen.append(calls.count)
     configure(app)
-    seen.append(count)
+    seen.append(calls.count)
     return seen
   }
 
