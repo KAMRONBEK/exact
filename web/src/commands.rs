@@ -9,7 +9,7 @@ use exact_plan::{ActionsId, Code, EventKind, Opcode};
 use std::{cell::Cell, collections::BTreeSet, rc::Rc};
 
 mod scheme;
-pub(crate) use scheme::{scheme_head, scheme_path, scheme_turn, SchemeCookie};
+pub(crate) use scheme::{route_prefix, scheme_head, scheme_path, scheme_turn, SchemeCookie};
 
 const ROWS: &[(&str, &str)] = &[("showModal", "dialog"), ("close", "dialog")];
 /// The dialog transaction's helper, in order. A part marked `true` is the popover stack: it

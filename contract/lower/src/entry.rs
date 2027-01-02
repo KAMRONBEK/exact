@@ -293,6 +293,7 @@ fn lower_admitted_port(
     options: LowerOptions,
     capture_out: Option<&mut LowerCapture>,
 ) -> Result<(LoweredPlan, Option<Sites>), Vec<LowerError>> {
+    let browser = program.checked().file.browser_collections();
     let mut origin = Origin::new(program.checked().file)?;
     if let Some(origin) = origin.as_mut() {
         origin.finalize_account = finalize_account;
@@ -309,6 +310,10 @@ fn lower_admitted_port(
         capture_out,
     )?;
     let plan = if let Some(mut origin) = origin {
+        if browser {
+            origin.check_windows()?;
+            return Ok((LoweredPlan::Ordinary(plan), sites));
+        }
         let (plan, bytes) = origin.encode(plan)?;
         LoweredPlan::Collection(plan, bytes)
     } else {

@@ -129,6 +129,9 @@ impl Window {
         } else {
             format!(",windowPitch:{own}{}", self.pitch)
         };
+        if let Some(local) = crate::local_collection::row(plan, self.row_root) {
+            fields.push_str(&local);
+        }
         match self.widget {
             Some(Widget::Set) => fields.push_str(",windowWidget:'set'"),
             Some(Widget::Grid) => fields.push_str(",windowWidget:'grid'"),
@@ -274,6 +277,15 @@ pub(crate) fn end_refusal(plan: &Plan, id: NodesId) -> Option<&'static str> {
     let node = plan.node(id);
     if node.node_type != NodeType::List as u8 {
         return None;
+    }
+    if plan
+        .regions_at(Some(id), node.arm)
+        .any(|(_, region)| crate::local_collection::window_slot(plan, region.subject).is_some())
+        && pitch(plan, id).is_none_or(|window| {
+            window.across || crate::local_collection::row(plan, window.row_root).is_none()
+        })
+    {
+        return Some("This local collection needs a vertical window. Use a list with a literal height and estimated-item-height and one direct loop over plain rows with a height in points. Remove max-height from the row.");
     }
     if lists::enabled(plan, id)
         && plan.nodes_at(Some(id), node.arm).next().is_some()

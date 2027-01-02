@@ -7277,6 +7277,7 @@ serve `…` from a named GraphQL root member, as in `pointer "/data/items"`
 
 ```text
 this target cannot open the origin collection `…`
+this target cannot open the origin collection `…` with an account or source. On the web use local collections without a partition or source.
 ```
 
 ### `lower-collection-refresh`
@@ -7354,6 +7355,7 @@ component App:
 ### `lower-collection-window`
 
 ```text
+Place one direct repeat over collection `…` under a virtualized list with literal estimated-item-height.
 place one direct collection repeat under a virtualized list with literal estimated-item-height
 ```
 

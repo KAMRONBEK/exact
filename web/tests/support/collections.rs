@@ -1,13 +1,7 @@
 use std::path::Path;
 
-// Until the web target carries the collection port, each of these sources must
-// refuse for that reason, and no other source may refuse for it.
-const UNPUBLISHED: &[&str] = &[
-    "apps/notes/fixtures/local/app.contract",
-    "apps/notes/release/app.contract",
-    "contract/corpus/origin-collection-set.contract",
-    "contract/corpus/origin-collection.contract",
-];
+// Account partitions still require a host that opens a sealed store.
+const UNPUBLISHED: &[&str] = &["apps/notes/release/app.contract"];
 
 pub(crate) const PORT: &str = "this target cannot open the origin collection";
 
@@ -19,5 +13,5 @@ pub(crate) fn unpublished(source: &Path) -> Option<&'static str> {
     UNPUBLISHED
         .iter()
         .any(|name| Path::new(name) == source)
-        .then_some("an origin collection: the web build carries no collection port")
+        .then_some("the web build cannot open an account partition")
 }

@@ -249,7 +249,7 @@ macro_rules! structs {
 structs! {
     FetchAssertion { prefix, method, check }
     NameSpans { authored_root, extents, names, sources, margin_values, expressions, collections, vnext }
-    CollectionSyntax { declarations, writes, reads }
+    CollectionSyntax { declarations, writes, reads, browser }
     CollectionDecl { name, shape, shape_span, key, key_kw_span, second_key, order, descending, order_served, order_span, span, origin_span, served, partition, key_span, field_paths }
     CollectionPartition { span }
     CollectionFieldPath { field, field_span, pointer, pointer_span }

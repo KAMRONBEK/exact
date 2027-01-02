@@ -150,7 +150,7 @@ fn slot_decoder(plan: &Plan, ty: TypesId, shape: Option<&str>) -> Option<String>
     })
 }
 
-fn record_reader(plan: &Plan, ty: TypesId) -> Option<String> {
+pub(crate) fn record_reader(plan: &Plan, ty: TypesId) -> Option<String> {
     let row = plan.type_(ty);
     Some(match row.kind {
         TypeKind::Record => {

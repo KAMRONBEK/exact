@@ -70,6 +70,7 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod local_collection;
 mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;

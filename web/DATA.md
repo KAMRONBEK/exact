@@ -427,14 +427,20 @@ Run `exact check web app.contract --json` in the app directory before porting a 
 
 | Target | [Local fixture](../apps/notes/fixtures/local/app.contract) (local rows) | [Notes release](../apps/notes/release/app.contract) (account rows) |
 | --- | --- | --- |
-| Static web | Refused | Refused |
+| Static web | Admitted in the browser | Refused |
 | Android | Admitted by the native host | Refused |
 | iOS | Admitted by the standalone build | Admitted by the account build |
 | macOS | Admitted by the native host | Admitted by the account build (unverified for distribution) |
 | Linux | Admitted by the native host | Admitted by the account build |
 | Windows | Refused | Refused |
 
-A static web build cannot open a collection. Both `exact check web` and `exact --static-web build` report `web.input-invalid` at the collection's declaration, and the build publishes no site.
+For rows that stay in this browser, declare a collection with `origin` and no account partition. The [local Notes app](../apps/notes/fixtures/local/app.contract) adds a row with `notes.add`, then saves the edited title with `notes.put` and the same ID. Use `notes.set(id, title=draft)` to change just the title or `notes.remove(id)` to delete the row. Each collection needs its own vertical virtualized list with a literal height and estimated item height. Put one loop directly inside the list and keep headers and footers outside it. An action can write up to eight points across all collections. The list reserves its height while `pending(notes)` is true. Other open tabs pick up committed changes.
+
+The browser reads up to 128 rows at a time. For unequal heights, it measures the rows on screen and uses `estimated-item-height` for rows outside the window. Choose an estimate close to a typical row. The scrollbar can change size as the list measures new rows. Equal order values sort by ascending key.
+
+Serve the site over HTTP or HTTPS. Keep the same origin, base path, `app.id` and collection name across publications. IndexedDB keeps the rows when the browser closes. You can add an optional field or a field with a default. An incompatible publication leaves the rows in place and sets `failed(notes)`. An older page cannot overwrite the new shape.
+
+Show `failure(added)` for a named write such as `write added = notes.add(…)`. A refused write leaves a readable list available. Keep the draft available if the browser blocks storage or runs out of space. After freeing space, try the write again. Returning to the page also retries a failed open. A private session can discard data when it ends, and clearing site data or browser eviction can remove the collection. The page does not request persistent storage. The offline site setting caches the page separately.
 
 For a small preference or draft, declare a root slot such as `state draft = "" persist`. The page keeps it in localStorage under `app.id` and the state's name, so a later publication on the same origin still reads it. If the saved value no longer fits the state's type, the state starts from its declared value. Record fields read by name, also inside lists and options. New fields take their declared default, `none` or `[]`; removed fields are ignored. The web has no publishing check for saved types. `exact push` compares saved records on iOS, Android, the Mac and signed Linux packages. The first field default needs a new build on iOS and the Mac. Renaming the state or changing `app.id` also starts it again. The JSON save limit is 65,536 UTF-16 code units.
 
