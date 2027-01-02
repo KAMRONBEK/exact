@@ -270,3 +270,39 @@ fn finite_loop_mode_pin_resolves_row_items_and_token_gaps() {
         page.html
     );
 }
+
+#[test]
+fn optional_mode_uses_the_parent_until_a_pin_is_chosen() {
+    let source = r#"enum Pin = "density=compact" | "density=roomy"
+component App:
+  state choice: Pin? = none
+  action choose:
+    choice = some("density=roomy")
+  view:
+    column -exact-mode="density=compact":
+      button "Choose" press=choose
+      column -exact-mode=choice:
+        text "Result"
+"#;
+    let (_dir, mut request) = crate::regressions_tests::fixture(source);
+    request.development = false;
+    std::fs::write(
+        request.app.join("app.forma"),
+        "forma pins\naxes\n  density = compact | roomy\n",
+    )
+    .unwrap();
+    let site = crate::prepare(&request).unwrap();
+    let html = std::str::from_utf8(&site.files["index.html"]).unwrap();
+    assert!(html.contains("density=compact"));
+    assert!(html.contains("density=roomy"));
+
+    let invalid = source
+        .replace("choice: Pin? = none", "choice = 1")
+        .replace("choice = some(\"density=roomy\")", "choice = choice + 1")
+        .replace("mode=choice", "mode=`${choice}`");
+    std::fs::write(request.app.join("app.contract"), &invalid).unwrap();
+    let d = crate::regressions_tests::refused(&request, "-exact-mode");
+    let range = d.range.unwrap();
+    assert_eq!(range.start, invalid.rfind("-exact-mode").unwrap());
+    assert_eq!(&invalid[range.start..range.end], "-exact-mode");
+}

@@ -219,10 +219,12 @@ fn compose_at(
         });
     };
     let invalid = || "mode pin needs a declared axis and value in every arm".to_owned();
-    let mut choices = scope.owner(plan, owner)?;
-    choices.string_choices = true;
+    let mut choices = scope.owner(plan, owner)?.typed_choices();
     choices.finite_items = true;
     let (js, traps) = finite(plan, code, &choices, &mut |value| {
+        if matches!(value, Value::Option(None)) {
+            return compose_at(plan, scope, rest, base, tuples, indexed);
+        }
         let next = bridge::pinned(plan, value.as_str().ok_or_else(invalid)?, base);
         let next = next.ok_or_else(invalid)?;
         compose_at(plan, scope, rest, next, tuples, indexed)

@@ -237,7 +237,15 @@ impl<'a> NodeContext<'a> {
         let boundary = folded.is_none() && mode::has_pin(plan, node_id);
         let (mode, tuples) = match folded {
             Some(tuple) => (String::new(), [tuple].into()),
-            None => crate::mode::view_mode(plan, node_id, scope)?,
+            None => match mode::view_mode(plan, node_id, scope) {
+                Ok(value) => value,
+                Err(why) => {
+                    let binding = mode::style_binding(plan, &node, StyleId::Mode)
+                        .ok_or_else(|| why.clone())?;
+                    census.refuse(format!("binding:{}", binding.0), why);
+                    (String::new(), [0].into())
+                }
+            },
         };
         census.take(
             format!("node:{id}"),

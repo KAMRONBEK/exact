@@ -1213,3 +1213,137 @@ component App:
         assert!(html.contains(stop), "{stop}: {html}");
     }
 }
+
+#[test]
+fn fixed_rows_keep_string_fields_in_live_styles() {
+    let source = r#"type Tile = { id: number, ink: string, size: string, flow: string, align: string }
+component App:
+  state open = false
+  action show:
+    open = true
+  view:
+    column:
+      button "Show" press=show
+      if open:
+        for tile in [Tile(id=1, ink="red", size="12px", flow="flex", align="center"), Tile(id=2, ink="blue", size="25%", flow="none", align="flex-end")] key=tile.id:
+          button tile.ink press=show color=tile.ink width=tile.size padding=tile.size display=tile.flow align-items=tile.align
+"#;
+    check_tiles(source);
+}
+
+#[test]
+fn callers_supply_the_strings_of_a_shared_record_style() {
+    let source = r#"type Tile = { id: number, ink: string, size: string, flow: string, align: string }
+component App:
+  state open = false
+  action show:
+    open = true
+  view:
+    column:
+      button "Show" press=show
+      if open:
+        Outer(tile=Tile(id=1, ink="red", size="12px", flow="flex", align="center"))
+        Outer(tile=Tile(id=2, ink="blue", size="25%", flow="none", align="flex-end"))
+component Outer(tile: Tile):
+  view:
+    Label(tile=tile)
+component Label(tile: Tile):
+  state count = 0
+  action bump:
+    count = count + 1
+  view:
+    button tile.ink press=bump color=tile.ink width=tile.size padding=tile.size display=tile.flow align-items=tile.align
+"#;
+    check_tiles(source);
+}
+
+fn check_tiles(source: &str) {
+    use crate::component_factories::component_dom;
+    let html = crate::expr_tests::build(source).unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&html),
+        r#"
+buttons(root)[0].onclick(ev());
+function check(button, ink, length, flow, align) {
+    const css = button.getAttribute("style");
+    for (const decl of ["color:"+ink, "width:"+length, "padding-left:"+length,
+                        "display:"+flow, "align-items:"+align]) {
+        if (!css.includes(decl)) throw Error(decl+" missing from "+css);
+    }
+}
+const [, first, second] = buttons(root);
+check(first, '#ff0000', "12px", "flex", "center");
+check(second, '#0000ff', "25%", "none", "flex-end");
+"#,
+    );
+    let invalid = source
+        .replace("25%", "oops")
+        .replace(" padding=tile.size", "");
+    let (_dir, request) = fixture(&invalid);
+    let finding = refused(&request, "width");
+    let range = finding.range.unwrap();
+    assert_eq!(&invalid[range.start..range.end], "width");
+}
+
+#[test]
+fn open_row_strings_name_the_style_and_a_finite_replacement() {
+    for property in ["width", "padding", "color", "display", "align-items"] {
+        let source = format!(
+            r#"type Tile = {{ id: number, word: string }}
+source load() -> Tile[]:
+  url "https://example.org/tiles"
+component App:
+  resource tiles = load() as shape Tile[]
+  view:
+    column:
+      for tile in tiles key=tile.id:
+        text "Tile" {property}=tile.word
+"#
+        );
+        let (_dir, request) = fixture(&source);
+        let d = refused(&request, "finite constant alternatives");
+        assert!(d.message.contains(property), "{d:?}");
+        assert!(d.fixes[0].title.contains("literal"), "{d:?}");
+        let range = d.range.unwrap();
+        assert_eq!(&source[range.start..range.end], property);
+    }
+}
+
+#[test]
+fn live_grid_lines_use_the_kernel_integer_bounds() {
+    use crate::component_factories::component_dom;
+    let source = r#"component App:
+  state line = 1
+  action move(to: number):
+    line = to
+  view:
+    column:
+      button "Back" press=move(-10000)
+      button "Zero" press=move(0)
+      button "Past" press=move(10001)
+      button "Half" press=move(1.5)
+      view display="grid":
+        button "Item" press=move(1) grid-column=line grid-row=line
+"#;
+    let html = crate::expr_tests::build(source).unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&html),
+        r#"
+function check(line) {
+    const css = buttons(root)[4].getAttribute('style');
+    for (const name of ['grid-column', 'grid-row']) {
+        if (!css.includes(name+':'+line+';')) throw Error(css);
+    }
+}
+check(1);
+buttons(root)[0].onclick(ev());
+check(-10000);
+for (const i of [1, 2, 3]) {
+    try { buttons(root)[i].onclick(ev()); } catch (e) {
+        if (!String(e).includes('grid-')) throw e;
+    }
+    check(-10000);
+}
+"#,
+    );
+}

@@ -35,9 +35,7 @@ pub(crate) fn open_press_number(
     {
         return false;
     }
-    let mut scope = Scope::at_arm(plan, arm).unprinted();
-    scope.string_choices = true;
-    scope.optional_style = true;
+    let scope = Scope::at_arm(plan, arm).unprinted().typed_choices();
     crate::expr::finite(plan, b.expr, &scope, &mut |_| Ok(String::new())).is_err()
 }
 
@@ -137,6 +135,7 @@ fn sized(id: StyleId) -> bool {
 pub(crate) fn takes_number(id: StyleId) -> bool {
     use crate::projection::styles::Printer::{Length, Number, Percent, Px};
     checked(id)
+        || matches!(id, StyleId::GridColumn | StyleId::GridRow)
         || matches!(
             disposition(id),
             Disposition::Print(Length | Number | Percent | Px)
@@ -171,9 +170,7 @@ pub(crate) fn static_route_lengths(plan: &Plan, node: &exact_plan::NodesRow, cen
         {
             continue;
         }
-        let mut scope = Scope::at_arm(plan, node.arm).unprinted();
-        scope.string_choices = true;
-        scope.optional_style = true;
+        let mut scope = Scope::at_arm(plan, node.arm).unprinted().typed_choices();
         scope.numeric_style = StyleId::from_bit(b.id.into());
         if let Err(why) = crate::expr::finite(plan, b.expr, &scope, &mut |_| Ok(String::new())) {
             census.refuse(format!("binding:{}", id.0), why);
@@ -294,9 +291,7 @@ impl Site<'_> {
         if crate::mode::pin(b) || style == StyleId::RotateAxis {
             return Ok(());
         }
-        let mut style_scope = scope.clone();
-        style_scope.string_choices = true;
-        style_scope.optional_style = true;
+        let mut style_scope = scope.clone().typed_choices();
         if crate::projection::styles::changing_hint(plan, b) {
             style_scope.swatch = Some(crate::expr::Swatch {
                 id: style,

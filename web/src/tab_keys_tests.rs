@@ -1075,3 +1075,38 @@ fn return_presses_requires_a_control_that_enter_can_activate() {
         assert_eq!(html, page(link).unwrap());
     }
 }
+
+#[test]
+fn enum_and_fixed_row_roles_select_only_their_keyboard_groups() {
+    let sources = [
+        r#"enum Group = "tablist" | "toolbar"
+component App:
+  state kind: Group = "tablist"
+  action change:
+    kind = "toolbar"
+  view:
+    row role=kind:
+      button "First" role="tab" press=change
+      button "Second" role="tab"
+"#,
+        r#"type Tile = { kind: string, size: string }
+component App:
+  view:
+    column:
+      for tile in [Tile(kind="tablist", size="12px"), Tile(kind="toolbar", size="24px")] key=tile.kind:
+        row role=tile.kind padding=tile.size:
+          button "First" role="tab"
+          button "Second" role="tab"
+"#,
+    ];
+    for source in sources {
+        let raw = contract::compile(source).unwrap();
+        let script = select(&Plan::new(&raw)).script.expect(source);
+        assert!(script.keys.is_some());
+        assert_eq!(
+            script.groups,
+            std::array::from_fn(|i| matches!(ROLE_KEYS[i].role, "tablist" | "toolbar")),
+            "{source}"
+        );
+    }
+}

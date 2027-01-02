@@ -273,7 +273,7 @@ pub(super) fn live_material(
     };
     let name = match crate::bindings::fixed_value(plan, code) {
         Some(value) => print(&value)?,
-        None => crate::expr::finite(plan, code, scope, &mut print)?.0,
+        None => crate::expr::finite(plan, code, &scope.clone().typed_choices(), &mut print)?.0,
     };
     // Live attributes must clear the previous material when its branch stops matching.
     Ok(if paints {

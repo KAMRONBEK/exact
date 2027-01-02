@@ -52,12 +52,13 @@ pub(crate) fn heading_tag(
                 if crate::press_keys::widget(plan, node) {
                     return Ok(None);
                 }
-                let mut scope = scope.clone();
+                let mut scope = scope.clone().typed_choices();
                 scope.finite_items = true;
                 crate::expr::finite(plan, b.expr, &scope, &mut |role| match role.as_str() {
                     Some(_) => Ok(String::new()),
                     None => Err("A live role needs text".into()),
-                })?;
+                })
+                .map_err(|why| format!("`role` needs a literal role or a closed enum. {why}"))?;
                 return Ok(None);
             }
             // A live level prevents tag promotion, but a later role still needs validation.

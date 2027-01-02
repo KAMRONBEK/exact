@@ -772,7 +772,7 @@ pub(super) fn lower_ops(
                         })
                     {
                         let left = pop(&mut stack)?;
-                        stack.push(left.project(plan, 0));
+                        stack.push(left.project(plan, scope, 0)?);
                         return Ok(values.into_iter().next());
                     }
                     if i.op == Opcode::Record
@@ -1037,13 +1037,20 @@ pub(super) fn lower_ops(
                 }
                 Opcode::Field if std::mem::take(&mut projected_record) => None,
                 Opcode::Field => {
-                    let record = pop(&mut stack)?;
+                    let mut record = pop(&mut stack)?;
+                    // An inlined component can forward a record through several
+                    // arm-owned derives. Keep the read, but inspect its fields.
+                    if scope.string_choices && scope.optional_style {
+                        while record.lazy_derive.is_some() {
+                            finite_eval::unfold(plan, &mut record, scope, traps)?;
+                        }
+                    }
                     if record.failure && id == 1 && !crate::resource::sources::has_messages(plan) {
                         return Err("the page has no message for this failure".into());
                     }
                     let known = (record.value.is_some() || scope.credential_alternatives.is_some())
                         .then(|| alternatives::field(&record, id as usize));
-                    let printed = record.project(plan, id);
+                    let printed = record.project(plan, scope, id)?;
                     Some(match known {
                         Some(value) => alternatives::attach(printed, value),
                         None => printed,

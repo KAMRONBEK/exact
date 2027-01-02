@@ -147,6 +147,8 @@ fn possible(plan: &Plan, site: usize, prop: PropId) -> (BTreeSet<String>, bool) 
         }
         let mut scope = expr::Scope::at_arm(plan, plan.node(exact_plan::NodesId(site as u32)).arm);
         scope.finite_items = true;
+        // Keyboard rules cover every possible role, even when the initial slot is fixed.
+        scope.optional_style = prop == PropId::AccessibilityRole;
         scope.validate_only = prop != PropId::AccessibilityRole;
         let found = expr::finite(plan, binding.expr, &scope, &mut |value| {
             if let Some(name) = value.as_str() {

@@ -287,7 +287,7 @@ impl SymbolControl {
         };
         let mut tests = Vec::new();
         for (id, code) in roles {
-            let mut owner = scope.owner(plan, plan.node(id).arm)?;
+            let mut owner = scope.owner(plan, plan.node(id).arm)?.typed_choices();
             owner.finite_items = true;
             let (mut widget_role, mut other) = (false, false);
             let (test, _) = expr::finite(plan, code, &owner, &mut |value| {

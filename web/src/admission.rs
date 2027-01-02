@@ -368,7 +368,7 @@ fn can_paint_progressive_blur(plan: &Plan, node: &exact_plan::NodesRow) -> bool 
     if let Some(value) = crate::bindings::fixed_value(plan, material.expr) {
         return value.as_str() == Some("progressive-blur");
     }
-    let mut scope = crate::expr::Scope::at_arm(plan, node.arm);
+    let mut scope = crate::expr::Scope::at_arm(plan, node.arm).typed_choices();
     scope.validate_only = true;
     let mut blur = false;
     // Leave an unbounded material to the material writer's own diagnostic.

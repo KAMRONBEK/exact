@@ -222,7 +222,7 @@ pub(crate) fn live_select_role(
     implicit: &str,
     scope: &crate::expr::Scope,
 ) -> Result<String, String> {
-    let mut scope = scope.clone();
+    let mut scope = scope.clone().typed_choices();
     scope.finite_items = true;
     let (role, _) = crate::expr::finite(plan, code, &scope, &mut |v| match v.as_str() {
         Some(role) if role == implicit => Ok("null".into()),
