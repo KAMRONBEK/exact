@@ -170,3 +170,48 @@ fn switch_adds_no_helper_bytes_to_checked_projection() {
     assert_eq!(helper(&checkbox), helper(&switch));
     println!("SWITCH_ADDITIONAL_HELPER=0/0");
 }
+
+/// The page that the browser test of a switch's look opens.
+#[test]
+fn only_an_app_with_a_switch_carries_its_look() {
+    let source = r##"component App:
+  state on = false
+  state more = false
+  action set(value: bool):
+    on = value
+  action add:
+    more = true
+  view:
+    column gap=12 padding=12 align-items="flex-start" background-color="light-dark(#ffffff, #1c1c1e)":
+      input type="checkbox" switch checked=on change=set aria-label="Plain" testId="plain"
+      input type="checkbox" switch checked=true accent-color="#cc4411" aria-label="Own" testId="own"
+      column accent-color="#ffdd00":
+        input type="checkbox" switch checked=true aria-label="Light" testId="light"
+      row direction="rtl":
+        input type="checkbox" switch checked=true aria-label="Right to left" testId="rtl"
+      input type="checkbox" switch checked=true disabled=true aria-label="Disabled" testId="disabled"
+      input type="checkbox" switch checked=true width=60 height=30 background-color="#008000" aria-label="Author" testId="author"
+      input type="checkbox" switch appearance="none" checked=true width=40 height=30 background-color="#008000" aria-label="Drawn" testId="drawn"
+      input type="checkbox" switch appearance=(on ? "auto" : "none") checked=true width=40 height=30 background-color="#008000" aria-label="Turned" testId="turned"
+      input type="CHECKBOX" switch appearance="auto" checked=true aria-label="Auto" testId="auto"
+      input type="checkbox" switch checked=true display=(on ? "flex" : "block") aria-label="Shown" testId="shown"
+      button "Add" press=add testId="add"
+      if more:
+        input type="checkbox" switch checked=true aria-label="Added" testId="added"
+"##;
+    for dev in [false, true] {
+        let html = publish(&format!("switch-look-{dev}"), source, dev);
+        assert_eq!(html.matches("@supports not ((hanging-").count(), 1);
+        let input = html.split("<input").nth(1).unwrap();
+        assert!(input.split_once('>').unwrap().0.contains(" switch"));
+        // An `accent-color` fills the track, also where no text reads the role.
+        assert!(html.contains("accent-color:#cc4411ff;--exact-accent:#cc4411ff;"));
+        // A link beside the switch keeps the page's accent.
+        assert!(html.contains(":root{--exact-linktext:"));
+        let boxes = source.replace(" switch ", " ");
+        let html = publish(&format!("checkbox-look-{dev}"), &boxes, dev);
+        for part in ["input[switch]", "switch:''", "--exact-accent"] {
+            assert!(!html.contains(part), "{part}");
+        }
+    }
+}

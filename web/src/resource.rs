@@ -774,6 +774,9 @@ impl<'a> NodeContext<'a> {
         if crate::control::readonly(plan, id, &node) {
             attrs.push("readonly:''".into());
         }
+        if props::switches(plan, id) {
+            attrs.push("switch:''".into());
+        }
         let crate::bindings::styles::Parts {
             static_css: styles,
             live_css,

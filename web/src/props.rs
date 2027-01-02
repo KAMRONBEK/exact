@@ -6,7 +6,7 @@ use crate::events::Template;
 use crate::expr::Scope;
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{NodeType, PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue, StyleId};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -825,6 +825,19 @@ pub(crate) fn binding(
 /// Read direct string operands without lowering. Control admission runs before lowering.
 pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option<&str> {
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
+}
+
+/// Whether the element is a checkbox that HTML's `switch` attribute makes a switch. The author draws
+/// one whose `appearance` is or can become `none`: a thumb of ours could not be removed.
+pub(crate) fn switches(plan: &Plan, site: usize) -> bool {
+    direct(plan, site, PropId::Type) == Some("checkbox")
+        && direct(plan, site, PropId::AccessibilityRole) == Some("switch")
+        && crate::mode::style(
+            plan,
+            &plan.node(exact_plan::NodesId(site as u32)),
+            StyleId::Appearance,
+        )
+        .is_none_or(|b| crate::plan::literal_string(plan, b.expr) == Some("auto"))
 }
 
 /// The attribute that a write to the property changes on this element.
