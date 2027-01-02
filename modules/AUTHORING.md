@@ -4700,8 +4700,8 @@ component App:
 
 On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream of the app’s own module with
 `for await`. The values can be `bytes`, or records with `bytes` in them, which
-Contract cannot hold. On macOS you can use a device collection alongside the
-stream. On iOS use an app without collections. Apple account collections
+Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
+the stream. On iOS omit `dataActor` in that case. Apple account collections
 cannot read module streams in `app.ts`.
 On Android, [a session client and a page](../docs/site/pages/typescript.md#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
 

@@ -591,3 +591,153 @@ fn policy_warning_renews_the_selected_variant() {
         "{out}"
     );
 }
+
+fn ios_stream_app() -> Scratch {
+    let app = json!({
+        "app": {"id": "org.example.notes", "name": "Notes"},
+        "packages": ["local/recorder"],
+        "variants": {"dev": {"idSuffix": ".dev", "name": "Notes Dev"}}
+    });
+    Scratch::new(&[
+        ("app.json", app.to_string().as_bytes()),
+        (
+            "app.contract",
+            br#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+component App:
+  resource title = heading() as shape string else empty()
+  view:
+    column:
+      text title
+      list virtualized=true height=180 estimated-item-height=40:
+        for note in notes:
+          row height=40:
+            text note.id
+"#,
+        ),
+        (
+            "modules/recorder/module.contract",
+            b"module:\n  stream titles: string lossless(2)\n",
+        ),
+        ("modules/recorder/ios/Recorder.swift", b""),
+        (
+            "app.ts",
+            br#"import { titles } from "local/recorder"
+export async function* heading() {
+  for await (const title of titles()) yield title
+}
+"#,
+        ),
+    ])
+}
+
+#[test]
+fn ios_collection_streams_check_only_the_selected_delivery_file() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    let dir = ios_stream_app();
+    let selected = dir.0.join("delivery.dev.json");
+    std::fs::write(&selected, stream("org.example.notes.dev", 7, "ios")).unwrap();
+    let check = || exact_with("dev", &dir.0, &["check", "ios"]);
+    let plan = || {
+        exact_with(
+            "dev",
+            &dir.0,
+            &["build", "ios", "--plan", "--sdk", "simulator"],
+        )
+    };
+    let refused = [check(), plan()];
+    std::fs::remove_file(selected).unwrap();
+    std::fs::write(
+        dir.0.join("delivery.json"),
+        stream("org.example.notes", 8, "ios"),
+    )
+    .unwrap();
+    let accepted = [check(), plan()];
+    for (ok, out) in refused {
+        assert!(
+            !ok && out.to_string().contains("delivery.dev.json"),
+            "{out}"
+        );
+    }
+    for (ok, out) in accepted {
+        assert!(ok, "{out}");
+    }
+}
+
+fn ios_check_and_plan(dir: &Scratch, refusal: Option<&str>) {
+    for args in [
+        &["check", "ios"][..],
+        &["build", "ios", "--plan", "--sdk", "simulator"],
+    ] {
+        let (ok, out) = exact_with("", &dir.0, args);
+        assert_eq!(ok, refusal.is_none(), "{args:?} {refusal:?}: {out}");
+        if let Some(name) = refusal {
+            assert!(out.to_string().contains(name), "{args:?} {name}: {out}");
+        } else {
+            let bundle = &out["result"]["bundle_requirements"]["org.example.notes"];
+            assert_eq!(bundle["grants"], json!([]), "{out}");
+        }
+    }
+}
+
+#[test]
+fn ios_account_refuses_a_direct_module_stream_by_name() {
+    let dir = ios_stream_app();
+    let page = dir.0.join("app.contract");
+    let source = std::fs::read_to_string(&page).unwrap()
+        .replace("type Note", "use titles from \"local/recorder\"\ntype Account = { state: string, subject: string, error: string }\ntype Note")
+        .replace("component App:", "  partition account keep-sealed\ncomponent App:\n  resource account = exactAccount() as shape Account")
+        .replace("heading()", "titles()");
+    std::fs::write(page, source).unwrap();
+    std::fs::remove_file(dir.0.join("app.ts")).unwrap();
+    let manifest = dir.0.join("app.json");
+    let mut app: Value = serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
+    app["auth"] = json!({
+        "kind":"oauth2-pkce", "issuer":"http://127.0.0.1:8787",
+        "authorizationEndpoint":"http://127.0.0.1:8787/oauth/authorize",
+        "tokenEndpoint":"http://127.0.0.1:8787/oauth/token", "clientId":"notes",
+        "scopes":["openid","profile"], "callback":"org.example.notes:/oauth", "secret":"auth.access_token"
+    });
+    std::fs::write(manifest, app.to_string()).unwrap();
+    ios_check_and_plan(&dir, Some("titles"));
+}
+
+#[test]
+fn ios_collection_checks_only_bundled_stream_scripts() {
+    if exact_js_ts_build::Tools::resolve().is_err() {
+        return;
+    }
+    for (feature, imports, call) in [
+        ("exact:secrets", "import { read } from \"exact:secrets\"\nexport const grants = \"secret.keep notes.data\"", "await read(\"notes.data\")"),
+        ("net.fetch", "import { fetch } from \"exact:http\"\nexport const grants = \"net.fetch https://api.example.test\"", "await fetch(\"https://api.example.test\")"),
+        ("exact:app", "import { twice } from \"exact:app\"", "twice(2)"),
+        ("delivery.json", "", ""),
+    ] {
+        let dir = ios_stream_app();
+        let ts = dir.0.join("app.ts");
+        let script = std::fs::read_to_string(&ts).unwrap().replace("  for await", &format!("  {call}\n  for await"));
+        std::fs::write(ts, format!("{imports}\n{script}")).unwrap();
+        if feature == "delivery.json" {
+            std::fs::write(dir.0.join(feature), stream("org.example.notes", 8, "ios")).unwrap();
+        }
+        ios_check_and_plan(&dir, Some(feature));
+        let rust = dir.0.join("app.rs");
+        let code = r#"#[derive(Default)]
+struct Notes;
+exact_app::export!(Notes: caption; twice);
+fn twice(x: f64) -> f64 { x * 2.0 }
+impl Notes {
+    async fn caption(&self) -> Result<String, exact_app::Error> { Ok(String::new()) }
+}"#;
+        let page = dir.0.join("app.contract");
+        let source = std::fs::read_to_string(&page).unwrap();
+        std::fs::write(&page, source.replace("  view:", "  resource label = caption() as shape string else empty()\n  view:").replace("text title", "text title\n      text label")).unwrap();
+        std::fs::write(&rust, code).unwrap();
+        ios_check_and_plan(&dir, Some(feature));
+        std::fs::write(page, source.replace("heading()", "caption()")).unwrap();
+        ios_check_and_plan(&dir, None);
+    }
+}

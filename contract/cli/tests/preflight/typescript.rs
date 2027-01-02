@@ -126,14 +126,14 @@ component App:
           text note.id
 "#;
     app.write("app.contract", notes);
-    let contract::PortCompiled::Collection(app_with_notes) =
-        contract::compile_path_ported_for_target(&app.0.join("app.contract"), "macos").unwrap()
-    else {
-        panic!("expected a device collection")
-    };
-    assert!(app_with_notes.map.imports_module_stream());
-    let ios = refusal(&app, "ios").expect("ios");
-    assert!(ios.contains("without collections"), "{ios}");
+    for host in ["ios", "macos"] {
+        let contract::PortCompiled::Collection(app_with_notes) =
+            contract::compile_path_ported_for_target(&app.0.join("app.contract"), host).unwrap()
+        else {
+            panic!("expected a device collection")
+        };
+        assert!(app_with_notes.map.imports_module_stream());
+    }
     app.write(
         "app.contract",
         &notes.replace(
@@ -141,13 +141,8 @@ component App:
             "  order (id)\n  partition account keep-sealed",
         ),
     );
-    for (host, remedy) in [
-        ("ios", "use a standalone app without collections"),
-        (
-            "macos",
-            "use a device collection or an app without collections",
-        ),
-    ] {
+    for host in ["ios", "macos"] {
+        let remedy = "use a device collection or an app without collections";
         let error = refusal(&app, host).expect(host);
         assert!(
             error.contains("`frames`") && error.contains(remedy),

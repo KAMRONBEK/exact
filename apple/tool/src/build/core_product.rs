@@ -540,7 +540,7 @@ impl Selected {
             }
         }
         let app_host = !resident && !origin && !has_canvas;
-        reject_if!(!app_host && !(origin && self.packages.only_call_providers(plan)) && self.uses_local_provider(plan) =>
+        reject_if!(!app_host && !(origin && self.packages.collection_providers(plan)) && self.uses_local_provider(plan) =>
             "Local Swift providers require a standalone UIKit app".into());
         let standalone = !resident && uikit;
         self.config.list_strip = exact_core_plan::lists::uses_strip(plan);

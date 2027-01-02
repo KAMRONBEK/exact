@@ -238,7 +238,7 @@ class AppWorker {
   class Wake {}
   let wake = Wake()
   let raw = 0
-  @MainActor init?(owner: SessionView, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
+  @MainActor init?(owner: SessionView, app: UnsafeMutableRawPointer?, plan: UnsafeBufferPointer<UInt8>, ibc: Data) {
     if owner.session == 1 { return nil }
   }
   @MainActor func scheduleStreamFrame(_ flush: @escaping @MainActor () -> Bool) {}

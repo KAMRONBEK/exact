@@ -1,12 +1,5 @@
 import UIKit
 
-let exact_app_modules_take = exact_origin_modules_take
-let exact_app_modules_live = exact_origin_modules_live
-let exact_app_modules_issuer = exact_origin_modules_issuer
-let exact_app_modules_publish = exact_origin_modules_publish
-let exact_app_modules_reply = exact_origin_modules_reply
-let exact_app_modules_retire = exact_origin_modules_retire
-
 // Retain the startup as well as the session. The writer wakes that same
 // controller after the window takes over, even for a write already in flight.
 @MainActor private final class Opening {

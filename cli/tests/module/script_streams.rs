@@ -566,7 +566,9 @@ fn the_guides_examples_pass() {
     let collection = with_notes(&page);
     let collected = app(&collection, &script, &module);
     passes(collected.path(), &suite);
-    passes_on(collected.path(), &suite, Some("macos"));
+    for target in ["ios", "macos"] {
+        passes_on(collected.path(), &suite, Some(target));
+    }
 
     let rows = section("Follow a stream in each row");
     let keyed = app(&block(rows, "contract"), &script, &module);

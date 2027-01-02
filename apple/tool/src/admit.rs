@@ -486,7 +486,7 @@ fn unlinked_providers(
         match session {
             Unlinked::AccountCollection if transport.is_none() => false,
             Unlinked::Drawers => true,
-            Unlinked::Collection if unresolved => false,
+            Unlinked::Collection if unresolved || row.live => false,
             Unlinked::Collection | Unlinked::AccountCollection => transport
                 .is_none_or(|transport| id != modules::calls::PACKAGE_ID && id != transport),
         }

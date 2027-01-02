@@ -20,16 +20,18 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
     };
     let own = super::app_code::sources(map.compiled_app_root()).unwrap_or_default();
     let mut findings = Vec::new();
+    let reads_stream =
+        map.imports_module_stream() && map.compiled_app_root().join("app.ts").is_file();
     for name in exact_core_plan::app_source_names(plan) {
-        if own.iter().any(|s| s == name) {
+        if reads_stream || own.iter().any(|s| s == name) {
             continue;
         }
         let range = map.collection_call(name).map(|(file, text, range)| {
             Range::in_text(file.to_string_lossy(), text, range.start, range.end)
         });
         findings.push(refusal(
-            format!("The app source `{name}` needs `app.ibc`."),
-            &format!("For an iOS account collection, export `{name}` from `app.ts` beside `app.contract`. For a local collection, remove the call."),
+            format!("No app code answers `{name}`."),
+            &format!("For an iOS account collection, export `{name}` from `app.ts` beside `app.contract`. For a local collection, export `{name}` from compiled app code or from an `app.ts` that imports a module stream."),
             range,
         ));
     }
@@ -104,7 +106,6 @@ pub(super) fn resolve_for_host(
     host_answers: bool,
     target: &str,
 ) -> Result<Option<Vec<u8>>, String> {
-    // Only an account collection can supply app sources on iOS.
     let store = exact_js_ts_build::secret_store(target, map.collection_source().is_some());
     let sidecar = dir.join("app.ibc");
     let own = if resident {
@@ -158,6 +159,20 @@ pub(super) fn resolve_for_host(
             direct_surface.as_ref(),
         )?;
         admit_kept(store, &bytes, &reserved).map_err(|why| format!("app.ts: {why}"))?;
+        if target == "ios" && map.collection_source().is_some() && map.imports_module_stream() {
+            let code = Some(bytes.as_slice());
+            for (used, feature) in [
+                (super::app_secrets(code), "exact:secrets"),
+                (super::app_http(code), "net.fetch"),
+                (super::app_direct(code), "exact:app"),
+            ] {
+                reject_if!(used => "An iOS device collection cannot use {feature} in app.ts. Remove {feature} or build without the collection.");
+            }
+            let delivery = contract::delivery_file(dir);
+            reject_if!(delivery.is_file() =>
+                "An iOS device collection reads app.ts from its bundle. Remove {} or build without the collection.",
+                delivery.display());
+        }
         if target == "ios" && !development && !actor.is_empty() {
             admit_release_sockets(&dir.join("app.ts"), &bytes)?;
         }

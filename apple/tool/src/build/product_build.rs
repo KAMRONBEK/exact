@@ -728,6 +728,7 @@ pub(super) fn link(
             development,
             ibex_carrier,
             app_code,
+            collection_script: origin.is_some() && !account && own.config.script_streams,
             app_code_loaded: app_code && simulator && development,
             app_services: own.config.app_services,
             app_group: swift_hooks::app_group_id(&manifest.json),

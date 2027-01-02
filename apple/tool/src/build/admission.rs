@@ -178,7 +178,11 @@ pub(super) fn admit(
             own.config.queries = queries::ios(app_dir, manifest, &compiled.0, origin.is_some())
                 .map_err(|why| Failure::finding(why, &fix))?;
         }
-        if own.config.queries.is_none() && origin.as_ref().is_none_or(|o| o.account_sources) {
+        if own.config.queries.is_none()
+            && origin.as_ref().is_none_or(|o| {
+                o.account_sources || o.account.is_none() && compiled.1.imports_module_stream()
+            })
+        {
             let host_answers = own.embedded && origin.is_none();
             app_bytecode = app_bytecode::resolve_for_host(
                 app_dir,
@@ -288,7 +292,7 @@ pub(super) fn admit(
             &check,
         )?;
         let manifest = &*activities::for_plan(manifest, &compiled.0, origin.is_some());
-        own.config.script_streams = compiled.1.imports_module_stream();
+        own.config.script_streams = compiled.1.imports_module_stream() && app_bytecode.is_some();
         own.packages.script_streams = own.config.script_streams;
         own.activity_presses = activities::pressed(manifest);
         widgets::check_shortcuts(manifest, &compiled.0, &own.packages).map_err(Failure::check)?;

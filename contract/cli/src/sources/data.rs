@@ -72,6 +72,21 @@ impl Loader<'_, '_> {
         target: Option<&str>,
         manifest: Option<&crate::Manifest>,
     ) -> Result<Vec<Walked>, Vec<crate::CompileError>> {
+        // The local iOS worker packs no script when compiled code answers every call.
+        if target == Some("ios")
+            && self
+                .units
+                .iter()
+                .any(|u| u.file.collections().iter().any(|c| c.partition.is_none()))
+            && exact_library_build::file(self.app_root).is_some()
+            && exact_library_build::sources(self.app_root).is_ok_and(|own| {
+                self.data_calls()
+                    .iter()
+                    .all(|name| name == "empty" || own.contains(name))
+            })
+        {
+            return Ok(Vec::new());
+        }
         let directory = module.parent().unwrap_or(self.app_root);
         let mut grants = self.sources.fetch_grants.take();
         let manifest = manifest.or(self.sources.manifest.as_ref());
@@ -95,11 +110,8 @@ impl Loader<'_, '_> {
             return Err(vec![error]);
         }
         let mut collections = self.units.iter().flat_map(|u| u.file.collections());
-        let refuse_stream = match target {
-            Some("ios") => collections.next().is_some(),
-            Some("macos") => collections.any(|c| c.partition.is_some()),
-            _ => false,
-        };
+        let refuse_stream =
+            matches!(target, Some("ios" | "macos")) && collections.any(|c| c.partition.is_some());
         if refuse_stream {
             for bindings in names.values_mut() {
                 bindings.refuse_stream = true;
@@ -553,11 +565,12 @@ impl Loader<'_, '_> {
                 .find(|m| streams(m) && (read(&m.declared) || read(WHOLE)))
             {
                 if imported.is_some_and(|b| b.refuse_stream) {
-                    let message = if target == Some("macos") {
-                        format!("To read the stream `{}` from `{name}` in app.ts on macOS, use a device collection or an app without collections.", m.declared)
+                    let host = if target == Some("macos") {
+                        "macOS"
                     } else {
-                        format!("To read the stream `{}` from `{name}` in app.ts on iOS, use a standalone app without collections.", m.declared)
+                        "iOS"
                     };
+                    let message = format!("To read the stream `{}` from `{name}` in app.ts on {host}, use a device collection or an app without collections.", m.declared);
                     return Err(vec![locate(
                         &m.declared,
                         super::name_error("contract-module-kind", message, span),

@@ -11,7 +11,7 @@ pub(in crate::build) const APP_WORKER_HEADER: &str = "void *exact_mac_calls_star
 void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_mac_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
-const ORIGIN_WORKER_HEADER: &str = "void *exact_mac_calls_start_in_app(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
+const ORIGIN_WORKER_HEADER: &str = "void *exact_origin_calls_start(void *, const uint8_t *, size_t, const uint8_t *, size_t, const char *, void *, void (*)(void *, bool), void (*)(void *));\n\
 bool exact_origin_app_calls_pump(void *, void *);\n\
 void exact_mac_calls_close(void *);\n";
 
@@ -310,10 +310,7 @@ impl SwiftHooks {
             sources.swift(self.native_views, "transform/TouchOwner");
             pan.companions(sources);
         }
-        let worker =
-            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
-        let queries =
-            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
+        let (worker, queries) = self.worker_links();
         header.when(self.ibex_carrier, IBEX_CARRIER_C_HEADER);
         header.when(
             worker,

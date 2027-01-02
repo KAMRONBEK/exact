@@ -219,6 +219,15 @@ extension FocusGroup {
         Ok(())
     }
 
+    pub(in crate::build) fn worker_links(&self) -> (bool, bool) {
+        if self.account_view {
+            return (false, false);
+        }
+        let queries =
+            self.collection_script || self.rust_queries || self.app_code && !self.ibex_carrier;
+        (self.ibex_carrier || queries, queries)
+    }
+
     pub(in crate::build) fn ibex_http(&self) -> bool {
         !self.account_view && self.app_http && (self.ibex_carrier || !self.app_code)
     }
@@ -653,10 +662,11 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
             out.push_str("extension SearchEvents { @inline(__always) func syncSearchScopes(_: SessionView, _: UISearchBar, _: Snapshot, _: ExactSceneChromeItem?) {} }\n");
         }
         window_hooks::emit_owner_hooks(out, self);
-        let worker =
-            !self.account_view && (self.ibex_carrier || self.rust_queries || self.app_code);
-        let queries =
-            !self.account_view && (self.rust_queries || (self.app_code && !self.ibex_carrier));
+        if self.local_collection && self.app_modules {
+            crate::build::native_views::calls::collection_aliases(out);
+            out.push_str("let exact_app_modules_retire = exact_origin_modules_retire\n");
+        }
+        let (worker, queries) = self.worker_links();
         let ibex_http = self.ibex_http();
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
@@ -712,9 +722,24 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
                 (true, false) => crate::build::app_code::LINKED,
                 (false, _) => crate::build::app_code::NONE,
             });
-            if self.local_collection && self.app_code {
+            if self.local_collection {
                 out.push_str("let exact_mac_calls_pump = exact_origin_app_calls_pump\n");
-                out.push_str("@MainActor func installOriginAppCode(_ startup: OriginStartup, _ view: SessionView) { installQueriesWorker(view) }\n");
+                out.push_str("let exact_mac_calls_start_in_app = exact_origin_calls_start\n");
+                out.push_str("@MainActor func installOriginAppCode(_ startup: OriginStartup, _ view: SessionView) {\n");
+                if self.collection_script {
+                    out.push_str(r#"  guard let url = Bundle.main.url(forResource: "app", withExtension: "ibc"),
+    let code = try? Data(contentsOf: url, options: .mappedIfSafe) else {
+    view.refuse("Cannot read app.ibc. Reinstall the app.")
+    return
+  }
+  installQueriesWorker(view, origin: view.session, code: code)
+"#);
+                } else if library_streams {
+                    out.push_str("  installQueriesWorker(view, origin: view.session)\n");
+                } else {
+                    out.push_str("  installQueriesWorker(view)\n");
+                }
+                out.push_str("}\n");
             }
         } else if self.account_view && self.app_code {
             out.push_str(&crate::build::app_code::account_swift(

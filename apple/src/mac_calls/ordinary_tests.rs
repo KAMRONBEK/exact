@@ -105,3 +105,30 @@ fn standalone_drops_collected_call() {
 fn origin_drops_collected_call() {
     collected(true);
 }
+
+#[test]
+fn damaged_collection_bytecode_wakes_the_view_with_a_refusal() {
+    type Signal = mpsc::Sender<bool>;
+    unsafe extern "C" fn notify(ctx: *mut c_void, refused: bool) {
+        let _ = (&*ctx.cast::<Signal>()).send(refused);
+    }
+    unsafe extern "C" fn release(ctx: *mut c_void) {
+        drop(Box::from_raw(ctx.cast::<Signal>()));
+    }
+    let (tx, rx) = mpsc::channel::<bool>();
+    let wake = Wake {
+        context: Box::into_raw(Box::new(tx)).cast(),
+        notify,
+        release,
+    };
+    let plan = contract::compile("component App:\n  view:\n    text \"Hi\"\n").unwrap();
+    let app = exact_core_engine::ExactApp::new(plan);
+    let _worker = Worker::start(
+        WorkerPlan::Shared(app.plan().clone()),
+        b"damaged app.ibc".to_vec(),
+        String::new(),
+        wake,
+    )
+    .unwrap();
+    assert!(rx.recv_timeout(std::time::Duration::from_secs(10)).unwrap());
+}

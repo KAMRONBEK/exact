@@ -717,3 +717,159 @@ component Detail:
     assert_eq!(report["result"], "in place", "{report}");
     Ok(())
 }
+
+#[test]
+#[ignore = "opens two local collection windows on an iPad simulator"]
+fn local_stream_scenes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    let notes = exact_apple_tool::root().join("apps/notes/fixtures/local");
+    let mut manifest: Value = serde_json::from_slice(&fs::read(notes.join("app.json"))?)?;
+    manifest["packages"] = serde_json::json!(["local/recorder"]);
+    fs::write(app.join("app.json"), manifest.to_string())?;
+    let page = app.join("app.contract");
+    fs::write(
+        &page,
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  resource headline = heading("live") when nav.tab == "home" as shape string else empty()
+  resource first = preview() when nav.tab == "home" as shape string else empty()
+  action resetPage:
+    nav = reset(nav, path("home"))
+  action leave:
+    nav = select(nav, "saved")
+  action backHome:
+    nav = select(nav, "home")
+  view:
+    column:
+      link "New" href="/" target="_blank" testId="new"
+      button "Reset" press=resetPage testId="reset"
+      button "Leave" press=leave testId="leave"
+      button "Back" press=backHome testId="back"
+      text headline testId=`live-${headline}`
+      text first testId=`first-${first}`
+      list virtualized=true height=180 estimated-item-height=40:
+        for note in notes:
+          row height=40:
+            text note.id
+"#,
+    )?;
+    fs::write(
+        app.join("app.ts"),
+        r#"import { feed } from "./feed"
+export async function preview() {
+  for await (const title of feed()) return title
+  return ""
+}
+export async function* heading(room: string) {
+  for await (const title of feed()) yield room + title
+}
+"#,
+    )?;
+    fs::write(
+        app.join("feed.ts"),
+        "import { titles } from \"local/recorder\"\nexport function feed() { return titles() }\n",
+    )?;
+    let module = app.join("modules/recorder");
+    fs::create_dir_all(module.join("ios"))?;
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  stream titles: string lossless(2)\n",
+    )?;
+    fs::write(
+        module.join("ios/Recorder.swift"),
+        r#"import Foundation
+import ExactAppModules
+import struct ExactModules.CallContext
+
+final class RecorderModule: ExactModule {
+  func titles(context: CallContext) -> AsyncThrowingStream<String, Error> {
+    AsyncThrowingStream { reader in
+      let id = UUID().uuidString
+      let file = URL.documentsDirectory.appendingPathComponent("reader-" + id)
+      try! Data().write(to: file)
+      reader.onTermination = { _ in try! FileManager.default.removeItem(at: file) }
+      reader.yield(id)
+    }
+  }
+}
+"#,
+    )?;
+    let product = exact_apple_tool::build::build_app_from(RELEASE, "module-stream-scenes", &page)?;
+    let mut pad = Simulator::accessory_pad("f3-ios-collection-device-streams")?;
+    pad.install(&product)?;
+    let report = pad.launch_once(&product, "scenes.json", &["--local-scenes"])?;
+    assert_eq!(report["result"], "streams", "{report}");
+    Ok(())
+}
+
+#[test]
+#[ignore = "runs the compiled caption and ordered counter on an iPad simulator"]
+fn local_compiled_stream_scenes() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let app = dir.path();
+    let notes = exact_apple_tool::root().join("apps/notes/fixtures/local");
+    fs::copy(notes.join("app.json"), app.join("app.json"))?;
+    let page = app.join("app.contract");
+    fs::write(
+        &page,
+        r#"type Note = { id: string }
+collection notes: Note key id origin:
+  order (id)
+routes nav:
+  home "/"
+component App:
+  resource caption = transcript("general") as shape string else empty()
+  resource count = updates() as shape number else empty()
+  state total = 0
+  task record when count > 0 key=count:
+    change(add)
+  action add:
+    total = total * 10 + count
+  view:
+    column:
+      link "New" href="/" target="_blank" testId="new"
+      text caption testId=`caption-${caption}-${total}`
+      list virtualized=true height=180 estimated-item-height=40:
+        for note in notes:
+          row height=40:
+            text note.id
+"#,
+    )?;
+    let guide = fs::read_to_string(exact_apple_tool::root().join("docs/site/pages/migrate.md"))?;
+    let example = guide
+        .split("```rust\n")
+        .skip(1)
+        .filter_map(|block| block.split_once("```"))
+        .map(|(code, _)| code)
+        .find(|code| code.contains("exact_app::export!(Rooms: transcript)"))
+        .expect("the compiled transcript example");
+    fs::write(app.join("app.rs"), example)?;
+    fs::write(
+        app.join("app.swift"),
+        r#"import ExactApp
+
+final class Counts {
+  func updates(_ out: EveryStream<Double>) async throws {
+    try await out.send(1)
+    try await out.send(2)
+    out.close()
+  }
+}
+
+let exactApp = exactExport(Counts.self, "updates")
+"#,
+    )?;
+    let product =
+        exact_apple_tool::build::build_app_from(RELEASE, "compiled-stream-scenes", &page)?;
+    let mut pad = Simulator::accessory_pad("f3-ios-collection-device-streams-compiled")?;
+    pad.install(&product)?;
+    let report = pad.launch_once(&product, "scenes.json", &["--local-scenes", "--compiled"])?;
+    assert_eq!(report["result"], "compiled", "{report}");
+    Ok(())
+}

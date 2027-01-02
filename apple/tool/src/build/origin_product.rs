@@ -662,6 +662,11 @@ pub(super) fn command(
             "-list-selection",
             "exact_list_selection",
         ),
+        (
+            hooks.collection_script,
+            "-script-streams",
+            "exact_data_actor",
+        ),
         (hooks.app_code, "-app-code", "exact_app_library"),
         (
             hooks.app_code && hooks.app_http,
@@ -697,7 +702,9 @@ pub(super) fn command(
     if hooks.account_windows {
         args.extend(strings(&["--features", "windows"]));
     }
-    if hooks.app_modules {
+    if hooks.collection_script {
+        args.extend(strings(&["--features", "script-streams"]));
+    } else if hooks.app_modules {
         args.extend(strings(&["--features", "app-modules"]));
     }
     if hooks.clock {

@@ -766,6 +766,7 @@ pub(super) struct SwiftHooks {
     pub dialog_access_fixture: bool,
     pub nav_pop_acceptance: bool,
     pub native_callback_acceptance: bool,
+    pub collection_script: bool,
     pub ibex_carrier: bool,
     pub app_code: bool,
     pub app_code_loaded: bool,

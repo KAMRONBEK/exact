@@ -52,6 +52,10 @@ pub fn ios_header(collection: bool) -> String {
 /// Bind the names that the host calls to the entries of a collection's archive.
 pub fn mac_collection(header: &mut String, swift: &mut String) {
     header.push_str(&session_calls!().replace("exact_app_modules_", "exact_origin_modules_"));
+    collection_aliases(swift);
+}
+
+pub(in crate::build) fn collection_aliases(swift: &mut String) {
     for op in ["take", "live", "issuer", "publish", "reply"] {
         writeln!(
             swift,

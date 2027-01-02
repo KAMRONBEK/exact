@@ -192,14 +192,18 @@ impl SwiftHooks {
         simulator_checks: bool,
         sources: &mut Vec<PathBuf>,
     ) {
-        sources.swift(
-            app == "notebook-scenes"
-                && simulator_checks
-                && self.local_collection
-                && self.account_windows
-                && self.test_identifiers,
-            "tool/tests/origin/Scenes",
-        );
+        if simulator_checks
+            && self.local_collection
+            && self.account_windows
+            && self.test_identifiers
+        {
+            let fixture = match app {
+                "notebook-scenes" => "Scenes",
+                "compiled-stream-scenes" | "module-stream-scenes" => "StreamScenes",
+                _ => return,
+            };
+            sources.group("tool/tests/origin", &["SceneDriver", fixture]);
+        }
     }
 
     pub(crate) fn attach_window_sources(&self, sources: &mut Vec<PathBuf>) {
