@@ -103,9 +103,6 @@ pub enum BlockRule {
     /// A `display: contents` sibling is inline content only where it holds
     /// some.
     InlineInsideContents,
-    /// A `display: contents` element makes no box, so its own `position`
-    /// places nothing: what it holds is read as its parent's content.
-    ContentsMakesNoPlace,
     /// Once a block-level box in flow stands before it in its container,
     /// only the last positioned box before inline content opens that
     /// content's run.
