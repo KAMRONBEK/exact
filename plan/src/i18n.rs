@@ -37,6 +37,8 @@ pub enum Message<'a> {
         selector: &'a str,
         /// `.input {$selector :number}`: the arms are numbers and plural categories.
         number: bool,
+        /// `select=ordinal`: the categories are those of a position, such as 1st and 2nd.
+        ordinal: bool,
         /// Each arm's key and its validated text, in source order.
         arms: Vec<(ArmKey<'a>, &'a str)>,
     },
@@ -48,25 +50,30 @@ pub enum Message<'a> {
 /// .input {$name :number} .match $name <key> {{<text>}} … * {{<text>}}
 /// ```
 ///
-/// Without `.input` the message chooses by the printed value. Any white space separates the parts.
+/// `:number select=ordinal` chooses by the place in an order. Without `.input` the message chooses by the printed value. Any white space separates the parts.
 pub fn compile_message(text: &str) -> Result<Message<'_>, String> {
     let mut rest = text.trim();
     if !rest.starts_with('.') {
         validate_message(text)?;
         return Ok(Message::Simple(text));
     }
-    let mut input = None;
+    let (mut input, mut ordinal) = (None, false);
     if let Some(declaration) = rest.strip_prefix(".input") {
         let inner = declaration.trim_start().strip_prefix('{');
         let (inner, after) = inner
             .and_then(|inner| inner.split_once('}'))
             .ok_or("write `.input {$name :number}`")?;
-        let name = inner.trim().strip_suffix(":number").map(str::trim_end);
-        input = Some(
-            name.and_then(|name| name.strip_prefix('$'))
-                .filter(|name| is_name(name))
-                .ok_or_else(|| format!("write `.input {{$name :number}}`, not `{{{inner}}}`"))?,
-        );
+        let declared = inner.split_once(":number").and_then(|(name, options)| {
+            ordinal = match options.trim() {
+                "" => false,
+                "select=ordinal" if options.starts_with(char::is_whitespace) => true,
+                _ => return None,
+            };
+            name.trim().strip_prefix('$').filter(|name| is_name(name))
+        });
+        input = Some(declared.ok_or_else(|| {
+            format!("write `.input {{$name :number}}` or `.input {{$name :number select=ordinal}}`, not `{{{inner}}}`")
+        })?);
         rest = after.trim_start();
     }
     let word = |text: &str| {
@@ -128,6 +135,7 @@ pub fn compile_message(text: &str) -> Result<Message<'_>, String> {
     Ok(Message::Match {
         selector,
         number: input.is_some(),
+        ordinal,
         arms,
     })
 }
@@ -383,6 +391,7 @@ mod tests {
             Message::Match {
                 selector: "count",
                 number: true,
+                ordinal: false,
                 arms: [
                     (ArmKey::Number(0), "None"),
                     (ArmKey::Category("one"), "1 card \\}"),
@@ -395,6 +404,29 @@ mod tests {
         assert_eq!(compile_message(&lines.replace('\n', " ")).unwrap(), message);
         let select = compile_message(".match $role admin {{Hello {name}}} * {{Hi}}").unwrap();
         assert_eq!(select.placeholders(), ["role", "name"]);
+    }
+
+    #[test]
+    fn ordinal_selection_requires_the_number_option() {
+        let message =
+            |function: &str| format!(".input {{$n :{function}}} .match $n * {{{{rank}}}}");
+        assert!(matches!(
+            compile_message(&message("number  select=ordinal")),
+            Ok(Message::Match {
+                number: true,
+                ordinal: true,
+                ..
+            })
+        ));
+        for function in [
+            "numberselect=ordinal",
+            "number select=cardinal",
+            "number select=ordinal extra",
+            " number",
+            " number select=ordinal",
+        ] {
+            assert!(compile_message(&message(function)).is_err(), "{function}");
+        }
     }
 
     #[test]

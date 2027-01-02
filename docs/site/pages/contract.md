@@ -3267,4 +3267,14 @@ The app shows “2 cards due”, then “1 card due” and “0 cards due”. Ja
 
 Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
 
+For a place in an order, such as 1st, 2nd and 3rd, write `:number select=ordinal`. The categories are then those that the language has for places. This is an entry of `strings/en.json`:
+
+```json
+{
+  "rank": ".input {$place :number select=ordinal} .match $place one {{{place}st}} two {{{place}nd}} few {{{place}rd}} * {{{place}th}}"
+}
+```
+
+`t("rank", place=22)` gives “22nd”, and 11 gives “11th”. Many languages have one form for every place, so their entry is a plain text, as `{place}.` is in German.
+
 Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.

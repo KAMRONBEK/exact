@@ -122,10 +122,13 @@ test('a count picks its plural form in the language of the reader', async () => 
 }, 60000);
 
 test('every language has the plural categories of Intl.PluralRules', async () => {
+  // Bun supplies the expected forms. Spanish and Afrikaans need CLDR 49.
+  // The native locale test covers Bulgarian because Bun also selects `many` for 7.
   const tags = ('en ja hi hy si ln tzm da is fil lv lag ksh he se shi ro hr fr es pt-PT gd sl dsb cs pl ru lt br '
-    + 'mt ga gv kw ar cy').split(' ');
+    + 'mt ga gv kw ar cy sv be uk tk kk it ka sq mk mr ca az gu bn or ne hu af blo').split(' ');
   const forms = ['zero', 'one', 'two', 'few', 'many', 'other'].map(form => `${form} {{${form}}}`).join(' ');
-  const due = `.input {$count :number} .match $count ${forms} * {{*}}`;
+  const message = (input, rest) => `.input {$count :number${input}} .match $count ${forms} * {{${rest}}}`;
+  const due = message('', '*'), place = message(' select=ordinal', '*');
   const list = (size, value) => `text range(${size}).map(n => t("due", count=${value})).join(" ") testId="${value}"`;
   const server = publish(app('categories', `component App:
   action read(tag: string):
@@ -138,13 +141,18 @@ test('every language has the plural categories of Intl.PluralRules', async () =>
       ${list(131, 'n / 10')}
       ${list(131, 'n / 100')}
       ${list(23, 'n * 100000')}
-`, Object.fromEntries(tags.map(tag => [tag, { due }]))), 'categories-site');
+      text range(131).map(n => t("place", count=n)).join(" ") testId="places"
+      text range(131).map(n => t("place", count=n / 10)).join(" ") testId="places-tenths"
+      text range(131).map(n => t("place", count=n * 50)).join(" ") testId="places-50"
+`, Object.fromEntries(tags.map(tag => [tag, { due, place }]))), 'categories-site');
   const page = await browser.newPage();
   try {
     await page.goto(server.url.href);
     for (const tag of tags) {
       const rules = new Intl.PluralRules(tag, { maximumFractionDigits: 20 });
       const categories = (size, value) => Array.from({ length: size }, (_, n) => rules.select(value(n))).join(' ');
+      const order = new Intl.PluralRules(tag, { type: 'ordinal' });
+      const places = value => Array.from({ length: 131 }, (_, n) => order.select(value(n))).join(' ');
       await page.getByRole('button', { name: tag, exact: true }).click();
       await page.locator(`html[lang="${tag}"]`).waitFor();
       expect(await texts(page), tag).toEqual([
@@ -152,6 +160,9 @@ test('every language has the plural categories of Intl.PluralRules', async () =>
         categories(131, n => n / 10),
         categories(131, n => n / 100),
         categories(23, n => n * 100000),
+        places(n => n),
+        places(n => n / 10),
+        places(n => n * 50),
       ]);
     }
   } finally {
