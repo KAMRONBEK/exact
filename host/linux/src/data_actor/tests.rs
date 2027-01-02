@@ -179,27 +179,30 @@ fn connection(server: &TcpListener) -> TcpStream {
         assert!(Instant::now() < deadline, "no request came");
         std::thread::sleep(Duration::from_millis(10));
     };
-    stream.set_nonblocking(false).unwrap();
-    stream.set_read_timeout(Some(WAIT)).unwrap();
     stream
 }
 
-/// A request as the server has it, without its body.
 fn request(server: &TcpListener) -> (TcpStream, String) {
-    let stream = connection(server);
+    received(connection(server))
+}
+
+/// The first line of a request without a body, once all of it has arrived.
+pub(crate) fn received(stream: TcpStream) -> (TcpStream, String) {
+    stream.set_nonblocking(false).unwrap();
+    stream.set_read_timeout(Some(WAIT)).unwrap();
     let mut lines = BufReader::new(&stream).lines().map(Result::unwrap);
     let first = lines.next().unwrap();
     lines.take_while(|line| !line.is_empty()).for_each(drop);
     (stream, first)
 }
 
-fn answer(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
+pub(crate) fn answer(stream: &mut TcpStream, body: &str) -> std::io::Result<()> {
     let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", body.len());
     stream.write_all((head + body).as_bytes())
 }
 
 /// The client ends the connection.
-fn ends(stream: &mut TcpStream) {
+pub(crate) fn ends(stream: &mut TcpStream) {
     let end = stream.read(&mut [0]);
     let reset = |e: std::io::Error| e.kind() == std::io::ErrorKind::ConnectionReset;
     assert!(end.map_or_else(reset, |n| n == 0));

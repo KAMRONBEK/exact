@@ -3,6 +3,9 @@ use super::*;
 use crate::data_actor::tests::{module, TALK, TOOK_V1};
 use crate::event_streams::socket::tests::{accept, listen};
 
+#[path = "deadlines.rs"]
+mod deadlines;
+
 const GOODBYE: (u8, &[u8]) = (8, b"\x03\xe8");
 
 const APP: &str = r#"routes nav:

@@ -612,6 +612,44 @@ component App:
 
 A new price can arrive while a row is saved, and the saved rows stay after a reset. Test such an app with `exact test --target linux`.
 
+A request can have a time limit beside the collection. Here `dataActor.sources` names `quote`, and the app saves each price that arrives within five seconds:
+
+```ts
+import { fetch } from "exact:http"
+
+export const grants = "net.fetch https://api.example.com"
+
+export async function quote(): Promise<string> {
+  const reply = await fetch("https://api.example.com/quote", { exactTimeout: 5000 })
+  return new TextDecoder().decode(reply.body)
+}
+```
+
+```contract
+routes nav:
+  home "/"
+
+type Mark = { id: string, price: string }
+collection marks: Mark key id origin:
+  order (id)
+
+component App:
+  mutation got as shape string then keep
+  action ask:
+    send got = quote()
+  action keep:
+    write marks.add(Mark(price=got ?? ""))
+  view:
+    column(gap=8):
+      button "Save the price" press=ask
+      text match failure(got) { case some(e) => "No price arrived", case none => "" }
+      list virtualized=true height=200 estimated-item-height=24:
+        for mark in marks:
+          text mark.price height=24
+```
+
+If the limit passes first, `quote` fails and `keep` does not run, so a late reply adds no row. A reset while the request is out does the same. Rows saved in the meantime stay, also after a restart.
+
 An app that has no collection can use [drag and drop](interactions.md#drag-and-drop) instead. Install its presenter with `transfers`:
 
 ```sh
