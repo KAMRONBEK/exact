@@ -290,7 +290,8 @@ impl LayoutJob {
                 return true;
             }
             // Asked its width without the height it was given, it would be asked again at that one.
-            if above.display.child_solver() != Solver::Block
+            // A block gives one only to a positioned box, by its insets.
+            if (above.display.child_solver() != Solver::Block || !in_flow(style))
                 && obs.is_some_and(|obs| asked(obs) && obs.questions.widths_without_height())
                 && !keeps_content_width(&self.tree, &self.state.arena, node)
             {

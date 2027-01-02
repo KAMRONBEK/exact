@@ -318,3 +318,41 @@ fn an_edit_after_another_least_width_of_a_fitted_box() {
         }
     }
 }
+
+/// 0 page > 1 box 20px high > 2 > 3 box with a ratio > 4 badge > 5 text. The insets give the badge a
+/// height, and the text takes a width from that once it has a ratio. The badge was asked its width
+/// before, when no height counted for that.
+#[test]
+fn a_text_in_a_fitted_box_begins_to_take_its_width_from_the_height() {
+    let wide = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(1., 1.)),
+        ..style(Display::Block)
+    };
+    let holder = BoxStyle {
+        position: Position::Relative,
+        ..sized(LengthValue::Auto, px(20.))
+    };
+    let badge = BoxStyle {
+        position: Position::Absolute,
+        inset: [px(0.), LengthValue::Auto, px(4.), px(4.)],
+        ..style(Display::Flex)
+    };
+    let clipped = BoxStyle {
+        overflow: [Overflow::Hidden; 2],
+        leaf_sizing: LeafSizing::BlockText,
+        ..style(Display::Block)
+    };
+    let ratio = BoxStyle {
+        aspect_ratio: Some(AspectRatio::new(2., 1.)),
+        ..clipped.clone()
+    };
+    let inside = node(wide, vec![node(badge, vec![text(clipped.clone(), 6)])]);
+    let holder = node(holder, vec![node(style(Display::Block), vec![inside])]);
+    let page = node(style(Display::Block), vec![holder]);
+    let edits = [
+        Edit::Window(300),
+        Edit::Style(5, ratio),
+        Edit::Style(5, clipped),
+    ];
+    assert_fresh(page, &edits);
+}
