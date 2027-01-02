@@ -634,7 +634,9 @@ fn accessibility_hidden_follows_the_hidden_state_binding() {
 #[test]
 fn display_none_on_a_container_selects_hidden_projection() {
     for (body, hidden) in [
-        ("text \"Leaf\" display=(off ? \"none\" : \"flex\")", false),
+        ("text \"Leaf\" display=(off ? \"none\" : \"block\")", false),
+        // The words of a flex text stand in a box of their own, so the text is a container.
+        ("text \"Leaf\" display=(off ? \"none\" : \"flex\")", true),
         ("column display=\"flex\":\n      text \"Leaf\"", false),
         (
             "column display=(off ? \"none\" : \"flex\"):\n      text \"Leaf\"",

@@ -126,7 +126,7 @@ component Panel(query: string):
       if query.length > 0:
         view:
           for k in range(100) key=k:
-            text label height=24 display=(query.length > 0 ? "flex" : "none") testId=`label-${k}`
+            text label height=24 display=(query.length > 0 ? "block" : "none") testId=`label-${k}`
 "#;
     let tabbed = with_tab_panel(source);
     for (source, panels) in [(source, 0), (tabbed.as_str(), 1)] {
@@ -326,7 +326,7 @@ component Panel(query: string):
     view:
       for k in range(100) key=k:
         view width=160 height=24:
-          text initial display=(initial.length > 0 ? "flex" : "none") testId=`label-${k}`
+          text initial display=(initial.length > 0 ? "block" : "none") testId=`label-${k}`
 "#;
     let tabbed = with_tab_panel(source);
     for (source, panels) in [(source, 0), (tabbed.as_str(), 1)] {
