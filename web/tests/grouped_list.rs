@@ -618,6 +618,10 @@ component App:
               text "Mail"
               Count(value=3)
             button "Read" id="read" width=80 flex-shrink=0 press=change
+          scroll swipeContent="mail" swipeLeading=SwipeActions(ids=["read"]):
+            link href="/notes" id="mail" width="100%" flex-shrink=0 testId="led":
+              text "Archive"
+            button "Read" id="read" width=80 flex-shrink=0 press=change
 "#
             .into(),
         );

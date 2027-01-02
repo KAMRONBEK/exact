@@ -28,6 +28,8 @@ beforeAll(async () => {
       const route = product && url.pathname === '/detail' ? 'detail' : '';
       const name = product ?? url.pathname.slice(1);
       if (!reports?.[name] || reports[name].status !== 0) return new Response('', { status: 404 });
+      // A development page names a script of its own when its documents share a large one.
+      if (url.pathname.endsWith('.js')) return new Response(Bun.file(join(temp, name, url.pathname)));
       const headers = { 'Content-Type': 'text/html' };
       if (url.searchParams.has('cold')) headers['Content-Security-Policy'] = "script-src 'none'";
       return new Response(Bun.file(join(temp, name, route, 'index.html')), { headers });
@@ -1279,7 +1281,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
   };
   const long = 'Notes about the garden and all that grows in it';
   const published = {
-    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
+    names: [`${long} 128`, 'Tasks', 'Drafts 0', 'Own', 'Guide', 'Mail 3', 'Archive'],
     rows: [[true, 1, ['128', true]], [false, 1, null]],
   };
   const size = (tab, width) => tab.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
@@ -1294,7 +1296,7 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
       await page.evaluate("document.querySelector('button').click()");
       await fixtureReady(page, name, `document.querySelector('[data-testid="tasks"]').textContent==='Tasks1'`);
       expect(await read(page)).toEqual({
-        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide', 'Mail 3'],
+        names: [long, 'Tasks 1', 'Drafts 0', 'Own', 'Guide', 'Mail 3', 'Archive'],
         rows: [[true, 1, null], [false, 1, ['1', true]]],
       });
     });
@@ -1405,7 +1407,7 @@ test('a row that is a link underlines nothing, shows its focus and takes a press
       const inside=3+parseFloat(style.outlineOffset)<=0;
       return [link.dataset.testid,before,style.textDecorationLine,style.outlineStyle!=='none',inside];
     })`);
-    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped']);
+    expect(links.map(([id]) => id)).toEqual(['notes', 'tasks', 'badge', 'own', 'guide', 'swiped', 'led']);
     for (const [id, before, focused, ring, inside] of links) {
       const line = id === 'own' || id === 'guide' ? 'underline' : 'none';
       expect([before, focused, ring], id).toEqual([line, line, true]);

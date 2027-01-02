@@ -762,8 +762,8 @@ and closes: `toggle=swiped(item)` with `action swiped(item: string, event: Toggl
 where `event.newState` is `"open"` or `"closed"`. On iOS, macOS and
 the web it also works on a `scroll` with `SwipeActions`. The other hosts refuse it on both.
 
-The web takes `swipeTrailing=SwipeActions(ids=[…])` and shows its buttons. It refuses
-`swipeLeading`, `allowsFullSwipe=true` and `delete=`.
+The web takes `SwipeActions(ids=[…])` on both edges and shows the buttons. It refuses
+`allowsFullSwipe=true` and `delete=`.
 
 More: `contract vocab list-rows` (search, filter, the long-press menu)
 

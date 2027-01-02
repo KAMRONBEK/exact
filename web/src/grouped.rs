@@ -709,6 +709,20 @@ fn padding_bottom(plan: &Plan, node: &NodesRow) -> Option<String> {
     Some(if value == "0px" { String::new() } else { value })
 }
 
+/// The attribute of a property whose text comes from the element's place in the plan.
+pub(crate) fn of_site(
+    plan: &Plan,
+    site: usize,
+    id: PropId,
+    on: impl FnOnce() -> Option<bool>,
+) -> Option<Result<(&'static str, String), String>> {
+    match props::disposition(id) {
+        props::Disposition::GroupedRow => Some(row(plan, site, on())),
+        props::Disposition::SwipeRow => Some(Ok(crate::swipes::row(plan, site))),
+        _ => None,
+    }
+}
+
 /// The attribute of a row, or of the title in it, and its value.
 pub(crate) fn row(
     plan: &Plan,
@@ -963,7 +977,7 @@ fn stylesheet(plan: &Plan, leaves_copies: bool, fold_borders: bool) -> String {
     // A chevron marks a row that is a link, so its texts have no underline, as in native lists.
     // The card would cut off a focus ring around the row, so the ring stands inside.
     let link = |(site, n): (usize, NodesRow)| {
-        let swiped = |row: NodesId| props::has_prop(plan, row.0 as usize, PropId::SwipeTrailing);
+        let swiped = |row: NodesId| props::has_prop(plan, row.0 as usize, PropId::SwipeContent);
         props::has_prop(plan, site, PropId::Href)
             && (marked(plan, &n) || crate::mode::parent(plan, &n).is_some_and(swiped))
     };

@@ -10,7 +10,10 @@ impl Plan<'_> {
         self.facts.view.scroll_sites.get_or_init(|| {
             let mut sites = ScrollSites::default();
             for (site, node) in self.view_nodes() {
-                if crate::route_scroll::is_scroller(self, site, &node) {
+                // The browser rests a swipe at its content. A saved or zero offset would show its actions.
+                if crate::route_scroll::is_scroller(self, site, &node)
+                    && !exact_core_plan::swipes::has_swipe(self, &node)
+                {
                     match crate::projection::props::direct(self, site, PropId::ScrollRestoration) {
                         Some("manual") => sites.manual.push(site),
                         _ => sites.automatic.push(site),

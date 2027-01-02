@@ -55,6 +55,8 @@ impl BoxScript {
             "split",
             crate::routes::split::selected(plan),
         );
+        let source =
+            crate::routes::select_template(&source, "leading", crate::swipes::leading(plan));
         let source = source
             .replace("/*covered*/", &crate::output::covered_under_modals(plan))
             .replace("/*added*/", &(pick(live, self.added).to_owned() + more));

@@ -2662,7 +2662,7 @@ component Queue:
 
 ### Give a row swipe actions of your own
 
-On iOS, macOS and the web, a `scroll` can hold a row and the buttons that a swipe shows. `swipeContent` names the row by its `id`, and `swipeTrailing` names the buttons:
+On iOS, macOS and the web, a `scroll` can hold a row and the buttons that a swipe shows. `swipeContent` names the row by its `id`. `swipeTrailing` names the buttons at its end, and `swipeLeading` those at its start:
 
 ```contract
 component App:
@@ -2685,8 +2685,9 @@ component App:
 ```
 
 - Write each `id` as literal text and give every action button a `press`. The next row can use the same names. The first name in `ids` is the outermost button.
-- On iOS and macOS, `swipeLeading` names buttons for the other side. With `SwipeActions(ids=["archive"], allowsFullSwipe=true)`, a full swipe presses the outermost button if it is enabled. Without it, a full swipe only shows the buttons.
-- The web takes only `swipeTrailing`. A full swipe there shows the buttons and presses none, and `exact check web` refuses `allowsFullSwipe=true`.
+- A row can have `swipeLeading`, `swipeTrailing` or both. The row rests between them, and `direction="rtl"` turns both sides.
+- On iOS and macOS, with `SwipeActions(ids=["archive"], allowsFullSwipe=true)`, a full swipe presses the outermost button if it is enabled. Without it, a full swipe only shows the buttons.
+- On the web a full swipe shows the buttons and presses none, and `exact check web` refuses `allowsFullSwipe=true`. The outermost leading button there takes no `animation`. Put it on an element inside the button.
 - Android, Linux and Windows refuse `SwipeActions`. Give the row visible buttons there.
 
 ### Know when a row shows Delete
@@ -2714,7 +2715,7 @@ component App:
 - The action runs once the row rests, not while the finger moves it. A drag that opens nothing runs nothing.
 - A row that leaves while it is open says that it closed, so `open` does not keep the name of a row that is gone.
 - On iOS and macOS the same `toggle` works on a `scroll` with `swipeLeading` or `swipeTrailing` actions of your own. It does not say which side opened.
-- On the web it works on a `scroll` with `swipeTrailing=SwipeActions(ids=[…])`. The web has no `swipeLeading`, `allowsFullSwipe=true` or `delete=`, and `exact check web` refuses them. A tap anywhere, a choice, another row that opens and keyboard focus that leaves the row all close it. Scrolling the page leaves it open.
+- On the web it works on a `scroll` whose `swipeLeading` or `swipeTrailing` is a `SwipeActions(ids=[…])`. The web has no `allowsFullSwipe=true` or `delete=`, and `exact check web` refuses them. A tap anywhere, a choice, another row that opens and keyboard focus that reaches its content or leaves the row all close it. Scrolling the page leaves it open.
 - On iOS and macOS, scrolling the enclosing page, tapping elsewhere, choosing an action or opening another row closes a card or a row with actions of your own. A layout change that closes the actions sends `toggle` alone. Delete in a list stays open until the person drags the row back, the app closes it or the row leaves. In a grouped list on iOS the next sideways drag closes it too.
 - On Android a row closes when the person drags it back, drags another row or taps elsewhere, when the app closes it or when it leaves. A tap on its Delete leaves it open until the row leaves or the app closes it.
 - Linux and Windows have no swipe actions and refuse this `toggle` in `exact check`.
