@@ -4733,7 +4733,7 @@ On iOS, macOS, Android, Linux, Windows and the web, `app.ts` can read a stream o
 Contract cannot hold. On Android, iOS and macOS you can use a device collection alongside
 the stream. On iOS omit `dataActor` in that case. Apple account collections
 cannot read module streams in `app.ts`.
-On Android, [a session client and a page](../docs/site/pages/typescript.md#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
+On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
 
 Declare the packets in `modules/link/module.contract` and put the Rust provider
 in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.

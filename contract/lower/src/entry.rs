@@ -391,9 +391,32 @@ fn lower_for_port_tier(
         &none,
         None,
     )?;
-    let Some(mut next) = full.pruned else {
+    let Some(next) = full.pruned else {
         return Ok(full.output.finish());
     };
+    let inputs = (asset_root, manifest);
+    lower_pruned(
+        file,
+        next,
+        full.output,
+        inputs,
+        (capture, profile),
+        capture_out,
+    )
+}
+
+/// Lower again without the arms that the full expansion dropped. This is a function of its own, so
+/// that the first lowering does not hold the stack of both.
+#[inline(never)]
+fn lower_pruned<'a>(
+    file: &contract_syntax::File,
+    mut next: Box<Pruned<'a>>,
+    full: Box<Output>,
+    (asset_root, manifest): (Option<&Path>, Option<&serde_json::Value>),
+    (capture, profile): (CaptureSites, Profile),
+    capture_out: Option<&mut LowerCapture>,
+) -> Result<(Plan, Option<Sites>), Vec<LowerError>> {
+    let none = Default::default();
     // Only the full expansion can supply all diagnostics and their sites.
     loop {
         let Pruned {
@@ -424,7 +447,7 @@ fn lower_for_port_tier(
             return Err(Vec::new());
         }
         let Ok(lowered) = lowered else {
-            return Ok(full.output.finish());
+            return Ok(full.finish());
         };
         // With fewer calls left, no body may be worth sharing. Lowering then checked the file
         // inline, with both arms, which can be pruned in turn.
@@ -434,12 +457,12 @@ fn lower_for_port_tier(
         }
         // Dropping an arm can make a shared component expand once per call.
         // Compare bytes only if those copies add nodes. A region can cost more than a node.
-        let (before, after) = (&full.output.plan, &lowered.output.plan);
+        let (before, after) = (&full.plan, &lowered.output.plan);
         let compare = after.component_uses.len() < before.component_uses.len()
             && after.nodes.len() > before.nodes.len();
         let (plan, mut sites) = lowered.output.finish();
         if compare || sites.is_some() {
-            let (original, original_sites) = full.output.finish();
+            let (original, original_sites) = full.finish();
             if compare && plan.encode().len() > original.encode().len() {
                 return Ok((original, original_sites));
             }
@@ -462,7 +485,7 @@ fn lower_for_port_tier(
 }
 
 struct Lowered<'a> {
-    output: Output,
+    output: Box<Output>,
     pruned: Option<Box<Pruned<'a>>>,
 }
 
@@ -474,15 +497,16 @@ struct Output {
 }
 
 impl Output {
-    fn finish(mut self) -> (Plan, Option<Sites>) {
-        if let Some(instances) = self.instances {
+    fn finish(mut self: Box<Self>) -> (Plan, Option<Sites>) {
+        if let Some(instances) = self.instances.take() {
             crate::action_bodies::prune(&mut self.plan, self.sites.as_mut(), &instances);
         }
         if let Some(sites) = &mut self.sites {
             crate::action_bodies::event_readers(&mut self.plan, sites);
         }
         crate::sites::compact_strings(&mut self.plan, self.sites.as_mut());
-        (self.plan, self.sites)
+        let Output { plan, sites, .. } = *self;
+        (plan, sites)
     }
 }
 
@@ -949,11 +973,11 @@ fn lower_expanded<'a>(
         return Err(Vec::new());
     }
     Ok(Lowered {
-        output: Output {
+        output: Box::new(Output {
             plan,
             sites,
             instances,
-        },
+        }),
         pruned,
     })
 }
