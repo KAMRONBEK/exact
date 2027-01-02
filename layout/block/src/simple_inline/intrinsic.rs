@@ -103,7 +103,6 @@ pub(super) fn try_answer_cold_block_intrinsic(
     for &ch in kids {
         let cinfo = tree.node_info(ch);
         let cs = cinfo.style;
-        // A box that is not made has no position either.
         if cs.display == Display::Contents {
             return None;
         }

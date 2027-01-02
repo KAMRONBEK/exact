@@ -25,6 +25,8 @@ mod content_alignment;
 mod content_columns;
 #[path = "cold_and_general/content_over_ratio.rs"]
 mod content_over_ratio;
+#[path = "cold_and_general/contents_boxes.rs"]
+mod contents_boxes;
 #[path = "cold_and_general/empty_containers.rs"]
 mod empty_containers;
 #[path = "cold_and_general/fitted_boxes.rs"]
