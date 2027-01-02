@@ -63,16 +63,13 @@ original document does not pass its own harness checks. The Rust suite checks
 the record against its admission and counts, and the hourly unit requires the
 live replay to reproduce it.
 
-Without the checkout, `cargo test -p exact-layout-wpt` runs the authored
-fixtures. Set `EXACT_WPT_DETAILS=1` to print a row per selected file, including
-the first mismatch or refusal. The check prints a proposed directory ledger
-and fails if it differs from [`ledger.tsv`](ledger.tsv). Each matched digest
-covers the full relative file names in bytewise order with zero-byte
-terminators. Every directory is listed, including empty selections. The
-ledger also lists each matching file by name. To record new matches after
-replaying the pinned browser, set `EXACT_WPT_REFRESH=1` and run the
-`suite::held_out_geometry_ledger` test with `--ignored --exact`. Both commands
-refuse lost matches by name, and the ordinary replay names new matches.
+Without the checkout, `cargo test -p exact-layout-wpt` runs authored fixtures.
+Replay prints totals for every directory, even empty ones. It checks those
+totals and every matched path against [`ledger.tsv`](ledger.tsv). Digests cover
+zero-terminated relative paths of matches in bytewise order. `EXACT_WPT_DETAILS=1`
+prints a row per selected file with its first mismatch or refusal, if any.
+Replay names new matches. To record them, run `suite::held_out_geometry_ledger`
+with `EXACT_WPT_REFRESH=1` and `--ignored --exact`. Both modes reject lost matches by name.
 
 ## Admission
 
@@ -500,16 +497,17 @@ refuse lost matches by name, and the ordinary replay names new matches.
   generated boxes, forced breaks or a collapse that depends on layout.
   The browser reading retains the declaration and the computed margins.
   [CSS Box 4 §3.3.1](https://drafts.csswg.org/css-box-4/#margin-trim-block)
-- **Named anchor sizes.** In unfragmented block flow an absolute box can use
-  [`anchor-size()`](https://drafts.csswg.org/css-anchor-position-1/#anchor-size-fn)
-  for sizes, limits, insets and margins. Use the last eligible border box
-  in tree order (LLP 1186.000 S8.2). Keep queries in the browser reading.
+- **[Named anchors](https://drafts.csswg.org/css-anchor-position-1/).** In
+  unfragmented block flow, absolute boxes use `anchor-size()` for sizes,
+  limits, insets and margins. An `anchor()` inset names a physical side,
+  center or percentage of the last eligible border box (LLP 1186.000 S8.2).
+  A missing name or perpendicular side selects the pixel fallback, if any.
+  A zero translation makes a static block a containing block for absolute boxes.
   Require independent anchors, explicit containing blocks and one static
-  check. Exclude zoom and boxless queries. After parsing, keep absolute
-  positioning inside the body. Exclude document sizes and block-end
-  trimming that the harness log can change. The pinned helper can follow
-  the three harness scripts for one literal `checkLayoutForAnchorPos` call
-  on body load. Refuse other scripts and IDs that can delay or mask it.
+  check. Keep queries in the reading. Exclude zoom and boxless queries.
+  After parsing, confine absolute positioning to the body and exclude geometry
+  the harness log can change. Allow one literal `checkLayoutForAnchorPos` call
+  on body load. Refuse scripts or IDs that could mask the pinned helper.
 - **Scripts.** The pinned `testharness.js`, `testharnessreport.js`, and
   `check-layout-th.js` must load in that order before a check. A literal checker
   sequence can run at the end of the body, from the body's load event, or inside a

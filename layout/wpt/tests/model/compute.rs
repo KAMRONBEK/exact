@@ -336,12 +336,21 @@ pub(super) fn compute(
         };
         let flex_column = matches!(get("flex-direction"), Some("column" | "column-reverse"));
         for (name, value) in &rules {
-            if name == "anchor-name" || value.starts_with("anchor-size(") {
-                if !hidden {
+            if crate::anchors::handles(name, value) {
+                if name == "transform" {
+                    if hidden
+                        || matches!(element.name.as_str(), "html" | "body")
+                        || !matches!(get("position"), None | Some("static"))
+                        || !matches!(display, Display::Block | Display::FlowRoot)
+                    {
+                        return Err("property transform".into());
+                    }
+                    anchors.identity_transforms.push(index);
+                } else if !hidden {
                     anchors.record(index, name, value, writing)?;
                 } else if name != "anchor-name" {
                     // A boxless element can still expose a query's fallback in getComputedStyle.
-                    return Err("anchor size".into());
+                    return Err(crate::anchors::refusal(value).into());
                 }
                 reading_extras.push_str(&format!("{name}:{value};"));
                 continue;
@@ -736,6 +745,9 @@ pub(super) fn compute(
     // even when the unscaled lengths fill the containing block.
     if zoomed && !anchors.is_empty() {
         return Err("zoom geometry".into());
+    }
+    if !anchors.identity_transforms.is_empty() && anchors.is_empty() {
+        return Err("property transform".into());
     }
     Ok(styles)
 }

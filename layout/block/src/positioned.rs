@@ -59,6 +59,15 @@ impl PositionedBox {
         }
     }
 
+    pub(super) fn padding_box(b: LayoutSides, cl: LayoutSides, size: LayoutSize) -> LayoutRect {
+        LayoutRect {
+            x: b.left + cl.left,
+            y: b.top + cl.top,
+            width: (size.width - b.left - b.right - cl.left - cl.right).max(Z),
+            height: (size.height - b.top - b.bottom - cl.top - cl.bottom).max(Z),
+        }
+    }
+
     pub fn containing_block(
         entry: OutOfFlow,
         parent: &BoxStyle,
@@ -69,17 +78,10 @@ impl PositionedBox {
             return (cb, LayoutSides::default());
         }
         let cl = parent.absolute_clearance;
-        let padding_box = LayoutRect {
-            x: b.left + cl.left,
-            y: b.top + cl.top,
-            width: (size.width - b.left - b.right - cl.left - cl.right).max(Z),
-            height: (size.height - b.top - b.bottom - cl.top - cl.bottom).max(Z),
-        };
-        let writing = parent.writing;
         (
             PositioningContainer {
-                padding_box,
-                writing,
+                padding_box: Self::padding_box(b, cl, size),
+                writing: parent.writing,
                 scrolls: parent.scrolls_to_low_edge(),
             },
             cl,

@@ -91,6 +91,7 @@ fn seeded_fixed_width_inline_block_keeps_its_text_height() {
 }
 
 mod alignment;
+pub(crate) mod anchor_insets;
 mod anchor_size;
 pub(crate) mod auto_placement;
 mod baselines;

@@ -49,7 +49,9 @@ reason = "A flex factor is clamped to its domain and becomes an integer multiple
 
 ["layout/api/src/percentage.rs"]
 class = "conversion"
-reason = "An authored decimal percentage of a typed basis: raw_units is exact to the remainder of one integer division, sum_against multiplies by a count before that division and returns the whole units with the fraction left, and fraction is the nearest binary fraction, for bounds that need no exact units."
+reason = "For an authored percentage of a typed basis, raw_units keeps the remainder of one integer division, sum_against multiplies by a count before that division and fraction gives a binary fraction. Like Chromium 156, anchor_percent rounds the percentage to double then single precision. In single precision, anchor_offset halves the span or scales it by the percentage, then rounds to the nearest unit with ties away from zero."
+"anchor_offset" = "named 1, local 6, arithmetic 4, cast 2, call 4, constant 3"
+"anchor_percent" = "named 6, local 3, arithmetic 2, cast 4, call 4"
 "fraction" = "named 4, local 1, arithmetic 1, cast 1, call 1, constant 1"
 "raw_units" = "named 7, arithmetic 3, cast 5, call 2, constant 3"
 "sum_against" = "named 3, arithmetic 1, cast 2, constant 2"
