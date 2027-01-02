@@ -99,7 +99,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `tap "qty" action "Reset quantity"` | Runs an action that the element [offers to a screen reader](accessibility.md#offer-a-buttons-press-on-another-element), by the name that it speaks. The focus stays where it was. In a running app, use `exact press ios "qty" --action "Reset quantity"`, or `exact press android` with [a development build](platforms/android.md#press-by-testid). |
 | `tap "card" contextmenu` | Right-clicks the middle of the element, runs the closest `contextmenu` action and opens the closest `contextPopover`. Add `at 30 20` for a place in the element, or `keyboard` for the menu key. See [Test a context menu](#test-a-context-menu). |
 | `type "id" "text"` | Sets a field's text or gives a control a value. The first string is a test ID. To open the app at a route, start the test with `at "/rooms"`. Add `expect refusal` to check that the app rejects the edit. |
-| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. |
+| `pick "photo" "photo.jpg"` | Selects a nonempty JPEG or PNG for a file input. Give a path under the test file's directory. Without a host, the `path` of each `Picked` counts the `pick` steps of its test from 1 and the files of a step from 0: `app:/tmp/picked/1/0` is the first file of the first `pick`. |
 | `pick "album" "cover.png" "photo.jpg"` | Selects files in the order given. The input must have `multiple=true`. |
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `pick "photo" error` | Fails the copy of the chosen files. The input's `error` action gets `"copy-failed"` once, and `input`, `change` and `cancel` stay silent. |

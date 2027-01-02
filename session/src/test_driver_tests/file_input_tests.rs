@@ -131,7 +131,7 @@ test "no body named":
 fn a_picked_path_lasts_until_the_app_reloads() {
     let rows = uploads(
         PLAIN,
-        r#""app:/tmp/picked/4/0""#,
+        r#""app:/tmp/picked/1/0""#,
         r#"answer fetch "https://up.example.test/" with 200 header "ETag" "x" ""
 
 test "picked before a reload":
@@ -226,4 +226,36 @@ fn a_retry_after_a_failed_import_takes_the_files() {
     assert_eq!(outcome.text, "1 tests, 0 failed", "{:?}", outcome.findings);
     let inputs = outcome.result["tests"][0]["inputs"].to_string();
     assert!(inputs.contains("pick import error"), "{inputs}");
+}
+
+/// A test moves to another line or file without a change to the paths it names.
+#[test]
+fn a_picked_path_counts_the_picks_of_its_test() {
+    let app = r#"component App:
+  state paths: string[] = []
+  action loaded(files: Picked[]):
+    paths = files.map(f => f.path)
+  view:
+    input type="file" multiple=true change=loaded aria-label="Import" testId="import"
+"#;
+    let test = r#"test "two picks":
+  pick "import" "photo.jpg"
+  expect state paths == ["app:/tmp/picked/1/0"]
+  pick "import" cancel
+  pick "import" "photo.jpg" "photo.jpg"
+  expect state paths == ["app:/tmp/picked/3/0", "app:/tmp/picked/3/1"]
+"#;
+    for before in ["", "\n\n"] {
+        let dir = Dir::fresh().unwrap();
+        let tests = format!("{before}{test}{test}");
+        for (name, bytes) in [
+            ("app.contract", app.as_bytes()),
+            ("app.test.contract", tests.as_bytes()),
+            ("photo.jpg", PHOTO),
+        ] {
+            std::fs::write(dir.0.join(name), bytes).unwrap();
+        }
+        let outcome = crate::cli::test_with_builder(&request(&dir.0, "app.test.contract"), HTTP);
+        assert_eq!(outcome.text, "2 tests, 0 failed", "{:?}", outcome.findings);
+    }
 }

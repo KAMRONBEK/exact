@@ -869,7 +869,11 @@ fn drive(
             let node = require(target, "file input")?;
             let (root, _) = case.ok_or("pick needs a test file")?;
             let root = root.canonicalize().map_err(|err| err.to_string())?;
-            let batch = step.span().line;
+            let batch = faults.map_or(1, |faults| {
+                let mut faults = faults.lock();
+                faults.picks += 1;
+                faults.picks
+            });
             let mut rows = Vec::new();
             for (i, path) in paths.iter().enumerate() {
                 let (name, mime, size) = photo(&root, path).ok_or_else(|| {

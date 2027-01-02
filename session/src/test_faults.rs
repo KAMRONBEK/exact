@@ -733,6 +733,8 @@ pub(crate) struct Table {
     pub fixtures: std::path::PathBuf,
     /// The files that `pick` steps chose in this launch, by their `app:/` paths.
     pub picked: HashMap<String, std::path::PathBuf>,
+    /// The `pick` steps of this test so far, which number the paths of their files.
+    pub picks: usize,
     /// The line that answers each request or call of this launch, also while a deferral holds it.
     pub answers: BTreeMap<Ticket, Span>,
     pub active_step: Span,
