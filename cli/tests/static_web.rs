@@ -933,13 +933,9 @@ fn constant_arm_site(shell: &str, last: &str) -> String {
         routes += &format!("  p{i} \"/p{i}\" render=build\n");
         view += &format!("      elif top(nav).name == \"p{i}\":\n        text \"Page {i}\"\n");
     }
-    let doubled: String = (2..=15)
-        .map(|i| format!("  derive d{i} = d{0} + d{0}\n", i - 1))
-        .collect();
     format!(
         r#"{routes}component App:
-  derive d1 = top(nav).name == "p1" ? 1 : 0
-{doubled}  view:
+  view:
     main:
 {shell}{view}{last}component Mark:
   view:
@@ -1001,16 +997,26 @@ fn documents(rows: &[serde_json::Value]) -> u64 {
 fn check_tells_findings_before_it_checks_again() {
     const MARK: &str = "      Mark()\n";
     let label = format!("{MARK}      text \"x\" aria-labelledby=\"missing\"\n");
-    let width = format!("{MARK}      view width=(d15 > 0 ? 120 : 80):\n        text \"Wide\"\n");
-    // The first refused document on each thread answers for the site. The build cannot work out the
-    // width, and knows it before it comes to a document.
+    let typed = format!("{MARK}      Typed()\n");
+    const TYPED: &str = r#"component Typed:
+  state effect = ""
+  action choose(value: string):
+    effect = value
+  view:
+    column:
+      input aria-label="Effect" value=effect change=choose
+      view -exact-exit-animation=effect:
+        text "Box"
+"#;
+    // The first refused document on each thread answers for the site. An exit animation must be
+    // one of a few words, and the build asks for them before it comes to a document.
     for (shell, what, jobs, again) in [
         (&label, "missing", "1", 1..=1),
         (&label, "missing", "4", 1..=4),
-        (&width, "width=", "1", 0..=0),
-        (&width, "width=", "4", 0..=0),
+        (&typed, "exit-animation=", "1", 0..=0),
+        (&typed, "exit-animation=", "4", 0..=0),
     ] {
-        let source = constant_arm_site(shell, "");
+        let source = constant_arm_site(shell, "") + TYPED;
         let line = source.lines().position(|line| line.contains(what)).unwrap() + 1;
         let (result, mut rows) = check_progress(&source, jobs);
         assert_eq!(result["verdict"], "findings", "{result:#}");
