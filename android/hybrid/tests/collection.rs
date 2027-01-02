@@ -238,17 +238,35 @@ component Books:
 }
 
 #[test]
-fn another_window_is_refused_until_the_first_one_closes() {
+fn windows_share_commits_and_only_the_last_close_releases_the_store() {
     let files = tempfile::tempdir().unwrap();
-    let app = app(&reading_list(), files.path());
-    let first = open(&app, 1).unwrap();
-    let refused = open(&app, 2).err().expect("one window owns the store");
-    assert!(
-        refused.contains("the collection `books` cannot open"),
-        "{refused}"
+    let books = app(&reading_list(), files.path());
+    let mut first = open(&books, 1).unwrap();
+    let mut second = open(&books, 2).unwrap();
+    second.title("Draft");
+    first.add("Emma");
+    while second.titles() != ["Emma"] {
+        second.answer();
+    }
+    assert_eq!(
+        second.mirror.nodes[&second.control("Title").0].text,
+        "Draft"
     );
+    // Both edits start from the same snapshot, before either owner pumps a reply.
+    first.title("Persuasion");
+    first.press("Rename Emma");
+    second.title("Middlemarch");
+    second.press("Rename Emma");
+    while first.titles() != ["Middlemarch"] {
+        first.answer();
+    }
+
     drop(first);
-    open(&app, 3).unwrap();
+    second.session.set_test_clock_ms(120_000.0);
+    second.add("Dracula");
+    drop(second);
+    let restarted = open(&app(&reading_list(), files.path()), 3).unwrap();
+    assert_eq!(restarted.titles(), ["Dracula", "Middlemarch"]);
 }
 
 #[test]

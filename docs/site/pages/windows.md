@@ -209,10 +209,47 @@ Each window has its own `nav`, state and tasks. The host and the kind of [collec
 - **Mac.** The main window and any unnamed windows share a local `origin` collection. Use `openWindow` or an internal link with `target="_blank"`. `exact check macos` refuses links that open named windows, such as `target="compose"` or Settings. A collection declared with `from` instead of `origin` runs in one window.
 - **Mac or iPad, app with accounts.** The windows [share the account's records](#share-an-account-between-windows).
 - **iPad, local collection.** The windows share a local collection, unless the app uses `callEvents`, which shows a collection in one window only.
-- **Android.** One window at a time holds the records. A second window shows an error and closes when the person dismisses it.
+- **Android.** Activities in the same process share a local `origin` collection. Each window sees its own pending edits. The other windows see them as the store saves them, in the same order.
 - **Linux.** The windows [share a local collection](platforms/linux.md#show-a-collection-in-several-windows). An app with an account, or with a collection and a route guard, has one window, and `exact check linux` refuses both `openWindow` and links that open another window in it. Windows also [share the app's reminders](platforms/linux.md#show-reminders-from-several-windows).
 
 [Check which hosts run it](data.md#check-which-hosts-run-it) lists the other limits of a collection and the hosts that refuse one.
+
+To try it on Android, set `app.id` in `app.json` and run `exact build android`. Type a title and choose **New window**. The new window starts with an empty field. Add a book there and return to the first window. The book appears alongside your unfinished draft. You can close either window and keep adding books in the other.
+
+```contract
+routes nav:
+  library "/" Books
+  notfound render=build
+
+type Book = { id: string, title: string }
+collection books: Book key id origin:
+  order (title)
+
+component App:
+  view:
+    main width="100%" height="100%":
+      outlet
+
+component Books:
+  state draft = ""
+  action another:
+    openWindow("/", reuse=false)
+  action typeTitle(v: string):
+    draft = v
+  action add:
+    if draft != "":
+      write books.add(Book(title=draft))
+      draft = ""
+  view:
+    column gap=8:
+      button "New window" press=another
+      input value=draft input=typeTitle aria-label="Title"
+      button "Add book" press=add
+      list virtualized=true height=384 estimated-item-height=48:
+        for b in books:
+          row height=48:
+            text b.title
+```
 
 Changing a root `persist` setting updates the app's other windows. On the web, the app's other open tabs take the change too, unless you [scope the setting to a window](../../@main/web/DATA.md#offline-data-on-the-web). To keep a value in one browser tab across reloads without a `web_settings` entry, declare the root state with [`restore`](data.md#keep-a-value-with-its-window) instead of `persist`. `exact check windows` refuses `restore`.
 

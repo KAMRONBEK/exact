@@ -386,7 +386,7 @@ On hosts that show the app sooner, `pending(books)` is true while the store open
   - Tap the field to focus it. The local host lacks `autofocus`, the `focus` and `blur` commands, switches and `aria-keyshortcuts`. For a toggle, use a `button` with `aria-pressed`.
   - Run `exact check ios` to find other unsupported handlers, commands and manifest settings. Examples include keyboard and hover handlers, `scrollMetrics`, `resize`, `intersect`, `truncationchange`, `copyText`, `share`, `openURL`, `showPicker`, `scrollIntoView` with `then=` and `share_target`.
 - **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
-- **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. One window at a time holds the records. A second window shows why the store refused it and closes.
+- **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. Windows in the same process [share the records](windows.md#share-state-between-windows).
 - **Windows** refuses a collection.
 
 ## Where the records are stored

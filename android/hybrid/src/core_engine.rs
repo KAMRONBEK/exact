@@ -467,21 +467,11 @@ pub(crate) fn boot_in_app(
 ) -> Result<crate::ActiveEngine, String> {
     #[cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))]
     if let Some(kept) = app.collection.get() {
-        let wake = std::sync::Arc::new(wake);
-        let answered = wake.clone();
-        return crate::collection::start(
-            app,
-            kept,
-            session_id,
-            platform,
-            viewport,
-            move || answered(),
-            move |app, platform, plan| {
-                let mut engine = from_plan(&plan.into_input(), session_id, platform, viewport)?;
-                attach(&mut engine, app, is_primary, rooted, move || wake());
-                Ok(engine)
-            },
-        );
+        return crate::collection::start(app, kept, session_id, viewport, |plan| {
+            let mut engine = from_plan(&plan.into_input(), session_id, platform, viewport)?;
+            attach(&mut engine, app, is_primary, rooted, wake);
+            Ok(engine)
+        });
     }
     let mut engine = from_plan(&app.app.plan_input(), session_id, platform, viewport)?;
     attach(&mut engine, app, is_primary, rooted, wake);

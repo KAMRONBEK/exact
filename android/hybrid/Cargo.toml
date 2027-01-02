@@ -131,6 +131,7 @@ exact-svg-parse = { path = "../../svg-parse" }
 [target.'cfg(any(exact_collection, not(any(target_os = "android", exact_core_product))))'.dependencies]
 exact-collection-door = { path = "../../engine/api/collections" }
 exact-engine-origin = { path = "../../engine/origin" }
+exact-origin-home = { path = "../../engine/origin-home" }
 exact-origin-start = { path = "../../engine/origin-start" }
 exact-origin-state = { path = "../../engine/origin-state" }
 exact-partition-writer = { path = "../../engine/partition-writer" }

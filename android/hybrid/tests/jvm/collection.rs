@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 #[ignore = "loads the selected hybrid JNI library into the desktop JVM"]
-fn opening_records_wakes_the_owner_and_refuses_a_second_window() {
+fn opening_records_wakes_each_window() {
     let jdk = tools::Jdk::resolve(&["java"]);
     let android = tools::android_jar(36, false);
     let (kotlinc, stdlib) = tools::kotlin(&jdk);

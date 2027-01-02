@@ -1533,6 +1533,7 @@ dependencies = [
  "exact-loader",
  "exact-markdown",
  "exact-motion",
+ "exact-origin-home",
  "exact-origin-start",
  "exact-origin-state",
  "exact-partition-writer",

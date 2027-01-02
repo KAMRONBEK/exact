@@ -371,6 +371,7 @@ fn the_update_client_compiles_and_passes_on_the_jvm() {
     kt.retain(|path| {
         !path.ends_with("appcode/AppCodeDev.kt")
             && !path.ends_with("appcode/AppCodeKotlinDev.kt")
+            && !path.ends_with("appcode/LibraryHttpUnused.kt")
             && !path.ends_with("appcode/LibraryTransfersUnused.kt")
             && !path.ends_with("RustSources.kt")
             && !path.ends_with("QueryFolders.kt")

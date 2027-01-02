@@ -33,27 +33,28 @@ fun main(args: Array<String>) {
         if (name == "app.plan") assets.resolve(name).copyTo(incomplete.resolve(name))
     }
     val activity = ExactActivity(assets)
-    val wake = Semaphore(0)
-    val waker = object : AuthFenceWaker {
-        override fun onAuthFenceWake() = wake.release()
+    fun open(window: ExactActivity, id: Long): Long {
+        val wake = Semaphore(0)
+        val waker = object : AuthFenceWaker {
+            override fun onAuthFenceWake() = wake.release()
+        }
+        val h = window.openRelease { _, _ ->
+            window.bindCollection(app)
+            Native.createInApp(app, id, id == 1L, false, "/", null, null, 390f, 844f, 16f,
+                0f, 0f, 0f, 0f, false, Measurer, waker)
+        }
+        check(h != 0L && !window.shown) { window.message }
+        check(Native.takeDelta(h) == null)
+        do {
+            check(wake.tryAcquire(10, TimeUnit.SECONDS))
+        } while (!Native.syncAuthFence(h, 0) || Native.takeDelta(h) == null)
+        return h
     }
-    fun open(id: Long) = activity.openRelease { _, _ ->
-        activity.bindCollection(app)
-        Native.createInApp(app, id, true, false, "/", null, null, 390f, 844f, 16f,
-            0f, 0f, 0f, 0f, false, Measurer, waker)
-    }
-    val h = open(1)
-    check(h != 0L && activity.filesDir.resolve("exact/com.example.notes").isDirectory)
-    check(Native.takeDelta(h) == null)
-    do {
-        check(wake.tryAcquire(10, TimeUnit.SECONDS))
-    } while (!Native.syncAuthFence(h, 0) || Native.takeDelta(h) == null)
-    check(open(2) == 0L)
-    check(activity.shown && !activity.isFinishing)
-    check(activity.message == "the collection `notes` cannot open: store is busy; retry") { activity.message }
-    activity.dismiss()
-    check(activity.isFinishing)
-    Native.destroy(h)
+    val first = open(activity, 1)
+    check(activity.filesDir.resolve("exact/com.example.notes").isDirectory)
+    val second = open(ExactActivity(assets), 2)
+    Native.destroy(first)
+    Native.destroy(second)
     Native.appDestroy(app)
     check(runCatching { activity.bindCollection(0) }.exceptionOrNull() is IllegalStateException)
     val declaration = assets.resolve("app.collection").readBytes()
