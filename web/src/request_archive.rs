@@ -215,7 +215,7 @@ impl Server {
             container_units, action_bodies, multiple_handlers, transactional, keyed_resources,
             input_gates, bound_split, split_navigation, joined, keyed_stack, keys_match,
             has_tabpanel, page_in_flow, pane_frames, covering_css, route_ops, scroll_retention,
-            indexed, url_input, viewport_reads, wake_door, tx_split, variable_address,
+            indexed, url_input, viewport_reads, wake_door, tx_split, shared_templates, variable_address,
             scroll_keys, keeps_static, tx_constant_derives, image_sources, live_images
         } tests {
             inline_finite_conditions_seed, route_index_work, scan_route_patterns,

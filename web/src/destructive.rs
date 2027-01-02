@@ -29,17 +29,19 @@ impl Ink {
         self.system |= !own;
     }
 
-    pub(crate) fn append_css(&self, css: &mut String, scheme: Option<&str>) {
+    pub(crate) fn append_css(&self, css: &mut String, scheme: Option<&str>, inherited_alert: bool) {
         if !self.system {
             return;
         }
         let id = roles::role("-exact-system-red").expect("the kernel declares the system red role");
-        css.push_str("button[data-destructive=true]:enabled");
-        if self.own {
-            css.push_str(":not([data-exact-own-ink])");
-        }
+        let selector = if self.own {
+            "button[data-destructive=true]:enabled:not([data-exact-own-ink])"
+        } else {
+            "button[data-destructive=true]:enabled"
+        };
+        css.push_str(selector);
         css.push('{');
-        if let Some(scheme) = scheme {
+        if let Some(scheme) = scheme.filter(|_| !inherited_alert) {
             css.push_str("color-scheme:");
             css.push_str(scheme);
             css.push(';');
@@ -48,6 +50,13 @@ impl Ink {
         exact_kernel_style::gradient::color_css(css, roles::role_pair(id, roles::Column::Neutral));
         // Override the inline reset only when the button has no color of its own.
         css.push_str(")!important}");
+        if let Some(scheme) = scheme.filter(|_| inherited_alert) {
+            css.push_str(":where(");
+            css.push_str(selector);
+            css.push_str(":not([data-exact-inherit] *)){color-scheme:");
+            css.push_str(scheme);
+            css.push('}');
+        }
     }
 }
 

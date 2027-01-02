@@ -579,7 +579,7 @@
   },
   {
    "property": "returnPresses",
-   "reason": "Return already activates the focused control"
+   "reason": "the preferred alert button takes Return from its prompt"
   },
   {
    "property": "systemBarsHidden",

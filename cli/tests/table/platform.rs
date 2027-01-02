@@ -623,7 +623,7 @@ else:
 }
 
 #[test]
-fn a_page_leaves_out_an_alert_button_that_only_other_hosts_take() {
+fn only_a_reachable_preferred_alert_button_ships_return_handling() {
     let alert = |condition: &str| {
         app(
             "  state busy = false\n  action toggle:\n    busy = !busy\n",
@@ -664,22 +664,20 @@ dialog id="d" role="alertdialog" aria-label="Test":
     let bytes = |site: &BTreeMap<_, Vec<u8>>| site.values().map(Vec::len).sum::<usize>();
     assert!(bytes(&direct) < bytes(&kept));
 
-    // The button is refused where the page can show it.
-    let refusal = "`web` does not support `-exact-return-presses=\"default\"`. Remove it or use an explicit confirmation control.";
+    let has_default = |site: &BTreeMap<_, Vec<u8>>| {
+        site.values()
+            .any(|bytes| String::from_utf8_lossy(bytes).contains("data-exact-default"))
+    };
+    assert!(!has_default(&direct));
+    assert!(!has_default(&kept));
     for condition in [
         "page.platform == \"web\"",
         "busy && page.platform == \"web\"",
     ] {
         let source = alert(condition);
         let out = run_app("exact check web", &source);
-        assert_eq!(out.exit_code, 1, "{condition}");
-        assert!(
-            out.findings[0].message.contains(refusal),
-            "{:?}",
-            out.findings
-        );
-        let printed = publish(&source).unwrap_err();
-        assert!(printed.contains(refusal), "{printed}");
+        assert_eq!(out.exit_code, 0, "{condition}: {:?}", out.findings);
+        assert!(has_default(&page(&source)), "{condition}");
     }
 }
 

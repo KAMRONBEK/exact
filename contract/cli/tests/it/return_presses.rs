@@ -87,7 +87,7 @@ fn only_one_visible_alert_button_can_take_return() {
 }
 
 #[test]
-fn only_apple_alerts_admit_an_explicit_default() {
+fn apple_and_web_alerts_admit_an_explicit_default() {
     let path = std::path::Path::new("app.contract");
     let (plan, map) = contract::compile_path_source_mapped(path, DISCARD).unwrap();
     let mut session = contract::CompileSession::new();
@@ -96,7 +96,7 @@ fn only_apple_alerts_admit_an_explicit_default() {
         let built = contract::check_plan_target(&plan, host, Some(&map), path);
         let saved = contract::check_plan_target(&plan, host, None, path);
         let checked = session.check_target(path, Some(host), &mut Default::default());
-        if matches!(host, "ios" | "macos") {
+        if matches!(host, "ios" | "macos" | "web") {
             built.unwrap();
             saved.unwrap();
             checked.unwrap();
@@ -110,6 +110,25 @@ fn only_apple_alerts_admit_an_explicit_default() {
             assert!(errors[0].message.contains("Remove"));
             assert_eq!(checked.err().unwrap()[0].message, errors[0].message);
         }
+    }
+}
+
+#[test]
+fn a_web_default_needs_a_dialog_even_when_a_popover_has_the_alert_role() {
+    let path = std::path::Path::new("app.contract");
+    let source = DISCARD
+        .replace("dialog id", r#"column popover="auto" id"#)
+        .replace("commandfor", "popovertarget")
+        .replace(r#"command="close""#, r#"popovertargetaction="hide""#);
+    let (plan, map) = contract::compile_path_source_mapped(path, &source).unwrap();
+    contract::check_plan_target(&plan, "macos", Some(&map), path).unwrap();
+    for sites in [Some(&map), None] {
+        let errors = contract::check_plan_target(&plan, "web", sites, path).unwrap_err();
+        let message = &errors[0].message;
+        assert!(
+            message.contains("popover") && message.contains(r#"`dialog role="alertdialog"`"#),
+            "{message}"
+        );
     }
 }
 

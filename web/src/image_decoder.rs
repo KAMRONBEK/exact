@@ -55,7 +55,7 @@ pub(crate) fn publish(plan: &Plan, page: &mut Page, census: &crate::census::Cens
         return;
     }
     let probe = live && plan.has_pictures();
-    if !probe && !SCRIPT.wanted(plan, page, census) {
+    if !probe && !SCRIPT.wanted(plan, page) {
         return;
     }
     let root = crate::embed_build::script_root(census.fragment.as_deref());

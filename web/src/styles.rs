@@ -209,6 +209,31 @@ pub(super) fn material_hint(plan: &crate::plan::Plan, site: usize) -> bool {
             || manual_tooltip(plan, site))
 }
 
+/// Only a confirmation without an authored surface needs a scheme. A scheme
+/// on an ancestor takes precedence over the local system fallback.
+pub(crate) fn alert_inherits_scheme(plan: &crate::plan::Plan, site: usize) -> Option<bool> {
+    use exact_kernel_style::PropId::{AccessibilityRole, Closedby};
+    let node = plan.node(exact_plan::NodesId(site as u32));
+    // Lowering infers closerequest from the same rows as a native alert.
+    if super::props::direct(plan, site, Closedby) != Some("closerequest")
+        || super::props::literal(plan, site, AccessibilityRole).as_deref() != Some("alertdialog")
+        || crate::plan::bindings(plan, &node).any(|b| {
+            b.kind == exact_plan::BindingKind::Style
+                && b.written
+                && super::nodes::keep_style("dialog", b.id, true)
+        })
+    {
+        return None;
+    }
+    Some(
+        plan.ancestors_of(std::iter::once((node.parent, node.arm)))
+            .into_iter()
+            .any(|id| {
+                crate::plan::first_style(plan, &plan.node(id), StyleId::ColorScheme).is_some()
+            }),
+    )
+}
+
 impl super::Page {
     /// Records which rules hide a closed popover or dialog that has a display of its own.
     pub(super) fn note_popover(&mut self, plan: &crate::plan::Plan, site: usize) {
@@ -227,7 +252,10 @@ impl super::Page {
         self.dialog_display |= dialog && display(true);
         if dialog && props::literal(plan, site, AccessibilityRole).as_deref() == Some("alertdialog")
         {
-            add_alert_rules(plan);
+            let inherited = alert_inherits_scheme(plan, site);
+            self.confirmation |= inherited.is_some();
+            self.inherited_alert |= inherited == Some(true);
+            add_alert_rules(plan, inherited.is_some());
         }
         if !props::has_prop(plan, site, Popover) {
             return;
@@ -241,9 +269,20 @@ impl super::Page {
     }
 }
 
-pub(crate) fn add_alert_rules(plan: &crate::plan::Plan) {
-    let rules = include_str!("alert.css").lines().skip(1).collect();
-    plan.facts.part_rules.borrow_mut().insert(rules);
+pub(crate) fn add_alert_rules(plan: &crate::plan::Plan, confirmation: bool) {
+    let (common, card) = include_str!("alert.css")
+        .split_once("/* Confirmation */")
+        .unwrap();
+    let mut rules = plan.facts.part_rules.borrow_mut();
+    rules.insert(common.lines().skip(1).collect());
+    if confirmation {
+        let card = crate::routes::select_template(
+            card,
+            "preferred",
+            crate::press_keys::ALERT_DEFAULT.emitted(plan),
+        );
+        rules.insert(card.lines().collect());
+    }
 }
 
 pub(crate) const CSS_WIDE_KEYWORDS: [&str; 5] =

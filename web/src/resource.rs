@@ -443,6 +443,14 @@ impl<'a> NodeContext<'a> {
             root_background: view.parent.is_none(),
             document_root,
         };
+        if tag == "dialog"
+            && crate::projection::styles::alert_inherits_scheme(plan, node_site) == Some(true)
+        {
+            attrs.push("'data-exact-inherit':''".into());
+        }
+        if tag == "button" && crate::press_keys::alert_default(plan, node_site) {
+            attrs.push("'data-exact-default':''".into());
+        }
         if plan.marked_scroller(node_site) {
             attrs.push("'data-exact-scroll':''".into());
         }

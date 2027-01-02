@@ -627,6 +627,7 @@ function __faces(doc,signal){{\n\
         crate::swipes::SCRIPT,
         crate::text_fit::SCRIPT,
         crate::hint_fit::SCRIPT,
+        crate::press_keys::ALERT_DEFAULT,
         crate::view_that_fits::SCRIPT,
     ] {
         if script.selected(plan) {

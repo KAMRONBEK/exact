@@ -65,6 +65,63 @@ fn published_with(
 }
 
 #[test]
+fn only_a_preferred_alert_action_needs_return_handling() {
+    let alert = r#"component App:
+  view:
+    dialog id="ask" role="alertdialog" aria-label="Ready?":
+      text "Continue to the next page?"
+      button "OK" commandfor="ask" command="close"
+"#;
+    let plain = published(alert, false, None);
+    assert!(plain.contains("attr(aria-label)"));
+    assert!(!plain.contains("data-exact-default"));
+    assert!(!plain.contains("data-exact-inherit"));
+    assert!(!plain.contains("<script"));
+    assert!(plain.contains("44px"));
+    for attr in [r#"closedby="any""#, r##"background-color="#123456""##] {
+        let custom = alert.replace("dialog id", &format!("dialog {attr} id"));
+        assert!(!published(&custom, false, None).contains("44px"));
+    }
+    let sheet = published(&alert.replace(r#" role="alertdialog""#, ""), false, None);
+    assert!(!sheet.contains("attr(aria-label)"));
+    let preferred = alert.replace(r#""OK""#, r#""OK" -exact-return-presses="default""#);
+    let html = published(&preferred, false, None);
+    assert!(html.contains(" data-exact-default"));
+    assert!(html.contains("addEventListener('keydown'"));
+}
+
+#[test]
+fn a_default_on_another_route_adds_no_styles_to_a_plain_alert() {
+    let source = r##"routes nav:
+  home "/" render=build
+  edit "/edit" render=build
+component App:
+  view:
+    column accent-color="#245683":
+      if top(nav).name == "edit":
+        dialog id="ask" role="alertdialog" aria-label="Ready?":
+          text "Please confirm."
+          button "Save" commandfor="ask" command="close" -exact-return-presses="default"
+      else:
+        dialog id="info" role="alertdialog" aria-label="Done":
+          text "Saved."
+          button "OK" commandfor="info" command="close"
+"##;
+    let build = |source: &str| {
+        let (_dir, mut request) = crate::regressions_tests::fixture(source);
+        request.development = false;
+        let result = crate::build(&request);
+        assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+        let read = |path: &str| std::fs::read_to_string(request.out.join(path)).unwrap();
+        (read("index.html"), read("edit/index.html"))
+    };
+    let (home, edit) = build(source);
+    assert!(edit.contains("button[data-exact-default]") && edit.contains("--exact-accent:"));
+    let plain = source.replace(r#" -exact-return-presses="default""#, "");
+    assert_eq!(home, build(&plain).0);
+}
+
+#[test]
 fn dialogs_need_a_name_even_with_a_heading() {
     let source = r#"component App:
   view:

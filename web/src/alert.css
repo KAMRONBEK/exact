@@ -1,24 +1,24 @@
-/* The empty alternative avoids a second announcement. Where style tests work in if(), inherit the alert's flags so changing an unrelated inline style leaves its subtree alone. Only the button rule reaches through a nested dialog. */
-dialog[role=alertdialog][aria-label]:not([aria-label=""],:has(h1,h2,h3,h4,h5,h6,[role=heading]))::before{content:attr(aria-label);content:attr(aria-label)/"";display:block;margin-bottom:.25em;font-size:1.0625em;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
-dialog[role=alertdialog]:not([class],[style*=":"])::before{flex:0 0 100%}
-:where(dialog[role=alertdialog]:not([class],[style*=":"])){box-sizing:border-box;width:20rem;padding:1.25rem;border:1px solid color-mix(in srgb,CanvasText 14%,Canvas);border-radius:1rem;box-shadow:0 1rem 3rem #0004;line-height:1.4}
-:where(dialog[role=alertdialog]:not([class],[style*=":"])[open]){display:flex;flex-wrap:wrap;gap:.5rem}
-:where(dialog[role=alertdialog]:not([class],[style*=":"]))::backdrop{background:#0006}
-@supports (color:if(style(--exact-alert-buttons:1):red;else:blue)){
-:where(dialog[role=alertdialog]){--exact-alert-children:0}
-:where(dialog[role=alertdialog]:not([class],[style*=":"])){--exact-alert-children:1;--exact-alert-buttons:1}
-@container style(--exact-alert-children:1){
-:where(dialog[role=alertdialog]>:not(button,[type=checkbox])){flex:0 0 100%;box-sizing:border-box}
-:where(dialog[role=alertdialog]>div:has(>button)){flex-wrap:wrap;gap:.5rem}
+/* The empty alternative leaves the title to the accessible name. Test inline styles on the dialog alone. An ancestor selector or scope root testing [style] makes unrelated edits restyle whole subtrees. */
+:where(dialog[role=alertdialog][aria-label]:not([aria-label=""],:has(h1,h2,h3,h4,h5,h6,[role=heading])))::before{content:attr(aria-label);content:attr(aria-label)/"";display:block;margin-bottom:.25em;font-size:1.0625em;font-weight:600;line-height:1.3;overflow-wrap:anywhere}
+@scope (dialog[role=alertdialog]) to (dialog){
+:where(:scope:not([class],[style*=":"])){--exact-alert:1;box-sizing:border-box;width:20rem;padding:1.25rem;border:1px solid color-mix(in srgb,CanvasText 14%,Canvas);border-radius:1rem;box-shadow:0 1rem 3rem #0004;line-height:1.4;
+&:where([open]){display:flex;flex-wrap:wrap;gap:.5rem}
+&::backdrop{background:#0006}
+&::before{flex:0 0 100%}
 }
-@container style(--exact-alert-buttons:1){
-:where(dialog[role=alertdialog] button){flex:1 0 auto;max-width:100%;min-height:2.5rem;margin-top:.5rem;padding:.375rem .75rem;align-items:center;justify-content:center;border:1px solid color-mix(in srgb,CanvasText 14%,transparent);border-radius:.625rem;background:color-mix(in srgb,CanvasText 7%,transparent);font:inherit;font-weight:500;text-align:center}
-:where(dialog[role=alertdialog] button:enabled:hover){background:color-mix(in srgb,CanvasText 12%,transparent)}
+@container style(--exact-alert:1){
+:where(:scope>:not(button,[type=checkbox])){flex:0 0 100%;box-sizing:border-box;min-width:0}
+:where(:scope>div:has(>button)){flex-wrap:wrap;gap:.5rem}
+:where(button){flex:1 0 auto;max-width:100%;min-height:2.5rem;margin-top:.5rem;padding:.375rem .75rem;align-items:center;justify-content:center;border:1px solid color-mix(in srgb,CanvasText 14%,transparent);border-radius:.625rem;background:color-mix(in srgb,CanvasText 7%,transparent);font:inherit;font-weight:500;text-align:center}
+:where(button:enabled:hover){background:color-mix(in srgb,CanvasText 12%,transparent)}
 }
 }
-@supports not (color:if(style(--exact-alert-buttons:1):red;else:blue)){
-:where(dialog[role=alertdialog]:not([class],[style*=":"])>:not(button,[type=checkbox])){flex:0 0 100%;box-sizing:border-box}
-:where(dialog[role=alertdialog]:not([class],[style*=":"])>div:has(>button)){flex-wrap:wrap;gap:.5rem}
-:where(dialog[role=alertdialog]:not([class],[style*=":"]) button){flex:1 0 auto;max-width:100%;min-height:2.5rem;margin-top:.5rem;padding:.375rem .75rem;align-items:center;justify-content:center;border:1px solid color-mix(in srgb,CanvasText 14%,transparent);border-radius:.625rem;background:color-mix(in srgb,CanvasText 7%,transparent);font:inherit;font-weight:500;text-align:center}
-:where(dialog[role=alertdialog]:not([class],[style*=":"]) button:enabled:hover){background:color-mix(in srgb,CanvasText 12%,transparent)}
+/* Confirmation */
+@scope (dialog[role=alertdialog][closedby=closerequest]) to (dialog){
+:where(:scope:not([class],[style*=":"])){width:min(21.25rem,90%);background:Canvas;color:CanvasText;overflow-wrap:anywhere}
+@container style(--exact-alert:1){
+:where(button){flex:none;width:100%;min-height:max(44px,2.75rem);margin-top:0;background:color-mix(in srgb,currentColor 7%,transparent)}
+:where(button:enabled:hover){background:color-mix(in srgb,currentColor 12%,transparent)}
+/*preferred{*/:where(button[data-exact-default]){font-weight:700;border-color:var(--exact-accent,Highlight)}/*}else{*//*}preferred*/
+}
 }

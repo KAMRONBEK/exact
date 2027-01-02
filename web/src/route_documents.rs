@@ -204,8 +204,18 @@ pub(crate) fn sheets(
     layout_css.push_str(html_css(&page.drag_style, HtmlCss::StyleElement).as_ref());
     let button_scheme =
         (scheme.is_none() && census.scheme_cookie.is_none()).then_some(census.edit_scheme);
+    if whole && button_scheme.is_some() && page.confirmation {
+        // Keep the system fallback local. A document rule would recolour the rest of the page.
+        layout_css.push_str(
+            r#":where(dialog[role=alertdialog][closedby=closerequest]:not([class],[style*=":"]"#,
+        );
+        if page.inherited_alert {
+            layout_css.push_str(",[data-exact-inherit]");
+        }
+        layout_css.push_str(")){color-scheme:light dark}");
+    }
     page.destructive_ink
-        .append_css(&mut layout_css, button_scheme);
+        .append_css(&mut layout_css, button_scheme, page.inherited_alert);
     sizing_titles_css(plan, &mut layout_css);
     layout_css.push_str(crate::option_lines::css(plan));
     let insets = census.local_insets
