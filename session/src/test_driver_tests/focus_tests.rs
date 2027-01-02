@@ -377,3 +377,144 @@ fn selecting_the_text_of_a_field_moves_the_focus_and_the_test_goes_on() {
     );
     assert_eq!(out.text, "1 tests, 0 failed", "{:?}", out.findings);
 }
+
+const EDITS: &str = r#"component App:
+  state log = ""
+  state first = ""
+  state note = "a"
+  state day = "2026-01-02"
+  state shape = "line"
+  state shapes = ["line"]
+  state closed = false
+  action mark(part: string):
+    log = log + part
+  action name(text: string):
+    first = text
+    log = log + text
+  action write(text: string):
+    note = text
+    log = log + text
+  action pick(text: string):
+    day = text
+    log = log + text
+  action draw(text: string):
+    shape = text
+    log = log + text
+  action load:
+    shapes = ["ring", "line"]
+  action close:
+    closed = true
+  action away:
+    focus("first")
+  view:
+    column:
+      input id="first" value=first input=name focus=mark("F;") blur=mark(";f;") aria-label="First" testId="first"
+      textarea value=note input=write focus=mark("N;") aria-label="Note" testId="note"
+      input type="date" value=day change=pick focus=mark("D;") aria-label="Day" testId="day"
+      select value=shape change=draw focus=load aria-label="Shape" testId="shape":
+        for name in shapes key=name:
+          option name value=name
+      input value="" input=name focus=mark("X;") readonly=true aria-label="Fixed" testId="fixed"
+      input value="" input=name focus=close disabled=closed aria-label="Off" testId="off"
+      input value="" input=name focus=close readonly=closed aria-label="Locked" testId="locked"
+      input value="" input=name focus=away aria-label="Away" testId="away"
+      if !closed:
+        input value="" input=name focus=close aria-label="Gone" testId="gone"
+"#;
+
+#[test]
+fn an_edit_moves_the_focus_to_its_field_first() {
+    let out = run_fixture(
+        EDITS,
+        r#"test "the actions run in order, and once":
+  type "first" "ab"
+  type "first" "c" append
+  type "note" paste "b"
+  expect focused "note"
+  expect state log == "F;ababc;f;N;ab"
+test "a date and a select":
+  type "day" "2026-10-10"
+  expect focused "day"
+  type "shape" "ring"
+  expect focused "shape"
+  expect state log == "D;2026-10-10ring"
+test "a refused edit keeps what the focus did":
+  type "day" "2026-02-30" expect refusal
+  expect focused "day"
+  expect state log == "D;"
+  type "day" "2026-10-10"
+  expect state log == "D;2026-10-10"
+test "a read-only field gets no focus":
+  type "fixed" "x" expect refusal
+  expect state log == ""
+test "the focus action takes the field away":
+  type "off" "x" expect refusal
+  expect state first == ""
+test "the focus action locks the field":
+  type "locked" "x" expect refusal
+  expect state first == ""
+test "the focus action removes the field":
+  type "gone" "x" expect refusal
+  expect state first == ""
+test "the focus action moves the focus on":
+  type "away" "x" expect refusal
+  expect focused "first"
+  expect state log == "F;"
+"#,
+    );
+    assert_eq!(out.text, "8 tests, 0 failed", "{:?}", out.findings);
+    let out = run_fixture(EDITS, "test \"lost\":\n  type \"off\" \"x\"\n");
+    let why = &out.findings[0].message;
+    assert!(why.contains("the target did not receive focus"), "{why}");
+}
+
+#[test]
+fn a_picker_of_a_phone_takes_no_focus() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), EDITS).unwrap();
+    std::fs::write(
+        dir.0.join("app.test.contract"),
+        r#"test "edits":
+  type "first" "a"
+  type "day" "2026-10-10"
+  expect state log == "F;a2026-10-10"
+"#,
+    )
+    .unwrap();
+    for target in ["ios", "android"] {
+        let mut request = request(&dir.0, "app.test.contract");
+        let targets = vec![target.to_string()];
+        request.args = [("target", Some(exact_op::Arg::Strings(targets)))].into();
+        let out = crate::cli::authored_test(&request);
+        let passed = format!("{target}: 1 tests, 0 failed");
+        assert_eq!(out.text, passed, "{:?}", out.findings);
+    }
+}
+
+#[test]
+fn an_edit_that_moves_the_focus_replays() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), EDITS).unwrap();
+    let mode = CompileMode::Authored;
+    let source = "test \"edits\"\n  type \"first\" \"a\"\n  type \"day\" \"2026-02-30\" expect refusal\n  type \"day\" \"2026-10-10\"\n";
+    let test = parse(&dir.0, source, mode).unwrap();
+    run(
+        &dir.0,
+        crate::built_carrier(),
+        &test[0],
+        mode,
+        |client, result| {
+            assert!(result.failures.is_empty(), "{result:?}");
+            let after = client.checkpoint();
+            assert!(matches!(
+                call(client, Op::Reopen(after.clone()))?,
+                Answer::Url(_)
+            ));
+            assert_eq!(client.checkpoint(), after);
+            assert!(matches!(call(client, Op::TestValue("log".into()))?,
+                Answer::TestValue(Ok(crate::api::TestValue::Text(ref s))) if s == "F;a;f;D;2026-10-10"));
+            Ok(())
+        },
+    )
+    .unwrap();
+}

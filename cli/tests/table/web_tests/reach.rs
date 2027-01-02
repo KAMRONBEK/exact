@@ -1,5 +1,5 @@
 //! A step scrolls to its control where a person can, and says why where a person cannot.
-use super::{gestures::check, only_the_wrong_lines_fail, MANIFEST};
+use super::{gestures::check, only_the_wrong_lines_fail, wrong_lines_fail, MANIFEST};
 
 #[test]
 #[ignore = "launches a browser"]
@@ -212,6 +212,7 @@ test "the handler hides the field":
 test "the handler makes the field read-only":
   type "fixed" "2026-10-10" // wrong: the field is read-only
 "#;
+    wrong_lines_fail(&["exact test"], MANIFEST, app, "", suite);
     check(
         &[
             ("app.json", MANIFEST.as_bytes()),

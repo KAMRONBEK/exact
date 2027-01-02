@@ -556,6 +556,12 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         writes: &mut Vec<Write>,
         #[cfg(exact_engine_development)] detail: Option<&mut Detail>,
     ) -> Verdict {
+        #[cfg(exact_engine_development)]
+        if let Event::Text { node, .. } | Event::Paste { node, .. } = event {
+            if let Some(verdict) = self.authored_edit_focus(*node, writes) {
+                return verdict;
+            }
+        }
         let Some(session) = &mut self.session else {
             return if matches!(event, Event::Observed { .. }) {
                 Verdict::Dropped
