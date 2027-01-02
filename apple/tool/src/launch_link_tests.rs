@@ -580,6 +580,39 @@ fn only_device_extensions_require_arm64() {
 }
 
 #[test]
+fn a_staged_device_product_records_its_own_frameworks() {
+    use exact_apple_stamp::{plist::Entitlements, SdkTarget};
+
+    let temp = tempfile::tempdir().unwrap();
+    let out = temp.path();
+    let bundle = out.join("stage/Sample.app");
+    fs::create_dir_all(bundle.join("Frameworks/Meter.framework")).unwrap();
+    for file in ["stage/Sample.app/Sample", "link.map"] {
+        fs::write(out.join(file), "sample").unwrap();
+    }
+    // The bundle of the last build is still published.
+    fs::create_dir_all(out.join("Sample.app/Frameworks/Old.framework")).unwrap();
+    let manifest = contract::Manifest::default();
+    let id = "org.example.meter";
+    let app = Entitlements::new(&manifest, id, SdkTarget::Device, true, false, false);
+    publication::record_product(
+        out,
+        bundle.clone(),
+        bundle.join("Sample"),
+        id.into(),
+        Some((app, &manifest, false)),
+        &Default::default(),
+    )
+    .unwrap();
+    let receipt = fs::read(out.join("stage/product.json")).unwrap();
+    let receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+    assert_eq!(
+        receipt["signing_inputs"]["nested_code"],
+        json!(["Frameworks/Meter.framework"])
+    );
+}
+
+#[test]
 fn unsigned_product_separates_app_and_extension_grants() {
     use exact_apple_stamp::{plist::Entitlements, SdkTarget};
 

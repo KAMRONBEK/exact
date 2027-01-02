@@ -495,7 +495,7 @@ public macro word() -> Int = #externalMacro(module: "WordMacro", type: "Word")
         let key = || {
             let work = tempfile::tempdir().unwrap();
             make_packages()
-                .simulator_inputs(app, work.path())
+                .link_inputs(app, work.path(), "iphonesimulator")
                 .unwrap()
                 .unwrap()
         };

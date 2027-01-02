@@ -208,6 +208,9 @@ pub fn assemble(
     assemble_for_launch(req, on_step, tools, None)
 }
 
+/// Where the client of `exact dev ios --phone` reads the address and key of its launch.
+pub const PHONE_PAIRING: &str = "ExactPhone.json";
+
 /// Only the phone launcher supplies pairing data. A receipt records its file by
 /// name and size, and the host pack never holds it.
 pub fn assemble_for_launch(
@@ -428,10 +431,8 @@ fn assemble_inner(
             return Err(StampError::new("stamp.not-stampable",
                 "For phone saves use one window and a Contract app that runs on the device template."));
         }
-        plist_opts.local_network_usage.get_or_insert_with(|| {
-            "Connect to your Mac to display saved changes during development.".into()
-        });
-        write("ExactPhone.json", pairing)?;
+        plist_opts.explain_phone_saves();
+        write(PHONE_PAIRING, pairing)?;
     }
     write("Info.plist", render_info_plist(&plist_opts).as_bytes())?;
     write(

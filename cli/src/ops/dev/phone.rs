@@ -2,12 +2,13 @@
 use super::*;
 use crate::ops::release;
 use exact_apple_stamp::{
-    host_manifest::HostPartPin,
+    classify::{classify, ClassifyRequest, DevelopmentHost},
+    host_manifest::{HostPackManifest, HostPartPin},
     stamp::{assemble_for_launch, PrepareSigner, StampRequest, StampResult, Tools},
     SdkTarget,
 };
 use exact_apple_tool::{
-    build::{dev_host, module_pack},
+    build::{dev_host, module_pack, resident::links_whole_apps},
     sign, Result,
 };
 use std::{net::Ipv4Addr, thread};
@@ -16,6 +17,7 @@ use tempfile::TempDir;
 mod pair;
 #[cfg(test)]
 mod tests;
+mod whole;
 
 pub(super) fn check(request: &Request) -> Result<()> {
     if !request.flag("phone") {
@@ -99,17 +101,39 @@ fn address() -> Result<Ipv4Addr> {
     lan_address(&ip)
 }
 
-struct Build {
-    work: TempDir,
+/// The prebuilt phone host, stamped with the app. Its session takes a save in place.
+struct Template {
     pack: PathBuf,
     commit: Option<String>,
     pin: Option<HostPartPin>,
     sdk: SdkTarget,
 }
 
-impl Build {
-    fn stamp(&self, request: &Request, pairing: &pair::Pair, sign: bool) -> Result<StampResult> {
-        let out = self.work.path().join(if sign { "launch" } else { "save" });
+impl Template {
+    fn new(app: &Path, sdk: SdkTarget) -> Result<Self> {
+        let (pack, commit, pin) =
+            if sdk == SdkTarget::Device && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
+                release::installed_host_pack(app, sdk, |_| {})?
+            } else {
+                let pack = dev_host::phone_pack(app, sdk == SdkTarget::Simulator)?;
+                (pack, None, None)
+            };
+        Ok(Self {
+            pack,
+            commit,
+            pin,
+            sdk,
+        })
+    }
+
+    fn stamp(
+        &self,
+        request: &Request,
+        work: &Path,
+        pairing: &pair::Pair,
+        sign: bool,
+    ) -> Result<StampResult> {
+        let out = work.join(if sign { "launch" } else { "save" });
         let prepare = |required: &_| {
             sign::prepare(
                 request,
@@ -146,12 +170,64 @@ impl Build {
         )
         .map_err(|e| e.to_string().into())
     }
+
+    fn save(
+        &self,
+        request: &Request,
+        work: &Path,
+        pairing: &pair::Pair,
+        first: &StampResult,
+    ) -> Result<Vec<u8>> {
+        let next = self.stamp(request, work, pairing, false)?;
+        if first.cohort.executable_sha256 != next.cohort.executable_sha256
+            || first.classification.entitlements != next.classification.entitlements
+            || ios::resources(&first.bundle_path)? != ios::resources(&next.bundle_path)?
+        {
+            return Err(CHANGED.into());
+        }
+        ios::edit(&next.bundle_path, false)
+    }
+}
+
+const CHANGED: &str = "The host, permissions or resources changed. This edit requires a rebuild.";
+
+enum Host {
+    Template(Template, Box<StampResult>),
+    Whole(whole::Whole),
+}
+
+/// Whether the prebuilt phone host runs the app. It has no Swift and no app code of an app.
+fn runs_template(request: &Request) -> Result<bool> {
+    let sdk = SdkTarget::Device;
+    let classification = classify(&ClassifyRequest {
+        app_dir: &request.cwd,
+        overrides: exact_apple_stamp::plist::BundleOverrides {
+            bundle_id: request.string("bundle-id"),
+            ..Default::default()
+        },
+        sdk,
+        host_target: release::current_target(),
+        host_env: release::detect_host_env(exact_toolchain_api::ReleasePlatform::Ios),
+        development_host: Some(DevelopmentHost {
+            manifest: &HostPackManifest::default_for(sdk),
+            part_pin: None,
+        }),
+        keeps_secrets: false,
+    });
+    match classification {
+        Ok(app) => Ok(app.stampable),
+        Err(error) if error.code == "stamp.minimum-os-too-low" => Ok(false),
+        Err(error) => Err(error.to_string().into()),
+    }
 }
 
 pub(super) struct Phone {
-    build: Build,
+    /// Private to this launch. The bundle in it holds the pairing key.
+    work: TempDir,
+    host: Host,
     pair: pair::Pair,
-    first: StampResult,
+    bundle: PathBuf,
+    identifier: String,
 }
 
 impl Phone {
@@ -163,23 +239,25 @@ impl Phone {
             private.permissions(fs::Permissions::from_mode(0o700));
         }
         let work = private.tempdir()?;
-        let (pack, commit, pin) =
-            if sdk == SdkTarget::Device && std::env::var_os("EXACT_TOOLCHAIN_ROOT").is_some() {
-                release::installed_host_pack(&request.cwd, sdk, |_| {})?
-            } else {
-                let pack = dev_host::phone_pack(&request.cwd, sdk == SdkTarget::Simulator)?;
-                (pack, None, None)
-            };
-        let build = Build {
-            work,
-            pack,
-            commit,
-            pin,
-            sdk,
-        };
         let pair = pair::Pair::bind(address)?;
-        let first = build.stamp(request, &pair, true)?;
-        Ok(Self { build, pair, first })
+        let (host, bundle, identifier) = if links_whole_apps() && !runs_template(request)? {
+            let driver = sign::development_driver;
+            let (whole, bundle, id) =
+                whole::Whole::launch(request, sdk, work.path(), &pair, driver)?;
+            (Host::Whole(whole), bundle, id)
+        } else {
+            let template = Template::new(&request.cwd, sdk)?;
+            let first = Box::new(template.stamp(request, work.path(), &pair, true)?);
+            let app = first.product.clone();
+            (Host::Template(template, first), app.bundle, app.identifier)
+        };
+        Ok(Self {
+            work,
+            host,
+            pair,
+            bundle,
+            identifier,
+        })
     }
 
     pub(super) fn launch(request: &Request) -> Result<Self> {
@@ -199,37 +277,33 @@ impl Phone {
             }
             Ok(())
         };
-        let app = &phone.first.product;
         run(
             &["install", "app"],
-            &[app.bundle.to_str().ok_or("Invalid app path.")?],
+            &[phone.bundle.to_str().ok_or("Invalid app path.")?],
         )?;
         run(
             &["process", "launch"],
-            &["--terminate-existing", &app.identifier],
+            &["--terminate-existing", &phone.identifier],
         )?;
         eprintln!("exact dev (iPhone): allow Local Network access on the phone...");
         drop(phone.pair.connect(45)?);
-        eprintln!("exact dev (iPhone): paired with {}", app.identifier);
+        eprintln!("exact dev (iPhone): paired with {}", phone.identifier);
         Ok(phone)
     }
 
     fn save(&self, request: &Request, superseded: impl FnOnce() -> bool) -> Result<()> {
-        let next = self.build.stamp(request, &self.pair, false)?;
+        let (edit, applied) = match &self.host {
+            Host::Template(template, first) => (
+                template.save(request, self.work.path(), &self.pair, first)?,
+                "applied the save in place",
+            ),
+            Host::Whole(whole) => (whole.save(request)?, "opened the save at the current URL"),
+        };
         if superseded() {
             return Ok(());
         }
-        if self.first.cohort.executable_sha256 != next.cohort.executable_sha256
-            || self.first.classification.entitlements != next.classification.entitlements
-            || ios::resources(&self.first.bundle_path)? != ios::resources(&next.bundle_path)?
-        {
-            return Err(
-                "The host, permissions or resources changed. This edit requires a rebuild.".into(),
-            );
-        }
-        let edit = ios::edit(&next.bundle_path, false)?;
         self.pair.connect(10)?.publish(edit)?;
-        eprintln!("exact dev (iPhone): applied the save in place");
+        eprintln!("exact dev (iPhone): {applied}");
         Ok(())
     }
 

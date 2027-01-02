@@ -260,7 +260,7 @@ impl SwiftHooks {
         if self.resident {
             sources.group(
                 "development",
-                &["Input", "Listener", "LiveReload", "FrameSpan"],
+                &["Input", "Listener", "LiveReload", "LiveServer", "FrameSpan"],
             );
         }
         sources.swift(self.tabs_acceptance, "development/Input");

@@ -32,6 +32,11 @@ pub(super) enum BuildAction<'a> {
         signer: Box<exact_apple_stamp::stamp::SignBundle>,
     },
     LinkInteractive(&'a Path),
+    LinkPhone {
+        out: &'a Path,
+        /// Resolves the signer before the link. A save has none, and may not link again.
+        ready: Option<&'a actor::Ready<'a>>,
+    },
     LinkSimulatorApp,
     PhoneHost,
     /// Whether it is for this machine alone, after the directory that takes it.
@@ -65,11 +70,21 @@ impl BuildAction<'_> {
         matches!(
             self,
             Self::LinkInteractive(_)
+                | Self::LinkPhone { .. }
                 | Self::LinkPath { .. }
                 | Self::LinkPathWithDsym { .. }
                 | Self::SignPath { .. }
                 | Self::LinkSimulatorApp
         )
+    }
+
+    /// Whether the app that is linked whole takes saves from `exact dev ios`.
+    pub(super) fn takes_saves(&self) -> bool {
+        matches!(self, Self::LinkInteractive(_)) || self.links_phone()
+    }
+
+    pub(super) fn links_phone(&self) -> bool {
+        matches!(self, Self::LinkPhone { .. })
     }
 
     pub(super) fn dsym(&self) -> Option<&Path> {

@@ -156,7 +156,8 @@ final class SessionView: UIView {{
   var reportedOffset: CGPoint?
   func flushReports() {{ reportedOffset = (views[9] as? UIScrollView)?.contentOffset }}
   var session = UnsafeMutableRawPointer(bitPattern: 1)
-  var failure: String?
+  struct Refusal {{ let text: String? }}
+  var failure: Refusal?
   var disposed = false
   var refusesOpen = false
   var interactiveLocation = ""
@@ -173,7 +174,7 @@ final class SessionView: UIView {{
       if id == 10 {{ scroll.frame.size.height = 300 }}
       else {{ addSubview(scroll) }}
     }}
-    if refusesOpen {{ failure = "open refused" }}
+    if refusesOpen {{ failure = Refusal(text: "open refused") }}
     else {{ interactiveLocation = path }}
   }}
   func open(_ path: String, launching: Bool, staging: Bool = false) {{
@@ -296,7 +297,7 @@ struct LiveReloadCheck {{
     screen.sessions = [old]
     screen.view.addSubview(old)
     screen.view.bounds = .zero
-    check(!screen.reloadLiveDevSessions(), "opened without a viewport")
+    check(screen.reloadLiveDevSessions() != nil, "opened without a viewport")
     check(screen.launchTransports.isEmpty, "left a launch transport on the screen")
     screen.view.frame = old.frame
     #if LINKED_LIVE
@@ -307,10 +308,14 @@ struct LiveReloadCheck {{
     }}
     approve(3)
     #endif
-    let refused = await reloader.pollOnce(base: base) {{ _ in screen.reloadLiveDevSessions() }}
+    let refused = await reloader.pollOnce(base: base) {{ _ in
+      let refusal = screen.reloadLiveDevSessions()
+      check(refusal == "open refused", "lost the reason of the refusal")
+      return refusal == nil
+    }}
     check(!refused && screen.sessions.first === old && !old.disposed, "lost previous session")
     check(old.superview === screen.view && old.transport === transport, "lost old transport or view")
-    check(screen.candidate?.failure == "open refused", "missed the refusal after allocation")
+    check(screen.candidate?.failure?.text == "open refused", "missed the refusal after allocation")
     check(screen.candidate?.disposed == true && screen.candidate?.superview == nil, "kept refused view")
     check(screen.launchTransports.isEmpty, "kept unused transport after refusal")
     check(source.contentOffset == CGPoint(x: 90, y: 720), "refused edit moved the old page")
@@ -324,7 +329,7 @@ struct LiveReloadCheck {{
     screen.refuse = false
     let ok3 = await reloader.pollOnce(base: base) {{ rev in
       commits.append(rev)
-      return screen.reloadLiveDevSessions()
+      return screen.reloadLiveDevSessions() == nil
     }}
     #if LINKED_LIVE
     check(reported("rev-3"), "did not report recovery on the same revision")
@@ -358,6 +363,11 @@ struct LiveReloadCheck {{
     precondition(reloader.currentRevision?.plan == Data("EXPL-plan-3".utf8))
     precondition(reloader.currentRevision?.ibc == Data("IBC0-code-3".utf8))
 
+    let repeated = LiveDevRevision(
+      id: "rev-4", plan: Data("EXPL-plan-3".utf8), sites: commits[1].sites, ibc: commits[1].ibc)
+    precondition(reloader.commit(repeated) {{ _ in fatalError("reopened the same page") }})
+    precondition(reloader.currentRevision?.id == "rev-4")
+
     reloader.stop()
     for await _ in delegate.invalidation.stream {{}}
     print("LIVE_RELOAD_CHECK_PASS")
@@ -385,7 +395,7 @@ struct LiveReloadCheck {{
         &info,
         format!(r#"<plist version="1.0"><dict><key>ExactLiveDevServer</key><string>http://127.0.0.1:{port}</string></dict></plist>"#),
     ).unwrap();
-    let live_reload = root().join("apple/development/LiveReload.swift");
+    let client = |file| root().join("apple/development").join(file);
     let cache = root().join("target/swift-cache");
     let s = |p: &Path| p.display().to_string();
     let mut compiler = Command::new("xcrun");
@@ -412,7 +422,8 @@ struct LiveReloadCheck {{
             &s(&info),
             "-o",
             &s(&binary),
-            &s(&live_reload),
+            &s(&client("LiveReload.swift")),
+            &s(&client("LiveServer.swift")),
             &s(&harness),
         ])
         .output()

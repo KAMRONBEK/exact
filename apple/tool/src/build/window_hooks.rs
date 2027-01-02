@@ -588,8 +588,8 @@ private struct WindowRelease {
         r#"@MainActor
 func ensureSharedExactApp(_ delegate: AppDelegate, _ slot: inout UnsafeMutableRawPointer?) -> UnsafeMutableRawPointer? {{
   #if LINKED_LIVE
-    // A shared app pins the bundled plan across HTTP revisions.
-    if argument("--live-revision") != nil {{ return nil }}
+    // A shared app pins the bundled plan across live revisions.
+    if followsLiveRevisions() {{ return nil }}
   #endif
   if let existing = slot {{ return existing }}
   guard let data = try? {selected}loadBundledPlan() else {{ return nil }}

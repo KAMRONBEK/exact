@@ -61,7 +61,7 @@ pub(super) fn manifest_id(
     let declared = exact_apple_stamp::plist::declared_bundle_id(manifest);
     let id = match (action, declared) {
         (_, Some(id)) if action.uses_app_id() => id,
-        (BuildAction::SignPath { .. }, None) => {
+        (BuildAction::SignPath { .. } | BuildAction::LinkPhone { .. }, None) => {
             return Err(Failure::check(
                 "Set app.id to sign the app and its extensions.",
             ));
@@ -685,6 +685,11 @@ pub(super) fn record_product(
     staged: &extensions::Staged,
 ) -> Result<Product> {
     let record = bundle.with_file_name("product.json");
+    // A staged bundle is published after this record, so `out` can still hold the last build.
+    let nested_code = match device {
+        Some(_) => exact_apple_stamp::stamp::nested_code(&bundle).map_err(|e| e.message)?,
+        None => Vec::new(),
+    };
     let mut product = measure_product(out, bundle, executable, identifier)?;
     product.bundle = out.join(product.bundle.file_name().ok_or("missing bundle name")?);
     product.executable = product.bundle.join(
@@ -703,8 +708,6 @@ pub(super) fn record_product(
         receipt["extension_products"] = serde_json::to_value(staged)?;
     }
     if let Some((entitlements, manifest, share_reads_secrets)) = device {
-        let nested_code =
-            exact_apple_stamp::stamp::nested_code(&product.bundle).map_err(|e| e.message)?;
         fs::write(out.join("entitlements.plist"), entitlements.plist(false))?;
         let extensions = signing_inputs(
             &product.bundle,

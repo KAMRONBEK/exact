@@ -34,6 +34,7 @@ pub(super) fn packages(
     packages: &mut native_views::local::Packages,
     app: &Path,
     out: &Path,
+    sdk: &str,
 ) -> Result<std::result::Result<PackageInputs, String>> {
     if !packages.has_swift_packages() {
         if packages.reads_only(&[app, &root()]) {
@@ -53,7 +54,7 @@ pub(super) fn packages(
         .prefix(name)
         .rand_bytes(0)
         .tempdir_in(out)?;
-    let files = packages.simulator_inputs(app, work.path())?;
+    let files = packages.link_inputs(app, work.path(), sdk)?;
     Ok(files.map(|files| PackageInputs {
         files: files.into_iter().collect(),
         _snapshot: Some(work),
@@ -69,6 +70,7 @@ pub(super) fn compile_and_link(
     packages: Option<std::result::Result<PackageInputs, String>>,
 ) -> Result<Option<Product>> {
     let_or_return!(Some(packages) = packages => swift_link::compile_and_link(ctx, sources, action));
+    let relinks = !matches!(action, BuildAction::LinkPhone { ready: None, .. });
     let slot = Slot {
         record: ctx.out.join(RECORD),
         map: ctx.out.join("link.map"),
@@ -81,20 +83,24 @@ pub(super) fn compile_and_link(
     let packages = match packages {
         Ok(inputs) => inputs,
         Err(why) => {
+            reject_if!(!relinks => Failure::check(rebuild(&why)));
             eprintln!("exact (iOS): linking the app: {why}");
             return swift_link::compile_and_link(ctx, sources, action);
         }
     };
     let before = inputs(ctx, &sources, &packages);
     let (product, read) = if let Some(reason) = slot.restore(&before)? {
+        reject_if!(!relinks => Failure::check(rebuild(&reason)));
         eprintln!("exact (iOS): linking the app: {reason}");
         let product = swift_link::compile_and_link(ctx, sources.clone(), action)?;
         // A file saved during the link can be in the executable and not in `before`.
         (product, unchanged(before, inputs(ctx, &sources, &packages)))
     } else {
         eprintln!("exact (iOS): the app keeps its linked executable");
-        native_views::sign_frameworks(ctx.bundle, "-", false)?;
-        publication::sign_simulator(ctx.bundle)?;
+        if ctx.options.simulator {
+            native_views::sign_frameworks(ctx.bundle, "-", false)?;
+            publication::sign_simulator(ctx.bundle)?;
+        }
         if ctx.hooks.app_code_loaded {
             if let Some(code) = swift_link::app_code_build(ctx) {
                 code.bundle(ctx.bundle).map_err(Failure::check)?;
@@ -102,8 +108,10 @@ pub(super) fn compile_and_link(
         }
         let (bundle, executable) = (ctx.bundle.to_owned(), ctx.executable.to_owned());
         let identifier = ctx.identifier.to_owned();
+        let device = (!ctx.options.simulator).then(|| ctx.device_signing());
+        let (out, staged) = (ctx.out, ctx.staged);
         let product =
-            publication::record_product(ctx.out, bundle, executable, identifier, None, ctx.staged)?;
+            publication::record_product(out, bundle, executable, identifier, device, staged)?;
         (Some(product), before.ok())
     };
     // Signing writes the executable anew for each plan.
@@ -111,6 +119,11 @@ pub(super) fn compile_and_link(
         slot.record(read, &staged, ctx.staged)?;
     }
     Ok(product)
+}
+
+/// A running phone keeps its executable, so a save that needs another one is refused.
+fn rebuild(reason: &str) -> String {
+    format!("{reason}. This edit requires a rebuild.")
 }
 
 /// The inputs of a link, if none changed while it ran.
@@ -327,7 +340,6 @@ fn inputs(
         ),
         (own, flags, hooks),
         (selected_inputs, session_archive, catalogue, piece),
-        &manifest.json,
     );
     let mut features = format!("{settings:?}").into_bytes();
     for path in [&out.join("Links.h"), &out.join("Scene.h")]
@@ -347,6 +359,10 @@ fn inputs(
     }
     named_files(app_dir, &manifest.json, &mut inputs)?;
     widget_inputs(app_dir, manifest, &mut inputs)?;
+    if let Some(code) = swift_link::app_code_build(ctx).filter(|_| !hooks.app_code_loaded) {
+        let name = app_code::file_name_in(app_dir).to_owned();
+        inputs.insert(name, app_code_digest(&code)?);
+    }
     inputs.extend(tools(&[app_dir.canonicalize()?], sdk_name)?);
     Ok(inputs)
 }
@@ -449,6 +465,18 @@ fn files(bundle: &Path, products: &extensions::Staged) -> Result<Digests> {
     Ok(files)
 }
 
+/// A phone loads no library after its launch, so the executable holds the compiled app code.
+fn app_code_digest(code: &app_code::Build<'_>) -> Result<String> {
+    let linked = code.objects_with_assets(false).map_err(Failure::check)?;
+    reject_if!(!linked.resource_bundles.is_empty() || !linked.frameworks.is_empty() =>
+        "an app whose compiled code has resources or frameworks is linked for each build");
+    let mut bytes = format!("{:?}", linked.link_flags).into_bytes();
+    for object in &linked.objects {
+        bytes.extend(file_digest(object)?.into_bytes());
+    }
+    Ok(digest(&bytes))
+}
+
 /// Every file of the app that the link could read, which `app.json` names or one of these
 /// folders holds. An earlier step compiles the Contract and TypeScript files, and the receipt of
 /// the packages covers each resource of a module. `modules/<slug>/web` and its like are for the
@@ -492,6 +520,7 @@ fn widget_inputs(app: &Path, manifest: &contract::Manifest, inputs: &mut Digests
 
 /// The files that `app.json` names, such as an icon. One can be in a folder that `app_files` skips.
 fn named_files(app: &Path, value: &serde_json::Value, inputs: &mut Digests) -> Result<()> {
+    inputs.insert("app.json".into(), digest(&serde_json::to_vec(value)?));
     let resources = &value["host"]["ios"]["resources"];
     let mut directory = |source: &serde_json::Value| -> Result<()> {
         if let Some(name) = source.as_str() {

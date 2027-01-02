@@ -383,7 +383,7 @@ fn link_app(input: LinkInput<'_>, reuse: Option<&SimulatorLink>) -> Result<()> {
     let reuse = reuse.filter(|_| simulator);
     let mut pending = None;
     if let Some(cache) = reuse {
-        let inputs = packages.simulator_inputs(app, &work)?;
+        let inputs = packages.link_inputs(app, &work, "iphonesimulator")?;
         if let Err(why) = &inputs {
             eprintln!("exact dev (iOS): linking Swift modules for each save because {why}");
         }

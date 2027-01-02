@@ -1077,7 +1077,7 @@ pub(super) fn compile_and_link(
     if ctx.own.config.uikit.simulator_saves || hooks.linked_live && !ctx.own.module_host {
         let mut token = [0; 16];
         getrandom::fill(&mut token).map_err(|e| format!("read a link identifier: {e}"))?;
-        fs::write(ctx.bundle.join(actor::EDIT_LINK), token)?;
+        write_edit_link(ctx.bundle, token)?;
     }
     let Options {
         simulator,

@@ -114,6 +114,7 @@ pub(super) fn output_directory(
             _,
             _,
             BuildAction::LinkInteractive(out)
+            | BuildAction::LinkPhone { out, .. }
             | BuildAction::LinkPath { out: Some(out), .. }
             | BuildAction::LinkPathWithDsym { out, .. }
             | BuildAction::LinkSigned { out, .. }

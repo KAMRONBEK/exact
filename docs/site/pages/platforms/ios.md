@@ -516,7 +516,15 @@ exact dev ios --phone --device "$UDID" --sign-identity "$FINGERPRINT" \
 
 Allow Local Network access on the phone. When the terminal reports that the app has paired, change `Hello world` in `app.contract` and save. In `apps/product-tabs`, open Reviews and change `210` to `211` in the review label. The phone connects back to the Mac and retries if disconnected. If the Mac has several networks, set `EXACT_IOS_DEV_ADDRESS` to its IPv4 address on the phone's network before starting.
 
-Use a single-window Contract app that runs on the prebuilt device host. The same text edits work as in the Simulator. For a change that needs a rebuild, press `r` to install a fresh build or restart the command. The other keys of `exact dev` do nothing here, except `?` and `q`. Only `--phone` includes the save connection. We have tested it on loopback in the Simulator. Verification on a signed iPhone is pending.
+In a single-window Contract app that runs on the prebuilt device host, the same text edits work as in the Simulator.
+
+With a CLI built from an Exact checkout, the same command also runs an app with its own Swift views or `app.ts`. It [links the whole app](#link-the-whole-app-from-a-checkout) for the phone and keeps the bundle ID of `app.json`, so leave out `--bundle-id` and use a profile that covers that ID. Each save sends the Contract and `app.ts` changes together. The phone confirms the save once the page opens at the current URL and the app has loaded its bytecode. If compilation fails or the phone refuses the save before opening the page, the last working page stays open. If the page fails while opening, the phone opens the previous revision again. Opening a page can reset its local state.
+
+A change to Swift, `app.json` or an asset, or a new element that the linked app has no code for, needs a new signed build. The terminal names a changed Swift file or `app.json`. For changes to generated resources it can give a general rebuild message. Undoing the change lets saves continue.
+
+The app must have one window and no canvas, shader, collection, Rust query crate, uniform renderer, watch app, widget or other extension. An app with `delivery.json`, a Rust module or Swift files outside the app and checkout runs, but each save asks for a rebuild.
+
+For a change that needs a rebuild, press `r` to install a fresh build or restart the command. The other keys of `exact dev` do nothing here, except `?` and `q`. Only `--phone` includes the save connection. Builds from `exact build ios` have none. We have tested saves over loopback in the Simulator. Verification on a signed iPhone is pending.
 
 The device and Simulator templates support HTTP data sources, links, menus, dialogs, native tab bars, gestures, layout pans, built-in haptic cues, UIKit glass and blur materials, SVG, images and custom fonts. An app without modules can use `copyText` with the `clipboard.write` grant directly on the template. On a Mac with Xcode, the module SDK can run `app.ts` alone or alongside a module. It also supports a local Swift module’s `launch()` callback, custom URL schemes and Simulator associated domains. Older packs may lack these features.
 

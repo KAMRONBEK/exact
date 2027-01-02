@@ -1459,3 +1459,16 @@ fn label_ink_has_one_provider_for_each_unguarded_reader() {
         );
     }
 }
+
+#[test]
+fn a_phone_link_token_is_always_a_signable_resource() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(crate::build::actor::EDIT_LINK);
+    for token in [*b"#!0123456789abcd", *b"\xcf\xfa\xed\xfe0123456789ab"] {
+        super::write_edit_link(dir.path(), token).unwrap();
+        assert!(
+            exact_toolchain::payload::unsigned_ios_file(&file, false),
+            "{token:?}"
+        );
+    }
+}

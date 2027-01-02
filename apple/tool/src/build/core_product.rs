@@ -227,6 +227,7 @@ impl Selected {
             }
             BuildAction::ModuleHost(..) | BuildAction::PhoneHost => (Some(Own::DynamicCore), false),
             BuildAction::LinkInteractive(_)
+            | BuildAction::LinkPhone { .. }
             | BuildAction::LinkPath { core: true, .. }
             | BuildAction::LinkPathWithDsym { .. }
             | BuildAction::SignPath { .. }
