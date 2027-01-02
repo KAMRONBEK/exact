@@ -193,9 +193,10 @@ pub(crate) fn compile_loaded_lowered(
             early = compiled;
             whole
         };
-        // The compile for the target gives this advice, or not when the target refuses `delete=`.
+        // The whole program has arms that the target never shows. The compile for the target gives
+        // what concerns only some hosts.
         if let Some(warned) = warned.as_deref_mut().filter(|_| cx.page_target.is_some()) {
-            warned.retain(|warning| warning.id != "lower-row-delete-button");
+            warned.retain(|warning| !contract_lower::warning_rank::some_hosts(&warning.id));
         }
         let selected = cx.selected.take().expect("only this function takes it");
         if checking {

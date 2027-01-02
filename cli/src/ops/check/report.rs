@@ -275,6 +275,10 @@ pub(super) fn check_report(
     };
     for item in &report.diagnostics {
         let err = &item.error;
+        // It asks for no change, so it must not fail a check that counts warnings.
+        if request.flag("strict") && contract::information(err) {
+            continue;
+        }
         if let Some(finding) = err.module_finding() {
             findings.push(finding);
             continue;

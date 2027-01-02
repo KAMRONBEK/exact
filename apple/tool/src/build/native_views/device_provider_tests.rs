@@ -1064,6 +1064,8 @@ export async function downloadAndSave(): Promise<string> {
 mod window_scene;
 
 #[cfg(target_os = "macos")]
+#[path = "guide_signature_tests.rs"]
+mod guide_signature;
 #[path = "process_audio_tests.rs"]
 mod process_audio;
 
