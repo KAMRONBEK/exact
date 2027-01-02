@@ -208,6 +208,7 @@ pub(crate) fn field_name(raw: &str) -> Checked<String> {
     if matches!(
         raw,
         "exact-gesture"
+            | contract_lower::dataset::BAR_ACTION_KEY
             | contract_lower::dataset::PAN_KEY
             | contract_lower::dataset::HINT_CHOICES_KEY
     ) {

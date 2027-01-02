@@ -255,17 +255,27 @@ fn a_role_shows_its_fallback_title_where_the_system_has_no_words() {
     let fallback = editor(&format!(
         r#"button {rest} -exact-button-role="confirm" -exact-fallback-title=(dirty ? "Wait" : "Done")"#
     ));
+    for (host, invalid) in each_target(&fallback.replace("confirm", "incorrect")) {
+        assert!(invalid.unwrap_err().contains("confirm"), "{host}");
+    }
     let (roles, titles) = (each_target(&role), each_target(&title));
     for (at, (host, plan)) in each_target(&fallback).into_iter().enumerate() {
         let system = matches!(host, "ios" | "macos");
         let same = if system { &roles } else { &titles };
         let plan = plan.unwrap_or_else(|e| panic!("{host}: {e}"));
         assert_eq!(exact_core_plan::button_role(&plan), system, "{host}");
-        assert_eq!(
-            plan.encode(),
-            same[at].1.as_ref().unwrap().encode(),
-            "{host}"
-        );
+        if host == "web" {
+            assert!(plan
+                .strings
+                .iter()
+                .any(|s| s == contract_lower::dataset::BAR_ACTION_KEY));
+        } else {
+            assert_eq!(
+                plan.encode(),
+                same[at].1.as_ref().unwrap().encode(),
+                "{host}"
+            );
+        }
         if !system && host != "test" {
             let refusal = roles[at].1.as_ref().unwrap_err();
             assert!(
@@ -293,7 +303,11 @@ fn a_role_with_a_title_is_an_ordinary_button_elsewhere() {
     for ((host, plan), (_, plain)) in each_target(&source(role)).into_iter().zip(plain) {
         let same = plan.unwrap().encode() == plain.unwrap().encode();
         // A plan without a target can still go to a host with a prominent button.
-        assert_eq!(same, !matches!(host, "ios" | "macos" | "test"), "{host}");
+        assert_eq!(
+            same,
+            !matches!(host, "ios" | "macos" | "web" | "test"),
+            "{host}"
+        );
     }
     let sometimes = source(
         "button press=leave aria-label=\"Save\" -exact-button-role=\"confirm\":\n              if dirty:\n                text \"Save Deck\"",

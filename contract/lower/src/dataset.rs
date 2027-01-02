@@ -413,6 +413,10 @@ fn gesture_error(value: &Expr, choice: bool) -> Option<exact_motion::gesture::Ge
 
 /// CSS sizing of an embedded document (LLP 1241).
 pub const FRAME_SIZING: &str = "frame-sizing";
+/// A web header action whose title is supplied by the app.
+pub const BAR_ACTION_KEY: &str = "exact-bar-action";
+/// Its value, in place of "close", on a button that shows the Close symbol.
+pub const BAR_ACTION_SYMBOL: &str = "symbol";
 /// Reserved dataset key for frames that request the document's height.
 pub const FRAME_SIZING_KEY: &str = "exact-frame-sizing";
 /// The boundary for cutting a replacement to its UTF-16 budget.
@@ -1251,6 +1255,10 @@ impl Lowerer<'_> {
             }
             if let Some(key) = part_key(&a.name) {
                 keyed.insert(key, a);
+                continue;
+            }
+            if !a.written && word(&a.name) == Some(BAR_ACTION_KEY) {
+                keyed.insert(BAR_ACTION_KEY, a);
                 continue;
             }
             if let Some(e) = refused(a) {

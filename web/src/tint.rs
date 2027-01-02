@@ -25,7 +25,7 @@ fn value(plan: &Plan) -> Option<StrId> {
 }
 
 pub(crate) fn mentions_accent(text: &str) -> bool {
-    text.contains("AccentColor")
+    text.contains("AccentColor") || text == contract_lower::dataset::BAR_ACTION_KEY
 }
 
 /// Whether an `accent-color` colours text and fills too: the design has an accent, or the app sets

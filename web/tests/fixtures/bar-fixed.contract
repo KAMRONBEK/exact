@@ -1,0 +1,24 @@
+routes nav:
+  home "/" render=build
+  notfound render=build
+
+component App:
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    main navigationKey=`${top(nav).id}` background-color="#ffffff" color="#111111" accent-color="#a01060":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          header display="flex" align-items="center":
+            button press=save -exact-button-role="cancel" -exact-fallback-title="Cancel"
+            h1 "Editor"
+            button press=save -exact-button-role="confirm":
+              image "symbol:checkmark"
+              text "Keep"
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Send" disabled=saved color=(saved ? "#888888" : "#0b66d6")
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Fill" disabled=saved background-color=(saved ? "#cccccc" : "#eeeeee")
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Done" disabled=saved
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Boxed" disabled=saved background-color="#eeeeee"
+            button "Leave" press=save -exact-button-role="close"
+            button press=save -exact-button-role="close" -exact-fallback-title="Close"

@@ -51,6 +51,13 @@ pub(crate) fn place(plan: &Plan, site: usize, id: StyleId, css: String) -> Strin
     {
         return css;
     }
+    // A header action draws no browser button unless its author asks for one.
+    if id == Appearance
+        && mode::style(plan, &node, id).is_some_and(|b| !b.written)
+        && crate::projection::props::bar_action(plan, site)
+    {
+        return String::new();
+    }
     let Some(caption) = caption(plan, site, &node) else {
         return css;
     };

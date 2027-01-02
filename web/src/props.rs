@@ -413,7 +413,7 @@ pub(crate) use data_names::{data_name, ACTIVE_SITE_WORD};
 #[path = "paint_parts.rs"]
 mod paint_parts;
 pub(crate) use paint_parts::{
-    fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
+    bar_action, fills_slider, install_rules, part_rule, pressable_reset, range_min, slider_paint,
     stepped_range, surface_paint, SCRIPT_ROOT,
 };
 

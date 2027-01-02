@@ -810,7 +810,7 @@ component App:
               if e.name == "photo":
                 column navigationKey=`${e.id}` navigationPresentation="fullscreen" navigationSource=`zoom-photo-${e.params.slug}` position="absolute" inset=0 display="flex" flex-direction="column" background-color="band" color="onband" padding-top="env(safe-area-inset-top)" testId="lightbox":
                   if inApp || e.id == top(nav).id:
-                    header appearance="none" display="flex" align-items="center" justify-content="space-between" gap=12 padding-top=8 padding-bottom=4 padding-left="max(20px, env(-exact-safe-area-corners-inset-left))" padding-right="max(8px, env(-exact-safe-area-corners-inset-right))":
+                    header display="flex" align-items="center" justify-content="space-between" gap=12 padding-top=8 padding-bottom=4 padding-left="max(20px, env(-exact-safe-area-corners-inset-left))" padding-right="max(8px, env(-exact-safe-area-corners-inset-right))":
                       text `${nameOf(catalog, e.params.slug)} in ${colorOf(catalog, e.params.slug, pickedColor)}` role="heading"
                         aria-level=2
                         flex=1
@@ -820,8 +820,7 @@ component App:
                         white-space="nowrap"
                         overflow="hidden"
                         text-overflow="ellipsis"
-                      button id="back" press=back aria-label="Close" appearance="none" class=IconLink color="onband" testId="zoom-close":
-                        image "symbol:close"
+                      button id="back" press=back -exact-button-role="close" -exact-fallback-title="Close" color="onband" testId="zoom-close"
                     zoom-image source=photoOf(catalog, e.params.slug, colorOf(catalog, e.params.slug, pickedColor))
                       flex=1
                       min-height=0
