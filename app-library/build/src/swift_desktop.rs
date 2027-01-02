@@ -2,6 +2,7 @@
 //! official swift.org toolchain, staging required Swift runtime libraries beside the app library
 //! (LLP 1279 D6).
 
+use crate::swift::Kit;
 use crate::{
     c::{find_msvc_tool, find_unix_cc, msvc_path},
     cached, collect_ext, depends, env_value, fingerprint, is_system_path, run, swift,
@@ -323,6 +324,7 @@ fn prepare_desktop_swift_deps(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_app_desktop(
+    kit: Kit<'_>,
     sdk_out: &Path,
     target: &str,
     toolchain: &swift_sdk::SwiftOrgToolchain,
@@ -334,7 +336,8 @@ fn ensure_exact_app_desktop(
     release: bool,
 ) -> Result<PathBuf, String> {
     let is_win = target.contains("windows-msvc");
-    let module_path = sdk_out.join("ExactApp.swiftmodule");
+    let name = kit.name("ExactApp");
+    let module_path = sdk_out.join(format!("{name}.swiftmodule"));
     let archive_path = sdk_out.join(if is_win {
         "ExactApp.obj"
     } else {
@@ -348,7 +351,7 @@ fn ensure_exact_app_desktop(
     inputs.extend_from_slice(sdk_sources);
     let mode = if release { "release" } else { "debug" };
     let stamp = fingerprint(
-        &["swift-desktop-sdk-v2", target, mode],
+        &[&name, "swift-desktop-sdk-v2", target, mode],
         &[&toolchain.swiftc],
         &inputs,
     )?;
@@ -359,6 +362,7 @@ fn ensure_exact_app_desktop(
         || {
             let mut cmd =
                 swiftc_desktop_base(toolchain, target, win_sdk, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.arg("-warnings-as-errors");
             if is_win {
                 // On Windows, `swiftc -emit-library -static` double-quotes `/OUT:` on paths with
@@ -368,16 +372,11 @@ fn ensure_exact_app_desktop(
             } else {
                 cmd.args(["-emit-library", "-static"]);
             }
-            cmd.args([
-                "-emit-module",
-                "-module-name",
-                "ExactApp",
-                "-emit-module-path",
-            ])
-            .arg(&module_path)
-            .arg("-o")
-            .arg(&archive_path)
-            .args(sdk_sources);
+            cmd.args(["-emit-module", "-module-name", &name, "-emit-module-path"])
+                .arg(&module_path)
+                .arg("-o")
+                .arg(&archive_path)
+                .args(sdk_sources);
             run(cmd, "compile ExactApp for desktop")
         },
     )?;
@@ -386,6 +385,7 @@ fn ensure_exact_app_desktop(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_generated_module_desktop(
+    kit: Kit<'_>,
     mod_out: &Path,
     mod_name: &str,
     src_text: &str,
@@ -400,7 +400,8 @@ fn ensure_generated_module_desktop(
     let is_win = target.contains("windows-msvc");
     fs::create_dir_all(mod_out).map_err(|e| format!("{}: {e}", mod_out.display()))?;
     let src_path = mod_out.join(format!("{mod_name}.swift"));
-    let module_path = mod_out.join(format!("{mod_name}.swiftmodule"));
+    let name = kit.name(mod_name);
+    let module_path = mod_out.join(format!("{name}.swiftmodule"));
     let archive_path = mod_out.join(if is_win {
         format!("{mod_name}.obj")
     } else {
@@ -412,6 +413,7 @@ fn ensure_generated_module_desktop(
     let mode = if release { "release" } else { "debug" };
     let stamp = fingerprint(
         &[
+            &name,
             "swift-desktop-mod-v2",
             mod_name,
             target,
@@ -429,12 +431,13 @@ fn ensure_generated_module_desktop(
         || {
             let mut cmd =
                 swiftc_desktop_base(toolchain, target, win_sdk, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             if is_win {
                 cmd.args(["-emit-object", "-whole-module-optimization", "-static"]);
             } else {
                 cmd.args(["-emit-library", "-static"]);
             }
-            cmd.args(["-emit-module", "-module-name", mod_name, "-I"])
+            cmd.args(["-emit-module", "-module-name", &name, "-I"])
                 .arg(sdk_out)
                 .arg("-emit-module-path")
                 .arg(&module_path)
@@ -604,11 +607,12 @@ impl Package<'_> {
             release,
         )?;
 
-        let swift_root = self.root.join("app-library/swift");
+        let swift_root = msvc_path(&self.root.join("app-library/swift"));
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
         let _ = ensure_exact_app_desktop(
+            Kit::default(),
             &sdk_out,
             self.target,
             &toolchain,
@@ -624,6 +628,7 @@ impl Package<'_> {
             swift::render_swift_generated_for(self.app, plans, self.target)?;
         let types_out = out_dir.join("types");
         let _ = ensure_generated_module_desktop(
+            Kit::default(),
             &types_out,
             "ExactTypes",
             &types_src,
@@ -638,6 +643,7 @@ impl Package<'_> {
         let packages_out = out_dir.join("packages");
         let has_packages = if let Some(pkg_src) = &packages_src {
             let _ = ensure_generated_module_desktop(
+                Kit::default(),
                 &packages_out,
                 "ExactPackages",
                 pkg_src,
@@ -666,10 +672,15 @@ impl Package<'_> {
             &c_include,
             false,
         );
-        cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
-            .arg(&sdk_out)
-            .arg("-I")
-            .arg(&types_out);
+        cmd.args([
+            "-typecheck",
+            "-module-name",
+            &crate::swift::module_name(self.app),
+            "-I",
+        ])
+        .arg(&sdk_out)
+        .arg("-I")
+        .arg(&types_out);
         if has_packages {
             cmd.arg("-I").arg(&packages_out);
         }
@@ -683,6 +694,7 @@ impl Package<'_> {
         &self,
         release: bool,
         source: &Path,
+        symbol: &str,
     ) -> Result<Built, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
@@ -715,11 +727,13 @@ impl Package<'_> {
             release,
         )?;
 
-        let swift_root = self.root.join("app-library/swift");
+        let swift_root = msvc_path(&self.root.join("app-library/swift"));
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
+        let kit = Kit::new(symbol);
         let sdk_lib = ensure_exact_app_desktop(
+            kit,
             &sdk_out,
             self.target,
             &toolchain,
@@ -735,6 +749,7 @@ impl Package<'_> {
             swift::render_swift_generated_for(self.app, plans, self.target)?;
         let types_out = out_dir.join("types");
         let types_lib = ensure_generated_module_desktop(
+            kit,
             &types_out,
             "ExactTypes",
             &types_src,
@@ -749,6 +764,7 @@ impl Package<'_> {
         let packages_out = out_dir.join("packages");
         let packages_lib = if let Some(pkg_src) = &packages_src {
             Some(ensure_generated_module_desktop(
+                kit,
                 &packages_out,
                 "ExactPackages",
                 pkg_src,
@@ -777,7 +793,7 @@ impl Package<'_> {
                 })
             });
         let entry_swift = out_dir.join("ExactEntry.swift");
-        write_changed(&entry_swift, &entry_src)?;
+        write_changed(&entry_swift, &kit.entry(&entry_src, self.crate_type))?;
         let foundation_anchor = out_dir.join("ExactFoundationICU.swift");
         if imports_foundation {
             // `FoundationEssentials` discovers `FoundationInternationalization` (`_LocaleICU`,
@@ -808,11 +824,13 @@ impl Package<'_> {
             &c_include,
             release,
         );
+        kit.apply(&mut cmd);
+        let module_name = crate::swift::module_name(self.app);
         cmd.args([
             "-emit-object",
             "-whole-module-optimization",
             "-module-name",
-            "ExactAppUser",
+            &module_name,
             "-I",
         ])
         .arg(&sdk_out)
@@ -1068,6 +1086,7 @@ impl Package<'_> {
             .root
             .canonicalize()
             .unwrap_or_else(|_| toolchain.root.clone());
+        let sdk_root = win_sdk.map(|path| path.canonicalize().unwrap_or(path));
         let mut watched: BTreeSet<PathBuf> = all_sources.into_iter().collect();
         for w in deps.watch_files {
             watched.insert(w.canonicalize().unwrap_or(w));
@@ -1075,10 +1094,11 @@ impl Package<'_> {
         for cf in &plans.contract_files {
             watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
         }
-        if let Ok(raw_dep) = fs::read_to_string(out_dir.join("ExactAppUser.d")) {
+        if let Ok(raw_dep) = fs::read_to_string(out_dir.join(format!("{module_name}.d"))) {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&tc_canon)
+                    && !sdk_root.as_ref().is_some_and(|sdk| canon.starts_with(sdk))
                     && !canon.starts_with(&work_canon)
                     && !is_system_path(&canon)
                 {

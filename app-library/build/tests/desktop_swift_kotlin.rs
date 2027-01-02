@@ -873,3 +873,89 @@ val exactApp = exactExport(
     }
     eprintln!("Desktop Kotlin/Native warm single-line dev edits ({target}, ms): {edit_ms:?}");
 }
+
+#[test]
+fn desktop_rust_libraries_keep_separate_entries() {
+    use exact_library_abi::{Entry, Platform};
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/deck");
+    fs::create_dir_all(&module).unwrap();
+    let manifest = json!({"packages": ["local/deck"]});
+    fs::write(app.join("app.json"), manifest.to_string()).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  read deal() -> number\n",
+    )
+    .unwrap();
+    let mut plan = exact_plan::builder::PlanBuilder::new(0, 0);
+    let number = plan.primitive(exact_plan::TypeKind::Number);
+    for (path, op) in [(app, "player"), (module.as_path(), "deal")] {
+        plan.source(
+            if op == "deal" { "local/deck.deal" } else { op },
+            &[],
+            number,
+        );
+        fs::write(
+            path.join("app.rs"),
+            format!(
+                "#[derive(Default)]
+struct App;
+exact_app::export!(App: {op});
+impl App {{
+    async fn {op}(&self) -> Result<f64, exact_app::Error> {{ Ok(7.0) }}
+}}
+"
+            ),
+        )
+        .unwrap();
+    }
+    let mut plans = ContractPlans::from_plan(plan.finish().unwrap());
+    plans.provider_sources.insert(
+        "local/deck.deal".into(),
+        exact_library_build::codegen::ProviderSource::Operation,
+    );
+    let host = if cfg!(windows) {
+        Host::Windows
+    } else {
+        Host::Linux
+    };
+    let out = app.join(desktop::library_file(host));
+    desktop::build_shared(
+        app,
+        &repo_root(),
+        &app.join("work"),
+        host,
+        &host_target(),
+        &manifest,
+        Some(&plans),
+        false,
+        &out,
+    )
+    .unwrap();
+    #[repr(C)]
+    struct Entries {
+        entries: *const Entry,
+        count: usize,
+    }
+    // Read the common prefix of the generated table while the library is loaded.
+    unsafe {
+        let lib = libloading::Library::new(out).unwrap();
+        let load = lib
+            .get::<unsafe extern "C" fn() -> *const Entries>(desktop::EXPORT.as_bytes())
+            .unwrap();
+        let table = &*load();
+        assert_eq!(table.count, 2);
+        for (entry, name) in std::slice::from_raw_parts(table.entries, table.count)
+            .iter()
+            .zip(["player", "local/deck.deal"])
+        {
+            let exports = (*entry(&Platform::NONE)).exports;
+            let bytes = std::slice::from_raw_parts(exports.data, exports.length);
+            assert!(
+                bytes.windows(name.len()).any(|s| s == name.as_bytes()),
+                "{name}"
+            );
+        }
+    }
+}

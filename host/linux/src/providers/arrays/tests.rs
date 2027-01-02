@@ -1,7 +1,10 @@
-use super::super::{library, tests::LIMIT, *};
+use super::super::{tests::LIMIT, *};
+use super::{Engine, STANDARD};
 use crate::answer::{Mail, Mailbox};
 use exact_js_ts_build::{build_with_default_tools, compile_to_ibc, BuildMode, BuildRequest};
-use exact_module_schema::local::{self, rust::desktop};
+use exact_module_schema::local;
+use serde_json::json;
+use std::sync::atomic::{AtomicU32, Ordering::SeqCst};
 use std::{fs, sync::mpsc, time::Instant};
 
 const MODULE: &str = "type Strip = { rows: bytes[], mask: bytes?, name: string }
@@ -13,36 +16,98 @@ module:
   async snapshot(size: number) -> bytes
 ";
 
-const PROVIDER: &str = r#"
-use super::api::{BrokenArgs, Context, DigestArgs, InvertArgs, Operations, Photo, SnapshotArgs, Strip};
-
+// The native service boundary uses JSON. Exercise the script adapter on each
+// side of that boundary, including names that look like byte-array references.
 #[derive(Default)]
-pub struct Provider;
+struct Meter {
+    sent: Arc<AtomicU32>,
+    closed: Arc<AtomicU32>,
+}
 
-impl Operations for Provider {
-    fn invert(&mut self, _: &Context, args: InvertArgs) -> Result<Photo, String> {
-        let pixels = args.photo.iter().map(|byte| !byte).collect();
-        let strip = |name: &str, rows, mask| Strip { rows, mask, name: name.into() };
-        let strips = vec![strip(&args.note, args.parts, args.mask), strip("@1", vec![], None)];
-        Ok(Photo { pixels, strips, best: Some(strip("best", vec![vec![]], Some(vec![9]))) })
-    }
-
-    fn digest(&mut self, _: &Context, args: DigestArgs) -> Result<String, String> {
-        let hash = args.data.iter().fold(0xcbf29ce484222325u64, |hash, &byte| {
-            (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
-        });
-        Ok(format!("{} {hash:016x}", args.data.len()))
-    }
-
-    fn broken(&mut self, _: &Context, args: BrokenArgs) -> Result<Vec<u8>, String> {
-        Err(format!("no picture in {} bytes", args.data.len()))
-    }
-
-    fn snapshot(&mut self, _: &Context, args: SnapshotArgs) -> Result<Vec<u8>, String> {
-        Ok(vec![0xa1; args.size as usize])
+impl Service for Meter {
+    fn invoke(&mut self, c: &Context, op: &str, args: &Fields) -> Result<Json, String> {
+        let decode = |key: &str| STANDARD.decode(args[key].as_str().unwrap()).unwrap();
+        Ok(match op {
+            "invert" => {
+                let mut pixels = decode("photo");
+                for byte in &mut pixels {
+                    *byte = !*byte;
+                }
+                json!({
+                    "pixels": STANDARD.encode(pixels),
+                    "strips": [
+                        {"name": args["note"], "rows": args["parts"], "mask": args["mask"]},
+                        {"name": "@1", "rows": [], "mask": null}
+                    ],
+                    "best": {"name": "best", "rows": [""], "mask": STANDARD.encode([9])}
+                })
+            }
+            "digest" => {
+                let bytes = decode("data");
+                let hash = bytes.iter().fold(0xcbf29ce484222325u64, |hash, &byte| {
+                    (hash ^ u64::from(byte)).wrapping_mul(0x100000001b3)
+                });
+                format!("{} {hash:016x}", bytes.len()).into()
+            }
+            "broken" if args.contains_key("data") => {
+                return Err(format!("no picture in {} bytes", decode("data").len()));
+            }
+            "snapshot" => STANDARD
+                .encode(vec![0xa1; args["size"].as_f64().unwrap() as usize])
+                .into(),
+            "frames" => {
+                let sizes = args["sizes"].as_str().unwrap().to_owned();
+                let sender = c.sender::<Json>()?;
+                let (sent, closed) = (self.sent.clone(), self.closed.clone());
+                sent.store(0, SeqCst);
+                sender.on_close(move || {
+                    closed.fetch_add(1, SeqCst);
+                });
+                thread::spawn(move || {
+                    for (number, size) in sizes.split(' ').enumerate() {
+                        let data: Vec<_> = (0..size.parse::<usize>().unwrap())
+                            .map(|i| (i * 7 + number) as u8)
+                            .collect();
+                        if sender.send(STANDARD.encode(data).into()).is_err() {
+                            break;
+                        }
+                        sent.fetch_add(1, SeqCst);
+                    }
+                });
+                Json::Null
+            }
+            "named" => {
+                let sender = c.sender::<Json>()?;
+                for n in 0..args["count"].as_f64().unwrap() as u8 {
+                    sender
+                        .send(json!({"name":format!("@{n}"), "data":STANDARD.encode([n,0,255])}))?;
+                }
+                Json::Null
+            }
+            "newest" => {
+                let sender = c.sender::<Json>()?;
+                for value in 1..=9 {
+                    sender.send(STANDARD.encode([value]).into())?;
+                }
+                Json::Null
+            }
+            "packets" => {
+                let sender = c.sender::<Json>()?;
+                thread::spawn(move || {
+                    for _ in 0..13 {
+                        sender.send(STANDARD.encode([0; 100]).into()).unwrap();
+                    }
+                });
+                Json::Null
+            }
+            "broken" => return Err("no camera".into()),
+            "empty" => Json::Null,
+            "sent" => self.sent.load(SeqCst).into(),
+            "closed" => self.closed.load(SeqCst).into(),
+            _ => panic!("unknown operation {op}"),
+        })
     }
 }
-"#;
 
 const APP: &str = r#"component App:
   resource shown = photo(1) as shape string else empty()
@@ -81,7 +146,7 @@ export async function failure(): Promise<string> {
 }
 "#;
 
-fn write(root: &Path, page: &str, script: &str, module: &str, provider: &str) {
+fn write(root: &Path, page: &str, script: &str, module: &str) {
     for (file, text) in [
         (
             "app.json",
@@ -90,7 +155,8 @@ fn write(root: &Path, page: &str, script: &str, module: &str, provider: &str) {
         ("app.contract", page),
         ("app.ts", script),
         ("modules/meter/module.contract", module),
-        ("modules/meter/rust/lib.rs", provider),
+        ("modules/meter/linux/lib.rs", ""),
+        ("modules/meter/windows/lib.rs", ""),
     ] {
         let path = root.join(file);
         fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -106,21 +172,17 @@ struct App {
 }
 
 impl App {
-    /// Build the app in `root` and its library, which exports `functions` to the page.
+    /// Compile the page’s TypeScript against the schema of the native service.
     fn build(root: &Path, functions: &[&str]) -> Self {
         let target = match cfg!(windows) {
             true => Target::Windows,
             false => Target::Linux,
         };
         let schema = local::load(root, "local/meter", target).unwrap();
-        let library = desktop::Library::select(&schema, target, "digest");
-        let library = library.unwrap().unwrap();
-        library
-            .build(root, &root.join("target"), &library::tests::triple(), root)
-            .unwrap();
-        let schema = serde_json::to_vec(&schema).unwrap();
-        let package = Package::library(&schema, root.join(library.file()), library.build, None);
-        let package = package.unwrap();
+        let package = Package {
+            schema,
+            open: Box::new(|| Box::<Meter>::default()),
+        };
         let plan = contract::compile_path(&root.join("app.contract")).unwrap();
         let bundle = build_with_default_tools(&BuildRequest {
             app_dir: root,
@@ -177,11 +239,11 @@ fn digest(size: usize) -> String {
 }
 
 #[test]
-#[ignore = "hourly: builds a module's library with Cargo"]
-fn app_ts_exchanges_bytes_with_a_provider_from_its_own_library() {
+#[ignore = "hourly: runs app.ts in the script engine"]
+fn app_ts_exchanges_bytes_with_a_native_provider() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write(root, APP, SCRIPT, MODULE, PROVIDER);
+    write(root, APP, SCRIPT, MODULE);
     let mut app = App::build(root, &["photo", "pull", "values", "failure"]);
 
     let read = r#"[[{"mask":"<>","name":"@0","rows":["<>","<0 255>"]},{"mask":null,"name":"@1","rows":[]}],{"mask":"<9>","name":"best","rows":["<>"]}]"#;
@@ -219,63 +281,6 @@ module:
   async sent() -> number
   async closed() -> number
 ";
-
-const SENDER: &str = r#"
-use super::api::*;
-use std::{sync::{atomic::{AtomicU32, Ordering::SeqCst}, Arc}, thread};
-
-#[derive(Default)]
-pub struct Provider {
-    sent: Arc<AtomicU32>,
-    closed: Arc<AtomicU32>,
-}
-
-impl Operations for Provider {
-    fn frames(&mut self, _: &Context, args: FramesArgs, sender: Sender<Vec<u8>>) -> Result<(), String> {
-        let sizes: Vec<usize> = args.sizes.split(' ').map(|size| size.parse().unwrap()).collect();
-        let (sent, closed) = (self.sent.clone(), self.closed.clone());
-        sent.store(0, SeqCst);
-        sender.on_close(move || { closed.fetch_add(1, SeqCst); });
-        thread::spawn(move || {
-            for (number, size) in sizes.into_iter().enumerate() {
-                if sender.send((0..size).map(|i| (i * 7 + number) as u8).collect()).is_err() { return; }
-                sent.fetch_add(1, SeqCst);
-            }
-        });
-        Ok(())
-    }
-
-    fn named(&mut self, _: &Context, args: NamedArgs, sender: Sender<Frame>) -> Result<(), String> {
-        thread::spawn(move || {
-            for number in 0..args.count as u8 {
-                let _ = sender.send(Frame { data: vec![number, 0, 255], name: format!("@{number}") });
-            }
-        });
-        Ok(())
-    }
-
-    fn newest(&mut self, _: &Context, _: NewestArgs, sender: Sender<Vec<u8>>) -> Result<(), String> {
-        for value in 1..=9 { sender.send(vec![value])?; }
-        Ok(())
-    }
-
-    fn broken(&mut self, _: &Context, _: BrokenArgs, _: Sender<Vec<u8>>) -> Result<(), String> {
-        Err("no camera".into())
-    }
-
-    fn empty(&mut self, _: &Context, _: EmptyArgs, _: Sender<Vec<u8>>) -> Result<(), String> {
-        Ok(())
-    }
-
-    fn sent(&mut self, _: &Context, _: SentArgs) -> Result<f64, String> {
-        Ok(self.sent.load(SeqCst).into())
-    }
-
-    fn closed(&mut self, _: &Context, _: ClosedArgs) -> Result<f64, String> {
-        Ok(self.closed.load(SeqCst).into())
-    }
-}
-"#;
 
 const READER_PAGE: &str = r#"component App:
   resource all = read("0") as shape string else empty()
@@ -328,11 +333,11 @@ export async function others(): Promise<string> {
 "#;
 
 #[test]
-#[ignore = "hourly: builds a module's library with Cargo"]
-fn app_ts_reads_streams_of_bytes_from_a_provider_in_its_own_library() {
+#[ignore = "hourly: runs app.ts in the script engine"]
+fn app_ts_reads_streams_of_bytes_from_a_native_provider() {
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    write(root, READER_PAGE, READER, STREAMS, SENDER);
+    write(root, READER_PAGE, READER, STREAMS);
     let mut app = App::build(root, &["read", "first", "others"]);
 
     let most = 48 << 20;
@@ -351,14 +356,8 @@ fn app_ts_reads_streams_of_bytes_from_a_provider_in_its_own_library() {
 }
 
 #[test]
-#[ignore = "hourly: builds a module's library with Cargo"]
-fn the_example_of_the_guide_reads_its_packets() {
-    let guide = include_str!("../../../../../modules/AUTHORING.md");
-    let (_, example) = guide.split_once("### Read a stream in `app.ts`\n").unwrap();
-    let block = |language: &str| {
-        let (_, rest) = example.split_once(&format!("```{language}\n")).unwrap();
-        rest.split_once("```").unwrap().0
-    };
+#[ignore = "hourly: runs app.ts in the script engine"]
+fn app_ts_sums_the_bytes_in_a_stream_of_packets() {
     let page = "component App:
   resource size = received(\"birds\") as shape number else empty()
   view:
@@ -366,22 +365,20 @@ fn the_example_of_the_guide_reads_its_packets() {
 ";
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    let script = block("ts").replace("local/link", "local/meter");
-    write(root, page, &script, block("text"), block("rust"));
+    let script = r#"import { packets } from "local/meter";
+export async function received(name: string): Promise<number> {
+  let total = 0;
+  for await (const bytes of packets({ name })) total += bytes.length;
+  return total;
+}
+"#;
+    write(
+        root,
+        page,
+        script,
+        "module:\n  stream packets(name: string): bytes lossless(2)\n",
+    );
     let mut app = App::build(root, &["received"]);
     let size = app.reply("received", &[Value::str("birds")]).unwrap();
     assert_eq!(size, Value::Number(1300.));
-
-    // The other desktop takes the same module.
-    let other = match cfg!(windows) {
-        true => Target::Linux,
-        false => Target::Windows,
-    };
-    let schema = local::load(root, "local/meter", other).unwrap();
-    let library = desktop::Library::select(&schema, other, "digest");
-    let library = library.unwrap().unwrap();
-    let triple = library::tests::triple();
-    library
-        .build(root, &root.join("other"), &triple, root)
-        .unwrap();
 }

@@ -126,7 +126,7 @@ pub(super) fn check_standalone(
         }
     }
     use exact_apple_tool::build::app_code;
-    if app_code::file(root).is_some() {
+    if app_code::file(root, exact_library_build::Host::for_target(Some(host))).is_some() {
         if host == "ios" {
             let lang = app_code::detect_all_for(root, app_code::Host::Ios)?[0].0;
             if !source_ios {

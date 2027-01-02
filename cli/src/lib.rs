@@ -84,7 +84,10 @@ pub const APP_BUILDER: exact_session::cli::AppBuilder = exact_session::cli::AppB
             headers: names.headers,
         });
         let direct = if input.direct {
-            let inspected = exact_library_build::direct::inspect(input.app)?;
+            let inspected = exact_library_build::direct::inspect(
+                input.app,
+                exact_library_build::Host::Hostless,
+            )?;
             Some(exact_js_ts_build::direct::DirectSurface {
                 tables: inspected.tables,
                 functions: inspected.functions,

@@ -251,7 +251,8 @@ export function staticPublication(dist, {previewOrigin} = {}) {
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
   // A world whose build is not finished has only its marker.
   const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
-  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
+  if (localWorkers !== false && (localWorkers !== true || !worlds && !holds('assets/image-worker.') && !holds('assets/exact-turn.')
+      && (!holds('exact-pkg/local/')
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/') && !holds('exact-pkg/image-decoder/')))) {
     throw Error('Invalid recorded local workers');
   }

@@ -15,6 +15,57 @@ use std::{
     process::Command,
 };
 
+/// Swift and the Objective-C runtime know the class by its module and type name.
+/// Dynamic libraries share an entry symbol, so the package identifies the module.
+pub(super) fn module_name(app: &Path) -> String {
+    let Some(package) = crate::provider_package(&app.join("app.swift")) else {
+        return "ExactAppUser".to_owned();
+    };
+    let name = package
+        .trim_start_matches('@')
+        .replace('_', "_u")
+        .replace('-', "_h")
+        .replace('/', "_s");
+    format!("ExactModule_{name}")
+}
+
+/// Swift records the actual module name in runtime type metadata. All
+/// compilations for one library must resolve the same three imports.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Kit<'a>(Option<&'a str>);
+
+impl<'a> Kit<'a> {
+    pub(super) fn new(symbol: &'a str) -> Self {
+        Self((symbol != Language::Swift.entry_symbol()).then_some(symbol))
+    }
+
+    pub(super) fn name(self, base: &str) -> String {
+        match self.0 {
+            Some(symbol) => format!("{base}_{symbol}"),
+            None => base.to_owned(),
+        }
+    }
+
+    pub(super) fn entry(self, source: &str, kind: crate::CrateType) -> String {
+        // Each dynamic library is opened by its own handle at the SDK symbol.
+        match (kind, self.0) {
+            (crate::CrateType::StaticLib, Some(symbol)) => {
+                source.replace(Language::Swift.entry_symbol(), symbol)
+            }
+            _ => source.to_owned(),
+        }
+    }
+
+    pub(super) fn apply(self, cmd: &mut Command) {
+        if self.0.is_some() {
+            for base in ["ExactApp", "ExactTypes", "ExactPackages"] {
+                cmd.arg("-module-alias")
+                    .arg(format!("{base}={}", self.name(base)));
+            }
+        }
+    }
+}
+
 fn swiftc_base(
     sdk_path: &Path,
     swift_target: &str,
@@ -94,10 +145,11 @@ pub(crate) fn render_swift_generated_for(
     let (decl, combined) = swift_exports(app, target)?;
     let shapes = direct::contract_shapes(app)?;
     let (direct_surface, labels) = direct_swift::inspect_swift_direct(&combined, &decl, &shapes)?;
+    let decl = decl.for_entry(&crate::entry_path(app, Language::Swift));
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_swift::render_swift_types(&app_ir);
     let entry_src = codegen_swift::render_swift_entry(&app_ir, &labels);
-    let used = codegen_packages::used_packages(app, Some(plans));
+    let used = codegen_packages::used_packages(app, crate::Language::Swift, Some(plans));
     let packages_src = if used.is_empty() {
         None
     } else {
@@ -169,6 +221,7 @@ impl Package<'_> {
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
         let _ = ensure_exact_app_sdk(
+            Kit::default(),
             &sdk_out,
             &sdk_path,
             &swift_target,
@@ -182,6 +235,7 @@ impl Package<'_> {
         let (types_src, entry_src, packages_src) =
             render_swift_generated_for(self.app, plans, self.target)?;
         let _ = ensure_exact_types_module(
+            Kit::default(),
             &types_out,
             &sdk_out,
             &sdk_path,
@@ -196,6 +250,7 @@ impl Package<'_> {
             fs::create_dir_all(&packages_out)
                 .map_err(|e| format!("{}: {e}", packages_out.display()))?;
             let _ = ensure_exact_packages_module(
+                Kit::default(),
                 &packages_out,
                 &sdk_out,
                 &sdk_path,
@@ -215,10 +270,15 @@ impl Package<'_> {
         write_changed(&entry_swift, &entry_src)?;
 
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, false);
-        cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
-            .arg(&sdk_out)
-            .arg("-I")
-            .arg(&types_out);
+        cmd.args([
+            "-typecheck",
+            "-module-name",
+            &crate::swift::module_name(self.app),
+            "-I",
+        ])
+        .arg(&sdk_out)
+        .arg("-I")
+        .arg(&types_out);
         if has_packages {
             cmd.arg("-I").arg(&packages_out);
         }
@@ -228,15 +288,20 @@ impl Package<'_> {
         run(cmd, "check app.swift")
     }
 
-    pub(crate) fn build_swift(&self, release: bool, source: &Path) -> Result<Built, String> {
+    pub(crate) fn build_swift(
+        &self,
+        release: bool,
+        source: &Path,
+        symbol: &str,
+    ) -> Result<Built, String> {
         if self.target.contains("android") {
-            return self.build_swift_android(release, source);
+            return self.build_swift_android(release, source, symbol);
         }
         if self.target.starts_with("wasm32") {
             return self.build_swift_wasm(release, source);
         }
         if self.target.contains("linux") || self.target.contains("windows") {
-            return self.build_swift_desktop(release, source);
+            return self.build_swift_desktop(release, source, symbol);
         }
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
@@ -267,7 +332,9 @@ impl Package<'_> {
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
+        let kit = Kit::new(symbol);
         let sdk_lib = ensure_exact_app_sdk(
+            kit,
             &sdk_out,
             &sdk_path,
             &swift_target,
@@ -281,6 +348,7 @@ impl Package<'_> {
         let (types_src, entry_src, packages_src) =
             render_swift_generated_for(self.app, plans, self.target)?;
         let types_lib = ensure_exact_types_module(
+            kit,
             &types_out,
             &sdk_out,
             &sdk_path,
@@ -295,6 +363,7 @@ impl Package<'_> {
             fs::create_dir_all(&packages_out)
                 .map_err(|e| format!("{}: {e}", packages_out.display()))?;
             Some(ensure_exact_packages_module(
+                kit,
                 &packages_out,
                 &sdk_out,
                 &sdk_path,
@@ -310,15 +379,17 @@ impl Package<'_> {
 
         let all_sources = collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
-        write_changed(&entry_swift, &entry_src)?;
+        write_changed(&entry_swift, &kit.entry(&entry_src, self.crate_type))?;
 
         let app_obj = out_dir.join("app_swift.o");
         let mut cmd = swiftc_base(&sdk_path, &swift_target, &module_cache, &c_include, release);
+        kit.apply(&mut cmd);
+        let module_name = crate::swift::module_name(self.app);
         cmd.args([
             "-emit-object",
             "-whole-module-optimization",
             "-module-name",
-            "ExactAppUser",
+            &module_name,
             "-I",
         ])
         .arg(&sdk_out)
@@ -420,7 +491,7 @@ impl Package<'_> {
         for cf in &plans.contract_files {
             watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
         }
-        if let Ok(raw_dep) = fs::read_to_string(out_dir.join("ExactAppUser.d")) {
+        if let Ok(raw_dep) = fs::read_to_string(out_dir.join(format!("{module_name}.d"))) {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&sdk_canon)
@@ -471,6 +542,7 @@ fn swiftc_for_sdk(sdk_path: &Path) -> Option<PathBuf> {
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_app_sdk(
+    kit: Kit<'_>,
     sdk_out: &Path,
     sdk_path: &Path,
     swift_target: &str,
@@ -480,7 +552,8 @@ fn ensure_exact_app_sdk(
     sdk_sources: &[PathBuf],
     release: bool,
 ) -> Result<PathBuf, String> {
-    let module_path = sdk_out.join("ExactApp.swiftmodule");
+    let name = kit.name("ExactApp");
+    let module_path = sdk_out.join(format!("{name}.swiftmodule"));
     let archive_path = sdk_out.join("libExactApp.a");
     let mut inputs = vec![
         abi_header.to_path_buf(),
@@ -500,20 +573,21 @@ fn ensure_exact_app_sdk(
     let meta_refs: Vec<&Path> = meta_owned.iter().map(PathBuf::as_path).collect();
     let sdk_str = sdk_path.to_string_lossy();
     let mode = if release { "release" } else { "debug" };
-    let stamp = fingerprint(&[swift_target, &sdk_str, mode], &meta_refs, &inputs)?;
+    let stamp = fingerprint(&[&name, swift_target, &sdk_str, mode], &meta_refs, &inputs)?;
     cached(
         &sdk_out.join("stamp"),
         &stamp,
         module_path.is_file() && archive_path.is_file(),
         || {
             let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.args([
                 "-warnings-as-errors",
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactApp",
+                &name,
                 "-emit-module-path",
             ])
             .arg(&module_path)
@@ -528,6 +602,7 @@ fn ensure_exact_app_sdk(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_types_module(
+    kit: Kit<'_>,
     types_out: &Path,
     sdk_out: &Path,
     sdk_path: &Path,
@@ -538,25 +613,31 @@ fn ensure_exact_types_module(
     release: bool,
 ) -> Result<PathBuf, String> {
     let types_swift = types_out.join("ExactTypes.swift");
-    let module_path = types_out.join("ExactTypes.swiftmodule");
+    let name = kit.name("ExactTypes");
+    let module_path = types_out.join(format!("{name}.swiftmodule"));
     let archive_path = types_out.join("libExactTypes.a");
     write_changed(&types_swift, types_src)?;
 
     let sdk_stamp = fs::read_to_string(sdk_out.join("stamp")).unwrap_or_default();
     let mode = if release { "release" } else { "debug" };
-    let stamp = fingerprint(&[swift_target, mode, &sdk_stamp, types_src], &[], &[])?;
+    let stamp = fingerprint(
+        &[&name, swift_target, mode, &sdk_stamp, types_src],
+        &[],
+        &[],
+    )?;
     cached(
         &types_out.join("stamp"),
         &stamp,
         module_path.is_file() && archive_path.is_file(),
         || {
             let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.args([
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactTypes",
+                &name,
                 "-I",
             ])
             .arg(sdk_out)
@@ -573,6 +654,7 @@ fn ensure_exact_types_module(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_packages_module(
+    kit: Kit<'_>,
     packages_out: &Path,
     sdk_out: &Path,
     sdk_path: &Path,
@@ -583,25 +665,31 @@ fn ensure_exact_packages_module(
     release: bool,
 ) -> Result<PathBuf, String> {
     let pkg_swift = packages_out.join("ExactPackages.swift");
-    let module_path = packages_out.join("ExactPackages.swiftmodule");
+    let name = kit.name("ExactPackages");
+    let module_path = packages_out.join(format!("{name}.swiftmodule"));
     let archive_path = packages_out.join("libExactPackages.a");
     write_changed(&pkg_swift, packages_src)?;
 
     let sdk_stamp = fs::read_to_string(sdk_out.join("stamp")).unwrap_or_default();
     let mode = if release { "release" } else { "debug" };
-    let stamp = fingerprint(&[swift_target, mode, &sdk_stamp, packages_src], &[], &[])?;
+    let stamp = fingerprint(
+        &[&name, swift_target, mode, &sdk_stamp, packages_src],
+        &[],
+        &[],
+    )?;
     cached(
         &packages_out.join("stamp"),
         &stamp,
         module_path.is_file() && archive_path.is_file(),
         || {
             let mut cmd = swiftc_base(sdk_path, swift_target, module_cache, c_include, release);
+            kit.apply(&mut cmd);
             cmd.args([
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactPackages",
+                &name,
                 "-I",
             ])
             .arg(sdk_out)

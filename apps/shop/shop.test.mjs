@@ -236,7 +236,7 @@ describe('shop publication', () => {
   beforeAll(async () => {
     out = mkdtempSync(join(tmpdir(), 'shop-publications-'));
     const seeded = join(out, 'seeded-app');
-    cpSync(app, seeded, {recursive: true});
+    cpSync(app, seeded, {recursive: true, filter: path => !path.endsWith('/.exact')});
     let contract = readFileSync(join(seeded, 'app.contract'), 'utf8');
     // The seed lets another reach of the end retry a failed page.
     for (const resource of ['collectionPages', 'searchPages']) {

@@ -219,19 +219,29 @@ impl<'a, R: Row> IntoIterator for &Rows<'a, R> {
 /// `bytes` must reference readable memory for `bytes.length` bytes for lifetime `'a`.
 #[inline]
 pub unsafe fn read_str_arg<'a>(bytes: &'a abi::Bytes) -> Result<&'a str, i32> {
+    let slice = unsafe { read_bytes_arg(bytes) }?;
+    core::str::from_utf8(slice).map_err(|_| ERR_UTF8)
+}
+
+/// # Safety
+/// The byte range must remain readable throughout the direct call.
+pub unsafe fn read_bytes_arg(bytes: &abi::Bytes) -> Result<&[u8], i32> {
     if bytes.length == 0 {
-        return Ok("");
+        return Ok(&[]);
     }
     if bytes.data.is_null() {
         return Err(ERR_INVALID);
     }
-    let slice = unsafe { core::slice::from_raw_parts(bytes.data, bytes.length) };
-    core::str::from_utf8(slice).map_err(|_| ERR_UTF8)
+    Ok(unsafe { core::slice::from_raw_parts(bytes.data, bytes.length) })
 }
 
 /// Converts an owned UTF-8 `String` into an `abi::View` owned by Exact until `drop_view`.
 #[inline]
 pub fn string_into_direct_view(text: String) -> abi::View {
+    bytes_into_direct_view(text.into_bytes())
+}
+
+pub fn bytes_into_direct_view(text: Vec<u8>) -> abi::View {
     if text.is_empty() {
         return abi::View {
             handle: 0,
@@ -241,7 +251,7 @@ pub fn string_into_direct_view(text: String) -> abi::View {
             },
         };
     }
-    let buf = std::sync::Arc::new(crate::table::SlabBuf::from_raw_bytes(text.into_bytes()));
+    let buf = std::sync::Arc::new(crate::table::SlabBuf::from_raw_bytes(text));
     crate::table::into_raw_view(buf)
 }
 

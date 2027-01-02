@@ -940,3 +940,36 @@ fn a_local_push_requirement_selects_only_registration_and_its_entitlement() {
         }
     }
 }
+
+#[test]
+fn dynamic_buttons_without_a_click_handler_link_the_refusal() {
+    let root = root().join("modules/packages/notifications/tests/compiled");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    for file in ["app.json", "app.rs"] {
+        fs::copy(root.join(file), app.join(file)).unwrap();
+    }
+    let entry = app.join("app.contract");
+    fs::write(&entry, "component App:\n  resource result = postReminder() as shape string\n  view:\n    text result\n").unwrap();
+    for target in ["ios", "macos"] {
+        let contract::PortCompiled::Ordinary(plan, _) =
+            contract::compile_path_ported_for_target(&entry, target).unwrap()
+        else {
+            panic!()
+        };
+        let packages = if target == "ios" {
+            ios(&plan, app)
+        } else {
+            macos(&plan, app)
+        }
+        .unwrap();
+        let sources = &packages.providers[0].sources;
+        assert!(
+            sources.iter().any(|p| p.ends_with("RefuseActions.swift")),
+            "{sources:?}"
+        );
+        assert!(!sources
+            .iter()
+            .any(|p| p.ends_with("NotificationActions.swift")));
+    }
+}

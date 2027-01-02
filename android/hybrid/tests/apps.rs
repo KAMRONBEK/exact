@@ -21,17 +21,51 @@ fn repo() -> PathBuf {
 }
 
 /// The app's compiled plan, compiled once per test binary.
-fn plan(app: &str) -> Result<Vec<u8>, String> {
+pub(super) fn plan(app: &str) -> Result<Vec<u8>, String> {
     type Plans = Mutex<HashMap<String, Result<Vec<u8>, String>>>;
     static PLANS: OnceLock<Plans> = OnceLock::new();
     let mut plans = PLANS.get_or_init(Plans::default).lock().unwrap();
     let compiled = plans.entry(app.into()).or_insert_with(|| {
-        let path = repo().join("apps").join(app).join("app.contract");
+        let staged;
+        let root = if app == "shop" {
+            staged = shop_wire_fixture();
+            staged.path().to_owned()
+        } else {
+            repo().join("apps").join(app)
+        };
+        let path = root.join("app.contract");
         contract::compile_path(&path)
             .map(|p| p.encode())
             .map_err(|e| format!("{e:?}"))
     });
     compiled.clone()
+}
+
+// These sessions test the Android wire without linking any app libraries.
+// The test answers the item-code call through the local wire itself.
+fn shop_wire_fixture() -> tempfile::TempDir {
+    let shop = repo().join("apps/shop");
+    let app = tempfile::tempdir().unwrap();
+    for file in std::fs::read_dir(&shop).unwrap() {
+        let file = file.unwrap();
+        let name = file.file_name();
+        if name == "app.json"
+            || name == "app.forma"
+            || file.path().extension().is_some_and(|ext| ext == "contract")
+        {
+            std::fs::copy(file.path(), app.path().join(name)).unwrap();
+        }
+    }
+    for module in ["modules/item-code", "modules/item-entry"] {
+        let path = app.path().join(module);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::copy(
+            shop.join(module).join("module.contract"),
+            path.join("module.contract"),
+        )
+        .unwrap();
+    }
+    app
 }
 
 fn data(app: &str, file: &str) -> Vec<u8> {

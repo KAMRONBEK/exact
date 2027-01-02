@@ -36,6 +36,7 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
   var asked: (@Sendable () -> Void)?
   var prompts = 0
   var lasting = false
+  var scheduled: UNCalendarNotificationTrigger?
   var actionOwner: UInt64?
   var destination: String?
   var bodies: [String] = []
@@ -48,6 +49,7 @@ final class Center: ExactNotificationCenter, NotificationCategories, @unchecked 
   func add(_ request: UNNotificationRequest) async throws {
     lock.withLock {
       lasting = [exactAppReminder("r1"), exactAppReminder("gate")].contains(request.identifier) && request.trigger == nil
+      scheduled = request.trigger as? UNCalendarNotificationTrigger
       actionOwner = request.content.userInfo["exact.actionOwner"] as? UInt64
       destination = request.content.userInfo["exact.tapUrl"] as? String
       category = request.content.categoryIdentifier
@@ -267,9 +269,12 @@ struct Probe {
     for id in [UNNotificationDefaultActionIdentifier, UNNotificationDismissActionIdentifier] {
       await refuses { try await contract("Where?", ask: true, id: id) }
     }
-    await refuses { try await contract("Where?", ask: true, path: "/") }
-    await refuses { try await contract("Where?", ask: true, at: 2_000_000_000_000) }
-    await refuses { try await contract("Where?", ask: true, daily: "08:30") }
+    await refuses { try await contract("Where?", ask: true, at: 2_000_000_000_000, daily: "08:30") }
+    try! await contract("Where did you find it?", ask: false, path: "/imports/42", daily: "08:30")
+    precondition(center.scheduled?.repeats == true && center.scheduled?.dateComponents.hour == 8)
+    precondition(center.destination == "/imports/42" && !center.category.isEmpty)
+    try! await contract("Where did you find it?", ask: false, path: "/imports/42", at: 2_000_000_000_000)
+    precondition(center.destination == "/imports/42" && !center.category.isEmpty)
     for ask in [false, true] {
       try! await contract("Where did you find it?", ask: ask)
       precondition(center.actionOwner == 7, "missing scheduling session")
@@ -400,12 +405,6 @@ fn ios_tap_reaches_a_session_delivered_right_after_initialization() {
     assert_eq!(run_probe(ADAPTER, "real"), Ok(()));
 
     for (tag, original, replacement, expected) in [
-        (
-            "timed-actions",
-            "args.at == nil, args.daily == nil, args.tapUrl == nil",
-            "args.daily == nil, args.tapUrl == nil",
-            "accepted invalid reminder actions",
-        ),
         (
             "owner",
             r#"content.userInfo["exact.actionOwner"] = sessionId"#,

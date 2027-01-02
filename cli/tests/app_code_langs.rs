@@ -995,3 +995,363 @@ component App:
         );
     }
 }
+
+fn equal_names(lang: exact_library_build::Language, source: &str) {
+    if !exact_library_build::test_compiler(lang) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.cards","name":"Cards"},"packages":["local/deck","local/hand"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use deal as firstCard from "local/deck"
+use deal as nextCard from "local/hand"
+component App:
+  resource first = firstCard() as shape string
+  resource second = nextCard() as shape string
+  view:
+    column:
+      text first testId="one"
+      text second testId="two"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "each library calls its own helper":
+  expect text "one" == "Deck 31"
+  expect text "two" == "Hand 42"
+"#,
+    )
+    .unwrap();
+    for (name, value) in [("deck", "Deck 31"), ("hand", "Hand 42")] {
+        let module = app.join("modules").join(name);
+        fs::create_dir_all(&module).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        fs::write(module.join(lang.file_name()), source.replace("CARD", value)).unwrap();
+    }
+    assert_all_tests_passed(&exact(&["test"], app), lang.file_name());
+    if lang == exact_library_build::Language::Kotlin {
+        let path = app.join("modules/deck/app.kt");
+        let broken = source.replace(" = cards()", " = missingCall()");
+        fs::write(&path, &broken).unwrap();
+        let line = broken
+            .lines()
+            .position(|line| line.contains("missingCall"))
+            .unwrap()
+            + 1;
+        let result = exact(&["test"], app);
+        let why = format!("{:?}", result.findings).replace("\\", "/");
+        assert!(
+            why.contains(&format!("modules/deck/app.kt:{line}:")) && !why.contains("/scoped/"),
+            "{why}"
+        );
+    }
+}
+
+#[test]
+#[ignore = "compiles two Zig modules"]
+fn equal_names_zig() {
+    equal_names(
+        exact_library_build::Language::Zig,
+        r#"const exact = @import("exact_app");
+pub const exact_sources = .{"deal"};
+pub fn cards() []const u8 { return "CARD"; }
+pub const App = struct {
+    pub fn deal(_: *App, call: *exact.Call) void {
+        call.answer(cards());
+    }
+};
+"#,
+    );
+}
+
+#[test]
+#[ignore = "compiles two Laser S modules"]
+fn equal_names_laser() {
+    equal_names(
+        exact_library_build::Language::Laser,
+        r#"use exact_app
+use exact_types
+
+const EXACT_SOURCES = "deal"
+
+record App:
+	_unused: u32
+
+fn cards(call: u64):
+	answer_deal(call, "CARD")
+
+fn deal(edit app: App, call: u64):
+	cards(call)
+"#,
+    );
+}
+
+#[test]
+#[ignore = "compiles two Blood modules"]
+fn equal_names_blood() {
+    equal_names(
+        exact_library_build::Language::Blood,
+        r#"namespace app
+pub const EXACT_SOURCES: str = "deal"
+pub struct App { pub unused: u32 }
+pub fn app_init() -> App { App { unused: 0 } }
+pub fn cards() -> str { "CARD" }
+pub fn deal(mut app: App, call: exact.Call) needs { exact.Host } {
+    exact_types.answer_deal(call, cards())
+}
+"#,
+    );
+}
+
+#[test]
+#[ignore = "compiles two Swift modules"]
+fn equal_names_swift() {
+    if !exact_library_build::test_compiler(exact_library_build::Language::Swift) {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.cards","name":"Cards"},"packages":["local/deck","local/hand"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"use Card as DeckCard, draw as one from "local/deck"
+use Card as HandCard, draw as two from "local/hand"
+component App:
+  resource a = one() as shape DeckCard
+  resource b = two() as shape HandCard
+  view:
+    text `${a.rank} ${b.suit}` testId="n"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "both":
+  expect text "n" == "Deck Hand"
+"#,
+    )
+    .unwrap();
+    for (module, field, value) in [("deck", "rank", "Deck"), ("hand", "suit", "Hand")] {
+        let dir = app.join("modules").join(module);
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join("module.contract"),
+            format!("type Card = {{ {field}: string }}\nmodule:\n  read draw() -> Card\n"),
+        )
+        .unwrap();
+        fs::write(
+            dir.join("app.swift"),
+            format!(
+                r#"import ExactApp
+import ExactTypes
+
+func cards() -> Any {{ Card({field}: "{value}") }}
+
+final class Game {{
+  func draw() -> Card {{ cards() as! Card }}
+}}
+
+let exactApp = exactExport(Game.self, "draw")
+"#
+            ),
+        )
+        .unwrap();
+    }
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_exact"))
+        .current_dir(app)
+        .arg("test")
+        .output()
+        .unwrap();
+    let log = format!(
+        "{}{}",
+        String::from_utf8_lossy(&output.stdout),
+        String::from_utf8_lossy(&output.stderr)
+    );
+    assert!(
+        output.status.success()
+            && log.contains("1 tests, 0 failed")
+            && !log.contains("implemented in both"),
+        "{log}"
+    );
+}
+
+#[test]
+#[ignore = "compiles two Kotlin modules"]
+fn equal_names_kotlin() {
+    equal_names(
+        exact_library_build::Language::Kotlin,
+        r#"import exact.app.*
+
+fun cards(): String = "CARD"
+
+class Hand {
+    fun deal(): String = cards()
+}
+
+val exactApp = exactExport(::Hand, "deal")
+"#,
+    );
+}
+
+#[test]
+#[ignore = "builds and calls two Rust libraries on the host and on the web"]
+fn namespace_and_named_imports_reach_distinct_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"dev.exact.names","name":"Names"},"packages":["local/deck","local/hand"]}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"component App:
+  resource result = scores() as shape string else empty()
+  view:
+    text result testId="scores"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.test.contract"),
+        r#"test "both scores":
+  expect text "scores" == "Deck 31 Hand 42"
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.ts"),
+        r#"import * as deck from "exact:app/local/deck"
+import { score as hand } from "exact:app/local/hand"
+export function scores(): string { return "Deck " + deck.score() + " Hand " + hand() }
+"#,
+    )
+    .unwrap();
+    for (name, value) in [("deck", "31"), ("hand", "42")] {
+        let module = app.join("modules").join(name);
+        fs::create_dir_all(&module).unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read value() -> number\n",
+        )
+        .unwrap();
+        fs::write(
+            module.join("app.rs"),
+            r#"#[derive(Default)]
+struct App;
+exact_app::export!(App: value; score);
+impl App {
+    async fn value(&self) -> Result<f64, exact_app::Error> { Ok(score()) }
+}
+fn score() -> f64 { POINTS.0 }
+"#
+            .replace("POINTS", value),
+        )
+        .unwrap();
+    }
+    for args in [&["test"][..], &["test", "web"]] {
+        assert_all_tests_passed(&exact(args, app), &args.join(" "));
+    }
+}
+
+#[path = "app_code_streams.rs"]
+mod streams;
+
+#[cfg(all(windows, target_env = "msvc"))]
+#[test]
+#[ignore = "starts two Windows hosts on private desktops"]
+fn msvc_accepts_rust_and_swift_beside_c() {
+    use exact_library_build::Language;
+    for (lang, source) in [
+        (
+            Language::Rust,
+            r#"#[derive(Default)]
+struct Game;
+exact_app::export!(Game: player);
+impl Game {
+    async fn player(&self) -> Result<String, exact_app::Error> {
+        Ok("Player 17".into())
+    }
+}
+"#,
+        ),
+        (
+            Language::Swift,
+            r#"import ExactApp
+
+final class Game {
+  func player() -> String { "Player 17" }
+}
+
+let exactApp = exactExport(Game.self, "player")
+"#,
+        ),
+    ] {
+        if !exact_library_build::test_compiler(lang) {
+            continue;
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let app = dir.path();
+        let module = app.join("modules/deck");
+        fs::create_dir_all(&module).unwrap();
+        fs::write(
+            app.join("app.json"),
+            r#"{"app":{"id":"dev.exact.cards","name":"Cards"},"packages":["local/deck"]}"#,
+        )
+        .unwrap();
+        fs::write(
+            module.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        fs::write(
+            module.join("app.c"),
+            r#"#include "exact_types.h"
+typedef struct { int unused; } App;
+static void deal(App *app, exact_call *call) {
+    exact_answer_deal(call, (exact_str){(const uint8_t*)"Deck 31", 7});
+}
+EXACT_EXPORT(App, deal);
+"#,
+        )
+        .unwrap();
+        fs::write(app.join(lang.file_name()), source).unwrap();
+        fs::write(
+            app.join("app.contract"),
+            r#"use deal from "local/deck"
+component App:
+  resource name = player() as shape string
+  resource first = deal() as shape string
+  view:
+    column:
+      text name testId="name"
+      text first testId="first"
+"#,
+        )
+        .unwrap();
+        fs::write(
+            app.join("app.test.contract"),
+            r#"test "both libraries":
+  expect text "name" == "Player 17"
+  expect text "first" == "Deck 31"
+"#,
+        )
+        .unwrap();
+        assert_all_tests_passed(&exact(&["test", "windows"], app), lang.file_name());
+    }
+}

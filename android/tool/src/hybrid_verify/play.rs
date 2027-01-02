@@ -14,13 +14,6 @@ pub fn check_play_input(stage: &Path) -> Result<()> {
     reject_if!(dex.contains(crate::app_code::DEV_CLASS) =>
         "Play cannot take an app that loads edited code");
     let kotlin = check_play_providers(stage, &dex)?;
-    library::check_stage(stage, &plan, &dex, |entry| {
-        let library = stage.join(entry);
-        Ok([
-            sdk.dynamic_section(&library, &format!("read {entry} dynamic section"))?,
-            sdk.dynamic_exports(&library, &format!("read {entry} dynamic exports"))?,
-        ])
-    })?;
     let receipt = stage.join(KEEP);
     let receipt = receipt
         .exists()

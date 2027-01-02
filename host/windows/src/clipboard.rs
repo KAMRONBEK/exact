@@ -621,9 +621,7 @@ impl ClipboardService {
                 url.to_owned(),
             )
         } else {
-            let (html, text) =
-                exact_pkg_clipboard::rich_html(field("html").unwrap_or_default(), field("text"))
-                    .map_err(|e| e.code())?;
+            let (html, text) = exact_pkg_clipboard::desktop_html(args)?;
             (Some(html), text)
         };
         let chunks = std::iter::once(text.as_str());

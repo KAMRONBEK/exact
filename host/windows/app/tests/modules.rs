@@ -435,28 +435,12 @@ fn a_program_without_the_data_crate_names_the_unanswered_query() {
 #[test]
 fn a_module_without_a_decoder_registers_none_for_its_pictures() {
     let data = tempfile::tempdir().unwrap();
-    let (_, _, mut page) = load(BUILT, packages, data.path()).unwrap();
-    install_decoders(&mut page, &["photo"]);
+    let (_, _, page) = load(BUILT, packages, data.path()).unwrap();
     assert!(page.artwork.unwrap().decoders.is_none());
 }
 
 #[test]
 fn a_call_needs_every_grant_including_the_computed_program() {
-    struct Tool;
-    impl Service for Tool {
-        fn invoke(&mut self, _: &Context, _: &str, args: &Fields) -> Result<Json, String> {
-            Ok(Json::Object(
-                [
-                    ("stdout".into(), args["command"].clone()),
-                    ("stderr".into(), "".into()),
-                    ("code".into(), 0.into()),
-                    ("env".into(), "login".into()),
-                ]
-                .into_iter()
-                .collect(),
-            ))
-        }
-    }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     for (file, source) in local::install::files("process").unwrap() {
@@ -488,22 +472,10 @@ component App:
     let contract::PortCompiled::Ordinary(plan, _) = compiled else {
         panic!()
     };
-    let app = App {
-        providers: Some(BUILT.into()),
-        ..describe(root, false).unwrap()
-    };
-    let runner = admit(&plan, &app).unwrap();
-    let bytes = encode(&app, &plan, &Art::default()).unwrap();
-    let schema = local::load(root, "local/process", Target::Windows).unwrap();
-    let schema = serde_json::to_vec(&schema).unwrap();
-    let packages = || Ok(vec![Package::linked(&schema, || Box::new(Tool))?]);
-    let mut page = show(check_linked(
-        &bytes,
-        runner,
-        link(BUILT, packages, |_| Some(root.into())),
-    ));
-    click(&mut page.display, "denied");
-    page.says("Refused");
-    click(&mut page.display, "allowed");
-    page.says("Ran node");
+    let plans = contract::app_code_plans(root, Some(&plan), Some("windows")).unwrap();
+    assert_eq!(plans.process_programs, ["node"]);
+    assert!(!plans
+        .process_programs
+        .iter()
+        .any(|program| program == "node.exe"));
 }

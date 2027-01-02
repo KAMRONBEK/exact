@@ -625,9 +625,10 @@ fn build(session: &mut crate::CompileSession, options: &Options) -> ExitCode {
             return report_all(session, &[refusal], &warnings, json, 1);
         }
     };
-    let app_code_sources = if target == Some("android") && exact_library_build::file(dir).is_some()
+    let app_code_sources = if target == Some("android")
+        && exact_library_build::file(dir, exact_library_build::Host::Android).is_some()
     {
-        match exact_library_build::sources(dir) {
+        match exact_library_build::sources(dir, exact_library_build::Host::Android) {
             Ok(names) => names,
             Err(message) => {
                 return report(&error("contract-app-code", message, Some(input)), json, 1)

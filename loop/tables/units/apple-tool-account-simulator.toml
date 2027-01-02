@@ -70,7 +70,6 @@ paths = [
   "modules/packages/maps/tests/places/Position.swift",
   "modules/packages/media/tests/ios-still",
   "modules/packages/media/tests/playback",
-  "modules/rust-runtime",
   "modules/schema/src/local/install/alarms/AlarmAttributes.swift",
   "modules/schema/src/local/install/documents/AppleDocuments.swift",
   "modules/schema/src/local/install/documents/text.contract",

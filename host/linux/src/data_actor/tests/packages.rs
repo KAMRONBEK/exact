@@ -81,7 +81,6 @@ fn metered(
     let package = Package {
         schema,
         open: Box::new(move || Box::new(Meter(entered, held))),
-        library: None,
     };
     let grants = SessionGrants::default();
     let mut calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();

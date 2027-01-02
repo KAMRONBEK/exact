@@ -1,6 +1,7 @@
 //! Compile the app's Rust sources for the worker of a page that calls them (LLP 1185.002 D4).
 use exact_js_ts_build::{BuildError, RustModule};
-use exact_module_schema::local::rust::{lock_folder, web::MEMORY};
+use exact_module_schema::local::rust::lock_folder;
+pub(crate) const MEMORY: u64 = 256 << 20;
 use exact_plan::{Plan, TypeKind, TypesId};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

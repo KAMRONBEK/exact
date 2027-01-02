@@ -205,7 +205,7 @@ mod tests {
 
         for (file, name, delayed) in [
             ("surface.dll", "VCRUNTIME140.dll", false),
-            ("exact_module_meter.dll", "Msvcp140_1.DLL", true),
+            ("exact_app_code.dll", "Msvcp140_1.DLL", true),
             ("exact_app_code.dll", "vcruntime140_1.dll", false),
             ("Meter.exe", "CONCRT140.dll", true),
             ("exact_app_code.dll", "UCRTBASED.dll", false),

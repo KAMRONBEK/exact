@@ -120,9 +120,9 @@ pub fn zig_types_source(app: &Path, plans: &ContractPlans) -> Result<String, Str
 }
 
 fn render_zig_pair(app: &Path, plans: &ContractPlans) -> Result<(String, String), String> {
-    let zig_path = app.join(Language::Zig.file_name());
+    let zig_path = crate::entry_path(app, Language::Zig);
     let text = fs::read_to_string(&zig_path).map_err(|e| format!("{}: {e}", zig_path.display()))?;
-    let decl = direct_zig::parse_zig_export_header(&text)?;
+    let decl = direct_zig::parse_zig_export_header(&text)?.for_entry(&zig_path);
     let direct_surface = direct::inspect_lang(app, Language::Zig)?;
     codegen_zig::generate_zig_files(plans, &decl, &direct_surface)
 }
@@ -198,7 +198,7 @@ struct ZigGenPaths {
 }
 
 impl Package<'_> {
-    fn prepare_zig_gen(&self, out_dir: &Path) -> Result<ZigGenPaths, String> {
+    fn prepare_zig_gen(&self, out_dir: &Path, symbol: &str) -> Result<ZigGenPaths, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.zig requires compiled Contract plans for exact_types.zig.".to_owned()
         })?;
@@ -208,9 +208,13 @@ impl Package<'_> {
         let types_path = gen_dir.join("exact_types.zig");
         let entry_path = gen_dir.join("exact_entry.zig");
         write_changed(&types_path, &types_zig)?;
-        write_changed(&entry_path, &entry_zig)?;
+        write_changed(
+            &entry_path,
+            &entry_zig.replace(crate::Language::Zig.entry_symbol(), symbol),
+        )?;
 
-        let used = crate::codegen_packages::used_packages(self.app, Some(plans));
+        let used =
+            crate::codegen_packages::used_packages(self.app, crate::Language::Zig, Some(plans));
         let pkg_zig = crate::codegen_packages::render_packages_zig(&used)?;
         let packages_zig_path = gen_dir.join("exact_packages.zig");
         write_changed(&packages_zig_path, &pkg_zig)?;
@@ -429,7 +433,7 @@ impl Package<'_> {
         let cache_dir = self.work.join("zig/cache");
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
-        let gen = self.prepare_zig_gen(&out_dir)?;
+        let gen = self.prepare_zig_gen(&out_dir, crate::Language::Zig.entry_symbol())?;
         let cfg = code_config::load(self.app, "zig", self.target)?;
         let deps = resolve_zig_libraries(&cfg, self.target)?;
         let source = source
@@ -480,7 +484,12 @@ impl Package<'_> {
         Ok(path)
     }
 
-    pub(crate) fn build_zig(&self, source: &Path, release: bool) -> Result<Built, String> {
+    pub(crate) fn build_zig(
+        &self,
+        source: &Path,
+        release: bool,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let zig = find_zig(self.env)?;
         let ztarget = zig_target(self.target, self.env)?;
         let is_wasm = self.target.starts_with("wasm32");
@@ -490,7 +499,7 @@ impl Package<'_> {
         fs::create_dir_all(&out_dir).map_err(|e| format!("{}: {e}", out_dir.display()))?;
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
 
-        let gen = self.prepare_zig_gen(&out_dir)?;
+        let gen = self.prepare_zig_gen(&out_dir, symbol)?;
         let bridge_objs = self.compile_zig_c_bridge(&zig, &out_dir, &gen, release, &cache_dir)?;
         let cfg = code_config::load(self.app, "zig", self.target)?;
         let deps = resolve_zig_libraries(&cfg, self.target)?;

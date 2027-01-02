@@ -585,8 +585,11 @@ struct InstalledAppCode {
     code: String,
 }
 
-pub(super) fn direct_fingerprint(app: &Path) -> Result<Vec<(String, String)>, String> {
-    let mut sigs: Vec<_> = app_code::direct::inspect(app)?
+pub(super) fn direct_fingerprint(
+    app: &Path,
+    host: exact_library_build::Host,
+) -> Result<Vec<(String, String)>, String> {
+    let mut sigs: Vec<_> = app_code::direct::inspect(app, host)?
         .functions
         .into_iter()
         .map(|f| {
@@ -778,17 +781,20 @@ impl IosRunner {
         let changed = inputs.changed()?;
         let (sim, installed) = (self.active_sim.clone()?, self.installed.as_ref()?);
         let only_code = changed.iter().all(|path| self.code_files.contains(path));
-        if !only_code || changed.is_empty() || app_code::file(&self.app).is_none() {
+        if !only_code
+            || changed.is_empty()
+            || app_code::file(&self.app, exact_library_build::Host::Ios).is_none()
+        {
             return None;
         }
         self.launched_pid.filter(|pid| pid_alive(*pid))?;
         let refused = |why| Some(Err(exact_apple_tool::Failure::check(why)));
-        match app_code::sources(&self.app) {
+        match app_code::sources(&self.app, exact_library_build::Host::Ios) {
             Ok(sources) if sources == installed.sources => {}
             Ok(_) => return None,
             Err(why) => return refused(why),
         }
-        match direct_fingerprint(&self.app) {
+        match direct_fingerprint(&self.app, exact_library_build::Host::Ios) {
             Ok(direct) if direct == installed.direct => {}
             Ok(_) => return None,
             Err(why) => return refused(why),
@@ -1084,8 +1090,8 @@ impl IosRunner {
             .filter(|_| bundle.join(app_code::IOS_BUNDLED).is_file())
             .and_then(|pub_| {
                 let container = interactive::app_container(&sim, &identifier).ok()?;
-                let sources = app_code::sources(&self.app).ok()?;
-                let direct = direct_fingerprint(&self.app).ok()?;
+                let sources = app_code::sources(&self.app, exact_library_build::Host::Ios).ok()?;
+                let direct = direct_fingerprint(&self.app, exact_library_build::Host::Ios).ok()?;
                 let code = fs::read(bundle.join(app_code::IOS_BUNDLED)).ok()?;
                 Some(InstalledAppCode {
                     container,

@@ -2458,7 +2458,7 @@ windows = { status = "works", tests = ["host/windows/tests/desktop_services.rs::
 [[capability]]
 id = "files"
 name = "App folders, picked files, assets, and watch"
-summary = "Discover app folders, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web."
+summary = "Discover app folders and module data under modules/<slug> for local packages or modules/@exact/<slug> for installed packages, open user-picked files across launches, read bundled assets, run blocking I/O off the turn thread, watch paths for changes, and use OPFS private storage on the web."
 grant = "none"
 suite = true
 
@@ -3621,7 +3621,7 @@ windows = { status = "refused", sentence = "Windows does not declare iOS BGTaskS
 [[capability]]
 id = "modules"
 name = "Modules and Rust query crates"
-summary = "Combine app code with native modules, rust.module.package query crates, host.macos.store, and web modules app-sources."
+summary = "Build a declared provider beside the app library. Each provider has its own state, entry and dependencies."
 grant = "none"
 suite = false
 
@@ -3640,7 +3640,7 @@ linux = { status = "works", tests = ["cli/src/ops/linux/app_code.rs::app_rs_comb
 windows = { status = "works", tests = ["cli/src/ops/windows/providers/tests.rs::seeded_app_ts_calls_a_module_that_carries_bytes"] }
 
 [capability.cells.rust]
-hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
+hostless = { status = "works", tests = ["contract/cli/tests/it/modules/compiled.rs::two_rust_providers_link_beside_the_apps_own_library", "cli/tests/app_code_suite.rs::hostless_compiled_app_code_features_direct_caching_and_refusals"] }
 macos = { status = "works", tests = ["host/macos/tests/app_code_combine.rs::macos_builds_and_runs_app_rs_with_collections_data_actor_delivery_and_store", "host/macos/src/calls_tests.rs::app_rs_combines_with_store_and_delivery_and_refuses_store_overlap"] }
 ios = { status = "works", tests = ["apple/tool/src/build/app_code_tests.rs::check_ios_allows_combined_features_and_checks_source_ownership"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_tests.rs::watch_accepts_compiled_app_code_with_http_grants_and_refuses_conflicts"] }
@@ -4023,6 +4023,107 @@ linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotl
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 
 [[capability]]
+id = "process"
+name = "Start a desktop process"
+summary = "Start a child with the native language’s process API and wait off the turn thread. The Rust platform program in app-library/suite/platform checks its exit status."
+grant = "none"
+suite = false
+
+[[capability.limit]]
+name = "Process authority"
+reason = "Native code has the app’s OS permissions. The installed process module checks process.run before starting a command for a Contract caller. A browser page cannot launch a desktop program."
+
+[capability.cells.ts]
+hostless = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+macos = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+windows = { status = "refused", sentence = "The script runtime has no native process API. Use the process module on desktop." }
+
+[capability.cells.rust]
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+macos = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+windows = { status = "works", tests = ["cli/tests/app_code_suite.rs::unified_suite_runs_every_works_cell_and_verifies_every_gap_still_fails"] }
+
+[capability.cells.c]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.cpp]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.zig]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.laser]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.blood]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.swift]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[capability.cells.kotlin]
+hostless = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+macos = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+ios = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+watchos = { status = "refused", sentence = "The system sandbox does not let an app start a desktop command." }
+android = { status = "gap", date = "2027-01-01", reason = "Launching a packaged executable under Android app permissions has no suite check." }
+web = { status = "refused", sentence = "A browser page cannot start a local process." }
+linux = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+windows = { status = "gap", date = "2027-01-01", reason = "The suite has no child exit status check for this language on this host." }
+
+[[capability]]
 id = "platform"
 name = "Platform handles on the main thread"
 summary = "Run a closure on the host main thread with borrowed OS handles (Activity/Application/JavaVM on Android, UIWindowScene/UIWindow/UIViewController on iOS, NSWindow on macOS, HWND on Windows, GtkWindow on Linux)."
@@ -4130,7 +4231,7 @@ windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_ko
 [[capability]]
 id = "streams"
 name = "Streams to a screen"
-summary = "Answer a Contract resource as a latest-value or every-value stream from any thread, delivering tables without copying and bytes by borrowed handle into base64 string resources."
+summary = "Answer a Contract resource from any thread using latest-value coalescing, lossless delivery, or a bounded queue in Rust, Swift or Kotlin that drops the oldest pending sample, delivering tables without copying and bytes by borrowed handle into base64 string resources."
 grant = "none"
 suite = true
 
@@ -4209,7 +4310,7 @@ linux = { status = "works", tests = ["host/linux/tests/app_code.rs::linux_sessio
 windows = { status = "works", tests = ["host/windows/tests/app_code.rs::windows_session_runs_step5c_app_rs_and_app_c"] }
 
 [capability.cells.swift]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::recent_provider_retains_newest_sample"] }
 macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5c_packages_platform_cancel_streams_and_refresh", "apple/src/library_services_step5c_tests.rs::apple_host_step5c_packages_platform_streams_and_refresh"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
@@ -4219,7 +4320,7 @@ linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotl
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct"] }
 
 [capability.cells.kotlin]
-hostless = { status = "works" }
+hostless = { status = "works", tests = ["cli/tests/app_code_suite.rs::recent_provider_retains_newest_sample"] }
 macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.rs::kotlin_native_macos_cinterop_direct_tables_and_warm_dev_edits", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }

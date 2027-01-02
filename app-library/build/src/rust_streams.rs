@@ -135,10 +135,10 @@ impl Scan<'_> {
                     continue;
                 }
                 if let Some((_, items)) = &m.content {
-                    let child_dir = dir.map(|p| p.join(m.ident.to_string()));
+                    let child_dir = dir.zip(paths).map(|(d, p)| module_paths(m, d, p).1);
                     self.visit(items, &child, child_dir.as_deref(), child_dir.as_deref());
                 } else if let (Some(dir), Some(paths)) = (dir, paths) {
-                    let Some(path) = module_path(m, dir, paths) else {
+                    let (Some(path), sub) = module_paths(m, dir, paths) else {
                         continue;
                     };
                     if !self.visiting.insert(path.clone()) {
@@ -148,7 +148,6 @@ impl Scan<'_> {
                         .ok()
                         .and_then(|s| syn::parse_file(&s).ok())
                     {
-                        let sub = module_dir(&path);
                         self.visit(&file.items, &child, Some(&sub), path.parent());
                     }
                     self.visiting.remove(&path);
@@ -209,42 +208,49 @@ impl Scan<'_> {
     }
 }
 
-pub(crate) fn module_dir(path: &Path) -> PathBuf {
-    let mut dir = path.parent().unwrap_or(Path::new("")).to_owned();
-    if !matches!(
-        path.file_name().and_then(|s| s.to_str()),
-        Some("mod.rs" | "app.rs")
-    ) {
-        dir.push(path.file_stem().unwrap_or_default());
-    }
-    dir
+/// The file named by `path = "..."`.
+pub(crate) fn path_value(meta: &Meta) -> Option<String> {
+    let Meta::NameValue(pair) = meta else {
+        return None;
+    };
+    let syn::Expr::Lit(syn::ExprLit {
+        lit: syn::Lit::Str(s),
+        ..
+    }) = &pair.value
+    else {
+        return None;
+    };
+    pair.path.is_ident("path").then(|| s.value())
 }
 
-pub(crate) fn module_path(m: &syn::ItemMod, dir: &Path, paths: &Path) -> Option<PathBuf> {
-    let explicit = m.attrs.iter().find_map(|attr| {
-        if !attr.path().is_ident("path") {
-            return None;
-        }
-        let Meta::NameValue(pair) = &attr.meta else {
-            return None;
-        };
-        let syn::Expr::Lit(syn::ExprLit {
-            lit: syn::Lit::Str(s),
-            ..
-        }) = &pair.value
-        else {
-            return None;
-        };
-        Some(paths.join(s.value()))
-    });
-    let name = m.ident.to_string();
-    let path = explicit.unwrap_or_else(|| {
-        let file = dir.join(format!("{name}.rs"));
-        if file.is_file() {
-            file
-        } else {
-            dir.join(name).join("mod.rs")
-        }
-    });
-    path.canonicalize().ok().filter(|p| p.is_file())
+/// An ordinary child of foo.rs lives under foo/. A path attribute starts beside foo.rs.
+pub(crate) fn module_paths(
+    m: &syn::ItemMod,
+    dir: &Path,
+    paths: &Path,
+) -> (Option<PathBuf>, PathBuf) {
+    let explicit = m
+        .attrs
+        .iter()
+        .find_map(|attr| path_value(&attr.meta))
+        .map(|name| paths.join(name));
+    let child = dir.join(m.ident.to_string().trim_start_matches("r#"));
+    if m.content.is_some() {
+        return (None, explicit.unwrap_or(child));
+    }
+    let (file, sub) = if let Some(path) = explicit {
+        let sub = path.parent().unwrap_or(paths).to_owned();
+        (path, sub)
+    } else {
+        let file = child.with_extension("rs");
+        (
+            if file.is_file() {
+                file
+            } else {
+                child.join("mod.rs")
+            },
+            child,
+        )
+    };
+    (file.canonicalize().ok().filter(|p| p.is_file()), sub)
 }

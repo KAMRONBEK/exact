@@ -83,15 +83,6 @@ fn a_linked_module_stays_in_the_workspace() {
     symlink("../../../../outside/meter/web/index.mjs", &entry).unwrap();
     refused(&scan, "expected a regular file or directory");
 
-    // Cargo names a crate by its real place.
-    fs::remove_file(&entry).unwrap();
-    files.file("work/shared/meter/rust/lib.rs", "");
-    let error = load(&scan, "local/meter", Target::Ios).unwrap_err();
-    assert!(
-        error.contains("provider in rust/ cannot be a link"),
-        "{error}"
-    );
-
     // `App` reuses one folder in each thread.
     drop(files);
 

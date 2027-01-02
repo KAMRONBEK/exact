@@ -241,22 +241,22 @@ bool dispatch(
     return true;
 }
 
-const char *const RULES_SRCS[] = {
-    "rules open and keep",
-    "rules read kept",
-    "rules two socket readers",
-    "rules two reply readers",
-    "rules stopped read",
-    "rules read in time",
-    "rules refused upload",
-    "rules closed upload",
-    "rules package bytes",
-    "rules package events",
-    "rules stopped event",
-    "rules http error",
-    "rules socket error",
-    "rules transfer error",
-    "rules transfer notice",
+const exact_source_export_ RULES_SRCS[] = {
+    { "rules open and keep", "" },
+    { "rules read kept", "" },
+    { "rules two socket readers", "" },
+    { "rules two reply readers", "" },
+    { "rules stopped read", "" },
+    { "rules read in time", "" },
+    { "rules refused upload", "" },
+    { "rules closed upload", "" },
+    { "rules package bytes", "" },
+    { "rules package events", "" },
+    { "rules stopped event", "" },
+    { "rules http error", "" },
+    { "rules socket error", "" },
+    { "rules transfer error", "" },
+    { "rules transfer notice", "" },
 };
 
 void *rules_open(const exact_host *host) {

@@ -631,20 +631,26 @@ static inline exact_view exact_slab_buf_into_direct_view_(exact_slab_buf_ *b) {
     return v;
 }
 
-static inline bool exact_str_into_direct_view_(exact_str s, exact_view *out) {
+static inline bool exact_bytes_into_direct_view_(exact_bytes s, exact_view *out) {
     if (!out) return false;
-    if (s.len == 0) {
+    if (s.length == 0) {
         out->handle = 0;
         out->bytes.data = NULL;
         out->bytes.length = 0;
         return true;
     }
-    if (!s.data || !exact_utf8_valid_((const uint8_t *)s.data, s.len)) return false;
-    exact_slab_buf_ *buf = exact_slab_buf_alloc_(s.len);
+    if (!s.data) return false;
+    exact_slab_buf_ *buf = exact_slab_buf_alloc_(s.length);
     if (!buf) return false;
-    memcpy(buf->bytes, s.data, s.len);
+    memcpy(buf->bytes, s.data, s.length);
     *out = exact_slab_buf_into_direct_view_(buf);
     return true;
+}
+
+static inline bool exact_str_into_direct_view_(exact_str s, exact_view *out) {
+    exact_bytes b = { (const uint8_t *)s.data, s.len };
+    if (s.len && (!s.data || !exact_utf8_valid_(b.data, b.length))) return false;
+    return exact_bytes_into_direct_view_(b, out);
 }
 
 static inline void exact_drop_view_impl_(uint64_t handle) {
@@ -751,9 +757,14 @@ static inline void exact_http_req_free(exact_http_req *req) {
 }
 
 /* --- Export encoder (sources + direct functions with SHA-256 type digests) --- */
+typedef struct {
+    const char *name;
+    const char *policy;
+} exact_source_export_;
+
 static inline void exact_app_encode_exports_all_(
     exact_library *lib,
-    const char *const *sources, uint32_t source_count,
+    const exact_source_export_ *sources, uint32_t source_count,
     const char *const *fn_names, const char *const *fn_digests,
     const exact_direct_fn *fn_ptrs, uint32_t fn_count
 ) {
@@ -763,8 +774,8 @@ static inline void exact_app_encode_exports_all_(
     for (uint32_t i = 0; i < source_count; i++) {
         exact_val_w_list(&b, 3u);
         exact_val_w_f64(&b, (double)EXACT_EXPORT_SOURCE);
-        exact_val_w_cstr(&b, sources[i]);
-        exact_val_w_cstr(&b, "");
+        exact_val_w_cstr(&b, sources[i].name);
+        exact_val_w_cstr(&b, sources[i].policy);
     }
     for (uint32_t i = 0; i < fn_count; i++) {
         exact_val_w_list(&b, 3u);

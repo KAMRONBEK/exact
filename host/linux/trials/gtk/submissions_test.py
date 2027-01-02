@@ -395,7 +395,7 @@ def stocktake(cli, folder):
     with window(executable) as (_, get, _, _):
         assert get("All counts").queryAction().doAction(0)
         get("LIME-42  ·  1")
-    path = folder / "exact/apps/dev.exact.stocktake/modules/stock/stock-v1"
+    path = folder / "exact/apps/dev.exact.stocktake/modules/stock/stock-v2"
     path.write_text("damaged\n")
     with window(executable) as (_, get, _, _):
         assert get("Try LIME-42").queryAction().doAction(0)

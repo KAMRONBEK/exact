@@ -692,6 +692,20 @@ impl Opening {
         library: &Library,
         on_refresh: Option<&(dyn Fn(Vec<String>) + Send + Sync)>,
     ) {
+        // A loss-tolerant sender has space again as soon as the session
+        // took a sample, even when the screen has not read it yet.
+        if let Work::StreamEmit(id, _)
+        | Work::StreamEmitView(id, ..)
+        | Work::StreamEmitHandle(id, ..) = &work
+        {
+            if self
+                .calls
+                .get(id)
+                .is_some_and(|entry| matches!(entry.stream_kind, Some(StreamKind::Recent { .. })))
+            {
+                self.events.stream_demand(*id, 1);
+            }
+        }
         match work {
             Work::Answer(id, value) => self.answer(id, Ok(AnswerValue::Bytes(value))),
             Work::AnswerView(id, table) => self.answer(id, Ok(AnswerValue::Table(table))),
@@ -707,6 +721,11 @@ impl Opening {
             Work::Fail(id, code, message) => self.fail_call(id, Failure::App { code, message }),
             Work::StreamOpen { call, kind } => {
                 if let Some(entry) = self.calls.get_mut(&call) {
+                    let kind = library
+                        .exports()
+                        .iter()
+                        .find(|e| !e.function && e.name == entry.source)
+                        .map_or(kind, |e| kind.declared(&e.digest));
                     entry.stream_kind = Some(kind);
                     if let Some(stream) = entry.stream.as_mut() {
                         entry.answer = None;

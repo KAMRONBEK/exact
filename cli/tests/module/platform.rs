@@ -310,6 +310,8 @@ fn screenshots_need_both_grants_and_a_windows_provider() {
         let text = fs::read_to_string(&file).unwrap();
         fs::write(file, text.replace("saveScreenshot", "exportImage")).unwrap();
     }
+    let provider = app.join("modules/screenshots/windows/app.rs");
+    fs::write(provider, "exact_app::export!(Provider: exportImage);\n").unwrap();
     let out = run(app, "check windows");
     assert_eq!(out.verdict, Verdict::Pass, "{out:?}");
 }

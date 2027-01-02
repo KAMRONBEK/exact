@@ -118,7 +118,6 @@ impl Driver {
         let package = Package {
             schema,
             open: Box::new(move || service(entered, held)),
-            library: None,
         };
         let grants = SessionGrants::default();
         let mut services =
@@ -544,7 +543,6 @@ export function __exactLocalPump() {
         let package = Package {
             schema: local::load(root, "local/meter", Target::Linux).unwrap(),
             open: Box::new(move || Box::new(Counts(opened))),
-            library: None,
         };
         let grants = SessionGrants::default();
         let mut services =

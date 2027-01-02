@@ -2,7 +2,7 @@
 //! (LLP 1279 D2, D5, D6).
 use crate::{
     c::{find_msvc_tool, find_unix_cc},
-    check_all_sources_for, detect_all_for, grants, lock_work, plain_http, run, sends, sources,
+    check_all_sources, detect_all_for, grants, lock_work, plain_http, run, sends, sources,
     uses_direct, write_changed, write_entry, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
@@ -73,8 +73,8 @@ impl DesktopAppCode {
 }
 
 /// Whether `app`'s compiled code answers any source or direct function for `plan_sources`.
-pub fn uses_any(app: &Path, plan_sources: &[String]) -> bool {
-    let Ok(own) = sources(app) else {
+pub fn uses_any(app: &Path, host: Host, plan_sources: &[String]) -> bool {
+    let Ok(own) = sources(app, host) else {
         return false;
     };
     if plan_sources
@@ -83,7 +83,7 @@ pub fn uses_any(app: &Path, plan_sources: &[String]) -> bool {
     {
         return true;
     }
-    !plan_sources.is_empty() && uses_direct(app)
+    !plan_sources.is_empty() && uses_direct(app, host)
 }
 
 /// Checks compiled app code beside `app.contract` for Linux or Windows. Returns `Ok(None)` when
@@ -101,7 +101,7 @@ pub fn check_desktop(
     let file = language.file_name();
 
     grants(manifest)?;
-    crate::check_service_grants(app, manifest, Some(host))?;
+    crate::check_service_grants(app, manifest, host)?;
     let store_sources: Vec<String> = if host == Host::Linux {
         manifest
             .pointer("/host/linux/store/sources")
@@ -118,15 +118,7 @@ pub fn check_desktop(
         .filter(|name| !store_sources.iter().any(|s| s == *name))
         .cloned()
         .collect();
-    let by_lang = check_all_sources_for(
-        app,
-        &app_plan_sources,
-        match host {
-            Host::Linux => "x86_64-unknown-linux-gnu",
-            Host::Windows => "x86_64-pc-windows-msvc",
-            _ => "aarch64-apple-darwin",
-        },
-    )?;
+    let by_lang = check_all_sources(app, host, &app_plan_sources)?;
     let exported: Vec<String> = by_lang
         .iter()
         .flat_map(|(_, srcs)| srcs.iter().cloned())
@@ -164,11 +156,13 @@ pub fn check_desktop(
     {
         return Err(format!("Export `{missing}` from {file} or add app.ts."));
     }
-    let direct = langs.iter().any(|(l, _)| l.supports_direct()) && uses_direct(app);
-    let used = !owned.is_empty() || (!app_plan_sources.is_empty() && direct);
+    let direct = langs.iter().any(|(l, _)| l.supports_direct()) && uses_direct(app, host);
+    let used = !owned.is_empty()
+        || (!app_plan_sources.is_empty() && direct)
+        || !crate::direct::image_decoders(app, host)?.is_empty();
     let sends_http = sends(manifest) || crate::opens_sockets(manifest);
     let sends_plain_http = plain_http(manifest)? != exact_grants::PlainHttp::NONE;
-    let services = crate::services_need(app, manifest);
+    let services = crate::services_need(app, manifest, host);
     Ok(Some(DesktopAppCode {
         language,
         exported,
@@ -195,16 +189,32 @@ pub fn build_shared(
     release: bool,
     out_lib: &Path,
 ) -> Result<Vec<PathBuf>, String> {
-    let lock = lock_work(work)?;
-    let found = detect_all_for(app, host)?;
+    let _lock = lock_work(work)?;
+    let mut found = detect_all_for(app, host)?;
+    if let Some(plans) = plans.filter(|p| !p.provider_entries.is_empty()) {
+        for (_, entry) in &mut found {
+            if let Some(path) =
+                crate::provider_package(entry).and_then(|id| plans.provider_entries.get(&id))
+            {
+                entry.clone_from(path);
+            }
+        }
+    }
     if found.is_empty() {
         return Err(format!("compiled app code is missing in {}", app.display()));
     }
     let langs: Vec<Language> = found.iter().map(|(l, _)| *l).collect();
     let label: Vec<_> = langs.iter().map(|l| l.file_name()).collect();
     let file_label = label.join(", ");
-    let expected = sources(app)?;
-    let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+    let expected = found
+        .iter()
+        .map(|(lang, path)| {
+            let text = fs::read_to_string(path).map_err(|e| format!("{}: {e}", path.display()))?;
+            crate::source_names(app, path, *lang, &text)
+        })
+        .collect::<Result<Vec<_>, String>>()?
+        .concat();
+    let symbols = crate::entry_symbols(&langs);
     let entry = write_entry(work, manifest, &symbols, &expected)?;
     if let Some(parent) = out_lib.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("{}: {e}", parent.display()))?;
@@ -228,36 +238,122 @@ pub fn build_shared(
         plans,
     };
 
-    if target.contains("windows-msvc") && langs.contains(&Language::Blood) {
-        let mut files = Vec::new();
-        let mut other_archives = Vec::new();
-        let mut link_flags = Vec::new();
-        for &lang in &langs {
-            if lang == Language::Blood {
-                continue;
+    let mut files = Vec::new();
+    let mut archives = Vec::with_capacity(found.len());
+    let mut link_flags = Vec::new();
+    let mut rust_crates = Vec::new();
+    let mut dependencies = std::collections::BTreeSet::new();
+    let mut blood = None;
+    let windows = target.contains("windows-msvc");
+    // Kotlin/Native supplies the MinGW linker and C runtime on Windows.
+    let mingw = windows && langs.contains(&Language::Kotlin);
+    let runtime_target = if mingw {
+        "x86_64-pc-windows-gnu"
+    } else {
+        target
+    };
+    let many_rust = langs.iter().filter(|&&lang| lang == Language::Rust).count() > 1;
+    for ((lang, source), symbol) in found.iter().zip(&symbols) {
+        if windows && *lang == Language::Blood {
+            if blood.is_some() {
+                return Err("Blood 0.0.28 for Windows emits a DLL only. It cannot link two app.blood entries into a single DLL. Combine their sources in one library.".into());
             }
-            let built = pkg.build_lang_with_lock(lang, release, &lock)?;
-            files.extend(built.files);
-            link_flags.extend(built.link_flags);
-            other_archives.push(built.library);
+            blood = Some(source);
+            continue;
         }
-        let blood_files =
-            pkg.build_blood_windows_dll(release, &entry, &other_archives, &link_flags, out_lib)?;
-        files.extend(blood_files);
+        let grouped = many_rust && *lang == Language::Rust;
+        let provider = Package {
+            target: match lang {
+                Language::Rust | Language::C => runtime_target,
+                _ => target,
+            },
+            ..pkg
+        };
+        let built = provider.for_source(source, |library| {
+            if grouped && windows {
+                let prep = library.prepare_rust(release, symbol)?;
+                let mut cargo = library.cargo_command(&prep, "rustc", release);
+                cargo.args(["--lib", "--crate-type=rlib"]).env(
+                    "CARGO_ENCODED_RUSTFLAGS",
+                    format!("-Ctarget-feature=+crt-static\x1f-Cmetadata={symbol}"),
+                );
+                // Cargo can put each dependency in its own build directory.
+                cargo.arg("--message-format=json-render-diagnostics");
+                let output = crate::run_output(cargo, "compile app.rs")?;
+                for line in output.split(|&b| b == b'\n') {
+                    let Ok(message) = serde_json::from_slice::<serde_json::Value>(line) else {
+                        continue;
+                    };
+                    for file in message["filenames"]
+                        .as_array()
+                        .into_iter()
+                        .flatten()
+                        .filter_map(|v| v.as_str())
+                    {
+                        if let Some(dir) =
+                            Path::new(file).parent().filter(|_| file.ends_with(".rlib"))
+                        {
+                            dependencies.insert(dir.to_owned());
+                        }
+                    }
+                }
+                library.finish_rust(prep, release, "libexact_app_code.rlib")
+            } else {
+                library.build_entry(*lang, source, release, symbol)
+            }
+        })?;
+        if release && pkg.signed_updates() {
+            crate::delivery::check(&provider, source, *lang, &built.files)?;
+        }
+        files.extend(built.files);
+        link_flags.extend(built.link_flags);
+        if grouped && windows {
+            rust_crates.push(built.library);
+        } else if windows && !mingw && matches!(lang, Language::Rust | Language::Swift) {
+            // Rust already has one archive, including COFF import members. Each
+            // Swift library has its own module name. Rewriting those symbols
+            // would invalidate swiftc's /INCLUDE and /EXPORT directives.
+            archives.push((*lang, built.library));
+        } else if found.len() > 1 {
+            archives.push((
+                *lang,
+                isolate_archive(work, runtime_target, &built.library, symbol)?,
+            ));
+        } else {
+            archives.push((*lang, built.library));
+        }
+    }
+    if !rust_crates.is_empty() {
+        archives.push((
+            Language::Rust,
+            rust_archive(
+                root,
+                work,
+                runtime_target,
+                &rust_crates,
+                dependencies,
+                release,
+            )?,
+        ));
+    }
+    if let Some(source) = blood {
+        let others: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
+        files.extend(pkg.for_source(source, |library| {
+            let files =
+                library.build_blood_windows_dll(release, &entry, &others, &link_flags, out_lib)?;
+            if release && pkg.signed_updates() {
+                crate::delivery::check(library, source, Language::Blood, &files)?;
+            }
+            Ok::<_, String>(files)
+        })?);
         return Ok(files);
     }
 
-    let built_all = pkg.build_all_with_lock(release, &lock)?;
-    let mut files = Vec::new();
-    let mut archives = Vec::with_capacity(built_all.len());
-    let mut link_flags = Vec::new();
-    for (lang, built) in built_all {
-        files.extend(built.files);
-        link_flags.extend(built.link_flags);
-        archives.push((lang, built.library));
-    }
-
-    if target.contains("windows-msvc") && langs.contains(&Language::Kotlin) {
+    if mingw {
+        if langs.contains(&Language::Rust) {
+            // Resolve WaitOnAddress and its wakes through the Windows synchronization API set.
+            link_flags.extend(["-lsynchronization".into(), "-lntdll".into()]);
+        }
         let tools = crate::kotlin_native::find_kotlin_native_tools(env)?;
         let objects: Vec<_> = archives.into_iter().map(|(_, lib)| lib).collect();
         crate::kotlin_native_desktop::link_desktop_kn_cdylib(
@@ -415,3 +511,140 @@ fn link_windows_msvc(
     ]);
     run(link, &format!("link {file}"))
 }
+
+/// Resolve references inside each library before another copy of the runtime
+/// or generated bindings can satisfy them.
+fn isolate_archive(
+    work: &Path,
+    target: &str,
+    archive: &Path,
+    symbol: &str,
+) -> Result<PathBuf, String> {
+    let object = work.join(format!("{symbol}.o"));
+    if target.contains("windows-msvc") {
+        return isolate_coff(work, archive, symbol);
+    }
+    if target.contains("apple-darwin") {
+        let mut link = Command::new("cc");
+        link.args([
+            "-nostdlib",
+            "-r",
+            &format!("-Wl,-u,_{symbol},-exported_symbol,_{symbol}"),
+        ])
+        .arg(archive)
+        .arg("-o")
+        .arg(&object);
+        run(link, "isolate Mach-O library")?;
+        return Ok(object);
+    }
+    let (mut link, mut copy) = if target.contains("windows") {
+        let tools = crate::kotlin_native::find_kotlin_native_tools(&[])?;
+        let gcc = crate::kotlin_native_desktop::find_kn_mingw_gcc(&tools)?;
+        (
+            Command::new(gcc.with_file_name("ld.exe")),
+            Command::new(gcc.with_file_name("objcopy.exe")),
+        )
+    } else {
+        let mut link = Command::new(find_unix_cc(target, &[]));
+        // Dissolve COMDAT groups before localizing. Otherwise the final
+        // link may discard one provider's private inline definitions.
+        link.args([
+            "-nostdlib",
+            "-no-pie",
+            "-Wl,--gc-sections,--force-group-allocation",
+        ]);
+        let copy = Command::new(std::env::var_os("OBJCOPY").unwrap_or_else(|| "objcopy".into()));
+        (link, copy)
+    };
+    link.args(["-r", "-u", symbol])
+        .arg(archive)
+        .arg("-o")
+        .arg(&object);
+    run(link, "isolate app library")?;
+    copy.arg(format!("--keep-global-symbol={symbol}"))
+        .arg(&object);
+    run(copy, "localize app library")?;
+    Ok(object)
+}
+
+fn isolate_coff(work: &Path, archive: &Path, symbol: &str) -> Result<PathBuf, String> {
+    // MSVC cannot prelink a relocatable object. Rename definitions and their
+    // references together, leaving imports from the runtime unchanged.
+    let tool = |name: &str| {
+        crate::find_swift_org_toolchain(&[], false)
+            .ok()
+            .map(|tc| tc.swiftc.with_file_name(name))
+            .filter(|path| path.is_file())
+            .unwrap_or_else(|| PathBuf::from(name))
+    };
+    let mut nm = Command::new(tool("llvm-nm.exe"));
+    nm.args(["--defined-only", "--extern-only", "--just-symbol-name"])
+        .arg(crate::c::msvc_path(archive));
+    let bytes = crate::run_output(nm, "list COFF symbols with llvm-nm")?;
+    let names = std::str::from_utf8(&bytes).map_err(|e| e.to_string())?;
+    let mut map = String::new();
+    for name in names.lines().collect::<std::collections::BTreeSet<_>>() {
+        if !name.is_empty() && !name.ends_with(':') && name != symbol {
+            map.push_str(&format!("{name} {symbol}_{name}\n"));
+        }
+    }
+    if map.is_empty() {
+        return Ok(archive.to_owned());
+    }
+    let file = crate::c::msvc_path(&work.join(format!("{symbol}.map")));
+    write_changed(&file, &map)?;
+    let out = crate::c::msvc_path(&work.join(format!("{symbol}.lib")));
+    let mut copy = Command::new(tool("llvm-objcopy.exe"));
+    copy.arg("--redefine-syms")
+        .arg(file)
+        .arg(crate::c::msvc_path(archive))
+        .arg(&out);
+    run(copy, "isolate COFF symbols with llvm-objcopy")?;
+    Ok(out)
+}
+
+/// MSVC has no relocatable link. Let rustc include the runtime once, keeping
+/// the independently locked dependency graph of each provider.
+fn rust_archive(
+    sdk: &Path,
+    work: &Path,
+    target: &str,
+    crates: &[PathBuf],
+    dependencies: std::collections::BTreeSet<PathBuf>,
+    release: bool,
+) -> Result<PathBuf, String> {
+    let root = work.join("providers.rs");
+    let out = work.join("providers.lib");
+    // Use the toolchain Cargo selected for the provider crates.
+    let mut rustc = Command::new("rustc");
+    rustc.current_dir(sdk);
+    rustc.args([
+        "--target",
+        target,
+        "--crate-type=staticlib",
+        "-Ctarget-feature=+crt-static",
+    ]);
+    if release {
+        // Cargo leaves LLVM bitcode in the release rlibs for the final link.
+        rustc.args(["-Copt-level=3", "-Clto"]);
+    }
+    let mut source = String::new();
+    for (i, library) in crates.iter().enumerate() {
+        source.push_str(&format!("extern crate provider{i};\n"));
+        let mut name = OsString::from(format!("provider{i}="));
+        name.push(library);
+        rustc.arg("--extern").arg(name);
+    }
+    for folder in dependencies {
+        let mut deps = OsString::from("dependency=");
+        deps.push(folder);
+        rustc.arg("-L").arg(deps);
+    }
+    write_changed(&root, &source)?;
+    rustc.arg(root).arg("-o").arg(&out);
+    run(rustc, "link app.rs providers")?;
+    Ok(out)
+}
+
+#[cfg(all(test, unix))]
+mod tests;

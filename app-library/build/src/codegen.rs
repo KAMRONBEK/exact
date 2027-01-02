@@ -38,10 +38,34 @@ pub struct TaggedEnumDecl {
     pub variants: Vec<TaggedVariantDecl>,
 }
 
+/// Delivery promised by the installed module's declaration.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProviderSource {
+    Operation,
+    Latest,
+    Lossless(u32),
+    Recent(u32),
+}
+
+impl ProviderSource {
+    pub fn capacity(self) -> Option<u32> {
+        match self {
+            Self::Lossless(n) | Self::Recent(n) => Some(n),
+            Self::Operation | Self::Latest => None,
+        }
+    }
+}
+
 /// Whole-Contract and per-host plans passed to `Package` so generated types hold every type
 /// reachable on any host while dispatching only this host's active sources.
 #[derive(Clone, Debug)]
 pub struct ContractPlans {
+    /// Exact command names granted to local/process.
+    pub process_programs: Vec<String>,
+    /// Test builds can replace a provider's sources without changing its declared interface.
+    pub provider_entries: std::collections::BTreeMap<String, std::path::PathBuf>,
+    pub app_id: String,
+    pub screenshot_reads: String,
     /// Whole Contract compiled without host pruning.
     pub whole: Plan,
     /// Host-specific plan when platform conditions prune sources; `None` means `whole`.
@@ -50,10 +74,14 @@ pub struct ContractPlans {
     pub string_enums: Vec<StringEnumDecl>,
     /// Declared tagged variant enums from the whole Contract.
     pub tagged_enums: Vec<TaggedEnumDecl>,
+    /// Operations whose signatures come from an installed module.
+    pub provider_sources: BTreeMap<String, ProviderSource>,
     /// Native-module call record names excluded from authored shapes.
     pub call_records: BTreeSet<String>,
     /// Every `.contract` file loaded to produce `whole`.
     pub contract_files: Vec<PathBuf>,
+    /// Delivery is selected by the app, including for providers in other folders.
+    pub signed_updates: bool,
 }
 
 impl ContractPlans {
@@ -61,11 +89,17 @@ impl ContractPlans {
     pub fn from_plan(plan: Plan) -> Self {
         Self {
             whole: plan,
+            process_programs: Vec::new(),
+            provider_entries: Default::default(),
+            app_id: String::new(),
+            screenshot_reads: String::new(),
             host: None,
             string_enums: Vec::new(),
             tagged_enums: Vec::new(),
+            provider_sources: Default::default(),
             call_records: BTreeSet::new(),
             contract_files: Vec::new(),
+            signed_updates: false,
         }
     }
 
@@ -87,7 +121,8 @@ pub(crate) fn types_source_for(
 ) -> Result<String, String> {
     let rs_text = std::fs::read_to_string(app.join(crate::FILE))
         .map_err(|e| format!("{}: {e}", app.join(crate::FILE).display()))?;
-    let decl = crate::direct::rust_exports(&rs_text, Some(app), target)?;
+    let decl =
+        crate::direct::rust_exports(&rs_text, Some(app), target)?.for_entry(&app.join(crate::FILE));
     let direct_surface = crate::direct::inspect_for_build(app, &rs_text)?;
     render_types_crate(plans, &decl, &direct_surface)
 }
@@ -105,12 +140,11 @@ pub(crate) fn render_types_crate(
 
 /// Pure Rust template over the language-neutral [`AppIr`].
 pub fn render_rust(ir: &AppIr) -> Result<String, String> {
-    check_source_methods(
-        ir.sources
-            .iter()
-            .filter(|s| s.exported)
-            .map(|s| s.name.as_str()),
-    )?;
+    render_rust_entry(ir, crate::Language::Rust.entry_symbol())
+}
+
+pub(crate) fn render_rust_entry(ir: &AppIr, symbol: &str) -> Result<String, String> {
+    check_source_methods(ir.sources.iter().filter(|s| s.exported).map(|s| s.method()))?;
 
     // Verify no distinct Contract shapes/enums collide on their Rust type identifier.
     let mut seen_names: BTreeMap<String, &str> = BTreeMap::new();
@@ -150,6 +184,15 @@ pub fn render_rust(ir: &AppIr) -> Result<String, String> {
          #![allow(dead_code, unused_imports, unused_variables, clippy::all)]\n\n",
     );
 
+    if let Some(programs) = &ir.process_programs {
+        writeln!(out, "pub const PROCESS_PROGRAMS: &[&str] = &{programs:?};").unwrap();
+    }
+    if let Some(id) = &ir.app_id {
+        writeln!(out, "pub const APP_ID: &str = {id:?};").unwrap();
+    }
+    if let Some(reads) = &ir.screenshot_reads {
+        writeln!(out, "pub const SCREENSHOT_READS: &str = {reads:?};").unwrap();
+    }
     // 1. Declared string enums and aliases.
     for se in &ir.string_enums {
         let rname = type_name(&se.name);
@@ -169,7 +212,7 @@ pub fn render_rust(ir: &AppIr) -> Result<String, String> {
     }
 
     // 3. Export & dispatch macros.
-    export::emit_export_macros(&mut out, ir)?;
+    export::emit_export_macros(&mut out, ir, symbol)?;
 
     Ok(out)
 }

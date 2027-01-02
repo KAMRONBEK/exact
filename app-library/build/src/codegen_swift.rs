@@ -69,7 +69,7 @@ pub fn render_swift_entry(ir: &AppIr, direct_labels: &SwiftDirectLabels) -> Stri
         let _ = writeln!(
             out,
             "      .function({}, digest: {}),",
-            swift_str(&f.name),
+            swift_str(&f.export),
             swift_str(&f.digest)
         );
     }
@@ -1035,7 +1035,7 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
     if !pruned.is_empty() {
         out.push_str("    default:\n      if false {\n");
         for s in pruned {
-            let method = swift_ident(&s.name);
+            let method = swift_ident(s.method());
             let mut param_tys: Vec<String> = s
                 .params
                 .iter()
@@ -1092,7 +1092,7 @@ fn emit_generated_app(out: &mut String, app_ty: &str, ir: &AppIr) {
 }
 
 fn emit_source_sync_arm(out: &mut String, s: &SourceIr) {
-    let method = swift_ident(&s.name);
+    let method = swift_ident(s.method());
     let _ = writeln!(out, "    case {}:", swift_str(&s.name));
     let _ = writeln!(
         out,
@@ -1160,7 +1160,7 @@ fn swift_stream_elem_type(s: &SourceIr, info: crate::ir::StreamSourceIr) -> Stri
 }
 
 fn emit_source_arm(out: &mut String, s: &SourceIr) {
-    let method = swift_ident(&s.name);
+    let method = swift_ident(s.method());
     let _ = writeln!(out, "    case {}:", swift_str(&s.name));
     let _ = writeln!(
         out,
@@ -1211,9 +1211,17 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
         param_tys.push(stream_ty.clone());
         call_args.push("out".into());
         let sig_params = param_tys.join(", ");
+        let capacity = s
+            .provider
+            .and_then(|p| p.capacity())
+            .map(|n| {
+                let recent = matches!(s.provider, Some(crate::codegen::ProviderSource::Recent(_)));
+                format!("capacity: {n}, recent: {recent}")
+            })
+            .unwrap_or_default();
         let _ = writeln!(
             out,
-            "      let out = try {stream_ty}._openForCurrentCall()\n\
+            "      let out = try {stream_ty}._openForCurrentCall({capacity})\n\
              \x20     let exactFn: ({sig_params}) async throws -> Void = inner.{method}\n\
              \x20     try await exactFn({})\n\
              \x20     return .streamDone",
@@ -1280,6 +1288,9 @@ fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<Str
             DirectParamIr::Bool => {
                 let _ = writeln!(out, "  let a{i} = args[{i}].boolean != 0");
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(out, "  let a{i} = UnsafeBufferPointer(start: args[{i}].bytes.data, count: args[{i}].bytes.length)");
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -1328,6 +1339,12 @@ fn emit_direct_trampoline(out: &mut String, f: &DirectFnIr, labels: &[Option<Str
 
     match &f.ret {
         DirectReturnIr::Unit => {}
+        DirectReturnIr::String if f.decoder() => {
+            let _ = writeln!(
+                out,
+                "{indent}out.storeBytes(of: intoDirectBytesView(rv), as: exact_view.self)"
+            );
+        }
         DirectReturnIr::String => {
             let _ = writeln!(
                 out,

@@ -1241,6 +1241,31 @@ fn locale_follows_the_target_even_when_the_development_cache_is_warm() {
     );
 }
 
+#[test]
+fn missing_app_code_inputs_name_the_manifest_on_every_host() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    std::fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    std::fs::write(
+        root.join("app.json"),
+        r#"{"app":{"id":"dev.exact.notes","name":"Notes"},"code":{"inputs":["missing.txt"]}}"#,
+    )
+    .unwrap();
+    std::fs::write(root.join("app.c"), "#include \"exact_types.h\"\n").unwrap();
+    for host in ["ios", "android", "macos", "linux", "windows", "web", "tvos"] {
+        let result = crate::run(&["check".into(), host.into()], root);
+        let msg = format!("{:?}", result.findings);
+        assert!(
+            msg.contains("app.json") && msg.contains("missing.txt") && msg.contains("code.inputs"),
+            "{host}: {msg}"
+        );
+    }
+}
+
 /// `app.ts` is no help for a source that `app.rs` only has to export.
 #[cfg(target_os = "macos")]
 #[test]

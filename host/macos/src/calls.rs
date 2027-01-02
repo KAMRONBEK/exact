@@ -144,8 +144,12 @@ pub(crate) fn compile_mapped(
             .map(|(m, _)| m.json.clone())
             .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
             .unwrap_or(serde_json::Value::Null);
-        app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
-        let by_lang = app_code::check_all_sources_for(dir, &all_sources, "aarch64-apple-darwin")?;
+        app_code::check_service_grants(dir, &manifest_json, app_code::Host::Macos)?;
+        let by_lang = app_code::check_all_sources(
+            dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+            &all_sources,
+        )?;
         if config.store {
             if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
                 by_lang
@@ -276,7 +280,8 @@ pub(crate) fn compile_mapped(
         headers: exact_core_plan::secret_header_names(plan),
     };
     let direct_surface = if config.app_code {
-        let inspected = app_code::direct::inspect(dir)?;
+        let inspected =
+            app_code::direct::inspect(dir, exact_apple_tool::build::app_code::Host::Macos)?;
         Some(exact_js_ts_build::direct::DirectSurface {
             tables: inspected.tables,
             functions: inspected.functions,

@@ -638,6 +638,7 @@ fn compiled_build(
     let mut boot: serde_json::Value = serde_json::from_slice(&bootstrap).unwrap();
     let digest = exact_library_build::delivery_digest(
         app,
+        exact_library_build::Host::Ios,
         &exact_plan::Plan::decode(base).unwrap(),
         &serde_json::json!({}),
     )
@@ -649,7 +650,8 @@ fn compiled_build(
     boot["linked_capabilities"] = serde_json::json!(f.envelope.linked_capabilities);
     let boot = boot.to_string();
     let mut record = release_record(base, boot.as_bytes(), true);
-    record.compiled_sources = Some(exact_library_build::sources(app).unwrap());
+    record.compiled_sources =
+        Some(exact_library_build::sources(app, exact_library_build::Host::Ios).unwrap());
     (f, boot, record)
 }
 
@@ -933,7 +935,10 @@ export async function label() { return String(cost() + (await fetch("https://api
     let (f, boot, mut record) = compiled_build(&base, app);
     let boot = boot.as_bytes();
     record.reads_script = true;
-    let cost = exact_library_build::direct::inspect(app).unwrap().functions[0].digest();
+    let cost = exact_library_build::direct::inspect(app, exact_library_build::Host::Ios)
+        .unwrap()
+        .functions[0]
+        .digest();
     let prior = [
         ("evolution.json", STATE),
         ("hello.plan", &base),

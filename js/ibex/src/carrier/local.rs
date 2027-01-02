@@ -42,6 +42,7 @@ pub struct LocalRequest {
     pub before_wait: bool,
 }
 
+mod allowed;
 mod streams;
 mod values;
 
@@ -84,50 +85,6 @@ pub(crate) struct Host {
 }
 
 impl Host {
-    fn build_allowed(plan: &Plan, streams: bool) -> Result<LocalAllowedMap, String> {
-        let mut allowed = BTreeMap::new();
-        let mut shapes = PlanShapes::new(plan);
-        for row in &plan.modules {
-            let package = plan.str(row.package);
-            let operation = plan.str(row.declared);
-            // A native plan prefixes the provider it links for a standard package.
-            // TypeScript imports that package by its public name on every target.
-            let import = package
-                .strip_prefix("local/")
-                .filter(|name| name.starts_with('@'))
-                .unwrap_or(package);
-            let standard =
-                import.starts_with("@exact/") && plan.str(row.request).starts_with("schema:");
-            let stream =
-                cfg!(exact_script_streams) && streams && row.live && import.starts_with("local/");
-            if !(standard || import.starts_with("local/"))
-                || !(row.send || stream)
-                || operation.contains('.')
-            {
-                continue;
-            }
-            let src = plan.source(row.source);
-            let params = src.params;
-            let options = match params.len {
-                0 => None,
-                1 => Some(shapes.shape(plan.source_params[params.start as usize].ty)?),
-                _ => {
-                    return Err(format!(
-                        "{package}.{operation} must take one options object"
-                    ))
-                }
-            };
-            let mut name = format!("{import}#{operation}");
-            let mut reply = shapes.shape(src.ty)?;
-            if stream {
-                name.insert_str(0, STREAM);
-                reply = Shape::List(reply.into());
-            }
-            allowed.insert(name, (package.to_owned(), options, reply));
-        }
-        Ok(allowed)
-    }
-
     fn with_allowed(allowed: Rc<LocalAllowedMap>, arrays: bool) -> Self {
         Self {
             allowed,
@@ -567,8 +524,12 @@ impl Host {
             Some(cached) => cached.clone(),
             None => {
                 let built = Rc::new(
-                    Host::build_allowed(&carrier.plan, carrier.streams.is_some())
-                        .map_err(|detail| RuntimeFault::BadArguments { detail })?,
+                    Host::build_allowed(
+                        &carrier.plan,
+                        carrier.streams.is_some(),
+                        std::iter::empty(),
+                    )
+                    .map_err(|detail| RuntimeFault::BadArguments { detail })?,
                 );
                 let _ = carrier.local_allowed.set(built.clone());
                 built

@@ -1278,10 +1278,14 @@ public func readDirectString(_ bytes: exact_bytes) -> String? {
 
 /// Transfers an owned UTF-8 `String` into an `exact_view` released by `exactDropViewCallback`.
 public func intoDirectStringView(_ text: String) -> exact_view {
+  intoDirectBytesView(Array(text.utf8))
+}
+
+public func intoDirectBytesView(_ text: [UInt8]) -> exact_view {
   if text.isEmpty {
     return exact_view(handle: 0, bytes: exact_bytes(data: nil, length: 0))
   }
-  let box = SlabBox(copying: Array(text.utf8))
+  let box = SlabBox(copying: text)
   let ptr = Unmanaged.passRetained(box).toOpaque()
   let handle = UInt64(UInt(bitPattern: ptr))
   return exact_view(

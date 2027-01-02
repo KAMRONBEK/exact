@@ -125,7 +125,8 @@ impl EmbeddedSwift {
     /// Both targets leave the entry point and native providers to the host.
     pub fn check_inputs(app: &Path, plan: &exact_plan::Plan) -> std::result::Result<(), String> {
         let unsupported = [
-            app_code::file(app).map(|_| app_code::file_name_in(app)),
+            app_code::file(app, exact_library_build::Host::Ios)
+                .map(|_| app_code::file_name_in(app)),
             contract::delivery_file(app)
                 .is_file()
                 .then_some("delivery.json"),

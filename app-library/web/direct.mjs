@@ -4,7 +4,7 @@
 // on synchronous main-thread calls, and reclaimed via `FinalizationRegistry`.
 // All JS reads and UTF-8 encoding complete before any view over `memory.buffer` is taken.
 
-import { align8, inspectModule, LIMIT_BYTES, reserve } from './carrier.mjs';
+import { align8, directSymbol, inspectModule, LIMIT_BYTES, reserve } from './carrier.mjs';
 
 const UTF8_ENCODE = new TextEncoder();
 const UTF8_DECODE = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
@@ -330,7 +330,7 @@ export function openDirect(module, imports = []) {
     }
     for (const [name, digest] of imports) {
       const offered = byName.get(name);
-      if (offered === undefined || typeof inst.exports[`exact_function_${name}`] !== 'function') {
+      if (offered === undefined || typeof inst.exports[directSymbol(name)] !== 'function') {
         throw new Error(`app.ts imports direct function \`${name}\`, which app.rs does not offer.`);
       }
       if (offered !== digest) {
@@ -541,7 +541,7 @@ export function openDirect(module, imports = []) {
     },
 
     bind(name, params, ret) {
-      const fnSym = `exact_function_${name}`;
+      const fnSym = directSymbol(name);
       if (typeof ensureInstance().exports[fnSym] !== 'function') {
         throw new Error(`app.ts imports direct function \`${name}\`, which app.rs does not offer.`);
       }

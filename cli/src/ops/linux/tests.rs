@@ -1257,7 +1257,7 @@ fn seeded_only_a_package_with_a_photo_recommends_its_decoders() {
 #[test]
 fn seeded_the_debian_package_has_the_rust_providers() {
     let made = tempfile::tempdir().unwrap();
-    let library = "exact_module_meter.so";
+    let library = exact_linux_api::app_code::FILE;
     let worker = exact_linux_api::live::FILE;
     for file in ["app", "app.exact", library, worker] {
         std::fs::write(made.path().join(file), file).unwrap();
@@ -1268,7 +1268,10 @@ fn seeded_the_debian_package_has_the_rust_providers() {
         dev: false,
         world: None,
         surfaces: None,
-        app_code: None,
+        app_code: Some(exact_linux_api::app_code::AppCode::new(
+            false,
+            vec!["local/meter.read".into()],
+        )),
         streams: String::new(),
         data_actor: Vec::new(),
         drag_reads: String::new(),

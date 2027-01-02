@@ -1017,9 +1017,8 @@ fn push_registration_needs_an_ios_swift_provider_and_a_new_binary() {
         assert!(error.contains(PUSH_REQUIREMENT), "{host:?}: {error}");
     }
     fs::rename(app.0.join("modules/scanner/ios"), app.0.join("unused")).unwrap();
-    app.file("modules/scanner/rust/lib.rs", "");
     let error = release(Target::Ios).unwrap_err();
-    assert!(error.contains("Swift provider"), "{error}");
+    assert!(error.contains("ios implementation"), "{error}");
 }
 
 #[test]

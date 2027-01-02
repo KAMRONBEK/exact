@@ -51,7 +51,9 @@ pub(super) fn widgets(
         || exact_apple_tool::selection::app_drawers_requested(plan, app_dir, false))
     .then_some(contract::PLACED_ON_IOS);
     contract::placed_widgets(manifest, plan, needs)?;
-    let app_code_sources = exact_apple_tool::build::app_code::sources(app_dir).unwrap_or_default();
+    let app_code_sources =
+        exact_apple_tool::build::app_code::sources(app_dir, exact_library_build::Host::Ios)
+            .unwrap_or_default();
     let valued = |kind: &str, entry: &contract::snapshot::Entry| {
         if let contract::snapshot::Declaration::Widget(widget) = &entry.declaration {
             if app_code_sources

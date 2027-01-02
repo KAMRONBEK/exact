@@ -1,13 +1,13 @@
 //! The commands of `exact-android-tool`, which the Android build script runs.
 use crate::{
-    self as host, build, build_game, build_rust_modules, parse_verify_hybrid_args, preflight,
-    read_plan, stage_assets, stage_delivery, surfaces, verify_hybrid_apk, Baker, Product, Result,
+    self as host, build, build_game, parse_verify_hybrid_args, preflight, read_plan, stage_assets,
+    stage_delivery, surfaces, verify_hybrid_apk, Baker, Product, Result,
 };
 use std::ffi::OsString;
 use std::path::Path;
 use std::process::ExitCode;
 
-const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [<app-dir> <profile>], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--dependencies <stage> <work> <profile>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool build-rust-modules <plan-file> <app-dir> <cache-dir> <out-dir>, exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
+const USAGE: &str = "use exact-android-tool preflight, exact-android-tool hybrid-manifest <app-dir> <apk|play>, exact-android-tool stage-icon <app-dir> <res-dir> [play], exact-android-tool record-icons <app-dir> <apk|play>, exact-android-tool package-hybrid <stage> <app-dir> (Windows), exact-android-tool build <hello|reference> <build-directory>, exact-android-tool game <build-directory>, exact-android-tool gen-world-table <app-dir> <plan-file> <out-dir>, exact-android-tool app-code-info <app-dir> <plan-file> <has-collection> <has-pack>, exact-android-tool build-app-code <app-dir> <work-dir> <target> <api-level> <dev|release> <out-so>, exact-android-tool merge-kotlin-aars <kotlin-work> <nv-src> <stage> <base-manifest> <package> <api-level> <abis> <lib-secrets> <lib-bg> <kotlin-stdlib> [<app-dir>], exact-android-tool ibex-links <bytecode>, exact-android-tool ibex-features <bytecode> [<app-dir> <profile>], exact-android-tool bake-surfaces <app-dir> <plan-file> <table-dir> <target-dir>, exact-android-tool event-streams <plan-file> <app-dir>, exact-android-tool gen-launch-exls <plan-file> <out-file> [<event-streams>], exact-android-tool bake-vectors <plan-file> <out-file>, exact-android-tool stage-native-views <plan-file> <app-dir> <out-dir> [<bytecode>] [--dependencies <stage> <work> <profile>] [--offline] [--allow-cleartext], exact-android-tool build-queries <app-dir> <stage> <target-dir> <profile> [--features name]..., exact-android-tool stage-assets <app-dir> <assets-dir>, exact-android-tool stage-widgets <app-dir> <plan-file> <out-dir> <reason to leave them out, or \"\">, exact-android-tool stage-delivery <app-dir> <stage> <facts-file> <module-sources-dir>, exact-android-tool check-hybrid-entries <apk> | --play-input <stage>, or exact-android-tool verify-hybrid <apk> [--host-dev] [--app-dir <dir>] [--package <pkg>] [--expect-world <name> | --no-world] [--expect-native-views | --no-native-views] [--unstripped-android <so>] [--unstripped-surface <so>] [--allow-cleartext] [--expect-dynamic-colours] [--expect-delivery] [--expect-app-code-dev]";
 
 pub(crate) fn shares_streams(plan: &exact_plan::Plan) -> bool {
     use exact_module_schema::local::{device, provider_interface};
@@ -127,7 +127,10 @@ fn command(args: Vec<OsString>) -> Result<()> {
             let info =
                 host::app_code::info(Path::new(app_dir), &plan, collection == "1", pack == "1")?;
             println!("has_app_code={}", u8::from(info.has_app_code));
-            println!("is_kotlin={}", u8::from(info.is_kotlin));
+            println!("is_kotlin={}", u8::from(info.kotlin.is_some()));
+            if let Some(folder) = info.kotlin {
+                println!("kotlin_folder={}", folder.display());
+            }
             println!("needs_ts={}", u8::from(info.needs_ts));
             println!("sends_http={}", u8::from(info.sends_http));
             println!("plain_http={}", u8::from(info.plain_http));
@@ -374,11 +377,6 @@ fn command(args: Vec<OsString>) -> Result<()> {
                 profile.to_str().ok_or(USAGE)?,
                 features,
             )?;
-        }
-        [command, plan_file, app_dir, cache, out_dir] if command == "build-rust-modules" => {
-            let plan = read_plan(Path::new(plan_file))?;
-            let path = |arg| Path::new(arg);
-            build_rust_modules(&plan, path(app_dir), path(cache), path(out_dir))?;
         }
         [command, app, stage] if command == "stage-assets" => {
             stage_assets(Path::new(app), Path::new(stage))?;

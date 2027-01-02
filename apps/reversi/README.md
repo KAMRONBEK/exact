@@ -1,10 +1,9 @@
 # Play Reversi against an engine in Rust
 
 You play dark against a search that looks at up to 1,000,000 positions for each
-move. One provider, [`modules/engine/rust/lib.rs`](modules/engine/rust/lib.rs),
-runs on every host. On the web, the line in
-[`modules/engine/web/index.ts`](modules/engine/web/index.ts) compiles it to
-WebAssembly and runs it in a worker, so the page responds while it searches.
+move. The [engine provider](modules/engine/app.rs) runs as a compiled app
+library on native hosts and as WebAssembly on the web. It uses the record and
+enum types from [the module declaration](modules/engine/module.contract).
 
 - [`app.contract`](app.contract) holds the game as 64 characters and shows it. The
   board is there before the engine starts.

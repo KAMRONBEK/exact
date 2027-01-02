@@ -1,5 +1,5 @@
 //! Parses and validates an optional `Cargo.toml` beside `app.rs` and syncs its `Cargo.lock`
-//! (LLP 1279.000 D2). Only `[dependencies]` and `[target.<cfg>.dependencies]` are permitted.
+//! (LLP 1279.000 D2). Authors own dependency and feature selection.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -9,6 +9,7 @@ use std::path::{Path, PathBuf};
 pub(crate) struct AuthorManifest {
     /// Whether `app/Cargo.toml` exists.
     pub present: bool,
+    pub features: toml::Table,
     /// Validated `[dependencies]` entries with canonicalized `path` values.
     pub dependencies: toml::Table,
     /// Validated `[target.<cfg>.dependencies]` tables with canonicalized `path` values.
@@ -30,6 +31,7 @@ pub(crate) fn load(app: &Path) -> Result<AuthorManifest, String> {
 
     let mut out = AuthorManifest {
         present: true,
+        features: toml::Table::new(),
         dependencies: toml::Table::new(),
         target: toml::Table::new(),
         files: vec![manifest_path.clone()],
@@ -41,6 +43,12 @@ pub(crate) fn load(app: &Path) -> Result<AuthorManifest, String> {
 
     for (key, value) in parsed {
         match key.as_str() {
+            "features" => {
+                out.features = value
+                    .as_table()
+                    .ok_or("Cargo.toml needs a [features] table.")?
+                    .clone();
+            }
             "dependencies" => {
                 let table = value.as_table().ok_or_else(|| {
                     "Cargo.toml beside app.rs must declare `[dependencies]` as a table.".to_owned()
@@ -55,14 +63,14 @@ pub(crate) fn load(app: &Path) -> Result<AuthorManifest, String> {
                 for (cfg, cfg_val) in targets {
                     let cfg_table = cfg_val.as_table().ok_or_else(|| {
                         format!(
-                            "Cargo.toml beside app.rs may contain only [dependencies] and [target.<cfg>.dependencies], not `[target.{cfg}]`."
+                            "Cargo.toml beside app.rs may contain only [features], [dependencies] and [target.<cfg>.dependencies], not `[target.{cfg}]`."
                         )
                     })?;
                     let mut out_cfg = toml::Table::new();
                     for (sub_key, sub_val) in cfg_table {
                         if sub_key != "dependencies" {
                             return Err(format!(
-                                "Cargo.toml beside app.rs may contain only [dependencies] and [target.<cfg>.dependencies], not `[target.{cfg}.{sub_key}]`."
+                                "Cargo.toml beside app.rs may contain only [features], [dependencies] and [target.<cfg>.dependencies], not `[target.{cfg}.{sub_key}]`."
                             ));
                         }
                         let sub_table = sub_val.as_table().ok_or_else(|| {
@@ -85,7 +93,7 @@ pub(crate) fn load(app: &Path) -> Result<AuthorManifest, String> {
             }
             other => {
                 return Err(format!(
-                    "Cargo.toml beside app.rs may contain only [dependencies] and [target.<cfg>.dependencies], not `[{other}]`."
+                    "Cargo.toml beside app.rs may contain only [features], [dependencies] and [target.<cfg>.dependencies], not `[{other}]`."
                 ));
             }
         }
@@ -177,6 +185,9 @@ impl AuthorManifest {
         }
         let mut root = toml::Table::new();
         root.insert("dependencies".into(), toml::Value::Table(deps));
+        if !self.features.is_empty() {
+            root.insert("features".into(), toml::Value::Table(self.features.clone()));
+        }
         if !self.target.is_empty() {
             root.insert("target".into(), toml::Value::Table(self.target.clone()));
         }
@@ -227,4 +238,24 @@ impl AuthorManifest {
         }
         Ok(())
     }
+}
+
+#[test]
+fn capture_features_select_only_requested_bindings() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("Cargo.toml"),
+        include_str!("../../../modules/schema/src/local/install/window-capture/Cargo.toml.in"),
+    )
+    .unwrap();
+    let manifest = load(dir.path())
+        .unwrap()
+        .render_dependencies(dir.path())
+        .unwrap();
+    let parsed: toml::Table = toml::from_str(&manifest).unwrap();
+    assert_eq!(parsed["features"]["default"].as_array().unwrap().len(), 0);
+    assert!(parsed["features"]["audio"]
+        .as_array()
+        .unwrap()
+        .contains(&toml::Value::from("dep:windows-core")));
 }

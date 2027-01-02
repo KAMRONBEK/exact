@@ -1232,7 +1232,7 @@ An `image` can show a HEIC or AVIF still from the web, or one that the app's [ow
 
 An app with a [Rust decoder](#use-a-rust-crate) can also show these photos without the extensions and open photos from the package, a file input or a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header). If neither decoder can read the file, the image's place stays empty and its `error` action runs, so the page can show another picture or a text there. Screen readers still read the `alt`. The rest of the app goes on, and `exact dev windows` prints one line with the reason and the extensions.
 
-A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `IMAGE_DECODER`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
+A photo from the web or the package can have 8 MiB and 16 megapixels. The Windows codec reduces its longer side to 1024 pixels. For packaged formats other than JPEG, PNG and WebP, `exact check windows` looks for a Rust provider and checks the header of a HEIC or AVIF. Only `exact build windows` can verify that a compiled provider exports `decodeImage`. Your decoder decides which formats it accepts at run time. The clipboard still requires PNG, JPEG or WebP for `writeImage`.
 
 ## Show an HTML document
 
@@ -1350,25 +1350,30 @@ module:
   async computerName() -> string
 ```
 
-Write them for Windows in one file, `modules/<name>/windows/lib.rs`. The build generates `super::api` from the declaration. It has the trait to implement, a type for the arguments of each function, and `windows_sys`, which is the [windows-sys](https://docs.rs/windows-sys) crate.
+For a [compiled provider](../rust.md#share-an-operation-between-apps),
+add `windows-sys` with the `Win32_System_SystemInformation` feature to the
+module's `Cargo.toml`. In `modules/<name>/app.rs`, write the following
+for a Windows app.
 
 ```rust
-use super::api::windows_sys::Win32::System::SystemInformation::{
+use exact_app::Error;
+use windows_sys::Win32::System::SystemInformation::{
     ComputerNamePhysicalDnsHostname, GetComputerNameExW,
 };
-use super::api::{ComputerNameArgs, Context, Operations};
 
 #[derive(Default)]
-pub struct Provider;
+struct Provider;
 
-impl Operations for Provider {
-    fn computer_name(&mut self, _: &Context, _: ComputerNameArgs) -> Result<String, String> {
+exact_app::export!(Provider: computerName);
+
+impl Provider {
+    async fn computer_name(&self) -> Result<String, Error> {
         let mut name = [0u16; 256];
         let mut length = name.len() as u32;
         let kind = ComputerNamePhysicalDnsHostname;
         let ok = unsafe { GetComputerNameExW(kind, name.as_mut_ptr(), &mut length) };
         if ok == 0 {
-            return Err("Windows did not give a name.".into());
+            return Err(Error::code("E_NAME", "Windows did not give a name."));
         }
         Ok(String::from_utf16_lossy(&name[..length as usize]))
     }
@@ -1377,164 +1382,60 @@ impl Operations for Provider {
 
 In the page, write `use computerName from "local/<name>"` and call it from an action. To fill a resource, declare the function with `read` instead of `async`. The page then asks again when an argument changes.
 
-Functions run on a thread of their own, one at a time, so a slow one does not stop the window. Check `cancelled()` on the context in a long one. Save files under the context's `data_dir()`. An app with a module runs one copy at a time, so two copies never write there. A function can take text, numbers and booleans. It can return one of them or a record, and a record can hold lists, optional values and other records. The app's `app.json` lists what the module may use under `grants`, which on Windows can be `clipboard.write` and `device` lines.
+Use `exact_app::blocking` for work that might hold up other calls.
+Get the module's data folder with
+`exact_app::files::dirs().await?.module_dir("local/meter")?`, substituting
+your module's name for `meter`.
 
 A page can show a picture that the module saved. Let the function answer the file's address, `app:/data/modules/<name>/<file>`, and use it as the source of an `image`. The file can be a PNG, a JPEG, a still WebP or a [HEIC or AVIF photo](#show-heic-and-avif-photos) of up to 32 MiB, 16 megapixels and 8192 pixels on a side, which is enough for a display of 3840 by 2160. A baseline JPEG can have [64 megapixels](#show-large-photos). Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. A file that is missing or too large runs the image's `error` action, and `exact dev windows` prints the reason.
 
-A function declared as a `stream` reports values at any time, for example `stream presses: number latest-value`. It also receives a `Sender` and returns at once, and a thread of its own calls `send`. The page opens the stream as a resource, and a `task` with `change` acts on its values. `send` fails after the page has closed the stream, and `on_close` can wake a thread that waits for something else.
-
-- `lossless(n)`: `send` waits while the page has `n` values to take.
-- `loss-tolerant(n)`: `send` does not wait. When `n` values are waiting, the oldest gives way to the new one.
-- `latest-value`: keeps only the newest value for the page.
-
-The stream ends when the last sender is dropped, and the resource keeps the last value. The [shortcut module](#hear-a-shortcut-in-any-program) is a complete example.
+For `stream presses: number latest-value`, take a final
+`exact_app::Stream<f64>` and call `push` when the value changes.
+For `lossless(n)` or `loss-tolerant(n)`, take an
+`exact_app::EveryStream<f64>`. The first waits for credit when the
+queue fills. The second drops the oldest queued sample. Use
+`on_close` to stop listening when the screen releases the stream.
 
 `exact check windows` reads the declaration on any computer. `exact build windows` and `exact dev windows` compile the file, so they need Rust, the C++ build tools and, for some apps, `clang-cl`, as [Install the tools](#install-the-tools) explains. The build names what is missing. The first build compiles the Windows host and takes several minutes.
 
 ## Use a Rust crate
 
-A module can use crates when its provider is in `modules/<name>/rust/` instead of `windows/`. It answers `async` and `read` functions and [sends streams](../../../@main/modules/AUTHORING.md#send-a-stream-from-rust) on iOS, macOS, Android, Linux and Windows. [The same provider also runs on the web](../../../@main/modules/AUTHORING.md#run-a-provider-in-rust-on-the-web) if the module's `web/index.ts` has the line `export * from "exact:rust";`. It has no threads, clock, files or network connection there, but its calls can [send a stream](../../../@main/modules/AUTHORING.md#add-a-stream).
-
-A Rust provider can decode a saved photo when Windows lacks the [extensions from the Microsoft Store](#show-heic-and-avif-photos). This example copies an sRGB HEIC to the module's folder and returns its address. For an encrypted library, write the decrypted bytes there instead. Delete each copy when the viewer no longer needs it. In `app.json`, list `local/photo` under `packages` and give the app an `app.id`. Then declare the function in `modules/photo/module.contract`.
-
-```contract modules/photo/module.contract
-module:
-  read picture(path: string) -> string
-```
-
-Write it in `modules/photo/rust/lib.rs`. The guard lets the same file compile on the other hosts. Windows and Linux call the decoder. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses it, and a script there answers `picture`.
-
-```rust
-use super::api::{Context, Operations, PictureArgs};
-use std::fs;
-
-#[derive(Default)]
-pub struct Provider {
-    saved: u32,
-}
-
-impl Operations for Provider {
-    fn picture(&mut self, context: &Context, args: PictureArgs) -> Result<String, String> {
-        self.saved += 1;
-        let name = format!("{}.heic", self.saved);
-        let folder = context.data_dir()?;
-        fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-        fs::copy(args.path, folder.join(&name)).map_err(|e| e.to_string())?;
-        Ok(format!("app:/data/modules/photo/{name}"))
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
-    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, _target| {
-        use super::api::picture::Srgb;
-        use heic_rs::{DecodeOptions, PixelLayout, decode};
-
-        if !matches!(file.get(4..12)?, b"ftypheic" | b"ftypheix" | b"ftypmif1" | b"ftypmiaf") {
-            return None;
-        }
-        let options = DecodeOptions::default()
-            .with_layout(PixelLayout::Rgba8)
-            .with_transforms(true)
-            .with_max_pixels(Some(16 << 20));
-        Some(decode(file, &options).map_err(|e| e.to_string()).map(|image| Srgb {
-            natural: (image.width, image.height),
-            width: image.width,
-            height: image.height,
-            rgba: image.data,
-        }))
-    });
-}
-```
-
-Name the crates in `modules/photo/rust/Cargo.toml`. Then run `cargo generate-lockfile` in that folder and check in the `Cargo.lock`, which the build needs.
-
-```toml
-[package]
-name = "photo"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-path = "lib.rs"
-
-[dependencies]
-heic-rs = "0.2"
-
-[workspace]
-```
-
-The page asks for the picture and shows the file that the module saved.
-
-```contract
-use picture from "local/photo"
-
-component App:
-  resource shown = picture(path="C:/Users/me/Pictures/IMG_0001.heic") as shape string
-  view:
-    main:
-      if failed(shown):
-        text "This photo cannot be shown"
-      elif pending(shown):
-        text "Opening the photo"
-      else:
-        image shown alt="The lake at dawn"
-```
-
-Give each picture a new name. The page caches pictures by address. Two images of the same address share one decode. For a file under `app:/data/modules/photo/`, the built-in readers and Windows codecs go first. Only `photo` can then try its own `IMAGE_DECODER`. The provider can read up to 32 MiB, or 8 MiB for HEIC and AVIF. Both original and decoded sizes must fit 16 megapixels and 8192 pixels on each side.
-
-Return `None` for another format or `Some(Err(reason))` for a damaged photo. If the first decode fails, the image's `error` action gets the reason. If the decoder refuses a larger size later, the viewer keeps the smaller picture. Windows logs the reason and the action does not run. Return upright pixels in row order from the top left, four bytes per pixel in RGBA order with straight alpha. Convert wide-gamut colours to sRGB first.
-
-This crate decodes the whole photo. A decoder that can reduce it as it reads can use `_target`, the box in device pixels. The worker asks for 2048 by 2048 while the size is unknown. Give the original upright size in `natural` and the decoded size in `width` and `height`. When the box grows beyond the requested and returned sizes, the worker asks again if the original has more detail.
-
-The same provider can open a photo directly from the server, the package or a file input. Keep the `picture` resource above so the app includes the provider. Add this state and action to the component, then put the images and file input inside its `main`.
-
-```text
-  state shot = ""
-  action picked(files: Picked[]):
-    shot = files.at(0)?.path ?? ""
-```
-
-```text
-      image "https://photos.example/IMG_0002.heic" width=400 height=300 alt="On the server"
-      image "assets/photo.heic" width=40 height=30 alt="In the package"
-      input type="file" change=picked aria-label="Open"
-      if shot != "":
-        image shot width=400 height=300 alt="Selection"
-```
-
-Use the path in the same window. A worker asks the decoders in module name order, up to 8 MiB per file. The first answer wins. If all return `None`, Windows tries its codec. PNG, JPEG and WebP stay with the built-in readers. A chosen baseline JPEG can be up to 32 MiB. See [large photo limits](#show-large-photos). [Linux](linux.md#show-heic-and-avif-photos) tries the installed codec first. For a provider without this callback, save a PNG and return its address instead.
-
-The decoders also read what a [`source` that returns an `Image`](../contract.md#show-a-picture-that-needs-a-header) answers, for example a photo behind a token. The worker calls the decoder twice: first with a target of 1 by 1, for the `width` and `height` of the resource, and then with the size of the box. If it answers an error, the resource fails with the code `error` and `exact dev windows` prints the reason.
-
-The [`heic-rs`](https://crates.io/crates/heic-rs) crate is written in Rust and has the MIT or the Apache-2.0 license. Exact does not include it. Read the license of every crate that you ship.
-
-`exact build windows` puts the provider in a DLL beside the app's program. Share the whole folder or the zip file that `--release` writes. With `--release --out App.exe`, share just `App.exe`. With `--release`, File Explorer shows `app.version` and the largest square PNG in `icons` of `app.json` on the program.
-
-An installer can check a copy before it replaces an older version. Run the app's program with `--verify`. It opens no window and calls no provider. If a provider's DLL or `app.exact` is missing, or a DLL is not the one from the build, it prints the reason to standard error and ends with exit code 1. A complete copy gives 0. Signing a DLL after the build changes the file, so `--verify` then refuses it. `exact build windows --release` runs the same check on the finished program and makes no zip file or `App.exe` if it fails.
+Declare dependencies in [`Cargo.toml`](../rust.md) beside the provider’s
+`app.rs` and commit the lock file. To read a format that the installed codecs
+cannot open, export [`decodeImage`](../rust.md#decode-a-picture-in-compiled-code).
+It runs on an image worker. Images of one address share the result. Give
+each saved picture a fresh name.
 
 ### Open a dialog over the app's window
 
-A dialog of Windows needs the window that it belongs to. On Windows, `context.app_window()` gives the provider the `HWND` of the app's window, or `None` if the app has none. This provider asks a question with version 0.62 of the [`windows`](https://crates.io/crates/windows) crate and its feature `Win32_UI_WindowsAndMessaging`. The module declares `async ask() -> boolean`.
+For `async ask() -> bool`, add the `windows` crate with
+`Win32_UI_WindowsAndMessaging` to the module. Borrow the window for the
+duration of the dialog. Keep the handle inside the main-thread closure.
 
 ```rust
-use super::api::{AskArgs, Context, Operations};
+use exact_app::{platform::main_thread, Error};
 use windows::Win32::Foundation::HWND;
 use windows::Win32::UI::WindowsAndMessaging::{IDYES, MB_YESNO, MessageBoxW};
 use windows::core::w;
 
 #[derive(Default)]
-pub struct Provider;
+struct Provider;
 
-impl Operations for Provider {
-    fn ask(&mut self, context: &Context, _: AskArgs) -> Result<bool, String> {
-        let window = context.app_window().ok_or("the app has no window")?;
-        let (text, title) = (w!("Start the recording?"), w!("Clips"));
-        let answer = unsafe { MessageBoxW(Some(HWND(window)), text, title, MB_YESNO) };
-        Ok(answer == IDYES)
+exact_app::export!(Provider: ask);
+
+impl Provider {
+    async fn ask(&self) -> Result<bool, Error> {
+        main_thread(|platform| {
+            let window = platform.windows_hwnd()
+                .ok_or_else(|| Error::code("E_WINDOW", "The app has no window."))?;
+            let (text, title) = (w!("Start the recording?"), w!("Clips"));
+            let owner = Some(HWND(window.as_ptr()));
+            let answer = unsafe { MessageBoxW(owner, text, title, MB_YESNO) };
+            Ok(answer == IDYES)
+        }).await?
     }
 }
 ```
-
-The person cannot use the page until the question is answered, and the module's other calls wait too. A provider for several systems keeps such a call behind `#[cfg(windows)]`.
 
 ## Build an app with its own Windows host
 

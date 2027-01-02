@@ -376,7 +376,23 @@ export function holdRequests(){
     }};
   };
   self.__exactSourceCall=(name,args,run,entry)=>{
-    const {calls}=exactRequests;
-    return calls===true||calls.includes(name)?call(name,run,entry):exactCase.run(name,run);
+    const {calls:held,eventResources,eventLoops}=exactRequests;
+    const loop=entry?.imported&&eventLoops?.[name];
+    if(loop||eventResources?.includes(entry?.resource)){
+      const cancel=new AbortController();
+      return new ReadableStream({
+        start(controller){
+          rows.push({method:'call',url:loop||name,body:'',headers:[],record:{ticket:calls++},
+            stream:()=>entry.resource,at:exactClock.now(),signal:cancel.signal,
+            open:()=>({
+              value:text=>controller.enqueue(JSON.parse(text)),
+              close:()=>controller.close(),
+              error:()=>controller.error(Error('Stream interrupted')),
+            })});
+        },
+        cancel(){cancel.abort();}
+      });
+    }
+    return held===true||held.includes(name)?call(name,run,entry):exactCase.run(name,run);
   };
 }

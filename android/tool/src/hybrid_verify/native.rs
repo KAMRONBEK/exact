@@ -1,7 +1,7 @@
 //! Native libraries of Android archives in a package. The receipt names each one and its content.
 
 use super::{delivery, elf, game, sounds, uniform, widgets, HYBRID_LIB, SURFACE_LIB};
-use crate::{native_views::library, Result};
+use crate::Result;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -102,7 +102,7 @@ pub(super) fn check_stage(
             let canonical = format!("{DIR}{name}");
             let path = format!("lib/{abi}/{name}");
             let own = own_libs.contains(&canonical.as_str());
-            if !own && !library::is_library(&canonical) {
+            if !own {
                 if abi == "arm64-v8a" {
                     files.insert(name, std::fs::read(entry.path()).map_err(error)?);
                 } else {

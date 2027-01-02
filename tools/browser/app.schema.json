@@ -2933,6 +2933,11 @@
       "type": "object",
       "description": "Build inputs for compiled app code beside app.contract: sibling source files, include folders, libraries, and compiler flags.",
       "properties": {
+        "inputs": {
+          "type": "array",
+          "description": "Additional files or directories used by compiled code, relative to this manifest.",
+          "items": { "type": "string", "minLength": 1 }
+        },
         "c": {
           "$ref": "#/$defs/codeLanguage"
         },

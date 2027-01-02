@@ -494,9 +494,14 @@ fn seeded_signed_gtk_app_code_accepts_ui_updates_and_refuses_code_change() {
         let bytes = api::encode_update(&app, &plan).unwrap();
         let manifest: serde_json::Value =
             serde_json::from_str(&std::fs::read_to_string(root.join("app.json")).unwrap()).unwrap();
-        let digest = exact_library_build::delivery_digest(root, &plan, &manifest)
-            .unwrap()
-            .unwrap();
+        let digest = exact_library_build::delivery_digest(
+            root,
+            exact_library_build::Host::Linux,
+            &plan,
+            &manifest,
+        )
+        .unwrap()
+        .unwrap();
         (bytes, digest)
     };
     let rs_v1 = r#"use exact_app::Error;

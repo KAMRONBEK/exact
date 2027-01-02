@@ -619,9 +619,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     write("app.contract", contract_v1);
     let plan_v1 = contract::compile_path(&app.join("app.contract")).unwrap();
     let manifest_v1: serde_json::Value = serde_json::from_str(manifest_text).unwrap();
-    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v1, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v1 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v1,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     let record = |plan: &exact_plan::Plan, digest: Option<&str>| -> Names {
         let mut fixture = signed::Fixture::new();
         fixture.root.expires_at = u64::from(u32::MAX);
@@ -666,9 +671,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
     );
     write("app.contract", &contract_v1.replace("Label v1", "Label v2"));
     let plan_v2 = contract::compile_path(&app.join("app.contract")).unwrap();
-    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v2 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v2,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     assert_eq!(digest_v1, digest_v2);
     assert_eq!(
         stage(&installed, record(&plan_v2, Some(&digest_v2))),
@@ -680,9 +690,14 @@ fn seeded_mac_updates_keep_compiled_app_code_digest() {
         "app.rs",
         "use exact_app::Error;\nexact_app::export!(App: greet);\n#[derive(Default)]\nstruct App;\nimpl App { async fn greet(&self) -> Result<String, Error> { Ok(\"v2\".into()) } }\n",
     );
-    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(app, &plan_v2, &manifest_v1)
-        .unwrap()
-        .expect("app.rs digest");
+    let digest_v3 = exact_apple_tool::build::app_code::delivery_digest(
+        app,
+        exact_apple_tool::build::app_code::Host::Macos,
+        &plan_v2,
+        &manifest_v1,
+    )
+    .unwrap()
+    .expect("app.rs digest");
     assert_ne!(digest_v1, digest_v3);
     let refused = stage(&installed, record(&plan_v2, Some(&digest_v3)));
     assert!(

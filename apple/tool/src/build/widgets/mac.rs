@@ -196,7 +196,7 @@ fn compile_refreshes(
         .map(|g| g.lines)
         .unwrap_or_default();
     let sources = contract::snapshot::source_plan(entries, app)?;
-    let mut native = crate::build::app_code::sources(dir)?;
+    let mut native = crate::build::app_code::sources(dir, exact_library_build::Host::Macos)?;
     if let Some(store) = manifest
         .host("macos")
         .get("storeSources")

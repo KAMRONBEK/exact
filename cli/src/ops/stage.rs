@@ -87,6 +87,18 @@ pub(super) fn build_app_code(
     release: bool,
     out_lib: &Path,
 ) -> Result<BTreeSet<PathBuf>, String> {
+    build_with_entries(root, work, host, plan, release, out_lib, Default::default())
+}
+
+pub(super) fn build_with_entries(
+    root: &Path,
+    work: &Path,
+    host: exact_library_build::Host,
+    plan: &exact_plan::Plan,
+    release: bool,
+    out_lib: &Path,
+    entries: std::collections::BTreeMap<String, PathBuf>,
+) -> Result<BTreeSet<PathBuf>, String> {
     let manifest = match std::fs::read(root.join("app.json")) {
         Ok(raw) => serde_json::from_slice::<serde_json::Value>(&raw)
             .map_err(|e| format!("app.json: {e}"))?,
@@ -96,7 +108,9 @@ pub(super) fn build_app_code(
     let host_name = (host != exact_library_build::Host::Hostless).then_some(host.id());
     let langs = exact_library_build::detect_all_for(root, host)?;
     let plans = if langs.iter().any(|(l, _)| l.needs_plans()) {
-        Some(contract::app_code_plans(root, Some(plan), host_name)?)
+        let mut plans = contract::app_code_plans(root, Some(plan), host_name)?;
+        plans.provider_entries = entries;
+        Some(plans)
     } else {
         None
     };
@@ -134,13 +148,14 @@ pub(super) fn build_app_code(
 
 /// Inspects `app.rs` direct functions and Contract table schemas for `app.ts` compilation.
 pub(super) fn direct_surface(
+    host: exact_library_build::Host,
     root: &Path,
     uses_direct: bool,
 ) -> Result<Option<exact_js_ts_build::direct::DirectSurface>, String> {
     if !uses_direct {
         return Ok(None);
     }
-    let inspected = exact_library_build::direct::inspect(root)?;
+    let inspected = exact_library_build::direct::inspect(root, host)?;
     Ok(Some(exact_js_ts_build::direct::DirectSurface {
         tables: inspected.tables,
         functions: inspected.functions,
@@ -148,10 +163,10 @@ pub(super) fn direct_surface(
 }
 
 /// Adds compiled app-code entry file (and C headers) to watched desktop inputs.
-pub(super) fn watch_app_code_files(app: &Path) -> Vec<PathBuf> {
+pub(super) fn watch_app_code_files(host: exact_library_build::Host, app: &Path) -> Vec<PathBuf> {
     let mut files = Vec::new();
     let sdk = exact_apple_tool::root();
-    if let Ok(found) = exact_library_build::detect_all(app) {
+    if let Ok(found) = exact_library_build::detect_all_for(app, host) {
         for (lang, path) in found {
             files.push(path);
             if lang == exact_library_build::Language::C {

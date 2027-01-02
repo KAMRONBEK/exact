@@ -19,10 +19,23 @@ use std::collections::{BTreeMap, BTreeSet};
 /// source can name it.
 pub const EFFECTS: &str = "@local/effects";
 
+// Compiled operations keep their package-qualified source name and have no
+// native module row. Only a declared source can receive a one-way call.
+fn receives_effect(plan: &exact_plan::Plan, name: &str) -> bool {
+    if let Some(module) = plan.module_named(name) {
+        return plan.str(module.package).starts_with("local/");
+    }
+    (name.starts_with("local/") || name.starts_with("@exact/"))
+        && name.contains('.')
+        && plan
+            .sources
+            .iter()
+            .any(|source| plan.str(source.name) == name)
+}
+
 /// The mutation that receives `name`, a local module's operation called as a statement.
 pub fn local_effect(plan: &exact_plan::Plan, name: &str) -> Option<exact_plan::MutationsId> {
-    let module = plan.module_named(name)?;
-    if !plan.str(module.package).starts_with("local/") {
+    if !receives_effect(plan, name) {
         return None;
     }
     let receiver = |m: &exact_plan::MutationsRow| plan.str(m.name) == EFFECTS;
@@ -329,9 +342,9 @@ impl Lowerer<'_> {
 
     pub(super) fn has_local_effect(&self, body: &[Stmt]) -> bool {
         let plan = self.b.plan();
-        plan.modules.iter().any(|m| {
-            plan.str(m.package).starts_with("local/")
-                && contract_syntax::inline::commands(body, plan.str(plan.source(m.source).name))
+        plan.sources.iter().any(|source| {
+            let name = plan.str(source.name);
+            contract_syntax::inline::commands(body, name) && receives_effect(plan, name)
         })
     }
 

@@ -39,7 +39,7 @@ private class Session(val android: Activity = Activity()) {
     fun send(
         id: String, title: String = "Police", body: String? = null, tapUrl: String? = null, ask: Boolean? = null,
         channel: String? = null, group: String? = null, summary: Boolean? = null,
-        at: Double? = null,
+        at: Double? = null, button: String? = null,
     ): Result<ByteArray> {
         val context = ExactModuleContext(androidContext = android).also(leases::add)
         context.permissions = { names ->
@@ -51,7 +51,17 @@ private class Session(val android: Activity = Activity()) {
         }
         val arguments = Answer().apply {
             list(listOf(Unit), 1) {
-                record(10) {
+                record(if (button == null) 10 else 11) {
+                    if (button != null) option(button) { action ->
+                        list(listOf(action), 4) {
+                            record(4) {
+                                text(action)
+                                option(null, ::text)
+                                option(null, ::text)
+                                text("Open")
+                            }
+                        }
+                    }
                     option(at, ::number)
                     option(body, ::text)
                     option(channel, ::text)
@@ -298,5 +308,18 @@ object ReminderClicksTest {
         val route = app.post("route")
         route.opens("/imports/42")
         check(route.tap.intent.getStringArrayExtra("reminder") == null)
+    }
+}
+
+object CompiledReminderTest {
+    @JvmStatic fun main(args: Array<String>) {
+        val app = Session()
+        app.send("gate", "Visitor", tapUrl = "/visit", at = 1.0, button = "open").getOrThrow()
+        val post = app.manager.shown.getValue("exact.reminder.gate 1")
+        post.opens("/visit")
+        val action = post.actions.single()
+        check(action.title == "Open")
+        check(action.press.intent.identifier != post.tap.intent.identifier)
+        check(action.press.intent.getStringArrayExtra("reminder")?.last() == "open")
     }
 }

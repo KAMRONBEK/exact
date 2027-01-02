@@ -107,7 +107,6 @@ fn an_app_that_keeps_pictures_links_the_store_only_when_no_installed_program_has
                 &contract::root::checkout(),
                 runner,
                 "photos",
-                &[],
                 None,
             )
             .unwrap();

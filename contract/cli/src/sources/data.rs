@@ -78,12 +78,13 @@ impl Loader<'_, '_> {
                 .units
                 .iter()
                 .any(|u| u.file.collections().iter().any(|c| c.partition.is_none()))
-            && exact_library_build::file(self.app_root).is_some()
-            && exact_library_build::sources(self.app_root).is_ok_and(|own| {
-                self.data_calls()
-                    .iter()
-                    .all(|name| name == "empty" || own.contains(name))
-            })
+            && exact_library_build::file(self.app_root, exact_library_build::Host::Ios).is_some()
+            && exact_library_build::sources(self.app_root, exact_library_build::Host::Ios)
+                .is_ok_and(|own| {
+                    self.data_calls()
+                        .iter()
+                        .all(|name| name == "empty" || own.contains(name))
+                })
         {
             return Ok(Default::default());
         }
@@ -135,9 +136,13 @@ impl Loader<'_, '_> {
     pub(super) fn load_compiled_packages(
         &mut self,
         target: Option<&str>,
+        manifest: Option<&crate::Manifest>,
     ) -> Result<BTreeSet<String>, Vec<crate::CompileError>> {
-        let scanned =
-            exact_library_build::codegen_packages::scan_compiled_package_refs(self.app_root);
+        let scanned = exact_library_build::codegen_packages::scan_compiled_package_refs(
+            self.app_root,
+            exact_library_build::Host::for_target(target),
+            manifest.or(self.sources.manifest.as_ref()).map(|m| &m.json),
+        );
         let packages = scanned.keys().cloned().collect();
         let mut names = BTreeMap::new();
         for (pkg, mut ops) in scanned {
@@ -206,7 +211,7 @@ impl Loader<'_, '_> {
             let mut clipboard = false;
             if self.cx.page_target.as_deref() == Some("watchos") {
                 if !self.app_root.join("watchos.ts").is_file() {
-                    self.load_compiled_packages(Some("watchos"))?;
+                    self.load_compiled_packages(Some("watchos"), None)?;
                 }
             } else if self.root_given.ends_with("app.contract") {
                 if let Ok((manifest, bytes)) =
@@ -221,7 +226,7 @@ impl Loader<'_, '_> {
                     // What the host refuses is for the admission, which selects its program.
                     self.load_data_packages(&module, None, None)?;
                 }
-                self.load_compiled_packages(None)?;
+                self.load_compiled_packages(None, None)?;
             }
             let tags = self
                 .units
@@ -679,9 +684,8 @@ fn refused_operations(
         vec![(name, error)]
     };
     match id {
-        // Contract compiles this statement to a host command, so no
-        // provider is linked for TypeScript to call.
-        "@exact/clipboard" if host != "web" && reads("writeText") => refusal("writeText", super::name_error(
+        // The desktop hosts only have the plain-text Contract command.
+        "@exact/clipboard" if matches!(host, "linux" | "windows") && reads("writeText") => refusal("writeText", super::name_error(
             UNSUPPORTED,
             format!("On {host}, `writeText` from `@exact/clipboard` runs only as a Contract statement. Remove it from the TypeScript import and call it in an action."),
             Span::default(),

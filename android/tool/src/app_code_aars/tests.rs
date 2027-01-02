@@ -1367,6 +1367,32 @@ fn kotlin_merge_receives_the_release_shrinker() {
 }
 
 #[test]
+fn combine_refuses_different_classes_in_two_libraries() {
+    let dir = tempfile::tempdir().unwrap();
+    let work = dir.path();
+    let folders = [PathBuf::from("deck"), PathBuf::from("hand")];
+    let write = |folder: &Path, value: u8| {
+        let root = work.join(folder);
+        fs::create_dir_all(&root).unwrap();
+        fs::write(
+            root.join("app.jar"),
+            build_stored_zip(&[("util/Helper.class", vec![value])]),
+        )
+        .unwrap();
+    };
+    for folder in &folders {
+        write(folder, 31);
+    }
+    let combine_pair = || combine(work, Path::new("both"), &folders);
+    combine_pair().unwrap();
+    write(&folders[1], 42);
+    let why = combine_pair().unwrap_err();
+    for name in ["deck", "hand", "util/Helper.class"] {
+        assert!(why.contains(name), "{why}");
+    }
+}
+
+#[test]
 fn root_manifest_or_libraries_justify_a_receipt() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();

@@ -623,3 +623,19 @@ fn seeded_bare_option_read_text_is_detected() {
     };
     assert_eq!(check(&s).unwrap_err().id, "type-option-option");
 }
+
+#[test]
+fn desktop_html_copies_honor_advice_and_refuse_unavailable_guarantees() {
+    let mut fields = BTreeMap::from([
+        ("html".into(), json!("<b>code</b>")),
+        ("sensitive".into(), json!(true)),
+        ("localOnly".into(), json!(false)),
+        ("expiresIn".into(), Json::Null),
+    ]);
+    assert_eq!(desktop_html(&fields).unwrap().1, "code");
+    fields.insert("localOnly".into(), json!(true));
+    assert!(desktop_html(&fields).unwrap_err().contains("localOnly"));
+    fields.remove("localOnly");
+    fields.insert("expiresIn".into(), json!(10));
+    assert!(desktop_html(&fields).unwrap_err().contains("expiresIn"));
+}

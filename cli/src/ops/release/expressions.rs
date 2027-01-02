@@ -101,7 +101,7 @@ impl Build {
         };
         let plan = self.verify_plan(None, &bootstrap, &[], (name, &candidate))?;
         if let Some(installed) = &self.record.compiled_sources {
-            let current = exact_library_build::sources(cwd)?;
+            let current = exact_library_build::sources(cwd, exact_library_build::Host::Ios)?;
             for name in exact_core_plan::app_source_names(&plan) {
                 if current.iter().any(|f| f == name) && !installed.iter().any(|f| f == name) {
                     return Err(format!("The installed app lacks the compiled function `{name}`. Ship a new binary or remove the call."));

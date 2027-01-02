@@ -170,14 +170,14 @@ fn dispatch(
     return false;
 }
 
-const EXPORTED_SOURCES = [_][]const u8{
-    "rules open and keep",
-    "rules read kept",
-    "rules package bytes",
-    "rules http error",
-    "rules socket error",
-    "rules transfer error",
-    "rules transfer notice",
+const EXPORTED_SOURCES = [_]exact.SourceExport{
+    .{ .name = "rules open and keep" },
+    .{ .name = "rules read kept" },
+    .{ .name = "rules package bytes" },
+    .{ .name = "rules http error" },
+    .{ .name = "rules socket error" },
+    .{ .name = "rules transfer error" },
+    .{ .name = "rules transfer notice" },
 };
 
 fn rtOpen(host: ?*const exact.Host) callconv(.c) ?*anyopaque {

@@ -197,14 +197,14 @@ static bool dispatch(
     return false;
 }
 
-static const char *const RULES_SRCS[] = {
-    "rules open and keep",
-    "rules read kept",
-    "rules package bytes",
-    "rules http error",
-    "rules socket error",
-    "rules transfer error",
-    "rules transfer notice",
+static const exact_source_export_ RULES_SRCS[] = {
+    { "rules open and keep", "" },
+    { "rules read kept", "" },
+    { "rules package bytes", "" },
+    { "rules http error", "" },
+    { "rules socket error", "" },
+    { "rules transfer error", "" },
+    { "rules transfer notice", "" },
 };
 
 static void *rules_open(const exact_host *host) {

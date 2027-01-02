@@ -321,7 +321,7 @@ if [ -f "$stage/assets/app.collection" ]; then has_collection=1; else has_collec
 
 app_code_dev=0
 app_code_meta_vars="has_app_code:has_app_code needs_ts:app_code_ts sends_http:app_code_http \
-    is_kotlin:app_code_kotlin uses_timers:app_code_timers uses_life:app_code_life \
+    is_kotlin:app_code_kotlin kotlin_folder:kotlin_folder uses_timers:app_code_timers uses_life:app_code_life \
     keeps_secrets:app_code_secrets uses_files:app_code_files has_background:app_code_background \
     uses_packages:app_code_packages uses_platform:app_code_platform uses_streams:app_code_streams \
     uses_refresh:app_code_refresh uses_sockets:app_code_sockets uses_transfers:app_code_transfers"
@@ -355,7 +355,7 @@ nv_stage=$(CDPATH= cd -P -- "$nv_stage" && pwd)
 . "$root/android/hybrid/widgets.sh"
 app_code_work="${EXACT_APP_CODE_WORK:-$storage/app-code-$pkg}"
 kotlin_work="$stage/kotlin"
-[ "$app_code_kotlin" = 0 ] || kotlin_work="$app_code_work/kotlin"
+[ "$app_code_kotlin" = 0 ] || kotlin_work="$app_code_work/$kotlin_folder"
 set -- "$stage/assets/app.plan" "$app_dir" "$nv_stage/src"
 # With all plain HTTP permitted, the bytecode has nothing to add.
 if [ "$allow_cleartext" = 0 ] && [ -s "$stage/assets/app.ibc" ]; then set -- "$@" "$stage/assets/app.ibc"; fi
@@ -1092,7 +1092,7 @@ if [ "$installed" = 0 ] && [ ! -e "$compiled" ]; then
 elif [ "$installed" = 0 ] && [ -n "$links" ] && ! cmp -s "$links" "$storage/core-links.rs"; then
     echo "Compiling part of the Android host again, because the edit changed the code that this app links." >&3
 fi
-if [ "$abis" != arm64-v8a ] && { [ -f "$nv_stage/src/RustModule.kt" ] || [ -d "$nv_stage/src/jni" ]; }; then
+if [ "$abis" != arm64-v8a ] && [ -d "$nv_stage/src/jni" ]; then
     echo "Native modules with arm64-v8a libraries require host.android.abis set to [\"arm64-v8a\"] or --abis arm64-v8a." >&2
     exit 2
 fi
@@ -1156,14 +1156,11 @@ for abi in $(printf '%s' "$abis" | tr ',' ' '); do
             "$app_dir" "$app_code_work" "$rust_target" "$api_level" "$app_code_mode" \
             "$stage/lib/$abi/libexact_app_code.so" \
             --unstripped "$stage/unstripped/libexact_app_code.so"
-        if [ "$app_code_kotlin" = 1 ] && [ ! -f "$app_code_work/kotlin/kotlin-deps.json" ] && [ -d "$app_code_work/kotlin/jni/$abi" ]; then
-            for kso in "$app_code_work/kotlin/jni/$abi"/*.so; do
+        if [ "$app_code_kotlin" = 1 ] && [ ! -f "$kotlin_work/kotlin-deps.json" ] && [ -d "$kotlin_work/jni/$abi" ]; then
+            for kso in "$kotlin_work/jni/$abi"/*.so; do
                 [ ! -f "$kso" ] || cp "$kso" "$stage/lib/$abi/"
             done
         fi
-    fi
-    if [ -f "$nv_stage/src/RustModule.kt" ]; then
-        . "$root/android/hybrid/rust-modules.sh"
     fi
     if [ "$has_uniform" = 1 ]; then
         . "$root/android/hybrid/uniform.sh"
@@ -1451,12 +1448,11 @@ else
         fi
         set -- "$@" "$stage/app-modules.jar"
         for lib in "$nv_stage"/src/*.jar; do
-            [ ! -f "$lib" ] || {
-                if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
-                    continue
-                fi
-                set -- "$@" "$lib"
-            }
+            [ -f "$lib" ] || continue
+            if [ -f "$stage/kotlin-aars/drop-nv-jars.list" ] && grep -Fxq "$lib" "$stage/kotlin-aars/drop-nv-jars.list"; then
+                continue
+            fi
+            set -- "$@" "$lib"
         done
     fi
     app_code_kotlin_dev=0

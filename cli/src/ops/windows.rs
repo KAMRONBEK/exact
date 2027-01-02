@@ -2,7 +2,6 @@
 use super::{dev::watch::InputWatch, providers::Stage, stage};
 use exact_diag::{ids, Diagnostic};
 use exact_js_ts_build::calls;
-use exact_module_schema::local::rust::desktop;
 use exact_op::{Outcome, Request};
 use exact_plan::Plan;
 use exact_toolchain_api::{plan_host_target, HostEnvironment, ReleasePlatform, Target, TARGET};
@@ -212,7 +211,8 @@ pub(super) fn check(
                 .map_or(&[][..], |c| c.owned.as_slice());
             let direct_flag = app_code.as_ref().is_some_and(|c| c.used && c.uses_direct);
             let script = script.then(|| {
-                let direct = stage::direct_surface(root, direct_flag)?;
+                let direct =
+                    stage::direct_surface(exact_library_build::Host::Windows, root, direct_flag)?;
                 functions(map, plan, native, direct.as_ref(), false).map(|bytes| app.module = bytes)
             });
             let errors = script
@@ -432,6 +432,7 @@ fn compile_in(
             .filter(|c| c.used)
             .map_or(&[][..], |c| c.owned.as_slice());
         let direct = stage::direct_surface(
+            exact_library_build::Host::Windows,
             root,
             app_code.as_ref().is_some_and(|c| c.used && c.uses_direct),
         )?;
@@ -481,13 +482,15 @@ fn pack(
     let (bytes, app_code_build) = if let Some(deferred) = &package.app_code_encode {
         let (plan, art, _) = deferred.as_ref();
         let dll = dir.join(api::APP_CODE_FILE);
-        let read = stage::build_app_code(
+        let entries = providers::screen_capture_test_provider(package.testing, root, plan, dir)?;
+        let read = stage::build_with_entries(
             root,
             &root.join("target/exact-windows/app-code"),
             exact_library_build::Host::Windows,
             plan,
             release,
             &dll,
+            entries,
         )?;
         if release {
             image::check_file(&dll)?;
@@ -713,10 +716,7 @@ fn is_library(file: &[u8], swift: bool) -> bool {
     {
         return true;
     }
-    let name = file.strip_prefix(desktop::PREFIX.as_bytes());
-    let name = name.and_then(|name| name.strip_suffix(b".dll"));
-    let word = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
-    name.is_some_and(|name| !name.is_empty() && name.iter().all(word))
+    false
 }
 
 /// Whether `bytes` is a zip file of one build: `folder` with the package, the program that has
@@ -1045,7 +1045,10 @@ fn watch(root: &Path) -> InputWatch {
     let mut inputs = InputWatch::new(root);
     inputs.watch_typescript();
     inputs.watch_data(|app| {
-        let mut files: BTreeSet<PathBuf> = stage::watch_app_code_files(app).into_iter().collect();
+        let mut files: BTreeSet<PathBuf> =
+            stage::watch_app_code_files(exact_library_build::Host::Windows, app)
+                .into_iter()
+                .collect();
         if app.join("data").is_dir() {
             files.extend(super::providers::query_files(app)?);
             files.extend([app.join("logic"), app.join("data")]);
@@ -1298,7 +1301,7 @@ export function ask(token: string): string {
         assert_eq!(fs::read_dir(root.path()).unwrap().count(), 1);
 
         // The library of a module that the next build no longer has.
-        let library = "exact_module_meter.dll";
+        let library = "exact_app_code.dll";
         fs::write(dest.join(library), "").unwrap();
         fs::write(dest.join("surface.dll"), "").unwrap();
         let next = folder(root.path(), "next", "new");
@@ -1427,8 +1430,8 @@ export function ask(token: string): string {
         assert!(!holds_app(&["Mail/app.exact", "Mail/Mail.exe"]));
         assert!(!holds_app(&["Été/app.exact", "Été/Étés.exe"]));
         let with = |library| ["Été/app.exact", library, "Été/Été.exe"];
-        assert!(holds_app(&with("Été/exact_module_meter.dll")));
-        assert!(!holds_app(&with("Mail/exact_module_meter.dll")));
+        assert!(holds_app(&with("Été/exact_app_code.dll")));
+        assert!(!holds_app(&with("Mail/exact_app_code.dll")));
         assert!(!holds_app(&with("Été/meter.dll")));
         assert!(!holds_app(&with("Été/swiftCore.dll")));
         let swift = [

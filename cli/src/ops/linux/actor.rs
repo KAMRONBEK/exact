@@ -65,7 +65,11 @@ pub(super) fn compile(
         ));
     }
     let direct = match code {
-        Some(code) => stage::direct_surface(map.compiled_app_root(), code.uses_direct)?,
+        Some(code) => stage::direct_surface(
+            exact_library_build::Host::Linux,
+            map.compiled_app_root(),
+            code.uses_direct,
+        )?,
         None => None,
     };
     let reserved = Reservations {

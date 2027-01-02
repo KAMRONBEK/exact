@@ -19,6 +19,29 @@ pub struct Dirs {
     pub assets: Option<PathBuf>,
 }
 
+impl Dirs {
+    /// The private data path for a module such as `local/item-code`. Create it before
+    /// the first write. All providers in one app run with that app's authority.
+    pub fn module_dir(&self, package: &str) -> Result<PathBuf, Error> {
+        let invalid = || Error::code("E_MODULE", "Pass local/name or @exact/name");
+        let (scope, slug) = package.split_once('/').ok_or_else(invalid)?;
+        if !slug.split('-').all(|word| {
+            let mut bytes = word.bytes();
+            bytes.next().is_some_and(|b| b.is_ascii_lowercase())
+                && bytes.all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        }) {
+            return Err(invalid());
+        }
+        // Local data also has a public app:/data/modules/<name>/ address.
+        let root = self.data.join("modules");
+        match scope {
+            "local" => Ok(root.join(slug)),
+            "@exact" => Ok(root.join(package)),
+            _ => Err(invalid()),
+        }
+    }
+}
+
 /// Returns the app's native folders (`data`, `caches`, `temp`, optional `shared` and `assets`).
 /// Refused on the web where browsers have no native filesystem paths (use [`private`] instead).
 pub async fn dirs() -> Result<Dirs, Error> {
@@ -361,5 +384,51 @@ pub mod private {
                 _ => Err(Error::code("E_PROTOCOL", "invalid entry name")),
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod module_tests {
+    use super::*;
+
+    #[test]
+    fn module_folders_are_distinct_children_of_app_data() {
+        let dirs = Dirs {
+            data: "app".into(),
+            caches: "cache".into(),
+            temp: "temp".into(),
+            shared: None,
+            assets: None,
+        };
+        for (name, path) in [
+            ("local/stock", "stock"),
+            ("@exact/stock", "@exact/stock"),
+            ("local/item-code", "item-code"),
+        ] {
+            assert_eq!(
+                dirs.module_dir(name).unwrap(),
+                dirs.data.join("modules").join(path)
+            );
+        }
+        for bad in [
+            "local/../stock",
+            "@exact//stock",
+            "other/stock",
+            "local/-stock",
+            "",
+            ".",
+            "..",
+            "-stock",
+            "stock-",
+            "1",
+            "a-2",
+            "a--b",
+            "stock/notes",
+            "a\\b",
+            "/notes",
+            "c:notes",
+        ] {
+            assert!(dirs.module_dir(bad).is_err(), "{bad}");
+        }
     }
 }

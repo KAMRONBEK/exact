@@ -410,7 +410,7 @@ fn compile_presentation(
                 "macos",
                 &plan,
                 &actor,
-                &app_code::sources(app_dir)?,
+                &app_code::sources(app_dir, exact_apple_tool::build::app_code::Host::Macos)?,
                 provider.ibc.as_deref(),
             )
             .map_err(BuildError::Admission)?;
@@ -947,7 +947,11 @@ fn build_compiled(
         preview_links(&mut links_swift, &selected);
     }
     if delivery_json.is_some() && selected.origin && ibex {
-        links_swift += &app_code::delivery_sources(selected.archive_plan.app_code, app_dir)?;
+        links_swift += &app_code::delivery_sources(
+            selected.archive_plan.app_code,
+            app_dir,
+            app_code::Host::Macos,
+        )?;
     }
     links_h.push_str(&delivery_header);
     widgets::app_links(packages, widget_group.as_deref(), &mut links_swift);
@@ -1216,7 +1220,12 @@ fn build_compiled(
         false => delivery::NO_VECTORS.to_vec(),
     };
     let app_code_digest = if selected.archive_plan.app_code {
-        app_code::delivery_digest(app_dir, plan, &manifest.json)?
+        app_code::delivery_digest(
+            app_dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+            plan,
+            &manifest.json,
+        )?
     } else {
         None
     };

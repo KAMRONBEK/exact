@@ -1,12 +1,3 @@
-[package]
-name = "window-capture"
-version = "0.1.0"
-edition = "2021"
-publish = false
-
-[lib]
-path = "lib.rs"
-
 [features]
 default = []
 audio = [
@@ -38,5 +29,3 @@ windows = { version = "0.62.2", features = [
     "Win32_System_WinRT_Graphics_Capture",
     "Win32_UI_WindowsAndMessaging",
 ] }
-
-[workspace]

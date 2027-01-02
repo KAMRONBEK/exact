@@ -133,11 +133,17 @@ fn global_pointer_requires_activation_and_drains_before_overflow() {
     }
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    for (name, contents) in local::install::files("global-pointer").unwrap() {
-        let path = root.join("modules/global-pointer").join(name);
-        fs::create_dir_all(path.parent().unwrap()).unwrap();
-        fs::write(path, contents).unwrap();
-    }
+    // Recorder supplies the installed declaration through the native service boundary.
+    let module = root.join("modules/global-pointer");
+    fs::create_dir_all(module.join("windows")).unwrap();
+    fs::write(module.join("windows/lib.rs"), "").unwrap();
+    fs::write(
+        module.join("module.contract"),
+        include_str!(
+            "../../../../../modules/schema/src/local/install/global-pointer/module.contract"
+        ),
+    )
+    .unwrap();
     fs::write(
         root.join("app.json"),
         r#"{
@@ -168,7 +174,6 @@ fn global_pointer_requires_activation_and_drains_before_overflow() {
     let package = Package {
         schema,
         open: Box::new(move || Box::new(Recorder(send))),
-        library: None,
     };
     let mut services =
         Services::start(&plan, vec![package], grants, None, Target::Windows).unwrap();

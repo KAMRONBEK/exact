@@ -6,7 +6,6 @@ use crate::hybrid_verify::{
     check_cleartext, check_vulkan, no_naga_symbols, no_wgsl_payload, resolve_expectations,
     verify_hybrid_with, HybridExpectation, HybridTools, HybridVerifyOptions,
 };
-use crate::native_views::library::is_library;
 use crate::tests::elf;
 use crate::world_table::WorldPackage;
 use crate::{Result, PAGE, TARGET_SDK};
@@ -22,7 +21,6 @@ pub(crate) struct MockTools {
     pub(crate) android_needed: String,
     pub(crate) android_exports: String,
     /// What the library of a module in Rust needs, and what it exports.
-    pub(crate) module: [String; 2],
     pub(crate) surface_needed: String,
     pub(crate) android_dynamic_symbols: Option<String>,
     pub(crate) android_symbols: String,
@@ -79,7 +77,6 @@ impl MockTools {
             tree,
             android_needed: " 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n 0x0000000000000001 (NEEDED) Shared library: [libm.so]\n".into(),
             android_exports: "Java_exact_android_Native_sessionCreate T 00001000 00000010\n".into(),
-            module: Default::default(),
             surface_needed: " 0x0000000000000001 (NEEDED) Shared library: [libandroid.so]\n 0x0000000000000001 (NEEDED) Shared library: [libdl.so]\n 0x0000000000000001 (NEEDED) Shared library: [libc.so]\n".into(),
             android_dynamic_symbols: None,
             android_symbols: "0000000000001000 T Java_exact_android_Native_sessionCreate\n".into(),
@@ -135,19 +132,13 @@ impl HybridTools for MockTools {
     fn needed(&self, entry_name: &str, _library: &[u8]) -> Result<String> {
         if entry_name.contains("surface") {
             Ok(self.surface_needed.clone())
-        } else if is_library(entry_name) {
-            Ok(self.module[0].clone())
         } else {
             Ok(self.android_needed.clone())
         }
     }
 
-    fn exported(&self, entry_name: &str, _library: &[u8]) -> Result<String> {
-        Ok(if is_library(entry_name) {
-            self.module[1].clone()
-        } else {
-            self.android_exports.clone()
-        })
+    fn exported(&self, _entry_name: &str, _library: &[u8]) -> Result<String> {
+        Ok(self.android_exports.clone())
     }
 
     fn dynamic_symbols(&self, _entry_name: &str, _library: &[u8]) -> Result<String> {

@@ -398,3 +398,53 @@ EXACT_EXPORT(App, greet);
         .expect_err("wrong parameter type in app.c must fail check_all");
     assert!(bad_err.contains("app.c:"), "{bad_err}");
 }
+
+#[test]
+fn static_provider_entries_are_distinct_from_the_app() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    let module = app.join("modules/second");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(app.join("app.json"), r#"{"packages":["local/second"]}"#).unwrap();
+    fs::write(
+        module.join("module.contract"),
+        "module:\n  read wave(key: string) -> string\n",
+    )
+    .unwrap();
+    let code = include_str!("../../suite/resource/app.c");
+    fs::write(app.join("app.c"), code).unwrap();
+    fs::write(module.join("app.c"), code.replace("greet", "wave")).unwrap();
+    let mut b = exact_plan::builder::PlanBuilder::new(0, 0);
+    let string = b.primitive(exact_plan::TypeKind::String);
+    for name in ["greet", "wave"] {
+        b.source(name, &[string], string);
+    }
+    let plans = ContractPlans::from_plan(b.finish().unwrap());
+    let package = Package {
+        app,
+        root: &root(),
+        work: &app.join("work"),
+        target: &crate::host_target(),
+        crate_type: CrateType::StaticLib,
+        env: &[],
+        plans: Some(&plans),
+    };
+    let archives = package.build_all(false).unwrap();
+    assert_eq!(archives.len(), 2);
+    for ((_, built), name) in archives
+        .iter()
+        .zip(["_exact_library_c", "_exact_library_c_1"])
+    {
+        let output = Command::new("nm")
+            .args(["-gUj"])
+            .arg(&built.library)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        let symbols = String::from_utf8(output.stdout).unwrap();
+        assert!(
+            symbols.lines().any(|line| line == name),
+            "missing {name} in {symbols}"
+        );
+    }
+}

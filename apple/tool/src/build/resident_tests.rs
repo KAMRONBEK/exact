@@ -923,8 +923,8 @@ fn only_a_script_that_reads_the_stream_needs_its_own_module_host() {
     let app = tempfile::tempdir().unwrap();
     let dir = app.path();
     let module = dir.join("modules/link");
-    fs::create_dir_all(module.join("rust")).unwrap();
-    fs::write(module.join("rust/lib.rs"), "").unwrap();
+    fs::create_dir_all(module.join("ios")).unwrap();
+    fs::write(module.join("ios/Link.swift"), "").unwrap();
     fs::write(
         module.join("module.contract"),
         "module:\n  stream frames: bytes lossless(2)\n  async size() -> number\n",

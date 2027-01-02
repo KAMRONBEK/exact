@@ -1,10 +1,17 @@
-use rows, add, Row from "local/feed"
+use rows, recent, total, readers, finish, add, Row from "local/feed"
 
 component App:
+  mutation done as shape bool
   state first = 0
   state shown = true
   mutation count as shape number
   resource row = rows(first=first) when shown as shape Row else empty()
+  resource last = recent(first=first) when shown as shape string else empty()
+  resource sum = total() when shown as shape number else empty()
+  action check:
+    send count = readers()
+  action stop:
+    send done = finish(how="end")
   action more:
     send count = add(count=3)
   action toggle:
@@ -21,3 +28,6 @@ component App:
       button "Toggle" press=toggle
       button "Refuse" press=refuse
       button "Restart" press=restart
+      button "Finish" press=stop
+      button "Readers" press=check
+      text `total ${sum}`

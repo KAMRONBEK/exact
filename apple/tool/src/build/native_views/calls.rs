@@ -5,13 +5,6 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::path::Path;
 
-/// AppKit may exit as soon as the last session closes. All hooks share one deadline.
-pub const FINISH_MAC_STREAMS: &str = r#"@MainActor func finishMacStreams() {
-  NotificationCenter.default.post(
-    name: Notification.Name("ExactMacClosingStreams"), object: DispatchTime.now() + 1)
-}
-"#;
-
 pub const WORKER: &str = "\
 bool exact_mac_calls_transfer(void *, void *);\n\
 void *exact_ibex_local_bridge_create(void);\n\

@@ -199,7 +199,6 @@ export async function countLetters(text: string): Promise<number> {{
         let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
         assert!(error.contains("TS2367"), "{error}");
     });
-    // Only a Contract call can pass these options.
     let tap = r#"import { scheduleLocal } from "@exact/notifications";
 export async function countLetters(text: string): Promise<number> {
   await scheduleLocal({ id: text, title: text, tapUrl: "/" });
@@ -213,8 +212,8 @@ export async function countLetters(text: string): Promise<number> {
         r#"actions: [{ action: "reply", title: "Reply", placeholder: "Where?", textInputButtonTitle: "Send" }]"#,
     ] {
         with_source(dir.path(), &tap.replace("tapUrl: \"/\"", option), |req| {
-            let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
-            assert!(error.contains("TS2353"), "{error}");
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
         });
     }
     let copy = r#"import { writeHtml } from "@exact/clipboard";
@@ -225,8 +224,8 @@ export async function countLetters(text: string): Promise<number> {
 "#;
     for option in ["sensitive: true", "expiresIn: 60000", "localOnly: true"] {
         with_source(dir.path(), &copy.replace("OPTION", option), |req| {
-            let error = build_with_hoisted_packages(&req).unwrap_err().to_string();
-            assert!(error.contains("TS2353"), "{error}");
+            let bundle = build_with_hoisted_packages(&req).unwrap();
+            exact_js_ts_build::compile_to_ibc(&bundle).unwrap();
         });
     }
     with_source(dir.path(), &copy.replace(", OPTION", ""), |req| {

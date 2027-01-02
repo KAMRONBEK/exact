@@ -1,1 +1,25 @@
-{"app":{"id":"test.rust-module","name":"Rust module"},"packages":["local/index"]}
+{
+  "app": {
+    "id": "test.rust-module",
+    "name": "Rust module"
+  },
+  "packages": [
+    "local/index"
+  ],
+  "host": {
+    "web": {
+      "head": [
+        {
+          "script": {
+            "type": "importmap",
+            "text": {
+              "imports": {
+                "site": "/site.mjs"
+              }
+            }
+          }
+        }
+      ]
+    }
+  }
+}

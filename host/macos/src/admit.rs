@@ -150,7 +150,10 @@ pub(crate) fn collection_product(
         "Use app-owned Swift calls with a local macOS collection or remove the calls from the account app.");
     let actor = !manifest.data_actor().is_empty();
     let has_non_code_source = if !langs.is_empty() {
-        let own = exact_apple_tool::build::app_code::sources(dir)?;
+        let own = exact_apple_tool::build::app_code::sources(
+            dir,
+            exact_apple_tool::build::app_code::Host::Macos,
+        )?;
         exact_core_plan::app_source_names(plan).any(|source| !own.iter().any(|name| name == source))
     } else {
         selected.archive_plan.ibex_carrier

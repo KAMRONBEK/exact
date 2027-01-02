@@ -220,7 +220,11 @@ pub fn check_handler(
     if let (Some(handler), Some(plan)) = (handler(manifest, map)?, compile) {
         let dir = map.compiled_app_root();
         let checks_app = dir.join("app.ts").is_file()
-            && !app_bytecode::remaining_sources(plan, &app_code::sources(dir)?).is_empty();
+            && !app_bytecode::remaining_sources(
+                plan,
+                &app_code::sources(dir, exact_library_build::Host::Ios)?,
+            )
+            .is_empty();
         self::compile(handler, map, development, checks_app)?;
     }
     Ok(())

@@ -797,8 +797,6 @@ pub struct AppleProvider {
     pub picked_files: bool,
     pub directory: PathBuf,
     pub sources: Vec<PathBuf>,
-    /// What a provider written in Rust builds from. It has no Swift sources.
-    pub library: BTreeSet<PathBuf>,
     pub implementations: BTreeMap<String, String>,
 }
 
@@ -842,7 +840,7 @@ pub fn apple_provider(
 ) -> Result<AppleProvider, AppleAccessError> {
     let mut recording = matches!(target, Target::Ios | Target::Macos)
         && provider_interface(id) == media::PACKAGE_ID;
-    let (schema, folder, mut sources) = if recording {
+    let (schema, folder, sources) = if recording {
         let schema = recording_schema(plan, id, media_schema(), target)?;
         let folder = root.join("modules/packages/media/swift");
         let playback = schema.slice(media::PLAYBACK).is_some();
@@ -1018,7 +1016,7 @@ pub fn apple_provider(
             include_bytes!("../../../registry/declarations/notifications.json"),
         )?;
         let folder = root.join("modules/packages/notifications/swift");
-        let actions = reminds_with(plan, REMINDER_ACTIONS);
+        let actions = reminder_may_use(plan, REMINDER_ACTIONS);
         if !actions {
             omit_reminder_actions(&mut schema);
         }
@@ -1029,7 +1027,11 @@ pub fn apple_provider(
             vec![folder.join("PushOnly.swift")]
         };
         if actions {
-            sources.push(folder.join("NotificationActions.swift"));
+            sources.push(folder.join(if notification_clicks(plan) {
+                "NotificationActions.swift"
+            } else {
+                "RefuseActions.swift"
+            }));
         }
         if hears_reminders(plan).is_some() {
             sources.push(folder.join("ReminderShows.swift"));
@@ -1207,11 +1209,6 @@ pub fn apple_provider(
             );
         }
     }
-    let mut library = BTreeSet::new();
-    if rust::selected(&schema, target) {
-        library = rust::inputs(&folder)?;
-        sources.clear();
-    }
     let picked_files = matches!(
         schema.package_id.as_str(),
         photos::PACKAGE_ID | vision::PACKAGE_ID
@@ -1226,6 +1223,5 @@ pub fn apple_provider(
         picked_files,
         directory: folder.join(target.as_str()),
         sources,
-        library,
     })
 }

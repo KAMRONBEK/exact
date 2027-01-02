@@ -802,6 +802,18 @@ pub fn reminds_with(plan: &exact_plan::Plan, option: &str) -> bool {
     })
 }
 
+/// A package binding supplies its options at run time. Link every service it
+/// can call, but apply static target refusals only to explicit Contract values.
+pub fn reminder_may_use(plan: &exact_plan::Plan, option: &str) -> bool {
+    reminds_with(plan, option)
+        || plan.modules.iter().any(|m| {
+            provider_interface(plan.str(m.package)) == NOTIFICATIONS
+                && plan.str(m.declared) == SCHEDULE
+                && serde_json::from_str::<serde_json::Value>(plan.str(m.substitute))
+                    .is_ok_and(|v| v["dynamicOptions"] == true)
+        })
+}
+
 pub const PUSH_MESSAGE_REFUSAL: &str =
     "Remove pushmessage or build a standalone iOS app with one window to handle silent pushes and push button replies.";
 pub const PUSH_MESSAGE: &str = "pushmessage";
@@ -825,12 +837,14 @@ fn notification_event<'a>(
 }
 
 pub fn routed_reminders(plan: &exact_plan::Plan) -> bool {
-    reminds_with(plan, REMINDER_PATH)
+    reminder_may_use(plan, REMINDER_PATH)
 }
 
 /// Whether some of the app's reminders have a time.
 pub fn timed_reminders(plan: &exact_plan::Plan) -> bool {
-    REMINDER_TIMES.iter().any(|time| reminds_with(plan, time))
+    REMINDER_TIMES
+        .iter()
+        .any(|time| reminder_may_use(plan, time))
 }
 
 /// Whether a click on one of the app's reminders opens a page or runs an action.

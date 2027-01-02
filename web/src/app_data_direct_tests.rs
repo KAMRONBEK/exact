@@ -507,7 +507,8 @@ component App:
     // 2.5: private source map for bundled direct output prepends ';' for the injected import line.
     let root5 = t5.path().join("app").canonicalize().unwrap();
     let (plan5, sources) = contract::compile_path_mapped(&root5.join("app.contract")).unwrap();
-    let direct5 = exact_library_build::direct::inspect(&root5).unwrap();
+    let direct5 =
+        exact_library_build::direct::inspect(&root5, exact_library_build::Host::Web).unwrap();
     let surface5 = exact_js_ts_build::direct::DirectSurface {
         tables: direct5.tables,
         functions: direct5.functions,
@@ -729,4 +730,29 @@ console.log(String(mod.score()));
         String::from_utf8_lossy(&crate::tests::run_js(&call_c)).trim(),
         "12"
     );
+}
+
+#[test]
+fn rust_app_data_skips_a_desktop_module_before_the_web_library() {
+    let tmp = tempfile::tempdir().unwrap();
+    let app = tmp.path().join("app");
+    write_app(&app, r#"{"app":{"id":"dev.exact.stock","name":"Stock"},"packages":["local/stock","local/score"]}"#,
+        "use score from \"local/score\"\n\ncomponent App:\n  resource s = score() as shape number else empty()\n  view:\n    text `Score ${s}`\n", None, None);
+    for (name, folder) in [("stock", "linux"), ("score", "")] {
+        let root = app.join("modules").join(name);
+        fs::create_dir_all(root.join(folder)).unwrap();
+        fs::write(
+            root.join("module.contract"),
+            format!("module:\n  read {name}() -> number\n"),
+        )
+        .unwrap();
+        fs::write(root.join(folder).join("app.rs"), format!("#[derive(Default)]\nstruct App;\nexact_app::export!(App: {name});\nimpl App {{ async fn {name}(&self) -> Result<f64, exact_app::Error> {{ Ok(56.0) }} }}\n")).unwrap();
+    }
+    let env = crate::build(&crate::Build {
+        app,
+        out: tmp.path().join("out"),
+        development: false,
+        fragment: None,
+    });
+    assert_eq!(env.verdict, exact_op::Verdict::Pass, "{env:?}");
 }

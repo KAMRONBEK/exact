@@ -385,7 +385,6 @@ final class ExactMacAppDelegate: NSObject, NSApplicationDelegate {
       appHandle = nil
     }
     launchParts.stop()
-    finishMacStreams()
     relaunch?()
   }
 

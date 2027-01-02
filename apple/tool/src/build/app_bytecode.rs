@@ -18,7 +18,8 @@ pub(super) fn admit_origin(plan: &Plan, map: &SourceMap) -> super::Result<()> {
         finding.range = range.or_else(|| super::origin::collection_declaration_range(map));
         finding
     };
-    let own = super::app_code::sources(map.compiled_app_root()).unwrap_or_default();
+    let own = super::app_code::sources(map.compiled_app_root(), exact_library_build::Host::Ios)
+        .unwrap_or_default();
     let mut findings = Vec::new();
     let reads_stream =
         map.imports_module_stream() && map.compiled_app_root().join("app.ts").is_file();
@@ -111,7 +112,7 @@ pub(super) fn resolve_for_host(
     let own = if resident {
         Vec::new()
     } else {
-        super::app_code::sources(dir)?
+        super::app_code::sources(dir, exact_library_build::Host::for_target(Some(target)))?
     };
     let sources = remaining_sources(plan, &own);
     let authored = !resident && dir.join("app.ts").is_file();
@@ -139,15 +140,21 @@ pub(super) fn resolve_for_host(
             env
         };
         let reserved = reserved()?;
-        let direct_surface = if super::app_code::file(dir).is_some() {
-            let inspected = super::app_code::direct::inspect(dir)?;
-            Some(exact_js_ts_build::direct::DirectSurface {
-                tables: inspected.tables,
-                functions: inspected.functions,
-            })
-        } else {
-            None
-        };
+        let direct_surface =
+            if super::app_code::file(dir, exact_library_build::Host::for_target(Some(target)))
+                .is_some()
+            {
+                let inspected = super::app_code::direct::inspect(
+                    dir,
+                    exact_library_build::Host::for_target(Some(target)),
+                )?;
+                Some(exact_js_ts_build::direct::DirectSurface {
+                    tables: inspected.tables,
+                    functions: inspected.functions,
+                })
+            } else {
+                None
+            };
         let bytes = calls::compile_app_with_direct(
             dir,
             &declarations.text,

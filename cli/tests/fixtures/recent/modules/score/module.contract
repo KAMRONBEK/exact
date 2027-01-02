@@ -1,0 +1,2 @@
+module:
+  stream points(n: number): number loss-tolerant(2)

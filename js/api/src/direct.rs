@@ -406,6 +406,17 @@ impl<'a> Reader<'a> {
     }
 }
 
+/// The native trailer and the WebAssembly export table use the same JavaScript
+/// identifier. Package slugs cannot contain `$`, and app functions cannot start with it.
+pub fn module_function(package: &str, name: &str) -> String {
+    let package = package
+        .trim_start_matches('@')
+        .replace('_', "_u")
+        .replace('-', "_h")
+        .replace('/', "$");
+    format!("${package}${name}")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

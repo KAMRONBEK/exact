@@ -901,6 +901,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "exact-library-abi"
+version = "0.1.0"
+
+[[package]]
 name = "exact-library-build"
 version = "0.1.0"
 dependencies = [
@@ -909,6 +913,7 @@ dependencies = [
  "contract-syntax",
  "exact-grants",
  "exact-js-api",
+ "exact-library-abi",
  "exact-plan",
  "exact-slab",
  "oxc_allocator",

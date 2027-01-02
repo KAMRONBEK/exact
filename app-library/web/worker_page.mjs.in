@@ -1,0 +1,80 @@
+// @worker exports
+  const libraryExports = module.expected.map(name => ({name, function: false, digest: ''}));
+  const initialDirect = null;
+// @worker ready
+    if (opening?.pending) return false;
+// @worker defer
+    // Keep later calls on the page until the previous turn returns. A drop
+    // can then remove an unsent write without repeating the active call.
+    if (opening.pending || opening.asking) {
+      opening.waiting.set(asked.id, asked);
+      return;
+    }
+    opening.asking = true;
+// @worker cancel
+        if (opening?.waiting.delete(message.id)) break;
+// @worker drop
+              if (module.restartable && opening.pending && !call.wrote &&
+                  opening.calls.size === 1 && !opening.streams.size && !opening.requests.size &&
+                  !opening.sockets.size && !opening.timers.size && !opening.pkgSubs.size) {
+                call.reject = null;
+                closeOpening('the search was dropped');
+                break;
+              }
+// @worker opening
+    try {
+      state.waiting = new Map();
+      const worker = state.worker = new Worker(module.url, {type: 'module'});
+      worker.onmessage = ({data}) => {
+        if (opening !== state || closed) return;
+        if (data.offered) {
+          libraryExports.splice(0, libraryExports.length, ...data.offered);
+          return;
+        }
+        if (data.wake) {
+          state.again = true;
+          scheduleMicrotask();
+          return;
+        }
+        if (state.pending) state.pending(data);
+        else if (data.error) closeOpening(data.error);
+      };
+      worker.onerror = error => {
+        if (opening !== state || closed) return;
+        closeOpening(error.message || 'the library worker failed');
+        scheduleMicrotask();
+      };
+      worker.postMessage({module: module.compiled, expected: module.expected, number});
+    } catch (error) {
+      state.worker?.terminate();
+      return error.message;
+    }
+// @worker batch
+  function decodeTurn(state, events, copied, streams) {
+// @worker run
+    const records = events.recordsBytes();
+    // A view may belong to the caller, or be retained by work from this turn.
+    const views = events.views.map(([handle, bytes]) => [handle, bytes.slice()]);
+    // A reader can cancel while this turn runs. Validate the reply against
+    // the streams at dispatch. Delivery checks which readers are still here.
+    const streams = new Set(state.streams.keys());
+    state.pending = copied => {
+      state.pending = null;
+      state.asking = false;
+      for (const asked of state.waiting.values()) inbox.push(asked);
+      state.waiting.clear();
+      finishTurn(state, events, dropped, decodeTurn(state, events, copied, streams));
+      if (!closed && (inbox.length || isReady())) scheduleMessage();
+    };
+    try {
+      state.worker.postMessage({records, views, keep: [...state.kept.keys()]},
+        [records.buffer, ...views.map(([, bytes]) => bytes.buffer)]);
+    } catch (error) {
+      state.pending({error: error.message});
+    }
+  }
+
+  function finishTurn(state, events, dropped, result) {
+// @worker close
+    for (const asked of state.waiting.values()) inbox.push(asked);
+    state.worker.terminate();

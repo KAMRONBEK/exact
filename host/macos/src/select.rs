@@ -772,7 +772,6 @@ selection_flags! {
             .any(|b| b.is_prop(PropId::DropAccept) && b.direct_text(plan).is_some_and(exact_core_plan::file_drop_filter)),
         local_drops: true derived(base.file_drops || selection::local_drops(plan)),
         module_launch: false,
-        rust_streams: false,
         native_slots: false from exact_core_link::plan_uses_native_slots(plan),
         picked_files: false,
         spring_links: true from selection::native_property(plan, &[PropId::Springload]),

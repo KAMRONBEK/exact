@@ -16,28 +16,6 @@ fn panel(app: &Path) -> exact_plan::Plan {
 }
 
 #[test]
-fn macos_quit_drains_only_rust_streams_after_session_teardown() {
-    let app = include_str!("../swift/App.swift");
-    let quit = app
-        .split_once("func applicationWillTerminate(")
-        .unwrap()
-        .1
-        .split_once("\n  }")
-        .unwrap()
-        .0;
-    assert!(quit.contains("launchParts.stop()\n    finishMacStreams()"));
-    let mut selected = exact_macos::select::dynamic_dev_selection("14.0");
-    selected.archive_plan.app_modules = true;
-    let links = emit_links(&selected).1;
-    assert!(links.contains("func finishMacStreams() {}"));
-    assert!(!links.contains("ExactMacClosingStreams"));
-    assert!(
-        !include_str!("../../../apple/native-views/NativeProviders.swift")
-            .contains("ExactMacClosingStreams")
-    );
-}
-
-#[test]
 fn seeded_macos_native_view_requires_swift_and_selects_only_its_own_host() {
     let root = tempfile::tempdir().unwrap();
     let app = root.path();

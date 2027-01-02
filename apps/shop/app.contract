@@ -1,4 +1,4 @@
-use normalize as normalizeItemCode from "local/item-code"
+use normalize from "local/item-code"
 use item-entry from "local/item-entry"
 use { Icon, BackIcon, ProductCard, MiniCard, Skeleton, ErrorState, Spinner } from "./parts.contract"
 use ProductScreen from "./product.contract"
@@ -260,7 +260,7 @@ component App:
       retry collectionPages
 
   action enterCode(value: string):
-    send itemCode = normalizeItemCode(value=value)
+    send itemCode = normalize(value=value)
 
   action applyItemCode:
     match itemCode:

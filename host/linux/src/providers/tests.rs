@@ -154,7 +154,6 @@ fn seeded_call_delivers_the_qualified_export_and_its_sorted_record() {
         vec![Package {
             schema,
             open: Box::new(move || Box::new(Meter(root))),
-            library: None,
         }],
         SessionGrants::default(),
         Some(data.path()),
@@ -219,7 +218,6 @@ fn seeded_a_call_that_meets_the_end_of_its_session_is_cancelled() {
         let package = Package {
             schema: schema.clone(),
             open: Box::new(|| unreachable!()),
-            library: None,
         };
         let grants = SessionGrants::default();
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
@@ -722,7 +720,6 @@ fn seeded_press_reaches_the_editor_and_its_answer_returns_to_contract() {
         vec![Package {
             schema,
             open: Box::new(|| panic!("presentations must not start a worker")),
-            library: None,
         }],
         SessionGrants::default(),
         None,
@@ -815,11 +812,7 @@ impl Driver {
         grants: SessionGrants,
         open: Box<dyn FnOnce() -> Box<dyn Service> + Send>,
     ) -> Self {
-        let package = Package {
-            schema,
-            open,
-            library: None,
-        };
+        let package = Package { schema, open };
         let services = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
         let source = services.gate.exports.keys().next().unwrap().clone();
         let mail = Arc::new(Mailbox::default());
@@ -952,44 +945,38 @@ fn a_module_and_the_query_worker_each_answer_their_own_calls() {
     supervisor.join().unwrap();
 }
 
-/// In the program itself, and from the library of a module.
 #[test]
 fn a_later_answer_leaves_the_module_free_and_comes_once() {
-    let services: [Box<dyn FnOnce() -> Box<dyn Service> + Send>; 2] = [
-        Box::new(|| Box::new(Later)),
-        Box::new(|| Box::new(library::tests::Linked::open())),
-    ];
-    for open in services {
-        let dir = tempfile::tempdir().unwrap();
-        let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
-        let (slow, quick, never) = (path("slow"), path("quick"), path("never"));
-        std::fs::write(&quick, "").unwrap();
-        let (plan, schema) = fixture();
-        let mut d = Driver::serving(plan, schema, SessionGrants::default(), open);
-        d.send(1, &slow);
-        d.send(2, &quick);
-        assert_eq!(d.reply(2), Ok(Value::str(&quick)));
-        std::fs::write(&slow, "").unwrap();
-        assert_eq!(d.reply(1), Ok(Value::str(&slow)));
-        d.send(3, "panic");
-        assert_eq!(d.reply(3), Err("provider panicked".into()));
-        d.send(4, &quick);
-        assert_eq!(d.reply(4), Ok(Value::str(&quick)));
+    let open = Box::new(|| Box::new(Later) as Box<dyn Service>);
+    let dir = tempfile::tempdir().unwrap();
+    let path = |name: &str| dir.path().join(name).to_str().unwrap().to_owned();
+    let (slow, quick, never) = (path("slow"), path("quick"), path("never"));
+    std::fs::write(&quick, "").unwrap();
+    let (plan, schema) = fixture();
+    let mut d = Driver::serving(plan, schema, SessionGrants::default(), open);
+    d.send(1, &slow);
+    d.send(2, &quick);
+    assert_eq!(d.reply(2), Ok(Value::str(&quick)));
+    std::fs::write(&slow, "").unwrap();
+    assert_eq!(d.reply(1), Ok(Value::str(&slow)));
+    d.send(3, "panic");
+    assert_eq!(d.reply(3), Err("provider panicked".into()));
+    d.send(4, &quick);
+    assert_eq!(d.reply(4), Ok(Value::str(&quick)));
 
-        d.send(5, &never);
-        d.send(6, &quick);
-        assert_eq!(d.reply(6), Ok(Value::str(&quick)));
-        let session = Arc::downgrade(&d.services.gate.shared);
-        drop(d.services);
-        // The call holds the session until it has answered.
-        let end = std::time::Instant::now() + LIMIT;
-        while session.strong_count() > 0 {
-            assert!(std::time::Instant::now() < end, "the call goes on");
-            thread::sleep(std::time::Duration::from_millis(10));
-        }
-        assert!(Path::new(&path("never.cancelled")).exists());
-        assert!(d.mail.take(true).is_empty());
+    d.send(5, &never);
+    d.send(6, &quick);
+    assert_eq!(d.reply(6), Ok(Value::str(&quick)));
+    let session = Arc::downgrade(&d.services.gate.shared);
+    drop(d.services);
+    // The call holds the session until it has answered.
+    let end = std::time::Instant::now() + LIMIT;
+    while session.strong_count() > 0 {
+        assert!(std::time::Instant::now() < end, "the call goes on");
+        thread::sleep(std::time::Duration::from_millis(10));
     }
+    assert!(Path::new(&path("never.cancelled")).exists());
+    assert!(d.mail.take(true).is_empty());
 }
 
 #[test]
@@ -1102,7 +1089,6 @@ component App:
             vec![Package {
                 schema,
                 open: Box::new(|| panic!("view commands do not call a service")),
-                library: None,
             }],
             SessionGrants::default(),
             None,
@@ -1206,7 +1192,6 @@ component App:
     let package = Package {
         schema,
         open: Box::new(|| panic!("view commands do not call a service")),
-        library: None,
     };
     let grants = SessionGrants::default();
     let calls = Services::start(&plan, vec![package], grants, None, Target::Linux).unwrap();
@@ -1293,7 +1278,6 @@ fn windows_picture_calls_need_a_press_only_to_read() {
         let package = Package {
             schema,
             open: Box::new(|| Box::new(Pictures)),
-            library: None,
         };
         let mut grants = SessionGrants::default();
         grants.allow_capability(grant);

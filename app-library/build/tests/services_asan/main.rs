@@ -386,7 +386,7 @@ static bool dispatch(
     return true;
 }
 
-static const char *const SRCS[] = { "open_waits" };
+static const exact_source_export_ SRCS[] = { { "open_waits", "" } };
 static void *c_open(const exact_host *host) {
     exact_hooks_ h = { sizeof(DropApp), app_open, NULL, dispatch, NULL };
     return exact_rt_open_(host, h);
@@ -513,7 +513,7 @@ bool dispatch(void *raw_state, exact_call *call, exact_str source, exact_val_r *
     return true;
 }
 
-const char *const SRCS[] = { "open_waits" };
+const exact_source_export_ SRCS[] = { { "open_waits", "" } };
 void *cpp_open(const exact_host *host) {
     exact_hooks_ h{
         sizeof(exact::detail::CppRtState),
@@ -616,7 +616,7 @@ fn dispatch(
     return true;
 }
 
-const SRCS = [_][]const u8{"open_waits"};
+const SRCS = [_]exact.SourceExport{.{ .name = "open_waits" }};
 fn rtOpen(host: ?*const exact.Host) callconv(.c) ?*anyopaque {
     return exact.Runtime.openImpl(host, openApp, closeApp, dispatch);
 }
@@ -738,7 +738,7 @@ static bool exact_lsr_dispatch_(void *app, exact_call *call, exact_str source, e
     return DOOR(exact_laser_dispatch)(&st->box, (uint64_t)(uintptr_t)call, (const uint8_t *)source.data, (uint32_t)source.len, args ? args->data : NULL, args ? (uint32_t)args->len : 0u, NULL, 0u);
 }
 
-static const char *const SRCS[] = { "open_waits" };
+static const exact_source_export_ SRCS[] = { { "open_waits", "" } };
 static void *lsr_open(const exact_host *host) {
     exact_hooks_ h = { sizeof(exact_lsr_state_), exact_lsr_app_open_, exact_lsr_app_close_, exact_lsr_dispatch_, NULL };
     return exact_rt_open_(host, h);
@@ -804,7 +804,7 @@ static bool bld_dispatch(void *app, exact_call *call, exact_str source, exact_va
     return true;
 }
 
-static const char *const SRCS[] = { "open_waits" };
+static const exact_source_export_ SRCS[] = { { "open_waits", "" } };
 static void *bld_open(const exact_host *host) {
     exact_hooks_ h = { sizeof(exact_bld_app_box_), bld_app_open, NULL, bld_dispatch, NULL };
     return exact_rt_open_(host, h);

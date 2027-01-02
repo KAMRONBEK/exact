@@ -493,11 +493,14 @@ fn seeded_typescript_tools_that_cannot_install_or_start_are_no_fault_of_the_app(
     ];
     copy("process-identity", "local", &module);
     // Without app.ts, only the module itself needs the bundler.
-    let provider = [
-        "modules/item-code/module.contract",
-        "modules/item-code/web/index.mjs",
-    ];
-    copy("shop", "provider", &provider);
+    write(
+        "provider/modules/item-code/module.contract",
+        include_bytes!("fixtures/item-code/module.contract"),
+    );
+    write(
+        "provider/modules/item-code/web/index.mjs",
+        include_bytes!("fixtures/item-code/index.mjs"),
+    );
     write(
         "provider/app.contract",
         b"use normalize from \"local/item-code\"\ncomponent App:\n  state code = \"a\"\n  mutation answer as shape string then finish\n  action look:\n    send answer = normalize(value=code)\n  action finish:\n    code = \"b\"\n  view:\n    button \"Look\" press=look\n",

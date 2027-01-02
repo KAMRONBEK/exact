@@ -142,7 +142,7 @@ List each app in `workspaces` of the root `package.json`, and `local/meter`
 in `packages` of each `app.json`. `exact dev` also reloads when a file of the
 shared folder changes. A link that leads out of the workspace is an error.
 Install the npm packages that the web provider imports in the module's own
-folder. A module with a provider in `rust/` cannot be a link.
+folder.
 
 On iOS and macOS, the module can also link just a Swift library. For
 example, put `{"workspaces":["Apps/*"]}` in the root `package.json`.
@@ -1176,8 +1176,8 @@ The texture follows the window after its size stays the same for 100 ms.
   texture has a `validRect` and a `CMTime` capture time. During a drag
   the image can scale to fit the previous texture. `frame.keep()` retains
   the pixel buffer without a copy and returns `nil` when both slots are full.
-- On Windows, replace `FrameProbe::default()` in `rust/session.rs`. See
-  `rust/frame.rs` for the trait. The Direct3D 11 texture has a `valid_rect`
+- On Windows, replace `FrameProbe::default()` in `windows/session.rs`. See
+  `windows/frame.rs` for the trait. The Direct3D 11 texture has a `valid_rect`
   and a `capture_time` in 100 ns ticks from the system performance counter.
   During a drag the image can be clipped. After a second without a frame
   the stream reports `paused`, even if the picture is simply still. The
@@ -1188,7 +1188,7 @@ The texture follows the window after its size stays the same for 100 ms.
   `Ok(None)` when both slots are full or an error if the copy fails.
 
   For hardware HEVC on Windows, set `default = ["hevc"]` under `[features]`
-  in the installed `rust/Cargo.toml`. In `rust/session.rs`, define
+  in the installed `windows/Cargo.toml`. In `windows/session.rs`, define
   `fn receive(sample: encoder::Sample)` and replace the probe in `capture` with
 
   ```rust
@@ -1215,7 +1215,7 @@ can keep two frames. Releasing a kept frame frees its slot.
 
 ### Include app audio on Windows
 
-In the installed `rust/Cargo.toml`, set `default = ["audio"]` under
+In the installed `windows/Cargo.toml`, set `default = ["audio"]` under
 `[features]`, or `default = ["audio", "hevc"]` to also use the encoder.
 In `module.contract`, put
 `enum WindowAudioScope = "application" | "process-tree"` above `module:`
@@ -1228,7 +1228,7 @@ what the person will share. Windows returns `"process-tree"`. Sound can
 come from any window of the selected process and from its children.
 The other scope, `"application"`, covers all windows of the selected app.
 
-The installed probe reports the first audio packet. In `rust/session.rs`,
+The installed probe reports the first audio packet. In `windows/session.rs`,
 replace `audio::probe()` with `receive_audio` and define
 `fn receive_audio(sample: audio::Sample<'_>)`. A separate worker calls it
 serially. Return promptly. Copy any samples you need after the call.
@@ -3765,12 +3765,12 @@ for a reusable input and the operation that normalizes its text. The
 [screen](../apps/shop/app.contract) imports them as follows.
 
 ```text
-use normalize as normalizeItemCode from "local/item-code"
+use normalize from "local/item-code"
 use item-entry from "local/item-entry"
 ```
 
 When the input emits `entered`, the screen sends
-`normalizeItemCode(value=value)` to its `itemCode` mutation. Only a
+`normalize(value=value)` to its `itemCode` mutation. Only a
 successful reply updates the query. The text field and service can be
 replaced separately.
 
@@ -3779,9 +3779,13 @@ A Contract source in an installed package can import the same
 import against its own `packages` list in `app.json` and its own
 `modules/<slug>/` directory.
 
+For an operation shared across hosts, put [compiled app code](#write-a-provider-in-rust)
+beside `module.contract`. For a native view, a presentation or a service
+that needs a particular host adapter, choose the entry for that host.
+
 | Host | Provider entry | Libraries and resources |
 |---|---|---|
-| Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. The entry can [run the module's provider in Rust](#run-a-provider-in-rust-on-the-web). |
+| Web | Export operations from one `web/index.mjs`, `index.js` or `index.ts`. Each receives an options object and a context with an abort signal. Export `implementation(context)` for per-session state. | Use statically resolvable imports within the app. A library that few visits need can wait for a lazy import with a literal path, as in `await import("room-client")`. The publisher keeps it in a file of its own, which the page requests at the first call. If the request fails or the file has changed, the import rejects, and the next call tries again. A release build minifies the provider and its libraries, as it does `app.ts`, and `process.env.NODE_ENV` is `"production"`; with `--dev` they stay readable. Exports keep their names, but functions and classes do not. Set an error's `name` to a string, not to `this.constructor.name`. A second output such as an extracted CSS file requires separate packaging. A [compiled provider](#write-a-provider-in-rust) needs no JavaScript entry. |
 | iOS and macOS | Put shared Swift in `apple/`, and platform-specific files in `ios/` or `macos/`. Give each selected file a distinct name. Import `ExactAppModules`, subclass `ExactModule` and implement the generated method signature. An operation, stream or published value named after a Swift keyword keeps its name, written in backticks, as in `` func `import`(context: CallContext, args: LocalMeter_ImportArgs) async throws -> String ``. The generator also puts backticks around Swift keywords used to name arguments, record types and fields, view properties or view commands, as in `` public let `default`: String ``. Wire keys and argument validation errors use the declared names without backticks. | Put a shared Swift package under `apple/SDK/<Product>/Package.swift` or a platform-specific one under `ios/SDK/` or `macos/SDK/`. Use the product name for its directory. [Pin Swift dependencies](#pin-swift-dependencies) in `modules/Package.resolved`. Use `Resources/*.bundle` and `Frameworks/<sdk>/*.framework` for native inputs. Put Metal shaders (`.metal`) and their headers beside the Swift files. A shader in `ios/` or `macos/` includes a shared header as `"../apple/Name.h"`. The build compiles the shaders of all selected modules into the app's default library, which [`makeDefaultLibrary()`](https://developer.apple.com/documentation/metal/mtldevice/makedefaultlibrary()) and SwiftUI's [`ShaderLibrary.default`](https://developer.apple.com/documentation/swiftui/shaderlibrary) open, so give each function a name of its own. A module without Swift sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Android | Put Kotlin sources under `android/` in the generated package. Implement a suspending function with `ExactModuleContext` first, followed by the declared arguments in order. A record type is a data class whose constructor takes its fields in the order of `module.contract`. The class path holds Kotlin's standard library without `kotlinx.coroutines`: to wait, use `suspendCoroutine` with an Android callback or a `Handler`. A view gets its props as strings and sends a record as a `JSONObject`: [Build a widget](#build-a-widget) shows both. | Place JARs and AARs alongside the Kotlin provider. Give resource libraries distinct namespaces. A byte-identical shared archive is packaged once. A module without Kotlin sources can [answer its operations in Rust](#write-a-provider-in-rust). |
 | Linux | Put the provider in one `linux/lib.rs`. Any other file or directory in `linux/` is refused. Import the generated `super::api` module. For `async` and `read` operations, implement `Operations` on a `pub struct Provider` that implements `Default`. For `present` operations, implement `Presentations` on a `pub struct Presenter`. For a view, implement the view's `Implementation` on a `pub struct` named after the view in PascalCase, such as `ItemEntry`. Its `widget` method returns a `gtk::Widget`. | The provider builds against the `exact-linux` crate alone, and any other compiler input is refused. Keep it self-contained in `lib.rs`. A module without `linux/lib.rs` can [answer its operations in Rust](#write-a-provider-in-rust) with other crates. Use GTK from `exact_linux::desktop::views::gtk`. An `image` can show a file that the provider saved in `data_dir()`, as `app:/data/modules/<name>/<file>`. Operation arguments can be `bool`, `number`, `string` or `Id<T>` values, lists of them, and optional. View props must be required values of those four types, and view events take no payload or one of them. A result, also that of a view command, can be `unit`, one of those types or a record, and a record can hold lists, optional fields and other records. A Linux module can require at most one capability: `clipboard.write`, `media.camera` or `process.run`. Each operation and stream of a module that requires `process.run` takes the program as `command: string`, and the app's grant decides [which programs it may start](#run-a-command-line-tool). With another capability, a module needs at least one operation, and every operation must be `present` and return `bool` (`media.camera` also allows `string` or `Id<T>` and needs a view). A view command must use `once` and take only required `bool`, `number`, `string` or `Id<T>` arguments, none named `target`. For a stream, the function also takes a [`Sender`](#send-a-stream-from-rust). Published values are refused. An app that uses Linux modules cannot use custom protocol handlers. It can have [live Rust queries](https://exact.expo.dev/docs/learn/rust-data) if it has no `app.ts`, collection or reminders, and [some apps cannot have an `app.ts` beside them](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise). |
@@ -3869,545 +3873,158 @@ module, whatever the conditions say, and needs its provider.
 
 ### Write a provider in Rust
 
-Put the provider in `modules/<slug>/rust/lib.rs`, written as for Linux. Each
-host builds it when the module has no provider of its own for that host:
-
-- iOS: no Swift in `ios/` or `apple/`.
-- macOS: no Swift in `macos/` or `apple/`.
-- Android: no Kotlin in `android/`.
-- Linux: no `linux/lib.rs`.
-- Windows: no `windows/lib.rs`.
-
-On Windows and Linux, a Rust provider can set `IMAGE_DECODER` in
-`impl Operations` to decode pictures on a worker. Check the file signature
-and return `None` for a format you do not read. The
-[Windows photo viewer](https://exact.expo.dev/docs/platforms/windows#use-a-rust-crate)
-shows how to return upright sRGB pixels for an `image` from a URL,
-the app's package, a file input, a declared `source` or the provider's own folder.
-On the web, [one line in `web/` uses the same decoder](#use-the-rust-decoder-on-the-web).
-
-On the web, [a script in `web/` imports it](#run-a-provider-in-rust-on-the-web).
-
-Delete the files that `exact module new` put there, or keep one to use a
-host’s own language, toolkit or features on that host alone.
-
-For a module that declares
-`read catalog(source: string, limit: number) -> Page`, which a Contract
-[resource can request](#read-a-page-from-a-local-module), the provider can be
-as follows.
-
-```rust
-use super::api::{CatalogArgs, Context, Operations, Page};
-
-#[derive(Default)]
-pub struct Provider;
-
-impl Operations for Provider {
-    fn catalog(&mut self, _: &Context, args: CatalogArgs) -> Result<Page, String> {
-        let entries = catalog::read(&args.source, args.limit as usize)?;
-        Ok(Page { title: entries.title, count: entries.rows.len() as f64 })
-    }
-}
-```
-
-To use other crates, add a `Cargo.toml` to `rust/`, run
-`cargo generate-lockfile` there and check in the `Cargo.lock`. For a crate in
-the app’s `catalog` folder, the manifest can be as follows.
-
-```toml
-[package]
-name = "library"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-path = "lib.rs"
-
-[dependencies]
-catalog = { path = "../../../catalog" }
-
-[workspace]
-```
-
-A dependency can name one of the app’s own crates by `path`. Keep that crate
-in a folder of its own, because a change to a file there requires a new
-[native release](#check-an-update). The build uses the dependencies,
-features, patches and `[profile.release]` settings of the manifest. For iOS
-and macOS it compiles the provider as a static library in one codegen unit,
-for Android, Linux and Windows as a shared library, and for the web as a
-WebAssembly module. It ignores the
-`rustflags`, the compiler and the wrappers of a Cargo configuration. It
-refuses a build script in the provider’s own package, vendored crates, and a
-local crate that only a Cargo configuration names or only a downloaded crate
-uses.
-
-The provider and its crates compile without your environment variables, such
-as `RUSTFLAGS` or one that `env!` names. Put a value that they need in the
-`[env]` table of `rust/.cargo/config.toml`. The Cargo configuration of your
-computer applies too, but [an update](#check-an-update) does not notice a
-change to it.
-
-A dependency’s build script or macro can generate code from the files of
-its crate. Keep what it reads or links there, because an update does not
-notice a change to a file elsewhere. The build refuses one that the script
-names in `rerun-if-changed`, even if it does not exist yet, and cannot see
-one that nothing names. It also refuses a path that goes through a link, or
-through another folder and back, as in `../other/../words/list.txt`. If a
-macro reads hidden files or tests of the crate that calls it, give that
-crate a build script, so that an update notices a change to them.
-
-The provider compiles only inside the app, where `super::api` exists.
-`exact check` does not compile it, so `exact build` or `exact dev` is the
-first to show an error in its Rust. Put logic that you want to test with
-`cargo test` in a crate of its own.
-
-Each session has its own provider, which opens on the first call, runs on
-its own thread and takes one call at a time. On macOS, Linux and Windows,
-[`context.later`](#answer-while-other-calls-run) lets others run meanwhile.
-Stop long work when `context.cancelled()` answers `true`. An `Err` or a panic
-fails the call with the message `native provider declined the request` on iOS and macOS and
-`Android module operation failed` on Android. On Linux and Windows the
-message is the text of the `Err`, or `provider panicked`. The text of a
-panic goes to standard error on iOS, macOS, Linux and Windows, and to the
-console on the web, where the messages are those of Linux. On Android,
-the host logs a panic that retires the provider under the tag `Exact`. To
-include the line, set a panic hook in the provider. A panic that escapes
-the operation retires the provider, so the module’s remaining calls in that
-session fail too. A panic inside `context.later` fails only that call.
-Save files in the module's own folder in this app. `context.data_dir()`
-returns it as `Result<&Path, String>`, and you create it before you write:
-
-```rust
-let folder = context.data_dir()?;
-std::fs::create_dir_all(folder).map_err(|e| e.to_string())?;
-std::fs::write(folder.join("take.wav"), &bytes).map_err(|e| e.to_string())?;
-```
-
-On Windows, `context.app_window()` is the app’s window, for
-[a dialog that needs an owner](https://exact.expo.dev/docs/platforms/windows#open-a-dialog-over-the-apps-window).
-
-Arguments and results are those of a Linux operation, as in
-`type Page = { rows: Row[], best: Row? }`. An enum is a Rust `enum`: the choice
-`"read-only"` of `Mode` is `Mode::ReadOnly`. Only macOS, Linux, Windows and the
-web take lists and optional values as arguments.
-
-`bytes` can also be an argument, a result, or part of a result, as in
-`type Thumbnail = { pixels: bytes, width: number }`. In Rust they are a
-`Vec<u8>`. Call such an operation from `app.ts`, where they are a `Uint8Array`,
-because Contract has no bytes. This module turns a picture gray:
+List `"local/item-code"` in the app's `packages`. In
+`modules/item-code/module.contract`, declare what callers can use.
 
 ```text
 module:
-  async gray(pixels: bytes) -> bytes
+  async normalize(value: string) -> string
 ```
+
+In [`modules/item-code/app.rs`](../apps/shop/modules/item-code/app.rs),
+export the declared operation under the same name.
 
 ```rust
-use super::api::{Context, GrayArgs, Operations};
+use exact_app::Error;
+use exact_types::NormalizeOptions;
 
 #[derive(Default)]
-pub struct Provider;
+struct ItemCode;
 
-impl Operations for Provider {
-    fn gray(&mut self, _: &Context, args: GrayArgs) -> Result<Vec<u8>, String> {
-        let mut pixels = args.pixels;
-        for pixel in pixels.chunks_exact_mut(4) {
-            let sum: u32 = pixel[..3].iter().map(|&c| u32::from(c)).sum();
-            pixel[..3].fill((sum / 3) as u8);
-        }
-        Ok(pixels)
+exact_app::export!(ItemCode: normalize);
+
+impl ItemCode {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
+        Ok(args.value.trim().to_ascii_uppercase())
     }
 }
 ```
 
-```ts
-import { gray } from "local/picture";
+The compiler turns the named arguments into one options record. Each
+library has its own instance per session. The compiler qualifies each operation by
+package. Both `local/deck` and `local/hand` can export `deal`. Import them
+with distinct aliases in the same Contract file. The same file serves a native build,
+`exact test` and the web. The publisher builds the web library without a
+`web/index.ts` import. Only use services available on the target.
 
-export async function firstGray(): Promise<number> {
-  const pixels = new Uint8Array([30, 60, 90, 255]);
-  return (await gray({ pixels }))[0]; // 60
-}
-```
+Each module can use a compiled language available to the app. Put
+`app.c`, `app.cpp`, `app.zig`, `app.lsr`, `app.blood`, `app.swift`,
+or `app.kt` in the same position as `app.rs`. The language's
+build inputs, runtime requirements and target restrictions apply there too.
+An app and its modules can each have an `app.kt`. Leave out the package
+declaration and use the usual `exact.app`, `exact.types` and `exact.packages`
+imports. Exact assigns each module its own Kotlin package, so two modules
+can both call their class `Hand`.
 
-Contract shows the answer with `resource first = firstGray() as shape number`.
+A signed update pins the compiled code for its host. You can change a
+screen without rebuilding the app when the compiled interface and its
+inputs stay the same.
 
-`app.ts` has 64 MiB of memory, and a call whose bytes do not fit fails with an
-error that names the limit. On Android that is enough for a photo of 3 MB and
-an answer of the same size. On Linux and Windows a call can take 10 MB and
-answer with 10 MB. In a release build on a busy Linux server, such a call took
-about 0.3 s, and one with 1 MB each way about 35 ms. On iOS, macOS and the web,
-where bytes cross as text, keep each of the two to about 1 MB, also for a
-provider in Swift. Keep a larger file in the folder that `context.data_dir()?`
-gives and pass its name. An operation or a stream in `linux/lib.rs` or
-`windows/lib.rs` cannot carry `bytes`. On Linux and Windows, `app.ts` can also
-[read a stream of `bytes`](#read-a-stream-in-appts).
+Exact includes the entry, nearby sources and headers, configured sources,
+include folders, libraries, packages and lock files. It follows literal
+paths from each source, including Rust modules and `include_str!`, C and
+C++ includes and embeds, and Zig imports and embeds. It counts whole
+local crates and packages, including their local dependencies, by the
+files that Git tracks. Every clone of a commit then accepts the same
+updates. Add a new file to Git before a release. If you publish from
+Windows and another system, set one line ending in `.gitattributes`.
+Exact stops when a tracked file or a submodule is missing. In a folder
+with an `app.contract`, a local crate counts by `Cargo.toml`, `build.rs`
+and `src`, so a change to a screen still updates. Outside a repository,
+each file counts except those in `target`, `.build` and `.exact`.
 
-A provider in Rust can [send a stream](#send-a-stream-from-rust) on iOS, macOS,
-Android, Linux and Windows. On the web it has no threads, but
-[its calls can send](#add-a-stream). Views, published values and `present`
-operations need a provider in the host’s own folder. Linux refuses published
-values there too. Windows refuses all three, except for `startListening()` of the
-installed `global-pointer` module.
+List any remaining inputs in `module.json`. For example, if a macro
+computes the name of a data file, write
+`{"code":{"inputs":["words.txt","../../shared/rates.csv"]}}`.
+Paths start at the manifest. A folder includes its contents. Use
+`app.json` for the app's own code.
 
-The build needs [Rust](https://rustup.rs) and the target
-`aarch64-apple-ios`, `aarch64-apple-ios-sim` for the simulator,
-`aarch64-apple-darwin` for a Mac, `aarch64-linux-android` or, for the web,
-`wasm32-unknown-unknown`. A Linux or
-Windows app builds on that system, for that computer’s own target. Android
-also needs the NDK, where the `cc` crate finds the compiler for C code. An
-Android module can link the [libraries of the
-NDK](https://developer.android.com/ndk/guides/stable_apis) that Android 10
-has, such as `liblog` and `libz`. Link any other library statically. The
-build refuses a crate with a function that Android itself can call, such as
-`JNI_OnLoad`.
+For apps with signed updates, `exact check` and release builds compare
+these inputs with the files the compiler reports. Installed headers
+outside the repository do not count. A build script or compiler plugin
+can read files it never reports. Zig, Laser S, Blood and Kotlin also
+have incomplete reports. List any such files outside the inputs above.
+When a Rust library uses crates, the first development build writes
+`Cargo.lock`. Commit it before publishing. Release builds require it.
 
-On Linux and Windows the library belongs in the app’s package. `exact build`
-puts it beside the program, as `exact_module_<slug>.so` or `.dll` with `_`
-for each `-`, and in the Debian package or the zip file. If you pack the app
-yourself, keep every such file in the program’s folder. The program loads it
-from there alone and refuses one from another build of the app. The Debian
-package depends only on what Exact itself needs, and on Windows the library
-finds only the DLLs of Windows itself. If a crate links another library,
-such as OpenSSL, select the crate’s feature that builds it in, often named
-`vendored` or `bundled`.
+Choose one implementation per host. A root compiled entry and a host
+adapter such as `web/index.ts` would compete for the same call. For a
+desktop module, `linux/app.rs` and `windows/app.rs` can implement the
+same declaration separately. In `app.ts`, import a module's synchronous
+functions by name from `exact:app/local/item-code`, substituting the
+module's full package name.
 
-Each module in Rust brings its own copy of the standard library, so keep
-related operations in one module. On iOS and macOS, two modules cannot use
-the same distributed slice, as in `linkme`. `exact dev` watches the app’s
-folder. After an edit in a crate outside it, press `r` for iOS and macOS,
-and save a file of the app for Linux and Windows.
+When mixing C or C++ with other libraries on MSVC, make `llvm-nm` and
+`llvm-objcopy` available on the path or through the Swift toolchain.
+These tools keep C and C++ helpers private. Each Swift library has a
+separate module name. Rust providers link into a single archive. Blood 0.0.28 on Windows
+can emit only a DLL, so put the app's Blood code in one library.
 
-For a dynamic Apple framework, select the platform directory
-`iphoneos`, `iphonesimulator` or `macosx` inside `Frameworks/`. Supply the
-matching architecture, deployment target, bundle identifier, executable
-and `FMWK` package type. Give the binary an install name such as
-`@rpath/Reader.framework/Reader`. A versioned macOS framework can use
-`@rpath/Reader.framework/Versions/A/Reader` with the normal relative
-aliases. Include each non-system framework dependency separately on
-the same platform. Keep nested executable code out of iOS frameworks.
-On macOS a framework can include command-line tools, apps and XPC
-services. Use only relative aliases to matching entries under
-`Versions/Current`. Exact signs the helpers with their own entitlements
-before signing the framework and then the app.
-The iOS simulator builder also signs embedded frameworks before the app.
-A device build needs a provisioning profile and a signature before installation.
+Kotlin/Native links a Windows app with MinGW. When combining Kotlin
+and Rust, run `rustup target add x86_64-pc-windows-gnu` in the checkout
+so Cargo has the matching Rust standard library. Swift and Blood use
+the Microsoft runtime and cannot share that DLL with Kotlin.
 
-A Swift package in `ios/SDK/<Product>/` or `macos/SDK/<Product>/` can supply
-the framework as a binary target instead. Put the XCFramework inside the
-package and name it in `Package.swift`:
+Put the module's compiler settings in `module.json` beside `module.contract`.
+For example, `{"code":{"c":{"libraries":["z"]}}}` links the system library
+`z` to this C provider. Resolve paths from the module directory. Declare
+grants in the app's `app.json`.
 
-```swift
-// swift-tools-version: 6.0
-import PackageDescription
+In Rust, get the module's data path with
+`exact_app::files::dirs().await?.module_dir("local/item-code")?` and create
+the directory before writing. On the web use private files. A desktop
+provider can run a child with `std::process::Command` on an
+`exact_app::blocking` worker. For a Windows call that needs the window,
+borrow `windows_hwnd()` inside `exact_app::platform::main_thread`.
 
-let package = Package(
-  name: "Maps",
-  products: [.library(name: "Maps", targets: ["Maps"])],
-  targets: [
-    .binaryTarget(name: "Tiles", path: "Tiles.xcframework"),
-    .target(name: "Maps", dependencies: ["Tiles"]),
-  ])
-```
+In Rust, Swift and Kotlin, a stream method takes the sender last. Use
+`Stream<T>` for the latest sample. With `EveryStream<T>`, the declaration
+sets the queue depth and decides what happens when it fills. For
+`lossless(2)`, `send` waits for space. For `loss-tolerant(2)`, `send`
+replaces the oldest pending sample. In Rust, use `on_close` to release a
+subscription when the screen stops listening.
 
-Select an Xcode whose `xcrun swift build --help` lists `swiftbuild` under
-`--build-system`. Exact links the slice for the device, Simulator or Mac that
-you build for, and embeds it if the framework is dynamic. That slice must hold
-a `.framework`. A dynamic one must also meet the requirements above.
+The web publisher runs a library that uses `blocking` in a worker of its
+own. The page continues to draw and handles requests for host services.
+A direct function must answer its caller in the same JavaScript step, so a
+library with a direct export runs on the page. Put slow work in a separate
+module. Use `{"code":{"restartable":true}}` only if a fresh instance can
+continue after the last caller cancels. A search can discard a cache. An
+editor must keep unsaved changes.
 
-A game with `worlds` can use a C++ framework and an Objective-C framework
-in the same package. For example, put `Books.xcframework` and
-`Pages.xcframework` beside `modules/catalog/macos/SDK/CatalogKit/Package.swift`
-and use these targets in the package above with `CatalogKit` as the product
-and target name.
+### Decode a picture in compiled code
 
-```swift
-.binaryTarget(name: "Books", path: "Books.xcframework"),
-.binaryTarget(name: "Pages", path: "Pages.xcframework"),
-.target(name: "CatalogKit", dependencies: ["Books", "Pages"],
-        linkerSettings: [.linkedLibrary("c++")]),
-```
+Add `decodeImage` after the semicolon in the module's export list,
+for example `exact_app::export!(Dots: name; decodeImage);` alongside
+the declared operation `name`. The host tries
+its built-in readers first. It lends the decoder the file and the target
+width and height in device pixels. The decoder can run on an image thread,
+so it must work without session state. A browser image worker uses a fresh
+instance for each picture.
 
-Import `CatalogKit` in the module and run `exact build macos --unsigned`.
-Exact shares one Rust unwinder between the app and its world, leaving
-room for both SDKs in Apple’s compact unwind table.
-
-The product that [`host.ios.widgetBundle`](https://exact.expo.dev/docs/reference/app-json/system-integration#your-own-widgetkit-extension)
-names cannot use a binary target, even through a dependency. Give the widget
-a product without one.
-
-**Update a Mac app distributed outside the store**
-
-For a direct release, put Sparkle’s `Sparkle.xcframework` under
-`modules/updater/macos/SDK/Updates/`. Use the package above with `Updates`
-in place of `Maps` and `Sparkle` in place of `Tiles`. Set your package’s
-minimum system version, for example `platforms: [.macOS(.v13)]`. In
-`Sources/Updates/Updates.swift`, keep the controller alive and let the
-`present` call return before Sparkle opens a window.
-
-```swift
-import Foundation
-import Sparkle
-
-@MainActor public final class Updates {
-  public init() {}
-  private let controller = SPUStandardUpdaterController(
-    startingUpdater: true, updaterDelegate: nil, userDriverDelegate: nil)
-  public var ready: Bool { controller.updater.canCheckForUpdates }
-  public func check() {
-    DispatchQueue.main.async { [controller] in
-      if controller.updater.canCheckForUpdates { controller.checkForUpdates(nil) }
-    }
-  }
-}
-```
-
-In `modules/updater/module.contract`, declare the value and the operation.
-
-```text
-module:
-  value canCheckForUpdates: bool
-  present checkForUpdates() -> bool
-```
-
-In `modules/updater/macos/Updater.swift`, report whether the request was
-scheduled. Sparkle handles the result.
-
-```swift
-import ExactAppModules
-import ExactModules
-import Updates
-
-final class UpdaterModule: ExactModule {
-  private let updates = Updates()
-  var canCheckForUpdates: Bool { updates.ready }
-
-  func checkForUpdates(context: CallContext, args: LocalUpdater_CheckForUpdatesArgs) async throws -> Bool {
-    guard canCheckForUpdates else { return false }
-    updates.check()
-    return true
-  }
-}
-```
-
-Use the value to enable the command below About in the app menu.
-
-```contract
-use canCheckForUpdates, checkForUpdates from "local/updater"
-component App:
-  resource ready = canCheckForUpdates() as shape bool
-  mutation requested as shape bool
-  action check:
-    send requested = checkForUpdates()
-  view:
-    button "Check for Updates…" -exact-menu="about" disabled=(!ready) press=check
-```
-
-Include the module, menu command and feed only in the direct build. Merge
-these settings into `app.json` with your feed URL and the public key from
-`generate_keys`. Set `SUEnableAutomaticChecks` explicitly so other checks
-do not wait for an answer to the first automatic-check prompt.
-
-```json
-{
-  "packages": ["local/updater"],
-  "host": {"macos": {"infoPlist": {
-    "SUFeedURL": "https://example.com/appcast.xml",
-    "SUPublicEDKey": "your public key",
-    "SUEnableAutomaticChecks": true
-  }}}
-}
-```
-
-Use `exact build macos --release --profile direct --sign-identity "<Developer ID Application identity>"`
-to sign each helper, the framework and the app with the hardened runtime.
-Add `--notary-profile "<keychain profile>"` to submit the app for notarization.
-
-An Android AAR can supply compiled classes, resources and native libraries.
-Approve the permissions it requests in `app.json` under `android.permissions`
-and [its native code](#approve-native-code-in-an-android-library) under
-`android.contributions`. The builder compiles resources with `aapt2`. Check
-resource names for conflicts across packages. Libraries can repeat a value, such
-as a string, if their declarations are the same. They can also declare a
-`declare-styleable` of the same name, and the app gets one with the attributes
-of all.
-Files in `res/raw` and its qualified variants can also have no extension or end in `.binarypb` or `.glsl`.
-
-The builder collects the nonempty files `third_party_licenses.txt`,
-`LICENSE`, `LICENSE.txt`, `NOTICE` and `NOTICE.txt` at the root of an AAR
-in the app’s `ExactNotices.txt` asset. Each distinct text appears once,
-under the name of the first archive that supplies it. To display the
-licenses, read the asset with Android’s `AssetManager.open` method.
-The builder omits the asset when no library supplies license text.
-
-An AAR cannot raise the app's minimum Android API. The default is 29.
-If your library needs Android 11 and you can drop support for Android 10,
-set `host.android.minSdkVersion` to the integer `30` in `app.json`.
-A `tools:overrideLibrary` in an AAR does not change this. The builder
-checks the minimum of each library, also of the ones that it names.
-
-```json
-{
-  "host": {
-    "android": {
-      "applicationId": "org.example.shop",
-      "minSdkVersion": 30
-    }
-  }
-}
-```
-
-Choose an API from 29 through 36 that the installed NDK supports.
-Write an integer without a decimal point. Apps with an embedded game
-world default to 33 and require at least 30. The app sets the target with
-`host.android.targetSdkVersion` (36 by default, or 37). An AAR cannot change it. Omit `android:targetSdkVersion` from your module’s own
-manifest fragment. Without NDK metadata, `exact check` checks the declared
-minimum against the API bounds alone.
-On Windows, restage the host pack after changing the minimum.
-If a library needs a higher API than the app supports, select a compatible
-version of the library or raise the app minimum and rebuild.
-
-### Run a provider in Rust on the web
-
-Write this line in the module’s `web/index.ts`. The build then compiles
-`rust/lib.rs` to WebAssembly, and Contract and `app.ts` call the module as on the
-other hosts.
-
-```ts
-export * from "exact:rust";
-```
-
-The provider runs in a worker, so the page stays responsive while it works. It
-keeps its fields until the page closes or reloads, and it has nothing but its
-own memory, of at most 256 MiB:
-
-- `context.data_dir()` does not exist. In a provider that also runs elsewhere,
-  put the code that uses it under `#[cfg(not(target_family = "wasm"))]`, and
-  write what the web does under `#[cfg(target_family = "wasm")]`.
-- Files and network requests of the standard library return the error
-  `Unsupported`. `Instant::now`, `SystemTime::now`, `thread::spawn` and
-  `thread::sleep` panic.
-- A panic hook of the provider has to call the hook that `panic::take_hook`
-  returns. Otherwise the console does not get the text of the panic.
-- A crate must not import JavaScript. The build names the import of one that
-  does. Turn off the crate feature that needs it, often named `js`.
-- `context.cancelled()` stays `false` while a call runs. The call completes and
-  its answer is dropped. A cancelled call that still waits never starts.
-- A panic, memory that runs out, or a call that runs for 60 seconds while the
-  page shows ends the module until the page reloads.
-
-To give Rust the time or data from the network, wrap the import. This module
-declares `read due(now: number) -> number`, and its web provider ignores the
-argument of the app:
-
-```ts
-import { implementation as rust } from "exact:rust";
-
-export function implementation() {
-  const module = rust();
-  return { ...module, due: (_, context) => module.due({ now: Date.now() }, context) };
-}
-```
-
-#### Add a stream
-
-A module with a `stream` can run in Rust on the web too. The provider has no
-threads there, so its calls send the values: the function that opens the
-stream, or a later call through a `Sender` that the provider kept. When the page
-closes a stream, its `on_close` hook can also send to another open stream. The
-page gets the values when that call or close returns. This module counts, and
-tells each reader the new total:
-
-```text
-module:
-  stream total: number latest-value
-  async add(count: number) -> number
-```
+Here a file holds the letters `DOT` and the three colour bytes of one pixel.
 
 ```rust
-use super::api::{AddArgs, Context, Operations, Sender, TotalArgs};
-
-#[derive(Default)]
-pub struct Provider {
-    total: f64,
-    readers: Vec<Sender<f64>>,
-}
-
-impl Operations for Provider {
-    fn total(&mut self, _: &Context, _: TotalArgs, sender: Sender<f64>) -> Result<(), String> {
-        sender.send(self.total)?;
-        self.readers.push(sender);
-        Ok(())
+fn decodeImage(file: &[u8], _width: f64, _height: f64) -> Vec<u8> {
+    let Some(rgb) = file.strip_prefix(b"DOT") else {
+        return Vec::new();
+    };
+    if rgb.len() != 3 {
+        return [0u32.to_le_bytes().as_slice(), b"expected RGB"].concat();
     }
-
-    fn add(&mut self, _: &Context, args: AddArgs) -> Result<f64, String> {
-        self.total += args.count;
-        // `send` fails once the page has closed the stream.
-        self.readers.retain(|sender| sender.send(self.total).is_ok());
-        Ok(self.total)
-    }
+    let mut out = 1u32.to_le_bytes().repeat(4);
+    out.extend_from_slice(rgb);
+    out.push(255);
+    out
 }
 ```
 
-`send` never waits on the web. A `lossless` stream keeps all its values in the
-module's memory until the call returns. Leave room within the 256 MiB limit
-to encode them. If the module runs out of memory or a close hook panics,
-the call fails with `provider panicked` and open streams end with `provider retired`.
-
-A Contract resource can read the stream, and so can
-[`app.ts`](#read-a-stream-in-appts), with the source that reads it on other hosts.
-With the module above as `local/counter`:
-
-```ts
-import { add, total } from "local/counter";
-
-export async function* totals() {
-  for await (const value of total()) yield value;
-}
-
-export async function addOne(): Promise<number> {
-  return add({ count: 1 });
-}
-```
-
-```contract
-component App:
-  mutation added as shape number
-  resource sum = totals() as shape number else empty()
-  action more:
-    send added = addOne()
-  view:
-    column:
-      text `Total ${sum}` testId="total"
-      button "Add" press=more
-```
-
-Leaving the loop closes the stream and runs its `on_close` hooks. If the
-function that opens the stream returns an `Err`, the loop throws an error with
-that text.
-
-If the values come from the browser, such as from a WebSocket, send them from the
-script and let Rust answer the other calls. For a module that also declares
-`read parse(text: string) -> string`:
-
-```ts
-import { implementation as rust } from "exact:rust";
-
-export function implementation() {
-  const module = rust();
-  return {
-    ...module,
-    async *lines({ room }, { signal }) {
-      const reply = await fetch("https://rooms.example/" + room, { signal });
-      const reader = reply.body.pipeThrough(new TextDecoderStream()).getReader();
-      for (let part; !(part = await reader.read()).done; ) {
-        yield await module.parse({ text: part.value }, { signal });
-      }
-    },
-  };
-}
-```
-
-The provider in Rust still needs a `lines` function, because the same source
-runs on every host. The page does not call it here.
+Return no bytes to let the next decoder try. For a damaged file, return
+a zero 32-bit word followed by a UTF-8 reason. For a picture, return four
+unsigned 32-bit little-endian words giving original width, original height,
+raster width and raster height. Follow them with upright sRGB pixels in
+row order from the top left, four bytes per pixel in RGBA order with
+straight alpha. A reduced picture must keep the original proportions.
 
 ### Decode pictures on the web
 
@@ -4417,7 +4034,7 @@ module's `web/index`. An `image` then shows such a picture from the network, fro
 `assets/`, from a file that the person chose or from a
 [`source` that answers `Image`](https://exact.expo.dev/docs/learn/contract-for-humans/resources-and-mutations#show-a-picture-that-needs-a-header).
 It keeps its `alt`, `object-fit`, `placeholder`, `load` and `error`. If the module
-already has a decoder in Rust, [use that one](#use-the-rust-decoder-on-the-web).
+already has a decoder in Rust, [use that one](#decode-a-picture-in-compiled-code).
 
 Here is a small format to try. The file has the text `DOT`, then the red, green
 and blue of one colour. Put this in `modules/dots/web/image-decoder.mjs`:
@@ -4537,193 +4154,30 @@ resource gives up the address, the page frees the file and its pixels.
 
 The decoder does not read a background picture, a `placeholder` or a map marker.
 
-#### Use the Rust decoder on the web
-
-Linux and Windows call [`IMAGE_DECODER`](https://exact.expo.dev/docs/platforms/linux#show-a-picture-that-a-module-saved)
-of the module's Rust provider. To use it on the web too, make this line the whole
-`web/image-decoder.mjs`:
-
-```js
-export { decode } from "exact:rust";
-```
-
-If a `#[cfg]` stands above the constant in `rust/lib.rs`, add the web to it:
-
-```rust
-#[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
-```
-
-The build compiles the decoder to a WebAssembly file of its own, which the page loads
-for the first picture that needs it. The other functions of the provider do not run
-there. They can use `context.data_dir()`, and the module's `web/index` can be a
-script without Rust.
-
-- The rules above hold: the box, the limits and `Some(Err(reason))` as the error.
-  `None` leaves the picture to the next module.
-- Each picture gets fresh memory of at most 256 MiB, so a panic fails that picture
-  alone. The console gets the text of the panic.
-- A crate must not import JavaScript. The build names such an import.
-- The decoder cannot start a thread or read a clock.
-
-### Answer while other calls run
-
-A call that takes long holds up the module's next call. Give its work to
-`context.later` and return what that gives:
-
-```rust
-fn import(&mut self, context: &Context, args: ImportArgs) -> Result<f64, String> {
-    let rows = self.rows.clone();
-    context.later(move |cancelled| {
-        let mut count = 0.0;
-        for line in std::fs::read_to_string(args.path).map_err(|e| e.to_string())?.lines() {
-            if cancelled() {
-                return Err("cancelled".into());
-            }
-            rows.lock().unwrap().push(line.to_owned());
-            count += 1.0;
-        }
-        Ok(count)
-    })
-}
-```
-
-On macOS, Linux and Windows the work gets a thread of its own. Its result
-answers the call. Share what it needs of the provider with an `Arc`, as `rows`
-here. When the call is cancelled or the session ends, `cancelled()` answers
-`true` and the page no longer gets the answer. A panic in the work fails that
-call alone. On iOS, Android and the web the work runs before `later` returns,
-so the module's next call still waits for it. A function that opens a stream
-cannot use `context.later`. Send values through its `Sender` instead.
-
 ### Send a stream from Rust
 
-On iOS, macOS, Android, Linux and Windows, a provider in `rust/` can keep one
-connection open and send what arrives to the page. On the web it has no
-connection or thread, but [its calls can send](#add-a-stream). Each subscription gets its
-own sender. When a screen leaves, use that sender’s `on_close` hook to cancel
-the subscription while other screens keep using the connection.
-
-Declare the stream in `modules/room/module.contract`, with what happens when
-messages arrive faster than the page takes them:
-
-```text
-type Message = { number: number, text: string }
-module:
-  stream messages(room: string): Message lossless(32)
-  async post(text: string) -> unit
-```
-
-| Policy | When the page has not taken the values before |
-|---|---|
-| `lossless(32)` | `send` waits while 32 values wait. On iOS, macOS and Android one more can be on its way to the page. |
-| `loss-tolerant(32)` | The oldest of 32 waiting values gives way. |
-| `latest-value` | Only the newest value waits. The page takes one for each frame at most. |
-
-In a native `windows/lib.rs` or `linux/lib.rs` provider, use
-`sender.send_or_fail(value)` when waiting would block other readers. A
-full lossless stream keeps its queued values and then reports `OverflowError`.
-Drop the sender when this call returns `false`. To end the read for another
-reason, call `sender.fail(reason)`.
-
-In `modules/room/rust/lib.rs`, the function of a stream takes a `Sender`. Return
-soon, because the module’s other calls wait for it, and send the values from a
-thread. This provider reads lines from a server on your computer. An Android
-device reaches it after `adb reverse tcp:7000 tcp:7000`.
+Declare `stream rows(first: number): Row lossless(2)` and the record `Row` in
+`module.contract`. In the exported method, await each send. A cancelled
+subscription wakes a blocked send and runs its close hook. A stream that
+outlives the method keeps its sender until it closes.
 
 ```rust
-use super::api::{Context, Message, MessagesArgs, Operations, PostArgs, Sender};
-use std::{
-    io::{BufRead, BufReader, Write},
-    net::{Shutdown, TcpStream},
-    thread,
-};
-
-const SERVER: &str = "127.0.0.1:7000";
+use exact_app::{Error, EveryStream};
+use exact_types::{Row, RowsOptions};
 
 #[derive(Default)]
-pub struct Provider {
-    connection: Option<TcpStream>,
-}
+struct Feed;
+exact_app::export!(Feed: rows);
 
-impl Operations for Provider {
-    fn messages(
-        &mut self,
-        _: &Context,
-        args: MessagesArgs,
-        sender: Sender<Message>,
-    ) -> Result<(), String> {
-        let connect = || {
-            let mut connection = TcpStream::connect(SERVER)?;
-            writeln!(connection, "join {}", args.room)?;
-            Ok((connection.try_clone()?, connection.try_clone()?, connection))
-        };
-        let (writing, closing, reading) = connect().map_err(|e: std::io::Error| e.to_string())?;
-        self.connection = Some(writing);
-        // The thread waits for the socket, so closing the page has to end that wait.
-        sender.on_close(move || {
-            let _ = closing.shutdown(Shutdown::Both);
-        });
-        thread::spawn(move || {
-            for (index, line) in BufReader::new(reading).lines().enumerate() {
-                let Ok(text) = line else { break };
-                let number = index as f64 + 1.0;
-                if sender.send(Message { number, text }).is_err() {
-                    break;
-                }
-            }
-        });
+impl Feed {
+    async fn rows(&self, args: RowsOptions, out: EveryStream<Row>) -> Result<(), Error> {
+        for id in 0..10 {
+            out.send(Row { id: args.first + f64::from(id), note: None }).await?;
+        }
+        out.close();
         Ok(())
     }
-
-    fn post(&mut self, _: &Context, args: PostArgs) -> Result<(), String> {
-        let connection = self.connection.as_mut().ok_or("no room is open")?;
-        writeln!(connection, "{}", args.text).map_err(|e| e.to_string())
-    }
 }
-```
-
-The page opens the stream as a resource, and other calls of the module run
-while it is open:
-
-```contract
-use messages, post, Message from "local/room"
-
-component App:
-  resource message = messages(room="birds") as shape Message
-  action greet:
-    post(text="hello")
-  view:
-    column:
-      if current(message):
-        text `${message.number}: ${message.text}`
-      button "Say hello" press=greet
-```
-
-When the page closes the resource, or the session ends, `send` fails and each
-function given to `on_close` runs once. `closed()` says whether that has
-happened. The stream ends when the last `Sender` is dropped, also by a panic in
-its thread, and the resource keeps the last value. A stream has failed if it
-ends without a value, if its function returns an `Err`, or if it sends an
-infinite number or NaN.
-
-Android 15 and later
-[restrict the network](https://developer.android.com/about/versions/15/behavior-changes-all#background-network-access)
-of an app that has left the screen. Its sockets close some seconds later, and
-the stream above stays silent from then on. Open it only while the page shows,
-so that it connects again when the user returns:
-
-```contract
-use messages, Message from "local/room"
-
-type Page = { visibilityState: string }
-
-component App:
-  resource page = exactPage() as shape Page
-  resource message = messages(room="birds") when page.visibilityState == "visible" as shape Message else empty()
-  view:
-    column:
-      if current(message):
-        text `${message.number}: ${message.text}`
 ```
 
 ### Read a stream in `app.ts`
@@ -4735,40 +4189,12 @@ the stream. On iOS omit `dataActor` in that case. Apple account collections
 cannot read module streams in `app.ts`.
 On Android, [a session client and a page](https://exact.expo.dev/docs/learn/typescript#wait-for-a-promise) can each open a reader. A successful `exactSignOut` closes the client’s readers in that window.
 
-Declare the packets in `modules/link/module.contract` and put the Rust provider
-in `modules/link/rust/lib.rs`. List `"local/link"` in `packages` in `app.json`.
+Declare the packets in `modules/link/module.contract`. List `"local/link"` in `packages` in `app.json`.
 
 ```text
 type Packet = { room: string, body: bytes }
 module:
   stream packets(room: string): Packet lossless(8)
-```
-
-```rust
-use super::api::{Context, Operations, Packet, PacketsArgs, Sender};
-use std::thread;
-
-#[derive(Default)]
-pub struct Provider;
-
-impl Operations for Provider {
-    fn packets(
-        &mut self,
-        _: &Context,
-        args: PacketsArgs,
-        sender: Sender<Packet>,
-    ) -> Result<(), String> {
-        thread::spawn(move || {
-            for number in 0..13 {
-                let packet = Packet { room: args.room.clone(), body: vec![number; 100] };
-                if sender.send(packet).is_err() {
-                    break;
-                }
-            }
-        });
-        Ok(())
-    }
-}
 ```
 
 On the web, put this provider in `modules/link/web/index.mjs`. Each
@@ -4784,7 +4210,7 @@ export async function* packets({room}, {signal}) {
 ```
 
 Both providers work with the same `app.ts`. A provider in Rust can serve the web
-too if it needs no thread, as in [Add a stream](#add-a-stream).
+too if it needs no thread, as in [Send a stream from Rust](#send-a-stream-from-rust).
 
 ```ts
 import { packets } from "local/link";
@@ -4862,13 +4288,25 @@ test "Read the frame for each revision":
   expect text "revision" == "Revision 42"
 ```
 
+If two resources read the same compiled stream, a schedule applies only
+to the resource it names. The other still calls the library. For a loop in
+`app.ts`, name the imported stream. The function runs on the supplied
+events and computes its own result. If the resource and the imported
+stream are both named `ticks`, `answer events "ticks"` feeds both in
+`exact test` and `exact test web`. Without a schedule both read the
+compiled stream.
+
+For Exact to recognize an app stream in C, C++, Zig, Blood or Laser S,
+the exported function itself must open the stream. A call to a helper
+that opens it leaves the stream invisible to `answer events`.
+
 ### Show each value while the loop runs
 
 A function that a resource calls can be an
 [async generator](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Statements/async_function*).
 On iOS, macOS, Android, Linux, Windows and the web, the page shows each value the
-function yields. Use the Rust provider above on native hosts and the JavaScript
-provider on the web. The function below counts the bytes as the packets arrive.
+function yields. The function below counts the bytes as the packets arrive
+from the compiled provider or the JavaScript provider on the web.
 After all 13 packets the page shows `1300 bytes`.
 
 ```ts
@@ -5314,8 +4752,7 @@ with the version, and an AAR in the module by its path there.
 If an approval is missing, `exact check android` or the build prints the name
 and the entry to add. Native code runs with every permission of the app.
 
-An app with native code from a library or a
-[Rust provider](#write-a-provider-in-rust) runs on 64-bit Arm only. The build
+An app with native code from an Android library runs on 64-bit Arm only. The build
 refuses that code when it builds for `armeabi-v7a`. Leave out
 [`host.android.abis`](https://exact.expo.dev/docs/reference/app-json/identity-and-install),
 or set it to the default, `["arm64-v8a"]`.
@@ -6617,7 +6054,7 @@ and exported view `item-entry`.
   factory in `ItemEntryModule.views`. Subclass `LocalItemEntry_ItemEntry`,
   return the native control from `view`, update it in `update(_ props: Props)`
   and call `try emitEntered(value)` from its action. An operation returning
-  `string` uses `async throws -> String`, as in [ItemCode](../apps/shop/modules/item-code/ios/ItemCode.swift).
+  `string` uses `async throws -> String`.
 - On Android, export `fun exactModule(context: ExactModuleContext): ExactModule`.
   Override `views` with a map from the tag to an `ExactNativeFactory`.
   The factory receives the module, props and events. Return an

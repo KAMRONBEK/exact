@@ -8,7 +8,7 @@ const NO_ISSUER: &str = "func exact_app_modules_issuer(_: UnsafeMutableRawPointe
 
 pub(crate) fn emit(selected: &SelectedPlan, header: &mut String, swift: &mut String) {
     use exact_apple_tool::build::native_views::calls::{
-        mac_collection, notice, FINISH_MAC_STREAMS, HEADER, VIEW_ONLY_ACK,
+        mac_collection, notice, HEADER, VIEW_ONLY_ACK,
     };
     let measures = selected.archive_plan.native_measure;
     swift.push_str(&format!("let measuresNativeViews = {measures}\n"));
@@ -102,8 +102,6 @@ struct MacImageOriginal {
 ) -> Bool { false }
 "#];
         controls => [include_str!("../swift/SelectButton.swift")];
-        selected.rust_streams => [FINISH_MAC_STREAMS]
-            else "@inline(__always) func finishMacStreams() {}\n";
         modules => [notice(selected.archive_plan.development)];
         !modules => ["@inline(__always) func activateNativeModules(_ view: SessionView) {}\n",
             if selected.native_views { VIEW_ONLY_ACK } else { "@inline(__always) func completeModuleCommands(_ view: SessionView, _ accepted: Bool) {}\n" }];

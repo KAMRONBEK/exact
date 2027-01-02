@@ -65,6 +65,14 @@ impl Platform {
 
 pub type Entry = unsafe extern "C" fn(*const Platform) -> *const Library;
 
+/// Image workers alone invoke this direct function. Its digest names
+/// `(bytes,number,number)->upright-srgb-v1`. An empty view declines the format.
+/// Otherwise four little-endian u32s give natural width and height and
+/// raster width and height, followed by top-down straight-alpha RGBA.
+/// Zero natural width precedes a UTF-8 error in place of the other fields.
+pub const IMAGE_DECODER: &str = "decodeImage";
+pub const IMAGE_DIGEST: &str = "9a171c4b8dbce1a3fe1b23f3016245356f225da201a168abfff277eda844a703";
+
 /// One argument slot passed by address to a direct function generated from Contract types
 /// (LLP 1279 D1). `exact_library.functions` stores `DirectFn` pointers as opaque `const void *`.
 #[repr(C)]

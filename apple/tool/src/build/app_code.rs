@@ -3,9 +3,9 @@
 //! A release links it.
 use super::*;
 pub use exact_library_build::{
-    active_stream, capabilities, check_all_sources_for, check_service_grants, delivery_digest,
-    detect_all, detect_all_for, direct, drawing_only_module, file, sends, services_for_plan,
-    services_need, sources, Host, KotlinNativeDevCompiler, Language,
+    active_stream, capabilities, check_all_sources, check_service_grants, delivery_digest,
+    detect_all_for, direct, drawing_only_module, file, sends, services_for_plan, services_need,
+    sources, Host, KotlinNativeDevCompiler, Language,
 };
 use exact_library_build::{
     apple_target, apple_triple, grants, lock_work, run, write_entry, xcrun_sdk_path, Built,
@@ -14,16 +14,20 @@ use exact_library_build::{
 use std::{process::Command, result::Result};
 
 /// The installed library answers the same calls in the staged script check and the build record.
-pub(super) fn compiled_sources(linked: bool, app_dir: &Path) -> Result<Vec<String>, String> {
+pub(super) fn compiled_sources(
+    linked: bool,
+    app_dir: &Path,
+    host: Host,
+) -> Result<Vec<String>, String> {
     if linked {
-        sources(app_dir)
+        sources(app_dir, host)
     } else {
         Ok(Vec::new())
     }
 }
 
-pub fn delivery_sources(linked: bool, app_dir: &Path) -> Result<String, String> {
-    let native = compiled_sources(linked, app_dir)?.join(" ");
+pub fn delivery_sources(linked: bool, app_dir: &Path, host: Host) -> Result<String, String> {
+    let native = compiled_sources(linked, app_dir, host)?.join(" ");
     Ok(format!("private let deliveryNativeSources = {native:?}\n"))
 }
 
@@ -46,13 +50,14 @@ pub fn ios_standalone(file: &str) -> String {
 }
 
 pub fn uses_any(app: &Path, plan: &exact_plan::Plan) -> bool {
-    let Ok(own) = sources(app) else {
+    let Ok(own) = sources(app, Host::Ios) else {
         return false;
     };
     if exact_core_plan::app_source_names(plan).any(|name| own.iter().any(|source| source == name)) {
         return true;
     }
-    exact_core_plan::has_app_sources(plan) && exact_library_build::uses_direct(app)
+    exact_core_plan::has_app_sources(plan)
+        && exact_library_build::uses_direct(app, exact_library_build::Host::Ios)
 }
 
 pub fn has_compiled_press(app: &Path, manifest: &contract::Manifest) -> bool {
@@ -62,7 +67,7 @@ pub fn has_compiled_press(app: &Path, manifest: &contract::Manifest) -> bool {
     if !activities.iter().any(|a| a.press.is_some()) {
         return false;
     }
-    let Ok(exported) = sources(app) else {
+    let Ok(exported) = sources(app, Host::Ios) else {
         return false;
     };
     activities.iter().any(|a| {
@@ -97,7 +102,7 @@ pub fn c_headers_ios(app: &Path) -> Vec<PathBuf> {
 }
 
 pub fn file_name_in(app: &Path) -> &'static str {
-    detect_all(app)
+    detect_all_for(app, Host::Ios)
         .ok()
         .and_then(|v| v.into_iter().next())
         .map_or("app.rs", |(lang, _)| lang.file_name())
@@ -221,12 +226,8 @@ pub fn check_ios(
         }
     }
     grants(&manifest.json)?;
-    check_service_grants(app, &manifest.json, Some(Host::Ios))?;
-    let by_lang = check_all_sources_for(
-        app,
-        &exact_core_plan::app_sources(plan),
-        "aarch64-apple-ios",
-    )?;
+    check_service_grants(app, &manifest.json, Host::Ios)?;
+    let by_lang = check_all_sources(app, Host::Ios, &exact_core_plan::app_sources(plan))?;
     for name in manifest.data_actor() {
         if let Some((lang, _)) = by_lang
             .iter()
@@ -326,9 +327,9 @@ impl<'a> Build<'a> {
     ) -> Result<Built, String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
-        let expected = sources(self.app)?;
+        let expected = sources(self.app, Host::from_triple(self.target))?;
         let built_all = self.compile_all(&langs, false, &lock, compiler)?;
-        let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+        let symbols = exact_library_build::entry_symbols(&langs);
         let entry = write_entry(&self.work, self.manifest, &symbols, &expected)?;
         let library = self.work.join("AppCode.dylib");
         let mut link = self.clang()?;
@@ -338,14 +339,14 @@ impl<'a> Build<'a> {
         let mut resource_bundles = Vec::new();
         let mut frameworks = Vec::new();
         let multi = built_all.len() > 1;
-        for (lang, built) in built_all {
+        for ((lang, built), symbol) in built_all.into_iter().zip(&symbols) {
             files.extend(built.files);
             link_flags.extend(built.link_flags);
             resource_bundles.extend(built.resource_bundles);
             frameworks.extend(built.frameworks);
             if multi {
-                let obj = self.work.join(format!("AppCode_{}.o", lang.id()));
-                let keep = [format!("_{}", lang.entry_symbol())];
+                let obj = self.work.join(format!("AppCode_{symbol}.o"));
+                let keep = [format!("_{}", symbol)];
                 native_views::library::isolate(
                     &built.library,
                     self.target,
@@ -548,9 +549,9 @@ impl<'a> Build<'a> {
     ) -> Result<Linked, String> {
         let lock = lock_work(&self.work)?;
         let langs = self.languages()?;
-        let expected = sources(self.app)?;
+        let expected = sources(self.app, Host::from_triple(self.target))?;
         let built_all = self.compile_all(&langs, release, &lock, None)?;
-        let symbols: Vec<&str> = langs.iter().map(|l| l.entry_symbol()).collect();
+        let symbols = exact_library_build::entry_symbols(&langs);
         let entry = self.work.join("entry.o");
         let mut compile = self.clang()?;
         compile.args(["-c", if release { "-Os" } else { "-O1" }]);
@@ -569,13 +570,13 @@ impl<'a> Build<'a> {
         let mut raw_link_flags = declared_framework_flags(self.manifest, self.target)?;
         let mut resource_bundles = Vec::new();
         let mut frameworks = Vec::new();
-        for (lang, built) in built_all {
+        for ((lang, built), symbol) in built_all.into_iter().zip(&symbols) {
             let object = if langs.len() == 1 {
                 self.work.join("AppCode.o")
             } else {
-                self.work.join(format!("AppCode_{}.o", lang.id()))
+                self.work.join(format!("AppCode_{symbol}.o"))
             };
-            let calls = [format!("_{}", lang.entry_symbol())];
+            let calls = [format!("_{}", symbol)];
             native_views::library::isolate(
                 &built.library,
                 self.target,
@@ -643,7 +644,7 @@ impl<'a> Build<'a> {
         langs: &[Language],
         release: bool,
         lock: &WorkLock,
-        mut compiler: Option<&mut KotlinNativeDevCompiler>,
+        compiler: Option<&mut KotlinNativeDevCompiler>,
     ) -> Result<Vec<(Language, Built)>, String> {
         let plans = if langs.iter().any(|l| l.needs_plans()) {
             let host = if self.target.ends_with("-darwin") {
@@ -658,15 +659,7 @@ impl<'a> Build<'a> {
             None
         };
         self.package(plans.as_ref(), |package| {
-            let mut out = Vec::with_capacity(langs.len());
-            for &lang in langs {
-                let built = match (lang, compiler.as_deref_mut()) {
-                    (Language::Kotlin, Some(dev)) => package.build_kotlin_edit(dev, lock)?,
-                    _ => package.build_lang_with_lock(lang, release, lock)?,
-                };
-                out.push((lang, built));
-            }
-            Ok(out)
+            package.build_all_with_compiler(release, lock, compiler)
         })
     }
 

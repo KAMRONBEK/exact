@@ -29,6 +29,23 @@ impl PlatformApp {
             (k, 42i64)
         })
         .await?;
+        #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
+        exact_app::blocking(|| {
+            #[cfg(unix)]
+            let status = std::process::Command::new("/usr/bin/true").status();
+            #[cfg(windows)]
+            let status = std::process::Command::new("cmd")
+                .args(["/d", "/c", "exit", "0"])
+                .status();
+            match status {
+                Ok(exit) if exit.success() => Ok(()),
+                _ => Err(Error::code(
+                    "process",
+                    "The child did not exit successfully",
+                )),
+            }
+        })
+        .await??;
         Ok(format!("platform:{kind_name}:{val}"))
     }
 }

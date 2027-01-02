@@ -1033,9 +1033,8 @@ fn a_desktop_refuses_a_typescript_call_only_where_its_contract_reaches_it() {
 fn a_desktop_refuses_an_option_only_in_a_call_that_its_contract_reaches() {
     let app = scripted("ios", json!(["local/speech-synthesis"]), json!([]));
     // The app's own library speaks on both desktops.
-    let library = app.0.join("modules/speech-synthesis/rust");
-    std::fs::create_dir_all(&library).unwrap();
-    std::fs::write(library.join("lib.rs"), "").unwrap();
+    std::fs::create_dir_all(app.0.join("modules/speech-synthesis")).unwrap();
+    app.write("modules/speech-synthesis/app.rs", "");
     app.write(
         "modules/speech-synthesis/module.contract",
         "module:\n  async speak(text: string, audioSession: option<string>) -> string\n",

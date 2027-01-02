@@ -1,0 +1,5 @@
+use points from "local/score"
+component App:
+  resource score = points(n=8) as shape number
+  view:
+    text score testId="score"

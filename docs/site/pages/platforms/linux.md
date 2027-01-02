@@ -925,43 +925,14 @@ With that renderer, the pictures in a window share 256 MiB of decoded pixels, wh
 
 Finish writing the file before you answer, and give each new picture a new name, because the page does not notice a change under the same name. When a file is missing or too large, the `error` action runs and `exact dev linux` prints the reason.
 
-**Use your own decoder on Linux.** If the computer cannot read a format, the Rust provider can decode the original file directly. For example, a photo library can save a decrypted HEIC under `data_dir()` and return its address. Linux tries the installed codec first. The module can then use a crate to read the photo without writing a second file as PNG. The same decoder reads [pictures from the web, from the package and from chosen files](#show-heic-and-avif-photos).
+For a shared operation, use a [compiled provider](../rust.md#share-an-operation-between-apps).
+Picture decoding uses a separate hook on the host adapter.
 
-Here is a small format to try with the page above. Every file contains the three bytes `DOT` and describes a blue picture of 4000 by 3000 pixels. Put this in `modules/snapshots/rust/lib.rs` and set the image’s `width=100 height=100`.
-
-```rust
-use super::api::{Context, Operations, StillArgs};
-
-#[derive(Default)]
-pub struct Provider;
-
-impl Operations for Provider {
-    fn still(&mut self, context: &Context, _: StillArgs) -> Result<String, String> {
-        let dir = context.data_dir()?;
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        std::fs::write(dir.join("blue.dot"), b"DOT").map_err(|e| e.to_string())?;
-        Ok("app:/data/modules/snapshots/blue.dot".into())
-    }
-
-    #[cfg(any(target_os = "linux", target_os = "windows", target_family = "wasm"))]
-    const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|file, (width, height)| {
-        use super::api::picture::Srgb;
-        if file != b"DOT" {
-            return None;
-        }
-        let width = width.clamp(1, 4000);
-        let height = height.clamp(1, 3000);
-        let rgba = [0, 0, 255, 255].repeat((width * height) as usize);
-        Some(Ok(Srgb { natural: (4000, 3000), width, height, rgba }))
-    });
-}
-```
-
-Linux and [Windows](windows.md#use-a-rust-crate) have `IMAGE_DECODER` and `api::picture`. The `#[cfg]` lets the same `rust/lib.rs` compile for the app's other platforms. On the web, [one line in the module's `web` folder](../../../@main/modules/AUTHORING.md#use-the-rust-decoder-on-the-web) uses this decoder.
-
-The first picture that needs the decoder loads the module's library, also before the page has called the module. A file under a module's folder goes only to that module. Return `None` for an unknown signature and `Some(Err(reason))` for a damaged still. The image’s `error` action gets the reason. A panic, a wrong buffer length or a library that does not load also runs the `error` action.
-
-The target is the box in device pixels, or `u32::MAX` on both axes for original size. It is 2048 on both axes while the page does not know the box yet, as with `height="auto"`, and always with the uniform renderer. A decoder can return fewer pixels than the target. When the box outgrows the target and the original has more pixels, the worker asks again. Return the whole upright picture, with four bytes per pixel in RGBA order, straight alpha and sRGB colour, top row first. Give the original upright dimensions in `natural` so that fit and layout use the right proportions. Two images of the same address share one result. The example uses 40,000 bytes of the window’s pixel budget.
+**Use your own decoder on Linux.** Export [`decodeImage`](../rust.md#decode-a-picture-in-compiled-code)
+from the module that saves the picture. Linux tries installed codecs first.
+The image worker also reads web, packaged and chosen files. Images of one
+address share a result. The target is the box in device pixels, or 2048 on
+each axis while the size is unknown. A larger box can request more detail.
 
 ## Show HEIC and AVIF photos
 
@@ -976,7 +947,7 @@ Not every computer has them, but an app can bring a decoder of its own, as descr
 
 A photo can have 8 MiB and 16 megapixels. When the computer decodes it, its longer side is reduced to 1024 pixels, or to 2048 pixels when it comes from the app's package. A decoder of the app gets [the size of the box](#show-a-picture-that-a-module-saved) instead. The place on the page keeps the proportions and the size of the original. To show a photo on every computer, package a JPEG, PNG or WebP.
 
-**Read these photos with a decoder of the app.** Set [`IMAGE_DECODER`](#show-a-picture-that-a-module-saved) in the Rust provider of a module whose function the page uses. Linux then asks it for each photo that the computer cannot read. The page names the photo as usual:
+**Read these photos with a decoder of the app.** Set [`decodeImage`](../rust.md#decode-a-picture-in-compiled-code) in the Rust provider of a module whose function the page uses. Linux then asks it for each photo that the computer cannot read. The page names the photo as usual:
 
 ```contract
 use still from "local/snapshots"

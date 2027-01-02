@@ -1289,7 +1289,7 @@ fn the_process_module_checks_each_program_on_desktop_hosts() {
     fs::write(folder.join("Provider.swift"), "").unwrap();
     let (passed, said) = check(page, "macos");
     assert!(
-        !passed && said.contains("requires a Rust provider"),
+        !passed && said.contains("Provider.swift") && said.contains("app.rs"),
         "{said}"
     );
 }

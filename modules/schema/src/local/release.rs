@@ -237,39 +237,29 @@ fn implementation(
     id: &str,
     target: Target,
     files: Vec<PathBuf>,
-    library: &BTreeSet<PathBuf>,
 ) -> Result<String, String> {
     let mut digest = Sha256::new();
     let root = Path::new("modules").join(slug(id)?);
     let provider = root.join(target.as_str());
     let shared = root.join("apple");
-    // A build script can look for an empty folder, and read where any link leads.
-    let others = library.iter().filter(|path| !path.is_file()).cloned();
-    for file in files.into_iter().chain(others) {
+    for file in files {
         let path = relative(app, &file);
-        if !path.starts_with(&provider)
-            && !(target.is_apple() && path.starts_with(&shared))
-            && !library.contains(&file)
-        {
+        if !path.starts_with(&provider) && !(target.is_apple() && path.starts_with(&shared)) {
             continue;
         }
-        let mut name = path
+        let name = path
             .to_str()
             .ok_or("module path is not UTF-8")?
             .replace('\\', "/");
-        let link = file.read_link().ok().filter(|_| library.contains(&file));
-        if let Some(link) = &link {
-            name += &format!("\0{}", link.display());
-        }
         digest.update((name.len() as u64).to_be_bytes());
         digest.update(name.as_bytes());
-        if target.is_apple() && link.is_none() && file.is_symlink() {
+        if target.is_apple() && file.is_symlink() {
             let link = mac_framework_alias(&file)?;
             digest.update(b"framework-alias\0");
             digest.update(Sha256::digest(link.as_os_str().as_encoded_bytes()));
         } else if file.is_dir() {
             digest.update(b"folder\0");
-        } else if file.is_file() || !library.contains(&file) {
+        } else {
             let bytes = fs::read(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             digest.update(Sha256::digest(bytes));
         }
@@ -523,14 +513,7 @@ fn selected_release(
             });
         }
         let pkg = id.to_string();
-        let web =
-            target == Target::Web && rust::web::imported(&app.join("modules").join(slug(id)?))?;
-        let library = if web || rust::selected(&unit.schema, target) {
-            rust::inputs(&app.join("modules").join(slug(id)?))?
-        } else {
-            BTreeSet::new()
-        };
-        let mut implementation = implementation(&app, id, target, files, &library)?;
+        let mut implementation = implementation(&app, id, target, files)?;
         if let Some(xml) = &approvals {
             implementation = crate::digest::sha256_hex(&[implementation.as_bytes(), xml].concat());
         }

@@ -1015,12 +1015,18 @@ fn emit_exports(out: &mut String, ir: &AppIr, export: &ExportDecl) {
     }
     out.push_str("        return false; \\\n    } \\\n");
 
-    let src_lits: Vec<String> = export.sources.iter().map(|s| c_str_lit(s)).collect();
+    let src_lits: Vec<String> = ir
+        .sources
+        .iter()
+        .filter(|s| s.exported)
+        .map(crate::codegen_c::source_export)
+        .collect();
     let src_array = if src_lits.is_empty() {
-        "static const char *const exact_cpp_sources_[1] = { nullptr };".to_owned()
+        "static const exact_source_export_ exact_cpp_sources_[1] = { { nullptr, nullptr } };"
+            .to_owned()
     } else {
         format!(
-            "static const char *const exact_cpp_sources_[{}] = {{ {} }};",
+            "static const exact_source_export_ exact_cpp_sources_[{}] = {{ {} }};",
             src_lits.len(),
             src_lits.join(", ")
         )
@@ -1107,7 +1113,7 @@ fn source_ret_type(s: &SourceIr) -> String {
 
 /// A call of the source's method that C++ can also try with a stream as its last argument.
 fn source_call(s: &SourceIr, arg: impl Fn(usize) -> String) -> String {
-    let method = cpp_ident(&s.name);
+    let method = cpp_ident(s.method());
     let args: String = (0..s.params.len()).map(|idx| arg(idx) + ", ").collect();
     if let Some(stream) = s.stream {
         let sender = match stream.mode {
@@ -1168,7 +1174,7 @@ fn emit_direct_macro(out: &mut String, ir: &AppIr, has_sources: bool) {
     let names: Vec<String> = ir
         .direct_functions
         .iter()
-        .map(|f| c_str_lit(&f.name))
+        .map(|f| c_str_lit(&f.export))
         .collect();
     let digests: Vec<String> = ir
         .direct_functions
@@ -1244,6 +1250,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 let _ = writeln!(out, "        bool a{i} = args[{i}].boolean != 0; \\");
                 call_args.push(format!("a{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                call_args.push(format!("args[{i}].bytes"));
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -1276,6 +1285,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let write_ret = |val_expr: &str| -> String {
         match &f.ret {
             DirectReturnIr::Unit => format!("(void)({val_expr});"),
+            DirectReturnIr::String if f.decoder() => format!(
+                "auto rv_ = ({val_expr}); exact_view view_{{}}; exact_bytes bytes_{{ rv_.data(), rv_.size() }}; if (!exact_bytes_into_direct_view_(bytes_, &view_)) return EXACT_ERR_INVALID; memcpy(out, &view_, sizeof(exact_view));"
+            ),
             DirectReturnIr::String => format!(
                 "auto rv_ = ({val_expr}); exact_view view_{{}}; exact_str sv_{{ rv_.data(), rv_.size() }}; if (!exact_str_into_direct_view_(sv_, &view_)) return EXACT_ERR_UTF8; memcpy(out, &view_, sizeof(exact_view));"
             ),

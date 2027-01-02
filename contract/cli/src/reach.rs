@@ -113,10 +113,11 @@ fn check_prerender(
         }
         // The web launcher can initialize app.ts alongside compiled exports.
         if let Some(source) = sources.iter().find(|s| app.contains(s.as_str())) {
-            let owner = exact_library_build::sources_by_language(app_root)?
-                .into_iter()
-                .find(|(_, names)| names.contains(source))
-                .map_or("app.ts", |(language, _)| language.file_name());
+            let owner =
+                exact_library_build::sources_by_language(app_root, exact_library_build::Host::Web)?
+                    .into_iter()
+                    .find(|(_, names)| names.contains(source))
+                    .map_or("app.ts", |(language, _)| language.file_name());
             return Err(format!("Route `{name}` reaches `{source}` in {owner} during render=build. Loading the app module may run session source `{}`. Use render=client or move the request to a client route.", actor.join("`, `")));
         }
     }
@@ -131,6 +132,7 @@ pub(crate) fn from_manifest(
     plan: &mut Plan,
     manifest: &Manifest,
     sources: &crate::sources::Sources,
+    host: exact_library_build::Host,
     collection_actor: bool,
 ) -> Result<(), Vec<CompileError>> {
     let refused = |id: &str, message: String| {
@@ -186,10 +188,10 @@ pub(crate) fn from_manifest(
             if !exact_core_plan::app_source_names(plan).any(|s| s == name)
                 || !app_root.join("app.ts").is_file()
             {
-                if exact_library_build::file(app_root).is_some()
+                if exact_library_build::file(app_root, host).is_some()
                     && !app_root.join("app.ts").is_file()
                 {
-                    let files = exact_library_build::detect_all(app_root)
+                    let files = exact_library_build::detect_all_for(app_root, host)
                         .ok()
                         .filter(|v| !v.is_empty())
                         .map(|v| {

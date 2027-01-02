@@ -261,7 +261,9 @@ impl MacosRunner {
             return None;
         }
         let changed = inputs.changed()?;
-        if changed.is_empty() || app_code::file(&self.app).is_none() {
+        if changed.is_empty()
+            || app_code::file(&self.app, exact_library_build::Host::Macos).is_none()
+        {
             return None;
         }
         let state = self.code.as_ref()?;
@@ -269,12 +271,12 @@ impl MacosRunner {
         if !changed.iter().all(|p| state.files.contains(&norm(p))) {
             return None;
         }
-        match app_code::sources(&self.app) {
+        match app_code::sources(&self.app, exact_library_build::Host::Macos) {
             Ok(sources) if sources == state.sources => {}
             Ok(_) => return None,
             Err(why) => return Some(Err(why.into())),
         }
-        match direct_fingerprint(&self.app) {
+        match direct_fingerprint(&self.app, exact_library_build::Host::Macos) {
             Ok(direct) if direct == state.direct => {}
             Ok(_) => return None,
             Err(why) => return Some(Err(why.into())),
@@ -336,7 +338,7 @@ impl MacosRunner {
 
     fn snapshot_code_state(&self) -> Option<MacosCodeState> {
         self.running.as_ref()?.code.as_ref()?;
-        app_code::file(&self.app)?;
+        app_code::file(&self.app, exact_library_build::Host::Macos)?;
         let manifest = contract::Manifest::read(&self.app)
             .map(|m| m.json)
             .unwrap_or(serde_json::Value::Null);
@@ -345,8 +347,8 @@ impl MacosRunner {
             .and_then(|v| v.as_str())
             .unwrap_or("14.0")
             .to_owned();
-        let sources = app_code::sources(&self.app).ok()?;
-        let direct = direct_fingerprint(&self.app).ok()?;
+        let sources = app_code::sources(&self.app, exact_library_build::Host::Macos).ok()?;
+        let direct = direct_fingerprint(&self.app, exact_library_build::Host::Macos).ok()?;
         let target = format!("{}-apple-darwin", std::env::consts::ARCH);
         let work = self.cache_dir.join("app-code");
         let work = work.canonicalize().unwrap_or(work);

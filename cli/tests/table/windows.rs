@@ -41,8 +41,8 @@ component App:
     let second = "modules/meter/windows/other.rs";
     let providers = [PROVIDER];
     for (grants, module, providers, reason) in [
-        ("", DECLARED, &[][..], PROVIDER),
-        ("", DECLARED, &[PROVIDER, second], "is one lib.rs"),
+        ("", DECLARED, &[][..], "modules/meter/windows/app.rs"),
+        ("", DECLARED, &[PROVIDER, second], "Found \"other.rs\""),
         (
             "",
             &clipboard,

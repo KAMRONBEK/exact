@@ -65,7 +65,7 @@ fn still(color: [u8; 3]) -> Vec<u8> {
 /// The app's sources, with or without the module that the page names.
 fn compile(root: &std::path::Path, page: &str) -> exact_plan::Plan {
     let module = root.join("modules/still");
-    if !module.join("rust").exists() {
+    if !module.join("app.rs").exists() {
         std::fs::create_dir_all(module.join("linux")).unwrap();
         std::fs::write(module.join("linux/lib.rs"), "// boundary double").unwrap();
     }
@@ -97,7 +97,6 @@ fn seeded_an_image_shows_the_file_that_a_module_saved() {
     let package = Package {
         schema: local::load(app.path(), "local/still", Target::Linux).unwrap(),
         open: Box::new(|| Box::new(Still)),
-        library: None,
     };
     let grants = SessionGrants::default();
     let folder = Some(data.path());
@@ -105,8 +104,6 @@ fn seeded_an_image_shows_the_file_that_a_module_saved() {
     let packed = api::providers::describe(app.path(), &plan, false, [0; 32]).unwrap();
     let mut images = packed.images;
     images.open_saved(&plan, folder.map(Into::into));
-    // Only a library can have a decoder, so a picture never waits for this module.
-    calls.install_decoders(&mut images);
     assert!(images.folder.as_ref().unwrap().decoders.is_empty());
 
     let links = api::providers::links(&plan);
@@ -448,63 +445,71 @@ fn modules_decode_pictures_of_every_source_and_only_their_own_files() {
 
 #[test]
 #[cfg(not(feature = "uniform"))]
+#[cfg(feature = "app-code")]
 #[ignore = "builds the app's provider library with Cargo"]
 fn a_module_decodes_its_still_once_for_two_images() {
     use std::fs;
     let app = tempfile::tempdir().unwrap();
     let root = app.path();
-    let rust = root.join("modules/still/rust");
-    fs::create_dir_all(&rust).unwrap();
-    fs::write(
-        rust.join("Cargo.toml"),
-        "[package]\nname=\"still\"\nversion=\"0.1.0\"\nedition=\"2021\"\n",
-    )
-    .unwrap();
-    fs::write(
-        rust.join("Cargo.lock"),
-        "version = 4\n\n[[package]]\nname=\"still\"\nversion=\"0.1.0\"\n",
-    )
-    .unwrap();
-    fs::write(
-        rust.join("lib.rs"),
-        r#"
-use super::api::{Context, Operations, TakeArgs, picture::{ImageDecoder, Srgb}};
+    use crate::app_code::{AppCode, AppIdentity};
+    let module = root.join("modules/still");
+    fs::create_dir_all(&module).unwrap();
+    fs::write(module.join("app.rs"),r#"
+use exact_types::TakeOptions;
 #[derive(Default)]
-pub struct Provider;
-impl Operations for Provider {
-    fn take(&mut self, _: &Context, args: TakeArgs) -> Result<String,String> {
+struct Provider;
+exact_app::export!(Provider: take; decodeImage);
+impl Provider {
+    async fn take(&self, args: TakeOptions) -> Result<String,exact_app::Error> {
         Ok(format!("app:/data/modules/still/{}", args.name))
     }
-    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width, height)| {
-        let kind = file.strip_prefix(b"DOT")?;
-        if kind == b"panic" { panic!("bad file") }
-        if kind == b"torn" { return Some(Err("the rows end early".into())) }
-        let width = width.clamp(1, 4000);
-        let height = height.clamp(1, 3000);
-        let mut rgba = [0, 0, 255, 255].repeat((width * height) as usize);
-        if kind == b"short" { rgba.pop(); }
-        Some(Ok(Srgb { natural: (4000,3000), width, height, rgba }))
-    });
 }
-"#,
-    )
-    .unwrap();
+#[allow(non_snake_case)]
+fn decodeImage(file:&[u8],width:f64,height:f64)->Vec<u8>{
+    let Some(kind)=file.strip_prefix(b"DOT") else {return Vec::new()};
+    if kind == b"panic" { panic!("bad file") }
+    if kind == b"torn" { return [0u32.to_le_bytes().as_slice(),b"the rows end early"].concat() }
+    let width = (width as u32).clamp(1, 4000);
+    let height = (height as u32).clamp(1, 3000);
+    let mut bytes: Vec<_> = [4000,3000,width,height].into_iter().flat_map(u32::to_le_bytes).collect();
+    bytes.extend([0,0,255,255].repeat((width * height) as usize));
+    if kind == b"short" { bytes.pop(); }
+    bytes
+}
+"#).unwrap();
     let page = PAGE.replace(
         "width=8 height=8",
         "width=100 height=100\n        image shot alt=\"Copy\" width=100 height=100",
     ).replace("      if shot", "      button \"Leave\" press=show(\"left\") testId=\"leave\"\n      if name != \"left\" && shot");
     let plan = compile(root, &page);
-    let schema = local::load(root, "local/still", Target::Linux).unwrap();
-    let library = local::rust::desktop::Library::select(&schema, Target::Linux, "digest")
-        .unwrap()
+    use std::path::Path;
+    let plans = contract::app_code_plans(root, Some(&plan), Some("linux")).unwrap();
+    let lib = root.join("calls.so");
+    let manifest = serde_json::from_slice(&fs::read(root.join("app.json")).unwrap()).unwrap();
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../..")
+        .canonicalize()
         .unwrap();
-    let triple = format!("{}-unknown-linux-gnu", std::env::consts::ARCH);
-    library
-        .build(root, &root.join("target"), &triple, root)
-        .unwrap();
-    let package = |file: &str, build| {
-        let schema = serde_json::to_vec(&schema).unwrap();
-        Package::library(&schema, root.join(file), build, None).unwrap()
+    exact_library_build::build_shared(
+        root,
+        &sdk,
+        &root.join("target"),
+        exact_library_build::Host::Linux,
+        exact_toolchain_api::TARGET,
+        &manifest,
+        Some(&plans),
+        false,
+        &lib,
+    )
+    .unwrap();
+    let open = |file: &Path, expected| {
+        AppCode::open_file(
+            file,
+            expected,
+            &plan,
+            false,
+            AppIdentity::new(&plan.app_id, false),
+        )
     };
     let data = tempfile::tempdir().unwrap();
     let dir = data.path().join("modules/still");
@@ -513,31 +518,19 @@ impl Operations for Provider {
     fs::write(dir.join("blue"), b"DOT").unwrap();
     fs::write(dir.join("gone"), b"DOTshort").unwrap();
     fs::write(dir.join("link"), b"DOTpanic").unwrap();
-    let start = |package, folder: Option<&std::path::Path>| {
-        let grants = SessionGrants::default();
-        let calls = Services::start(&plan, vec![package], grants, folder, Target::Linux).unwrap();
+    assert!(open(&root.join("missing.so"), None).is_err());
+    assert!(open(&lib, Some([0; 32])).is_err());
+    let start = |folder: Option<&std::path::Path>| {
+        let calls = open(&lib, None).unwrap();
         let mut inputs = api::Images::default();
         inputs.open_saved(&plan, folder.map(Into::into));
-        calls.install_decoders(&mut inputs);
+        calls.add_decoders(&mut inputs.folder.as_mut().unwrap().decoders);
         (calls, inputs)
     };
-    let file = library.file();
-    let compiled = fs::read(root.join(&file)).unwrap();
-    assert_eq!(library.image_decoder(&compiled), Some("still"));
-    for (file, build, reason) in [
-        ("missing.so", library.build, "did not load"),
-        (&file, library.build + 1, "another build"),
-    ] {
-        let (_calls, inputs) = start(package(file, build), Some(data.path()));
-        let decoder = &inputs.folder.as_ref().unwrap().decoders["still"];
-        let error = decoder(b"DOT", (1, 1)).unwrap().unwrap_err();
-        assert!(error.contains(reason), "{error}");
-    }
-    // A picture from the web needs no folder for the app's data.
-    let (_calls, inputs) = start(package(&file, library.build), None);
+    let (_calls, inputs) = start(None);
     let decoder = &inputs.folder.as_ref().unwrap().decoders["still"];
     assert!(decoder(b"DOT", (1, 1)).unwrap().is_ok());
-    let (calls, mut inputs) = start(package(&file, library.build), Some(data.path()));
+    let (calls, mut inputs) = start(Some(data.path()));
     let files = inputs.folder.as_mut().unwrap();
     let decoder = files.decoders.get_mut("still").unwrap();
     // A picture from the web can need the module before the page calls it.

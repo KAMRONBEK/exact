@@ -263,6 +263,10 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
 
     let plans = ContractPlans {
         whole: whole.finish().unwrap(),
+        process_programs: Vec::new(),
+        provider_entries: Default::default(),
+        app_id: String::new(),
+        screenshot_reads: String::new(),
         host: Some(host.finish().unwrap()),
         string_enums: vec![StringEnumDecl {
             name: "Kind".into(),
@@ -270,8 +274,10 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
             default: None,
         }],
         tagged_enums: Vec::new(),
+        provider_sources: Default::default(),
         call_records: BTreeSet::new(),
         contract_files: Vec::new(),
+        signed_updates: false,
     };
 
     let app = tempfile::tempdir().unwrap();

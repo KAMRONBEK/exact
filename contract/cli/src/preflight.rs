@@ -853,8 +853,30 @@ impl ModuleRequirements {
         }
         let browser = name == local::webview::PACKAGE_ID
             && package.operations.contains_key(local::webview::VIEW);
+        let missing = |target: &str, reason: &str| {
+            exact_library_build::supplies_missing(app, target, name, reason)
+        };
         for target in targets {
-            if let Some(reason) = self.target_refusals.get(*target) {
+            let host = exact_library_build::Host::for_target(Some(target));
+            if let Some(reason) = exact_library_build::provider_root(app, host, name)
+                .and_then(|dir| exact_library_build::provider_conflict(&dir, host))
+            {
+                issues.diagnostics.push(PreflightDiagnostic {
+                    code: "contract-module-target-unsupported".into(),
+                    file: issues.path.into(),
+                    pointer: pointer.into(),
+                    remedy: reason,
+                    name: Some(name.into()),
+                    call: None,
+                    span: None,
+                });
+                continue;
+            }
+            if let Some(reason) = self
+                .target_refusals
+                .get(*target)
+                .filter(|reason| !missing(target, reason))
+            {
                 let mut remedy = if browser {
                     crate::module_targets::browser_refusal(target)
                 } else if name == local::media::PACKAGE_ID
@@ -937,11 +959,17 @@ impl ModuleRequirements {
             if let Some(slice) = self.slices.get(&operation.slice) {
                 if first_visit {
                     let refused = |target: &str| {
-                        self.target_refusals.contains_key(target)
-                            || slice.target_refusals.contains_key(target)
+                        self.target_refusals
+                            .get(target)
+                            .or_else(|| slice.target_refusals.get(target))
+                            .is_some_and(|reason| !missing(target, reason))
                     };
                     for target in targets {
-                        if let Some(reason) = slice.target_refusals.get(*target) {
+                        if let Some(reason) = slice
+                            .target_refusals
+                            .get(*target)
+                            .filter(|reason| !missing(target, reason))
+                        {
                             let op = &operation.operation.name;
                             if crate::module_targets::call_refusal(name, op, target).is_some() {
                                 continue;

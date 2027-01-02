@@ -38,8 +38,7 @@ fn only_an_app_with_a_refresh_attribute_links_the_control() {
             }
             if let Some((stage, _)) = package.modules {
                 let selected = (&stage, package.app.uniform, false);
-                let (_, manifest) =
-                    program(selected, &sdk, package.runner, "feed", &[], None).unwrap();
+                let (_, manifest) = program(selected, &sdk, package.runner, "feed", None).unwrap();
                 assert_eq!(manifest.contains("\"pull-refresh\""), pulls, "{manifest}");
             }
         }

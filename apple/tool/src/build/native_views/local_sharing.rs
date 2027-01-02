@@ -54,17 +54,16 @@ impl Packages {
         self.graph.has_packages()
     }
 
-    /// Whether the link takes the packages' files from these folders alone. A Swift package, a
-    /// Rust module or the `#include` of a shader can name files that neither folder has.
+    /// Whether the link takes the packages' files from these folders alone. A Swift package
+    /// or the `#include` of a shader can name files that neither folder has.
     pub(in crate::build) fn reads_only(&self, folders: &[&Path]) -> bool {
         let inside = |path: &PathBuf| folders.iter().any(|folder| path.starts_with(folder));
         self.shares_compiler_work()
             && self.graph.shaders.is_empty()
-            && self.providers.iter().all(|provider| {
-                provider.library.is_none()
-                    && inside(&provider.directory)
-                    && provider.sources.iter().all(inside)
-            })
+            && self
+                .providers
+                .iter()
+                .all(|provider| inside(&provider.directory) && provider.sources.iter().all(inside))
     }
 
     /// SwiftPM keeps its own checkout and build directory with the app.

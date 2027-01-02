@@ -186,7 +186,14 @@ impl Script {
                 carrier = carrier.with_test_clock(clock);
             }
             if !streams.is_empty() {
-                carrier = carrier.with_local_streams();
+                let compiled = streams
+                    .values()
+                    .map(String::as_str)
+                    .filter(|name| name.contains('/'));
+                carrier = match carrier.with_local_streams(compiled) {
+                    Ok(carrier) => carrier,
+                    Err(why) => return drop(opened.send(Err(why))),
+                };
             }
             let mut actor = None;
             let mut waiting = Waiting::default();

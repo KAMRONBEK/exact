@@ -22,6 +22,13 @@
 -keep class ExactDirectBridge {
     public static *;
 }
+-keep class exact.module.**.ExactAppEntry {
+    public <init>(boolean);
+    public static byte[] encodedExports();
+}
+-keep class exact.module.**.ExactDirectBridge {
+    public static *;
+}
 -keep class exact.app.ExactCoroutinesBridge {
     public <init>();
 }

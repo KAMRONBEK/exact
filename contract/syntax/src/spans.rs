@@ -278,7 +278,7 @@ structs! {
     FnDecl { name, params, ret, body, span }
     SourceDecl { name, params, profile, shape, lines, streamed, skips, span }
     SourceLine { key, words, span }
-    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, view_only, command_view, substitute, span }
+    ModuleDecl { name, declared, package, extension, kind, options, words, answers, args, raised, hold, budget, handler, live, local_read, request, sync, data_only, imported, compiled_provider, view_only, command_view, substitute, span }
     PlatformWords { platform, package, words }
     UseDecl { names, namespace, uncalled, path, by_platform, span }
     UseName { name, alias, span }

@@ -193,12 +193,13 @@ fn render_blood_all(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(codegen_blood::GeneratedBlood, BTreeSet<String>), String> {
-    let bld_path = app.join(Language::Blood.file_name());
+    let bld_path = crate::entry_path(app, Language::Blood);
     let text = fs::read_to_string(&bld_path).map_err(|e| format!("{}: {e}", bld_path.display()))?;
-    let decl = direct_blood::parse_blood_export_header(&text)?;
+    let decl = direct_blood::parse_blood_export_header(&text)?.for_entry(&bld_path);
     let hooks = direct_blood::scan_blood_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Blood)?;
-    let used_pkgs = crate::codegen_packages::used_packages(app, Some(plans));
+    let used_pkgs =
+        crate::codegen_packages::used_packages(app, crate::Language::Blood, Some(plans));
     let pkgs_c = crate::codegen_packages::render_blood_packages_c(&used_pkgs)?;
     let gen = codegen_blood::generate_blood_files(plans, &decl, &direct_surface, &hooks, &pkgs_c)?;
     Ok((gen, used_pkgs))
@@ -253,6 +254,7 @@ impl Package<'_> {
         pkg_dir: &Path,
         cfg: &code_config::CodeConfig,
         is_wasm: bool,
+        symbol: &str,
         windows_dll_extra: Option<(&Path, &[PathBuf], &[String])>,
     ) -> Result<(Vec<PathBuf>, Vec<String>), String> {
         let plans = self.plans.ok_or_else(|| {
@@ -284,7 +286,11 @@ impl Package<'_> {
             let _ = fs::remove_file(src_dir.join("exact_packages.blood"));
             let _ = fs::remove_file(inc_dir.join("exact_packages.h"));
         }
-        write_changed(&src_dir.join("exact_entry.blood"), &gen.entry_blood)?;
+        write_changed(
+            &src_dir.join("exact_entry.blood"),
+            &gen.entry_blood
+                .replace(crate::Language::Blood.entry_symbol(), symbol),
+        )?;
         write_changed(&src_dir.join("exact_blood_bridge.c"), &gen.bridge_c)?;
 
         // Copy required C headers inside the Blood package (`include_dirs` must stay in-package).
@@ -439,7 +445,7 @@ impl Package<'_> {
         let mut symbols = vec![
             "exact_bld_*".to_owned(),
             "exact_blood_entry_*".to_owned(),
-            "exact_library_blood".to_owned(),
+            symbol.to_owned(),
         ];
         collect_blood_extern_symbols(&app_text, &mut symbols);
         if let Ok(entries) = fs::read_dir(self.app) {
@@ -548,8 +554,13 @@ impl Package<'_> {
         }
         let pkg_dir = self.work.join("blood").join(self.target).join("check/pkg");
         let cfg = code_config::load(self.app, "blood", self.target)?;
-        let _ =
-            self.prepare_blood_package(&pkg_dir, &cfg, self.target.starts_with("wasm32"), None)?;
+        let _ = self.prepare_blood_package(
+            &pkg_dir,
+            &cfg,
+            self.target.starts_with("wasm32"),
+            crate::Language::Blood.entry_symbol(),
+            None,
+        )?;
         let mut cmd = Command::new(&blood);
         cmd.current_dir(crate::c::msvc_path(&pkg_dir)).arg("check");
         run(cmd, "check app.blood")
@@ -578,6 +589,7 @@ impl Package<'_> {
             &pkg_dir,
             &cfg,
             false,
+            crate::Language::Blood.entry_symbol(),
             Some((entry, extra_archives, extra_link_flags)),
         )?;
 
@@ -615,7 +627,12 @@ impl Package<'_> {
         Ok(files)
     }
 
-    pub(crate) fn build_blood(&self, _source: &Path, release: bool) -> Result<Built, String> {
+    pub(crate) fn build_blood(
+        &self,
+        _source: &Path,
+        release: bool,
+        symbol: &str,
+    ) -> Result<Built, String> {
         let blood = find_blood(self.env)?;
         let btarget = blood_target(self.target)?;
         let is_wasm = self.target.starts_with("wasm32");
@@ -627,7 +644,7 @@ impl Package<'_> {
 
         let cfg = code_config::load(self.app, "blood", self.target)?;
         let (watched_list, link_flags) =
-            self.prepare_blood_package(&pkg_dir, &cfg, is_wasm, None)?;
+            self.prepare_blood_package(&pkg_dir, &cfg, is_wasm, symbol, None)?;
 
         let library = out_dir.join(self.crate_type.artifact(self.target));
         let emit_kind = match self.crate_type {

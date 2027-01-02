@@ -6,7 +6,7 @@
 
 use crate::{
     EnumDecl, ExecutionAffinity, FieldDecl, GrantSpec, ModuleSchema, OperationDecl, ShapeDecl,
-    StreamDecl, Target, TypeRef,
+    StreamDecl, TypeRef,
 };
 use serde::{Deserialize, Serialize};
 use std::borrow::Cow;
@@ -1035,15 +1035,7 @@ pub fn generate_windows(schema: &ModuleSchema) -> Result<String, String> {
     );
     out.push_str("use exact_windows_app::modules::{Fields as _Fields, Json, Service};\n");
     service::results(HOST, schema, &mut out)?;
-    service::operations(
-        HOST,
-        &schema.enums,
-        &operations,
-        streams,
-        &[],
-        false,
-        &mut out,
-    )?;
+    service::operations(HOST, &schema.enums, &operations, streams, &mut out)?;
     Ok(out)
 }
 
@@ -1055,97 +1047,6 @@ fn split_streams(schema: &ModuleSchema) -> (ModuleSchema, Vec<StreamDecl>) {
         .operations
         .extend(streams.iter().map(StreamDecl::call));
     (schema, streams)
-}
-
-/// Emit the Rust interface of a provider in `rust/` for `target` (LLP 1172.008.003 D3).
-/// The build puts it beside the provider and the `module` that runs it.
-pub fn generate_rust_provider(schema: &ModuleSchema, target: Target) -> Result<String, String> {
-    generate_rust_provider_with_programs(schema, target, &[])
-}
-
-/// Bind the app's approved programs to the Mac provider before any call reaches it.
-pub fn generate_rust_provider_with_programs(
-    schema: &ModuleSchema,
-    target: Target,
-    programs: &[&str],
-) -> Result<String, String> {
-    let checks_program = target == Target::Macos && crate::local::runs_programs(schema);
-    let programs = if checks_program {
-        if programs.is_empty() {
-            return Err(
-                "Name the programs in app.json grants, as in `process.run git node`".into(),
-            );
-        }
-        crate::local::check_program_arguments(schema)?;
-        programs
-    } else {
-        &[]
-    };
-    let (id, system) = (&schema.package_id, target.as_str());
-    let sends = target != Target::Tvos;
-    if let Some(value) = schema.published_values.first() {
-        let remedy = match sends {
-            true => ". Declare it as a `latest-value` stream",
-            false => "",
-        };
-        return Err(format!(
-            "A provider in Rust has no published values yet, so {system} refuses `value {}` of {id}{remedy}",
-            value.name
-        ));
-    }
-    let (schema, streams) = &split_streams(schema);
-    if let Some(stream) = streams.first().filter(|_| !sends) {
-        return Err(format!(
-            "A provider in Rust sends streams on iOS, macOS, Android, Linux, Windows and the web alone, so {system} refuses `stream {}` of {id}",
-            stream.name
-        ));
-    }
-    let host = service::Host {
-        name: "Rust",
-        bytes: target != Target::Tvos,
-        nested: matches!(
-            target,
-            Target::Linux | Target::Windows | Target::Macos | Target::Web
-        ),
-    };
-    let operations = worker_operations(host, schema)?;
-    if operations.is_empty() {
-        return Err(format!("{id} needs an operation in Rust"));
-    }
-    if target == Target::Windows {
-        refuse_windows_grants(schema)?;
-    }
-    if !streams.is_empty() {
-        refuse_sender(schema)?;
-    }
-    let mut out = rust_bindings(schema, "core", true)?.content;
-    out.push_str("pub use super::module::Context;\n");
-    out.push_str("use super::module::{Fields as _Fields, Json, Service};\n");
-    service::results(host, schema, &mut out)?;
-    if !streams.is_empty() {
-        out.push_str("pub use super::stream::Sender;\n");
-    }
-    let images = matches!(target, Target::Linux | Target::Windows | Target::Web);
-    service::operations(
-        host,
-        &schema.enums,
-        &operations,
-        streams,
-        programs,
-        images,
-        &mut out,
-    )?;
-    if images {
-        out.push_str("#[allow(unused_imports)] pub mod picture { pub use super::super::picture::{ImageDecoder, Srgb}; }\n");
-    }
-    // The encoding of the plan has the values of a record in the order of their names.
-    out.push_str("pub(super) fn arguments(operation: &str) -> &'static [&'static str] {\nmatch operation {\n");
-    for op in operations {
-        let names: BTreeSet<_> = op.args.iter().map(|arg| &arg.name).collect();
-        writeln!(out, "{:?} => &{:?},", op.name, Vec::from_iter(names)).unwrap();
-    }
-    out.push_str("_ => &[],\n}\n}\n");
-    Ok(out)
 }
 
 /// A worker thread answers `async` and `read` operations. It has no view.

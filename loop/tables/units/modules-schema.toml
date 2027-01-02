@@ -8,6 +8,7 @@ gate = true
 package = "exact-module-schema"
 
 paths = [
+  "host/windows/src/shape.rs",
   "modules/packages/auth-session/src",
   "modules/packages/notifications/src",
   "modules/packages/sign-in/src",
@@ -79,7 +80,6 @@ paths = [
   "modules/registry/declarations/translation.json",
   "modules/registry/declarations/vision.json",
   "modules/registry/declarations/webview.json",
-  "modules/rust-runtime",
   "modules/examples/face-tracking",
   "modules/schema",
 ]

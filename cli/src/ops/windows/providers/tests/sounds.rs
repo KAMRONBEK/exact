@@ -66,7 +66,7 @@ fn manifest(package: &Package, portable: bool) -> Option<String> {
         code,
     );
     let source = contract::root::checkout();
-    let (_, manifest) = program_for(what, &source, package.runner, "pads", &[], None).unwrap();
+    let (_, manifest) = program_for(what, &source, package.runner, "pads", None).unwrap();
     Some(manifest)
 }
 

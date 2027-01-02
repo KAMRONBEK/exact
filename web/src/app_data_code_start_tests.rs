@@ -48,6 +48,7 @@ fn a_large_module_starts_and_one_that_cannot_start_is_in_the_console() {
             &["greeting".into()],
             &["greeting".into()],
             CompiledCode::Plain(wasm),
+            Turns::Inline,
             &FetchGrants::default(),
             false,
             name,

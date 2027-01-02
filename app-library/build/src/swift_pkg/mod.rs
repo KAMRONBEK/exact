@@ -73,12 +73,12 @@ pub(crate) fn load_swift_config(app: &Path, target: &str) -> Result<SwiftConfig,
     let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
     let mut cfg = SwiftConfig::default();
 
-    let manifest_path = app_canon.join("app.json");
+    let manifest_path = crate::code_config::manifest_path(&app_canon);
     if manifest_path.is_file() {
         let text = fs::read_to_string(&manifest_path)
             .map_err(|e| format!("{}: {e}", manifest_path.display()))?;
         let json: Value = serde_json::from_str(&text)
-            .map_err(|e| format!("app.json could not be parsed: {e}"))?;
+            .map_err(|e| format!("{} could not be parsed: {e}", manifest_path.display()))?;
         if let Some(section) = json.pointer("/code/swift") {
             let obj = section
                 .as_object()
@@ -454,7 +454,7 @@ fn dump_package_json(pkg_dir: &Path) -> Result<Value, String> {
 
 /// Parses `<app>/Package.swift` via `swift package dump-package` so authors can declare Swift
 /// dependencies in a standard `Package.swift` beside `app.swift`.
-fn parse_sibling_package_swift(app: &Path) -> Result<Vec<SwiftPackageDep>, String> {
+pub(crate) fn parse_sibling_package_swift(app: &Path) -> Result<Vec<SwiftPackageDep>, String> {
     let dump = dump_package_json(app)?;
     let mut products_by_pkg: BTreeMap<String, Vec<String>> = BTreeMap::new();
     if let Some(targets) = dump.get("targets").and_then(Value::as_array) {

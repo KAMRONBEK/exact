@@ -1232,7 +1232,7 @@ pub(super) fn link(
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
-            registry += &app_code::delivery_sources(hooks.app_code, app_dir)?;
+            registry += &app_code::delivery_sources(hooks.app_code, app_dir, app_code::Host::Ios)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);

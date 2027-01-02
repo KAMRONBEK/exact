@@ -96,7 +96,9 @@ fn the_export_line_names_the_sources_of_app_rs() {
     let refusal = sources_in(&commented).unwrap_err();
     assert!(refusal.contains("exact_app::export!(Notes: notes, addNote);"));
     let empty = tempfile::tempdir().unwrap();
-    assert!(sources(empty.path()).unwrap().is_empty());
+    assert!(sources(empty.path(), crate::Host::Hostless)
+        .unwrap()
+        .is_empty());
 }
 
 #[test]
@@ -228,7 +230,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     assert_eq!(
-        check_all_sources(dir.path(), &declared).unwrap(),
+        check_all_sources(dir.path(), Host::Hostless, &declared).unwrap(),
         vec![(Language::C, vec!["greeting".into(), "iosOnly".into()])]
     );
 
@@ -239,7 +241,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     fs::write(dir.path().join("app.ts"), "export * from './helpers';\n").unwrap();
-    let star_overlap = check_all_sources(dir.path(), &declared).unwrap_err();
+    let star_overlap = check_all_sources(dir.path(), Host::Hostless, &declared).unwrap_err();
     assert_eq!(
         star_overlap,
         "app.c and app.ts both answer `greeting`. Remove it from one of them."
@@ -252,7 +254,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     )
     .unwrap();
     assert_eq!(
-        check_all_sources(dir.path(), &declared).unwrap(),
+        check_all_sources(dir.path(), Host::Hostless, &declared).unwrap(),
         vec![(Language::C, vec!["greeting".into(), "iosOnly".into()])]
     );
 
@@ -266,7 +268,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     .unwrap();
     fs::write(dir.path().join("Helper.swift"), "struct Helper {}\n").unwrap();
     assert_eq!(
-        check_all_sources(dir.path(), &declared).unwrap(),
+        check_all_sources(dir.path(), Host::Hostless, &declared).unwrap(),
         vec![(Language::Swift, vec!["greeting".into()])]
     );
     fs::remove_file(dir.path().join("Helper.swift")).unwrap();
@@ -279,7 +281,7 @@ fn check_sources_allows_extra_sources_and_refuses_overlap_or_siblings() {
     .unwrap();
     fs::write(dir.path().join("Extra.kt"), "class Extra\n").unwrap();
     assert_eq!(
-        check_all_sources(dir.path(), &declared).unwrap(),
+        check_all_sources(dir.path(), Host::Hostless, &declared).unwrap(),
         vec![(Language::Kotlin, vec!["greeting".into()])]
     );
     fs::remove_file(dir.path().join("Extra.kt")).unwrap();
@@ -401,25 +403,30 @@ fn fingerprint_tracks_tool_metadata_and_wasm_clang_probe_is_concurrent_safe() {
 #[test]
 fn detect_all_allows_multiple_compiled_files_and_refuses_duplicate_sources() {
     let dir = tempfile::tempdir().unwrap();
-    assert!(detect_all(dir.path()).unwrap().is_empty());
+    assert!(providers::detect(dir.path(), Host::Hostless)
+        .unwrap()
+        .is_empty());
 
     fs::write(dir.path().join("app.c"), "EXACT_EXPORT(App, cOnly);\n").unwrap();
-    assert_eq!(detect_all(dir.path()).unwrap()[0].0, Language::C);
+    assert_eq!(
+        providers::detect(dir.path(), Host::Hostless).unwrap()[0].0,
+        Language::C
+    );
 
     fs::write(dir.path().join("app.rs"), APP).unwrap();
-    let found = detect_all(dir.path()).unwrap();
+    let found = providers::detect(dir.path(), Host::Hostless).unwrap();
     assert_eq!(
         found.iter().map(|(l, _)| *l).collect::<Vec<_>>(),
         vec![Language::Rust, Language::C]
     );
     assert_eq!(
-        sources(dir.path()).unwrap(),
+        sources(dir.path(), crate::Host::Hostless).unwrap(),
         vec!["notes", "addNote", "cOnly"]
     );
 
     // Two compiled files answering the same source are refused naming both files.
     fs::write(dir.path().join("app.c"), APP_C).unwrap();
-    let dup = sources(dir.path()).unwrap_err();
+    let dup = sources(dir.path(), crate::Host::Hostless).unwrap_err();
     assert!(
         dup.contains("app.rs") && dup.contains("app.c") && dup.contains("notes"),
         "{dup}"
@@ -895,7 +902,13 @@ val exactApp = exactExport(::Notes, "notes", "addNote")
         env: &[],
         plans: Some(&plans),
     };
-    let build = || pkg.build_kotlin_jvm(false, &app.path().join("app.kt"));
+    let build = || {
+        pkg.build_kotlin_jvm(
+            false,
+            &app.path().join("app.kt"),
+            Language::Kotlin.entry_symbol(),
+        )
+    };
     let first = build().unwrap();
     assert!(first.library.is_file());
     assert!(work.path().join("kotlin/exact-app.jar").is_file());
@@ -1317,12 +1330,12 @@ impl PureApp {
         "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "tsRefresh" }]
     });
     assert_eq!(
-        services_need(app.path(), &manifest),
+        services_need(app.path(), &manifest, crate::Host::Hostless),
         ServicesNeed::default()
     );
-    check_service_grants(app.path(), &serde_json::Value::Null, Some(Host::Ios)).unwrap();
-    check_service_grants(app.path(), &serde_json::Value::Null, Some(Host::Android)).unwrap();
-    check_service_grants(app.path(), &serde_json::Value::Null, Some(Host::Web)).unwrap();
+    check_service_grants(app.path(), &serde_json::Value::Null, Host::Ios).unwrap();
+    check_service_grants(app.path(), &serde_json::Value::Null, Host::Android).unwrap();
+    check_service_grants(app.path(), &serde_json::Value::Null, Host::Web).unwrap();
 }
 
 #[test]
@@ -1343,7 +1356,7 @@ fn services_need_detects_each_service_precisely_across_languages() {
     )
     .unwrap();
     assert_eq!(
-        services_need(rs.path(), &manifest),
+        services_need(rs.path(), &manifest, crate::Host::Hostless),
         ServicesNeed {
             files: true,
             ..Default::default()
@@ -1354,7 +1367,7 @@ fn services_need_detects_each_service_precisely_across_languages() {
     let bg_manifest = serde_json::json!({
         "background_tasks": [{ "id": "sync", "kind": "refresh", "handler": "ping" }]
     });
-    assert!(services_need(rs.path(), &bg_manifest).background);
+    assert!(services_need(rs.path(), &bg_manifest, crate::Host::Hostless).background);
 
     // C, Swift, and Kotlin each activate only the service they use.
     let c = tempfile::tempdir().unwrap();
@@ -1364,7 +1377,7 @@ fn services_need_detects_each_service_precisely_across_languages() {
     )
     .unwrap();
     assert_eq!(
-        services_need(c.path(), &manifest),
+        services_need(c.path(), &manifest, crate::Host::Hostless),
         ServicesNeed {
             timers: true,
             ..Default::default()
@@ -1378,7 +1391,7 @@ fn services_need_detects_each_service_precisely_across_languages() {
     )
     .unwrap();
     assert_eq!(
-        services_need(swift.path(), &manifest),
+        services_need(swift.path(), &manifest, crate::Host::Hostless),
         ServicesNeed {
             secrets: true,
             ..Default::default()
@@ -1392,10 +1405,74 @@ fn services_need_detects_each_service_precisely_across_languages() {
     )
     .unwrap();
     assert_eq!(
-        services_need(kt.path(), &manifest),
+        services_need(kt.path(), &manifest, crate::Host::Hostless),
         ServicesNeed {
             life: true,
             ..Default::default()
         }
     );
+}
+
+#[test]
+fn each_provider_exports_only_its_own_deal() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::write(
+        root.join("app.json"),
+        r#"{"packages":["local/deck","local/hand"]}"#,
+    )
+    .unwrap();
+    for name in ["deck", "hand"] {
+        let folder = root.join("modules").join(name);
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(
+            folder.join("module.contract"),
+            "module:\n  read deal() -> number\n",
+        )
+        .unwrap();
+        fs::write(folder.join("app.rs"), "exact_app::export!(Deck: deal);\n").unwrap();
+    }
+    assert_eq!(
+        sources(root, crate::Host::Hostless).unwrap(),
+        ["local/deck.deal", "local/hand.deal"]
+    );
+}
+
+#[test]
+fn stream_descriptors_are_exported_by_each_low_level_binding() {
+    let mut plans = app_plans();
+    plans
+        .provider_sources
+        .insert("notes".into(), codegen::ProviderSource::Recent(2));
+    let export = direct::ExportDecl {
+        app_type: Some("Notes".into()),
+        sources: vec!["notes".into()],
+        ..Default::default()
+    };
+    let surface = Default::default();
+    let ir = ir::build(&plans, &export, &surface).unwrap();
+    for (lang, code) in [
+        ("C", codegen_c::render_c(&ir).unwrap()),
+        ("C++", codegen_cpp::render_cpp(&ir, &export)),
+        (
+            "Zig",
+            codegen_zig::generate_zig_files(&plans, &export, &surface)
+                .unwrap()
+                .1,
+        ),
+        (
+            "Laser S",
+            codegen_laser::generate_laser_files(&plans, &export, &surface, Default::default(), "")
+                .unwrap()
+                .bridge_c,
+        ),
+        (
+            "Blood",
+            codegen_blood::generate_blood_files(&plans, &export, &surface, &Default::default(), "")
+                .unwrap()
+                .bridge_c,
+        ),
+    ] {
+        assert!(code.contains("recent/2"), "{lang}");
+    }
 }

@@ -572,7 +572,7 @@ component App:
             .iter()
             .any(|e| e.id == "contract-module-target-unsupported"
                 && e.message.contains("observeDeck")
-                && e.message.contains("modules/meter/linux/lib.rs")),
+                && e.message.contains("modules/meter/linux/app.rs")),
         "{errors:?}"
     );
     for (args, id, repair) in [
@@ -1439,7 +1439,7 @@ fn only_a_call_that_app_ts_can_make_is_sent_there_for_its_bytes() {
         "app.json",
         r#"{"app":{"id":"sample.lens","name":"Lens"},"packages":["local/lens"]}"#,
     );
-    app.write("modules/lens/rust/lib.rs", "");
+    app.write("modules/lens/linux/lib.rs", "");
     app.write(
         "modules/lens/module.contract",
         "type Frame = { pixels: bytes, width: number }
@@ -1488,3 +1488,5 @@ component App:
     let error = compile(&src.replace("string?", "number?")).unwrap_err();
     assert!(error.message.contains("sound"), "{error:?}");
 }
+
+mod compiled;

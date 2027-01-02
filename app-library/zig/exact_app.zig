@@ -197,6 +197,8 @@ extern fn exact_zig_table_from_view(*Runtime, View) callconv(.c) TableRef;
 extern fn exact_zig_table_alloc(usize, *const slab.SlabHeader, *[*]u8) callconv(.c) TableRef;
 extern fn exact_zig_table_from_direct(*const View, u64, usize, bool) callconv(.c) TableRef;
 extern fn exact_zig_table_into_direct_view(*TableRef, u64, usize, bool, *View) callconv(.c) bool;
+extern fn exact_zig_bytes_into_direct_view(?[*]const u8, usize, *View) callconv(.c) bool;
+
 extern fn exact_zig_str_into_direct_view(?[*]const u8, usize, *View) callconv(.c) bool;
 extern fn exact_zig_table_retain(TableRef) callconv(.c) TableRef;
 extern fn exact_zig_table_release(*TableRef) callconv(.c) void;
@@ -222,6 +224,14 @@ extern fn exact_zig_http_send(
 
 pub fn dropView(handle: u64) callconv(.c) void {
     exact_zig_drop_view(handle);
+}
+
+pub fn bytesIntoDirectView(s: []const u8) !View {
+    var out: View = undefined;
+    if (!exact_zig_bytes_into_direct_view(if (s.len > 0) s.ptr else null, s.len, &out)) {
+        return error.OutOfMemory;
+    }
+    return out;
 }
 
 pub fn strIntoDirectView(s: []const u8) !View {
@@ -800,15 +810,20 @@ pub const DirectExport = struct {
     ptr: ?*const anyopaque,
 };
 
-pub fn encodeExports(sources: []const []const u8, direct: []const DirectExport) Bytes {
+pub const SourceExport = struct {
+    name: []const u8,
+    policy: []const u8 = "",
+};
+
+pub fn encodeExports(sources: []const SourceExport, direct: []const DirectExport) Bytes {
     var buf: std.ArrayList(u8) = .empty;
     var w = slab.ValWriter{ .buf = &buf, .alloc = allocator };
     w.listHeader(@intCast(sources.len + direct.len)) catch @trap();
     for (sources) |s| {
         w.listHeader(3) catch @trap();
         w.f64Val(EXPORT_SOURCE) catch @trap();
-        w.textVal(s) catch @trap();
-        w.textVal("") catch @trap();
+        w.textVal(s.name) catch @trap();
+        w.textVal(s.policy) catch @trap();
     }
     for (direct) |d| {
         w.listHeader(3) catch @trap();

@@ -386,6 +386,13 @@ fn calls<'a>(
         }))
 }
 
+/// The package and the exported name of a call that the package's compiled code answers. See
+/// `exact_library_build::qualified_source`.
+pub(crate) fn compiled_call(source: &str) -> Option<(&str, &str)> {
+    let (package, exported) = source.split_once('.')?;
+    package.contains('/').then_some((package, exported))
+}
+
 /// A test has no file scope. Count distinct sources for each spelling across
 /// all the files of this target. A call omitted from its plan has no alias.
 pub fn call_names<'a>(
@@ -401,8 +408,13 @@ pub fn call_names<'a>(
             choices.entry(exported).or_default().insert(source);
         }
     }
+    for source in &sources {
+        if let Some((_, exported)) = compiled_call(source) {
+            choices.entry(exported).or_default().insert(source);
+        }
+    }
     for (alias, source) in imports {
-        if plan.module_named(source).is_some() {
+        if plan.module_named(source).is_some() || compiled_call(source).is_some() {
             choices.entry(alias).or_default().insert(source);
         }
     }
@@ -417,7 +429,10 @@ pub fn call_names<'a>(
             plan.str(row.declared),
             plan.str(row.package)
         ),
-        None => format!("app source {source:?}"),
+        None => match compiled_call(source) {
+            Some((package, exported)) => format!("{exported} from {package:?}"),
+            None => format!("app source {source:?}"),
+        },
     };
     choices
         .into_iter()
@@ -687,6 +702,7 @@ pub(crate) struct Table {
     idle_defers: Vec<(ReplySelector, Span)>,
     pub streams: HashMap<String, crate::state::streams::Fixture>,
     pub streams_prepared: bool,
+    pub event_resources: BTreeSet<String>,
     /// What the loops of `app.ts` get, by the source of the stream.
     #[cfg(not(any(target_os = "android", target_os = "ios")))]
     pub loops: HashMap<String, crate::scripts::loops::Fixture>,
@@ -753,6 +769,9 @@ impl Faults {
         let mut table = Table::default();
         for step in &test.steps {
             table.hold_browser |= matches!(step, Step::DismissBrowser { .. });
+            if let Step::AnswerEvents { resource, .. } = step {
+                table.event_resources.insert(resource.clone());
+            }
             if let Step::AnswerCall { source, .. } = step {
                 table.call_shapes.insert(source.clone(), None);
             }
@@ -980,10 +999,11 @@ impl Table {
                 .iter()
                 .find(|s| plan.str(s.name) == source)
                 .ok_or_else(|| format!("No source declared for {name}"))?;
-            let capture = plan.module_named(source).is_some_and(|m| {
-                plan.str(m.package) == "local/screen-capture"
-                    && plan.str(m.declared) == "captureScreens"
-            });
+            let call = match plan.module_named(source) {
+                Some(m) => Some((plan.str(m.package), plan.str(m.declared))),
+                None => compiled_call(source),
+            };
+            let capture = call == Some(("local/screen-capture", "captureScreens"));
             *shape = Some((Shape::from_plan(plan, row.ty)?, capture));
         }
         Ok(())

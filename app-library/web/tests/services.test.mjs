@@ -5,7 +5,7 @@ import { expect, test } from 'bun:test';
 import { start } from '../carrier.mjs';
 import { Writer, createOpfsStore } from '../services.mjs';
 
-function makeFakeLibrary(onTurn) {
+function makeFakeLibrary(onTurn, policy = '') {
   const memory = new WebAssembly.Memory({ initial: 4 });
   let bump = 1024;
 
@@ -22,7 +22,7 @@ function makeFakeLibrary(onTurn) {
   expWriter.list(3);
   expWriter.number(1);
   expWriter.text('run');
-  expWriter.text('');
+  expWriter.text(policy);
   const expBytes = expWriter.buf.subarray(0, expWriter.length);
   const expPtr = alloc(expBytes.length);
   new Uint8Array(memory.buffer, expPtr, expBytes.length).set(expBytes);
@@ -467,4 +467,31 @@ test('a scripted unsent fetch reaches compiled app code with its kind', async ()
       expect(events.at(-1)).toEqual({kind: 'failed', errorKind: !received && kind === 'Unsent' ? NET_ERR_UNSENT : NET_ERR_NO_CONNECTION, reason: message});
     }
   } finally { globalThis.fetch = load; }
+});
+
+test('the declared loss-tolerant stream keeps only the two newest waiting samples', async () => {
+  const mod = makeFakeLibrary((turn, _, w) => {
+    if (turn) return;
+    w.list(6);
+    w.list(4);
+    for (const n of [64, 1, 2, 64]) w.number(n);
+    for (const value of [1, 2, 3, 4]) {
+      w.list(3);
+      for (const n of [65, 1, value]) w.number(n);
+    }
+    w.list(2);
+    w.number(68);
+    w.number(1);
+  }, 'recent/2');
+  const carrier = start(mod, { send() {}, stop() {} });
+  try {
+    const stream = await carrier.ask('run', encodeUnitArgs());
+    const seen = [];
+    for await (const sample of stream.readable) {
+      seen.push(new DataView(sample.bytes.buffer, sample.bytes.byteOffset).getFloat64(1, true));
+    }
+    expect(seen).toEqual([3, 4]);
+  } finally {
+    carrier.close();
+  }
 });

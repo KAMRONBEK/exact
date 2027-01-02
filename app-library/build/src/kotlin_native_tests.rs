@@ -489,7 +489,7 @@ int main(int argc, char **argv) {
 
 #[cfg(target_os = "macos")]
 #[test]
-fn kotlin_native_release_one_source_sizes_macos_and_ios() {
+fn kotlin_native_release_libraries_are_small_and_name_their_own_classes() {
     if check_kotlin_native_tools(&[]).is_err() {
         eprintln!("skipped: EXACT_KOTLIN_NATIVE_HOME (Kotlin/Native 2.5.0) is not configured");
         return;
@@ -550,6 +550,22 @@ fn kotlin_native_release_one_source_sizes_macos_and_ios() {
         .build_lang(Language::Kotlin, true)
         .expect("release iOS Simulator Kotlin/Native static lib");
     let ios_archive = fs::metadata(&ios_static.library).unwrap().len();
+    let classes = |built: &Built| {
+        let out = Command::new("nm").arg(&built.library).output().unwrap();
+        let out = String::from_utf8_lossy(&out.stdout).into_owned();
+        let defined = out
+            .lines()
+            .filter(|line| line.contains(" S _OBJC_CLASS_$_"));
+        defined
+            .map(|line| line.rsplit(' ').next().unwrap().to_owned())
+            .collect::<std::collections::BTreeSet<_>>()
+    };
+    let first = classes(&ios_static);
+    // The Objective-C runtime of a process holds one class of each name.
+    let second = ios_pkg
+        .build_kotlin_native(true, &app.join("app.kt"), "exact_library_kotlin_1")
+        .expect("a second Kotlin/Native library for the same app");
+    assert!(!first.is_empty() && first.is_disjoint(&classes(&second)));
     eprintln!(
         "Kotlin/Native 1-source release sizes: macos_dylib_raw={mac_raw} B, macos_dylib_stripped={mac_stripped} B, ios_sim_static_archive={ios_archive} B"
     );

@@ -67,7 +67,7 @@ pub(in crate::build) fn library_refreshes(
     {
         return Ok(Vec::new());
     }
-    let exported = app_code::sources(app_dir).map_err(Failure::check)?;
+    let exported = app_code::sources(app_dir, host).map_err(Failure::check)?;
     Ok(entries
         .iter()
         .filter_map(|(kind, entry)| match &entry.declaration {

@@ -8,9 +8,7 @@ use std::sync::{Arc, Mutex};
 
 // `next` is for a host that has a thread for each stream.
 #[allow(dead_code)]
-#[path = "../../../../modules/rust-runtime/stream.rs"]
 mod line;
-pub(super) use line::Output as Outlet;
 pub type Sender<T> = line::TypedSender<T, Output>;
 
 /// Why a stream that ended with nothing to show has failed for the page.

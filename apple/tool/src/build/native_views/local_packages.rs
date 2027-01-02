@@ -160,67 +160,34 @@ pub(super) fn resolve_packages(
             .map(|name| format!("{name:?}"))
             .collect::<Vec<_>>()
             .join(", ");
-        let library = if provider.library.is_empty() {
-            None
-        } else {
-            let folder = provider.directory.with_file_name("rust");
-            let manifest;
-            let programs = if access.names.iter().any(|name| name == local::PROCESS_RUN) {
-                manifest = contract::Manifest::read(app)?;
-                local::programs(&manifest.json).collect::<Vec<_>>()
-            } else {
-                Vec::new()
-            };
-            Some(Library::new(
-                &schema,
-                target,
-                folder,
-                provider.library,
-                &programs,
-            )?)
-        };
         let launches = access.names.iter().any(|name| name == local::LAUNCH);
-        reject_if!(launches && library.is_some() =>
-            "{id} requires {}, which needs a provider written in Swift", local::LAUNCH);
-        reject_if!(library.is_some() && images.iter().any(|key| key.starts_with(&format!("{id}."))) =>
-            "Use a Swift provider for `fetch=` in {id}.");
-        if let Some(library) = &library {
-            bindings = library.swift(&module)
-        } else {
-            if id == local::MAPS_PROVIDER {
-                let level = local::maps::Level::of(plan);
-                if level == local::maps::Level::Camera {
-                    bindings.push_str("typealias MapSurface = MapCamera\n");
-                } else if !level.has_points() {
-                    let name = if level.has_user() {
-                        "MapContent"
-                    } else {
-                        "MapSurface"
-                    };
-                    writeln!(bindings, "typealias {name} = MapLayers").unwrap();
-                }
+        if id == local::MAPS_PROVIDER {
+            let level = local::maps::Level::of(plan);
+            if level == local::maps::Level::Camera {
+                bindings.push_str("typealias MapSurface = MapCamera\n");
+            } else if !level.has_points() {
+                let name = if level.has_user() {
+                    "MapContent"
+                } else {
+                    "MapSurface"
+                };
+                writeln!(bindings, "typealias {name} = MapLayers").unwrap();
             }
-            swift_bindings(&schema, &provider.sources, &mut bindings)?;
-            writeln!(
+        }
+        swift_bindings(&schema, &provider.sources, &mut bindings)?;
+        writeln!(
                 bindings,
                 "@MainActor public func {module}Provider() -> ExactModule.Type {{ {provider_type}.self }}"
             )
             .unwrap();
-            super::super::calls::adapter_for(
-                &schema,
-                &module,
-                &provider_type,
-                &images,
-                &mut bindings,
-            );
-            super::super::views::emit(
-                &schema,
-                &module,
-                &provider_type,
-                result.slots,
-                &mut bindings,
-            );
-        }
+        super::super::calls::adapter_for(&schema, &module, &provider_type, &images, &mut bindings);
+        super::super::views::emit(
+            &schema,
+            &module,
+            &provider_type,
+            result.slots,
+            &mut bindings,
+        );
         if local::provider_interface(id) == local::NOTIFICATIONS
             && schema
                 .operations
@@ -248,8 +215,6 @@ pub(super) fn resolve_packages(
             .unwrap();
         }
         if access.names.iter().any(|name| name == local::SPOTLIGHT) {
-            reject_if!(library.is_some() =>
-                "{id} requires app.spotlight. Supply spotlightRoute(for:) in a Swift provider.");
             reject_if!(plan.router.is_none() =>
                 "{id} requires app.spotlight. Declare routes in app.contract or remove the requirement.");
             reject_if!(result.spotlight.is_some() =>
@@ -362,7 +327,6 @@ pub(super) fn resolve_packages(
             module,
             sources: provider.sources,
             directory: provider.directory,
-            library,
             bindings,
         });
         if !provider.implementations.is_empty() {

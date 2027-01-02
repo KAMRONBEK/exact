@@ -174,10 +174,13 @@ pub(super) fn build(
     };
     let direct_hex = if stateless_native
         && options.target == Some("android")
-        && exact_library_build::file(parent(module)).is_some()
+        && exact_library_build::file(parent(module), exact_library_build::Host::Android).is_some()
     {
-        let inspected = exact_library_build::direct::inspect(parent(module))
-            .map_err(|why| error("contract-app-code", why, module.to_str()))?;
+        let inspected = exact_library_build::direct::inspect(
+            parent(module),
+            exact_library_build::Host::Android,
+        )
+        .map_err(|why| error("contract-app-code", why, module.to_str()))?;
         let trailer = exact_js_api::direct::DirectTrailer {
             tables: inspected.tables,
             functions: inspected.functions,

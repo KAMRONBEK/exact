@@ -6,6 +6,7 @@
 //! 1.9 MB APK-deflated without Foundation vs. 2.81 MB dynamic, and 20 MB deflated with
 //! Foundation + ICU vs. 22.89 MB dynamic).
 
+use crate::swift::Kit;
 use crate::{
     cached, collect_ext, depends, env_value, fingerprint, run, swift, swift_pkg, swift_sdk,
     write_changed, write_depfile, Built, CrateType, Package,
@@ -445,6 +446,7 @@ pub(crate) fn collect_public_include_dirs(pkg_dir: &Path, swiftc_flags: &mut Vec
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_exact_app_android(
+    kit: Kit<'_>,
     sdk_out: &Path,
     toolchain: &swift_sdk::SwiftOrgToolchain,
     sysroot: &Path,
@@ -457,7 +459,8 @@ fn ensure_exact_app_android(
     sdk_sources: &[PathBuf],
     release: bool,
 ) -> Result<PathBuf, String> {
-    let module_path = sdk_out.join("ExactApp.swiftmodule");
+    let name = kit.name("ExactApp");
+    let module_path = sdk_out.join(format!("{name}.swiftmodule"));
     let archive_path = sdk_out.join("libExactApp.a");
     let mut inputs = vec![
         abi_header.to_path_buf(),
@@ -468,7 +471,7 @@ fn ensure_exact_app_android(
     let mode = if release { "release" } else { "debug" };
     let res_str = static_res.to_string_lossy();
     let stamp = fingerprint(
-        &["swift-android-sdk-v1", swift_triple, &res_str, mode],
+        &[&name, "swift-android-sdk-v1", swift_triple, &res_str, mode],
         &[&toolchain.swiftc],
         &inputs,
     )?;
@@ -487,13 +490,14 @@ fn ensure_exact_app_android(
                 c_include,
                 release,
             );
+            kit.apply(&mut cmd);
             cmd.args([
                 "-warnings-as-errors",
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                "ExactApp",
+                &name,
                 "-emit-module-path",
             ])
             .arg(&module_path)
@@ -508,6 +512,7 @@ fn ensure_exact_app_android(
 
 #[allow(clippy::too_many_arguments)]
 fn ensure_generated_module_android(
+    kit: Kit<'_>,
     mod_out: &Path,
     mod_name: &str,
     src_text: &str,
@@ -523,7 +528,8 @@ fn ensure_generated_module_android(
 ) -> Result<PathBuf, String> {
     fs::create_dir_all(mod_out).map_err(|e| format!("{}: {e}", mod_out.display()))?;
     let src_path = mod_out.join(format!("{mod_name}.swift"));
-    let module_path = mod_out.join(format!("{mod_name}.swiftmodule"));
+    let name = kit.name(mod_name);
+    let module_path = mod_out.join(format!("{name}.swiftmodule"));
     let archive_path = mod_out.join(format!("lib{mod_name}.a"));
     write_changed(&src_path, src_text)?;
 
@@ -531,6 +537,7 @@ fn ensure_generated_module_android(
     let mode = if release { "release" } else { "debug" };
     let stamp = fingerprint(
         &[
+            &name,
             "swift-android-mod-v1",
             mod_name,
             swift_triple,
@@ -556,12 +563,13 @@ fn ensure_generated_module_android(
                 c_include,
                 release,
             );
+            kit.apply(&mut cmd);
             cmd.args([
                 "-emit-library",
                 "-static",
                 "-emit-module",
                 "-module-name",
-                mod_name,
+                &name,
                 "-I",
             ])
             .arg(sdk_out)
@@ -735,6 +743,7 @@ impl Package<'_> {
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
         let _ = ensure_exact_app_android(
+            Kit::default(),
             &sdk_out,
             &toolchain,
             &sysroot,
@@ -752,6 +761,7 @@ impl Package<'_> {
             swift::render_swift_generated_for(self.app, plans, self.target)?;
         let types_out = out_dir.join("types");
         let _ = ensure_generated_module_android(
+            Kit::default(),
             &types_out,
             "ExactTypes",
             &types_src,
@@ -768,6 +778,7 @@ impl Package<'_> {
         let packages_out = out_dir.join("packages");
         let has_packages = if let Some(pkg_src) = &packages_src {
             let _ = ensure_generated_module_android(
+                Kit::default(),
                 &packages_out,
                 "ExactPackages",
                 pkg_src,
@@ -800,10 +811,15 @@ impl Package<'_> {
             &c_include,
             false,
         );
-        cmd.args(["-typecheck", "-module-name", "ExactAppUser", "-I"])
-            .arg(&sdk_out)
-            .arg("-I")
-            .arg(&types_out);
+        cmd.args([
+            "-typecheck",
+            "-module-name",
+            &crate::swift::module_name(self.app),
+            "-I",
+        ])
+        .arg(&sdk_out)
+        .arg("-I")
+        .arg(&types_out);
         if has_packages {
             cmd.arg("-I").arg(&packages_out);
         }
@@ -817,6 +833,7 @@ impl Package<'_> {
         &self,
         release: bool,
         source: &Path,
+        symbol: &str,
     ) -> Result<Built, String> {
         let plans = self.plans.ok_or_else(|| {
             "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
@@ -864,7 +881,9 @@ impl Package<'_> {
         let c_include = swift_root.join("Sources/CExactLibrary");
         let sdk_sources = collect_ext(&swift_root.join("Sources/ExactApp"), "swift")?;
         let abi_header = self.root.join("app-library/abi/include/exact_library.h");
+        let kit = Kit::new(symbol);
         let sdk_lib = ensure_exact_app_android(
+            kit,
             &sdk_out,
             &toolchain,
             &sysroot,
@@ -882,6 +901,7 @@ impl Package<'_> {
             swift::render_swift_generated_for(self.app, plans, self.target)?;
         let types_out = out_dir.join("types");
         let types_lib = ensure_generated_module_android(
+            kit,
             &types_out,
             "ExactTypes",
             &types_src,
@@ -898,6 +918,7 @@ impl Package<'_> {
         let packages_out = out_dir.join("packages");
         let packages_lib = if let Some(pkg_src) = &packages_src {
             Some(ensure_generated_module_android(
+                kit,
                 &packages_out,
                 "ExactPackages",
                 pkg_src,
@@ -917,7 +938,7 @@ impl Package<'_> {
 
         let all_sources = swift::collect_swift_sources(self.app, source, &cfg)?;
         let entry_swift = out_dir.join("ExactEntry.swift");
-        write_changed(&entry_swift, &entry_src)?;
+        write_changed(&entry_swift, &kit.entry(&entry_src, self.crate_type))?;
 
         let app_obj = out_dir.join("app_swift.o");
         let mut cmd = swiftc_android_base(
@@ -930,11 +951,13 @@ impl Package<'_> {
             &c_include,
             release,
         );
+        kit.apply(&mut cmd);
+        let module_name = crate::swift::module_name(self.app);
         cmd.args([
             "-emit-object",
             "-whole-module-optimization",
             "-module-name",
-            "ExactAppUser",
+            &module_name,
             "-I",
         ])
         .arg(&sdk_out)
@@ -1037,7 +1060,7 @@ impl Package<'_> {
         for cf in &plans.contract_files {
             watched.insert(cf.canonicalize().unwrap_or_else(|_| cf.clone()));
         }
-        if let Ok(raw_dep) = fs::read_to_string(out_dir.join("ExactAppUser.d")) {
+        if let Ok(raw_dep) = fs::read_to_string(out_dir.join(format!("{module_name}.d"))) {
             for dep in depends(&raw_dep) {
                 let canon = dep.canonicalize().unwrap_or(dep);
                 if !canon.starts_with(&sysroot_canon)

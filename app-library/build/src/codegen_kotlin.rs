@@ -80,7 +80,7 @@ pub fn render_kotlin_wasm_entry(ir: &AppIr) -> String {
         let _ = writeln!(
             out,
             "            Export.function({}, {}),",
-            kt_str(&f.name),
+            kt_str(&f.export),
             kt_str(&f.digest)
         );
     }
@@ -114,6 +114,7 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
         match p {
             DirectParamIr::Number => sig_params.push(format!("p{i}: Double")),
             DirectParamIr::Bool => sig_params.push(format!("p{i}: Boolean")),
+            DirectParamIr::String if f.decoder() => sig_params.push(format!("p{i}: ByteArray")),
             DirectParamIr::String => sig_params.push(format!("p{i}: String")),
             DirectParamIr::Table { owned, .. } => {
                 if *owned {
@@ -241,6 +242,11 @@ fn emit_jvm_direct_bridge_fn_indexed(out: &mut String, idx: usize, f: &DirectFnI
         DirectReturnIr::Unit => {
             out.push_str("            0\n");
         }
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str(
+                "            outMeta[0] = 0L\n            outMeta[1] = 0L\n            rv\n",
+            );
+        }
         DirectReturnIr::String => {
             out.push_str(
                 "            outMeta[0] = 0L\n\
@@ -336,6 +342,12 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
             DirectParamIr::Bool => {
                 let _ = writeln!(out, "        val a{i} = WasmDirect.readBool(argsPtr, {i})");
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(
+                    out,
+                    "        val a{i} = WasmDirect.readBytes(argsPtr, {i}) ?: return EXACT_ERR_UTF8"
+                );
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -400,6 +412,12 @@ fn emit_wasm_direct_export(out: &mut String, f: &DirectFnIr) {
         }
         DirectReturnIr::Unit => {
             out.push_str("        0\n");
+        }
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str(
+                "        if (!WasmDirect.writeBytes(outPtr, rv)) return EXACT_ERR_INVALID\n\
+                 \x20       0\n",
+            );
         }
         DirectReturnIr::String => {
             out.push_str(
@@ -468,7 +486,7 @@ pub(crate) fn emit_generated_app(
         if !pruned.is_empty() {
             out.push_str("                if (false) {\n");
             for s in pruned {
-                let method = kt_ident(&s.name);
+                let method = kt_ident(s.method());
                 let mut dummy_args: Vec<String> = s
                     .params
                     .iter()
@@ -521,7 +539,7 @@ pub(crate) fn emit_generated_app(
             let _ = writeln!(
                 out,
                 "            Export.function({}, {}),",
-                kt_str(&f.name),
+                kt_str(&f.export),
                 kt_str(&f.digest)
             );
         }
@@ -531,7 +549,7 @@ pub(crate) fn emit_generated_app(
 }
 
 fn emit_source_arm(out: &mut String, s: &SourceIr) {
-    let method = kt_ident(&s.name);
+    let method = kt_ident(s.method());
     let _ = writeln!(out, "            {} -> {{", kt_str(&s.name));
     let _ = writeln!(
         out,
@@ -566,7 +584,18 @@ fn emit_source_arm(out: &mut String, s: &SourceIr) {
         let encode_expr = kt_stream_encode_expr(s, stream.is_bytes);
         let open_fn = match stream.mode {
             StreamMode::Latest => format!("Stream.openForCurrentCall<{elem_ty}>"),
-            StreamMode::Every => format!("EveryStream.openForCurrentCall<{elem_ty}>"),
+            StreamMode::Every => {
+                let capacity = s
+                    .provider
+                    .and_then(|p| p.capacity())
+                    .map(|n| {
+                        let recent =
+                            matches!(s.provider, Some(crate::codegen::ProviderSource::Recent(_)));
+                        format!("(capacity = {n}, recent = {recent})")
+                    })
+                    .unwrap_or_default();
+                format!("EveryStream.openForCurrentCall<{elem_ty}>{capacity}")
+            }
         };
         call_args.push("_out".into());
         let _ = writeln!(

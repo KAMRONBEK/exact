@@ -5,6 +5,8 @@ readings_ms = [335, 356, 417, 410, 396]
 gate = true
 package = "exact-library-build"
 paths = [
+  "modules/schema/src/local/install",
+  "app-library/suite",
     "app-library/fixtures/net_rules.rs",
     "app-library/tables",
     "app-library/CAPABILITIES.md",

@@ -588,6 +588,7 @@ impl Answers {
         _plan: &exact_plan::Plan,
         _nav: Option<std::path::PathBuf>,
         _collected: bool,
+        _images: &mut api::Images,
     ) -> Result<Collected, String> {
         #[cfg_attr(not(feature = "script-actor"), allow(unused_mut))]
         let mut _kept = Collected::default();
@@ -601,6 +602,9 @@ impl Answers {
                 code.identity,
             )?
             .with_dev_nav(_nav);
+            if let Some(files) = &mut _images.folder {
+                app_code.add_decoders(&mut files.decoders);
+            }
             #[cfg(all(feature = "script-actor", feature = "app-code-direct"))]
             if let Some(client) = self.client {
                 let keep = app_code.lending(client.keep());
@@ -666,7 +670,6 @@ pub(super) fn show_providers(
         views,
         editors,
     } = connect(&app, &plan, linked)?;
-    calls.install_decoders(&mut app.images);
     let module_commands = api::module_commands(&app, &plan);
     let row = api::providers::WindowServices::for_app(&app, &plan);
     let row_commands = row.is_some_and(|row| row.commands());
@@ -704,7 +707,7 @@ pub(super) fn show_providers(
         .then(|| data_dir(&app).ok())
         .flatten();
     #[cfg_attr(not(feature = "script-actor"), allow(unused_variables))]
-    let actor = answers.link(&mut calls, &plan, dev_nav, collected)?;
+    let actor = answers.link(&mut calls, &plan, dev_nav, collected, &mut app.images)?;
     // All text of the process sees the fonts, so they enter it after the last refusal. GTK
     // refuses without a display.
     let fonts = || open_fonts(&plan, folder);
@@ -962,8 +965,7 @@ pub(super) fn provider_windows<'a>(
         let workers = workers.clone();
         move |plan: &exact_plan::Plan, images: &mut api::Images| {
             let mut calls = calls?;
-            calls.install_decoders(images);
-            let _ = answers.link(&mut calls, plan, nav, false)?;
+            let _ = answers.link(&mut calls, plan, nav, false, images)?;
             #[cfg(feature = "queries")]
             if let Some(workers) = workers {
                 workers.start(|file, needs| Ok(((), calls.run_queries(file, needs)?)))?;

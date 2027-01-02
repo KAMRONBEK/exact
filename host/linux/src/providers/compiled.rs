@@ -704,7 +704,6 @@ mod tests {
         let package = Package {
             schema,
             open: Box::new(|| Box::new(EchoSvc)),
-            library: None,
         };
         let services = Services::start(
             &plan,

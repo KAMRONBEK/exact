@@ -100,7 +100,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
             .iter()
             .filter(|s| s.exported && !s.active && s.in_whole_plan)
         {
-            let m = zig_ident(&s.name);
+            let m = zig_ident(s.method());
             let _ = writeln!(out, "    if (false) {{ _ = &app.App.{m}; }}");
         }
         out.push_str("    return false;\n}\n\n");
@@ -112,9 +112,14 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
     }
 
     // Source name list & direct export table.
-    out.push_str("const EXPORTED_SOURCES = [_][]const u8{\n");
-    for s in &export.sources {
-        let _ = writeln!(out, "    {},", zig_str_lit(s));
+    out.push_str("const EXPORTED_SOURCES = [_]exact.SourceExport{\n");
+    for s in ir.sources.iter().filter(|s| s.exported) {
+        let _ = writeln!(
+            out,
+            "    .{{ .name = {}, .policy = {} }},",
+            zig_str_lit(&s.name),
+            zig_str_lit(&s.stream_policy())
+        );
     }
     out.push_str("};\n");
 
@@ -128,7 +133,7 @@ pub fn render_zig_entry(ir: &AppIr, export: &ExportDecl) -> String {
         let _ = writeln!(
             out,
             "    .{{ .name = {}, .digest = {}, .ptr = @ptrCast(&exact_zig_direct_{zfn}) }},",
-            zig_str_lit(&f.name),
+            zig_str_lit(&f.export),
             zig_str_lit(&f.digest),
         );
     }
@@ -705,7 +710,7 @@ fn emit_tagged_enum(out: &mut String, t: &TaggedEnumIr) {
 }
 
 fn emit_source_dispatch(out: &mut String, s: &SourceIr) {
-    let method = zig_ident(&s.name);
+    let method = zig_ident(s.method());
     let _ = writeln!(
         out,
         "    if (std.mem.eql(u8, source, {})) {{\n\
@@ -777,6 +782,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
                 let _ = writeln!(out, "    const a{i} = args[{i}].boolean != 0;");
                 call_args.push(format!("a{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(out, "    const a{i} = args[{i}].bytes.slice();");
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -823,6 +831,9 @@ fn emit_direct_wrapper(out: &mut String, f: &DirectFnIr) {
     let _ = writeln!(out, "    {res_binding} res = {call_expr};");
     match &f.ret {
         DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str("    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n    dst.* = exact.bytesIntoDirectView(res) catch return exact.slab.ERR_INVALID;\n");
+        }
         DirectReturnIr::String => {
             out.push_str(
                 "    const dst: *exact.View = @ptrCast(@alignCast(out_raw));\n\

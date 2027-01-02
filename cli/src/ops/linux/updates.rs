@@ -161,7 +161,11 @@ impl Setting {
             } else if code.script_sources.is_empty() {
                 api::app_code::describe(root, plan, false, meta)?
             } else {
-                let direct = stage::direct_surface(root, code.uses_direct)?;
+                let direct = stage::direct_surface(
+                    exact_library_build::Host::Linux,
+                    root,
+                    code.uses_direct,
+                )?;
                 let bytes = compile_script_with_direct(
                     calls::compile_with_direct,
                     map,
@@ -173,8 +177,13 @@ impl Setting {
                 api::app_code::describe_script(root, plan, false, meta, bytes)?
             };
             finish(map, plan, &mut app)?;
-            let digest = exact_library_build::delivery_digest(root, plan, &manifest.json)?
-                .ok_or("Missing compiled app code digest for Linux updates.")?;
+            let digest = exact_library_build::delivery_digest(
+                root,
+                exact_library_build::Host::Linux,
+                plan,
+                &manifest.json,
+            )?
+            .ok_or("Missing compiled app code digest for Linux updates.")?;
             let cap = format!("{}{digest}", exact_delivery::LINUX_APP_CODE);
             if boot.linked_capabilities.is_empty() {
                 boot.linked_capabilities.insert(cap);

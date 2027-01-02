@@ -638,12 +638,21 @@ pub fn app_code_plans(
     let mut whole_sources = sources.clone();
     whole_sources.selected = None;
     whole_sources.allow_web_options = true;
-    let has_selection = sources.selected.is_some();
+    // The provider must compile even when an app calls only one of its methods.
+    let whole_file = || {
+        let mut all = file.clone();
+        for member in &mut all.modules {
+            member.imported |= member.compiled_provider;
+        }
+        all
+    };
+    let has_selection =
+        sources.selected.is_some() || file.modules.iter().any(|m| m.compiled_provider);
     let (mut whole, mut host) = if watch_target {
         let whole = crate::lowered::compile_loaded_plan(
             &path,
             &app_root,
-            file.clone(),
+            whole_file(),
             whole_sources.clone(),
             None,
             true,
@@ -675,7 +684,7 @@ pub fn app_code_plans(
         let whole = crate::lowered::compile_loaded_plan(
             &path,
             &app_root,
-            file.clone(),
+            whole_file(),
             whole_sources.clone(),
             None,
             true,
@@ -762,13 +771,107 @@ pub fn app_code_plans(
         }
     }
 
+    // An export in another library must not satisfy this package's declaration.
+    for (package, root) in exact_library_build::provider_roots_for(
+        &app_root,
+        exact_library_build::Host::for_target(target),
+    ) {
+        let exports =
+            exact_library_build::sources(&root, exact_library_build::Host::for_target(target))?;
+        for member in file.modules.iter().filter(|m| m.package == package) {
+            if whole
+                .app_sources()
+                .any(|row| whole.str(row.name) == member.name)
+                && !exports.contains(&member.declared)
+            {
+                return Err(format!(
+                    "The provider for `{package}` must export `{}` beside its module.contract.",
+                    member.declared
+                ));
+            }
+        }
+        let schema = if package == exact_module_schema::local::login_item::PACKAGE_ID {
+            exact_module_schema::local::login_item::schema()
+        } else {
+            exact_module_schema::local::interface(&app_root, &package)?
+        };
+        for export in exports {
+            if !schema.operations.iter().any(|op| op.name == export)
+                && !schema.streams.iter().any(|stream| stream.name == export)
+            {
+                return Err(format!("The provider for `{package}` exports `{export}`. Declare it in module.contract or remove it from the export list."));
+            }
+        }
+    }
+
+    let grants = manifest
+        .as_ref()
+        .map(|m| exact_library_build::grants(&m.json))
+        .transpose()?
+        .unwrap_or_default();
+    let screenshot_reads = grants
+        .lines()
+        .filter(|g| g.starts_with("fs.read "))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if file
+        .modules
+        .iter()
+        .any(|m| m.compiled_provider && m.name == "local/screenshots.saveScreenshot")
+    {
+        if !grants.lines().any(|g| g == "fs.write screenshots:/") {
+            return Err(
+                "Add `fs.write screenshots:/` to app.json grants to use saveScreenshot.".into(),
+            );
+        }
+        if screenshot_reads.is_empty() {
+            return Err("Grant saveScreenshot its source in app.json, such as `fs.read app:/data/shot.png`.".into());
+        }
+    }
     Ok(exact_library_build::ContractPlans {
+        provider_entries: Default::default(),
+        app_id: manifest.as_ref().map(|m| m.id.clone()).unwrap_or_default(),
+        screenshot_reads,
+        process_programs: manifest
+            .as_ref()
+            .into_iter()
+            .flat_map(|m| exact_module_schema::local::programs(&m.json))
+            .map(str::to_owned)
+            .collect(),
         whole,
         host,
         string_enums,
         tagged_enums,
+        provider_sources: file
+            .modules
+            .iter()
+            .filter(|m| m.compiled_provider)
+            .map(|m| {
+                use exact_library_build::codegen::ProviderSource;
+                use exact_module_schema::StreamContract;
+                let descriptor: serde_json::Value =
+                    serde_json::from_str(&m.substitute).map_err(|e| format!("{}: {e}", m.name))?;
+                let source = match descriptor.get("stream") {
+                    None => ProviderSource::Operation,
+                    Some(stream) => match serde_json::from_value(stream.clone())
+                        .map_err(|e| format!("{}: {e}", m.name))?
+                    {
+                        StreamContract::Lossless { capacity } => ProviderSource::Lossless(capacity),
+                        StreamContract::LossTolerant { capacity } => {
+                            ProviderSource::Recent(capacity)
+                        }
+                        StreamContract::LatestValue { .. } => ProviderSource::Latest,
+                        StreamContract::Event { .. } => {
+                            return Err(format!("{} requires a host event handler", m.name))
+                        }
+                    },
+                };
+                Ok((m.name.clone(), source))
+            })
+            .collect::<Result<_, String>>()?,
         call_records,
         contract_files,
+        signed_updates: crate::delivery_file(app).is_file(),
     })
 }
 

@@ -1328,10 +1328,14 @@ fun exactKnDropMain(ktSession: COpaquePointer?, closureId: Long) {
 
 /** Direct-function native ABI helpers used by generated `ExactNativeEntry.kt`. */
 object NativeDirect {
-    fun readString(data: CPointer<ByteVar>?, len: Long): String? {
-        if (len == 0L) return ""
+    fun readBytes(data: CPointer<ByteVar>?, len: Long): ByteArray? {
+        if (len == 0L) return ByteArray(0)
         if (data == null || len < 0L || len > Int.MAX_VALUE.toLong()) return null
-        val bytes = readPtrBytes(data, 0, len.toInt())
+        return readPtrBytes(data, 0, len.toInt())
+    }
+
+    fun readString(data: CPointer<ByteVar>?, len: Long): String? {
+        val bytes = readBytes(data, len) ?: return null
         return try {
             bytes.decodeToString(0, bytes.size, throwOnInvalidSequence = true)
         } catch (_: Exception) {
@@ -1378,14 +1382,19 @@ object NativeDirect {
         text: String,
         outHandle: CPointer<LongVar>?,
         outLen: CPointer<LongVar>?,
+    ): Int = writeBytes(text.encodeToByteArray(), outHandle, outLen)
+
+    fun writeBytes(
+        bytes: ByteArray,
+        outHandle: CPointer<LongVar>?,
+        outLen: CPointer<LongVar>?,
     ): Int {
         if (outHandle == null || outLen == null) return EXACT_ERR_INVALID
-        if (text.isEmpty()) {
+        if (bytes.isEmpty()) {
             outHandle[0] = 0L
             outLen[0] = 0L
             return 0
         }
-        val bytes = text.encodeToByteArray()
         val handle = bytes.usePinned { pinned ->
             nativeOps().allocSlab.invoke(pinned.addressOf(0), bytes.size.toLong())
         }

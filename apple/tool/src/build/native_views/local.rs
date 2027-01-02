@@ -1,6 +1,5 @@
 //! App-owned packages (LLP 1172.008.003 D2–D5).
 use super::calls::{at_class, declares_controller, swift_errors};
-use super::library::Library;
 use super::sdk::captures_source_location;
 use crate::build::swift_link::{self, SimulatorJobs};
 pub use crate::build::widgets::own::Files as WidgetFiles;
@@ -113,8 +112,6 @@ pub(super) struct Provider {
     pub(super) module: String,
     directory: PathBuf,
     pub(super) sources: Vec<PathBuf>,
-    /// A provider written in Rust has this and no Swift sources.
-    library: Option<Library>,
 }
 
 impl Provider {
@@ -680,11 +677,6 @@ impl Packages {
             return Ok(Err(format!("{} is a Metal shader", named(shader))));
         }
         for provider in &self.providers {
-            // Decide for the whole graph before redirecting any source to the snapshot. Only the
-            // complete build checks what Cargo reads for a Rust provider.
-            if provider.library.is_some() {
-                return Ok(Err(format!("{} is written in Rust", provider.package)));
-            }
             let mut files = provider.sources.iter().chain([&provider.directory]);
             if files.any(|path| place(path).is_err()) {
                 let package = &provider.package;
@@ -846,12 +838,6 @@ impl Packages {
         packages.any(|name| name == local::sensors::PACKAGE_ID)
     }
 
-    pub fn rust_streams(&self) -> bool {
-        self.providers
-            .iter()
-            .any(|provider| provider.library.as_ref().is_some_and(Library::has_streams))
-    }
-
     pub(in crate::build) fn may_embed_controller(&self) -> bool {
         self.may_supply(declares_controller)
     }
@@ -899,11 +885,8 @@ impl Packages {
     /// Name a toolchain provider by package because its sources live outside the app.
     pub(in crate::build) fn first_ios_provider(&self, app: &Path) -> Option<String> {
         self.providers.first().map(|p| {
-            let entry = p.directory.with_file_name("rust").join("lib.rs");
-            let library = p.library.as_ref().map(|_| entry);
             p.sources
                 .iter()
-                .chain(&library)
                 .filter(|path| path.starts_with(app))
                 .min_by_key(|path| (!path.starts_with(&p.directory), *path))
                 .and_then(|path| path.strip_prefix(app).ok())
@@ -926,12 +909,7 @@ impl Packages {
         if self.share_claim
             && !calls(plan).any(|row| {
                 let id = plan.str(row.package);
-                row.send
-                    && local::app_owned(id)
-                    && self
-                        .providers
-                        .iter()
-                        .any(|p| p.package == id && p.library.is_none())
+                row.send && local::app_owned(id) && self.providers.iter().any(|p| p.package == id)
             })
         {
             return Err("For share_target.claim, send the save to an app-owned Swift provider or remove claim.".into());
@@ -1028,7 +1006,7 @@ impl Packages {
     pub(in crate::build) fn local_swift(&self) -> impl Iterator<Item = (&str, &[PathBuf])> {
         self.providers
             .iter()
-            .filter(|p| local::app_owned(&p.package) && p.library.is_none())
+            .filter(|p| local::app_owned(&p.package))
             .map(|p| (p.module.as_str(), p.sources.as_slice()))
     }
 
@@ -1088,13 +1066,6 @@ impl Packages {
         let deps = ctx;
         let (paths, plugins) = graph.build(deps, &self.lock, &mut libs).map_err(readable)?;
         search.extend(paths);
-        for provider in &self.providers {
-            if let Some(library) = &provider.library {
-                let built = library.build(&provider.module, deps)?;
-                search.extend(["-I".into(), built.interface.display().to_string()]);
-                libs.extend(built.link);
-            }
-        }
         let mut frameworks = vec![];
         graph.link(ctx.resources, ctx.triple, &mut frameworks)?;
         graph.shade(ctx.resources, ctx.sdk_name, ctx.triple)?;

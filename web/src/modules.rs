@@ -177,7 +177,10 @@ impl Modules {
             check_account_providers(plan, map, app, manifest)?;
         }
         census.modules.copies = copy_text;
-        if plan.modules.is_empty()
+        let decoders = crate::image_decoder::compiled(app, plan, assets, resolve)
+            .map_err(input_error("Check decodeImage in the compiled provider"))?;
+        if decoders.is_empty()
+            && plan.modules.is_empty()
             && plan.views.is_empty()
             && plan.module_events.is_empty()
             && !plan
@@ -206,6 +209,10 @@ impl Modules {
         .map_err(|refused| refused.report(input_error(
             "Check the module declaration in app.json and its implementation in app.ts, modules/web or modules/packages",
         )))?;
+        if !decoders.is_empty() {
+            modules.workers.own = true;
+            modules.image_decoders.extend(decoders);
+        }
         modules.copies = copy_text;
         plan.facts.modules = modules.clone();
         census.modules = modules;
@@ -547,7 +554,8 @@ impl Modules {
                 }
             }
         } else if trusted && app.join("app.ts").is_file() {
-            let exclude = exact_library_build::sources(app).unwrap_or_default();
+            let exclude = exact_library_build::sources(app, exact_library_build::Host::Web)
+                .unwrap_or_default();
             let (text, names) = crate::app_data::types::signatures_excluding(plan, map, &exclude)?;
             let calls_file = file_picker || shares_files || shows_file || saves_file;
             if page_script::runs(app, manifest, !names.is_empty(), calls_file) {
@@ -641,13 +649,6 @@ impl Modules {
             if let Some(path) = local::image_decoder(plan, app, pkg, assets)? {
                 modules.workers.own = true;
                 modules.image_decoders.push(path);
-            }
-            if bundle.runs_wasm {
-                modules.workers.verified = true;
-                in_rust.push(format!(
-                    "exact-pkg/local/{}/",
-                    exact_module_schema::local::slug(pkg)?
-                ));
             }
             if !bundle.split.is_empty() {
                 modules.split.insert(ext.to_owned(), bundle.split);

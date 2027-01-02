@@ -166,6 +166,11 @@ impl Lowerer<'_> {
                 );
             }
             if let Some(m) = file.modules.iter().find(|m| m.name == *name) {
+                if m.compiled_provider {
+                    // A library opens the stream in its reply. The live table
+                    // describes subscriptions started by the fetch driver.
+                    continue;
+                }
                 self.b.module(
                     id,
                     (&m.extension, &m.package),

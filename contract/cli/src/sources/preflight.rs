@@ -718,7 +718,7 @@ impl Loader<'_, '_> {
         }
         let mut compiled = BTreeSet::new();
         if primary {
-            match self.load_compiled_packages(target) {
+            match self.load_compiled_packages(target, Some(manifest)) {
                 Ok(packages) => compiled = packages,
                 Err(errors) => self.edge_errors.extend(errors),
             }

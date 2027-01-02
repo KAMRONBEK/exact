@@ -192,7 +192,11 @@ fn shop_search(release: bool) {
     .unwrap();
     let receipt =
         fs::read_to_string(product.bundle.join("Contents/Resources/ExactModules.json")).unwrap();
-    assert!(receipt.contains("local/item-entry") && receipt.contains("local/item-code"));
+    assert!(receipt.contains("local/item-entry"));
+    assert!(
+        !receipt.contains("local/item-code"),
+        "the item code library must not also open as a native adapter"
+    );
     let probe = run_with_probe_and_script(
         &product.executable,
         &dir.path().join("report.json"),

@@ -27,8 +27,7 @@ fn only_an_app_that_shares_has_a_windows_program_with_the_panel() {
         assert_eq!(package.modules.is_some(), share, "{command}");
         if let Some((stage, _)) = package.modules {
             let selected = (&stage, false, false);
-            let (_, manifest) =
-                program(selected, root, package.runner, "share", &[], None).unwrap();
+            let (_, manifest) = program(selected, root, package.runner, "share", None).unwrap();
             assert!(manifest.contains(r#", "share""#), "{manifest}");
         }
     }

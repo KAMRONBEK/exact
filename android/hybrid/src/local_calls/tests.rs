@@ -677,8 +677,8 @@ fn page_reads_a_stream_beside_a_session_client_and_device_collection() {
     };
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
-    fs::create_dir_all(root.join("modules/counter/rust")).unwrap();
-    fs::write(root.join("modules/counter/rust/lib.rs"), "").unwrap();
+    fs::create_dir_all(root.join("modules/counter")).unwrap();
+    fs::write(root.join("modules/counter/app.rs"), "").unwrap();
     fs::write(
         root.join("modules/counter/module.contract"),
         "module:\n  stream samples: string lossless(2)\n",

@@ -6,12 +6,48 @@ use exact_plan::Plan;
 use exact_windows_api as api;
 use sha2::{Digest, Sha256};
 use std::{
+    fs,
     path::{Path, PathBuf},
     process::Command,
 };
 
 /// The program's name in a build's report.
 pub(super) const PROGRAM: &str = "exact-windows-provider";
+
+pub(super) fn screen_capture_test_provider(
+    testing: bool,
+    root: &Path,
+    plan: &Plan,
+    dir: &Path,
+) -> Result<std::collections::BTreeMap<String, PathBuf>, String> {
+    let mut entries = std::collections::BTreeMap::new();
+    if testing
+        && plan
+            .app_sources()
+            .any(|row| plan.str(row.name) == "local/screen-capture.captureScreens")
+    {
+        let id = "local/screen-capture";
+        let schema = local::interface(root, id)?;
+        local::install::check_display_fixture(&schema)?;
+        let module = dir.join("modules/screen-capture");
+        let files = local::install::files("screen-capture")?;
+        for (name, mut text) in files {
+            if name == "windows/Cargo.toml" {
+                text.push_str("\nserde_json = \"1\"\n");
+            }
+            let path = module.join(&name);
+            fs::create_dir_all(path.parent().unwrap()).map_err(|e| e.to_string())?;
+            let contents = if name == "windows/capture.rs" {
+                include_str!("display_fixture.rs")
+            } else {
+                &text
+            };
+            fs::write(path, contents).map_err(|e| e.to_string())?;
+        }
+        entries.insert(id.to_string(), module.join("windows/app.rs"));
+    }
+    Ok(entries)
+}
 
 struct Msvc {
     clang: &'static str,
@@ -97,8 +133,15 @@ pub(super) fn stage(
     let share = exact_core_plan::share_required(plan);
     let pull_refresh = exact_core_link::plan_uses_refresh(plan);
     let modules = api::needs_modules(plan);
+    let login_item = plan
+        .app_sources()
+        .any(|row| plan.str(row.name).starts_with("@exact/login-item."));
+    let decoder = app.app_code.is_some()
+        && !exact_library_build::direct::image_decoders(root, exact_library_build::Host::Windows)?
+            .is_empty();
     let app_code_host = app.app_code.as_ref().is_some_and(|code| {
         portable
+            || decoder
             || exact_core_link::reader::selected(plan)
             || !app.streams.is_empty()
             || !code.services.is_empty()
@@ -114,6 +157,7 @@ pub(super) fn stage(
         || sounds_beside
         || custom_sidebar
         || testing
+        || login_item
         || modules
         || !plan.surfaces.is_empty()
         || queries.is_some()
@@ -122,6 +166,7 @@ pub(super) fn stage(
         return Ok(None);
     }
     let mut stage = Stage::default();
+    stage.login_item = login_item;
     stage.custom_sidebar = custom_sidebar;
     stage.share = share;
     stage.pull_refresh = pull_refresh;
@@ -133,29 +178,6 @@ pub(super) fn stage(
                 let schema = local::app_icon::desktop_provider(plan, id)?;
                 schema.validate().map_err(|errors| errors[0].to_string())?;
                 stage.app_icon(&schema, "exact_windows_app::modules")?;
-            } else if local::provider_interface(id) == local::login_item::PACKAGE_ID {
-                let schema = local::login_item::desktop_provider(plan, id)?;
-                schema.validate().map_err(|errors| errors[0].to_string())?;
-                let mut bindings = schema.clone();
-                bindings.streams = local::login_item::schema().streams;
-                let api = codegen::generate_windows(&bindings)?;
-                let source =
-                    include_bytes!("../../../../modules/packages/login-item/src/windows.rs");
-                for (file, bytes) in [
-                    (
-                        "mod.rs",
-                        format!("{PACKAGE}const APP_ID: &str = {:?};\n", app.id).into_bytes(),
-                    ),
-                    ("api.rs", api.into_bytes()),
-                    ("implementation.rs", source.to_vec()),
-                    (
-                        "schema.json",
-                        serde_json::to_vec(&schema).map_err(|e| e.to_string())?,
-                    ),
-                ] {
-                    stage.files.insert(format!("src/login_item/{file}"), bytes);
-                }
-                stage.packages.push("login_item".into());
             } else if local::provider_interface(id) == exact_pkg_notifications::PACKAGE_ID {
                 reminders(&mut stage, (root, plan, id), app, testing)?;
             } else if local::provider_interface(id) == local::clipboard::PACKAGE_ID {
@@ -186,54 +208,15 @@ pub(super) fn stage(
             }
         }
         let release = local::inspect(root, plan, Target::Windows)?;
-        for (id, digest) in &release.implementations {
+        for id in release.implementations.keys() {
             let schema = local::load(root, id, Target::Windows)?;
             let host = "exact_windows_app::modules";
-            if testing && schema.package_id == "local/screen-capture" {
-                local::install::check_display_fixture(&schema)?;
-                stage.place(
-                    &schema,
-                    vec![
-                        ("mod.rs", PACKAGE.as_bytes().to_vec()),
-                        ("api.rs", codegen::generate_windows(&schema)?.into_bytes()),
-                        (
-                            "implementation.rs",
-                            include_bytes!("display_fixture.rs").to_vec(),
-                        ),
-                    ],
-                )?;
-                continue;
-            }
-            if stage.load(&schema, Target::Windows, digest, host)? {
-                continue;
-            }
             let mut api = codegen::generate_windows(&schema)?;
             if schema.slices.iter().flat_map(|slice| &slice.grants).any(|grant| {
                 matches!(grant, exact_module_schema::GrantSpec::Capability { name } if name == "clipboard.write")
             }) {
                 stage.clipboard_rgba = true;
                 api.push_str(&format!("pub use {host}::write_rgba;\n"));
-            }
-            if schema.package_id == "local/screenshots"
-                && schema
-                    .operations
-                    .iter()
-                    .any(|op| op.name == "saveScreenshot")
-            {
-                if !app.grants.iter().any(|g| g == "fs.write screenshots:/") {
-                    return Err(
-                        "Add `fs.write screenshots:/` to app.json grants to use saveScreenshot."
-                            .into(),
-                    );
-                }
-                let reads = app.preview_reads().collect::<Vec<_>>().join("\n");
-                if reads.is_empty() {
-                    return Err("Grant saveScreenshot its source in app.json, such as `fs.read app:/data/shot.png`.".into());
-                }
-                // The program identity covers these grants as well as the module's source.
-                api.push_str(&format!(
-                    "pub use {host}::copy_screenshot;\npub const READS: &str = {reads:?};\n"
-                ));
             }
             stage.add(root, &schema, Target::Windows, (PACKAGE, api))?;
         }
@@ -279,11 +262,7 @@ pub(super) fn stage(
     if sounds {
         identity.push_str(" sounds");
     }
-    stage.provider_images = !stage.libraries.is_empty()
-        && plan
-            .nodes
-            .iter()
-            .any(|node| node.node_type == exact_core_plan::vocab::NodeType::Image as u8);
+    stage.provider_images = decoder;
     if stage.provider_images {
         identity.push_str(" images");
     }
@@ -586,20 +565,6 @@ pub(super) fn link(
     let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
     let (builds, _lease) = module_builds(root, local.as_deref())
         .map_err(|e| format!("Windows module build directory: {e}"))?;
-    let mut libraries = Vec::new();
-    for (_, library) in &stage.libraries {
-        let cache = builds.join("rust");
-        library.build(root, &cache, exact_toolchain_api::TARGET, folder)?;
-        let file = library.file();
-        let path = folder.join(&file);
-        let (hash, decoder) = if stage.provider_images {
-            let bytes = std::fs::read(&path).map_err(|e| format!("{file}: {e}"))?;
-            (Sha256::digest(&bytes).into(), library.image_decoder(&bytes))
-        } else {
-            (digest(&path)?, None)
-        };
-        libraries.push((file, hash, decoder));
-    }
     let source = source()?;
     let lock = source.join("Cargo.lock");
     let lock = std::fs::read(&lock).map_err(|e| format!("{}: {e}", lock.display()))?;
@@ -627,7 +592,6 @@ pub(super) fn link(
         &source,
         runner,
         app.providers.as_deref().unwrap_or_default(),
-        &libraries,
         built_surface
             .digest
             .map(|digest| (digest, exact_core_plan::uses_canvas_capture(plan))),
@@ -640,11 +604,8 @@ pub(super) fn link(
                 .files
                 .insert(format!("src/{}", api::APP_CODE_FILE), bytes);
         }
-        for name in libraries
-            .iter()
-            .map(|(name, ..)| name.as_str())
-            .chain(surfaces.map(|_| "surface.dll"))
-        {
+        if surfaces.is_some() {
+            let name = "surface.dll";
             let bytes = std::fs::read(folder.join(name)).map_err(|e| format!("{name}: {e}"))?;
             stage.files.insert(format!("src/{name}"), bytes);
         }
@@ -670,7 +631,7 @@ pub(super) fn link(
             configure(cargo, release, uniform, &source, target, vendor)
         },
     )?;
-    if stage.queries.is_some() || !stage.libraries.is_empty() {
+    if stage.queries.is_some() {
         verify_providers(root, plan, app, testing)?;
     }
     Ok(built_surface)
@@ -744,7 +705,6 @@ fn program(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     program_for(
@@ -752,7 +712,6 @@ fn program(
         source,
         runner,
         identity,
-        libraries,
         surface,
     )
 }
@@ -768,7 +727,6 @@ fn program_for(
     source: &Path,
     runner: api::Runner,
     identity: &str,
-    libraries: &[(String, [u8; 32], Option<&str>)],
     surface: Option<([u8; 32], bool)>,
 ) -> Result<(Stage, String), String> {
     let (feature, variant) = match runner {
@@ -833,7 +791,6 @@ fn program_for(
             }
         }
     }
-    let mut lookup = String::new();
     if portable {
         feature.push_str(r#", "portable""#);
         extra_args.push_str(r#", include_bytes!("app.exact")"#);
@@ -841,26 +798,13 @@ fn program_for(
             extra_args.push_str(&format!(r#", include_bytes!({:?})"#, api::APP_CODE_FILE));
         }
     }
-    let decoders: Vec<_> = libraries.iter().filter_map(|(_, _, slug)| *slug).collect();
     if let Some(name) = &stage.decoder_for {
-        if decoders.is_empty() {
-            return Err(format!("Windows needs a decoder for `{name}`. Set IMAGE_DECODER in a Rust provider or package a PNG, JPEG or WebP."));
+        if app_code.is_none() {
+            return Err(format!("Windows needs a decoder for `{name}`. Export decodeImage from app code or package a PNG, JPEG or WebP."));
         }
     }
-    if stage.provider_images && !decoders.is_empty() {
+    if stage.provider_images {
         feature.push_str(r#", "provider-images""#);
-        extra_args.push_str(&format!(", &{decoders:?}"));
-    }
-    let libraries: Vec<_> = libraries
-        .iter()
-        .map(|(name, hash, _)| (name, hash))
-        .collect();
-    if portable {
-        for (i, (name, digest)) in libraries.iter().enumerate() {
-            lookup.push_str(&format!(
-                "    let library{i} = exact_windows_app::modules::shared_library(|| exact_windows_app::modules::library({name:?}, {digest:?}, include_bytes!({name:?})));\n"
-            ));
-        }
     }
     if let Some((digest, capture)) = surface {
         extra_args.push_str(&format!(", {digest:?}"));
@@ -875,7 +819,7 @@ fn program_for(
     if uniform {
         feature.push_str(r#", "uniform""#);
     }
-    if stage.files.contains_key("src/login_item/mod.rs") {
+    if stage.login_item {
         feature.push_str(r#", "login-item""#);
     }
     if stage.taskbar_badge {
@@ -956,30 +900,15 @@ fn program_for(
     stage.link_icon(&mut modules, &mut packages);
     for name in &stage.packages {
         modules.push_str(&format!("mod {name};\n"));
-        let argument = if let Some(i) = stage
-            .libraries
-            .iter()
-            .position(|(module, _)| module == name)
-        {
-            if portable {
-                format!("&library{i}()?")
-            } else {
-                format!("std::path::Path::new({:?})", stage.libraries[i].1.file())
-            }
-        } else if name == "reminders" {
-            activation.to_owned()
-        } else {
-            String::new()
-        };
+        let argument = if name == "reminders" { activation } else { "" };
         packages.push_str(&format!("{name}::package({argument})?, "));
     }
     let main = format!(
         "#![cfg_attr(windows, windows_subsystem = \"windows\")]
 {modules}
 fn main() {{
-{lookup}
     use exact_windows_app::modules::{{main, Runner}};
-    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]), &{libraries:?}{extra_args});
+    main(Runner::{variant}, {identity:?}, |{activation}| Ok(vec![{packages}]){extra_args});
 }}
 "
     );

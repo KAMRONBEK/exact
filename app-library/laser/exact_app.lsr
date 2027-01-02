@@ -242,6 +242,7 @@ extern fn exact_lsr_res_copy(res_h: u64, edit dst: u8[])
 extern fn exact_lsr_res_free(res_h: u64)
 extern fn exact_lsr_last_err_len() -> u32
 extern fn exact_lsr_last_err_copy(edit dst: u8[])
+extern fn exact_lsr_direct_ret_bytes(data: u8[]) -> i32
 extern fn exact_lsr_direct_ret_str(data: u8[]) -> i32
 
 fn exact_last_error() -> u8[+]:
