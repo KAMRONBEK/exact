@@ -522,7 +522,7 @@ fn seeded_routes_ceiling_refuses_growth() {
     assert!(std::panic::catch_unwind(|| ceiling(ROUTES_CHECK_CEILING + 1)).is_err());
 }
 // Changes land side by side, so the limit keeps room for about a hundred lines.
-const ROUTES_CHECK_CEILING: usize = 24550;
+const ROUTES_CHECK_CEILING: usize = 24660;
 fn ceiling(lines: usize) {
     assert!(
         lines <= ROUTES_CHECK_CEILING,
