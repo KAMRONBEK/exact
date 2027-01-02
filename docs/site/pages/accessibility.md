@@ -49,6 +49,23 @@ This app passes `exact check` on the web, iOS, macOS, Android and Linux.
 - The symbol inside the button is hidden, because the button already has a name.
 - The status text is always on the page and starts empty. [Announce a result](#announce-a-result) explains why.
 
+When a short list has no visible heading, give the list a name. On iOS, VoiceOver reads “Files” before “First” and “Second”. Leave the rows unnamed so each button speaks once.
+
+```contract
+component App:
+  state selected = ""
+  action choose(name: string):
+    selected = name
+  view:
+    main:
+      column role="list" aria-label="Files":
+        row role="listitem":
+          button "First" press=choose("First")
+        row role="listitem":
+          button "Second" press=choose("Second")
+      text selected role="status"
+```
+
 ## Names, images and headings
 
 - Give an image an `alt`. Use `alt=""` for a decorative one. An image with `aria-hidden=true` or inside a box with `aria-hidden=true` needs neither. Nor does an image inside a named control, such as `button aria-label="Add"`, unless it sets its own `role`, `tabindex`, `title` or `aria-hidden` (other than `aria-hidden=true`).
