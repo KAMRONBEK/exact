@@ -29,6 +29,11 @@ pub fn is_popover_hide_action(action: &str) -> bool {
 }
 
 #[inline]
+pub fn is_popover_toggle_action(action: &str) -> bool {
+    action.eq_ignore_ascii_case("toggle")
+}
+
+#[inline]
 pub fn uikit_refuses_popover_root(has_popover: bool, is_alertdialog: bool) -> bool {
     has_popover && !is_alertdialog
 }

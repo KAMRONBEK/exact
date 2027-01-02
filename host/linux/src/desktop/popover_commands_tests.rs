@@ -469,6 +469,52 @@ async fn close_a_menu_from_a_panel() {
     hand.0.close();
 }
 
+const DOWN: &str = r#"component App:
+  state said = ""
+  action show:
+    showPopover("card", source="here")
+  action told(e: ToggleEvent):
+    said = said + " " + e.newState
+  view:
+    column width=600 height=400 align-items="flex-start":
+      box id="here" pointerdown=show width=200 height=60:
+        text "Down"
+      box contextmenu=show width=200 height=60:
+        text "Ask"
+      text `Said${said}`
+      column id="card" popover="auto" toggle=told position-area="right" width=120 height=60:
+        text "Card"
+"#;
+
+/// The release of the press that opened a panel is outside it. Chromium closes the panel then, and
+/// keeps one that a secondary press opened.
+async fn open_by_a_press() {
+    let hand = Hand::opened("Down").await;
+    let widget = |text: &str| labelled(hand.0.upcast_ref(), text).unwrap();
+    hand.over(&widget("Down"), 0.5, &["mousedown", "1"]).await;
+    says(&hand, " open").await;
+    hand.shows("Card").await;
+    hand.run(&["mouseup", "1"]).await;
+    says(&hand, " open closed").await;
+    gone(&hand, "Card").await;
+    hand.over(&widget("Ask"), 0.5, &["mousedown", "3"]).await;
+    hand.shows("Card").await;
+    hand.run(&["mouseup", "3"]).await;
+    hand.click("1", "Card").await;
+    paints(&hand).await;
+    says(&hand, " open closed open").await;
+    hand.click("1", "Ask").await;
+    says(&hand, " open closed open closed").await;
+    hand.0.close();
+}
+
+#[test]
+#[ignore = "requires an isolated X11 display with xdotool"]
+fn a_panel_that_a_press_opened_closes_as_the_press_ends() {
+    let name = "a_panel_that_a_press_opened_closes_as_the_press_ends";
+    run(name, DOWN, open_by_a_press());
+}
+
 #[test]
 #[ignore = "requires an isolated X11 display with xdotool"]
 fn a_button_in_a_panel_that_closes_a_menu_keeps_the_focus() {

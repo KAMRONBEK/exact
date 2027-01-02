@@ -447,9 +447,10 @@ fn a_press_is_heard_before_it_moves_the_focus() {
     assert!(close.is_some() && display.host.focus() == close);
 }
 
-/// A press closes the popovers that were open before it, and none that its listener opens.
+/// The release of a press that opened a popover is outside it too, so the popover closes, as in
+/// Chromium. A manual one stays.
 #[test]
-fn a_popover_that_a_press_opens_stays_open() {
+fn a_popover_that_a_press_opens_closes_as_the_press_ends() {
     let source = r##"component App:
   state log = ""
   action say(what: string, e: ToggleEvent):
@@ -477,25 +478,55 @@ fn a_popover_that_a_press_opens_stays_open() {
         let mut display = open(&source.replace("EVENT", event));
         send(&mut display, [Resize((300, 400), 96), Expose]);
         let mut before = String::new();
-        for (y, log) in [
-            (20, "late open; "),
-            (180, "late closed; "),
-            (60, "late open; "),
-            (180, "late closed; "),
-            (140, "early open; "),
-            (20, "early closed; late open; "),
-            (180, "late closed; "),
-            (140, "early open; "),
-            (100, "pinned open; early closed; "),
+        for (y, down, up) in [
+            (20, "late open; ", "late closed; "),
+            (60, "late open; ", "late closed; "),
+            (140, "", "early open; "),
+            (180, "", "early closed; "),
+            (140, "", "early open; "),
+            (20, "early closed; late open; ", "late closed; "),
+            (140, "", "early open; "),
+            (100, "pinned open; ", "early closed; "),
+            (180, "", ""),
         ] {
-            let press = [MouseDown(20, y, NONE), MouseUp(20, y, NONE)];
-            send(&mut display, press);
-            support::show(&mut display);
-            let after = display.host.text("log").unwrap();
-            assert_eq!(after.strip_prefix(&before), Some(log), "{event}: {y}");
-            before = after;
+            for (input, log) in [(MouseDown(20, y, NONE), down), (MouseUp(20, y, NONE), up)] {
+                send(&mut display, [input]);
+                support::show(&mut display);
+                let after = display.host.text("log").unwrap();
+                assert_eq!(after.strip_prefix(&before), Some(log), "{event}: {y}");
+                before = after;
+            }
         }
     }
+}
+
+/// Chromium dismisses after the listeners of `pointerup`, so a popover that one of them opens
+/// closes with that same release.
+#[test]
+fn a_popover_that_a_release_opens_closes_with_it() {
+    let source = r##"component App:
+  state log = "log: "
+  action say(e: ToggleEvent):
+    log = `${log}${e.newState}; `
+  action show:
+    log = `${log}up; `
+    showPopover("card", source="box")
+  view:
+    column width=300 height=200:
+      box id="box" width=300 height=40 pointerup=show
+      text log testId="log"
+      column id="card" popover="auto" position-area="bottom" width=80 height=40 toggle=say:
+        text "Card" testId="card"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 200), 96), Expose]);
+    send(
+        &mut display,
+        [MouseDown(20, 20, NONE), MouseUp(20, 20, NONE)],
+    );
+    support::show(&mut display);
+    let log = display.host.text("log");
+    assert_eq!(log.as_deref(), Some("log: up; open; closed; "));
 }
 
 #[test]

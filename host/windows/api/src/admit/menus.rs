@@ -1,7 +1,7 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
 use exact_core_plan::{
-    native_tables::{is_popover_hide_action, is_popover_show_action},
+    native_tables::{is_popover_hide_action, is_popover_show_action, is_popover_toggle_action},
     node_bindings, AdmissionSite, BindingKey,
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
@@ -320,7 +320,7 @@ impl Report<'_> {
             let closes = hides(plan, node);
             let submenu = !closes && around(plan, node).any(|n| menu(plan, &n));
             let opens = text(PropId::Popovertargetaction).is_some_and(|action| {
-                is_popover_show_action(action) || action.eq_ignore_ascii_case("toggle")
+                is_popover_show_action(action) || is_popover_toggle_action(action)
             });
             let known = bound(plan, node, PropId::Popovertarget)
                 && match opens {

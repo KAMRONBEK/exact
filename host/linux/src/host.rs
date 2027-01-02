@@ -305,6 +305,9 @@ pub struct Host<
     companion: TerminalCompanion,
     sheet: Option<Box<height::Sheet>>,
     pub(crate) menus: exact_core_engine::terminal_menus::Menus,
+    /// The press that the pointer holds now.
+    #[cfg(feature = "status-item")]
+    light_press: Option<Box<menus::LightPress>>,
     #[cfg(feature = "popover-actions")]
     told: popovers::Told,
     /// Where the fields draw their text, in an app that opens a popover at a range of it.

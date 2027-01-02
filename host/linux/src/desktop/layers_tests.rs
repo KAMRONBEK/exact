@@ -305,6 +305,32 @@ pub(in crate::desktop) async fn xdotool(args: &[&str]) {
     assert!(child.wait().unwrap().success(), "{args:?}");
 }
 
+/// From GTK 4.22 on, a widget that claims a press cancels the gestures around it. Do the same to
+/// those of the window on an older one.
+pub(in crate::desktop) fn cancel_around_a_claim(window: &Window) {
+    fn each(widget: &Widget, window: &Window) {
+        for gesture in native::yields::gestures(widget) {
+            let window = window.downgrade();
+            gesture.connect_sequence_state_changed(move |_, _, state| {
+                let claimed = state == gtk4::EventSequenceState::Claimed;
+                let window = window.upgrade().filter(|_| claimed);
+                for around in window
+                    .iter()
+                    .flat_map(|w| native::yields::gestures(w.upcast_ref()))
+                {
+                    around.reset();
+                }
+            });
+        }
+        below(widget, window);
+    }
+    fn below(widget: &Widget, window: &Window) {
+        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        children.for_each(|child| each(&child, window));
+    }
+    below(window.upcast_ref(), window);
+}
+
 /// The shown label or field in `widget` that says `text`.
 pub(in crate::desktop) fn labelled(widget: &Widget, text: &str) -> Option<Widget> {
     let label = widget.downcast_ref::<Label>().map(|l| l.text());

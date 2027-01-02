@@ -63,6 +63,12 @@ fn an_alert_shows_one_picture_at_a_time() {
         .replace("commandfor", "popovertarget")
         .replace("command=\"close\"", "popovertargetaction=\"hide\"")
         .replace(" command=\"show-modal\"", "");
+    for action in ["hide", "Hide", "toggle"] {
+        let source = popover.replace(image, "");
+        let source = source.replace("action=\"hide\"", &format!("action=\"{action}\""));
+        let hides = contract::compile(&source).is_ok();
+        assert_eq!(hides, action != "toggle", "{action}");
+    }
     for (source, reason) in [
         (popover, "`image` row is not text"),
         (REPLACE.replace(image, &image.repeat(2)), "one `image`"),

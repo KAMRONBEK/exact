@@ -61,6 +61,37 @@ fn an_action_opens_and_closes_a_popover_that_the_build_can_find() {
     }
 }
 
+/// `popovertargetaction` is an enumerated attribute of HTML, whose keywords have no letter case.
+#[test]
+fn a_button_says_what_it_does_in_any_case_of_letters() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.card","name":"Card"}}"#;
+    std::fs::write(root.path().join("app.json"), manifest).unwrap();
+    for (action, commands) in [
+        ("hide", false),
+        ("Hide", false),
+        ("HIDE", false),
+        ("Show", true),
+        ("Toggle", true),
+    ] {
+        let source = format!(
+            r#"component App:
+  view:
+    column:
+      button "Open" popovertarget="card"
+      button "Act" popovertarget="card" popovertargetaction="{action}"
+      column id="card" popover="auto":
+        text "Card"
+"#
+        );
+        let plan = contract::compile(&source).unwrap();
+        assert_eq!(popover_actions(&plan), commands, "{action}");
+        if let Err(refused) = describe(root.path(), &plan, false) {
+            panic!("{action}: {refused}");
+        }
+    }
+}
+
 #[test]
 fn the_build_names_what_an_action_cannot_open() {
     for (from, to, says) in [

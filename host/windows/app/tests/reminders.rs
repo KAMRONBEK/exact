@@ -817,6 +817,20 @@ impl Pc {
         }
     }
 
+    /// Close the app, and wait until its threads have let go of this computer.
+    #[track_caller]
+    fn close(&self, page: Page) {
+        drop(page);
+        let start = Instant::now();
+        while Arc::strong_count(&self.0) > 1 {
+            assert!(
+                start.elapsed() < Duration::from_secs(20),
+                "the app still runs"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
     /// Time for the app to do something that it must not do.
     fn rest(&self) {
         std::thread::sleep(Duration::from_millis(100));
@@ -961,8 +975,7 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     click(&mut page.display, "once");
     click(&mut page.display, "each");
     pc.until("schedule", |pc| pc.waiting.len() == 31);
-    drop(page);
-    pc.rest();
+    pc.close(page);
     pc.wait_until(NOW + 2 * HOUR);
     let copies = [
         named("tea", NOW + HOUR + 5 * SECOND),
@@ -975,8 +988,7 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     pc.until("the next month", |pc| pc.waiting.len() == 30);
     pc.rest();
     assert_eq!(pc.get(|pc| pc.log.len()), 2);
-    drop(page);
-    pc.rest();
+    pc.close(page);
     // The computer is off for three mornings.
     let evening = NOW + 4 * DAY + 10 * HOUR;
     pc.off_until(evening);
@@ -987,8 +999,7 @@ fn windows_shows_reminders_of_a_closed_app_and_the_next_start_repeats_none() {
     // This run cancels what an earlier one set.
     click(&mut page.display, "clear");
     pc.until("cancel", |pc| pc.waiting.is_empty() && pc.shown.is_empty());
-    drop(page);
-    pc.rest();
+    pc.close(page);
     let page = pc.open(data.path());
     pc.rest();
     assert_eq!(pc.get(|pc| (pc.log.len(), pc.waiting.len())), (3, 0));
@@ -1041,8 +1052,7 @@ fn windows_keeps_the_next_days_while_a_toast_cannot_show() {
     pc.get(|pc| (pc.refuses.0, pc.refused) = (true, 0));
     pc.wait_until(NOW + 2 * DAY);
     pc.until("a try", |pc| pc.refused >= 2);
-    drop(page);
-    pc.rest();
+    pc.close(page);
     pc.wait_until(NOW + 3 * DAY + HOUR);
     pc.get(|pc| pc.refuses.0 = false);
     let _page = pc.open(data.path());

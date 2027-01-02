@@ -58,6 +58,9 @@ mod world;
 pub use world::{provided, Descriptor, World};
 pub mod origin;
 pub use artwork::illustration;
+use exact_core_plan::native_tables::{
+    is_popover_hide_action, is_popover_show_action, is_popover_toggle_action,
+};
 use exact_core_plan::AdmissionSite;
 use exact_plan::{BindingKind, Plan};
 use exact_schema::{NodeType, PropId, StyleId};
@@ -768,6 +771,11 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                 .and_then(|b| exact_core_plan::direct(p.code(b.expr), exact_plan::Opcode::Str))
                 .map(|id| p.str(exact_plan::StrId(id)))
         };
+        let target_action = |is: fn(&str) -> bool| {
+            let action = prop_value(PropId::Popovertargetaction);
+            let action = action.and_then(|b| exact_core_plan::literal_value(p, &b));
+            action.is_some_and(|v| v.as_str().is_some_and(is))
+        };
         let hint = presenter != Provider::Regions
             && matches!(kind, NodeType::View | NodeType::Text)
             && text(PropId::Id).is_some_and(|id| hints.contains(id))
@@ -846,10 +854,10 @@ fn admit<const MOTION: bool, const DATA: bool>(app: &mut App, p: &Plan) -> Resul
                         || prop_value(PropId::Command).is_some()))
                 || (action
                     && (!target
-                        || !literal(PropId::Popovertargetaction, "hide")
+                        || !target_action(is_popover_hide_action)
                             && !(cfg!(feature = "popover-commands")
-                                && (literal(PropId::Popovertargetaction, "show")
-                                    || literal(PropId::Popovertargetaction, "toggle")))))
+                                && (target_action(is_popover_show_action)
+                                    || target_action(is_popover_toggle_action)))))
                 || (popup && (!target || !literal(PropId::AccessibilityHasPopup, "menu")))
             {
                 return Err(panels::REPAIR.into());

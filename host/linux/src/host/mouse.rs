@@ -147,11 +147,12 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.end_hold(None)?;
         self.end_pan(None)?;
         self.pointer_leave();
+        #[cfg(feature = "status-item")]
+        self.light_press.take();
         let dialogs = self.companion.open_modals.len();
-        let popovers = self.menus.serial;
         let on_slider = |node| self.slider_at(node, x, y).is_some();
         let slides = presses && self.hit(x, y).is_some_and(on_slider);
-        // Before the press moves the focus and closes a popover.
+        // Before the press moves the focus.
         let heard = self.hear_early((x, y), at, keys)?;
         let holder = self.pointer_target(x, y, PointerHandlers::listens);
         // The engine finds a disabled element too. It hears the end, unless one inside it holds the
@@ -167,7 +168,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         let covered = self.companion.open_modals.len() > dialogs;
         // The focus stays in a dialog that a listener opened.
         if presses && !covered {
-            self.press_down(x, y, std::time::Instant::now(), popovers)?;
+            self.pointer_down(x, y)?;
         }
         // A listener disabled, hid or covered the slider.
         if slides && self.slider_position().is_none() {
@@ -389,7 +390,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     /// Neither presses anything.
     pub fn pointer_lift(
         &mut self,
-        (x, _): (f32, f32),
+        (x, y): (f32, f32),
         at: (f32, f32),
         keys: Held,
     ) -> Result<(), String> {
@@ -398,12 +399,16 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.end_lost()?;
         self.end_hold(Some((at, keys)))?;
         self.end_pan(Some(at))?;
+        #[cfg(feature = "status-item")]
+        self.end_light_press(x, y);
         self.end_slider()
     }
 
     /// The window lost the pointer. The element hears the end of its press at the last place.
     pub fn pointer_cancel(&mut self) -> Result<(), String> {
         self.pointer_leave();
+        #[cfg(feature = "status-item")]
+        self.light_press.take();
         self.end_hold(None)?;
         self.end_pan(None)
     }
