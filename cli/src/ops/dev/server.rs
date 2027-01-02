@@ -1041,10 +1041,8 @@ fn handle_connection(
         return write_text(&mut stream, 200, state.version(ios), head);
     }
     if path == "/__exact_dev/views" {
-        return match state.views.as_ref().and_then(|v| v.answer(previous)) {
-            Some(answer) => write_text(&mut stream, 200, &answer, head),
-            None => write_text(&mut stream, 404, "Not Found", head),
-        };
+        let update = state.views.as_ref().and_then(|v| v.answer(previous));
+        return write_text(&mut stream, 200, update.as_deref().unwrap_or("null"), head);
     }
     let mut resolved = resolve_request(&state, raw_target);
     let mut policy = match &mut resolved {

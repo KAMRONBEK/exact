@@ -75,7 +75,7 @@ impl<'a> From<&'a str> for ListName<'a> {
 }
 
 impl<'a> WindowReader<'a> {
-    pub(super) fn new(state: Option<&'a State>) -> Option<Self> {
+    pub(in crate::state) fn new(state: Option<&'a State>) -> Option<Self> {
         let region = state?.region.as_ref()?;
         if let Some(windows) = region.windows() {
             return Some(Self::Forest(windows));

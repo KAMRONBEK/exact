@@ -1249,3 +1249,45 @@ component Feed(name: string):
         assert!(s.target("body-b").is_some());
     }
 }
+
+#[test]
+fn saving_a_list_and_its_sibling_keeps_the_next_tab_selectable() {
+    let source = r#"component App:
+  state selected = 0
+  action pick:
+    selected = 1
+  view:
+    main navigationKey=`${selected}` navigationBack="back":
+      row role="tablist":
+        button height=24 role="tab" aria-controls="panel-a" aria-selected=(selected == 0) aria-label="A"
+        button height=24 role="tab" aria-controls="panel-b" aria-selected=(selected == 1) press=pick aria-label="B"
+      for j in [2] key=j:
+        text (j == 2 ? "Two outside" : "Other") testId="outer"
+      list height=96 virtualized=true estimated-item-height=24:
+        for i in range(100) key=i:
+          text (i == 2 ? "Two inside" : "Row") height=24 testId=`row-${i}`
+      column position="static" role="tabpanel" id="panel-a" height=12:
+        view navigationKey="0" height=12 testId="body-a"
+      column position="static" role="tabpanel" id="panel-b" height=12:
+        view navigationKey="1" height=12 testId="body-b"
+"#;
+    let mut s = panel_windows(&contract::compile(source).unwrap());
+    let saved = contract::compile(&source.replace("Two", "Second")).unwrap();
+    let links = Links {
+        regions: Some(TAB_REGIONS),
+        columns: Some(&TAB_COLUMNS),
+        ..DYNAMIC
+    };
+    s.save_presentation(
+        PlanRef::new(saved),
+        links,
+        &[exact_core::SlotId::initial(0)],
+    )
+    .unwrap();
+    for (id, label) in [("outer", "Second outside"), ("row-2", "Second inside")] {
+        assert_eq!(s.reader().get(s.target(id).unwrap()).unwrap().text, label);
+    }
+    assert_eq!(bodies(&s), [true, false]);
+    s.action(exact_plan::ActionsId(0), &[]).unwrap();
+    assert_eq!(bodies(&s), [true, true]);
+}

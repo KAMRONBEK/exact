@@ -1464,6 +1464,9 @@ impl Changes {
     }
 }
 
+#[cfg(not(exact_core_no_std))]
+mod saves;
+
 #[cfg(test)]
 #[path = "forest_tests.rs"]
 mod seeds;
