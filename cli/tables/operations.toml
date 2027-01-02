@@ -2682,8 +2682,8 @@ output = '''
   "properties": {
     "target": { "type": "string" },
     "request_server": {
-      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
-      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+      "type": "object", "required": ["path", "sha256", "places"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" }, "places": { "type": "string" } }
     },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },

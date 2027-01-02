@@ -91,6 +91,17 @@ impl Answer {
         }
     }
 
+    fn gateway(status: u16, why: &'static str, resource: Option<&str>) -> Self {
+        let refusal = match resource {
+            Some(name) => Refusal::resource(name, why),
+            None => why.into(),
+        };
+        Self {
+            status,
+            ..Self::refused(refusal)
+        }
+    }
+
     fn refused(refusal: impl Into<Refusal>) -> Self {
         let Refusal { why, cause } = refusal.into();
         Self {
@@ -493,7 +504,11 @@ impl Server {
             opened,
             routes,
             missing,
-            lang: census.lang.clone(),
+            lang: Some(
+                crate::texts::document(plan, census.lang.as_deref())
+                    .0
+                    .to_owned(),
+            ),
             scheme: census.edit_scheme,
             options: plan.facts.route_options.clone(),
             asset_urls: plan.facts.asset_urls.clone(),
@@ -549,27 +564,28 @@ impl Server {
             Policy::Shell => return None,
             Policy::Refuse(refusal) => {
                 let mut answer = Answer::refused(refusal.clone());
-                self.places.explain(&mut answer, pattern, true);
+                self.places
+                    .explain(&mut answer, pattern, true, self.lang.as_deref(), 0);
                 return Some(answer);
             }
             Policy::Render(opening, _) if opening.ask_host && resolve.is_none() => return None,
             Policy::Render(opening, css) => (opening, css),
         };
+        let request = self.request.as_ref().expect("admitted request route");
+        let plan = request.plan();
+        // The first deadline check can already need a translated page.
+        let language = plan
+            .resolve_languages(languages)
+            .filter(|_| !languages.is_empty())
+            .map(|id| plan.str(id));
         let mut failures = Vec::new();
         let result = (|| {
-            budget.check()?;
-            let request = self.request.as_ref().expect("admitted request route");
+            budget.check(None)?;
             let mut engine = request.engine(snapshot::host()).map_err(Answer::refused)?;
-            // Choose before opening. Initializers, guards and the first GET can all read t().
-            let language = engine
-                .plan()
-                .resolve_languages(languages)
-                .filter(|_| !languages.is_empty())
-                .map(|id| engine.plan().str(id).to_owned());
-            if let Some(tag) = &language {
+            if let Some(tag) = language {
                 engine
                     .try_update_host_facts(|facts| {
-                        facts.preferred_languages.push(tag.clone());
+                        facts.preferred_languages.push(tag.to_owned());
                         Ok(())
                     })
                     .map_err(Answer::refused)?;
@@ -597,10 +613,19 @@ impl Server {
                 }
             }
             let unanswered = answers.as_ref().map(|a| a.left_out.clone());
+            let mut failed = None;
             let settled = request
-                .project(&engine, &unanswered.unwrap_or_default())
+                .project_with_failure(&engine, &unanswered.unwrap_or_default(), |name| {
+                    failed = Some(name.to_owned())
+                })
                 .map_err(Answer::refused)?
-                .ok_or_else(|| Answer::error(502, "The view did not handle a failed resource"))?;
+                .ok_or_else(|| {
+                    Answer::gateway(
+                        502,
+                        "The view did not handle a failed resource",
+                        failed.as_deref(),
+                    )
+                })?;
             let document = match (shell, answers) {
                 (Some(shell), Some(answers)) => {
                     let address = (url, canonical.as_str());
@@ -610,22 +635,25 @@ impl Server {
                         &self.pages.routes,
                         address,
                         answers,
-                        language.as_deref(),
+                        language,
                     )?
                 }
-                _ => self.document(
-                    &settled,
-                    self.opened.contains(&route),
-                    atom_css,
-                    language.as_deref(),
-                )?,
+                _ => self.document(&settled, self.opened.contains(&route), atom_css, language)?,
             };
-            budget.check()?;
+            budget.check(None)?;
             Ok(document)
         })();
         let mut answer = result.unwrap_or_else(|response| response);
         answer.failures = failures;
-        self.places.explain(&mut answer, pattern, false);
+        if answer.cause.is_some() {
+            self.places.explain(
+                &mut answer,
+                pattern,
+                false,
+                non_base_language(plan, language).or(self.lang.as_deref()),
+                now().duration_since(budget.start).as_millis(),
+            );
+        }
         Some(answer)
     }
 
@@ -982,8 +1010,13 @@ fn policy(plan: &Plan, routes: &RouteTables, sample: &str, config: Option<&Prepa
     }
     let mut selected = plan.selection();
     selected.facts.route_arms = Some(arms).into();
-    if !interactive && crate::tx_opt::has_cold_interactive_handlers(&selected) {
-        return Policy::Refuse("Serve the published shell for a page with event handlers".into());
+    if !interactive {
+        if let Some(site) = crate::tx_opt::cold_interactive_handler(&selected) {
+            return Policy::Refuse(Refusal::at(
+                format!("handler:{site}"),
+                "Serve the published shell for a page with event handlers",
+            ));
+        }
     }
     for (site, axis, binding) in crate::page_scroll::offsets(&selected) {
         // Only an adopting session can place the window.

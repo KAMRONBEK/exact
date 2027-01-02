@@ -143,7 +143,8 @@ fn a_page_that_handles_no_failure_leaves_its_reason_in_the_log() {
     let page = render(&prepared(&source, None, &[]), |_| {
         Err(io::Error::other("no route to 192.0.2.7"))
     });
-    assert_eq!((page.status, page.html.as_str()), (502, ""));
+    assert_eq!(page.status, 502);
+    assert!(page.html.contains("This route cannot be served"));
     assert_eq!(page.failures, ["shelf: no route to 192.0.2.7"]);
 }
 
@@ -363,4 +364,161 @@ fn a_page_refused_while_it_settles_shows_and_logs_nothing_of_the_request() {
             }
         }
     }
+}
+
+#[test]
+fn gateway_errors_identify_the_read_without_disclosing_the_request_or_reply() {
+    let source = edit(FIXTURE, &[(r#"failed(shelf) ? "Ask in the shop" : "#, "")]);
+    let source = source.replace("stock(route.params.id)", "stock(item.name)");
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("app.contract"), source).unwrap();
+    let manifest = MANIFEST.replacen('{', r#"{"lang":"fr-CA","#, 1);
+    std::fs::write(dir.path().join("app.json"), manifest).unwrap();
+    let server = prepare(dir.path()).unwrap();
+    for (status, requests, reason) in [
+        (502, 8, "The view did not handle a failed resource"),
+        (502, LIMITS.requests, "Read request limit exceeded"),
+        (504, 8, "The request deadline expired"),
+    ] {
+        let limits = Limits { requests, ..LIMITS };
+        let start = Instant::now();
+        let now = std::sync::Mutex::new(start);
+        let fetch = |get: Get<'_>| {
+            if get.resource == "item" {
+                return response(200, r#"{"name":"reply-secret","price":40}"#);
+            }
+            // The stock is also asked for before the product is there.
+            if status == 504 && get.url.contains("reply-secret") {
+                *now.lock().unwrap() = start + LIMITS.render_timeout;
+            }
+            response(503, "reply-secret")
+        };
+        let page = server
+            .respond(
+                "/products/param-secret?token=query-secret",
+                limits,
+                fetch,
+                None,
+                || *now.lock().unwrap(),
+                true,
+            )
+            .unwrap();
+        assert_eq!(page.status, status);
+        assert!(page.html.contains("Page indisponible"), "{page:?}");
+        let mut log = Vec::new();
+        let page = page.logged(&mut log);
+        let log = String::from_utf8(log).unwrap();
+        assert_eq!(log.lines().count(), 1);
+        for part in [
+            "/products/:id",
+            &status.to_string(),
+            "shelf",
+            "app.contract:22:",
+            if status == 504 { "30000 ms" } else { "0 ms" },
+            reason,
+        ] {
+            assert!(log.contains(part), "{part}: {log}");
+        }
+        for text in [&page.html, &log] {
+            assert!(!text.contains("secret"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_scriptless_refusal_names_the_control_with_the_handler() {
+    let server = prepared(FIXTURE, None, &[]);
+    let at = FIXTURE
+        .lines()
+        .position(|l| l.contains("press=save"))
+        .unwrap();
+    let page =
+        render_compiled(&server, "/products/7", LIMITS, |_| -> Response { panic!() }).unwrap();
+    let log = page.log.unwrap();
+    assert!(
+        log.contains(&format!("app.contract:{}:", at + 1)) && log.contains("/products/:id"),
+        "{log}"
+    );
+}
+
+#[test]
+fn a_deadline_without_a_declaration_names_the_root_instance() {
+    let source = r#"routes nav:
+  shop "/" render=build:
+    product "/products/:id" render=request
+component App:
+  view:
+    Child()
+component Child():
+  view:
+    text "Shop"
+"#;
+    let limits = Limits {
+        render_timeout: Duration::ZERO,
+        ..LIMITS
+    };
+    // No read has started when the time is up, so none is to blame.
+    for (source, interactive) in [(source, false), (FIXTURE, true)] {
+        let server = prepared(source, None, &[]);
+        let page = server
+            .respond(
+                "/products/7",
+                limits,
+                |_: Get<'_>| -> Response { panic!() },
+                None,
+                Instant::now,
+                interactive,
+            )
+            .unwrap();
+        assert_eq!(page.status, 504);
+        let log = page.log.unwrap();
+        assert!(log.contains(" ms: component App: "), "{log}");
+    }
+}
+
+#[test]
+fn the_first_unhandled_declaration_wins_when_the_second_fails_first() {
+    let source = edit(FIXTURE, &[(r#"failed(shelf) ? "Ask in the shop" : "#, "")]);
+    let server = prepared(&source, None, &[]);
+    // Release the first read only after the server consumes the second 503.
+    struct Body(Option<std::sync::mpsc::Sender<()>>);
+    impl io::Read for Body {
+        fn read(&mut self, _: &mut [u8]) -> io::Result<usize> {
+            Ok(0)
+        }
+    }
+    impl Drop for Body {
+        fn drop(&mut self) {
+            if let Some(done) = &self.0 {
+                let _ = done.send(());
+            }
+        }
+    }
+    let (done, wait) = std::sync::mpsc::channel();
+    let wait = std::sync::Mutex::new(wait);
+    let page = render_interactive(&server, "/products/7", LIMITS, |get| {
+        let body = match get.resource {
+            "item" => {
+                wait.lock()
+                    .unwrap()
+                    .recv_timeout(LIMITS.fetch_timeout)
+                    .unwrap();
+                Body(None)
+            }
+            "shelf" => Body(Some(done.clone())),
+            name => panic!("unexpected read {name}"),
+        };
+        Ok(Upstream {
+            status: 503,
+            headers: vec![],
+            body,
+        })
+    })
+    .unwrap();
+    assert_eq!(page.status, 502);
+    let log = page.log.unwrap();
+    assert!(
+        log.contains("resource item") && log.contains("app.contract:21:"),
+        "{log}"
+    );
 }

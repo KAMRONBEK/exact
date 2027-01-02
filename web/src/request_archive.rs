@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, io::Write};
 
-const VERSION: &str = concat!("exact-request-5/", env!("CARGO_PKG_VERSION"));
+const VERSION: &str = concat!("exact-request-6/", env!("CARGO_PKG_VERSION"));
 
 /// Publish a release with a private request server beside the output directory.
 /// Pass the returned `result.request_server.sha256` to [`load_public`] through trusted
@@ -91,7 +91,9 @@ pub(crate) struct Archive {
     plan: String,
     public: BTreeSet<String>,
     pages: Pages,
+    #[serde(skip)]
     places: Places,
+    places_sha256: String,
     options: crate::routes::codec::Options,
     #[serde(skip_serializing_if = "Option::is_none")]
     drawings: Option<crate::drawing::Drawings>,
@@ -309,6 +311,7 @@ impl Server {
                 .clone(),
             pages: self.pages,
             places: self.places,
+            places_sha256: String::new(),
             options: self.options,
             drawings: drawings.enabled().then_some(drawings),
             app_module,
@@ -353,6 +356,7 @@ impl Server {
 
 pub(crate) struct Staged {
     file: tempfile::TempPath,
+    places: tempfile::TempPath,
     path: String,
     sha256: String,
 }
@@ -360,11 +364,14 @@ pub(crate) struct Staged {
 impl Staged {
     pub(crate) fn publish(mut self, outcome: &mut exact_op::Outcome) {
         self.file.disable_cleanup(true);
+        self.places.disable_cleanup(true);
+        outcome.text += &format!("\nPrivate source locations {}", self.places.display());
         outcome.text += &format!(
             "\nPrivate request server {}\nSHA-256 {}",
             self.path, self.sha256
         );
-        outcome.result["request_server"] = json!({"path": self.path, "sha256": self.sha256});
+        outcome.result["request_server"] =
+            json!({"path": self.path, "sha256": self.sha256, "places": self.places.to_path_buf()});
     }
 }
 
@@ -376,7 +383,9 @@ impl Archive {
         files: &BTreeMap<String, Vec<u8>>,
     ) -> Result<Staged, Box<Diagnostic>> {
         self.files.clone_from(digests);
-        let write = || -> io::Result<_> {
+        let mut write = || -> io::Result<_> {
+            let locations = serde_json::to_vec(&self.places)?;
+            self.places_sha256 = digest(&locations);
             let bytes = serde_json::to_vec(&self)?;
             // Each build owns its file until the site is published. Identical releases can overlap.
             let mut temp = tempfile::Builder::new()
@@ -388,9 +397,16 @@ impl Archive {
                 .to_str()
                 .ok_or_else(|| io::Error::other("the private file path is not UTF-8"))?
                 .to_owned();
+            let mut places = tempfile::Builder::new()
+                .prefix(temp.path().file_stem().unwrap())
+                .rand_bytes(0)
+                .suffix(".places")
+                .tempfile_in(parent)?;
+            places.write_all(&locations)?;
             temp.write_all(&bytes)?;
             Ok(Staged {
                 file: temp.into_temp_path(),
+                places: places.into_temp_path(),
                 path,
                 sha256: digest(&bytes),
             })
@@ -484,7 +500,7 @@ fn read_archive(private: &Path, sha256: &str) -> Result<Archive, String> {
             "The private request server changed. Restore the file with the build's SHA-256.".into(),
         );
     }
-    let archive: Archive = serde_json::from_slice(&bytes)
+    let mut archive: Archive = serde_json::from_slice(&bytes)
         .map_err(|_| "Invalid request server. Rebuild it with this version of Exact.")?;
     if archive.version != VERSION {
         return Err(
@@ -492,7 +508,19 @@ fn read_archive(private: &Path, sha256: &str) -> Result<Archive, String> {
                 .into(),
         );
     }
+    archive.places.external = Some((
+        private.with_extension("places"),
+        archive.places_sha256.clone(),
+    ));
     Ok(archive)
+}
+
+pub(super) fn read_places(path: &Path, pin: &str) -> Option<Places> {
+    let bytes = fs::read(path).ok()?;
+    if digest(&bytes) != pin {
+        return None;
+    }
+    serde_json::from_slice(&bytes).ok()
 }
 
 fn restore(

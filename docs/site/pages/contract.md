@@ -1945,6 +1945,14 @@ In a component’s `requires` and properties, `item is Ok` tests whether the req
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
 
+On a [page rendered for a request](../../@main/web/REFERENCE.md#request-rendering), handle a failed read in the visible view to keep the page status. For example, a shop can still show the product when the stock check fails.
+
+```text
+text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`
+```
+
+Without a handler, the server returns 502. A work or byte limit also returns 502, and a render deadline returns 504. Visitors get a short error page. Check standard error for the route pattern, status, elapsed time and, when a read caused the error, the resource and its declaration. The line omits parameter values, query strings, headers and replies.
+
 If an argument contains `NaN` or infinity, even inside a record or list, Exact fails just that read. A header value containing a line break or a zero byte has the same effect. Exact sends no request and makes no call to the app. The rest of the turn runs. `failed(item)` is true, `pending(item)` is false and `failure(item)` gives code `error`. The failure message names the source and the problem without printing the header value. The browser logs it to the console. A Rust host can read it in `CoreEngine::failed_resources()` or, when rendering a web request, in `answer.failures`.
 
 Here `0 / 0` gives `NaN`. Press **Count** to see the count change while the read stays failed. Press **Correct** to give `lookup` a valid argument and start the first GET. In an app where zero means the input is missing, add `when divisor != 0` to wait for it.

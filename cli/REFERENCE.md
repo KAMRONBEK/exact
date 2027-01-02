@@ -5700,13 +5700,17 @@ Its result, when it passes:
         "path": {
           "type": "string"
         },
+        "places": {
+          "type": "string"
+        },
         "sha256": {
           "type": "string"
         }
       },
       "required": [
         "path",
-        "sha256"
+        "sha256",
+        "places"
       ],
       "type": "object"
     },
