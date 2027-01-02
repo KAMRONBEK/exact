@@ -4,9 +4,10 @@ import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
 import {join, resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {chromium,firefox,webkit} from 'playwright-core';
+import {webPublisher} from './support/browser.mjs';
 
 const root = resolve(import.meta.dir, '../..');
-const exact = process.env.EXACT_BIN || join(root, 'target/debug/exact');
+const exact = webPublisher(process.env.EXACT_WEB_PUBLISHER);
 const fixture=join(root,'apps/notes/fixtures/local');
 const source = readFileSync(join(fixture, 'app.contract'), 'utf8');
 const manifest=JSON.parse(readFileSync(join(fixture,'app.json')));
