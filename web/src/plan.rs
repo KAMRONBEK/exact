@@ -519,6 +519,7 @@ impl Facts {
     }
 
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        self.view.analysis.decoded.share();
         crate::route_documents::worker_inputs!(
             self,
             replies,

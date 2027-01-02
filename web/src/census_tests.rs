@@ -72,6 +72,7 @@ pub(crate) struct PublicationWork {
     pub(crate) route_binding_visits: std::cell::Cell<usize>,
     pub(crate) url_subject_visits: std::cell::Cell<usize>,
     pub(crate) viewport_analyses: std::cell::Cell<usize>,
+    pub(crate) decoded_locks: std::cell::Cell<usize>,
     pub(crate) input_body_decodes: std::cell::Cell<usize>,
     pub(crate) input_verdicts: std::cell::Cell<usize>,
     /// The nodes, action bodies and records read for what the pages share.
