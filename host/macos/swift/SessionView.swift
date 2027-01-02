@@ -1266,7 +1266,7 @@ final class SessionView: SessionViewBase {
             return timed { scriptAppScroll(self, id, offset) }
           case "scroll-settle": return scriptAppScrollSettle(self, id)
           case "contextmenu":
-            guard let view = views[id] else { return false }
+            guard let view = mountedMacView(self, id) else { return false }
             let mid = NSPoint(x: view.bounds.midX, y: view.bounds.midY)
             return triggerContextMenu(for: id, at: view.convert(mid, to: self))
           default: return false
