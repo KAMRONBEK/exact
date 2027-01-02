@@ -658,3 +658,35 @@ fn dev_preflight_requires_initialize_before_notifications_initialized_and_reject
     .unwrap();
     assert_eq!(bad_max_bytes["error"]["code"], -32602);
 }
+
+#[test]
+fn a_call_without_arguments_is_a_call_with_none() {
+    let tmp = TempDir::new("no-arguments");
+    fs::write(
+        tmp.path().join("app.contract"),
+        "component App\n  view\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let mut session = init_session(tmp.path());
+    let mut call = |params: Value| -> Value {
+        let req = json!({ "jsonrpc": "2.0", "id": 2, "method": "tools/call", "params": params });
+        serde_json::from_str(&session.handle_line(&req.to_string()).unwrap()).unwrap()
+    };
+
+    let listed = call(json!({ "name": "list_contract_files" }));
+    assert_eq!(
+        listed["result"]["structuredContent"]["files"],
+        json!(["app.contract"])
+    );
+    let checked = call(json!({ "name": "check" }));
+    assert_eq!(checked["result"]["structuredContent"]["ok"], true);
+
+    let missing = call(json!({ "name": "check_source" }));
+    assert_eq!(missing["error"]["code"], -32602);
+    assert_eq!(missing["error"]["message"], "`path` must be a string");
+
+    for arguments in [json!(null), json!([]), json!("app.contract")] {
+        let refused = call(json!({ "name": "check", "arguments": arguments }));
+        assert_eq!(refused["error"]["code"], -32602, "{arguments}");
+    }
+}

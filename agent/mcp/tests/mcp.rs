@@ -420,6 +420,43 @@ fn seeded_constant_tool_surface_and_bounded_describe() {
 }
 
 #[test]
+fn a_call_without_arguments_names_the_parameter_the_tool_needs() {
+    let policy = OwnedDelegationPolicy {
+        ceiling: EffectCeiling::RequireReceiptForWrites,
+        allowed_collections: None,
+        max_changed_rows: 1,
+        max_changed_fields: 1,
+    };
+    let mut session = McpSession::new(test_manifest(), policy, "agent", InMemoryHost::default());
+    init(&mut session);
+    let mut refusal = |params: Value| {
+        let reply = rpc(
+            &mut session,
+            json!({"jsonrpc":"2.0", "id":2, "method":"tools/call", "params":params}),
+        );
+        assert_eq!(reply["error"]["code"], -32602, "{reply}");
+        reply["error"]["message"].as_str().unwrap().to_owned()
+    };
+
+    for (tool, needs) in [
+        ("describe", "string `scope`"),
+        ("probe", "array `candidates`"),
+        ("dry_run", "string `operation`"),
+        ("invoke", "string `operation`"),
+        ("query", "string `query`"),
+    ] {
+        assert_eq!(
+            refusal(json!({"name": tool})),
+            format!("{tool} requires {needs}")
+        );
+    }
+    assert_eq!(
+        refusal(json!({"name": "describe", "arguments": null})),
+        "tools/call `arguments` must be an object"
+    );
+}
+
+#[test]
 fn seeded_invoke_refuses_drifted_receipt_and_preserves_store() {
     let mut host = InMemoryHost::default();
     host.seed_note("n1", "Draft", "open");

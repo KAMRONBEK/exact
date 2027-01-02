@@ -1,6 +1,8 @@
 //! Progressive-discovery MCP tool dispatcher (`describe`, `probe`, `dry_run`, `invoke`, `query`)
 //! and shared value/URL helpers (LLP 1213.002, LLP 1216.000, LLP 1216.001).
 
+use std::borrow::Cow;
+
 use exact_operation::form::Type;
 use exact_operation::{
     dry_run_authorized_with_nonce, probe_affordances_with_nonce, Affordance, Candidate,
@@ -75,17 +77,8 @@ impl<H: OperationHost> McpSession<H> {
             }));
         }
 
-        let Some(obj) = params.as_object() else {
-            return Err((-32602, "tools/call requires an object params".into()));
-        };
-        let Some(name) = obj.get("name").and_then(Value::as_str) else {
-            return Err((-32602, "tools/call requires string `name`".into()));
-        };
-        let args = match obj.get("arguments") {
-            Some(Value::Object(map)) => map,
-            None => return Err((-32602, "tools/call requires object `arguments`".into())),
-            _ => return Err((-32602, "tools/call `arguments` must be an object".into())),
-        };
+        let (name, args) = tool_call(params)?;
+        let args = args.as_ref();
 
         let (payload, is_error) = match name {
             "describe" => self.tool_describe(args)?,
@@ -572,6 +565,25 @@ impl<H: OperationHost> McpSession<H> {
             }
         }
     }
+}
+
+/// The tool name and arguments of a `tools/call`.
+type ToolCall<'a> = (&'a str, Cow<'a, Map<String, Value>>);
+
+/// Reads a `tools/call`. MCP lets the caller omit `arguments`.
+pub(crate) fn tool_call(params: &Value) -> Result<ToolCall<'_>, (i32, String)> {
+    let Some(obj) = params.as_object() else {
+        return Err((-32602, "tools/call requires an object params".into()));
+    };
+    let Some(name) = obj.get("name").and_then(Value::as_str) else {
+        return Err((-32602, "tools/call requires string `name`".into()));
+    };
+    let args = match obj.get("arguments") {
+        Some(Value::Object(map)) => Cow::Borrowed(map),
+        None => Cow::Owned(Map::new()),
+        _ => return Err((-32602, "tools/call `arguments` must be an object".into())),
+    };
+    Ok((name, args))
 }
 
 pub(crate) fn parse_max_bytes(raw: Option<&Value>, tool: &str) -> Result<usize, (i32, String)> {
