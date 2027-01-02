@@ -869,15 +869,12 @@ impl Worker {
                 |s, _| turns.settle(s.engine.as_mut().unwrap(), hook),
                 actor::session_calls,
             )?;
-            if const { Interim::FENCED_SENDS || cfg!(exact_live_queries) } {
-                let loaded = session.engine()?;
-                _worker.check_batch(
-                    loaded,
-                    |s| &mut s.engine,
-                    |s, _| turns.settle(s, hook),
-                    &mut calls,
-                );
-            }
+            _worker.check_batch(
+                session.engine()?,
+                |s| &mut s.engine,
+                |s, _| turns.settle(s, hook),
+                &mut calls,
+            );
             Ok(calls)
         })
     }
@@ -1121,9 +1118,7 @@ pub unsafe fn exchange_origin_calls<T>(
             let mut next = next;
             next(state)?
         };
-        if Interim::FENCED_SENDS {
-            worker.check_batch(state, engine, settle, &mut calls);
-        }
+        worker.check_batch(state, engine, settle, &mut calls);
         Ok(calls)
     })
 }

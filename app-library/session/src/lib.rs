@@ -670,7 +670,7 @@ impl<Cap> Libraries<Cap> {
     }
 
     /// Drops the calls that `live` refuses, which also stops their requests.
-    pub fn retain(&mut self, live: impl Fn(&Cap) -> bool) {
+    pub fn retain(&mut self, mut live: impl FnMut(&Cap) -> bool) {
         self.failed.retain(|(cap, _)| live(cap));
         let mut dropped_tickets = Vec::new();
         for (ticket, (owner, id, _)) in self.asked.extract_if(.., |_, (_, _, cap)| !live(cap)) {

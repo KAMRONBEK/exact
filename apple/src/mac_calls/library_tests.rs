@@ -434,6 +434,53 @@ fn two_sessions_of_one_library_share_no_state() {
 }
 
 #[test]
+fn a_superseded_call_never_reaches_the_library() {
+    let starts = [false, true].map(|origin| {
+        let mut window = Window::open(
+            r#"component App:
+  state n = 1
+  resource seen = count(n) as shape number
+  action next:
+    n = 2
+  view:
+    column:
+      button "Next" press=next testId="next"
+      text seen.toString()
+"#,
+        );
+        crate::tests::pressed(&mut window.session, "next");
+        if origin {
+            // SAFETY: the window owns the worker and session.
+            unsafe {
+                exchange_origin_calls(
+                    window.worker,
+                    &mut window.session,
+                    false,
+                    |s| &mut s.engine().unwrap().engine,
+                    |s, _| s.settler()(s.engine().unwrap()),
+                    |s| s.ordinary_calls(),
+                )
+                .unwrap();
+            }
+        } else {
+            window.pump();
+        }
+        while !window
+            .session
+            .engine()
+            .unwrap()
+            .engine
+            .resource_is_current("seen")
+        {
+            window.wakes.recv_timeout(Duration::from_secs(10)).unwrap();
+            window.pump();
+        }
+        window.value("seen").unwrap()
+    });
+    assert_eq!(starts, [NUMBER(1.), NUMBER(1.)]);
+}
+
+#[test]
 fn a_call_that_the_session_dropped_is_no_longer_waited_for() {
     let mut window = Window::open(
         r#"component App:

@@ -100,6 +100,15 @@ impl Libraries {
         self.inner.take(&mut compiled, |pending| pending.id);
     }
 
+    pub fn retain(&mut self, mut live: impl FnMut(&DoorCapability) -> bool) {
+        self.inner.retain(|pending| live(&pending.capability));
+    }
+
+    #[cfg(test)]
+    pub fn active(&self) -> usize {
+        self.inner.iter_active_call_ids().count()
+    }
+
     pub fn answers(&mut self) -> Vec<(DoorCapability, Reply)> {
         let mut answers: Vec<_> = self
             .inner

@@ -1128,3 +1128,85 @@ fn compiled_replies_follow_their_window_and_login() {
         }
     }
 }
+
+#[cfg(exact_app_library)]
+#[test]
+fn compiled_calls_retire_with_their_window_or_ticket() {
+    use exact_app::__private::{Answer, Answering, App as Library, RawTable, Value};
+    use exact_app::abi;
+
+    #[derive(Default)]
+    struct Held {
+        started: std::cell::Cell<u32>,
+        pending: std::rc::Rc<()>,
+    }
+    impl Library for Held {
+        fn call(self: std::rc::Rc<Self>, _: &str, args: Vec<Value>, _: Vec<RawTable>) -> Answering {
+            self.started.set(self.started.get() + 1);
+            Box::pin(async move {
+                if matches!(&args[0], Value::Text(s) if s == "wait") {
+                    let _held = self.pending.clone();
+                    return std::future::pending().await;
+                }
+                let pending = std::rc::Rc::strong_count(&self.pending) - 1;
+                let counts = format!("{} started, {pending} pending", self.started.get());
+                Ok(Answer::Value(Value::Text(counts)))
+            })
+        }
+    }
+    extern "C" fn held(_: *const abi::Platform) -> *const abi::Library {
+        Box::leak(Box::new(exact_app::__private::library::<Held>(
+            exact_app::__private::exports(&["caption"]),
+            &[],
+        )))
+    }
+
+    let world = World::local().with(true, &[
+        ("  action typeDraft", r#"  resource preview = caption(draftText) when draftText != "" as shape string else empty()
+"#),
+        ("        button \"Sign out\"", "        text preview\n"),
+    ]);
+    let mut app = App::launch(&world);
+    let ready = Arc::new(Signal::default());
+    let signal = ready.clone();
+    let wake: Arc<dyn Fn() + Send + Sync> = Arc::new(move || signal.ring());
+    app.origin.libraries = crate::app_code::Libraries::new(wake.clone());
+    let libraries = crate::app_code::AppLibraries::linked(&[held], "");
+    unsafe { app.origin.libraries.install(&libraries).unwrap() };
+    app.carrier.pick("acct-a");
+    app.press(A, "sign-in");
+    post(app.engine(A), "draft", Some("wait"));
+    post(app.engine(A), "draft", Some(""));
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 0);
+
+    for id in [A, B] {
+        post(app.engine(id), "draft", Some("wait"));
+    }
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 2);
+    app.close(A);
+    assert_eq!(app.origin.libraries.active(), 1);
+    post(app.engine(B), "draft", Some(""));
+    app.turn();
+    assert_eq!(app.origin.libraries.active(), 0);
+
+    let reply = |app: &mut App, draft| {
+        let seen = ready.count();
+        post(app.engine(B), "draft", Some(draft));
+        app.turn();
+        ready.after(seen, Instant::now() + Duration::from_secs(10));
+        assert!(ready.count() > seen);
+    };
+    reply(&mut app, "probe");
+    app.turn();
+    assert_eq!(
+        app.engine(B).resource("preview").unwrap().as_str(),
+        Some("3 started, 0 pending")
+    );
+
+    reply(&mut app, "answer");
+    let stale = app.origin.stale();
+    app.close(B);
+    assert_eq!(app.origin.stale(), stale + 1);
+}
