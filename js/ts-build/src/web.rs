@@ -89,8 +89,8 @@ pub enum Factory {
     Page,
     /// One instance per login.
     Login,
-    /// The instance that `dataActor` keeps, and others. The page gives the first one the host of
-    /// `exact-actor.mjs`, whose names `WebSocket` and `setTimeout` replace the browser's.
+    /// The instance that `dataActor` keeps, and others. The page gives the first one a host
+    /// that checks calls to `WebSocket`, `setTimeout` and `fetch` against the client's lifetime.
     Client,
 }
 
@@ -468,7 +468,11 @@ fn emit(
         fs::write(stage.join(entry), source)?;
         banner += "export async function create(__exactLogin){";
         if factory == Factory::Client {
-            fs::write(stage.join(ACTOR_GLOBALS), include_str!("exact-actor.mjs"))?;
+            let globals = concat!(
+                include_str!("exact-actor.mjs"),
+                include_str!("exact-actor-fetch.mjs")
+            );
+            fs::write(stage.join(ACTOR_GLOBALS), globals)?;
             bindings.inject.push(ACTOR_GLOBALS);
             banner += "const __exact_turn_host=__exactLogin.host;";
         }

@@ -49,6 +49,7 @@ pub(crate) fn runtime(plan: &Plan, census: &crate::census::Census) -> String {
     let share = optional(!shared.is_empty(), || {
         let fails = crate::media::reads_level(plan);
         let source = select_template(include_str!("../shared-streams.js"), "fails", fails);
+        let source = select_template(&source, "slide", plan.facts.route_options.slide);
         init.push_str(&crate::events::compact_script(&source));
         let open = "$modReady.then(h=>h.call(ext,op,args,signal,command,take))".into();
         // A test can answer the call while any of its readers waits.
@@ -232,6 +233,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         true => "{}",
         false => "moduleEvents",
     };
+    let settle = crate::routes::slide::settle(plan);
     // The page can retire during the import, before it can cancel a local preload.
     let retired = pick(
         m.loaders.keys().any(|id| id.starts_with("local/")),
@@ -243,7 +245,7 @@ fn module_host(plan: &Plan, census: &crate::census::Census) -> String {
         "let $modHost=null;const $modReady=Promise.resolve().then(()=>import({host_url})).then(m=>{{const pinned=m.pinned;$modHost=m.modules({{}},{{{bound}}},{views},{events},{{configs:{configs},grants:{grants}{login}{page_sources}}});{retired}$modHost(r);return $modHost;}});\
         {command}\
         function moduleRequest(ext,op,args){{return {{module:[ext,op],args}};}}\
-        function moduleSample(entry,v){{const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
+        function moduleSample(entry,v){{{settle}const row=resources[entry.resource];if(hidden||entry.status!=='Pending'||row?.active!==entry)throw Error('module-cancelled');\
         {sample}{view_helpers}{picker}"
     )
 }

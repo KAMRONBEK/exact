@@ -3,6 +3,8 @@
 
 use exact_linux;
 
+#[path = "app_code/process.rs"]
+mod process;
 #[path = "app_code/step5c.rs"]
 mod step5c;
 #[path = "app_code/suite.rs"]

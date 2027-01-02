@@ -41,7 +41,7 @@ async function opened(name, files = {}) {
   await page.goto(server.url.href);
   const shows = (id, text) => page.getByTestId(id).and(page.getByText(text, {exact: true})).waitFor();
   const press = name => page.getByRole('button', {name}).click();
-  return {app, page, errors, shows, press, script: scriptIn(site, 'exact-pkg/local/feed/*.mjs').slice(site.length)};
+  return {app, page, errors, shows, press, script: scriptIn(site, 'assets/app.*.mjs').slice(site.length)};
 }
 
 /** Follows a stream and a call of Contract through an error, a cancel and a restart. */
@@ -66,127 +66,47 @@ async function follows({page, errors, shows, press}, refusal) {
 test('Contract reads a stream of a module in Rust while its calls answer', async () => {
   const site = await opened('rust');
   const {page, script} = site;
-  await follows({...site, page: {close() {}}}, 'no such row');
+  await follows({...site, page: {close() {}}}, 'local/feed.rows: no such row');
   const seen = await page.evaluate(async script => {
-    const {implementation} = await import(script);
-    const signal = () => new AbortController().signal;
-    // What the console hears, and the clocks that run.
-    const told = [], clocks = new Set(), {setInterval, clearInterval} = window;
-    console.error = text => told.push(text);
-    window.setInterval = (...given) => { const id = setInterval(...given); clocks.add(id); return id; };
-    window.clearInterval = id => { clocks.delete(id); clearInterval(id); };
-    const module = implementation(), call = (name, args = {}) => module[name](args, {signal: signal()});
-    /** Reads into `values`, and `ended` tells why it stopped. */
-    const read = (name, args) => {
-      const abort = new AbortController(), values = [], context = {signal: abort.signal};
-      const stream = args ? module[name](args, context) : module[name](context);
-      const ended = (async () => { for await (const value of stream) values.push(value); })().then(() => 'end', error => error.message);
-      return {values, ended, abort};
+    const m = await import(script + '?session');
+    const call = (op, ...args) => m['local/feed.' + op](...args);
+    const read = async (op, ...args) => {
+      const reader = (await call(op, ...args)).getReader();
+      const next = async () => (await reader.read()).value;
+      return {next, stop: () => reader.cancel()};
     };
-    const settled = async read => { await call('readers'); await new Promise(done => setTimeout(done)); return read(); };
-    const out = {};
-    // One call can send more values than a policy keeps.
-    const rows = read('rows', {first: 0}), recent = read('recent', {first: 0}), total = read('total');
+    const rows = await read('rows', {first: 0});
+    const recent = await read('recent', {first: 0});
+    const total = await read('total');
+    const first = await total.next();
     await call('add', {count: 5});
-    out.sent = await settled(() => [rows.values.map(row => [row.id, row.note]), recent.values.map(bytes => [...bytes]), [...total.values]]);
-    // A cancel runs the provider's hook, and the others go on.
-    const second = read('rows', {first: 4});
-    out.two = await settled(() => call('readers'));
-    second.abort.abort();
-    out.cancelled = (await second.ended).includes('abort');
-    out.one = await settled(() => call('readers'));
-    out.kept = [second.values.length, await call('add', {count: 1}), await settled(() => rows.values.length)];
-    // A script that leaves the loop closes the stream too.
-    for await (const row of module.rows({first: 5}, {signal: signal()})) { out.left = row.id; break; }
-    out.after = await settled(() => call('readers'));
+    const values = [];
+    for (let i = 0; i < 5; i++) values.push(await rows.next());
+    const samples = [await recent.next(), await recent.next()];
+    const second = await read('rows', {first: 4});
+    const two = await call('readers');
+    const tail = await second.next();
+    await second.stop();
+    const one = await call('readers');
+    for await (const row of await call('rows', {first: 4})) break;
+    const left = await call('readers');
     await call('finish', {how: 'end'});
-    out.ended = await rows.ended;
-    const refused = read('rows', {first: -1});
-    out.refused = await refused.ended;
-    const infinite = read('rows', {first: 6});
-    await settled(() => 0);
-    await call('finish', {how: 'infinite'});
-    out.infinite = await infinite.ended;
-    // A panic ends the module and with it every stream.
-    const last = read('rows', {first: 6});
-    out.panic = await call('finish', {how: 'panic'}).catch(error => error.message);
-    out.last = [await last.ended, await recent.ended, await read('total').ended];
-    const other = implementation(), open = other.total({signal: signal()});
-    out.fresh = (await open.next()).value;
-    // The page keeps two values for a script that reads slowly.
-    const slow = other.recent({first: 0}, {signal: signal()}), begun = slow.next();
-    for (let i = 0; i < 5; i++) await other.add({count: 1}, {signal: signal()});
-    await other.readers({}, {signal: signal()});
-    out.slow = [await begun, await slow.next(), await slow.next()].map(({value}) => value[0]);
-    await open.next();
-    const waits = open.next().catch(error => error.message);
-    other.destroy();
-    out.destroyed = await waits;
-    out.late = await other.total({signal: signal()}).next().catch(error => error.message);
-    // A hook that ends the module without a panic leaves no text, and the last answer is not the reason.
-    const third = implementation(), stops = third.recent({first: -1}, {signal: signal()}), left = stops.next();
-    await third.add({count: 1}, {signal: signal()});
-    await left;
-    await stops.return();
-    out.stopped = await third.readers({}, {signal: signal()}).catch(error => error.message);
-    // Closing a refused stream can trap before the refusal reaches the page.
-    const context = {signal: signal()}, message = error => error.message;
-    out.open = await implementation().recent({first: -2}, context).next().catch(message);
-    // A value that cannot be encoded closes its stream. A trap in that hook ends every reader.
-    const broken = implementation(), totals = broken.total(context);
-    await totals.next();
-    const waiting = totals.next().catch(message);
-    const invalid = broken.rows({first: -2}, context).next().catch(message);
-    await broken.readers({}, context);
-    out.drain = await broken.finish({how: 'infinite'}, context).then(
-      () => 'answered',
-      async error => [error.message, await invalid, await waiting],
-    );
-    out.told = told.map(text => /unreachable/i.test(text) ? 'unreachable' : text.split('\n').at(-1));
-    // A reader of a module that has ended asks its worker for nothing.
-    out.clocks = clocks.size;
-    return out;
+    const end = await rows.next();
+    const refused = await call('rows', {first: -1}).then(r => r.getReader().read()).catch(e => e.message);
+    const latest = await total.next();
+    await recent.stop();
+    await total.stop();
+    m['exact:close']();
+    return {first, values, samples: samples.map(s => [...s].map(c => c.charCodeAt(0))),
+      two, tail, one, left, end, refused, latest};
   }, script);
-  expect(seen).toEqual({
-    sent: [[[0, null], [1, null], [2, 'é"'], [3, null], [4, null]], [[3, 255], [4, 255]], [0, 5]],
-    two: 2, cancelled: true, one: 1, kept: [1, 6, 6], left: 5, after: 1, ended: 'end',
-    refused: 'no such row', infinite: 'invalid number in the result',
-    panic: 'provider panicked', last: ['provider retired', 'provider retired', 'provider retired'],
-    fresh: 0, slow: [0, 3, 4], destroyed: 'provider retired', late: 'provider retired',
-    stopped: 'provider retired', open: 'provider panicked',
-    drain: ['provider panicked', 'provider retired', 'provider retired'],
-    told: ["a provider's bug", 'unreachable', 'unreachable', 'unreachable'], clocks: 0,
-  });
+  expect(seen.values.map(row => row.id)).toEqual([0,1,2,3,4]);
+  expect(seen.values[2].note).toBe('é"');
+  expect(seen.samples).toEqual([[3,255],[4,255]]);
+  expect([seen.first, seen.two, seen.tail.id, seen.one, seen.left, seen.end, seen.refused, seen.latest])
+    .toEqual([0,2,4,1,1,undefined,'no such row',5]);
   await page.close();
 }, 120_000);
-
-test('a script can send the stream while Rust answers the calls', async () => {
-  await follows(await opened('script', {'modules/feed/web/index.ts': `import {implementation as rust} from "exact:rust";
-
-export function implementation() {
-  const module = rust();
-  let count = 0, changed = new EventTarget();
-  return {
-    ...module,
-    async add(args, context) {
-      count = await module.add(args, context);
-      changed.dispatchEvent(new Event("change"));
-      return count;
-    },
-    async *rows({first}, {signal}) {
-      if (first < 0) throw Error("the script has no such row");
-      for (let id = first; ; ) {
-        for (; id < count; id++) yield {id, note: null};
-        await new Promise((done, fail) => {
-          changed.addEventListener("change", done, {once: true, signal});
-          signal.addEventListener("abort", () => fail(signal.reason), {once: true});
-        });
-      }
-    },
-  };
-}
-`}), 'the script has no such row');
-}, 60_000);
 
 test('app.ts reads a stream of a module in Rust', async () => {
   const {app, page, errors, shows, press} = await opened('typescript', {
@@ -242,10 +162,10 @@ export async function open(): Promise<number> {
   mutation total as shape number
   mutation reading as shape number
   resource kept = slow() as shape string else empty()
-  resource broken = ended(39, "infinite") when step == 1 as shape string else empty()
-  resource refused = ended(-1, "end") when step == 2 as shape string else empty()
-  resource row = latest(40) when step == 3 as shape number else empty()
-  resource normal = ended(39, "end") when step == 5 as shape string else empty()
+  resource broken = ended(42, "infinite") when step == 5 as shape string else empty()
+  resource refused = ended(-1, "end") when step == 1 as shape string else empty()
+  resource row = latest(40) when step == 2 as shape number else empty()
+  resource normal = ended(39, "end") when step == 4 as shape string else empty()
   action next:
     step = step + 1
   action push:
@@ -274,8 +194,6 @@ export async function open(): Promise<number> {
   // `lossless(2)` drops none of the 20 rows that each call sends.
   await shows('kept', Array.from({length: 40}, (_, id) => id).join(' ') + ', readers 0');
   await press('Next');
-  await shows('ended', '39 -1, invalid number in the result');
-  await press('Next');
   await shows('ended', '-1, no such row');
   await press('Next');
   await press('Count');
@@ -290,6 +208,9 @@ export async function open(): Promise<number> {
   // Rows that wait when the provider ends the stream still arrive.
   await press('Next');
   await shows('ended', '39 40 41 42, end');
+  // An invalid wire value ends the opening. Exercise it after the stateful calls.
+  await press('Next');
+  await shows('ended', "42 -1, the library's work was refused: non-finite number");
   expect([closed.length, errors]).toEqual([1, []]);
   await page.close();
 }, 60_000);

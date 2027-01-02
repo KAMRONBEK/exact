@@ -97,6 +97,8 @@ fn a_game_is_heard_while_it_is_shown() {
         hosted: sounding,
         hosted_with_assets: None,
         assets: None,
+        #[cfg(feature = "models")]
+        places: None,
     };
     // SAFETY: They were just baked.
     let rows = Vec::leak(vec![unsafe {

@@ -1,4 +1,6 @@
 //! Open menus and hints, and how a menu or a dialog closes.
+#[cfg(feature = "status-item")]
+use super::focus::Mount;
 #[cfg(feature = "popover-actions")]
 use super::popovers::{Page, Step};
 use super::*;
@@ -44,6 +46,15 @@ fn record_area(fields: &[Value]) -> Option<[f32; 4]> {
 fn panel(companion: &TerminalCompanion, root: u32) -> Option<&Panel> {
     let none = cfg!(all(feature = "desktop", not(feature = "context-menus")));
     (!none).then(|| companion.panel(root)).flatten()
+}
+
+/// Where a press of the pointer began. Its release can close a panel.
+#[cfg(feature = "status-item")]
+pub(super) struct LightPress {
+    /// The automatic panel that the press began in, or on whose button.
+    panel: Option<Mount>,
+    /// What had the focus before the press.
+    focus: Option<Mount>,
 }
 
 /// A menu that a button of the page opened, for a window that shows it in a menu of the system.
@@ -314,43 +325,79 @@ impl<
     }
 
     pub(super) fn last_automatic(&self) -> Option<usize> {
-        self.menus
-            .stack
-            .iter()
-            .rposition(|b| panel(&self.companion, b.root.node).is_none_or(|p| !p.manual))
+        (0..self.menus.stack.len()).rfind(|&depth| self.automatic(depth))
     }
 
-    /// A press outside keeps its own target. A button that toggles the panel does so on release.
+    fn automatic(&self, depth: usize) -> bool {
+        let root = self.menus.stack[depth].root.node;
+        panel(&self.companion, root).is_none_or(|p| !p.manual)
+    }
+
+    /// Note where a press begins. `before` had the focus until then.
     #[cfg(feature = "status-item")]
-    pub(super) fn dismiss_outside_panel(
-        &mut self,
-        x: f32,
-        y: f32,
-        before: Option<u32>,
-        popovers: u64,
-    ) {
-        let Some(depth) = self.last_automatic() else {
-            return;
+    pub(super) fn begin_light_press(&mut self, x: f32, y: f32, before: Option<u32>) {
+        self.light_press = Some(Box::new(LightPress {
+            panel: self.pressed_panel(x, y),
+            focus: before.and_then(|node| self.mount(node)),
+        }));
+    }
+
+    /// Close the automatic panels that the whole press was outside of, and say whether any
+    /// closed. This is [light dismissal] as HTML has it, so a press from a panel to the page, or the
+    /// other way round, closes nothing, and a panel that the press itself opened closes.
+    ///
+    /// [light dismissal]: https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss
+    #[cfg(feature = "status-item")]
+    pub(super) fn end_light_press(&mut self, x: f32, y: f32) -> bool {
+        let Some(press) = self.light_press.take() else {
+            return false;
         };
-        let open = self.menus.stack[depth].clone();
-        if open.command.is_some_and(|c| c.serial > popovers) {
-            return;
+        let on = self.pressed_panel(x, y);
+        if on != press.panel {
+            return false;
         }
-        let toggles = |node| self.toggles(&open, node);
-        if panel(&self.companion, open.root.node).is_none() || self.pressed.is_some_and(toggles) {
-            return;
+        let stack = &self.menus.stack;
+        // The system closes its own menus.
+        if stack
+            .iter()
+            .any(|b| panel(&self.companion, b.root.node).is_none())
+        {
+            return false;
         }
-        let inside = self.presented().is_some_and(|p| {
-            p.controls.iter().any(|c| {
-                c.covers(x.floor() as i32, y.floor() as i32) && self.menus.in_branch(depth, c.node)
-            })
-        });
-        if !inside {
-            self.dismiss_menu(depth);
-            if self.focus.is_none() {
-                self.return_panel_focus(before, &open);
-            }
+        let leads = |depth| on.is_some_and(|(root, _)| self.menus.in_branch(depth, root));
+        let Some(depth) = (0..stack.len()).find(|&i| self.automatic(i) && !leads(i)) else {
+            return false;
+        };
+        let open = stack[depth].clone();
+        self.dismiss_menu(depth);
+        if self.focus.is_none() {
+            let live = (press.focus).filter(|&(node, _)| self.mount(node) == press.focus);
+            self.return_panel_focus(live.map(|(node, _)| node), &open);
         }
+        true
+    }
+
+    /// The innermost automatic panel that holds this point, or the button there that toggles it.
+    #[cfg(feature = "status-item")]
+    fn pressed_panel(&self, x: f32, y: f32) -> Option<Mount> {
+        let stack = &self.menus.stack;
+        if stack.is_empty() {
+            return None;
+        }
+        let button = self.hit(x, y);
+        let named = button.and_then(|node| stack.iter().rposition(|b| self.toggles(b, node)));
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        let holds = || {
+            let controls = self.presented()?.controls.iter().rev();
+            let mut roots = controls.filter(|c| c.covers(x, y));
+            roots.find_map(|c| stack.iter().position(|b| b.root.node == c.node))
+        };
+        let on = stack[named.max(holds())?].root.node;
+        // A manual panel counts as the automatic one that it opened from.
+        let depth =
+            (0..stack.len()).rfind(|&i| self.automatic(i) && self.menus.in_branch(i, on))?;
+        let root = stack[depth].root;
+        Some((root.node, root.generation))
     }
 
     /// Retire a panel when its anchor leaves view, even while the panel is display:none.

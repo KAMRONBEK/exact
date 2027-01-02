@@ -4,8 +4,8 @@
 
 use crate::codegen_kotlin::{kt_enum_ident, kt_ident, kt_str};
 use crate::codegen_packages::{
-    contract_only_option, package_type_name, parse_package, upper_camel_name, ParsedPackage,
-    PkgField, WireType, PACKAGE_DECLARATIONS,
+    package_type_name, parse_package, upper_camel_name, ParsedPackage, PkgField, WireType,
+    PACKAGE_DECLARATIONS,
 };
 use crate::kotlin::{kotlinc_wasm, run_kotlinc_jvm, KotlinTools, CP_SEP};
 use crate::{cached, fingerprint, run, write_changed};
@@ -188,7 +188,7 @@ fn emit_decode_expr(ty: &WireType, expr: &str, pkg: &ParsedPackage, views_var: &
     }
 }
 
-fn emit_kotlin_data_class_header(out: &mut String, name: &str, fields: &[&PkgField]) {
+fn emit_kotlin_data_class_header(out: &mut String, name: &str, fields: &[PkgField]) {
     if fields.is_empty() {
         let _ = writeln!(out, "    class {name} {{");
         let _ = writeln!(
@@ -254,8 +254,7 @@ fn emit_kotlin_package(out: &mut String, pkg: &ParsedPackage) {
     // Shapes.
     for (shape_name, fields) in &pkg.shapes {
         let sname = kt_ident(shape_name);
-        let field_refs: Vec<&PkgField> = fields.iter().collect();
-        emit_kotlin_data_class_header(out, &sname, &field_refs);
+        emit_kotlin_data_class_header(out, &sname, fields);
 
         out.push_str("        internal fun toPkgValue(views: MutableList<ByteArray>): Value = Value.Record(listOf(\n");
         for f in fields {
@@ -297,18 +296,8 @@ fn emit_kotlin_package(out: &mut String, pkg: &ParsedPackage) {
     for op in &pkg.operations {
         let fn_name = kt_ident(&op.wire_name);
         let ret_ty = kt_wire_ty(&op.result);
-        let visible_opts: Vec<&PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .collect();
-        if visible_opts.is_empty() {
-            let args_expr = if op.options.is_empty() {
-                "Value.List(emptyList())".to_owned()
-            } else {
-                let nones = vec!["Value.none"; op.options.len()].join(", ");
-                format!("Value.List(listOf(Value.Record(listOf({nones}))))")
-            };
+        if op.options.is_empty() {
+            let args_expr = "Value.List(emptyList())";
             let _ = writeln!(
                 out,
                 "    suspend fun {fn_name}(): {ret_ty} {{\n\
@@ -319,9 +308,10 @@ fn emit_kotlin_package(out: &mut String, pkg: &ParsedPackage) {
             out.push_str("    }\n");
         } else {
             let opt_cls = format!("{}Options", upper_camel_name(&op.wire_name));
-            emit_kotlin_data_class_header(out, &opt_cls, &visible_opts);
+            emit_kotlin_data_class_header(out, &opt_cls, &op.options);
             out.push_str("    }\n");
-            let all_optional = visible_opts
+            let all_optional = op
+                .options
                 .iter()
                 .all(|f| matches!(f.ty, WireType::Option(_)));
             let default_suffix = if all_optional {
@@ -336,16 +326,12 @@ fn emit_kotlin_package(out: &mut String, pkg: &ParsedPackage) {
                  \x20       val rec = Value.Record(listOf("
             );
             for f in &op.options {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    out.push_str("            Value.none,\n");
-                } else {
-                    let expr = format!("options.{}", kt_ident(&f.wire_name));
-                    let _ = writeln!(
-                        out,
-                        "            {},",
-                        emit_encode_expr(&f.ty, &expr, pkg, "reqViews")
-                    );
-                }
+                let expr = format!("options.{}", kt_ident(&f.wire_name));
+                let _ = writeln!(
+                    out,
+                    "            {},",
+                    emit_encode_expr(&f.ty, &expr, pkg, "reqViews")
+                );
             }
             let _ = writeln!(
                 out,
@@ -381,8 +367,7 @@ fn emit_kotlin_package(out: &mut String, pkg: &ParsedPackage) {
             );
         } else {
             let opt_cls = format!("{}Options", upper_camel_name(&st.wire_name));
-            let opt_refs: Vec<&PkgField> = st.options.iter().collect();
-            emit_kotlin_data_class_header(out, &opt_cls, &opt_refs);
+            emit_kotlin_data_class_header(out, &opt_cls, &st.options);
             out.push_str("    }\n");
             let all_optional = st
                 .options

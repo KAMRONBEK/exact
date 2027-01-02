@@ -29,7 +29,7 @@ pub(crate) use identity::{hybrid_package, normalize_package};
 
 use crate::build::linked_symbols;
 use crate::game::{self, check_needed, check_platform_needed};
-use crate::native_views::{self, library, protocol};
+use crate::native_views::{self, protocol};
 use crate::sdk::{run, Sdk};
 use crate::verify::{self, elf, launchable, native_extraction, ApkTools};
 use crate::world_table::{surfaces, Baker, WorldPackage};
@@ -560,7 +560,12 @@ fn verify_folder(
     let allow_app_code_assets = match (&expected.manifest, &options.app_dir) {
         (Some(manifest), Some(app)) => {
             crate::app_code::present(app)
-                && exact_library_build::services_need(app, &manifest.json).files
+                && exact_library_build::services_need(
+                    app,
+                    &manifest.json,
+                    exact_library_build::Host::Android,
+                )
+                .files
         }
         _ => false,
     };
@@ -718,8 +723,7 @@ fn verify_folder(
                 widgets::LIB,
                 crate::app_code::LIB,
             ]
-            .contains(&name)
-                || library::is_library(name) =>
+            .contains(&name) =>
             {
                 item.require_stored("zip -0")?;
                 verify::arm_elf(item.data, arm32)?;
@@ -864,14 +868,6 @@ fn verify_folder(
     let decoded_plan = exact_plan::Plan::decode(raw_plan)
         .map_err(|e| format!("{HYBRID_PLAN} decode failed: {e}"))?;
     crate::plan::check_scene_wire(&decoded_plan, &dex_classes, &android_exports_raw)?;
-    let local_ids = library::app_modules(&decoded_plan);
-    library::check_libraries(&local_ids, entries.keys().copied(), &dex_classes, |entry| {
-        let library = entries[entry];
-        Ok([
-            tools.needed(entry, library)?,
-            tools.exported(entry, library)?,
-        ])
-    })?;
     let mut recorded = native_views::push::recorded(&decoded_plan);
     if dex_classes.contains(native_views::sharing::TARGET_CLASS) {
         recorded.insert(native_views::sharing::TARGET_ID);

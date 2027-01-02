@@ -606,6 +606,10 @@ impl ComputedStyle {
         })
     }
 
+    pub fn is_flex_column(&self) -> bool {
+        self.display.blockified() == Display::Flex && self.flex_direction == FlexDirection::Column
+    }
+
     /// Changes that need a new host row even when the fallback and frame are unchanged.
     #[cfg(any(exact_native, exact_platform_paint))]
     pub(crate) fn repaint(&self, old: &Self, kind: crate::layout_seam::LayoutKind) -> bool {
@@ -615,6 +619,9 @@ impl ComputedStyle {
         }
         if !cfg!(exact_native) {
             return false;
+        }
+        if kind == LayoutKind::Container && self.is_flex_column() != old.is_flex_column() {
+            return true;
         }
         if matches!(kind, LayoutKind::Button | LayoutKind::ButtonBox)
             && (self.flex_direction != old.flex_direction

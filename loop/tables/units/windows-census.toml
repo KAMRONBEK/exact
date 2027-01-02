@@ -39,9 +39,9 @@ paths = [
     "apps/product-tabs",
     "apps/studio",
     "apps/tier2-text",
-    "modules/schema/src/local/install/desktop-window/lib.rs",
-    "modules/schema/src/local/install/global-pointer/lib.rs",
-    "modules/schema/src/local/install/screen-capture/lib.rs",
+    "modules/schema/src/local/install/desktop-window",
+    "modules/schema/src/local/install/global-pointer",
+    "modules/schema/src/local/install/screen-capture",
     "vector/tests/dashes",
     "vector/tests/loops",
 ]

@@ -2132,6 +2132,8 @@ output = """
             "failed":{"type":"object","additionalProperties":false,"required":["step","reason","message"],
               "properties":{"step":{"type":"string"},"reason":{"type":"string"},"message":{"type":"string"}}}}}},
       "stderr":{"type":"string","description":"The file with the app's last errors, after a Windows test that did not pass."},
+      "console":{"type":"array","description":"What app.ts wrote to its console in a hostless test that did not pass.",
+        "items":{"type":"string"}},
       "held_sends":{"type":"object","description":"Pending reply counts by clock settle line and mutation slot.",
         "additionalProperties":{"type":"object","additionalProperties":{"type":"integer"}}},
       "inputs":{"type":"array","items":{"type":"string"}},"checkpoint":{"type":["string","null"]}}
@@ -2682,8 +2684,8 @@ output = '''
   "properties": {
     "target": { "type": "string" },
     "request_server": {
-      "type": "object", "required": ["path", "sha256"], "additionalProperties": false,
-      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" } }
+      "type": "object", "required": ["path", "sha256", "places"], "additionalProperties": false,
+      "properties": { "path": { "type": "string" }, "sha256": { "type": "string" }, "places": { "type": "string" } }
     },
     "release": { "type": "boolean" },
     "flavor": { "enum": ["development", "release"] },

@@ -125,6 +125,7 @@ pub(crate) fn parse_cpp_export_header(text: &str) -> Result<ExportDecl, String> 
     }
 
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,
@@ -344,10 +345,15 @@ pub(crate) fn inspect_cpp_direct(
     let clean = crate::code_text::strip_comments_and_strings(app_cpp, crate::Language::Cpp);
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
-    let mut owners = Vec::with_capacity(export.direct.len());
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
+        if fn_name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         let (ret_raw, params_raw) = find_cpp_fn_signature(&clean, fn_name).ok_or_else(|| {
             format!(
                 "app.cpp names direct function `{fn_name}` in EXACT_EXPORT_DIRECT, but defines no top-level function `{fn_name}`."
@@ -381,7 +387,6 @@ pub(crate) fn inspect_cpp_direct(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::Cpp);
         owned_table_params.push(owned_flags);
     }
 
@@ -389,7 +394,7 @@ pub(crate) fn inspect_cpp_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

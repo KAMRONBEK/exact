@@ -248,7 +248,7 @@ fn seeded_expect_name_reads_only_the_target_controls_current_name() {
                     r#"no accessible control has test ID "caption""#,
                     r#"no accessible control has test ID "hidden""#,
                     r#"no accessible control has test ID "private""#,
-                    r#"expected name "blank" to be "Title", got "  ""#,
+                    r#"expected name "blank" to be "Title", got """#,
                 ]
             );
             let before = client.checkpoint();

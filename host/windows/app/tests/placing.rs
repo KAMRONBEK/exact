@@ -2,58 +2,35 @@
 //! nothing of Windows, so they run on every host.
 #![cfg(feature = "modules")]
 #![allow(dead_code)]
-#[path = "../../../../modules/schema/src/local/install/desktop-window/lib.rs"]
+#[path = "../../../../modules/schema/src/local/install/desktop-window/placement.rs"]
 mod provider;
 use provider::{placed, Display};
 
-/// Stands in for the interface that the app's build generates.
-mod api {
-    pub use exact_windows_app::modules::Context;
-    pub use windows_sys;
-    use windows_sys::Win32::Foundation::HWND;
-    pub fn app_window() -> Option<HWND> {
-        None
-    }
-    pub fn hold_shape(_: HWND, _: f64) {}
-    pub fn shaped(_: HWND, _: f64) -> Option<[i32; 2]> {
-        None
-    }
-    pub struct GetWindowBoundsArgs;
-    pub struct SetBoundsArgs {
-        pub x: f64,
-        pub y: f64,
-        pub width: f64,
-        pub height: f64,
-        pub animate: bool,
-    }
-    pub struct SetAspectRatioArgs {
-        pub ratio: f64,
-    }
-    pub struct WindowBounds {
-        pub screen_x: f64,
-        pub screen_y: f64,
-        pub outer_width: f64,
-        pub outer_height: f64,
-        pub avail_left: f64,
-        pub avail_top: f64,
-        pub avail_width: f64,
-        pub avail_height: f64,
-    }
-    pub trait Operations {
-        fn get_window_bounds(
-            &mut self,
-            context: &Context,
-            args: GetWindowBoundsArgs,
-        ) -> Result<WindowBounds, String>;
-        fn set_bounds(&mut self, context: &Context, args: SetBoundsArgs) -> Result<bool, String>;
-        fn set_aspect_ratio(
-            &mut self,
-            context: &Context,
-            args: SetAspectRatioArgs,
-        ) -> Result<bool, String>;
-    }
+use windows_sys::Win32::Foundation::HWND;
+pub fn hold_shape(_: HWND, _: f64) {}
+pub fn shaped(_: HWND, _: f64) -> Option<[i32; 2]> {
+    None
 }
-
+pub struct SetBoundsOptions {
+    pub x: f64,
+    pub y: f64,
+    pub width: f64,
+    pub height: f64,
+    pub animate: bool,
+}
+pub struct SetAspectRatioOptions {
+    pub ratio: f64,
+}
+pub struct WindowBounds {
+    pub screen_x: f64,
+    pub screen_y: f64,
+    pub outer_width: f64,
+    pub outer_height: f64,
+    pub avail_left: f64,
+    pub avail_top: f64,
+    pub avail_width: f64,
+    pub avail_height: f64,
+}
 /// The primary display at 150 percent, and one at 100 percent on its left. Each has a taskbar.
 fn displays() -> [Display; 2] {
     [

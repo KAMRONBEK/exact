@@ -1,5 +1,4 @@
-//! The module of `exact module install process`, beside a double of the interface that its build
-//! generates. `exact-linux` builds and loads the real one.
+//! The installed process provider with test pipes for blocking work and stream delivery.
 #![cfg(any(target_os = "linux", target_os = "macos", windows))]
 use implementation::Provider;
 #[cfg(unix)]
@@ -17,67 +16,21 @@ use std::{
     time::Duration,
 };
 
-#[path = "../src/local/install/process/lib.rs"]
+#[path = "../src/local/install/process/command.rs"]
 mod implementation;
-#[allow(dead_code)]
-#[path = "../../rust-runtime/stream.rs"]
-mod stream;
-
-#[path = "../../rust-runtime/later.rs"]
-mod later;
-
 /// The number of a line, its output and its text.
 type Text = (f64, String, String);
 
 /// What the module sends.
 #[derive(Clone, Debug)]
 enum Json {
-    Line(Text),
     Result(api::ProcessResult),
     Done,
 }
 
 mod api {
-    pub use super::stream::Sender;
-    use super::{later, Json};
-    use std::sync::{
-        atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex,
-    };
-
-    pub struct Context {
-        pub cancelled: Arc<AtomicBool>,
-        /// None once the call answers later.
-        pub reply: Mutex<Option<mpsc::Sender<Result<Json, String>>>>,
-    }
-
-    impl Context {
-        pub fn cancelled(&self) -> bool {
-            self.cancelled.load(Ordering::Acquire)
-        }
-
-        pub fn later<T: Into<Json>>(
-            &self,
-            work: impl FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send + 'static,
-        ) -> Result<T, String> {
-            let reply = self.reply.lock().unwrap().take().unwrap();
-            later::answer(Box::new(Reply(self.cancelled.clone(), reply)), work)
-        }
-    }
-
-    struct Reply(Arc<AtomicBool>, mpsc::Sender<Result<Json, String>>);
-
-    impl later::Reply for Reply {
-        fn cancelled(&self) -> bool {
-            self.0.load(Ordering::Acquire)
-        }
-
-        fn give(self: Box<Self>, result: Result<Json, String>) {
-            let _ = self.1.send(result);
-        }
-    }
-
-    pub struct RunArgs {
+    use super::Json;
+    pub struct RunOptions {
         pub command: String,
         pub args: Vec<String>,
         pub cwd: Option<String>,
@@ -85,7 +38,7 @@ mod api {
         pub timeout_ms: Option<f64>,
     }
 
-    pub struct StartArgs {
+    pub struct StartOptions {
         pub command: String,
         pub args: Vec<String>,
         pub cwd: Option<String>,
@@ -94,13 +47,13 @@ mod api {
         pub input: Option<String>,
     }
 
-    pub struct WriteInputArgs {
+    pub struct WriteInputOptions {
         pub command: String,
         pub input: String,
         pub text: String,
     }
 
-    pub struct CloseInputArgs {
+    pub struct CloseInputOptions {
         pub command: String,
         pub input: String,
     }
@@ -117,12 +70,6 @@ mod api {
         pub number: f64,
         pub stream: String,
         pub text: String,
-    }
-
-    impl From<ProcessLine> for Json {
-        fn from(line: ProcessLine) -> Self {
-            Json::Line((line.number, line.stream, line.text))
-        }
     }
 
     impl From<ProcessResult> for Json {
@@ -142,26 +89,16 @@ mod api {
             Json::Done
         }
     }
-
-    pub trait Operations {
-        fn run(&mut self, context: &Context, args: RunArgs) -> Result<ProcessResult, String>;
-        fn write_input(&mut self, context: &Context, args: WriteInputArgs) -> Result<bool, String>;
-        fn close_input(&mut self, context: &Context, args: CloseInputArgs) -> Result<(), String>;
-        fn start(
-            &mut self,
-            context: &Context,
-            args: StartArgs,
-            sender: Sender<ProcessLine>,
-        ) -> Result<(), String>;
-    }
 }
 
-use api::{CloseInputArgs, Context, Operations, RunArgs, StartArgs, WriteInputArgs};
+use api::{
+    CloseInputOptions, ProcessLine, ProcessResult, RunOptions, StartOptions, WriteInputOptions,
+};
 
 const LIMIT: Duration = Duration::from_secs(30);
 
-fn asks(command: &str, args: &[&str], env: Option<&str>) -> RunArgs {
-    RunArgs {
+fn asks(command: &str, args: &[&str], env: Option<&str>) -> RunOptions {
+    RunOptions {
         command: command.into(),
         args: args.iter().map(|arg| arg.to_string()).collect(),
         #[cfg(unix)]
@@ -181,19 +118,21 @@ struct Call {
 }
 
 impl Call {
-    fn new<T: Into<Json>>(ask: impl FnOnce(&Context) -> Result<T, String>) -> Self {
+    fn new<T: Into<Json> + 'static>(
+        ask: Result<Box<dyn FnOnce(&dyn Fn() -> bool) -> Result<T, String> + Send>, String>,
+    ) -> Self {
         let (reply, answer) = mpsc::channel();
-        let context = Context {
-            cancelled: Arc::default(),
-            reply: Some(reply).into(),
-        };
-        let result = ask(&context);
-        let reply = context.reply.into_inner().unwrap();
-        let deferred = reply.is_none();
-        if let Some(reply) = reply {
-            reply.send(result.map(Into::into)).unwrap();
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let deferred = ask.is_ok();
+        match ask {
+            Ok(run) => {
+                let stop = cancelled.clone();
+                std::thread::spawn(move || {
+                    let _ = reply.send(run(&|| stop.load(Ordering::Acquire)).map(Into::into));
+                });
+            }
+            Err(error) => reply.send(Err(error)).unwrap(),
         }
-        let cancelled = context.cancelled;
         Self {
             cancelled,
             answer,
@@ -216,25 +155,25 @@ impl Call {
     }
 }
 
-fn run(provider: &mut Provider, args: RunArgs) -> Result<api::ProcessResult, String> {
-    Call::new(|context| provider.run(context, args)).result()
+fn run(provider: &mut Provider, args: RunOptions) -> Result<api::ProcessResult, String> {
+    Call::new(provider.run(&|| false, args)).result()
 }
 
 fn write(provider: &mut Provider, text: &str) -> Call {
-    let args = WriteInputArgs {
+    let args = WriteInputOptions {
         command: SHELL.into(),
         input: "lines".into(),
         text: text.into(),
     };
-    Call::new(|context| provider.write_input(context, args))
+    Call::new(provider.write_input(args))
 }
 
 fn close(provider: &mut Provider) -> Call {
-    let args = CloseInputArgs {
+    let args = CloseInputOptions {
         command: SHELL.into(),
         input: "lines".into(),
     };
-    Call::new(|context| provider.close_input(context, args))
+    Call::new(provider.close_input(args))
 }
 
 /// Polls, because neither a process nor a file that a script writes tells this one.
@@ -265,40 +204,51 @@ fn runs(id: &str) -> bool {
 }
 
 /// The page's end of a stream. Its policy is that of module.contract.
-struct Page(Arc<stream::Line>);
+type Hook = Box<dyn FnOnce() + Send>;
+struct Page {
+    received: Option<mpsc::Receiver<ProcessLine>>,
+    hook: Arc<std::sync::Mutex<Option<Hook>>>,
+}
 
-struct Output(Arc<stream::Line>);
+struct EveryStream<T> {
+    send: mpsc::SyncSender<T>,
+    hook: Arc<std::sync::Mutex<Option<Hook>>>,
+}
 
-impl stream::Output for Output {
-    fn send(&self, value: Json) -> bool {
-        self.0.send(value).is_some()
+impl<T> EveryStream<T> {
+    fn send_blocking(&self, value: T) -> Result<(), mpsc::SendError<T>> {
+        self.send.send(value)
     }
 
-    fn closed(&self) -> bool {
-        self.0.closed()
-    }
-
-    fn on_close(&self, hook: stream::Hook) {
-        self.0.on_close(hook)
+    fn on_close(&self, f: impl FnOnce() + Send + 'static) {
+        *self.hook.lock().unwrap() = Some(Box::new(f));
     }
 }
 
-impl Drop for Output {
+impl Drop for Page {
     fn drop(&mut self) {
-        self.0.end();
+        self.close();
     }
 }
 
 impl Page {
     #[cfg(unix)]
-    fn open(provider: &mut Provider, args: RunArgs) -> Self {
+    fn open(provider: &mut Provider, args: RunOptions) -> Self {
         Self::start(provider, args, None).unwrap()
     }
 
-    fn start(provider: &mut Provider, args: RunArgs, input: Option<&str>) -> Result<Self, String> {
-        let line = Arc::new(stream::Line::new(64, true));
-        let sender = stream::Sender::new(Arc::new(Output(line.clone())));
-        let args = StartArgs {
+    fn start(
+        provider: &mut Provider,
+        args: RunOptions,
+        input: Option<&str>,
+    ) -> Result<Self, String> {
+        let (send, received) = mpsc::sync_channel(64);
+        let hook = Arc::default();
+        let sender = EveryStream {
+            send,
+            hook: Arc::clone(&hook),
+        };
+        let args = StartOptions {
             command: args.command,
             args: args.args,
             cwd: args.cwd,
@@ -306,15 +256,26 @@ impl Page {
             timeout_ms: args.timeout_ms,
             input: input.map(str::to_owned),
         };
-        let call = Call::new(|context| provider.start(context, args, sender));
-        call.answer().map(|_| Self(line))
+        provider.start(&|| false, args, sender)?;
+        Ok(Self {
+            received: Some(received),
+            hook,
+        })
+    }
+
+    fn close(&mut self) {
+        self.received.take();
+        if let Some(close) = self.hook.lock().unwrap().take() {
+            close();
+        }
     }
 
     fn line(&self) -> Option<Text> {
-        self.0.next().map(|value| match value {
-            Json::Line(line) => line,
-            other => panic!("{other:?}"),
-        })
+        self.received
+            .as_ref()?
+            .recv()
+            .ok()
+            .map(|v| (v.number, v.stream, v.text))
     }
 
     fn next(&self) -> (String, String) {
@@ -361,14 +322,14 @@ fn cancelling_a_windows_write_frees_its_turn() {
         ],
         Some("login"),
     );
-    let page = Page::start(&mut provider, args, Some("lines")).unwrap();
+    let mut page = Page::start(&mut provider, args, Some("lines")).unwrap();
     let id = page.next().1.parse::<u32>().unwrap();
     let call = write(&mut provider, &"x".repeat(MUCH));
     assert!(call.deferred);
     call.cancelled.store(true, Ordering::Release);
     assert!(call.answer().unwrap_err().contains("cancelled"));
     close(&mut provider).answer().unwrap();
-    page.0.close();
+    page.close();
     assert_stopped(&mut provider, id);
 }
 
@@ -498,7 +459,7 @@ fn a_slow_command_lets_the_next_call_run() {
     let script = "i=0; until [ -e \"$1\" ]; do i=$((i+1)); [ $i -lt 400 ] || exit 9; sleep 0.05; done; echo out; echo err >&2; exit 3";
     let args = asks("sh", &["-c", script, "sh", go.to_str().unwrap()], None);
     let mut provider = Provider::default();
-    let slow = Call::new(|context| provider.run(context, args));
+    let slow = Call::new(provider.run(&|| false, args));
     let quick = run(&mut provider, asks("echo", &["quick"], None)).unwrap();
     assert_eq!(quick.stdout, "quick\n");
     assert!(slow.answer.try_recv().is_err());
@@ -526,12 +487,12 @@ fn a_command_reads_what_the_page_writes_until_the_page_ends_it() {
     // The name belongs to this command, which still runs.
     let second = Page::start(&mut provider, asks("cat", &[], None), Some("lines"));
     assert!(second.err().unwrap().contains("another command"));
-    let args = WriteInputArgs {
+    let args = WriteInputOptions {
         command: "cat".into(),
         input: "lines".into(),
         text: "three\n".into(),
     };
-    let other = Call::new(|context| provider.write_input(context, args));
+    let other = Call::new(provider.write_input(args));
     assert!(other.answer().unwrap_err().contains("`cat` has no input"));
 
     close(&mut provider).answer().unwrap();
@@ -553,7 +514,7 @@ fn a_command_that_closes_its_input_refuses_further_calls_at_once() {
     let script = "until [ -e \"$1\" ]; do sleep 0.05; done; exec 0<&-; exec sleep 60";
     let args = asks("sh", &["-c", script, "sh", go.to_str().unwrap()], None);
     let mut provider = Provider::default();
-    let page = Page::start(&mut provider, args, Some("lines")).unwrap();
+    let mut page = Page::start(&mut provider, args, Some("lines")).unwrap();
     let blocked = write(&mut provider, &"a".repeat(MUCH));
     let waiting = [write(&mut provider, "one"), close(&mut provider)];
     assert!(waiting.iter().all(|call| call.answer.try_recv().is_err()));
@@ -565,7 +526,7 @@ fn a_command_that_closes_its_input_refuses_further_calls_at_once() {
     }
     let next = write(&mut provider, "two");
     let end = close(&mut provider);
-    page.0.close();
+    page.close();
     assert!(first.contains("has ended"));
     for call in [next, end] {
         assert!(!call.deferred);
@@ -605,7 +566,7 @@ fn a_blocked_write_ends_with_its_call_or_its_command() {
     // The command reads nothing.
     let sleeps = || asks("sh", &["-c", "echo $$; exec sleep 600"], None);
     let mut provider = Provider::default();
-    let page = Page::start(&mut provider, sleeps(), Some("lines")).unwrap();
+    let mut page = Page::start(&mut provider, sleeps(), Some("lines")).unwrap();
     let id = page.next().1;
     let much = "a".repeat(MUCH);
     let blocked = write(&mut provider, &much);
@@ -613,16 +574,30 @@ fn a_blocked_write_ends_with_its_call_or_its_command() {
     // The rest of the module goes on.
     let quick = run(&mut provider, asks("echo", &["quick"], None)).unwrap();
     assert_eq!(quick.code, 0.);
+    let fast = Page::start(&mut provider, asks("cat", &[], None), Some("fast")).unwrap();
+    let write = WriteInputOptions {
+        command: "cat".into(),
+        input: "fast".into(),
+        text: "hello\n".into(),
+    };
+    Call::new(provider.write_input(write)).answer().unwrap();
+    let close = CloseInputOptions {
+        command: "cat".into(),
+        input: "fast".into(),
+    };
+    Call::new(provider.close_input(close)).answer().unwrap();
+    assert_eq!(fast.next(), ("stdout".into(), "hello".into()));
+    assert_eq!(fast.next(), ("exit".into(), "0".into()));
     assert!(blocked.answer.try_recv().is_err());
     blocked.cancelled.store(true, Ordering::Release);
     assert!(blocked.answer().unwrap_err().contains("cancelled"));
     assert!(runs(&id) && next.answer.try_recv().is_err());
 
-    page.0.close();
+    page.close();
     // The next command takes the name at once. Several tries show a name that is free too late.
     for _ in 0..30 {
-        let page = Page::start(&mut provider, sleeps(), Some("lines")).unwrap();
-        page.0.close();
+        let mut page = Page::start(&mut provider, sleeps(), Some("lines")).unwrap();
+        page.close();
     }
     assert!(next.answer().unwrap_err().contains("has ended"));
     until("the end of the first", || !runs(&id));
@@ -724,10 +699,10 @@ fn a_closed_stream_and_a_cancelled_call_end_the_command_and_what_it_started() {
     for ignores in ["", "trap '' TERM;"] {
         let script = format!("{ignores} sleep 600 & echo $!; echo $$; wait; sleep 600");
         let mut provider = Provider::default();
-        let page = Page::open(&mut provider, asks("sh", &["-c", &script], None));
+        let mut page = Page::open(&mut provider, asks("sh", &["-c", &script], None));
         let ids = [page.next().1, page.next().1];
         assert!(ids.iter().all(|id| runs(id)));
-        page.0.close();
+        page.close();
         until("the end of both", || !ids.iter().any(|id| runs(id)));
     }
 
@@ -735,7 +710,7 @@ fn a_closed_stream_and_a_cancelled_call_end_the_command_and_what_it_started() {
     let file = dir.path().join("ids");
     let script = "sleep 600 & echo $! $$ > \"$1.new\"; mv \"$1.new\" \"$1\"; wait";
     let args = asks("sh", &["-c", script, "sh", file.to_str().unwrap()], None);
-    let call = Call::new(|context| Provider::default().run(context, args));
+    let call = Call::new(Provider::default().run(&|| false, args));
     until("the command", || file.exists());
     let ids = fs::read_to_string(&file).unwrap();
     assert!(ids.split_whitespace().all(runs));
@@ -862,4 +837,46 @@ fn a_full_stream_does_not_prevent_a_timeout() {
     let pid = page.next().1;
     until("the timeout while delivery waits", || !runs(&pid));
     assert_eq!(page.rest().back().unwrap().1, "timeout");
+}
+
+const PROCESS_PROGRAMS: &[&str] = &[
+    SHELL,
+    "echo",
+    "cat",
+    "head",
+    "env",
+    "/usr/bin/env",
+    "my-tool",
+    "no-such-tool",
+    "bin/sh",
+    "echo one",
+];
+
+#[test]
+fn a_computed_program_must_match_a_grant_before_any_operation() {
+    let mut provider = Provider::default();
+    let denied = if cfg!(windows) {
+        "powershell.exe"
+    } else {
+        "/bin/echo"
+    };
+    let args = || asks(denied, &["hello"], None);
+    let input = || "fast".to_string();
+    let write = WriteInputOptions {
+        command: denied.into(),
+        input: input(),
+        text: "hello".into(),
+    };
+    let close = CloseInputOptions {
+        command: denied.into(),
+        input: input(),
+    };
+    for error in [
+        provider.run(&|| false, args()).err(),
+        Page::start(&mut provider, args(), Some("fast")).err(),
+        provider.write_input(write).err(),
+        provider.close_input(close).err(),
+    ] {
+        assert!(error.is_some_and(|s| s.contains("process.run")));
+    }
 }

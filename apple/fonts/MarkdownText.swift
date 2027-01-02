@@ -8,11 +8,12 @@ func markdownText(
 ) -> NSAttributedString? {
   guard let snapshot = host.snapshot else { return nil }
   var content: NSMutableAttributedString?
+  lazy var decoration = (host.textStyle(id)?.decoration ?? 0) & 3
   let valid = readMarkdownRuns(snapshot, id, text, host.refuse) { range, span in
     if content == nil {
-      // Markdown can add a strike to a span. Every span shares the paragraph’s underlines.
+      // Resolve the paragraph’s lines once. Only Markdown can add a strike to a single span.
       var base = attributes
-      base.merge(textDecoration(span.decoration & 1)) { _, line in line }
+      base.merge(textDecoration(decoration)) { _, line in line }
       markLineInk(&base, host, id)
       content = NSMutableAttributedString(string: text, attributes: base)
     }
@@ -22,7 +23,9 @@ func markdownText(
       hyphenate: hyphenate,
       tightening: label.allowsDefaultTighteningForTruncation)
     content?.addAttributes(line, range: range)
-    content?.addAttributes(textDecoration(span.decoration & 2), range: range)
+    if span.decoration & 2 != 0 && decoration & 2 == 0 {
+      content?.addAttributes(textDecoration(2), range: range)
+    }
   }
   placeAtoms(host, id, content, label)
   return valid ? content : nil
@@ -44,13 +47,16 @@ private func markdownFont(_ span: ExactSceneMarkdownRun) -> UIFont {
 ) -> NSAttributedString? {
   guard let snapshot = host.snapshot else { return nil }
   var content: NSMutableAttributedString?
+  lazy var decoration = (host.textStyle(id)?.decoration ?? 0) & 3
   let valid = readMarkdownRuns(snapshot, id, text, host.refuse) { range, span in
     if content == nil {
       content = NSMutableAttributedString(string: text, attributes: attributes)
     }
     // TextKit keeps one paragraph style across runs, including its wrapping mode.
     content?.addAttribute(.font, value: markdownFont(span), range: range)
-    content?.addAttributes(textDecoration(span.decoration & 2), range: range)
+    if span.decoration & 2 != 0 && decoration & 2 == 0 {
+      content?.addAttributes(textDecoration(2), range: range)
+    }
   }
   return valid ? content : nil
 }

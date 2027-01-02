@@ -12,7 +12,7 @@ exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
 package = "exact-static-web"
-paths = ["web", "cli", "data/seam", "logic/abi", "js/ts-build", "modules/packages/barcode-scanner/web", "modules/rust-runtime", "modules/schema", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "cli", "data/seam", "logic/abi", "js/ts-build", "modules/packages/barcode-scanner/web", "modules/schema", "rust-toolchain.toml", "tools/browser", "package.json", "bun.lock"]
 requires = [
     "command -v bun",
     "rustup target list --installed | grep -qx wasm32-unknown-unknown",

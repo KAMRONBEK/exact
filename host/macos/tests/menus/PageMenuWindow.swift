@@ -62,6 +62,17 @@ extension ExactMacAppDelegate {
     }
     let cards = click("cards")
     precondition(cards.items.first?.state == .on && cards.items.first?.image != nil)
+    let archive = cards.items[1]
+    let detail = "Excludes this folder from updates."
+    precondition(archive.image != nil && archive.accessibilityLabel() == "Archive Folder " + detail)
+    if #available(macOS 14.4, *) {
+      precondition(archive.title == "Archive Folder" && archive.subtitle == detail)
+    } else {
+      precondition(archive.title == "Archive Folder " + detail)
+    }
+    let rename = cards.items[2]
+    precondition(rename.title == "Rename Folder" && rename.image != nil)
+    precondition(rename.accessibilityLabel() == "Rename")
     let menu = click("sort-button") { $0.performActionForItem(at: 1) }
     precondition(menu.items.map(\.title) == ["Name", "Date", "Size"])
     precondition(menu.items.map(\.state) == [.on, .off, .off])

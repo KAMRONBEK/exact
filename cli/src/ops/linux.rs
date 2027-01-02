@@ -122,6 +122,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let models = api::surfaces::models(app);
+    let models = models.then_some((api::surfaces::MODELS, api::surfaces::MODELS_REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
@@ -147,7 +149,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let client = documents && !app.data_actor.is_empty();
     let client = client.then_some((api::CLIENT, api::CLIENT_REPAIR));
     // The first missing part is named, and the feature of `popovers` brings `context` too.
-    let parts = tray.into_iter().chain(reader).chain(surface);
+    let parts = tray.into_iter().chain(reader).chain(surface).chain(models);
     parts
         .chain(popovers)
         .chain(context)
@@ -218,7 +220,7 @@ fn collection(
     let root = map.compiled_app_root();
     models::check(root, plan.plan())?;
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
-    let actor = actor::sources(root, plan.plan())?;
+    let actor = actor::sources(map, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
@@ -261,7 +263,7 @@ fn collection(
     }
     if !account {
         if let Some(code) = used_code {
-            if script && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+            if script && actor.is_empty() && !kept_secrets(map, plan.plan()).is_empty() {
                 return Err(KEPT_REFUSAL.into());
             }
             let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
@@ -289,7 +291,7 @@ fn collection(
             let module = actor::compile(map, plan.plan(), &actor, None, None, release)?;
             return api::origin::describe_script(root, bytes, dev, module);
         }
-        if !contract::kept_secret_names(root).is_empty() {
+        if !kept_secrets(map, plan.plan()).is_empty() {
             return Err(KEPT_REFUSAL.into());
         }
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
@@ -298,7 +300,7 @@ fn collection(
     let auth = manifest.auth()?.ok_or(
         "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
     )?;
-    let kept = contract::kept_secret_names(root);
+    let kept = kept_secrets(map, plan.plan());
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
         || kept.iter().any(|s| *s != auth.secret)
@@ -501,7 +503,7 @@ fn described(
     let root = map.compiled_app_root();
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
-    let actor = actor::sources(root, plan)?;
+    let actor = actor::sources(map, plan)?;
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
@@ -593,7 +595,11 @@ fn described(
             } else {
                 let mut native = store.sources.clone();
                 native.extend(code.owned.iter().cloned());
-                let direct = stage::direct_surface(root, code.uses_direct)?;
+                let direct = stage::direct_surface(
+                    exact_library_build::Host::Linux,
+                    root,
+                    code.uses_direct,
+                )?;
                 compile_script_with_direct(
                     calls::compile_with_direct,
                     map,
@@ -611,7 +617,8 @@ fn described(
         if code.script_sources.is_empty() {
             return Ok((api::app_code::describe(root, plan, dev, meta)?, None));
         }
-        let direct = stage::direct_surface(root, code.uses_direct)?;
+        let direct =
+            stage::direct_surface(exact_library_build::Host::Linux, root, code.uses_direct)?;
         let bytes = compile_script_with_direct(
             calls::compile_with_direct,
             map,
@@ -659,8 +666,16 @@ fn described(
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
 }
 
-fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
+pub(super) fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
     map.compiled_app_root().join("app.ts").is_file() && !map.omits_script(plan)
+}
+
+/// The secrets that the app.ts of this build keeps.
+fn kept_secrets(map: &contract::SourceMap, plan: &exact_plan::Plan) -> Vec<String> {
+    if map.omits_script(plan) || map.omits_secrets() {
+        return Vec::new();
+    }
+    contract::kept_secret_names(map.compiled_app_root())
 }
 
 pub(super) fn compile_script(
@@ -1353,7 +1368,10 @@ fn watch(root: &Path) -> InputWatch {
     inputs.watch_typescript();
     inputs.watch_data(|app| {
         let mut files = super::providers::query_files(app)?;
-        files.extend(stage::watch_app_code_files(app));
+        files.extend(stage::watch_app_code_files(
+            exact_library_build::Host::Linux,
+            app,
+        ));
         Ok(files)
     });
     inputs

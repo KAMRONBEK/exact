@@ -117,19 +117,13 @@ pub(crate) fn upper_camel_name(name: &str) -> String {
     type_name(&out)
 }
 
-/// Matches `js/ts-build/src/local/standard.rs::contract_only` (P11): options whose presence is
-/// tracked only on Contract calls and omitted from imperative app-code options structs.
-pub(crate) fn contract_only_option(package: &str, option: &str) -> bool {
-    match package {
-        "@exact/clipboard" => matches!(option, "sensitive" | "expiresIn" | "localOnly"),
-        "@exact/notifications" => matches!(option, "tapUrl" | "at" | "daily"),
-        _ => false,
-    }
-}
-
 /// Collects the set of shipped `@exact/*` packages used by `app` (from Contract `plans`,
 /// `app.json`, and references in compiled source code) so codegen emits only used packages (P9).
-pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<String> {
+pub(crate) fn used_packages(
+    app: &Path,
+    language: Language,
+    plans: Option<&ContractPlans>,
+) -> BTreeSet<String> {
     let mut used = BTreeSet::new();
 
     if let Some(plans) = plans {
@@ -161,7 +155,11 @@ pub fn used_packages(app: &Path, plans: Option<&ContractPlans>) -> BTreeSet<Stri
         }
     }
 
-    for (pkg, _) in scan_compiled_package_refs(app) {
+    for (pkg, _) in package_refs(&crate::code_text::library_code(
+        &app.join(language.file_name()),
+        language,
+        "",
+    )) {
         used.insert(pkg);
     }
 
@@ -175,20 +173,28 @@ const WHOLE_PACKAGE: &str = "*";
 /// and the files beside them) for references to generated package bindings, returning
 /// `(package_id, op_or_stream_names)` where an empty `BTreeSet` means the whole package module
 /// was referenced.
-pub fn scan_compiled_package_refs(app: &Path) -> BTreeMap<String, BTreeSet<String>> {
+pub fn scan_compiled_package_refs(
+    app: &Path,
+    host: crate::Host,
+    manifest: Option<&Json>,
+) -> BTreeMap<String, BTreeSet<String>> {
+    package_refs(&compiled_code(app, host, manifest))
+}
+
+pub(crate) fn package_refs(code: &[CodeText]) -> BTreeMap<String, BTreeSet<String>> {
     let mut out: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for CodeText { language, text } in compiled_code(app) {
+    for CodeText { language, text, .. } in code {
         match language {
-            Language::Rust => scan_rust_exact_packages(&text, &mut out),
+            Language::Rust => scan_rust_exact_packages(text, &mut out),
             Language::C | Language::Cpp => {
-                scan_c_exact_packages(&text, &mut out);
-                langs::scan_cpp_exact_packages(&text, &mut out);
+                scan_c_exact_packages(text, &mut out);
+                langs::scan_cpp_exact_packages(text, &mut out);
             }
-            Language::Zig => langs::scan_zig_exact_packages(&text, &mut out),
-            Language::Laser => langs::scan_prefixed_packages(&text, "pkg_", &mut out),
-            Language::Blood => langs::scan_prefixed_packages(&text, "exact_packages.", &mut out),
-            Language::Swift => scan_swift_exact_packages(&text, &mut out),
-            Language::Kotlin => scan_kotlin_exact_packages(&text, &mut out),
+            Language::Zig => langs::scan_zig_exact_packages(text, &mut out),
+            Language::Laser => langs::scan_prefixed_packages(text, "pkg_", &mut out),
+            Language::Blood => langs::scan_prefixed_packages(text, "exact_packages.", &mut out),
+            Language::Swift => scan_swift_exact_packages(text, &mut out),
+            Language::Kotlin => scan_kotlin_exact_packages(text, &mut out),
         }
     }
     for names in out.values_mut() {
@@ -609,12 +615,7 @@ pub(crate) fn parse_package(
             .as_str()
             .ok_or_else(|| format!("{package_id}: operation missing name"))?
             .to_owned();
-        let mut options = parse_fields(&op["options"])?;
-        // The plain reminder provider omits the entire actions field (see
-        // modules/schema::local::reminder_provider). Other optional fields keep their slots.
-        if package_id == "@exact/notifications" && wire_name == "scheduleLocal" {
-            options.retain(|field| field.wire_name != "actions");
-        }
+        let options = parse_fields(&op["options"])?;
         let result = WireType::from_json(&op["result"])?;
         operations.push(PkgOp {
             wire_name,
@@ -920,26 +921,15 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
     for op in &pkg.operations {
         let fn_name = field_name(&op.wire_name);
         let ret_ty = rust_wire_ty(&op.result);
-        let visible_opts: Vec<&PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .collect();
-        if visible_opts.is_empty() {
+        if op.options.is_empty() {
             writeln!(
                 out,
                 "    pub async fn {fn_name}() -> ::core::result::Result<{ret_ty}, ::exact_app::Error> {{\n\
-                     let args = Value::List({});\n\
+                     let args = Value::List(::std::vec::Vec::new());\n\
                      let (val, mut reply_views) = ::exact_app::packages::call(PACKAGE_ID, {:?}, args, ::std::vec::Vec::new()).await?;\n\
                      let views = reply_views.as_mut_slice();\n\
                      {} .ok_or_else(|| ::exact_app::Error::code(\"E_PROTOCOL\", \"unexpected reply from {}.{}\"))\n\
                  }}",
-                if op.options.is_empty() {
-                    "::std::vec::Vec::new()".to_owned()
-                } else {
-                    let nones = vec!["Value::Option(None)"; op.options.len()].join(", ");
-                    format!("::std::vec![Value::Record(::std::vec![{nones}])]")
-                },
                 op.wire_name,
                 emit_rust_decode_expr(&op.result, "&val"),
                 pkg.package_id,
@@ -953,7 +943,7 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
                 "    #[derive(Clone, Debug, Default, PartialEq)]\n    pub struct {opt_struct} {{"
             )
             .unwrap();
-            for f in &visible_opts {
+            for f in &op.options {
                 writeln!(
                     out,
                     "        pub {}: {},",
@@ -972,12 +962,8 @@ fn emit_rust_package_mod(out: &mut String, pkg: &ParsedPackage) {
             )
             .unwrap();
             for f in &op.options {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    writeln!(out, "            Value::Option(None),").unwrap();
-                } else {
-                    let expr = format!("options.{}", field_name(&f.wire_name));
-                    writeln!(out, "            {},", emit_rust_encode_expr(&f.ty, &expr)).unwrap();
-                }
+                let expr = format!("options.{}", field_name(&f.wire_name));
+                writeln!(out, "            {},", emit_rust_encode_expr(&f.ty, &expr)).unwrap();
             }
             writeln!(
                 out,
@@ -1172,7 +1158,7 @@ pub(crate) fn prepare_rust_crate(
     sdk_path: &Path,
     plans: &ContractPlans,
 ) -> Result<(), String> {
-    let used = used_packages(app, Some(plans));
+    let used = used_packages(app, crate::Language::Rust, Some(plans));
     let pkg_dir = package.join("packages");
     fs::create_dir_all(pkg_dir.join("src")).map_err(|e| e.to_string())?;
     let sdk_toml = toml::Value::try_from(sdk_path).map_err(|e| e.to_string())?;

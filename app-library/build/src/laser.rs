@@ -104,12 +104,13 @@ fn render_laser_all(
     app: &Path,
     plans: &ContractPlans,
 ) -> Result<(codegen_laser::GeneratedLaser, BTreeSet<String>), String> {
-    let lsr_path = app.join(Language::Laser.file_name());
+    let lsr_path = crate::entry_path(app, Language::Laser);
     let text = fs::read_to_string(&lsr_path).map_err(|e| format!("{}: {e}", lsr_path.display()))?;
-    let decl = direct_laser::parse_laser_export_header(&text)?;
+    let decl = direct_laser::parse_laser_export_header(&text)?.for_entry(&lsr_path);
     let hooks = direct_laser::scan_laser_hooks(&text);
     let direct_surface = direct::inspect_lang(app, Language::Laser)?;
-    let used_pkgs = crate::codegen_packages::used_packages(app, Some(plans));
+    let used_pkgs =
+        crate::codegen_packages::used_packages(app, crate::Language::Laser, Some(plans));
     let pkgs_c = crate::codegen_packages::render_laser_packages_c(&used_pkgs)?;
     let gen = codegen_laser::generate_laser_files(plans, &decl, &direct_surface, hooks, &pkgs_c)?;
     Ok((gen, used_pkgs))
@@ -208,6 +209,7 @@ impl Package<'_> {
         &self,
         stage_dir: &Path,
         cfg: &code_config::CodeConfig,
+        symbol: &str,
     ) -> Result<(PathBuf, PathBuf, Vec<PathBuf>), String> {
         let plans = self.plans.ok_or_else(|| {
             "app.lsr requires compiled Contract plans for exact_types.lsr.".to_owned()
@@ -229,7 +231,11 @@ impl Package<'_> {
         let entry_lsr = stage_dir.join("exact_entry.lsr");
         write_changed(&entry_lsr, &gen.entry_lsr)?;
         let bridge_c = stage_dir.join("exact_laser_bridge.c");
-        write_changed(&bridge_c, &gen.bridge_c)?;
+        write_changed(
+            &bridge_c,
+            &gen.bridge_c
+                .replace(crate::Language::Laser.entry_symbol(), symbol),
+        )?;
 
         // Stage app.lsr + sibling `.lsr` files so `use <sibling>` resolves beside exact_entry.lsr.
         let mut lsr_watched = Vec::new();
@@ -296,7 +302,8 @@ impl Package<'_> {
         let out_dir = self.work.join("laser").join(self.target).join("check");
         let stage_dir = out_dir.join("src");
         let cfg = code_config::load(self.app, "laser", self.target)?;
-        let (entry_lsr, _bridge_c, _) = self.prepare_laser_sources(&stage_dir, &cfg)?;
+        let (entry_lsr, _bridge_c, _) =
+            self.prepare_laser_sources(&stage_dir, &cfg, crate::Language::Laser.entry_symbol())?;
         let out_c = stage_dir.join("laser_out.c");
         self.run_laser_codegen(
             &laser_py,
@@ -306,7 +313,12 @@ impl Package<'_> {
         )
     }
 
-    pub(crate) fn build_laser(&self, _source: &Path, release: bool) -> Result<Built, String> {
+    pub(crate) fn build_laser(
+        &self,
+        _source: &Path,
+        release: bool,
+        symbol: &str,
+    ) -> Result<Built, String> {
         if self.target.contains("windows") {
             Language::Laser.check_host(Host::Windows)?;
         }
@@ -320,7 +332,8 @@ impl Package<'_> {
         fs::create_dir_all(&obj_dir).map_err(|e| format!("{}: {e}", obj_dir.display()))?;
 
         let cfg = code_config::load(self.app, "laser", self.target)?;
-        let (entry_lsr, bridge_c, lsr_watched) = self.prepare_laser_sources(&stage_dir, &cfg)?;
+        let (entry_lsr, bridge_c, lsr_watched) =
+            self.prepare_laser_sources(&stage_dir, &cfg, symbol)?;
         let laser_c = stage_dir.join("laser_out.c");
         self.run_laser_codegen(
             &laser_py,

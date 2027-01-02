@@ -42,21 +42,27 @@ pub(super) fn scroll_clip(_: &Snapshot, _: u32) -> Option<[f32; 2]> {
     None
 }
 
-/// The most that a person can zoom the child of this scroller.
+/// Maximum and initial scale, normalized centre and listener flag.
 #[cfg(any(
     exact_scroll_zoom,
     not(any(target_os = "android", exact_no_scene_colours))
 ))]
-pub(super) fn max_zoom(snapshot: &Snapshot, id: u32) -> Option<f32> {
+pub(super) fn scroll_zoom(snapshot: &Snapshot, id: u32) -> Option<[f32; 5]> {
     let (zoom, _) = snapshot.row::<exact_scene::ScrollZoom>(id)?;
-    Some(zoom.max)
+    Some([
+        zoom.max,
+        zoom.initial,
+        zoom.center_x,
+        zoom.center_y,
+        zoom.reports as f32,
+    ])
 }
 
 #[cfg(not(any(
     exact_scroll_zoom,
     not(any(target_os = "android", exact_no_scene_colours))
 )))]
-pub(super) fn max_zoom(_: &Snapshot, _: u32) -> Option<f32> {
+pub(super) fn scroll_zoom(_: &Snapshot, _: u32) -> Option<[f32; 5]> {
     None
 }
 
@@ -93,8 +99,8 @@ pub(super) fn line_inks(
     } else {
         f32::NAN
     };
-    // How the alignment byte has bits 3 and 4.
-    let start = (row.lines & 8 | row.lines >> 2 & 4) as u8;
+    // A strike that starts over another line or outside its flow needs the extended flags.
+    let start = (row.lines & 104 | row.lines >> 2 & 4) as u8;
     Some((inks, offset, start))
 }
 

@@ -29,6 +29,8 @@ mod clock_budget_tests;
 mod clock_real_tests;
 #[path = "test_driver_tests/clock_until_tests.rs"]
 mod clock_until_tests;
+#[path = "test_driver_tests/console_tests.rs"]
+mod console_tests;
 #[path = "test_driver_tests/controls_tests.rs"]
 mod controls_tests;
 #[path = "test_driver_tests/defer_fetch_tests.rs"]

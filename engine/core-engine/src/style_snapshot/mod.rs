@@ -1231,6 +1231,11 @@ impl RequestPlan {
         })
     }
 
+    /// The validated plan shared by requests before they start an engine.
+    pub fn plan(&self) -> &Plan {
+        &self.view.plan
+    }
+
     pub fn engine(&self, host: HostInputs) -> Result<CoreEngine, String> {
         let mut engine = CoreEngine::with_admission(|| Ok(self.graph.clone()), 1, host)?;
         engine.document = Some(Box::default());
@@ -1243,6 +1248,16 @@ impl RequestPlan {
         &self,
         engine: &CoreEngine,
         unanswered: &BTreeSet<String>,
+    ) -> Result<Option<DevStyleSnapshot>, String> {
+        self.project_with_failure(engine, unanswered, |_| {})
+    }
+
+    /// Report the first unhandled resource in declaration order when there is no document.
+    pub fn project_with_failure(
+        &self,
+        engine: &CoreEngine,
+        unanswered: &BTreeSet<String>,
+        unhandled_resource: impl FnOnce(&str),
     ) -> Result<Option<DevStyleSnapshot>, String> {
         if !std::ptr::eq(self.graph.plan(), engine.plan()) {
             return Err("Project the engine opened for this request plan".into());
@@ -1262,7 +1277,9 @@ impl RequestPlan {
                     unhandled.remove(&resource);
                 }
             }
-            if !unhandled.is_empty() {
+            if let Some(&index) = unhandled.first() {
+                let plan = engine.plan();
+                unhandled_resource(plan.str(plan.resources[index].name));
                 return Ok(None);
             }
         }

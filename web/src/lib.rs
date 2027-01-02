@@ -288,20 +288,7 @@ fn prepare_inner(
     let readers_plan = plan::Plan::new(&compiled);
     // A later action can select an inset expression absent from the opening markup.
     if expr::dataset::has_custom_properties(&readers_plan) {
-        for text in compiled.strings.iter().filter(|s| {
-            s.contains("--exact-")
-                || s.as_bytes()
-                    .windows(4)
-                    .any(|w| w.eq_ignore_ascii_case(b"var("))
-        }) {
-            // A template can split an inset name across strings. Never feed an
-            // unbounded fragment to the recursive CSS reader.
-            if !contract_lower::dataset::custom_value(text) {
-                pointer_local_insets = u32::MAX;
-                break;
-            }
-            pointer_local_insets |= projection::styles::reads_local_inset(text);
-        }
+        pointer_local_insets |= projection::styles::custom_local_insets(compiled.strings.iter());
     }
     let mut replies =
         live_replies::Replies::read(manifest, &readers_plan, map, options.development).map_err(
@@ -417,13 +404,7 @@ fn prepare_inner(
         let sheets = map.declared_modals().iter().cloned().chain(compact);
         plan.facts.route_options.sheets = sheets.collect();
     }
-    census.read_settings(manifest, &plan)?;
-    plan.facts.mounted_refs = census.mounted_refs;
-    census.web_auth = contract::web_auth(manifest).ok().flatten();
-    census.webpage_origin = manifest["app"]["origin"]
-        .as_str()
-        .or_else(|| manifest["app"]["webpageOrigin"].as_str())
-        .map(str::to_owned);
+    census.read_settings(manifest, &mut plan)?;
     if commands::selected(&plan).scheme {
         let id = manifest["app"]["id"]
             .as_str()
@@ -1244,6 +1225,9 @@ fn prepare_inner(
         &collected.head_sources,
     )
     .map_err(|why| refusal(diagnostic::STATIC, why, "Restore the region boot"))?;
+    plan.facts.modules.workers.own |= files
+        .keys()
+        .any(|path| path.starts_with("assets/exact-turn."));
     let reader_wasm = plan.facts.replies.reads();
     let app_worker = manifest.get("web_source_worker").is_some() && (client_shell || reader_wasm);
     let needs_reader_policy = app_worker || reader_wasm;
@@ -1492,11 +1476,6 @@ pub(crate) mod route_tests;
 #[cfg(test)]
 mod agent_manifest_tests;
 #[cfg(test)]
-mod mode_census_tests;
-#[cfg(test)]
 mod motion_tests;
-
 #[cfg(test)]
 mod persist_tests;
-#[cfg(test)]
-mod swatch_tests;

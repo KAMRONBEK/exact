@@ -1,7 +1,8 @@
 //! The stage of a development session stays between builds, so a build writes only what changed.
 use super::{
-    fs, scan_module, BTreeMap, BTreeSet, BuildError, CachedModule, Digest, ModuleRefs, Path,
-    PathBuf, Sha256, Snapshot, SourceType, StageCache, Stager, MAX_STAGE_CACHE_ENTRIES,
+    fs, scan_module, Allocator, BTreeMap, BTreeSet, BuildError, CachedModule, Cow, Digest,
+    ModuleRefs, Path, PathBuf, Sha256, Snapshot, SourceType, StageCache, Stager,
+    MAX_STAGE_CACHE_ENTRIES,
 };
 use exact_filesystem::Stamp;
 use std::time::SystemTime;
@@ -33,7 +34,6 @@ impl Stager<'_> {
         path: PathBuf,
         dest: &Path,
         ty: Option<SourceType>,
-        len: u64,
     ) -> Result<Option<ModuleRefs>, BuildError> {
         let cache = self.cache.as_mut().unwrap();
         let digests = self.digests.as_mut().unwrap();
@@ -47,14 +47,14 @@ impl Stager<'_> {
             if stamp.is_some()
                 && stamp == hit.stamp
                 && self.staged_before.get(rel) == Some(&hit.cleaned)
-                && present(dest, len)
+                && present(dest, hit.staged_len)
             {
                 #[cfg(any(test, feature = "watch-counts"))]
                 if ty.is_some() {
                     cache.hits += 1;
                 }
                 digests.insert(rel.to_owned(), hit.cleaned);
-                self.work.bytes = self.work.bytes.saturating_add(len);
+                self.work.bytes = self.work.bytes.saturating_add(hit.staged_len);
                 return Ok(hit.refs.clone());
             }
         }
@@ -69,6 +69,8 @@ impl Stager<'_> {
         let (bytes, refs) = if let Some(ty) = ty {
             let mut text = String::from_utf8(bytes)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+            // Saved source map offsets refer to the text after imports are bound.
+            normalized = bind_imports(&mut text);
             let refs = if let Some(refs) = previous
                 .filter(|m| m.raw == raw)
                 .and_then(|m| m.refs.as_ref())
@@ -87,7 +89,7 @@ impl Stager<'_> {
                 self.arena.reset();
                 scan_module(&self.arena, &mut text, ty)?
             };
-            normalized = refs.prepare_declarations(rel, &mut text);
+            normalized |= refs.prepare_declarations(rel, &mut text);
             (text.into_bytes(), Some(refs))
         } else {
             (bytes, None)
@@ -107,6 +109,7 @@ impl Stager<'_> {
                 stamp,
                 raw,
                 cleaned,
+                staged_len: bytes.len() as u64,
                 refs: refs.clone(),
             },
         );
@@ -187,6 +190,21 @@ pub(super) fn remove_others(
 }
 
 /// Where names differ only for a reader, a write of `word.ts` keeps the entry `Word.ts`.
+
+pub(crate) fn strip_map_directives(text: &str, ty: SourceType) -> Result<String, BuildError> {
+    let mut text = text.to_owned();
+    scan_module(&Allocator::default(), &mut text, ty)?;
+    Ok(text)
+}
+
+pub(super) fn bind_imports(text: &mut String) -> bool {
+    if let Cow::Owned(bound) = crate::direct::module_imports(text) {
+        *text = bound;
+        return true;
+    }
+    false
+}
+
 #[test]
 fn a_stage_with_another_spelling_of_a_name_is_refused() {
     let stage = tempfile::tempdir().unwrap();
@@ -275,4 +293,32 @@ fn a_save_opens_and_parses_only_the_changed_module() {
     fs::remove_file(&dest).unwrap();
     assert_eq!(stage(), (1, 0, dest.clone()));
     assert_eq!(fs::read_to_string(dest).unwrap(), "export const n = 2;");
+}
+
+#[test]
+fn cached_module_imports_keep_the_staged_names_and_digest() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("app.ts"),
+        "import { score } from 'exact:app/local/deck';\n//# sourceMappingURL=app.map\n",
+    )
+    .unwrap();
+    let mut cache = StageCache::default();
+    cache.now = Some(SystemTime::now() + std::time::Duration::from_secs(60));
+    for (reads, remove) in [(1, false), (0, true), (1, false)] {
+        let stage =
+            super::stage_cached(dir.path(), "app.ts", None, None, Some(&mut cache)).unwrap();
+        let dest = stage.path().join("app.ts");
+        let text = fs::read_to_string(&dest).unwrap();
+        assert!(text.contains("$local$deck$score as score"), "{text}");
+        assert!(!text.contains("//# sourceMappingURL"));
+        let files = stage.digests.clone();
+        let digest: [u8; 32] = Sha256::digest(text).into();
+        assert_eq!(files[Path::new("app.ts")], digest);
+        assert_eq!(std::mem::take(&mut cache.reads), reads);
+        cache.keep(stage, files);
+        if remove {
+            fs::remove_file(dest).unwrap();
+        }
+    }
 }

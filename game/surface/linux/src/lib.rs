@@ -9,6 +9,8 @@ pub mod ffi;
 mod game_text;
 #[cfg(all(feature = "games", target_os = "linux"))]
 pub mod games;
+#[cfg(all(feature = "models", target_os = "linux"))]
+mod models;
 #[cfg(all(feature = "sound", target_os = "linux"))]
 mod sound;
 // The Apple hosts keep a game's save by the same rules (LLP 1187.000 A14).
@@ -348,6 +350,10 @@ impl Canvas {
             target: HostTime(began.saturating_add(period)),
             period,
         };
+        #[cfg(all(feature = "models", target_os = "linux"))]
+        if let Drawer::Game(game) = &mut self.drawer {
+            game.models.before_frame();
+        }
         let answer = self.drawer.world().frame(clock, &mut frame);
         let answer = answer.map_err(|failed| why(failed.why))?;
         // The host has read the picture before this one.
@@ -388,6 +394,18 @@ impl Canvas {
             Drawer::Game(game) => game.again(again, began),
             Drawer::Surface(_) => again,
         };
+        #[cfg(all(feature = "models", target_os = "linux"))]
+        let again = match &mut self.drawer {
+            Drawer::Game(game) => {
+                // The picture of the change has left the GPU.
+                game.models.after_frame();
+                match game.models.busy() && game.shown {
+                    true => Again::Frame,
+                    false => again,
+                }
+            }
+            Drawer::Surface(_) => again,
+        };
         Ok((answer.picture.map(|_| self.pixels.as_slice()), again))
     }
 
@@ -409,6 +427,30 @@ impl Canvas {
             }
         }
         Ok(())
+    }
+
+    /// Names the place (6) that the next model goes to, fills it with `bytes` (7) or empties it (8).
+    #[cfg(all(feature = "models", target_os = "linux"))]
+    pub fn model(&mut self, request: u64, kind: u8, bytes: &[u8]) -> Result<(), String> {
+        if let Drawer::Game(game) = &mut self.drawer {
+            match kind {
+                6 => game
+                    .models
+                    .name(std::str::from_utf8(bytes).map_err(|e| e.to_string())?),
+                7 => game.models.change(request, Some(bytes)),
+                _ => game.models.change(request, None),
+            }
+        }
+        Ok(())
+    }
+
+    /// The oldest answer to a change of a model.
+    #[cfg(all(feature = "models", target_os = "linux"))]
+    pub fn take_model(&mut self) -> Option<String> {
+        match &mut self.drawer {
+            Drawer::Game(game) => game.models.take(),
+            Drawer::Surface(_) => None,
+        }
     }
 
     /// The newest record, if nobody took it.

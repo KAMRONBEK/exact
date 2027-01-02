@@ -204,7 +204,11 @@ pub(crate) fn app_machine_service_warnings(
     manifest: &serde_json::Value,
     host: Option<&str>,
 ) -> Vec<String> {
-    let need = exact_library_build::services_need(app_dir, manifest);
+    let need = exact_library_build::services_need(
+        app_dir,
+        manifest,
+        exact_library_build::Host::for_target(host),
+    );
     if !need.any() {
         return Vec::new();
     }

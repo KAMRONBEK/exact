@@ -11,11 +11,21 @@ pub(super) fn plain_providers(file: &mut File) -> HashSet<String> {
     let schedules = |m: &contract_syntax::ModuleDecl| {
         provider_interface(&m.package) == NOTIFICATIONS && m.declared == local::SCHEDULE
     };
-    if file
+    // A code import can supply any option at run time. Keep its complete wire
+    // record even when a Contract call in the same plan uses no buttons.
+    for m in file
         .modules
-        .iter()
-        .any(|m| schedules(m) && local::passes(&m.substitute, local::REMINDER_ACTIONS))
+        .iter_mut()
+        .filter(|m| schedules(m) && m.imported)
     {
+        let mut sub: serde_json::Value =
+            serde_json::from_str(&m.substitute).expect("package declaration");
+        sub["dynamicOptions"] = true.into();
+        m.substitute = sub.to_string();
+    }
+    if file.modules.iter().any(|m| {
+        schedules(m) && (m.imported || local::passes(&m.substitute, local::REMINDER_ACTIONS))
+    }) {
         return HashSet::new();
     }
     let mut plain = HashSet::new();

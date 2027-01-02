@@ -1009,9 +1009,16 @@ of an `if`. In a header that is not the navigation bar, the buttons are
 drawn on the page, and one without a title would be empty. So the role
 needs the same proof as `requires="navigation-bar"`, in an app that
 declares `routes`. Other hosts have no system words for a toolbar button.
-There the button is an ordinary one with its own title, or with the
-words of `-exact-fallback-title`. A role with neither is refused by
-name. The fallback is an attribute of its own because a title would
+Android, Linux and Windows show an ordinary button with its own title
+or the words of `-exact-fallback-title`. Web pages with header actions
+give them borderless buttons with zero-specificity defaults. Confirm
+and Cancel use the accent at weights 600 and 400. Close shows an × in
+the secondary label color with the fallback title as its accessible
+name. An explicit title replaces the symbol. The minimum height is
+44 CSS pixels for a coarse pointer and 36 otherwise. These defaults
+leave the color scheme to the page, and an author's own disabled look
+replaces the dimming. A role with
+neither title is refused by name. The fallback is an attribute of its own because a title would
 replace UIKit’s symbol. It never reaches the Apple plan, and an
 `aria-label` never becomes a visible title.
 
@@ -2624,10 +2631,10 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-An account view has no worker to receive a display callback. Refuse a
-typed stream by name when the account plan calls it. The same library
-can answer other sources once. If a callback opens a stream at run time,
-cancel it and answer the call once with a failure that names the source.
+The account view schedules its own display callback on the same pacer
+as a local collection. Flush only that window’s buffered samples.
+Pass each open, sample and end through the account door under the
+original login lease (LLP 1172.009.001 §3).
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

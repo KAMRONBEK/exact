@@ -138,6 +138,7 @@ function bareWasm({
   exportsBytes = encodeValue(list([])),
   exportsPtr = 128,
   functionCount = 0,
+  direct = null,
   openReturns = 1,
   extraImport = null,
   omitExport = null,
@@ -198,6 +199,7 @@ function bareWasm({
     ['exact_turn', 0x00, fnBase + 3],
     ['exact_release', 0x00, fnBase + 4],
     ['exact_close', 0x00, fnBase + 5],
+    ...(direct ? [[direct, 0x00, fnBase + 3]] : []),
   ].filter(([name]) => name !== omitExport);
   const expSec = sec(7, [
     ...uleb(exportList.length),
@@ -713,6 +715,18 @@ describe('app-library wasm32 carrier', () => {
       const err = await asked.catch((e) => e);
       expect(err.kind).toBe('unavailable');
     });
+  });
+
+  test('a qualified direct call uses its own library’s local Wasm symbol', () => {
+    const name = '$local$deck$score';
+    const library = start(bareWasm({
+      exportsBytes: encodeValue(list([list([num(2), text(name), text('types')])])),
+      functionCount: 1,
+      direct: 'exact_function_score',
+    }));
+    expect(library.function('score', 'types')).toBeNull();
+    expect(library.function(name, 'types')()).toEqual(new Uint8Array());
+    library.close();
   });
 
   test('a library gives each function that it exports', () => {

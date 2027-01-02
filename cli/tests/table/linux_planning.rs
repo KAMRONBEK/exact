@@ -454,9 +454,9 @@ fn a_uniform_linux_app_has_its_own_program_and_asks_for_a_vulkan_driver() {
 }
 
 #[test]
-fn seeded_linux_checks_a_shared_rust_provider_without_running_rust() {
-    let check = |declaration: &str, lock: bool| {
-        let mut files: Vec<(&str, &[u8])> = vec![
+fn seeded_linux_checks_a_compiled_provider_in_its_own_folder() {
+    let check = |declaration: &str, manifest: &str| {
+        let files: Vec<(&str, &[u8])> = vec![
             (
                 "app.contract",
                 br#"use read from "local/meter"
@@ -474,17 +474,19 @@ component App:
             ),
             ("modules/meter/module.contract", declaration.as_bytes()),
             (
-                "modules/meter/rust/lib.rs",
-                br#"compile_error!("only a build compiles Rust");"#,
+                "modules/meter/app.rs",
+                br#"#[derive(Default)]
+struct Meter;
+exact_app::export!(Meter: read);
+impl Meter {
+    async fn read(&self) -> Result<String, exact_app::Error> {
+        Ok("Ready".into())
+    }
+}
+"#,
             ),
-            (
-                "modules/meter/rust/Cargo.toml",
-                b"[package]\nname = \"meter\"\n",
-            ),
+            ("modules/meter/Cargo.toml", manifest.as_bytes()),
         ];
-        if lock {
-            files.push(("modules/meter/rust/Cargo.lock", b"version = 4\n"));
-        }
         let (out, dir) = run("exact check linux", &files);
         assert!(!dir.0.join("target").exists());
         out.findings
@@ -492,14 +494,19 @@ component App:
             .map(|finding| finding.message.to_string())
     };
     let read = "module:\n  async read() -> string\n";
-    let refused = check(read, false).unwrap();
-    assert!(refused.contains("Cargo.toml needs a lock"), "{refused}");
-    assert_eq!(check(read, true), None);
-    let refused = check(&read.replace("async", "present"), true).unwrap();
-    assert!(refused.contains("Change `present read`"), "{refused}");
-    assert!(refused.contains("write modules/meter/linux/lib.rs"));
-    let refused = check("module:\n  async read(value: bytes) -> string\n", true).unwrap();
-    assert!(!refused.contains("lib.rs"), "{refused}");
+    let refused = check(read, "[package]\nname = \"meter\"\n").unwrap();
+    assert!(refused.contains("Cargo.toml beside app.rs"), "{refused}");
+    assert_eq!(check(read, "[dependencies]"), None);
+    assert_eq!(
+        check(&read.replace("async", "present"), "[dependencies]"),
+        None
+    );
+    let refused = check(
+        "module:\n  async read(value: bytes) -> string\n",
+        "[dependencies]",
+    )
+    .unwrap();
+    assert!(refused.contains("carries bytes"), "{refused}");
 }
 
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]

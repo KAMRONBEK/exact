@@ -258,7 +258,7 @@ paths = [
     "gpu/web/tests",
     "gpu/wgpu/tests",
     "host/linux/api/tests",
-    "host/linux/src/desktop.rs",
+    "host/linux/src/desktop.rs", "host/linux/src/desktop/documents.rs",
     "host/linux/src/desktop_window.rs",
     "host/linux/src/desktop/drag.rs",
     "host/linux/src/desktop/drag/preview.rs",

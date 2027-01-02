@@ -328,6 +328,13 @@ impl IbexEngine {
         }
     }
 
+    /// Send the console lines of this engine where those of `app` go.
+    #[cfg(feature = "test-zone")]
+    pub(crate) fn share_console_of(&self, app: &Self) {
+        let sink = app.host_state.borrow().console_sink.clone();
+        self.host_state.borrow_mut().console_sink = sink;
+    }
+
     /// Install the `__exact_turn_host` capability in every realm this engine makes, for calls
     /// made with [`IbexEngine::call_with_turn_host`] (`turn_host` module).
     pub fn with_turn_host(mut self) -> Self {

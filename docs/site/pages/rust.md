@@ -147,6 +147,123 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 - `exact_types` has a Rust type for each type in your Contract. Exact writes this crate when it builds, so there is nothing to generate or import by hand.
 - `exact check` compiles `app.rs` too. If a type differs from the Contract, the error points at your function.
 
+## Share an operation between apps
+
+Give the operation a module folder. For example, add `"local/item-code"`
+to `packages` in `app.json` and declare the operation in
+`modules/item-code/module.contract`.
+
+```text
+module:
+  async normalize(value: string) -> string
+```
+
+Write `modules/item-code/app.rs` beside the declaration.
+
+```rust
+use exact_app::Error;
+use exact_types::NormalizeOptions;
+
+#[derive(Default)]
+struct ItemCode;
+
+exact_app::export!(ItemCode: normalize);
+
+impl ItemCode {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
+        Ok(args.value.trim().to_ascii_uppercase())
+    }
+}
+```
+
+In the screen, write `use normalize from "local/item-code"` and
+call `normalize(value=" ab ")` to get `"AB"`. Exact generates
+the options record from the named arguments. Each module builds as a
+separate library with its own state per session. The build qualifies the
+operation as `local/item-code.normalize`. Two modules can export the same
+name, even if they use different [compiled languages](compiled-app-code.md).
+Import them with different aliases when you use both in one file.
+Put each module's compiler settings in `module.json` beside the declaration.
+Approve grants in the app's `app.json`. A web build includes the WebAssembly
+library automatically. Choose one implementation per host. For example,
+a module with a root `app.rs` cannot also have a `web/index.ts` provider.
+A module with separate `linux/app.rs` and `windows/app.rs` can implement
+the same operation on both.
+
+A signed update pins `app.rs`, the Rust files beside it, `Cargo.toml`
+and `Cargo.lock`. Exact follows `mod`, `#[path]` and literal paths in
+`include!`, `include_str!` and `include_bytes!`. Local crates and their
+local dependencies count by the files that Git tracks, so each clone of a
+commit accepts the same updates. Add a new file to Git before a release.
+Commit the lock file written by the first development build. Releases
+with a Cargo manifest require it.
+
+If code computes a path or a build script reads an extra file outside
+its crate, list it in `module.json`. For example,
+`{"code":{"inputs":["words.txt","../../shared/data"]}}` names a file
+and a folder relative to that manifest. Use `app.json` for the app's
+own code. With signed updates enabled, `exact check` and release builds
+report missing declarations for files Cargo identifies.
+
+Import direct functions from the module's own specifier in `app.ts`.
+
+```ts
+import * as deck from "exact:app/local/deck"
+import { score as handScore } from "exact:app/local/hand"
+
+export function total(): number {
+  return deck.score() + handScore()
+}
+```
+
+Use the same services as in the app's own `app.rs`. For example,
+`exact_app::files::dirs().await?.module_dir("local/item-code")?` gives the
+native path under the app's data folder. Use the full package name so
+`@exact/item-code` and `local/item-code` have separate folders. Create the
+folder before the first write. On the web use [private files](#read-and-write-files).
+
+The web publisher runs a library that uses `blocking` in a worker of its
+own. The page continues to draw and handles requests for host services.
+A direct function must answer its caller in the same JavaScript step, so a
+library with a direct export runs on the page. Put slow work in a separate
+module. Use `{"code":{"restartable":true}}` only if a fresh instance can
+continue after the last caller cancels. A search can discard a cache. An
+editor must keep unsaved changes.
+
+### Decode a picture in compiled code
+
+Add `decodeImage` after the semicolon in the module's export list,
+for example `exact_app::export!(Dots: name; decodeImage);` alongside
+the declared operation `name`. The host tries
+its built-in readers first. It lends the decoder the file and the target
+width and height in device pixels. The decoder can run on an image thread,
+so it must work without session state. A browser image worker uses a fresh
+instance for each picture.
+
+Here a file holds the letters `DOT` and the three colour bytes of one pixel.
+
+```rust
+fn decodeImage(file: &[u8], _width: f64, _height: f64) -> Vec<u8> {
+    let Some(rgb) = file.strip_prefix(b"DOT") else {
+        return Vec::new();
+    };
+    if rgb.len() != 3 {
+        return [0u32.to_le_bytes().as_slice(), b"expected RGB"].concat();
+    }
+    let mut out = 1u32.to_le_bytes().repeat(4);
+    out.extend_from_slice(rgb);
+    out.push(255);
+    out
+}
+```
+
+Return no bytes to let the next decoder try. For a damaged file, return
+a zero 32-bit word followed by a UTF-8 reason. For a picture, return four
+unsigned 32-bit little-endian words giving original width, original height,
+raster width and raster height. Follow them with upright sRGB pixels in
+row order from the top left, four bytes per pixel in RGBA order with
+straight alpha. A reduced picture must keep the original proportions.
+
 ## Match the types
 
 | Contract | Rust |
@@ -495,7 +612,7 @@ while let Some(change) = watcher.next().await {
 - **`files::pick` and `files::open_picked`** open user-chosen files or folders through security-scoped URL bookmarks on macOS/iOS, Storage Access Framework (`takePersistableUriPermission` + detached POSIX file descriptor) on Android, `xdg-desktop-portal` file chooser + `org.freedesktop.portal.Documents` persistent document grants on Linux, and native file/folder pickers with persistent bookmarks on Windows, returning a `PickedHandle` whose `path` or `fd` native code opens across launches. Apple Watch has no document picker and returns `E_UNSUPPORTED`.
 - **`files::asset` and `files::asset_string`** read bundled files under `assets/`.
 - **`files::watch(path, recursive)`** delivers OS file-change events (`FSEvents` on macOS, `kqueue` on iOS and Apple Watch, shared per-session `inotify` on Linux and Android with no Exact watch cap, and `ReadDirectoryChangesW` on Windows).
-- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a per-opening worker pool on native hosts (and inline on the web) and wakes the turn when done.
+- **`exact_app::blocking(closure).await`** runs blocking I/O or CPU work on a worker pool on native hosts and wakes the turn when done.
 - **`files::private`** (`read`, `write`, `remove`, `list`) works identically on native hosts (`dirs.data/private`) and on the web (backed by the browser's Origin Private File System, `navigator.storage.getDirectory()`).
 
 ## Run work in the background
@@ -571,6 +688,40 @@ if let Some(next) = changes.next().await {
 - **One host implementation:** Calls run through the same host providers, permission prompts, grants, and platform refusals as `app.ts`, without linking the JavaScript engine.
 - **Activation operations:** On native hosts (iOS, macOS, Android, Linux, Windows), none of the shipped packages have an OS-imposed press requirement, so every operation runs whenever compiled code calls it (sheets and pickers still require a foreground window or Activity). On the web, the browser enforces transient user activation (`navigator.userActivation.isActive`), so `activation: true` operations run inside a press-started action and fail with `USER_ACTIVATION_REQUIRED` otherwise.
 - **Tests:** `exact test` and `exact test web` answer package calls and event streams with the same test doubles as `app.ts`.
+
+### Post a reminder with a button
+
+Declare `@exact/notifications` and the `notifications.deliver` grant. Bind
+`notificationclick` on the root of the screen to receive the button's `action`.
+Tapping the notification itself opens `tap_url`. Use `at` for one date in epoch
+milliseconds or `daily` for a local time. The two triggers are mutually exclusive.
+
+```rust
+use exact_packages::notifications::{schedule_local, ReminderAction, ScheduleLocalOptions};
+
+schedule_local(ScheduleLocalOptions {
+    id: "visitor".into(),
+    title: "Visitor".into(),
+    daily: Some("08:30".into()),
+    tap_url: Some("/".into()),
+    actions: Some(vec![ReminderAction {
+        action: "open".into(),
+        title: "Open".into(),
+        ..Default::default()
+    }]),
+    request_permission: Some(true),
+    ..Default::default()
+}).await?;
+```
+
+The example in `modules/packages/notifications/tests/compiled/app.rs`
+runs this call on iOS and Android. Android buttons open the activity with an
+immutable intent, so they cannot collect typed replies. The web provider
+refuses alarms that must survive the page and buttons without a response handler.
+
+Clipboard writes take `sensitive`, `local_only`, and `expires_in` (milliseconds).
+The browser cannot guarantee those restrictions and refuses a protected copy.
+macOS refuses an expiry because the pasteboard has no expiration date.
 
 ## Use the platform's own handles
 

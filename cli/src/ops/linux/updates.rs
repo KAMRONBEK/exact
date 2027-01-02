@@ -71,7 +71,7 @@ impl Setting {
                     return Err("A live drawing retains its session. Set slots to {}.".into())
                 }
             };
-            if root.join("app.ts").exists() || root.join("app.ibc").exists() {
+            if has_script(map, plan) || root.join("app.ibc").exists() {
                 return Err(
                     "Use only the installed Linux drawing worker for signed updates.".into(),
                 );
@@ -127,7 +127,7 @@ impl Setting {
             };
             return Ok((app, Package { boot, bytes, live }));
         }
-        let actor = actor::sources(root, plan)?;
+        let actor = actor::sources(map, plan)?;
         if !actor.is_empty() && matches!(self, Self::Live { .. }) {
             return Err("Use mode nextLaunch in host.linux.updates with `dataActor`.".into());
         }
@@ -161,7 +161,11 @@ impl Setting {
             } else if code.script_sources.is_empty() {
                 api::app_code::describe(root, plan, false, meta)?
             } else {
-                let direct = stage::direct_surface(root, code.uses_direct)?;
+                let direct = stage::direct_surface(
+                    exact_library_build::Host::Linux,
+                    root,
+                    code.uses_direct,
+                )?;
                 let bytes = compile_script_with_direct(
                     calls::compile_with_direct,
                     map,
@@ -173,8 +177,13 @@ impl Setting {
                 api::app_code::describe_script(root, plan, false, meta, bytes)?
             };
             finish(map, plan, &mut app)?;
-            let digest = exact_library_build::delivery_digest(root, plan, &manifest.json)?
-                .ok_or("Missing compiled app code digest for Linux updates.")?;
+            let digest = exact_library_build::delivery_digest(
+                root,
+                exact_library_build::Host::Linux,
+                plan,
+                &manifest.json,
+            )?
+            .ok_or("Missing compiled app code digest for Linux updates.")?;
             let cap = format!("{}{digest}", exact_delivery::LINUX_APP_CODE);
             if boot.linked_capabilities.is_empty() {
                 boot.linked_capabilities.insert(cap);
@@ -202,7 +211,7 @@ impl Setting {
             package.validate_size()?;
             return Ok((app, package));
         }
-        if actor.is_empty() && root.join("app.ts").exists()
+        if actor.is_empty() && has_script(map, plan)
             || root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
                 .map_err(|e| e.detail)?

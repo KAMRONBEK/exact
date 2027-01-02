@@ -413,6 +413,7 @@ pub fn shared_native_hints(plan: &Plan) -> bool {
         || (exact_core_plan::max_zoom(plan)
             && plan.bindings.iter().any(|b| b.is_style(StyleId::TouchAction)))
         || exact_core_plan::scroll_drags(plan)
+        || listens(plan, EventKind::Zoomend)
         || exact_core_plan::snap_changes(plan)
         || classify::system_bars(plan)
         || authored_native_hints(plan)
@@ -1004,8 +1005,7 @@ pub(crate) fn style_refusals_for_product(
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
                     if canvas
-                        && (id == StyleId::BackgroundImage as u32
-                            || id == StyleId::Rotate as u32
+                        && (id == StyleId::Rotate as u32
                             || id == StyleId::Transform as u32
                             || id == StyleId::LayoutTransition as u32
                             || (!gesture && id == StyleId::Scale as u32)
@@ -1098,6 +1098,7 @@ pub fn reports(plan: &Plan) -> bool {
                     | EventKind::Scrollend
                     | EventKind::Scrolldragstart
                     | EventKind::Scrolldragend
+                    | EventKind::Zoomend
                     | EventKind::Intersect
             )
         })

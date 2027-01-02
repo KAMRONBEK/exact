@@ -55,6 +55,8 @@ fn starter_with(hosted: fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>)
         hosted,
         hosted_with_assets: None,
         assets: None,
+        #[cfg(feature = "models")]
+        places: None,
     })
 }
 
@@ -113,6 +115,8 @@ fn arena() -> Canvas {
         hosted: hosted_world,
         hosted_with_assets: Some(hosted_world_with_assets),
         assets: None,
+        #[cfg(feature = "models")]
+        places: None,
     })
 }
 
@@ -384,6 +388,8 @@ fn a_game_gets_its_baked_assets() {
         hosted: |_, _| panic!("the game has assets"),
         hosted_with_assets: Some(with_art),
         assets: Some(b"art"),
+        #[cfg(feature = "models")]
+        places: None,
     };
     let mut window = Window::new(starter_as(game));
     assert!(window.rest() > 0);
@@ -452,6 +458,8 @@ fn an_overlay_of_several_submissions_is_whole_in_the_picture() {
             hosted: whole,
             hosted_with_assets: None,
             assets: None,
+            #[cfg(feature = "models")]
+            places: None,
         };
         let [drawn, expected] = [arena(), arena_with(expected)].map(|mut canvas| {
             canvas.show(true).unwrap();

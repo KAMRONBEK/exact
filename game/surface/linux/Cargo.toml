@@ -9,12 +9,19 @@ publish = false
 # Draws the games of `worlds` in `app.json` beside the surfaces.
 games = ["dep:exact-game-core", "dep:exact-game-hosted", "dep:exact-game-input", "dep:exact-game-os-text", "dep:exact-game-session", "dep:exact-gpu-painter"]
 
+# Loads models into the places that a game reserves.
+models = ["games"]
+
 # Plays what a game mixes. It links the ALSA library of the system.
 sound = ["games", "dep:cpal"]
 
 [[test]]
 name = "games"
 required-features = ["games"]
+
+[[test]]
+name = "models"
+required-features = ["models"]
 
 [[test]]
 name = "sound"
@@ -49,6 +56,9 @@ meter-view = { path = "../../../apps/surface-meter" }
 
 [target.'cfg(target_os = "linux")'.dev-dependencies]
 chronobounce = { path = "../../fixtures/chronobounce" }
+exact-game-asset-bake.workspace = true
+exact-game-animated-preview = { path = "../../fixtures/model-preview/animated" }
+exact-game-glb.workspace = true
 exact-game-starter-2d = { path = "../../starter/2d" }
 exact-game-web.workspace = true
 exact-game-bake.workspace = true

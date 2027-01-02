@@ -214,6 +214,83 @@ pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
     restore_inner(plan, ty, text)
 }
 
+/// Window values have one line per declared state. A blank line leaves its default in place.
+/// Across schemas, match by name and skip values that no longer fit, but refuse damaged records.
+pub fn restore_window_values(
+    plan: &Plan,
+    text: &str,
+    same_states: bool,
+) -> Option<Vec<(SlotsId, Value)>> {
+    let rows = &plan.restoration_state;
+    let lines = text.strip_suffix('\n')?.split('\n');
+    if same_states && lines.clone().count() != rows.len() {
+        return None;
+    }
+    let mut writes = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (index, line) in lines.enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let (name, value) = line.split_once('=')?;
+        let slot = if same_states {
+            let id = rows[index].slot;
+            if plan.str(plan.slot(id).name) != name {
+                return None;
+            }
+            Some(id)
+        } else {
+            if name.is_empty() || !seen.insert(name) {
+                return None;
+            }
+            rows.iter()
+                .map(|row| row.slot)
+                .find(|&id| plan.str(plan.slot(id).name) == name)
+        };
+        let write = slot.and_then(|id| {
+            let v = restore(plan, plan.slot(id).ty, value.as_bytes())?;
+            Some((id, v))
+        });
+        match write {
+            Some(pair) => writes.push(pair),
+            None if same_states => return None,
+            None => window_value_syntax(value)?,
+        }
+    }
+    Some(writes)
+}
+
+/// An old type is unknown, but a window can only have saved a scalar, null or a list of scalars.
+fn window_value_syntax(text: &str) -> Option<()> {
+    let mut reader = Reader {
+        b: text.as_bytes(),
+        at: 0,
+        observed: None,
+    };
+    let scalar = |r: &mut Reader<'_>| {
+        r.eat("true")
+            || r.eat("false")
+            || r.eat("null")
+            || r.string().is_some()
+            || r.number().is_some()
+    };
+    if reader.eat("[") {
+        if !reader.eat("]") {
+            loop {
+                scalar(&mut reader).then_some(())?;
+                if reader.eat("]") {
+                    break;
+                }
+                reader.eat(",").then_some(())?;
+            }
+        }
+    } else {
+        scalar(&mut reader).then_some(())?;
+    }
+    reader.space();
+    (reader.at == text.len()).then_some(())
+}
+
 /// The most entries that an app saves for one widget.
 const WIDGET_ENTRIES: usize = 100;
 

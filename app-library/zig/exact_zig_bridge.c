@@ -175,6 +175,11 @@ bool exact_zig_table_into_direct_view(
     return exact_table_ref_into_direct_view_(ref, schema_id, stride, has_null_mask, out);
 }
 
+bool exact_zig_bytes_into_direct_view(const uint8_t *data, size_t len, exact_view *out) {
+    exact_bytes s = { data, len };
+    return exact_bytes_into_direct_view_(s, out);
+}
+
 bool exact_zig_str_into_direct_view(const uint8_t *data, size_t len, exact_view *out) {
     exact_str s = { (const char *)data, len };
     return exact_str_into_direct_view_(s, out);

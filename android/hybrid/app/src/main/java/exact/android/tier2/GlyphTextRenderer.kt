@@ -73,9 +73,9 @@ class GlyphTextRenderer {
 
         // The wire names only the light color of a run, and joins neighbours that differ in the dark one.
         val inks = if (INLINE_PARAGRAPHS) scene.runInks(node, defaultArgb) else null
-        val lineInks = scene.runLineInks(node, defaultArgb, density) {
-            val size = it.fontSize * density
-            underlineTop(size, density) to lineThickness(size)
+        val lineInks = scene.runLineInks(node, defaultArgb, density) { owner, strike ->
+            val size = owner.fontSize * density
+            (if (strike) -size * 0.30f else underlineTop(size, density)) to lineThickness(size)
         }
         for (line in doc.lines) {
             for (run in line.runs) {
@@ -140,7 +140,7 @@ class GlyphTextRenderer {
         val uy = baseline + inks.underlineAt(underlineTop(fontSizePx, density), density)
         val sy = baseline - fontSizePx * 0.30f
         canvas.drawOuterLines(inks, minX, maxX, baseline, paint)
-        canvas.drawInkedLines(inks, minX, maxX, uy, sy, thickness, paint, glyphs)
+        canvas.drawInkedLines(inks, minX, maxX, baseline, uy, sy, thickness, paint, glyphs)
         val plain = run.decorations and inks.plain
         if (plain and ExglWire.DECO_UNDERLINE != 0) canvas.drawRect(minX, uy, maxX, uy + thickness, paint)
         if (plain and ExglWire.DECO_LINE_THROUGH != 0) canvas.drawRect(minX, sy, maxX, sy + thickness, paint)

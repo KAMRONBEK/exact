@@ -419,6 +419,7 @@ pub extern service Host {
     fn refresher_wake(r: u64) = "exact_bld_refresher_wake"
     fn on_wake(rt: u64, tag: u64, ctx: u64) -> u64 = "exact_bld_on_wake"
     fn off_wake(rt: u64, sub_id: u64) = "exact_bld_off_wake"
+    fn direct_ret_bytes(data: [u8]) -> i32 = "exact_bld_direct_ret_bytes"
     fn direct_ret_str(data: [u8]) -> i32 = "exact_bld_direct_ret_str"
     // EXACT_PACKAGE_HOST_METHODS
 }
@@ -434,6 +435,10 @@ pub struct Call {
 
 pub fn answer_raw(call: Call, pv: [u8]) needs { Host } {
     Host.answer_raw(call.raw, pv)
+}
+
+pub fn direct_ret_bytes(data: [u8]) -> i32 needs { Host } {
+    Host.direct_ret_bytes(data)
 }
 
 pub fn direct_ret_str(s: str) -> i32 needs { Host } {

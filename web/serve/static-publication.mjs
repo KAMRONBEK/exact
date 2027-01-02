@@ -251,7 +251,8 @@ export function staticPublication(dist, {previewOrigin} = {}) {
   const holds = directory => [...files.keys()].some(file => file.startsWith(directory));
   // A world whose build is not finished has only its marker.
   const worlds = [...files.keys()].some(file => /^worlds\/([0-9a-f]{64}\/worker\.mjs|ready\/[0-9a-f]{64}\.json)$/.test(file));
-  if (localWorkers !== false && (localWorkers !== true || !worlds && (!holds('exact-pkg/local/')
+  if (localWorkers !== false && (localWorkers !== true || !worlds && !holds('assets/image-worker.') && !holds('assets/exact-turn.')
+      && (!holds('exact-pkg/local/')
       || !holds('exact-app-modules/') && !holds('exact-pkg/barcode-scanner/') && !holds('exact-pkg/image-decoder/')))) {
     throw Error('Invalid recorded local workers');
   }
@@ -282,7 +283,7 @@ export function staticPublication(dist, {previewOrigin} = {}) {
           (!policy.includes(" 'wasm-unsafe-eval'") || !/; worker-src [^;]*blob:;/.test(policy)) &&
           [...files.keys()].some(file => /^drawers\/[A-Za-z0-9_-]{22}[0-9]+\.wasm$/.test(file))) {
         const rebuild = result.request_server
-          ? 'Repeat exact build web --release with --request-server and the original --public-source flags. Deploy the new private file with the site and update the trusted SHA-256 pin.'
+          ? 'Repeat exact build web --release with --request-server and the original --public-source flags. Deploy both private files with the site and update the trusted SHA-256 pin.'
           : 'Rebuild from the app directory with exact build web --release --out dist --json > dist.json';
         throw Error('The recorded policy for ' + file + ' blocks web_drawers. ' + rebuild);
       }

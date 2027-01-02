@@ -102,61 +102,6 @@ fn desktop_errors_name_the_source_of_the_staged_provider() {
     }
 }
 
-#[test]
-#[cfg(target_os = "linux")]
-#[ignore = "builds the app's provider libraries with Cargo"]
-fn a_picture_loads_only_a_provider_with_a_decoder() {
-    let temp = tempfile::tempdir().unwrap();
-    let app = temp.path();
-    let mut stage = Stage::default();
-    for (name, decoder) in [
-        ("meter", ""),
-        (
-            "photo",
-            "const IMAGE_DECODER: Option<super::api::picture::ImageDecoder> = Some(|_, _| None);",
-        ),
-    ] {
-        let module = app.join("modules").join(name);
-        fs::create_dir_all(module.join("rust")).unwrap();
-        fs::write(
-            module.join("module.contract"),
-            "module:\n  async take() -> string\n",
-        )
-        .unwrap();
-        let provider = format!(
-            "use super::api::{{Context, Operations, TakeArgs}};
-            #[derive(Default)]
-            pub struct Provider;
-            impl Operations for Provider {{
-                fn take(&mut self, _: &Context, _: TakeArgs) -> Result<String, String> {{ Ok(String::new()) }}
-                {decoder}
-            }}"
-        );
-        fs::write(module.join("rust/lib.rs"), provider).unwrap();
-        let package = format!("name = \"{name}\"\nversion = \"0.1.0\"\n");
-        let manifest = format!("[package]\n{package}edition = \"2021\"\n");
-        fs::write(module.join("rust/Cargo.toml"), manifest).unwrap();
-        let lock = format!("version = 4\n\n[[package]]\n{package}");
-        fs::write(module.join("rust/Cargo.lock"), lock).unwrap();
-    }
-    let packages = r#"{"packages":["local/meter","local/photo"]}"#;
-    fs::write(app.join("app.json"), packages).unwrap();
-    for id in ["local/meter", "local/photo"] {
-        let schema = local::load(app, id, Target::Linux).unwrap();
-        let host = "exact_linux::providers";
-        assert!(stage.load(&schema, Target::Linux, "digest", host).unwrap());
-    }
-    stage.compile(app, &app.join("target"), app).unwrap();
-    for (name, plain) in [("provider0", true), ("provider1", false)] {
-        let source = String::from_utf8_lossy(&stage.files[&format!("src/{name}/mod.rs")]);
-        assert_eq!(
-            source.contains("library_without_decoder("),
-            plain,
-            "{source}"
-        );
-    }
-}
-
 /// Every Linux and Windows program for one app compiles through `Sdk::build`. This Cargo only tells
 /// what it was asked for.
 #[cfg(unix)]

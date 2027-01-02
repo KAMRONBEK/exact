@@ -1,0 +1,17 @@
+routes nav:
+  home "/" render=build
+  notfound render=build
+
+component App:
+  state saved = false
+  action save:
+    saved = !saved
+  view:
+    main navigationKey=`${top(nav).id}` color="ink":
+      for entry in stack(nav) key=entry.id:
+        column navigationKey=`${entry.id}`:
+          header display="flex" align-items="center":
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Native" color-scheme="light"
+            h1 "Editor"
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Filled" color-scheme="light" background-color="#eeeeee"
+            button press=save -exact-button-role="confirm" -exact-fallback-title="Pinned" -exact-mode="tone=night" background-color="#eeeeee"

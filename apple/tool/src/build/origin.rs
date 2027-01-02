@@ -239,7 +239,8 @@ pub(super) fn select_collection(
             }
         }
         let compiled_sources =
-            super::app_code::sources(plan.1.compiled_app_root()).unwrap_or_default();
+            super::app_code::sources(plan.1.compiled_app_root(), exact_library_build::Host::Ios)
+                .unwrap_or_default();
         let has_ts_source = exact_core_plan::app_source_names(&plan.0)
             .any(|name| !compiled_sources.iter().any(|s| s == name));
         origin.account_sources =
@@ -255,7 +256,8 @@ pub(super) fn select_collection(
             .flatten();
         reject_if!(auth.is_some() || plan.0.account_call().is_some() => origin.account_required(source));
         let compiled_sources =
-            super::app_code::sources(plan.1.compiled_app_root()).unwrap_or_default();
+            super::app_code::sources(plan.1.compiled_app_root(), exact_library_build::Host::Ios)
+                .unwrap_or_default();
         if let Some(feature) = unsupported_local(&plan.0, &origin.archive, &compiled_sources) {
             return Err(refusal(source, origin.range, format!(
                 "A local iOS collection does not support {feature}. Remove the unsupported feature or build without the collection."

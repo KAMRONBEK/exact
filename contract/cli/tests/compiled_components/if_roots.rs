@@ -158,3 +158,189 @@ component Card(on: bool, size: number):
         assert_both_refused(compile_both_source(&source).unwrap(), id);
     }
 }
+
+#[test]
+fn calls_in_both_arms_keep_state_by_arm_and_row() {
+    let source = r#"component App:
+  state wide = true
+  state items = ["a", "b"]
+  action flip:
+    wide = !wide
+    items = ["b", "a"]
+  view:
+    column:
+      button "Flip" press=flip testId="flip"
+      Panel(title="A", wide=wide)
+      Panel(title="B", wide=!wide)
+      Panel(title="C", wide=wide)
+      for item in items key=item:
+        Panel(title=item, wide=wide)
+component Panel(title: string, wide: bool):
+  view:
+    if wide:
+      Counter(title=title)
+    else:
+      Counter(title=title)
+component Counter(title: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=tap testId=title appearance="none":
+        text `${title}${taps}`
+test "each counter":
+  tap "A"
+  tap "b"
+  tap "flip"
+  tap "a"
+  tap "A"
+  tap "flip"
+  tap "b"
+"#;
+    shares_alike("two counters", source, &[("Counter", 2), ("Panel", 4)]);
+}
+
+#[test]
+fn a_call_in_an_elif_inherits_the_popover_placement() {
+    let source = r#"component App:
+  state mode = 1
+  view:
+    column:
+      button "Menu" popovertarget="menu" appearance="none"
+      column id="menu" popover="auto":
+        Choice(mode=mode)
+        Choice(mode=mode)
+        Choice(mode=mode)
+        Choice(mode=mode)
+component Choice(mode: number):
+  view:
+    if mode == 0:
+      text "Off"
+    elif mode == 1:
+      Label()
+component Label:
+  view:
+    text "On"
+"#;
+    shares_alike("popover", source, &[("Label$pop", 4)]);
+}
+
+#[test]
+fn a_stateful_choice_in_a_fill_keeps_the_wrappers_shared() {
+    let mut source = String::from("component App:\n  state wide = true\n  view:\n    column:\n");
+    let mut indent = "      ".to_string();
+    for _ in 0..6 {
+        source += &format!("{indent}Frame(wide=wide):\n");
+        indent += "  ";
+    }
+    source += &format!("{indent}Panel(wide=wide)\n");
+    source += r#"component Frame(wide: bool):
+  slot
+  view:
+    column:
+      if wide:
+        row:
+          children
+      else:
+        column:
+          children
+component Panel(wide: bool):
+  state ready = true
+  view:
+    if wide && ready:
+      Counter()
+    else:
+      Counter()
+component Counter:
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=tap appearance="none":
+        text `${taps}`
+"#;
+    let (plan, _) = accepted(&source);
+    assert_eq!(uses(&plan), [("Counter", 2), ("Frame", 6), ("Panel", 1)]);
+    assert_eq!(plan.component_slots.len(), 2);
+
+    let dead = source.replace("if wide:", "if false:");
+    let (plan, _) = accepted(&dead);
+    assert!(!uses(&plan).iter().any(|&(name, _)| name == "Panel"));
+}
+
+#[test]
+fn a_root_choice_cannot_copy_an_svg_into_an_arm() {
+    let source = r#"component App:
+  state on = true
+  view:
+    column:
+      Panel(on=on)
+      Panel(on=on)
+      Panel(on=on)
+      Panel(on=on)
+component Panel(on: bool):
+  view:
+    if on:
+      Icon(filled=true)
+    else:
+      text "off"
+component Icon(filled: bool):
+  view:
+    svg viewBox="0 0 9 9" width=9 height=9:
+      if filled:
+        circle r=3
+      else:
+        circle r=2
+"#;
+    shares_alike("copied drawing", source, &[]);
+
+    let dir = super::Folder::new();
+    dir.write("app.contract", source);
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+        .current_dir(&*dir)
+        .args([
+            "build",
+            "app.contract",
+            "--target",
+            "web",
+            "--costs",
+            "costs.jsonl",
+            "-o",
+            "app.plan",
+        ])
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "{output:?}");
+    let costs = std::fs::read_to_string(dir.join("costs.jsonl")).unwrap();
+    let panel = costs
+        .lines()
+        .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+        .find(|row| row["kind"] == "component" && row["name"] == "Panel")
+        .unwrap();
+    assert_eq!(panel["blocker"]["name"], "Icon");
+    assert_eq!(panel["blocker"]["line"], 12);
+}
+
+#[test]
+fn dead_calls_do_not_count_as_places_of_a_live_call() {
+    let source = r#"component App:
+  state on = true
+  view:
+    column:
+      Panel(on=on)
+      if false:
+        Panel(on=on)
+        Panel(on=on)
+        Panel(on=on)
+component Panel(on: bool):
+  state ready = true
+  view:
+    if on && ready:
+      text "on"
+    else:
+      text "off"
+"#;
+    shares_alike("dead", source, &[]);
+}

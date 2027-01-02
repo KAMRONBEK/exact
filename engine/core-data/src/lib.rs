@@ -1117,6 +1117,19 @@ impl<
                 self.writes.install(index, &mut family.live, change);
             }
         }
+        if !prepared.cancelled.is_empty() {
+            // A host starts all the work it takes, so a read that ended in the queue must leave it.
+            // A reset in another window mounts a screen before this window has the next person's
+            // token, and that read still names the last one.
+            let (cancelled, live) = (&prepared.cancelled, &self.live);
+            let ended = |ticket: u64| {
+                let read = Some(&ticket).filter(|t| cancelled.binary_search(t).is_ok());
+                let target = read.and_then(|t| live.get(t)).map(|(_, target)| target);
+                matches!(target, Some(Target::Resource(_) | Target::Member { .. }))
+            };
+            self.http.retain(|work| !ended(work.capability.ticket));
+            self.issued.retain(|call| !ended(call.capability.ticket));
+        }
         for ticket in prepared.cancelled {
             self.live.remove(&ticket);
             self.retired.insert(ticket);

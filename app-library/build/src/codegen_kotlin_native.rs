@@ -33,7 +33,7 @@ pub fn render_kotlin_native_entry_kt(ir: &AppIr) -> String {
         let _ = writeln!(
             out,
             "        Export.function({}, {}),",
-            kt_str(&f.name),
+            kt_str(&f.export),
             kt_str(&f.digest)
         );
     }
@@ -150,6 +150,13 @@ fn emit_native_direct_kt(out: &mut String, idx: usize, f: &DirectFnIr) {
                 let _ = writeln!(out, "        val a{i} = (p{i}.toInt() != 0)");
                 call_args.push(format!("a{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                let _ = writeln!(
+                    out,
+                    "        val a{i} = NativeDirect.readBytes(p{i}Data, p{i}Len) ?: return EXACT_ERR_UTF8"
+                );
+                call_args.push(format!("a{i}"));
+            }
             DirectParamIr::String => {
                 let _ = writeln!(
                     out,
@@ -219,6 +226,9 @@ fn emit_native_direct_kt(out: &mut String, idx: usize, f: &DirectFnIr) {
         }
         DirectReturnIr::Unit => {
             out.push_str("        0\n");
+        }
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str("        NativeDirect.writeBytes(rv, outHandle, outLen)\n");
         }
         DirectReturnIr::String => {
             out.push_str("        NativeDirect.writeString(rv, outHandle, outLen)\n");

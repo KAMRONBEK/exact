@@ -21,15 +21,15 @@ fn the_installed_video_probe_omits_audio_and_encoder_bindings() {
         .into_iter()
         .collect();
     for file in [
-        "rust/encoder.rs",
-        "rust/encoding.rs",
-        "rust/nv12.rs",
-        "rust/audio.rs",
-        "rust/packet.rs",
+        "windows/encoder.rs",
+        "windows/encoding.rs",
+        "windows/nv12.rs",
+        "windows/audio.rs",
+        "windows/packet.rs",
     ] {
         assert!(files.contains_key(file), "{file}");
     }
-    let manifest: toml::Table = files["rust/Cargo.toml"].parse().unwrap();
+    let manifest: toml::Table = files["windows/Cargo.toml"].parse().unwrap();
     let deps = &manifest["target"]["cfg(windows)"]["dependencies"];
     let video = deps["windows"]["features"].as_array().unwrap();
     let features = &manifest["features"];
@@ -301,9 +301,13 @@ fn window_audio_scope_is_a_read_on_both_desktop_providers() {
         app.file(&format!("modules/window-capture/{path}"), &text);
     }
     let schema = local::load(&app.0, id, Target::Windows).unwrap();
-    let rust = codegen::generate_rust_provider(&schema, Target::Windows).unwrap();
-    assert!(rust.contains("fn window_audio_scope("));
-    assert!(rust.contains(r#"WindowAudioScope::ProcessTree => "process-tree""#));
+    let scope = schema
+        .operations
+        .iter()
+        .find(|op| op.name == "windowAudioScope")
+        .unwrap();
+    assert!(scope.read_only && scope.args.is_empty());
+    assert!(schema.enums.iter().any(|e| e.name == "WindowAudioScope"));
     let mac = local::load(&app.0, id, Target::Macos).unwrap();
     let swift = codegen::generate_swift6(&mac, "core", "ExactModules").unwrap();
     assert!(swift.content.contains("func windowAudioScope("));

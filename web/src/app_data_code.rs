@@ -19,6 +19,10 @@ use std::{
 };
 use wasmparser::{ExternalKind, Parser as WasmParser, Payload, Validator};
 
+#[path = "app_data_worker.rs"]
+mod worker;
+pub(crate) use worker::Turns;
+
 #[path = "app_data_code_link.rs"]
 mod link;
 pub(crate) use link::{
@@ -70,7 +74,7 @@ pub(crate) enum CompiledCode {
 /// edit to none of the files a language was compiled from does not recompile it.
 #[derive(Default)]
 pub(crate) struct Cache {
-    entries: BTreeMap<Language, Compiled>,
+    entries: BTreeMap<(Language, PathBuf), Compiled>,
     builds: usize,
 }
 
@@ -80,7 +84,7 @@ struct Compiled {
     /// Digest of generated `exact_types` (tracks Contract types/sources + direct sigs).
     types_digest: Option<[u8; 32]>,
     /// Digest of optional language manifest (`Cargo.toml` / `app.json`) and `Cargo.lock`.
-    manifest_digest: Option<[u8; 32]>,
+    manifest_digest: [Option<[u8; 32]>; 2],
     lock_digest: Option<[u8; 32]>,
     /// Every compiled file excluding `.contract` files (whose type/source effects live in `types_digest`).
     files: Vec<(PathBuf, Option<[u8; 32]>)>,
@@ -122,10 +126,10 @@ pub(crate) enum RuleTarget {
 }
 
 pub(crate) fn has_app_rs(app: &Path) -> bool {
-    exact_library_build::file(app).is_some()
+    exact_library_build::file(app, exact_library_build::Host::Web).is_some()
 }
 
-pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, String> {
+pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, PathBuf, Vec<u8>)>, String> {
     let found = exact_library_build::detect_all_for(app, Host::Web)?;
     if found.is_empty() {
         return Err(format!("no compiled app code file in {}", app.display()));
@@ -135,7 +139,7 @@ pub(crate) fn read_all_app_code(app: &Path) -> Result<Vec<(Language, Vec<u8>)>, 
         let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         let _ = std::str::from_utf8(&bytes)
             .map_err(|_| format!("{} must be valid UTF-8", lang.file_name()))?;
-        out.push((lang, bytes));
+        out.push((lang, path, bytes));
     }
     Ok(out)
 }
@@ -410,6 +414,11 @@ pub(super) fn exact_root() -> PathBuf {
         .unwrap_or_else(|_| fallback.to_path_buf())
 }
 
+fn library_dir(root_app: &Path, app: &Path, lang: Language) -> PathBuf {
+    let source = app.join(lang.file_name());
+    work_dir(root_app).join(exact_library_build::library_work(root_app, &source))
+}
+
 fn work_dir(app: &Path) -> PathBuf {
     for apps in app.ancestors().filter(|path| path.ends_with("apps")) {
         let Some(root) = apps.parent() else { continue };
@@ -448,7 +457,20 @@ fn compile_types_digest(
 
 /// Compiles one compiled language in `app` to WebAssembly, unless `cache` holds the result for
 /// the same files. Shows each of those files to `resolve`, so that development watches it.
+#[cfg(test)]
 pub(crate) fn compile_code_lang(
+    app: &Path,
+    lang: Language,
+    plan: Option<&Plan>,
+    release: bool,
+    cache: Option<&mut Cache>,
+    resolve: &mut crate::ResolveInput,
+) -> Result<CompiledCode, String> {
+    compile_code_file(app, app, lang, plan, release, cache, resolve)
+}
+
+pub(crate) fn compile_code_file(
+    root_app: &Path,
     app: &Path,
     lang: Language,
     plan: Option<&Plan>,
@@ -458,29 +480,28 @@ pub(crate) fn compile_code_lang(
 ) -> Result<CompiledCode, String> {
     lang.check_host(Host::Web)?;
     let plans = if lang.needs_plans() {
-        Some(contract::app_code_plans(app, plan, Some("web"))?)
+        Some(contract::app_code_plans(root_app, plan, Some("web"))?)
     } else {
         None
     };
     let current_types = plans
         .as_ref()
         .and_then(|p| compile_types_digest(app, lang, p));
-    let current_manifest = match lang {
-        Language::Rust => digest(&app.join("Cargo.toml")),
-        Language::C
-        | Language::Cpp
-        | Language::Zig
-        | Language::Laser
-        | Language::Blood
-        | Language::Swift => digest(&app.join("app.json")),
-        _ => None,
-    };
+    let current_manifest = [
+        digest(&exact_library_build::code_config::manifest_path(app)),
+        if lang == Language::Rust {
+            digest(&app.join("Cargo.toml"))
+        } else {
+            None
+        },
+    ];
     let current_lock = match lang {
         Language::Rust => digest(&app.join("Cargo.lock")),
         Language::Swift => digest(&app.join("Package.resolved")),
         _ => None,
     };
-    let last = cache.as_deref().and_then(|cache| cache.entries.get(&lang));
+    let key = (lang, app.to_path_buf());
+    let last = cache.as_deref().and_then(|cache| cache.entries.get(&key));
     if let Some(last) = last.filter(|last| {
         last.app == app
             && last.release == release
@@ -510,7 +531,7 @@ pub(crate) fn compile_code_lang(
             let _ = resolve(&file);
         }
     }
-    let work = work_dir(app);
+    let work = library_dir(root_app, app, lang);
     let lock = exact_library_build::lock_work(&work)?;
     let began = SystemTime::now();
     let built = Package {
@@ -565,11 +586,13 @@ pub(crate) fn compile_code_lang(
                     .filter(|_| generated || changed.is_ok_and(|changed| changed < began));
                 (file, of)
             });
-        let updated_lock = (lang == Language::Rust)
-            .then(|| digest(&app.join("Cargo.lock")))
-            .flatten();
+        let updated_lock = match lang {
+            Language::Rust => digest(&app.join("Cargo.lock")),
+            Language::Swift => digest(&app.join("Package.resolved")),
+            _ => None,
+        };
         cache.entries.insert(
-            lang,
+            key,
             Compiled {
                 app: app.to_owned(),
                 release,
@@ -716,7 +739,7 @@ pub(crate) fn check_kotlin_wasm(module: &[u8]) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn hash12(bytes: &[u8]) -> String {
+pub(crate) fn hash12(bytes: &[u8]) -> String {
     let hex = format!("{:x}", Sha256::digest(bytes));
     hex[..12].to_owned()
 }
@@ -729,7 +752,7 @@ pub(super) fn direct_pool_js(runtime_file: &str) -> String {
     DIRECT_POOL_JS.replace("'./direct.mjs'", &quote(&format!("./{runtime_file}")))
 }
 
-pub(super) fn add_mjs_asset(
+pub(crate) fn add_mjs_asset(
     assets: &mut BTreeMap<String, Vec<u8>>,
     extra_modules: &mut Vec<String>,
     stem: &str,
@@ -744,10 +767,25 @@ pub(super) fn add_mjs_asset(
     file
 }
 
+pub(crate) fn decoder_services(assets: &mut BTreeMap<String, Vec<u8>>) -> String {
+    let mut extra = vec![];
+    let abi = add_mjs_asset(assets, &mut extra, "exact-abi", ABI_JS.to_vec());
+    let services = SERVICES_JS.replace("'./abi.mjs'", &quote(&format!("./{abi}")));
+    add_mjs_asset(assets, &mut extra, "exact-services", services.into_bytes())
+}
+
 pub(super) fn add_carrier_assets(
     assets: &mut BTreeMap<String, Vec<u8>>,
     extra_modules: &mut Vec<String>,
 ) -> String {
+    carrier_assets(assets, extra_modules, false).0
+}
+
+fn carrier_assets(
+    assets: &mut BTreeMap<String, Vec<u8>>,
+    extra_modules: &mut Vec<String>,
+    in_worker: bool,
+) -> (String, String) {
     let mut add = |stem: &str, bytes: Vec<u8>| add_mjs_asset(assets, extra_modules, stem, bytes);
     let link = |js: &str, from: &str, file: &str| {
         js.replace(&format!("'./{from}.mjs'"), &quote(&format!("./{file}")))
@@ -757,13 +795,14 @@ pub(super) fn add_carrier_assets(
     let services_file = add("exact-services", services_src.into_bytes());
     let net_src = link(&link(NET_JS, "abi", &abi_file), "services", &services_file);
     let net_file = add("exact-net", net_src.into_bytes());
+    let (template, batch) = worker::carrier(in_worker);
     let carrier_src = link(
-        &link(CARRIER_JS, "abi", &abi_file),
+        &link(&template, "abi", &abi_file),
         "services",
         &services_file,
     );
     let carrier_src = link(&carrier_src, "net", &net_file);
-    add("exact-library", carrier_src.into_bytes())
+    (add("exact-library", carrier_src.into_bytes()), batch)
 }
 
 /// Generates the ES module for compiled app code sources alongside content-addressed assets.
@@ -775,6 +814,7 @@ pub(crate) fn build_code_module(
     rust_sources: &[String],
     rust_offered: &[String],
     code: CompiledCode,
+    turns: Turns,
     grants: &FetchGrants,
     account: bool,
     module_prefix: &str,
@@ -782,7 +822,11 @@ pub(crate) fn build_code_module(
 ) -> Result<AppModule, String> {
     let mut assets = BTreeMap::new();
     let mut extra_modules = Vec::new();
-    let carrier_file = add_carrier_assets(&mut assets, &mut extra_modules);
+    let (carrier_file, batch) = carrier_assets(
+        &mut assets,
+        &mut extra_modules,
+        matches!(turns, Turns::Worker { .. }),
+    );
 
     let (wasm_bytes, wasm_file, kotlin_files, swift_adapter) = match code {
         CompiledCode::Plain(wasm) => {
@@ -813,6 +857,20 @@ pub(crate) fn build_code_module(
     let wasm_path = format!("assets/{wasm_file}");
     let runtime_js = direct_runtime_js(&carrier_file);
     let runtime_file = format!("exact-direct-rt.{}.mjs", hash12(runtime_js.as_bytes()));
+    let worker = match turns {
+        Turns::Inline => None,
+        Turns::Worker { restartable } => Some((
+            worker::stage(
+                &mut assets,
+                &mut extra_modules,
+                kotlin_files.as_ref(),
+                swift_adapter.as_deref(),
+                &batch,
+            ),
+            restartable,
+            crate::chunk_api::inline_digest(&wasm_bytes),
+        )),
+    };
     let (js, uses_direct_rt) = generate_esm(
         app,
         plan,
@@ -825,6 +883,7 @@ pub(crate) fn build_code_module(
             .as_ref()
             .map(|(adapter, imports)| (adapter.as_str(), imports.as_str())),
         swift_adapter.as_deref(),
+        worker,
         grants,
         account,
     )?;
@@ -865,6 +924,7 @@ fn generate_esm(
     runtime_file: &str,
     kotlin: Option<(&str, &str)>,
     swift_adapter: Option<&str>,
+    worker: Option<(String, bool, String)>,
     grants: &FetchGrants,
     account: bool,
 ) -> Result<(String, bool), String> {
@@ -981,12 +1041,22 @@ fn generate_esm(
     }
     if needs_writer {
         js.push_str("const $e=new TextEncoder();\n");
-        js.push_str(WRITER_JS);
+        if worker.is_some() {
+            js.push_str(&WRITER_JS.replace(
+                "s(x){const u=",
+                "s(x){if(typeof x!=='string')throw TypeError('expected a string');const u=",
+            ));
+        } else {
+            js.push_str(WRITER_JS);
+        }
     }
     js.push_str(READER_JS);
     emit_net_service(&mut js, grants);
     emit_pkg_service(app, plan, &pkg_rows, &mut js)?;
-    if kotlin.is_some() {
+    if let Some((script, restartable, digest)) = worker {
+        let options = if kotlin.is_some() { ",$KO" } else { "" };
+        writeln!(js, "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W,{{integrity:'sha256-{digest}'}}){options}).then(compiled=>({{compiled,expected:$T,url:new URL('./{script}',import.meta.url),restartable:{restartable}}})).catch(e=>{{$mod=null;throw e;}});").unwrap();
+    } else if kotlin.is_some() {
         js.push_str(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W),$KO).then($m=>$KA($m,$KI)).catch(e=>{$mod=null;throw e;});\n",
         );
@@ -1353,7 +1423,9 @@ function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
 function $with(s,f,ns=false){const p=$s,pn=$ns;$s=s;$ns=!!ns;try{return f();}finally{$s=p;$ns=pn;}}\n\
 function $host(h){$h=h;}\n\
 function $b64(u){let s='';for(let i=0;i<u.length;i+=16384)s+=String.fromCharCode(...u.subarray(i,i+16384));return btoa(s);}\n\
-function $strm(h,fn,w){const rd=h.readable.getReader();w?.hold(rd);return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value.bytes,value.isBytes));}catch(e){c.error(e);rd.cancel().catch(()=>{});}},cancel(r){return rd.cancel(r);}});}\n\
+function $strm(h,fn,w){const rd=h.readable.getReader(),sig=h.signal,stop=()=>rd.cancel().catch(()=>{});\
+w?.hold(rd);if(sig){if(sig.aborted)stop();else{sig.addEventListener('abort',stop,{once:true});const clear=()=>sig.removeEventListener('abort',stop);rd.closed.then(clear,clear);}}\
+return new ReadableStream({async pull(c){const{done,value}=await rd.read();if(done){c.close();return;}try{c.enqueue(fn(value.bytes,value.isBytes));}catch(e){c.error(e);stop();}},cancel(r){return rd.cancel(r);}});}\n\
 function $open(mod){\
 const pkgAborts=new Map(),pkgSubs=new Map();\
 return start(mod,(replies,opfs)=>{\
@@ -1373,7 +1445,7 @@ return c;}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
 async function $ask(s,a,t){const g=$g,sig=$s,ns=$ns;if(sig?.aborted)throw $drop();const m=await $load().catch($no);if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
 let car;try{car=$car??=$check($open(m));}catch(e){$no(e);}const p=car.ask(s,a,t,ns?{stream:false}:undefined);\
-try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
+try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);if(v?.__exactStream)v.signal=sig;ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
 catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 
 const WRITER_JS: &str = "\

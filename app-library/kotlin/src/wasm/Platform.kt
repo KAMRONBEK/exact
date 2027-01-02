@@ -888,15 +888,19 @@ object WasmDirect {
     fun readBool(argsPtr: Int, index: Int): Boolean =
         Pointer((argsPtr + index * 16).toUInt()).loadByte().toInt() != 0
 
-    fun readString(argsPtr: Int, index: Int): String? {
+    fun readBytes(argsPtr: Int, index: Int): ByteArray? {
         val slot = Pointer((argsPtr + index * 16).toUInt())
         val ptr = slot.loadInt()
         val len = (slot + 4).loadInt()
-        if (len == 0) return ""
+        if (len == 0) return ByteArray(0)
         if (ptr == 0 || len < 0) return null
-        val bytes = readLinearBytes(ptr, len)
+        return readLinearBytes(ptr, len)
+    }
+
+    fun readString(argsPtr: Int, index: Int): String? {
+        val bytes = readBytes(argsPtr, index) ?: return null
         return try {
-            bytes.decodeToString(0, len, throwOnInvalidSequence = true)
+            bytes.decodeToString(0, bytes.size, throwOnInvalidSequence = true)
         } catch (_: Exception) {
             null
         }
@@ -947,15 +951,16 @@ object WasmDirect {
         return true
     }
 
-    fun writeString(outPtr: Int, text: String): Boolean {
+    fun writeString(outPtr: Int, text: String): Boolean = writeBytes(outPtr, text.encodeToByteArray())
+
+    fun writeBytes(outPtr: Int, bytes: ByteArray): Boolean {
         val out = Pointer(outPtr.toUInt())
-        if (text.isEmpty()) {
+        if (bytes.isEmpty()) {
             out.storeLong(0L)
             (out + 8).storeInt(0)
             (out + 12).storeInt(0)
             return true
         }
-        val bytes = text.encodeToByteArray()
         val (handle, ptr) = WasmArena.allocView(bytes)
         if (handle == 0L) return false
         out.storeLong(handle)

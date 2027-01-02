@@ -341,27 +341,6 @@ const TAKEN: &str = r#"component App:
       text `Log ${log}.`
 "#;
 
-/// A claim in the capture phase cancels the gestures around it from GTK 4.22 on. Do the same on an
-/// older one.
-fn cancel_around_a_claim(window: &Window) {
-    fn each(widget: &Widget, window: &Window) {
-        for gesture in gestures(widget) {
-            if gesture.name().as_deref() == Some(PRESSES) {
-                let window = window.downgrade();
-                gesture.connect_sequence_state_changed(move |_, _, state| {
-                    let window = window.upgrade().filter(|_| state == Claimed);
-                    for around in window.iter().flat_map(|w| gestures(w.upcast_ref())) {
-                        around.reset();
-                    }
-                });
-            }
-        }
-        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
-        children.for_each(|child| each(&child, window));
-    }
-    each(window.upcast_ref(), window);
-}
-
 /// The container takes the drag of a press on a disabled button.
 async fn press_taken() {
     let hand = Hand::opened("Page").await;

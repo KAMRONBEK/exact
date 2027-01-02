@@ -336,7 +336,7 @@ fn pinned_rows_keep_native_views() {
 }
 
 #[test]
-fn a_stream_frame_pump_belongs_to_its_worker() {
+fn a_stream_frame_pump_belongs_to_its_session() {
     let app = tempfile::tempdir().unwrap();
     std::fs::write(
         app.path().join("app.cpp"),
@@ -352,7 +352,13 @@ EXACT_EXPORT(Rooms, title, caption);
         (false, false, "caption", "exact_mac_calls_pump_frame"),
         (false, true, "caption", "exact_origin_app_calls_pump_frame"),
         (false, true, "title", ""),
-        (true, false, "caption", ""),
+        (
+            true,
+            false,
+            "caption",
+            "exact_account_view_calls_pump_frame",
+        ),
+        (true, false, "title", ""),
     ] {
         let plan = contract::compile(&format!(
             "component App:\n  resource v = {method}() as shape string\n  view:\n    text v\n"

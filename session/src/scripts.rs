@@ -16,7 +16,7 @@ use exact_engine_carrier::{Answered, Asked, Heard};
 use exact_js_ibex::actor::http::FetchReply;
 use exact_js_ibex::actor::{ActorOperation, ActorRead, ActorTicket};
 use exact_js_ibex::carrier::HostlessCarrier;
-use exact_js_ibex::{upload as js_upload, JsHttpTransport, TestClock};
+use exact_js_ibex::{upload as js_upload, ConsoleSink, JsHttpTransport, TestClock};
 use exact_service_http::{upload, CarrierError, HttpRequest, HttpResponse, HttpTransport};
 use loops::{Ask, Loops, Next, Pause, Streams, Waiting};
 use sockets::Sockets;
@@ -149,7 +149,7 @@ impl Script {
         bytecode: Vec<u8>,
         local: Option<Local>,
         secrets: KeptSecrets,
-        clock: Option<TestClock>,
+        test: Option<(TestClock, ConsoleSink)>,
         direct: Vec<exact_library_session::Library>,
         streams: Streams,
     ) -> Result<Self, String> {
@@ -182,11 +182,18 @@ impl Script {
                     Err(why) => return drop(opened.send(Err(why))),
                 };
             }
-            if let Some(clock) = clock {
-                carrier = carrier.with_test_clock(clock);
+            if let Some((clock, console)) = test {
+                carrier = carrier.with_test_clock(clock).with_test_console(console);
             }
             if !streams.is_empty() {
-                carrier = carrier.with_local_streams();
+                let compiled = streams
+                    .values()
+                    .map(String::as_str)
+                    .filter(|name| name.contains('/'));
+                carrier = match carrier.with_local_streams(compiled) {
+                    Ok(carrier) => carrier,
+                    Err(why) => return drop(opened.send(Err(why))),
+                };
             }
             let mut actor = None;
             let mut waiting = Waiting::default();

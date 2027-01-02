@@ -79,7 +79,7 @@ impl swift_hooks::SwiftHooks {
     pub(super) fn link_background_layers(&self, bridge: &mut String, sources: &mut Vec<PathBuf>) {
         if self.background_layers {
             *bridge += "#define EXACT_BACKGROUND_LAYERS 1\n";
-            sources.swift(!self.canvas, "gradient/BackgroundLayers");
+            sources.swift(true, "gradient/BackgroundLayers");
         }
     }
 

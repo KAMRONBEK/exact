@@ -174,6 +174,8 @@ sha2 = { version = "0.10", optional = true }
 windows-sys = { version = "0.61", optional = true, features = ["Win32_UI_Shell", "Win32_System_Com"] }
 
 [dev-dependencies]
+exact-library-build = { path = "../../../app-library/build" }
+exact-toolchain-api = { path = "../../../toolchain/api" }
 ureq = { version = "=3.5.2", default-features = false }
 exact-kept = { path = "../../../engine/kept" }
 exact-kept-store = { path = "../../../engine/kept/store" }

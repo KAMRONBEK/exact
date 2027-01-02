@@ -1041,9 +1041,11 @@ send the settled page with its scripts.
 
 Preparation can refuse one route and keep the others, such as a page that needs a package operation
 that only the browser can run. Every `render=request` route of an app with a sign-in is refused. Each
-request for a refused route answers 500 with “This route cannot be served”. A parameter or a reply can
+request for a refused route gets a page titled “500” in the app’s language. The English
+fallback reads “This route cannot be served”. A parameter or a reply can
 also lead to a view that the server cannot render, such as `link href=item.link` with an address that
-no route matches. That request gets the same page, and other addresses of the route still render.
+no route matches. That request gets the same page in the language selected for the
+request when a translation is available. Other addresses of the route still render.
 
 For both, the renderer writes one line to standard error, with the route pattern, the place in the
 app if it is known, and the code of the [refusal](#refusals):
@@ -1052,7 +1054,19 @@ app if it is known, and the code of the [refusal](#refusals):
 Cannot serve /products/:id: shop/app.contract:31:14: web.static-required
 ```
 
-If the route was refused at preparation, the reason follows the code. Otherwise only `answer.refusal`
+When there is no declaration to point to, the line names the root component.
+An unhandled read failure or an exceeded work or byte limit returns 502. A render that
+runs out of time returns 504. Both send a short page in the app's selected language
+when a translation is available, with English as the fallback. The log identifies the
+resource when a read caused the error. For example, if the shop page reads stock
+without checking `failed(shelf)`, a failed GET can produce this line.
+
+```text
+Cannot serve /products/:id: 502 in 34 ms: resource shelf: shop/app.contract:22:3: The view did not handle a failed resource
+```
+
+The line omits parameter values, query strings, headers and replies.
+For a 500 refused at preparation, the reason follows the code. For other 500s only `answer.refusal`
 has the reason, because it can quote the parameter or the reply. Keep `answer.refusal` out of the
 response, and log it only where such values may be stored. To serve the published pages of the routes
 refused at preparation instead, identify them at startup:
@@ -1123,10 +1137,14 @@ exact --static-web build web/tests/request-public --out dist --request-server --
 Repeat `--public-source` for each function of `app.ts` that the host may answer. The browser still calls
 any function you leave out. You can omit the flag even when the browser handles every read.
 
-Each build creates its own private file beside
-`dist`, even when two builds produce identical bytes. Copy `dist` and the file at
-`result.request_server.path` from the same build to the host. Serve only `dist`. Keep the file
-private, here renamed to `server.json`. Set `REQUEST_SHA256` in trusted deployment configuration to
+Copy `dist` and both private files from the same build. Serve only `dist`.
+Keep `result.request_server.path` and `result.request_server.places` together outside
+the public directory. If you rename the first file to `server.json`, rename the second
+to `server.places`. The server reads the second file on the first refusal and keeps the
+result until restart. If the file is missing or its digest differs, the log says
+`source locations unavailable` until you restart the server with the matching file.
+
+Set `REQUEST_SHA256` in trusted deployment configuration to
 `result.request_server.sha256` from the build. Taking the digest from the deployed file would let
 someone who replaces it change the list of public sources too.
 

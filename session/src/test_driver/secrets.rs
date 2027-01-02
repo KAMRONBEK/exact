@@ -2,6 +2,7 @@
 //! own empty store, which a reload keeps (LLP 1172.009.000 D6).
 use crate::test_faults::SUBJECT;
 use contract::SecretNames;
+use exact_service_secrets::disclosure::Disclosure;
 use std::{cell::OnceCell, collections::BTreeMap, path::PathBuf};
 
 #[derive(Default)]
@@ -10,6 +11,7 @@ pub(crate) struct Secrets {
     /// Read when the account or a request first needs a secret.
     names: OnceCell<Result<SecretNames, String>>,
     store: BTreeMap<String, String>,
+    pub disclosure: Disclosure,
     /// Whether somebody is signed in to an app that names no `auth.secret`.
     unnamed: bool,
 }
@@ -35,6 +37,7 @@ impl Secrets {
     }
 
     pub fn seed(&mut self, name: &str, value: &str) {
+        self.disclosure.record(name, value);
         self.store.insert(name.into(), value.into());
     }
 
@@ -66,7 +69,11 @@ impl Secrets {
 
     pub fn set_signed_in(&mut self, signed_in: bool) -> Result<(), String> {
         match (self.names()?.account.clone(), signed_in) {
-            (Some(name), true) => drop(self.store.entry(name).or_insert_with(|| SUBJECT.into())),
+            (Some(name), true) => {
+                if !self.present(&name) {
+                    self.seed(&name, SUBJECT);
+                }
+            }
             (Some(name), false) => drop(self.store.remove(&name)),
             (None, _) => self.unnamed = signed_in,
         }

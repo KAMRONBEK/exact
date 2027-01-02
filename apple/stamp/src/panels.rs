@@ -1,6 +1,8 @@
 //! Resolve panel IDs in the page that mounts each control.
 use super::*;
-use exact_core_plan::native_tables::panel_id;
+use exact_core_plan::native_tables::{
+    is_popover_hide_action, is_popover_show_action, is_popover_toggle_action, panel_id,
+};
 use exact_plan::ComponentUsesId;
 
 #[derive(Clone)]
@@ -159,10 +161,15 @@ pub(super) fn panel_nodes(plan: &Plan) -> Option<BTreeSet<NodesId>> {
         } else if button
             && prop(Commandfor).is_none()
             && action.is_none_or(|a| {
-                all_closed_words(plan, &a, |v| matches!(v, "hide" | "show" | "toggle"))
+                all_closed_words(plan, &a, |v| {
+                    is_popover_hide_action(v)
+                        || is_popover_show_action(v)
+                        || is_popover_toggle_action(v)
+                })
             })
         {
-            let opens = action.is_none_or(|a| all_closed_words(plan, &a, |v| v != "hide"));
+            let opens =
+                action.is_none_or(|a| all_closed_words(plan, &a, |v| !is_popover_hide_action(v)));
             add(Popovertarget, opens);
         }
     }

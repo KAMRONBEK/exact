@@ -107,11 +107,23 @@ fn seeded_a_pressed_pixel_of_a_still_is_the_pixel_of_the_display() -> Result<()>
         let (installed, said) = exact(root, &format!("module install {module}"));
         assert!(installed, "{said}");
     }
-    let provider = root.join("modules/screen-capture/windows/lib.rs");
+    let provider = root.join("modules/screen-capture/windows/capture.rs");
     let source = std::fs::read_to_string(&provider).unwrap();
     let (source, _) = source.split_once("unsafe fn take(").unwrap();
     let source = source.replace("unsafe fn displays(", "unsafe fn connected(");
     // Refuse the initial Done before the first shortcut.
+    let source = source
+        .replace(
+            "pub fn release(&mut self) -> bool",
+            "pub fn release(&mut self) -> Result<bool,String>",
+        )
+        .replace("        held\n", "        Ok(held)\n");
+    let entry = provider.with_file_name("app.rs");
+    let code = std::fs::read_to_string(&entry).unwrap().replace(
+        "release()).await",
+        "release()).await?.map_err(|e| Error::code(\"E_RELEASE\",e))",
+    );
+    std::fs::write(entry, code).unwrap();
     let (before, after) = source.split_once("let held =").unwrap();
     let source = format!(
         r#"{before}if self.calls == 0 {{

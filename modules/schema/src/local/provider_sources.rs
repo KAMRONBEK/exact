@@ -92,18 +92,6 @@ fn source_files(
             consulted.insert(child(modules, "Package.resolved")?);
         }
     }
-    // A provider in the host's own folder comes first, so each host can have its own language.
-    if paths.is_empty() && !matches!(target, Target::Tvos | Target::Web) {
-        let library = rust::inputs(root)?;
-        if !library.is_empty() {
-            consulted.extend(library.into_iter().filter(|path| path.is_file()));
-            paths.push(rust::ENTRY.into());
-        }
-    }
-    if target == Target::Web && rust::web::imported(root)? {
-        let library = rust::inputs(root)?;
-        consulted.extend(library.into_iter().filter(|path| path.is_file()));
-    }
     paths.sort();
     Ok(paths)
 }
@@ -119,6 +107,10 @@ fn provider_files(
         return Ok(vec![]);
     }
     let dir = child(root, folder)?;
+    if matches!(target, Target::Windows | Target::Linux) && dir.join("app.rs").is_file() {
+        tree_inputs(root, folder, consulted, bound, 0, target)?;
+        return Ok(vec![format!("{folder}/app.rs")]);
+    }
     let mut paths = vec![];
     for entry in dir
         .read_dir()
@@ -135,8 +127,9 @@ fn provider_files(
             Target::Linux | Target::Windows if name == "lib.rs" => true,
             Target::Linux | Target::Windows => {
                 return Err(format!(
-                    "{}: a provider written in Rust is one lib.rs, found {name:?}",
-                    dir.display()
+                    "Found {name:?} in {}. Put the compiled provider in {} or share app.rs at the module root.",
+                    dir.display(),
+                    dir.join("app.rs").display()
                 ));
             }
             Target::Tvos => false,
@@ -240,10 +233,6 @@ pub(super) fn add_sources(
     bound: Option<&Path>,
 ) -> Result<(), String> {
     let runs = runs_programs(schema);
-    let push = schema.slices[0]
-        .grants
-        .iter()
-        .any(|g| matches!(g, GrantSpec::Capability { name } if name == PUSH_REGISTRATION));
     let mac_error = runs
         .then(|| check_program_arguments(schema).err())
         .flatten();
@@ -291,31 +280,6 @@ pub(super) fn add_sources(
             match apple::check_provider_requirements(&schema.slices[0].grants, target)
                 .and_then(|_| source_files(root, target, consulted, bound))
             {
-                Ok(files)
-                    if target != Target::Windows
-                        && files == [rust::ENTRY]
-                        && schema.package_id == "local/window-capture"
-                        && schema.streams.iter().any(|s| s.name == "windowCapture") =>
-                {
-                    refusal = Some(format!(
-                        "The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.",
-                        target.as_str()
-                    ));
-                    vec![]
-                }
-                Ok(files) if push && target == Target::Ios && files == [rust::ENTRY] => {
-                    refusal = Some(format!(
-                        "{PUSH_REQUIREMENT} needs a Swift provider. Implement pushRegistration(_:) in ios/ or remove the requirement."
-                    ));
-                    vec![]
-                }
-                Ok(files) if runs && target == Target::Macos && files != [rust::ENTRY] => {
-                    refusal = Some(format!(
-                        "On macOS, {PROCESS_RUN} requires a Rust provider. Put it in {}.",
-                        rust::ENTRY
-                    ));
-                    vec![]
-                }
                 Ok(_) if target == Target::Macos && mac_error.is_some() => {
                     refusal = mac_error.clone();
                     vec![]
@@ -358,24 +322,15 @@ pub(super) fn add_sources(
                     if slug == "window-resize" && schema.streams.iter().any(|s| s.name == "windowResize") {
                         return "The installed windowResize stream works in standalone apps on macOS and iOS 26 or later. For the size alone, read exactViewport().".into();
                     }
-                    let file = match target {
-                        Target::Web if root.join(rust::ENTRY).is_file() => format!(
-                            "index.ts. To run modules/{slug}/{} there, write `export * from \"{}\"` in it",
-                            rust::ENTRY,
-                            rust::web::IMPORT
-                        ),
-                        Target::Tvos | Target::Web => String::new(),
-                        Target::Linux | Target::Windows => {
-                            format!("lib.rs or modules/{slug}/{}", rust::ENTRY)
-                        }
-                        _ => format!(" or modules/{slug}/{}", rust::ENTRY),
+                    if slug == "window-capture" && schema.streams.iter().any(|s| s.name == "windowCapture") {
+                        return format!("The installed windowCapture stream needs macOS or Windows. Add a provider in modules/window-capture/{}/ or remove the stream on this host.", target.as_str());
+                    }
+                    let host = target.as_str();
+                    let mut reason = if matches!(target, Target::Linux | Target::Windows) {
+                        format!("{} needs a {host} implementation under modules/{slug}/{host}/app.rs or a shared entry in modules/{slug}/app.rs", schema.package_id)
+                    } else {
+                        format!("{} needs a {host} implementation under modules/{slug}/{host}/", schema.package_id)
                     };
-                    let mut reason = format!(
-                        "{} needs a {} implementation under modules/{slug}/{}/{file}",
-                        schema.package_id,
-                        target.as_str(),
-                        target.as_str()
-                    );
                     if slug == "fit-actions" && schema.views.iter().any(|view| view.name == "fit-actions") {
                         reason += ". The installed row works on iOS and macOS. Use ordinary buttons with fixed titles here.";
                     }

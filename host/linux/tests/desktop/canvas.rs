@@ -915,6 +915,9 @@ fn seeded_canvas_accepts_a_timetable_label_but_keeps_the_query_fixed() {
     let dir = tempfile::tempdir().unwrap();
     for name in [
         "activities.contract",
+        "deck.contract",
+        "departure.contract",
+        "surfaces.contract",
         "widget.contract",
         "watch.contract",
         "app.json",

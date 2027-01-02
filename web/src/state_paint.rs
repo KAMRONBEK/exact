@@ -133,8 +133,8 @@ pub(crate) fn shared_control_paint<'a>(
 }
 
 /// Whether a button that can be disabled needs a disabled look from the page. A button drawn as a
-/// plain box has lost the browser's. An author's own disabled look replaces this one, and an
-/// `opacity` written on the button is inline, so it wins.
+/// plain box or as a header action has lost the browser's. An author's own disabled look replaces
+/// this one, and an `opacity` written on the button is inline, so it wins.
 pub(super) fn dims_disabled(
     plan: &crate::plan::Plan,
     site: usize,
@@ -142,7 +142,8 @@ pub(super) fn dims_disabled(
 ) -> bool {
     use super::props::has_prop;
     use exact_kernel_style::{NodeType, PropId};
-    node.node_type == NodeType::Pressable as u8
+    (node.node_type == NodeType::Pressable as u8
+        || node.node_type == NodeType::Control as u8 && super::props::bar_action(plan, site))
         && !has_prop(plan, site, PropId::Href)
         && !has_prop(plan, site, PropId::DisabledStyled)
         && can_disable(plan, site, node)

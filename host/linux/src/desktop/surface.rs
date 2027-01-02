@@ -1,6 +1,8 @@
 //! The canvases that an app's own types draw, from the `surface.so` beside the app
 //! (LLP 1009, LLP 1231.000 D11).
 mod input;
+#[cfg(feature = "surface-models")]
+mod models;
 #[cfg(all(test, feature = "origin"))]
 mod tests;
 #[cfg(all(test, feature = "origin", feature = "context-menus"))]
@@ -55,7 +57,7 @@ impl Output for Out {
         let (key, name) = (self.key, self.name.clone());
         let _ = self
             .app
-            .send(Action::Drawn(Box::new(Event { key, name, said })));
+            .send(Action::Drawn(Box::new(Event::Said { key, name, said })));
     }
 
     fn picture(&self, w: u32, h: u32, rgba: &[u8]) {
@@ -149,15 +151,29 @@ impl Packet {
 pub(super) enum Pass {
     Close(Key),
     Args(Key, Vec<u8>),
+    #[cfg(feature = "surface-models")]
+    Model(Key, thread::Model),
     /// A text of `postMessage` for the surface of this name.
     Text(String, String),
 }
 
 /// The canvases that the window has been told of, as the worker keeps them.
-#[derive(Default)]
-pub(super) struct Told(Vec<(Key, Vec<u8>)>);
+pub(super) struct Told {
+    canvases: Vec<(Key, Vec<u8>)>,
+    #[cfg(feature = "surface-models")]
+    models: models::Models,
+}
 
 impl Told {
+    /// The worker hears `_app`.
+    pub fn new(_app: &Sender<Action>) -> Self {
+        Self {
+            canvases: Vec::new(),
+            #[cfg(feature = "surface-models")]
+            models: models::Models::new(_app),
+        }
+    }
+
     /// Takes the canvases that a frame is about to show first. Their surfaces open with the
     /// arguments of the frame, and [`Told::turn`] passes later ones on.
     ///
@@ -169,8 +185,8 @@ impl Told {
             let (key, Some(packet)) = ((c.target.node, c.target.generation), &c.drawn) else {
                 continue;
             };
-            if self.0.iter().all(|(told, _)| *told != key) {
-                self.0.push((key, packet.args.clone()));
+            if self.canvases.iter().all(|(told, _)| *told != key) {
+                self.canvases.push((key, packet.args.clone()));
             }
         }
         frame(gone)
@@ -181,7 +197,7 @@ impl Told {
             let item = surface.view.snapshot.item(key.0);
             item.is_none_or(|item| item.node.generation != key.1)
         };
-        let gone = self.0.extract_if(.., gone);
+        let gone = self.canvases.extract_if(.., gone);
         gone.map(|(key, _)| Pass::Close(key)).collect()
     }
 
@@ -196,11 +212,11 @@ impl Told {
         host: &mut impl Backend,
         palette: Palette,
         flying: bool,
-    ) -> Option<Frame> {
+    ) -> Result<Option<Frame>, String> {
         let surface = host.surface();
         let mut drawn = self.retire(&surface);
         let mut waits = false;
-        for (key, told) in &mut self.0 {
+        for (key, told) in &mut self.canvases {
             match args(&surface, palette, *key) {
                 Some((new, coloured)) if new != *told => {
                     if flying && coloured {
@@ -217,7 +233,22 @@ impl Told {
             let messages = host.take_surface_messages().into_iter();
             drawn.extend(messages.map(|m| Pass::Text(m.target, m.text)));
         }
-        frame(drawn)
+        // While an earlier page flies, the engine can have a canvas that no page has shown.
+        #[cfg(feature = "surface-models")]
+        if !flying && !host.stale() {
+            drawn.extend(self.models.turn(host, &self.canvases)?);
+        }
+        Ok(frame(drawn))
+    }
+
+    /// Passes on what a surface tells the app.
+    #[cfg_attr(not(feature = "surface-models"), expect(unused_mut))]
+    pub fn hear(&mut self, host: &mut impl Backend, mut event: Box<Event>) -> Result<(), String> {
+        #[cfg(feature = "surface-models")]
+        if let Event::Model(answer) = &mut *event {
+            return self.models.answer(host, answer.take());
+        }
+        host.input(Action::Drawn(event))
     }
 }
 
@@ -229,10 +260,15 @@ fn frame(drawn: Vec<Pass>) -> Option<Frame> {
 }
 
 /// What a surface tells its app.
-pub(super) struct Event {
-    key: Key,
-    name: Arc<str>,
-    said: Said,
+pub(super) enum Event {
+    Said {
+        key: Key,
+        name: Arc<str>,
+        said: Said,
+    },
+    /// What a game did with a model. [`Told`] has the request.
+    #[cfg(feature = "surface-models")]
+    Model(models::Answer),
 }
 /// The engine of a window, which hears its surfaces.
 pub(super) trait Hears {
@@ -258,15 +294,20 @@ hears!(exact_engine_origin::Collecting);
 impl Event {
     /// Runs the action of `message=` or `error=`, or keeps the record that `exactSurface` reads.
     pub fn apply(self, engine: &mut impl Hears) -> Result<(), String> {
-        match self.said {
-            Said::Message(message) => engine.surface_event(self.key, false, &message.text),
+        let (key, name, said) = match self {
+            Self::Said { key, name, said } => (key, name, said),
+            #[cfg(feature = "surface-models")]
+            Self::Model(_) => return Ok(()),
+        };
+        match said {
+            Said::Message(message) => engine.surface_event(key, false, &message.text),
             Said::Failed(why) => {
-                eprintln!("exact: surface {}: {why}", self.name);
-                engine.surface_event(self.key, true, &why)
+                eprintln!("exact: surface {name}: {why}");
+                engine.surface_event(key, true, &why)
             }
             Said::Record(json) => {
-                let set = engine.surface_record(&self.name, &json);
-                thread::report_record(&self.name, set, std::io::stderr());
+                let set = engine.surface_record(&name, &json);
+                thread::report_record(&name, set, std::io::stderr());
                 Ok(())
             }
         }
@@ -396,6 +437,12 @@ impl App {
                 Pass::Args(key, args) => {
                     if let Some(live) = live.iter().find(|live| live.key == key) {
                         live.inbox.push(Input::Args(args));
+                    }
+                }
+                #[cfg(feature = "surface-models")]
+                Pass::Model(key, model) => {
+                    if let Some(live) = live.iter().find(|live| live.key == key) {
+                        live.inbox.push(Input::Model(model));
                     }
                 }
                 Pass::Text(name, text) => {

@@ -1133,6 +1133,10 @@ func insetRadii(_ r: Radii, _ p: ExactScenePaint, _ scale: CGFloat) -> Radii {
 func roundedBoxPath(
   _ x: CGFloat, _ y: CGFloat, _ w: CGFloat, _ h: CGFloat, _ r: Radii, inset: Bool = false
 ) -> CGPath {
+  // Intersecting an empty path would discard the clip's origin and remaining extent.
+  if w == 0 || h == 0 {
+    return CGPath(rect: CGRect(x: x, y: y, width: w, height: h), transform: nil)
+  }
   let fit = radiusScale(r, w, h)
   let factor = inset ? 1 : fit
   let b = UIBezierPath()

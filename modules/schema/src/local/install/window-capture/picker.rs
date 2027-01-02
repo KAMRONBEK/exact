@@ -68,7 +68,7 @@ pub(super) fn choose(
     // SAFETY: both calls are synchronous. Only enumeration mutates the list.
     let index = unsafe {
         EnumWindows(Some(add), LPARAM((&raw mut list) as isize)).map_err(|_| "failed")?;
-        if sender.closed() {
+        if sender.is_closed() {
             return Err("stopped");
         }
         DialogBoxIndirectParamW(

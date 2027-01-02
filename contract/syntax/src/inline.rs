@@ -102,7 +102,7 @@ pub fn lifted(name: &str, n: u32) -> String {
 }
 
 mod device;
-pub use device::{device_fact, hoisted, reads_device, DEVICE_FACTS};
+pub use device::{device_fact, drop_unread_pages, hoisted, reads_device, DEVICE_FACTS};
 
 /// The root's view with every component use inlined.
 pub fn inline(file: &File) -> Result<Vec<Node>, SyntaxError> {

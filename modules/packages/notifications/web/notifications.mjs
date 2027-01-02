@@ -270,6 +270,13 @@ export function createNotificationsSession({
   const scheduleLocal = async (reminder, signal) => {
     ensureAlive();
     validateReminder(reminder);
+    // Page timers end with the session. They cannot implement an app-owned alarm.
+    if (reminder.at != null || reminder.daily != null) {
+      throw new Error("Scheduled alarms are unavailable on the web");
+    }
+    if (reminder.actions?.length) {
+      throw new Error("Reminder buttons are unavailable without a service worker that handles actions");
+    }
     if (reminder.repeats && (reminder.delayMs ?? 0) < 60_000) {
       throw new Error("invalid trigger: repeating reminder requires delayMs >= 60000");
     }

@@ -96,6 +96,14 @@ pub(crate) fn c_type_name(raw: &str) -> String {
     c_ident(raw)
 }
 
+pub(super) fn source_export(source: &crate::ir::SourceIr) -> String {
+    format!(
+        "{{ {}, {} }}",
+        c_str_lit(&source.name),
+        c_str_lit(&source.stream_policy())
+    )
+}
+
 pub(super) fn c_str_lit(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 2);
     out.push('"');

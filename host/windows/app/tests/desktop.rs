@@ -1184,9 +1184,9 @@ fn seeded_only_the_process_in_front_is_in_the_foreground() {
     assert!(!exact_windows_app::modules::foreground(std::process::id()));
 }
 
-/// `exact build windows` compiles the app's own `windows/lib.rs` into its program. The page
+/// `exact build windows` compiles the meter’s `app.rs` into its program. The page
 /// shows what the provider read from Windows, and closes while a call is running. `--verify`
-/// checks the DLL of a second module.
+/// checks the app code DLL shared by both modules.
 #[cfg(feature = "modules")]
 #[test]
 #[ignore = "compiles a program with the exact.exe beside this test's programs"]
@@ -1223,12 +1223,15 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     let id = format!("test.exact.meter{}", std::process::id());
     let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
     let manifest = manifest.replace("test.exact.meter", &id);
-    // A second module has its provider in a DLL.
+    // Replace the boundary double with the compiled provider.
+    let provider = root.join("modules/meter/windows/app.rs");
+    std::fs::remove_file(root.join("modules/meter/windows/lib.rs")).unwrap();
+    std::fs::write(&provider, include_str!("fixtures/compiled-meter/app.rs")).unwrap();
     let mut manifest: serde_json::Value = serde_json::from_str(&manifest).unwrap();
     manifest["packages"] = serde_json::json!(["local/meter", "local/pulse"]);
     manifest["link"] = serde_json::json!(["local/pulse"]);
     std::fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    std::fs::create_dir_all(root.join("modules/pulse/rust")).unwrap();
+    std::fs::create_dir_all(root.join("modules/pulse")).unwrap();
     for (file, text) in PULSE {
         std::fs::write(root.join("modules/pulse").join(file), text).unwrap();
     }
@@ -1236,20 +1239,20 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     let (built, said) = build();
     assert!(built, "{said}");
     let program = root.join("target/exact-windows/build/Meter/Meter.exe");
-    verified(&program, "exact_module_pulse.dll");
+    verified(&program, "exact_app_code.dll");
     operated(&program, &id, check)?;
 
-    // A provider can read no other file into its program.
-    let provider = root.join("modules/meter/windows/lib.rs");
-    let source = std::fs::read_to_string(&provider).unwrap();
-    let other = root.join("app.json");
-    let reads = format!("{source}\npub const OTHER: &str = include_str!({other:?});\n");
-    std::fs::write(&provider, reads).unwrap();
+    // A second provider cannot answer the meter's operation.
+    let pulse = root.join("modules/pulse/app.rs");
+    let source = std::fs::read_to_string(&pulse).unwrap();
+    std::fs::write(&pulse, source.replace("pulse", "read")).unwrap();
     let (built, said) = build();
-    assert!(!built && said.contains("self-contained"), "{said}");
+    assert!(
+        !built && said.contains("read") && said.contains("pulse"),
+        "{said}"
+    );
+    std::fs::write(&pulse, source).unwrap();
 
-    // The ready-made module.
-    std::fs::write(&provider, source).unwrap();
     let (installed, said) = exact(root, "module install global-shortcuts");
     assert!(installed, "{said}");
     let manifest = std::fs::read_to_string(root.join("app.json")).unwrap();
@@ -1264,44 +1267,19 @@ fn seeded_the_built_program_answers_from_the_apps_own_provider() -> Result<()> {
     operated(&program, &id, shortcut)
 }
 
-/// A module whose Rust provider the build compiles into `exact_module_pulse.dll`.
 #[cfg(feature = "modules")]
-const PULSE: [(&str, &str); 4] = [
+const PULSE: [(&str, &str); 2] = [
     ("module.contract", "module:\n  async pulse() -> string\n"),
     (
-        "rust/lib.rs",
-        r#"use super::api::{Context, Operations, PulseArgs};
-
-#[derive(Default)]
-pub struct Provider;
-
-impl Operations for Provider {
-    fn pulse(&mut self, _: &Context, _: PulseArgs) -> Result<String, String> {
+        "app.rs",
+        r#"#[derive(Default)]
+struct Pulse;
+exact_app::export!(Pulse: pulse);
+impl Pulse {
+    async fn pulse(&self) -> Result<String, exact_app::Error> {
         Ok("Beating".into())
     }
 }
-"#,
-    ),
-    (
-        "rust/Cargo.toml",
-        r#"[package]
-name = "pulse"
-version = "0.1.0"
-edition = "2024"
-
-[lib]
-path = "lib.rs"
-
-[workspace]
-"#,
-    ),
-    (
-        "rust/Cargo.lock",
-        r#"version = 4
-
-[[package]]
-name = "pulse"
-version = "0.1.0"
 "#,
     ),
 ];

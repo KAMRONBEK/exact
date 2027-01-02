@@ -5,7 +5,7 @@ use super::popover_commands::{self as commanded, Asked};
 use super::*;
 #[cfg(feature = "context-menus")]
 use crate::host::shortcut::Ask;
-use exact_core_engine::terminal_menus::Binding;
+use exact_core_engine::terminal_menus::{Binding, Occurrence};
 #[cfg(feature = "context-menus")]
 use exact_engine_api::{MenuRequest, PointerType};
 
@@ -135,7 +135,7 @@ impl Stack {
         self.buttons[i].iter().map(|b| b.0).chain(by)
     }
 
-    fn target(&self, of: exact_core_engine::terminal_menus::Occurrence) -> Target {
+    fn target(&self, of: Occurrence) -> Target {
         Target {
             visit: self.active,
             node: of.node,
@@ -537,10 +537,21 @@ impl Layer {
     }
 }
 
+/// Where a press began. Its release can close what the whole press was outside of.
+struct LightPress {
+    holder: forms::Holder,
+    at: (f64, f64),
+    /// The automatic popover that it began in, or on whose button.
+    on: Option<Occurrence>,
+    /// The popovers that were open.
+    open: Vec<Occurrence>,
+}
+
 #[derive(Default)]
 struct Shown {
     stack: Stack,
     layers: Vec<Layer>,
+    press: Option<LightPress>,
     outside: bool,
     /// What had the focus before a context menu.
     back: Option<glib::WeakRef<Widget>>,
@@ -615,10 +626,50 @@ impl Shown {
         }
     }
 
-    /// The layer that a press on `hit` closes, with those that it leads to.
-    fn left(&self, hit: Option<&Widget>) -> Option<usize> {
+    /// The layer that holds `hit`, or that it opens or closes.
+    fn on(&self, hit: Option<&Widget>) -> Option<usize> {
         let on = |l: &Layer| hit.is_some_and(|h| l.holds(h) || l.answers(h));
-        let on = self.layers.iter().rposition(on);
+        self.layers.iter().rposition(on)
+    }
+
+    /// The automatic popover that a press on `hit` is in. A manual panel counts as the popover
+    /// that it opened from.
+    fn automatic(&self, hit: Option<&Widget>) -> Option<Occurrence> {
+        let mut around = std::iter::successors(self.on(hit), |&i| self.parent(i));
+        let automatic = around.find(|&i| !self.panel(i).is_some_and(|p| p.manual));
+        automatic.map(|i| self.stack.bindings[i].root)
+    }
+
+    fn begin_light_press(&mut self, hit: Option<&Widget>, holder: forms::Holder, at: (f64, f64)) {
+        self.press = Some(LightPress {
+            holder,
+            at,
+            on: self.automatic(hit),
+            open: self.stack.bindings.iter().map(|b| b.root).collect(),
+        });
+    }
+
+    /// The layer that the end of a press on `hit` closes, by the rule of [light dismissal]: the
+    /// press began and ended outside it. What a secondary press or a finger opened while it was down
+    /// stays, because both can ask for a context menu that way.
+    ///
+    /// [light dismissal]: https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss
+    fn end_light_press(
+        &self,
+        press: &LightPress,
+        hit: Option<&Widget>,
+        primary: bool,
+    ) -> Option<usize> {
+        let depth = self.left(hit)?;
+        let open = &self.stack.bindings[depth];
+        let asked = open.anchor.is_some() || !primary;
+        let stays = asked && !press.open.contains(&open.root);
+        (!stays && self.automatic(hit) == press.on).then_some(depth)
+    }
+
+    /// The layer that a press on `hit` is outside of, with those that it leads to.
+    fn left(&self, hit: Option<&Widget>) -> Option<usize> {
+        let on = self.on(hit);
         if !PANELS {
             return on
                 .is_none()
@@ -713,6 +764,61 @@ impl Shown {
     }
 }
 
+/// Close what a press of any button, or of the first finger, began and ended outside of.
+fn follow_press(window: &Widget, event: &gdk::Event, shown: &RefCell<Shown>, tx: &Sender<Action>) {
+    use gdk::EventType::*;
+    let Some((holder, at)) = forms::holder(event).zip(event.position()) else {
+        return;
+    };
+    let mut shown = shown.borrow_mut();
+    let held = |press: &mut LightPress| press.holder == holder;
+    match event.event_type() {
+        ButtonPress | TouchBegin => {
+            let touch = event.downcast_ref::<gdk::TouchEvent>();
+            if touch.is_none_or(|touch| touch.is_emulating_pointer()) {
+                let hit = gesture::hit(window, event);
+                shown.begin_light_press(hit.as_ref(), holder, at);
+            }
+            return;
+        }
+        // A finger that scrolls presses nothing.
+        TouchUpdate => {
+            shown.press.take_if(|press| {
+                let [x, y, to_x, to_y] = [press.at.0, press.at.1, at.0, at.1].map(|v| v as i32);
+                held(press) && window.drag_check_threshold(x, y, to_x, to_y)
+            });
+            return;
+        }
+        TouchCancel => {
+            shown.press.take_if(held);
+            return;
+        }
+        ButtonRelease | TouchEnd => {}
+        _ => return,
+    }
+    let Some(press) = shown.press.take_if(held) else {
+        return;
+    };
+    let primary = holder == forms::Holder::Button(gdk::BUTTON_PRIMARY);
+    let hit = gesture::hit(window, event);
+    let Some(depth) = shown.end_light_press(&press, hit.as_ref(), primary) else {
+        return;
+    };
+    shown.outside = true;
+    shown.dismiss(tx, depth);
+    let asked = shown.stack.bindings[depth].anchor.is_some();
+    // The press can have given the focus to what it landed on.
+    let focus = window.root().and_then(|w| w.focus());
+    let kept = focus.is_none_or(|w| shown.layers.iter().any(|l| l.holds(&w)));
+    let back = shown.back.as_ref().filter(|_| asked && kept);
+    let back = back.and_then(|w| w.upgrade());
+    drop(shown);
+    // What the click lands on can then take the focus.
+    if let Some(widget) = back {
+        refocus(&widget);
+    }
+}
+
 pub(super) struct Display {
     pub root: gtk4::Overlay,
     hints: Rc<std::cell::OnceCell<Rc<hint::Hints>>>,
@@ -794,32 +900,17 @@ impl Display {
         });
         window.add_controller(keys);
         let state = shown.clone();
-        let press = gtk4::GestureClick::new();
         let send = tx.clone();
-        press.set_button(0);
-        press.set_propagation_phase(gtk4::PropagationPhase::Capture);
-        press.connect_pressed(move |click, _, x, y| {
-            let mut shown = state.borrow_mut();
-            if shown.layers.is_empty() {
-                return;
+        // A gesture would end without a word once the text or the button under it claims the press.
+        let presses = gtk4::EventControllerLegacy::new();
+        presses.set_propagation_phase(gtk4::PropagationPhase::Capture);
+        presses.connect_event(move |presses, event| {
+            if let Some(window) = presses.widget() {
+                follow_press(&window, event, &state, &send);
             }
-            let hit = click
-                .widget()
-                .and_then(|w| w.pick(x, y, gtk4::PickFlags::DEFAULT));
-            if let Some(depth) = shown.left(hit.as_ref()) {
-                shown.outside = true;
-                shown.dismiss(&send, depth);
-                let asked = shown.stack.bindings[depth].anchor.is_some();
-                let back = shown.back.as_ref().filter(|_| asked);
-                let back = back.and_then(|w| w.upgrade());
-                drop(shown);
-                // What the click lands on can then take the focus.
-                if let Some(widget) = back {
-                    refocus(&widget);
-                }
-            }
+            glib::Propagation::Proceed
         });
-        window.add_controller(press);
+        window.add_controller(presses);
         Self {
             root: root.clone(),
             hints,
@@ -1103,6 +1194,7 @@ impl Display {
             back: back.filter(|_| menus(&stack)),
             stack,
             layers,
+            press: previous.press.take(),
             outside: false,
             held: None,
         };

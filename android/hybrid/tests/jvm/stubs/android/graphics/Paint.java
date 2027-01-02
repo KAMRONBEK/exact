@@ -107,6 +107,7 @@ public class Paint {
         return 1;
     }
 
+    public float getStrikeThruThickness() { return 1; }
     public float getStrikeThruPosition() {
         return -5;
     }

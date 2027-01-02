@@ -73,6 +73,8 @@ pub struct ModuleDecl {
     /// The app's TypeScript data code imports its package, so the module is
     /// in the plan though no Contract file reads one of its names.
     pub imported: bool,
+    /// The module's declared operation runs as an app library source.
+    pub compiled_provider: bool,
     /// Read only to type a package view, with no explicit Contract or data
     /// import. Its names enter the plan only if the expanded root uses it.
     pub view_only: bool,

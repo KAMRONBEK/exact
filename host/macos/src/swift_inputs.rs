@@ -219,7 +219,12 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
     let library_transfers = library_http && s.archive_plan.app_services.transfers;
     let library_sockets = s.archive_plan.app_code && s.archive_plan.app_services.sockets;
     let library_services = calls && s.archive_plan.app_code && s.archive_plan.app_services.any();
-    let library_streams = calls && s.archive_plan.app_code && s.archive_plan.app_services.streams;
+    let library_streams = (calls || s.account.is_some())
+        && s.archive_plan.app_code
+        && s.archive_plan.app_services.streams;
+    if library_streams && s.account.is_some() {
+        sources.push(ws.join("apple/account-origin/swift/AccountStreamFrames.swift"));
+    }
     for (enabled, name) in [
         (ibex_http, "HttpSender"),
         (library_http, "LibraryHttp"),
@@ -227,6 +232,7 @@ pub(super) fn host_sources(s: &SelectedPlan, work: &Path, calls: bool) -> Vec<Pa
         (library_sockets, "LibrarySockets"),
         (library_services, "LibraryServices"),
         (library_streams, "StreamFramePacer"),
+        (library_streams && calls, "WorkerStreamFrames"),
         (s.archive_plan.app_upload, "HttpUpload"),
         (s.archive_plan.app_download, "HttpDownload"),
     ] {

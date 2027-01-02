@@ -33,15 +33,17 @@ impl Loader<'_, '_> {
                 };
                 let (why, hosts) = metadata.as_ref()?.lacks_web()?;
                 let imported = self.units[index].file.modules.iter().any(|m| m.imported);
-                let only_here =
-                    !compiled.contains(name) && !self.sources.linked_locals.contains(name);
+                let only_here = !compiled.contains(name)
+                    && !self.sources.linked_locals.contains(name)
+                    && !exact_library_build::supplies_missing(self.app_root, "web", name, why);
                 (imported && only_here).then(|| (index, name.clone(), why.to_owned(), hosts))
             })
             .collect();
         if missing.is_empty() {
             return;
         }
-        let library = exact_library_build::sources(self.app_root).unwrap_or_default();
+        let library = exact_library_build::sources(self.app_root, exact_library_build::Host::Web)
+            .unwrap_or_default();
         let calls = run.get_or_insert_with(|| written.clone());
         let requests: BTreeSet<_> = self
             .units

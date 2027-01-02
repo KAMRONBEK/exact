@@ -294,9 +294,14 @@ impl App {
             .stage_update(signed.input(), signed::SCHEMA)
             .map_or_else(|e| e.to_string(), |_| "staged".into())
     };
-    let digest1 = exact_library_build::delivery_digest(app, &plan1, &manifest.json)
-        .unwrap()
-        .unwrap();
+    let digest1 = exact_library_build::delivery_digest(
+        app,
+        exact_library_build::Host::Ios,
+        &plan1,
+        &manifest.json,
+    )
+    .unwrap()
+    .unwrap();
     let installed = record(&plan1);
     assert!(installed.contains(&format!("{}{digest1}", exact_delivery::IOS_APP_CODE)));
 
@@ -306,9 +311,14 @@ impl App {
         rs_v1,
         "export function fromTs() { return 'ts2'; }\n",
     );
-    let digest2 = exact_library_build::delivery_digest(app, &plan2, &manifest.json)
-        .unwrap()
-        .unwrap();
+    let digest2 = exact_library_build::delivery_digest(
+        app,
+        exact_library_build::Host::Ios,
+        &plan2,
+        &manifest.json,
+    )
+    .unwrap()
+    .unwrap();
     assert_eq!(digest1, digest2);
     assert_eq!(stage(&installed, record(&plan2)), "staged");
 
@@ -319,9 +329,14 @@ impl App {
         &rs_v2,
         "export function fromTs() { return 'ts2'; }\n",
     );
-    let digest3 = exact_library_build::delivery_digest(app, &plan3, &manifest.json)
-        .unwrap()
-        .unwrap();
+    let digest3 = exact_library_build::delivery_digest(
+        app,
+        exact_library_build::Host::Ios,
+        &plan3,
+        &manifest.json,
+    )
+    .unwrap()
+    .unwrap();
     assert_ne!(digest1, digest3);
     let err = stage(&installed, record(&plan3));
     assert!(

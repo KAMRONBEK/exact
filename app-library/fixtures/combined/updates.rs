@@ -79,10 +79,11 @@ pub fn check(app: &Path, ext: &str, resources: &Path, plan_name: &str, prefix: &
     let plan = exact_plan::Plan::decode(&bytes).unwrap();
     let source = app.join(format!("app.{ext}"));
     let json = serde_json::from_slice(&fs::read(app.join("app.json")).unwrap()).unwrap();
+    let host = exact_library_build::Host::for_target(manifest.target.split('-').next());
     let digest = || {
         format!(
             "{prefix}{}",
-            exact_library_build::delivery_digest(app, &plan, &json)
+            exact_library_build::delivery_digest(app, host, &plan, &json)
                 .unwrap()
                 .unwrap()
         )

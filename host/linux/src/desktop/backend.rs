@@ -45,6 +45,10 @@ impl Surface<'_> {
     }
 }
 
+#[cfg(feature = "surface-models")]
+pub(super) type ModelTurn<'a> =
+    dyn FnMut(&mut exact_core_engine::CoreEngine) -> Result<bool, String> + 'a;
+
 pub(super) trait Backend {
     #[cfg(all(feature = "canvas-trial", exact_canvas_draw))]
     fn take_reload(&mut self) -> bool {
@@ -116,6 +120,12 @@ pub(super) trait Backend {
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         Vec::new()
+    }
+    /// Lends the engine, whose page asks for models of its games, and settles it if `turn` says
+    /// that the page got an answer. A game that Exact provides has another way.
+    #[cfg(feature = "surface-models")]
+    fn models(&mut self, _turn: &mut ModelTurn) -> Result<(), String> {
+        Ok(())
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {
@@ -307,6 +317,13 @@ impl<C: crate::Calls, H: Http> Backend for Host<C, H> {
     #[cfg(feature = "surfaces")]
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.messages)
+    }
+    #[cfg(feature = "surface-models")]
+    fn models(&mut self, turn: &mut ModelTurn) -> Result<(), String> {
+        match turn(&mut self.engine)? {
+            true => self.settle(),
+            false => Ok(()),
+        }
     }
     #[cfg(feature = "commands")]
     fn revoke(&mut self) -> Result<(), String> {

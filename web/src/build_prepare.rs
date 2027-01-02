@@ -310,7 +310,18 @@ pub(crate) fn prepare_for(
             admission::auth::lower(&mut plan, &manifest.json);
             let auth = contract::web_auth(&manifest.json).ok().flatten();
             let streams = map.event_streams().into_iter().flatten();
-            let streams = streams.map(|(name, _)| name.to_string()).collect();
+            let mut streams: Vec<_> = streams.map(|(name, _)| name.to_string()).collect();
+            if let Ok(compiled) = map.compiled_streams("wasm32-unknown-unknown") {
+                streams.extend(
+                    plan.resources
+                        .iter()
+                        .filter(|r| compiled.contains(plan.str(r.source)))
+                        .map(|r| plan.str(r.name).to_owned()),
+                );
+                if map.imports_module_stream() {
+                    streams.extend(compiled.into_iter().filter(|name| name.contains('/')));
+                }
+            }
             (Box::new(plan), auth, streams, map.module_aliases().to_vec())
         });
     }

@@ -803,7 +803,7 @@ pub(super) fn stamp_with<'a>(
     recipe.uniform = uniform;
     let (mut app_code, mut rust_code) = (None, None);
     if live && uses_app_code {
-        if app_code::file(data_app).is_some() {
+        if app_code::file(data_app, exact_library_build::Host::Ios).is_some() {
             app_code::check_ios(data_app, &plan, &manifest, false, false)
                 .map_err(Failure::check)?;
             if app_code::uses_any(data_app, &plan) {

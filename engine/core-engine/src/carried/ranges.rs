@@ -82,6 +82,14 @@ pub(in super::super) fn sanitize_range_value(
     tidy(snapped).clamp(min, max)
 }
 
+/// A native slider divides by `max - min` in `f32`. Keep each bound within half the range of
+/// `f32`, so that the difference is finite too.
+#[cfg(exact_native)]
+pub(in super::super) fn scene_number(value: f64) -> f32 {
+    const LIMIT: f64 = f32::MAX as f64 / 2.0;
+    value.clamp(-LIMIT, LIMIT) as f32
+}
+
 /// Keep the step grid anchored at the track minimum. An inverted pair disables selection.
 #[cfg(all(exact_native, exact_slider_limits))]
 pub(in super::super) fn slider_limits(properties: &Properties) -> Option<(f64, f64)> {
@@ -223,10 +231,10 @@ pub(in super::super) fn form_control_row(
             Some(FormControl::new(
                 node,
                 flags,
-                value as f32,
-                min as f32,
-                max as f32,
-                step.unwrap_or(0.0) as f32,
+                scene_number(value),
+                scene_number(min),
+                scene_number(max),
+                scene_number(step.unwrap_or(0.0)),
             ))
         }
         _ => None,

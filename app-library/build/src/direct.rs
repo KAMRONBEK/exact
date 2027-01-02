@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct ExportDecl {
+    pub(crate) package: Option<String>,
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
@@ -24,10 +25,28 @@ pub struct AppDirectSurface {
     pub tables: Vec<TableSchema>,
     pub functions: Vec<DirectFunction>,
     pub(crate) fallible: Vec<bool>,
-    pub owners: Vec<crate::Language>,
+    /// Index in manifest build order for each direct function.
+    pub owners: Vec<usize>,
     /// Parallel to `functions[i].params`: `true` when the language takes owned `Table<R>`,
     /// `false` for borrowed `Rows<'_, R>` or scalar parameters.
     pub(crate) owned_table_params: Vec<Vec<bool>>,
+}
+
+impl ExportDecl {
+    pub(crate) fn for_entry(mut self, file: &Path) -> Self {
+        if let Some(package) = crate::provider_package(file) {
+            self.package = Some(package.clone());
+            for name in &mut self.sources {
+                *name = crate::qualified_source(&package, name);
+            }
+            self.stream_sources = self
+                .stream_sources
+                .into_iter()
+                .map(|(name, mode)| (crate::qualified_source(&package, &name), mode))
+                .collect();
+        }
+        self
+    }
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
@@ -91,6 +110,7 @@ pub(crate) fn rust_exports(
     let stream_sources =
         crate::rust_streams::detect(text, app_type.as_deref(), &sources, app, target);
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,
@@ -462,9 +482,52 @@ pub(crate) fn return_record_of(schema: &TableSchema) -> Option<Vec<ReturnField>>
         .collect()
 }
 
-pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
+// A decoder has one fixed signature. The compilers check the generated
+// call against the definition. Its byte spans occupy the same argument and
+// result slots as strings, with a distinct digest and no UTF-8 conversion.
+pub(crate) fn decoder() -> DirectFunction {
+    DirectFunction {
+        name: exact_library_abi::IMAGE_DECODER.into(),
+        params: vec![
+            DirectParam::String,
+            DirectParam::Number,
+            DirectParam::Number,
+        ],
+        ret: DirectReturn::String,
+    }
+}
+
+pub use exact_library_abi::IMAGE_DIGEST;
+
+/// Decoder exports are local to a library. Only the image worker calls them.
+pub fn image_decoders(
+    app: &Path,
+    host: crate::Host,
+) -> Result<Vec<(crate::Language, PathBuf)>, String> {
+    let mut result = Vec::new();
+    for (lang, file) in crate::detect_all_for(app, host)? {
+        if !lang.supports_direct()
+            || !fs::read_to_string(&file)
+                .map_err(|e| e.to_string())?
+                .contains(exact_library_abi::IMAGE_DECODER)
+        {
+            continue;
+        }
+        let surface = inspect_lang(file.parent().unwrap(), lang)?;
+        if surface
+            .functions
+            .iter()
+            .any(|f| f.name == exact_library_abi::IMAGE_DECODER)
+        {
+            result.push((lang, file));
+        }
+    }
+    Ok(result)
+}
+
+pub fn inspect(app: &Path, host: crate::Host) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
-    let langs = crate::detect_all(app)?;
+    let langs = crate::providers::detect(app, host)?;
     if langs.is_empty() {
         return Ok(AppDirectSurface {
             tables: shapes.tables,
@@ -487,7 +550,7 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
         ..Default::default()
     };
     let mut seen: BTreeMap<String, crate::Language> = BTreeMap::new();
-    for (lang, file) in &langs {
+    for (index, (lang, file)) in langs.iter().enumerate() {
         if !lang.supports_direct() {
             continue;
         }
@@ -496,24 +559,29 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
             .owned_table_params
             .into_iter()
             .chain(std::iter::repeat_with(Vec::new));
-        for (((func, fall), owner), owned_params) in surface
+        for ((mut func, fall), owned_params) in surface
             .functions
             .into_iter()
             .zip(surface.fallible)
-            .zip(surface.owners)
             .zip(owned_iter)
         {
-            if let Some(prev) = seen.insert(func.name.clone(), owner) {
+            if func.name == exact_library_abi::IMAGE_DECODER {
+                continue;
+            }
+            if let Some(package) = crate::provider_package(file) {
+                func.name = exact_js_api::direct::module_function(&package, &func.name);
+            }
+            if let Some(prev) = seen.insert(func.name.clone(), *lang) {
                 return Err(format!(
                     "{} and {} both export direct function `{}`. Remove it from one of them.",
                     prev.file_name(),
-                    owner.file_name(),
+                    lang.file_name(),
                     func.name
                 ));
             }
             merged.functions.push(func);
             merged.fallible.push(fall);
-            merged.owners.push(owner);
+            merged.owners.push(index);
             merged.owned_table_params.push(owned_params);
         }
     }
@@ -522,7 +590,7 @@ pub fn inspect(app: &Path) -> Result<AppDirectSurface, String> {
 
 pub(crate) fn inspect_lang(app: &Path, lang: crate::Language) -> Result<AppDirectSurface, String> {
     let shapes = contract_shapes(app)?;
-    let file = app.join(lang.file_name());
+    let file = crate::entry_path(app, lang);
     inspect_file_with_shapes(&shapes, lang, &file)
 }
 
@@ -615,10 +683,16 @@ fn inspect_sources_with_shapes(
         })
         .collect();
     let table_map: BTreeMap<_, _> = shapes.tables.iter().map(|t| (t.name.as_str(), t)).collect();
-    let (mut functions, mut fallible, mut owners, mut owned_table_params) =
-        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut functions, mut fallible, mut owned_table_params) =
+        (Vec::new(), Vec::new(), Vec::new());
 
     for name in &decl.direct {
+        if name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         if is_reserved_direct_fn_name(name) {
             return Err(sig_err(
                 name,
@@ -661,14 +735,13 @@ fn inspect_sources_with_shapes(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::Rust);
         owned_table_params.push(owned_flags);
     }
     Ok(AppDirectSurface {
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

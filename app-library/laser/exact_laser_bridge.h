@@ -294,6 +294,13 @@ static inline void exact_lsr_scope_destroy_(exact_lsr_scope_ *sc) {
     }
 }
 
+int32_t exact_lsr_direct_ret_bytes(const uint8_t *data, uint32_t len) {
+    exact_bytes bytes = { data, len };
+    if (!exact_lsr_active_scope_) return EXACT_ERR_INVALID;
+    return exact_bytes_into_direct_view_(bytes, &exact_lsr_active_scope_->direct_ret_view)
+        ? 0 : EXACT_ERR_INVALID;
+}
+
 int32_t exact_lsr_direct_ret_str(const uint8_t *data, uint32_t len) {
     if (!exact_lsr_active_scope_) return EXACT_ERR_INVALID;
     if (exact_lsr_active_scope_->direct_ret_view.handle != 0u) {

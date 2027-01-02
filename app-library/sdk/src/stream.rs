@@ -11,7 +11,7 @@ use crate::{
 };
 use core::marker::PhantomData;
 use core::ops::Deref;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::future::Future;
 use std::pin::Pin;
 #[cfg(not(target_arch = "wasm32"))]
@@ -170,6 +170,35 @@ pub(crate) trait StreamSource: Send + Sync {
     fn close_from_host(&self);
 }
 
+type Hook = Box<dyn FnOnce() + Send>;
+
+/// Take the list once, then run the callbacks without holding a channel lock.
+/// A callback may itself close or drop a sender.
+struct CloseHooks(Mutex<Option<Vec<Hook>>>);
+
+impl CloseHooks {
+    fn new() -> Self {
+        Self(Mutex::new(Some(Vec::new())))
+    }
+
+    fn add(&self, hook: Hook) {
+        let mut list = self.0.lock().unwrap();
+        if let Some(hooks) = list.as_mut() {
+            hooks.push(hook);
+        } else {
+            drop(list);
+            hook();
+        }
+    }
+
+    fn run(&self) {
+        let hooks = self.0.lock().unwrap().take();
+        for hook in hooks.into_iter().flatten() {
+            hook();
+        }
+    }
+}
+
 struct LatestInner<T> {
     pending: Option<T>,
     notified: bool,
@@ -181,6 +210,7 @@ struct LatestInner<T> {
 struct LatestChannel<T> {
     call: u64,
     wake: runtime::StreamWaker,
+    hooks: CloseHooks,
     inner: Mutex<LatestInner<T>>,
 }
 
@@ -209,11 +239,16 @@ impl<T: StreamPayload> StreamSource for LatestChannel<T> {
         let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
         g.closed_by_host = true;
         g.pending = None;
+        drop(g);
+        self.hooks.run();
     }
 }
 
 struct EveryInner<T> {
-    queue: Vec<T>,
+    queue: VecDeque<T>,
+    capacity: usize,
+    // Samples at the back that must wait for the screen to return credit.
+    waiting: usize,
     credits: usize,
     notified: bool,
     closed_by_host: bool,
@@ -224,11 +259,40 @@ struct EveryInner<T> {
 }
 
 struct EveryChannel<T> {
+    recent: bool,
     call: u64,
     wake: runtime::StreamWaker,
+    hooks: CloseHooks,
     inner: Mutex<EveryInner<T>>,
     #[cfg(not(target_arch = "wasm32"))]
     space_cv: Condvar,
+}
+
+impl<T> EveryChannel<T> {
+    fn push_recent(&self, value: T) -> Result<Option<T>, TrySendError<T>> {
+        let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if g.closed_by_host || g.closed_by_sender {
+            return Err(TrySendError::Closed(value));
+        }
+        let displaced = if g.queue.len() == g.capacity {
+            g.queue.pop_front()
+        } else {
+            if g.credits == 0 {
+                g.waiting += 1;
+            } else {
+                g.credits -= 1;
+            }
+            None
+        };
+        g.queue.push_back(value);
+        let notify = !g.notified && g.queue.len() > g.waiting;
+        g.notified |= notify;
+        drop(g);
+        if notify {
+            self.wake.wake(self.call);
+        }
+        Ok(displaced)
+    }
 }
 
 impl<T: StreamPayload> StreamSource for EveryChannel<T> {
@@ -240,8 +304,10 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
                 g.queue.clear();
                 return false;
             }
-            let next = Vec::with_capacity(g.queue.len());
-            (std::mem::replace(&mut g.queue, next), g.closed_by_sender)
+            let ready = g.queue.len() - g.waiting;
+            let items: Vec<T> = g.queue.drain(..ready).collect();
+            let end = g.closed_by_sender && g.queue.is_empty();
+            (items, end)
         };
         for val in items {
             emit(val.into_stream_wire());
@@ -250,14 +316,21 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
     }
 
     fn grant_demand(&self, credits: u32) {
-        let wakers = {
+        let (notify, wakers) = {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
-            if g.closed_by_host || g.closed_by_sender {
+            if g.closed_by_host {
                 return;
             }
-            g.credits = g.credits.saturating_add(credits as usize);
-            std::mem::take(&mut g.waiters).into_values()
+            let ready = g.waiting.min(credits as usize);
+            g.waiting -= ready;
+            g.credits = g.credits.saturating_add(credits as usize - ready);
+            let notify = ready != 0 && !g.notified;
+            g.notified |= notify;
+            (notify, std::mem::take(&mut g.waiters).into_values())
         };
+        if notify {
+            self.wake.wake(self.call);
+        }
         #[cfg(not(target_arch = "wasm32"))]
         self.space_cv.notify_all();
         for w in wakers {
@@ -270,6 +343,7 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
             let mut g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
             g.closed_by_host = true;
             g.queue.clear();
+            g.waiting = 0;
             std::mem::take(&mut g.waiters).into_values()
         };
         #[cfg(not(target_arch = "wasm32"))]
@@ -277,6 +351,7 @@ impl<T: StreamPayload> StreamSource for EveryChannel<T> {
         for w in wakers {
             w.wake();
         }
+        self.hooks.run();
     }
 }
 
@@ -322,54 +397,7 @@ impl<T: StreamPayload, Mode> Clone for Stream<T, Mode> {
 
 impl<T: StreamPayload, Mode> Drop for Stream<T, Mode> {
     fn drop(&mut self) {
-        match &self.channel {
-            Channel::Latest(ch) => {
-                let notify = {
-                    let mut g = ch.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    g.handles = g.handles.saturating_sub(1);
-                    if g.handles == 0 && !g.closed_by_host && !g.closed_by_sender {
-                        g.closed_by_sender = true;
-                        let was = g.notified;
-                        g.notified = true;
-                        !was
-                    } else {
-                        false
-                    }
-                };
-                if notify {
-                    ch.wake.wake(ch.call);
-                }
-            }
-            Channel::Every(ch) => {
-                let (notify, wakers) = {
-                    let mut g = ch.inner.lock().unwrap_or_else(|e| e.into_inner());
-                    g.handles = g.handles.saturating_sub(1);
-                    if g.handles == 0 && !g.closed_by_host && !g.closed_by_sender {
-                        g.closed_by_sender = true;
-                        let was = g.notified;
-                        g.notified = true;
-                        (
-                            !was,
-                            std::mem::take(&mut g.waiters)
-                                .into_values()
-                                .collect::<Vec<_>>(),
-                        )
-                    } else {
-                        (false, Vec::new())
-                    }
-                };
-                #[cfg(not(target_arch = "wasm32"))]
-                if !wakers.is_empty() {
-                    ch.space_cv.notify_all();
-                }
-                for w in wakers {
-                    w.wake();
-                }
-                if notify {
-                    ch.wake.wake(ch.call);
-                }
-            }
-        }
+        self.close_sender(true);
     }
 }
 
@@ -381,6 +409,7 @@ impl<T: StreamPayload> Stream<T, Latest> {
             let ch = Arc::new(LatestChannel {
                 call,
                 wake,
+                hooks: CloseHooks::new(),
                 inner: Mutex::new(LatestInner {
                     pending: None,
                     notified: false,
@@ -410,6 +439,15 @@ impl<T: StreamPayload> Stream<T, Latest> {
 }
 
 impl<T: StreamPayload> Stream<T, Every> {
+    /// Queues the newest sample without blocking. If the buffer is full, returns
+    /// the displaced oldest sample. Samples already delivered still use credit.
+    pub fn push_recent(&self, value: T) -> Result<Option<T>, TrySendError<T>> {
+        let Channel::Every(ch) = &self.channel else {
+            unreachable!()
+        };
+        ch.push_recent(value)
+    }
+
     #[doc(hidden)]
     pub fn open_for_current_call() -> Self {
         Self::open_with_capacity(DEFAULT_EVERY_CAPACITY)
@@ -417,15 +455,28 @@ impl<T: StreamPayload> Stream<T, Every> {
 
     #[doc(hidden)]
     pub fn open_with_capacity(capacity: u32) -> Self {
+        Self::open_queue(capacity, false)
+    }
+
+    #[doc(hidden)]
+    pub fn open_recent(capacity: u32) -> Self {
+        Self::open_queue(capacity, true)
+    }
+
+    fn open_queue(capacity: u32, recent: bool) -> Self {
         let cap = capacity.max(1);
         runtime::current(|rt| {
             let (call, wake) = rt.open_stream_header(abi::stream_kind::EVERY, cap);
             let ch = Arc::new(EveryChannel {
+                recent,
                 call,
                 wake,
+                hooks: CloseHooks::new(),
                 inner: Mutex::new(EveryInner {
-                    queue: Vec::new(),
+                    queue: VecDeque::new(),
                     credits: cap as usize,
+                    capacity: cap as usize,
+                    waiting: 0,
                     notified: false,
                     closed_by_host: false,
                     closed_by_sender: false,
@@ -462,10 +513,28 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
 
     /// Closes this stream cleanly from the sender side (draining any already-queued values first).
     pub fn close(&self) {
+        self.close_sender(false);
+    }
+
+    /// Runs once when the host cancels the call or the sender closes.
+    pub fn on_close(&self, hook: impl FnOnce() + Send + 'static) {
+        match &self.channel {
+            Channel::Latest(ch) => ch.hooks.add(Box::new(hook)),
+            Channel::Every(ch) => ch.hooks.add(Box::new(hook)),
+        }
+    }
+
+    fn close_sender(&self, dropped: bool) {
         match &self.channel {
             Channel::Latest(ch) => {
                 let notify = {
                     let mut g = ch.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if dropped {
+                        g.handles -= 1;
+                        if g.handles != 0 {
+                            return;
+                        }
+                    }
                     if g.closed_by_host || g.closed_by_sender {
                         false
                     } else {
@@ -475,6 +544,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                         !was
                     }
                 };
+                ch.hooks.run();
                 if notify {
                     ch.wake.wake(ch.call);
                 }
@@ -482,6 +552,12 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
             Channel::Every(ch) => {
                 let (notify, wakers) = {
                     let mut g = ch.inner.lock().unwrap_or_else(|e| e.into_inner());
+                    if dropped {
+                        g.handles -= 1;
+                        if g.handles != 0 {
+                            return;
+                        }
+                    }
                     if g.closed_by_host || g.closed_by_sender {
                         (false, Vec::new())
                     } else {
@@ -497,12 +573,11 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                     }
                 };
                 #[cfg(not(target_arch = "wasm32"))]
-                if !wakers.is_empty() {
-                    ch.space_cv.notify_all();
-                }
+                ch.space_cv.notify_all();
                 for w in wakers {
                     w.wake();
                 }
+                ch.hooks.run();
                 if notify {
                     ch.wake.wake(ch.call);
                 }
@@ -515,6 +590,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
     /// For `latest-value` streams, this always succeeds unless closed, overwriting any undelivered
     /// sample in place with zero heap allocations. For `every-value` streams, returns
     /// [`TrySendError::Full`] when the consumer credit window is exhausted.
+    /// A loss-tolerant module stream drops the oldest queued value instead.
     #[inline]
     pub fn try_send(&self, value: T) -> Result<(), TrySendError<T>> {
         match &self.channel {
@@ -534,6 +610,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                 }
                 Ok(())
             }
+            Channel::Every(ch) if ch.recent => ch.push_recent(value).map(drop),
             Channel::Every(ch) => {
                 let notify = {
                     let mut g = ch.inner.lock().unwrap_or_else(|e| e.into_inner());
@@ -544,7 +621,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                         return Err(TrySendError::Full(value));
                     }
                     g.credits -= 1;
-                    g.queue.push(value);
+                    g.queue.push_back(value);
                     let was = g.notified;
                     g.notified = true;
                     !was
@@ -557,8 +634,8 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
         }
     }
 
-    /// Sends `value` asynchronously. For `latest-value` streams this resolves immediately; for
-    /// `every-value` streams it suspends while the screen's credit window is full.
+    /// Suspends until there is credit on a lossless stream. Latest-value and
+    /// loss-tolerant sends complete immediately.
     pub fn send(&self, value: T) -> impl Future<Output = Result<(), Error>> + '_ {
         SendFuture {
             stream: self,
@@ -567,17 +644,12 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
         }
     }
 
-    /// Sends `value` from any OS thread. For `latest-value` streams this never blocks; for
-    /// `every-value` streams this blocks on a condition variable until the screen drains capacity
-    /// or closes the stream. Calling this on the library's turn thread returns an error advising
-    /// `send(..).await` instead of deadlocking.
+    /// Sends from an OS thread. Only lossless sends wait for credit, so on
+    /// the turn thread a lossless stream requires `send(..).await` instead.
     #[cfg(not(target_arch = "wasm32"))]
     pub fn send_blocking(&self, value: T) -> Result<(), Error> {
         match &self.channel {
-            Channel::Latest(_) => self
-                .try_send(value)
-                .map_err(|_| Error::code("E_CLOSED", "the stream closed")),
-            Channel::Every(ch) => {
+            Channel::Every(ch) if !ch.recent => {
                 if runtime::is_turn_thread() {
                     return Err(Error::code(
                         "E_WOULD_DEADLOCK",
@@ -593,7 +665,7 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                         return Err(Error::code("E_CLOSED", "the stream closed"));
                     }
                     g.credits -= 1;
-                    g.queue.push(value);
+                    g.queue.push_back(value);
                     let was = g.notified;
                     g.notified = true;
                     !was
@@ -603,6 +675,9 @@ impl<T: StreamPayload, Mode> Stream<T, Mode> {
                 }
                 Ok(())
             }
+            _ => self
+                .try_send(value)
+                .map_err(|_| Error::code("E_CLOSED", "the stream closed")),
         }
     }
 }
@@ -621,15 +696,7 @@ impl<T: StreamPayload, Mode> Future for SendFuture<'_, T, Mode> {
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let this = self.get_mut();
         match &this.stream.channel {
-            Channel::Latest(_) => {
-                let val = this.value.take().expect("polled after ready");
-                Poll::Ready(
-                    this.stream
-                        .try_send(val)
-                        .map_err(|_| Error::code("E_CLOSED", "the stream closed")),
-                )
-            }
-            Channel::Every(ch) => {
+            Channel::Every(ch) if !ch.recent => {
                 let notify = {
                     let mut g = ch.inner.lock().unwrap_or_else(|e| e.into_inner());
                     if g.closed_by_host || g.closed_by_sender {
@@ -664,7 +731,8 @@ impl<T: StreamPayload, Mode> Future for SendFuture<'_, T, Mode> {
                         g.waiters.remove(&id);
                     }
                     g.credits -= 1;
-                    g.queue.push(this.value.take().expect("polled after ready"));
+                    g.queue
+                        .push_back(this.value.take().expect("polled after ready"));
                     let was = g.notified;
                     g.notified = true;
                     !was
@@ -673,6 +741,14 @@ impl<T: StreamPayload, Mode> Future for SendFuture<'_, T, Mode> {
                     ch.wake.wake(ch.call);
                 }
                 Poll::Ready(Ok(()))
+            }
+            _ => {
+                let val = this.value.take().expect("polled after ready");
+                Poll::Ready(
+                    this.stream
+                        .try_send(val)
+                        .map_err(|_| Error::code("E_CLOSED", "the stream closed")),
+                )
             }
         }
     }
@@ -709,14 +785,17 @@ mod tests {
         unsafe { Waker::from_raw(RawWaker::new(std::ptr::null(), &VTABLE)) }
     }
 
-    #[test]
-    fn waiting_send_keeps_one_waker_per_future_and_cleans_up_on_drop() {
+    fn channel(recent: bool) -> (EveryStream<f64>, Arc<EveryChannel<f64>>) {
         let ch = Arc::new(EveryChannel::<f64> {
+            recent,
             call: 1,
             wake: runtime::StreamWaker::noop_for_test(),
+            hooks: CloseHooks::new(),
             inner: Mutex::new(EveryInner {
-                queue: Vec::new(),
+                queue: VecDeque::new(),
                 credits: 0,
+                capacity: 2,
+                waiting: 0,
                 notified: false,
                 closed_by_host: false,
                 closed_by_sender: false,
@@ -731,6 +810,73 @@ mod tests {
             channel: Channel::Every(ch.clone()),
             _mode: PhantomData,
         };
+        (stream, ch)
+    }
+
+    #[test]
+    fn a_loss_tolerant_sender_never_waits_for_credit() {
+        let (stream, ch) = channel(true);
+        stream.try_send(1.).unwrap();
+        let waker = noop_waker();
+        let mut cx = Context::from_waker(&waker);
+        assert!(matches!(
+            pin!(stream.send(2.)).poll(&mut cx),
+            Poll::Ready(Ok(()))
+        ));
+        #[cfg(not(target_arch = "wasm32"))]
+        stream.send_blocking(3.).unwrap();
+        #[cfg(target_arch = "wasm32")]
+        stream.try_send(3.).unwrap();
+        assert_eq!(ch.inner.lock().unwrap().queue, [2., 3.]);
+    }
+
+    #[test]
+    fn recent_keeps_the_last_two_samples_during_a_pause() {
+        let (stream, ch) = channel(false);
+        for sample in [1., 2., 3.] {
+            stream.push_recent(sample).unwrap();
+        }
+        assert_eq!(ch.inner.lock().unwrap().queue, [2., 3.]);
+        stream.close();
+        assert!(!ch.drain(&mut |_| panic!("no demand")));
+        ch.grant_demand(1);
+        let mut delivered = 0;
+        assert!(!ch.drain(&mut |_| delivered += 1));
+        assert_eq!(delivered, 1);
+        ch.grant_demand(1);
+        assert!(ch.drain(&mut |_| delivered += 1));
+        assert_eq!(delivered, 2);
+        assert!(stream.push_recent(4.).is_err());
+    }
+
+    #[test]
+    fn close_runs_each_hook_once_outside_the_channel_lock() {
+        for sender in [true, false] {
+            let (stream, ch) = channel(false);
+            let (send, recv) = std::sync::mpsc::channel();
+            for i in 0..3 {
+                let send = send.clone();
+                let probe = stream.clone();
+                stream.on_close(move || send.send((i, probe.is_closed())).unwrap());
+                if i == 1 {
+                    if sender {
+                        stream.close();
+                    } else {
+                        ch.close_from_host();
+                    }
+                }
+            }
+            ch.close_from_host();
+            assert_eq!(
+                recv.try_iter().collect::<Vec<_>>(),
+                [(0, true), (1, true), (2, true)]
+            );
+        }
+    }
+
+    #[test]
+    fn waiting_send_keeps_one_waker_per_future_and_cleans_up_on_drop() {
+        let (stream, ch) = channel(false);
         let waker = noop_waker();
         let mut cx = Context::from_waker(&waker);
         {

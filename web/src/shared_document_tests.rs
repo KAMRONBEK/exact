@@ -47,6 +47,28 @@ fn publish(source: &str, cold: ColdEntries, work: PublicationWork) -> (Envelope,
 const BUTTON: &str = "      button press=increment testId=\"increment\"\n        text \"Add\"\n";
 
 #[test]
+fn a_shared_shell_styles_the_preferred_action_of_a_later_route() {
+    let source = shared(BUTTON, "")
+        .replace(
+            "column navigationKey",
+            "column accent-color=\"#245683\" navigationKey",
+        )
+        .replace(
+            r#"text "About page marker" testId="about""#,
+            r#"button "Open" commandfor="ask" command="show-modal"
+        dialog id="ask" role="alertdialog" aria-label="Ready?"
+          text "Please confirm."
+          button "Save" commandfor="ask" command="close" -exact-return-presses="default""#,
+        );
+    let (result, shell) = publish(&source, ColdEntries::Automatic, Default::default());
+    assert_eq!(result.exit_code, 0, "{:?}", result.findings);
+    assert!(result.result["regions"]["shared_url"].is_string());
+    assert!(
+        shell.contains(":where(button[data-exact-default])") && shell.contains("--exact-accent:")
+    );
+}
+
+#[test]
 fn a_shell_the_split_keeps_whole_keeps_every_route_view() {
     // Reading the stack needs the router, so the split keeps the item shell whole.
     let reads = "        text `${stack(nav).length}` testId=\"depth\"\n";

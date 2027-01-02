@@ -792,7 +792,19 @@ fn a_photo_far_from_the_view_reports_its_load_and_is_there_when_it_scrolls_in() 
     });
     let source = GALLERY.replace("ORIGIN", &format!("{web}?"));
     let mut page = photo_app(&jpeg(8, 8), &source);
-    page.says("told 100.");
+    let limit = std::time::Duration::from_secs(20);
+    // How long all of them take depends on the computer, so the limit is for the next one.
+    let (mut told, mut since) = (None, std::time::Instant::now());
+    while told.as_deref() != Some("told 100.") {
+        assert!(since.elapsed() < limit, "no photo after {told:?}");
+        let _ = page.woken.recv_timeout(limit / 100);
+        send(&mut page.display, exact_windows::Input::Tick);
+        show(&mut page.display);
+        let now = page.display.host.text("told");
+        if now != told {
+            (told, since) = (now, std::time::Instant::now());
+        }
+    }
     let [x, y, ..] = bounds(&page.display, "page");
     send(
         &mut page.display,
@@ -800,7 +812,6 @@ fn a_photo_far_from_the_view_reports_its_load_and_is_there_when_it_scrolls_in() 
     );
     // The last row ends at the bottom of the scroller.
     let start = std::time::Instant::now();
-    let limit = std::time::Duration::from_secs(20);
     let shown = |page: &Page| {
         (0..5).all(|column| {
             let [_, r, g, b] = pixel(&page.display, x + column * 50, y + 60).to_be_bytes();

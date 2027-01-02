@@ -342,3 +342,39 @@ fn boxes_keep_the_underline_owner_across_wrappers_and_out_of_flow_children() {
         assert!(!underlined(apart));
     }
 }
+
+#[test]
+fn strike_and_underline_owners_are_independent() {
+    let plan = contract::compile(
+        r##"component App:
+  view:
+    column testId="owner" font-size=48 color="#00ff00" text-decoration="line-through":
+      text testId="under" text-decoration="underline":
+        text "first" testId="first" text-decoration="line-through"
+        text "second" testId="second" text-decoration="underline"
+      text "apart" testId="apart" position="absolute" text-decoration="line-through"
+"##,
+    )
+    .unwrap();
+    let mut app = Shown::open(&plan);
+    let owner = app.node("owner");
+    let starts = ["under", "first", "second", "apart"].map(|id| {
+        let node = app.node(id);
+        app.scene
+            .row::<TextLineInk>(node)
+            .map_or(0, |(row, _)| row.lines)
+    });
+    assert_eq!(starts, [0, 32, 8, 64]);
+    assert_eq!(
+        app.scene.row::<exact_scene::Font>(owner).unwrap().0.size,
+        48.
+    );
+    assert_eq!(
+        app.scene
+            .row::<exact_scene::TextColour>(owner)
+            .unwrap()
+            .0
+            .light,
+        0x00ff00ff
+    );
+}

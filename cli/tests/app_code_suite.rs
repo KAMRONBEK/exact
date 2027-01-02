@@ -199,6 +199,50 @@ pub(crate) fn stage_cell(cap: &str, lang: &str) -> tempfile::TempDir {
     tmp
 }
 
+#[test]
+#[ignore = "compiles three Rust libraries for the host and browser"]
+fn providers_link_as_separate_libraries() {
+    let source = repo_root().join("cli/tests/fixtures/providers");
+    let app = tempfile::tempdir().unwrap();
+    for file in [
+        "app.json",
+        "app.contract",
+        "app.test.contract",
+        "app.rs",
+        "modules/deck/module.contract",
+        "modules/deck/app.rs",
+        "modules/score/module.contract",
+        "modules/score/app.rs",
+    ] {
+        let target = app.path().join(file);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::copy(source.join(file), target).unwrap();
+    }
+    for runner in ["hostless", "web"] {
+        assert_all_tests_passed(&run_cell(app.path(), runner), runner);
+    }
+}
+
+#[test]
+#[cfg(target_os = "macos")]
+#[ignore = "compiles the Swift and Kotlin stream providers"]
+fn recent_provider_retains_newest_sample() {
+    let source = repo_root().join("cli/tests/fixtures/recent");
+    for language in ["swift", "kotlin"] {
+        let app = tempfile::tempdir().unwrap();
+        for file in SHARED_FILES {
+            fs::copy(source.join(file), app.path().join(file)).unwrap();
+        }
+        let module = "modules/score";
+        fs::create_dir_all(app.path().join(module)).unwrap();
+        for file in ["module.contract", lang_file(language)] {
+            let entry = Path::new(module).join(file);
+            fs::copy(source.join(&entry), app.path().join(&entry)).unwrap();
+        }
+        assert_all_tests_passed(&run_cell(app.path(), "hostless"), language);
+    }
+}
+
 fn run_cell(dir: &Path, runner: &str) -> exact_op::Envelope {
     match runner {
         "hostless" => exact(&["test"], dir),

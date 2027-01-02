@@ -254,8 +254,13 @@ pub fn stage_delivery(app: &Path, stage: &Path, facts: &Path, modules: &Path) ->
         let plan = exact_plan::Plan::decode(&plan_bytes)
             .map_err(|e| format!("decode app.plan for delivery digest: {e:?}"))?;
         let config = crate::hybrid_verify::app_config(app)?;
-        let digest = exact_library_build::delivery_digest(app, &plan, &config)?
-            .ok_or("Android delivery marked app-code=1 without compiled app code")?;
+        let digest = exact_library_build::delivery_digest(
+            app,
+            exact_library_build::Host::Android,
+            &plan,
+            &config,
+        )?
+        .ok_or("Android delivery marked app-code=1 without compiled app code")?;
         linked.insert(format!("{}{digest}", exact_delivery::ANDROID_APP_CODE));
     }
     linked.extend(feature_host().plan_files(&embedded));

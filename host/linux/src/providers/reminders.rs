@@ -3,6 +3,7 @@ use super::*;
 use exact_module_schema::local;
 
 pub(super) struct Delivery {
+    target: Target,
     destinations: Option<Box<Plan>>,
     buttons: Option<Shape>,
     pub clicks: bool,
@@ -14,7 +15,7 @@ pub(super) struct Delivery {
 }
 
 impl Delivery {
-    pub fn link(plan: &Plan) -> Result<Option<Box<Self>>, String> {
+    pub fn link(plan: &Plan, target: Target) -> Result<Option<Box<Self>>, String> {
         let mut calls = plan
             .modules
             .iter()
@@ -24,7 +25,7 @@ impl Delivery {
             return Ok(None);
         }
         // A list of buttons has nested records. The top-level names alone cannot decode it.
-        let buttons = if local::reminds_with(plan, local::REMINDER_ACTIONS) {
+        let buttons = if local::reminder_may_use(plan, local::REMINDER_ACTIONS) {
             let param = calls
                 .find(|m| plan.str(m.declared) == local::SCHEDULE)
                 .and_then(|m| plan.source(m.source).params.iter().next())
@@ -37,6 +38,7 @@ impl Delivery {
             None
         };
         Ok(Some(Box::new(Self {
+            target,
             destinations: local::routed_reminders(plan).then(|| Box::new(plan.clone())),
             clicks: local::notification_clicks(plan),
             timed: local::timed_reminders(plan),
@@ -56,7 +58,12 @@ impl Delivery {
             }
             _ => export.arguments(args)?,
         };
-        validate(&fields, self.destinations.as_deref())?;
+        validate(
+            &fields,
+            self.destinations.as_deref(),
+            self.clicks,
+            self.target,
+        )?;
         Ok(fields)
     }
 }
@@ -256,7 +263,27 @@ pub(crate) fn run(
     }
 }
 
-pub(super) fn validate(args: &Fields, destinations: Option<&Plan>) -> Result<(), String> {
+pub(super) fn validate(
+    args: &Fields,
+    destinations: Option<&Plan>,
+    clicks: bool,
+    target: Target,
+) -> Result<(), String> {
+    if let Some(actions) = args.get("actions").and_then(Json::as_array) {
+        if target == Target::Linux
+            && actions
+                .iter()
+                .any(|action| action["placeholder"].is_string())
+        {
+            return Err("Linux reminder buttons cannot collect text. Omit placeholder.".into());
+        }
+        if !actions.is_empty() && !clicks && !args.get("tapUrl").is_some_and(Json::is_string) {
+            return Err(
+                "Give the reminder a tapUrl or bind notificationclick to handle its buttons."
+                    .into(),
+            );
+        }
+    }
     if let Some(path) = args.get("tapUrl").and_then(Json::as_str) {
         if !exact_linux_api::origin::reminder_path(path)
             || !destinations.is_some_and(|plan| crate::navigation::check_path(plan, path).is_ok())
@@ -337,4 +364,20 @@ impl Opener {
     pub fn activate(&self, event: Json) {
         self.put(crate::answer::Mail::ReminderClick(Box::new(event)));
     }
+}
+
+#[test]
+fn buttons_need_a_destination_and_cannot_prompt_for_text() {
+    let mut args = Fields::from([(
+        "actions".into(),
+        serde_json::json!([{"action":"open","title":"Open"}]),
+    )]);
+    assert!(validate(&args, None, false, Target::Linux)
+        .unwrap_err()
+        .contains("notificationclick"));
+    validate(&args, None, true, Target::Linux).unwrap();
+    args.get_mut("actions").unwrap()[0]["placeholder"] = "Reply".into();
+    assert!(validate(&args, None, true, Target::Linux)
+        .unwrap_err()
+        .contains("placeholder"));
 }

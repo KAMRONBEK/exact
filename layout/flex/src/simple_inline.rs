@@ -10,6 +10,7 @@ mod height_readers;
 mod images;
 mod leaf_cross;
 mod line;
+mod over_ratio;
 mod patch;
 mod record;
 mod support;
@@ -723,12 +724,14 @@ fn solve_simple_flex_items(
             return None;
         }
     }
-    let used_main = c_inner[a].unwrap_or_else(|| {
-        m.clamp(
-            a,
-            LayoutSum::from_raw(first_hyp).saturate_to_unit() + c_edges[a],
-        ) - c_edges[a]
-    });
+    let used_main = match c_inner[a] {
+        Some(height) if a == 1 && m.rises => over_ratio::raised(height, first_hyp, m),
+        Some(size) => size,
+        None => {
+            let content = LayoutSum::from_raw(first_hyp).saturate_to_unit();
+            m.clamp(a, content + c_edges[a]) - c_edges[a]
+        }
+    };
     // A maximum or a negative margin leaves it less room than its content takes.
     if widest_fit > i64::from(used_main.raw()) {
         return None;
@@ -865,8 +868,17 @@ fn solve_simple_flex_items(
         }
     }
 
-    let used_cross =
-        c_inner[b].unwrap_or_else(|| m.clamp(b, natural_cross + c_edges[b]) - c_edges[b]);
+    let used_cross = match c_inner[b] {
+        Some(height) if a == 0 && m.rises => {
+            let inner = over_ratio::raised(height, cross_sum, m);
+            if inner > height {
+                over_ratio::stretch_texts(items, inner, tree, space.env, cold.leaf_memos)?;
+            }
+            inner
+        }
+        Some(size) => size,
+        None => m.clamp(b, natural_cross + c_edges[b]) - c_edges[b],
+    };
     let inner = if a == 0 {
         [used_main, used_cross]
     } else {
@@ -1067,7 +1079,8 @@ fn solve_simple_flex_items(
                 let cs_rel = tree.style(it.node);
                 let shift = relative_offset(
                     cs_rel.inset,
-                    [Some(inner[0]), c_definite[1].then_some(inner[1])],
+                    // Its own content does not raise the height that a percentage refers to.
+                    [Some(inner[0]), m.c_inner[1].filter(|_| c_definite[1])],
                     Writing::default(),
                     calc,
                 )

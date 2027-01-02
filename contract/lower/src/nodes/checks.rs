@@ -1,6 +1,39 @@
 use super::*;
 
 impl Lowerer<'_> {
+    pub(super) fn check_viewport(
+        &mut self,
+        tag: &str,
+        first: bool,
+        positional: &[Expr],
+        expanded: &[Attr],
+        children: &[Node],
+        span: Span,
+    ) -> Result<(), LowerError> {
+        if expanded.iter().any(|a| a.name == "keyboardgeometrychange") && !(first && tag == "main")
+        {
+            return err(
+                "lower-keyboardgeometrychange-root",
+                "`keyboardgeometrychange` belongs to the root `main`".to_string(),
+                span,
+            );
+        }
+        if tag == "scroll" {
+            let named = positional
+                .iter()
+                .any(|word| contract_syntax::is_scroll_document(tag, word));
+            scroll_bounds::check(expanded, named, self.parents, span)?;
+        }
+        if let Some(at) = crate::scroll_zoom::check(tag, expanded, children, span)? {
+            if let Some(sites) = &mut self.sites {
+                sites.zoom_state.get_or_insert(at);
+            }
+        }
+        crate::image_fade::check(tag, positional.first(), expanded)?;
+        controls::check_zero_size(tag, expanded, children, span)?;
+        Ok(())
+    }
+
     pub(super) fn check_dialog_bind(
         &mut self,
         tag: &str,

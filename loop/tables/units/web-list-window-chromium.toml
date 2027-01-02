@@ -10,7 +10,7 @@ gate = false
 
 package = "exact-static-web"
 
-paths = ["web", "engine/core-plan/src/state/list/reveal.csv", "engine/core-plan/src/state/list/reveal.contract", "contract/lib/lists.contract", "modules/AUTHORING.md", "apps/web-fixture/list-window", "cli/src/static_web.rs", "modules/rust-runtime", "modules/schema", "rust-toolchain.toml", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
+paths = ["web", "engine/core-plan/src/state/list/reveal.csv", "engine/core-plan/src/state/list/reveal.contract", "contract/lib/lists.contract", "modules/AUTHORING.md", "apps/web-fixture/list-window", "cli/src/static_web.rs", "modules/schema", "rust-toolchain.toml", "tools/browser/launch.mjs", "tools/browser/paths.mjs", "package.json", "bun.lock"]
 
 requires = ["command -v bun", "rustup target list --installed | grep -qx wasm32-unknown-unknown"]
 

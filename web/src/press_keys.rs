@@ -20,6 +20,18 @@ pub(crate) fn widget(plan: &Plan, node: &NodesRow) -> bool {
         })
 }
 
+pub(crate) const ALERT_DEFAULT: crate::scroll_start::BoxScript = crate::scroll_start::BoxScript {
+    attribute: " data-exact-default",
+    source: include_str!("alert-default.js"),
+    holds: |plan, site, _| alert_default(plan, site),
+    added: "",
+    ended: "root.removeEventListener('beforetoggle',opening,true);root.removeEventListener('keydown',enter);",
+};
+
+pub(crate) fn alert_default(plan: &Plan, site: usize) -> bool {
+    props::direct(plan, site, PropId::ReturnPresses) == Some("default")
+}
+
 /// The browser activates native controls. A focusable press widget already has our Enter handler.
 /// Include containers around component calls and slot fills as well as around their bodies.
 pub(crate) fn return_targets(plan: &Plan) -> BTreeSet<usize> {

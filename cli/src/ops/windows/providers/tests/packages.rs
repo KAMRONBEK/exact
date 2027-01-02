@@ -112,7 +112,17 @@ component App:
         let (stage, plan) = package.modules.unwrap();
         assert!(stage.queries.is_some());
         super::super::verify_providers(root, &plan, &package.app, package.testing).unwrap();
-        let source = String::from_utf8_lossy(&stage.files["src/provider0/implementation.rs"]);
+        let stage_dir = tempfile::tempdir().unwrap();
+        let entries =
+            super::super::screen_capture_test_provider(testing, root, &plan, stage_dir.path())
+                .unwrap();
+        assert_eq!(entries.len(), usize::from(testing));
+        let entry = if testing {
+            entries["local/screen-capture"].clone()
+        } else {
+            root.join("modules/screen-capture/windows/app.rs")
+        };
+        let source = fs::read_to_string(entry.with_file_name("capture.rs")).unwrap();
         assert_eq!(source.contains("BitBlt"), !testing);
         assert_eq!(source.contains("display.png"), testing);
         let calls = package.display_calls;
@@ -150,8 +160,11 @@ component App:
     )
     .unwrap();
     let refusal = super::super::super::compile_for(root, false, true)
-        .err()
-        .expect("trimmed interface");
+        .and_then(|package| {
+            let (_, plan) = package.modules.unwrap();
+            super::super::screen_capture_test_provider(true, root, &plan, app.path())
+        })
+        .unwrap_err();
     assert!(
         refusal.contains("screen-capture/module.contract"),
         "{refusal}"

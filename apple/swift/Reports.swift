@@ -280,6 +280,7 @@ extension SessionView: UIScrollViewDelegate {
   private func endScroll(_ scroll: UIScrollView, _ id: UInt32) {
     phaseSettled(scroll)
     setRowRasterScrollerActive(self, id, false)
+    reportSettledZoom(self, scroll)
     flushSkipped(scroll)
   }
   private func flushSkipped(_ scroll: UIScrollView) {
@@ -541,6 +542,7 @@ private func keyScrollActive(_: some UIScrollView, ending: Bool) -> Bool { false
   _: some UIView, _: UInt32, _: UIScrollView, animating: @autoclosure () -> Bool
 ) -> Bool { true }
 private func scrollDragStartHook(_: some UIView, _: UInt32) {}
+private func reportSettledZoom(_: some UIView, _: UIScrollView) {}
 private func scrollDragEndHook(_: some UIView, _: UIScrollView, _: UInt32, _: Bool, _: Bool) {}
 private func listGestureHook(_: some UIView, _: UInt32, _: UInt32) -> Bool { false }
 private func listCoastHook(_: some UIView, _: UInt32, _: UInt32, _: Double, _: Double) -> Bool {

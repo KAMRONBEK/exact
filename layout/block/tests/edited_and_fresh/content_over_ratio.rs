@@ -55,7 +55,7 @@ fn a_text_grows_past_the_height_from_the_ratio_and_back() {
 
 /// The first layout records the height of the content, so an edit that leaves it ends in the box.
 /// In a column with a height, a basis that is a share of it makes that height part of the question.
-/// An edit in a block lays out one box more.
+/// In steps, an edit in a block lays out one box more.
 #[test]
 fn an_edit_that_leaves_the_content_height_costs_what_it_does_at_a_given_height() {
     let tall = BoxStyle {
@@ -81,8 +81,12 @@ fn an_edit_that_leaves_the_content_height_costs_what_it_does_at_a_given_height()
             let edits = [(inside, 4), (below, 3), (inside, 3)].map(|(at, n)| Edit::Text(at, n));
             assert_fresh(page(frame), &edits).map(|work| work[1..].to_vec())
         };
-        let more = u32::from(frame.display == Display::Block);
-        let given = work(&given).map(|edits| [edits[0] + more, edits[1], edits[2] + more]);
+        let mut given = work(&given);
+        if frame.display == Display::Block {
+            for edit in [0, 2] {
+                given[1][edit] += 1;
+            }
+        }
         assert_eq!(work(&frame), given);
     }
 }
@@ -247,5 +251,100 @@ fn an_edit_keeps_the_lines_of_a_wrapping_column_in_the_box() {
             assert_fresh(page.clone(), &edits);
             assert_kept(&page, &edits);
         }
+    }
+}
+
+/// The same box in a block, as a row that centres or stretches what is in it and as a column. Its
+/// text passes the height from the ratio and comes back, and its style and the page change.
+#[test]
+fn a_container_in_a_block_follows_its_text_and_the_page() {
+    let centred = |s: &mut BoxStyle| {
+        (s.justify_content, s.align_items) = (JustifyContent::Center, AlignItems::Center);
+    };
+    let row = |s: &mut BoxStyle| s.flex_direction = FlexDirection::Row;
+    let wide = |s: &mut BoxStyle| s.size[0] = LengthValue::Auto;
+    let frames: [&dyn Fn(&mut BoxStyle); 4] = [
+        &|s| (row(s), centred(s), wide(s)).0,
+        &|s| (row(s), wide(s)).0,
+        &|s| (centred(s), wide(s)).0,
+        &wide,
+    ];
+    for frame in frames {
+        let card = |edit: &dyn Fn(&mut BoxStyle)| {
+            square(|s| {
+                s.aspect_ratio = Some(AspectRatio::new(4., 1.));
+                frame(s);
+                edit(s);
+            })
+        };
+        let inside = || {
+            let bar = sized(px(20.), LengthValue::Percent(0.5));
+            vec![block(vec![words(3)]), node(bar, vec![])]
+        };
+        let page = block(vec![
+            node(card(&|_| {}), inside()),
+            words(2),
+            node(card(&|_| {}), inside()),
+        ]);
+        let to = |edit: &dyn Fn(&mut BoxStyle)| Edit::Style(1, card(edit));
+        let edits = [
+            Edit::Text(3, 4),
+            Edit::Text(3, 60),
+            Edit::Text(3, 61),
+            Edit::Text(3, 5),
+            Edit::Window(100),
+            Edit::Text(8, 9),
+            Edit::Window(400),
+            Edit::Together(vec![Edit::Text(3, 90), Edit::Text(8, 90)]),
+            to(&|s| s.min_size[1] = px(0.)),
+            Edit::Text(3, 2),
+            to(&|s| s.aspect_ratio = Some(AspectRatio::new(9., 1.))),
+            to(&|s| s.aspect_ratio = None),
+            to(&|_| {}),
+            Edit::Text(3, 3),
+        ];
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
+    }
+}
+
+/// The height of a row sets the width of a text with a ratio in a box that the row stretches. The
+/// text is measured at each new one, although its own height is the same at any height offered.
+#[test]
+fn a_text_with_a_ratio_is_measured_at_each_height_of_the_box_around_it() {
+    let beside = |height| sized(px(20.), px(height));
+    for (around, height) in [
+        (flex(FlexDirection::Row), LengthValue::Auto),
+        (style(Display::Block), LengthValue::Percent(1.)),
+        (
+            style(Display::Block),
+            LengthValue::Keyword(SizeKeyword::Stretch),
+        ),
+        (grid(Display::Grid, 1), LengthValue::Percent(1.)),
+    ] {
+        let mut square = sized(LengthValue::Auto, height);
+        square.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let card = node(around, vec![text(square, 2)]);
+        let line = vec![card, node(beside(60.), vec![])];
+        let page = block(vec![node(flex(FlexDirection::Row), line)]);
+        let edits = [90., 120., 60., 90.].map(|height| Edit::Style(4, beside(height)));
+        for how in [Lay::Edited, Lay::EditedInSteps] {
+            let [first, second, third] = [0, 1, 2].map(|count| {
+                let before = MEASURED.get();
+                turns(&in_width(320), &page, &edits[..count], how);
+                MEASURED.get() - before
+            });
+            assert!(first < second && second < third);
+            let (laid_out, _) = turns(&in_width(320), &page, &edits, how);
+            let sizes: Vec<_> = laid_out.iter().map(|boxes| boxes[3].2).collect();
+            // Both words in one line make it 80 high.
+            let squares = [80, 90, 120, 80, 90].map(|side| LayoutSize {
+                width: units(side),
+                height: units(side),
+            });
+            assert_eq!(sizes, squares);
+        }
+        assert_fresh(page.clone(), &edits);
+        assert_kept(&page, &edits);
     }
 }

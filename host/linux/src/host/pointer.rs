@@ -429,21 +429,9 @@ impl<
 
     /// `at` times the down for the click count.
     pub fn pointer_down_at(&mut self, x: f32, y: f32, at: Instant) -> Result<(), String> {
-        self.press_down(x, y, at, self.menus.serial)
-    }
-
-    /// `popovers` is [`Menus::serial`] before the listeners of this press ran. The press closes no
-    /// popover that they opened.
-    ///
-    /// [`Menus::serial`]: exact_core_engine::terminal_menus::Menus::serial
-    pub(super) fn press_down(
-        &mut self,
-        x: f32,
-        y: f32,
-        at: Instant,
-        #[cfg_attr(not(feature = "status-item"), allow(unused_variables))] popovers: u64,
-    ) -> Result<(), String> {
         self.pointer_leave();
+        #[cfg(feature = "status-item")]
+        self.light_press.take();
         #[cfg(feature = "pointing")]
         if self.grip_bar(x, y) {
             return self.settle();
@@ -460,7 +448,7 @@ impl<
         let before = self.focus;
         self.aim(self.pressed);
         #[cfg(feature = "status-item")]
-        self.dismiss_outside_panel(x, y, before, popovers);
+        self.begin_light_press(x, y, before);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]
@@ -506,6 +494,8 @@ impl<
         }
         #[cfg(feature = "pointer-events")]
         self.release_hold(at, held)?;
+        #[cfg(feature = "status-item")]
+        let closes = self.end_light_press(x, y);
         match self.pressed.take() {
             Some(node) if !self.click_canceled && self.hit(x, y) == Some(node) => {
                 self.activate(node, (x, y), at, held)
@@ -520,7 +510,13 @@ impl<
             None => self.release_outside(x, y),
             #[cfg(not(feature = "dialogs"))]
             None => Ok(()),
+        }?;
+        // The app hears `toggle` after the click, as in a browser.
+        #[cfg(feature = "status-item")]
+        if closes {
+            self.settle()?;
         }
+        Ok(())
     }
 
     /// The pointer left the display or the seat lost its pointer: nothing stays pressed.

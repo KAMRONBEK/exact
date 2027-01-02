@@ -67,10 +67,10 @@ impl Lowerer<'_> {
         (span, instance): (Span, u32),
     ) -> Result<Option<(Vec<Attr>, Vec<Node>)>, LowerError> {
         let words = attrs.iter().rev().find(|a| a.name == FALLBACK_TITLE);
-        let role = attrs.iter().any(|a| a.name == BUTTON_ROLE);
+        let role = attrs.iter().rfind(|a| a.name == BUTTON_ROLE);
         if let Some(words) = words {
             let refuse = |message| err("lower-attr-tag", message, words.span);
-            if !role {
+            if role.is_none() {
                 return refuse(NEEDS_ROLE);
             }
             if !children.is_empty() {
@@ -85,9 +85,7 @@ impl Lowerer<'_> {
                 );
             }
         }
-        if !role {
-            return Ok(None);
-        }
+        let Some(role) = role else { return Ok(None) };
         // Every target checks the role's place, so one source gets one answer.
         crate::menus::check_button_role(tag, parent, attrs)?;
         let ordinary = match self.cx.shortcut_platform {
@@ -101,11 +99,49 @@ impl Lowerer<'_> {
         }
         let mut attrs = attrs.to_vec();
         attrs.retain(|a| a.name != FALLBACK_TITLE && !(ordinary && a.name == BUTTON_ROLE));
+        let web = ordinary && self.cx.shortcut_platform == Some("web");
+        if ordinary {
+            // The ordinary button no longer binds ButtonRole, so validate it here.
+            crate::values::check_prop_value(
+                &self.cx,
+                BUTTON_ROLE,
+                &role.value,
+                role.span,
+                exact_kernel_style::PropId::ButtonRole,
+                &Ty::String,
+            )?;
+        }
+        let close = matches!(&role.value, Expr::Str(s, _) if s == "close");
+        let symbol = web && close && words.is_some();
+        if web {
+            let mut mark = Attr {
+                name: format!("data-{}", crate::dataset::BAR_ACTION_KEY),
+                written: false,
+                ..role.clone()
+            };
+            if symbol {
+                mark.value = Expr::Str(crate::dataset::BAR_ACTION_SYMBOL.into(), role.span);
+            }
+            attrs.push(mark);
+        }
         let mut children = children.to_vec();
         if let Some(words) = words.filter(|_| ordinary) {
+            let title = if symbol {
+                if !attrs.iter().any(|a| a.name == "aria-label") {
+                    attrs.push(Attr {
+                        name: "aria-label".into(),
+                        value: words.value.clone(),
+                        span: words.span,
+                        written: false,
+                    });
+                }
+                Expr::Str("×".into(), words.span)
+            } else {
+                words.value.clone()
+            };
             children.push(Node::Element {
                 tag: "text".into(),
-                positional: vec![words.value.clone()],
+                positional: vec![title],
                 attrs: Vec::new(),
                 children: Nodes::new(),
                 span,

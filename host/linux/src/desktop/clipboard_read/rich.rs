@@ -1,6 +1,6 @@
 //! Copy HTML or an address, each with the text that a plain-text field gets.
 use crate::providers::{Fields, Json};
-use exact_pkg_clipboard::{link_html, rich_html, WRITE_HTML};
+use exact_pkg_clipboard::{desktop_html, link_html, WRITE_HTML};
 use gtk4::{gdk::ContentProvider, glib::Bytes, prelude::*, Window};
 
 /// Some apps read HTML without a declared encoding as Latin-1.
@@ -10,8 +10,7 @@ pub(super) fn write(parent: &Window, operation: &str, fields: &Fields) -> Result
     let field = |name| fields.get(name).and_then(Json::as_str);
     let mut offers = Vec::new();
     let (html, text, reply) = if operation == WRITE_HTML {
-        let html = field("html").unwrap_or_default();
-        let (html, text) = rich_html(html, field("text")).map_err(|e| e.code())?;
+        let (html, text) = desktop_html(fields)?;
         (Some(html.clone()), text, html.into())
     } else {
         let url = field("url").unwrap_or_default();

@@ -1018,7 +1018,9 @@ For sound, [mix it with `exact-game-audio-player`](guide/CRATES.md#play-sound-in
 
 The world is saved when the canvas loses the focus, hides or leaves, and when the window closes. The next canvas of that name, also after a restart, goes on from the save. While two canvases show the same game, the second plays without a save. The saves are in `games` in the data folder of the app. Raise `logic` or `content` of the game's `Identity` when a change no longer fits an old save: the game then starts anew and the refused file is set aside.
 
-On Linux a game in an app cannot yet capture the pointer for `PointerMotion` or use `loadModel` and `unloadModel`.
+To [load a model from the page](guide/SPATIAL.md#load-an-upload-into-a-running-renderer) with `loadModel`, export `places` from the game, set `models = true` under `[package.metadata.exact.world]`, and install the presenters with the `surface-models` feature in place of `surfaces`.
+
+On Linux a game in an app cannot yet capture the pointer for `PointerMotion`.
 
 ### Android below API 33
 

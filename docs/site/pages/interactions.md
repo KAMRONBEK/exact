@@ -440,7 +440,7 @@ A page listening for `keydown` hears only finished characters. The canvas has no
 
 - A [canvas under `surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md#write-japanese-chinese-and-accents) with `inputmode="text"` takes text from an input method without a page key handler, so people can write Japanese and Chinese in it. Its Rust drawer receives drafts and committed text as `Input::Edit`. Handle `Input::Key` too. For example, on Linux and Windows, Backspace outside a draft arrives as a key. On the web, iOS, Android and macOS, a deletion can arrive as an edit.
 - On iOS and Android, a tap opens the software keyboard, which makes the page shorter as it does for a field. On macOS and Windows, click the canvas first.
-- `exact check` for the web, iOS, Linux and Windows refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content) (a `surfaces` entry in `app.json` on Windows), or on iOS and Linux from the app's Rust data crate.
+- `exact check` for the web, iOS, macOS, Linux and Windows refuses a `canvas` that nothing draws, such as the one above. Give it a `surface` from a [drawing module or a game](contract-grammar.md#media-and-embedded-content) (a `surfaces` entry in `app.json` on Windows), or on iOS and Linux from the app's Rust data crate.
 - On Windows, a key that the input method takes does not also arrive as `Input::Key`. With `inputmode="none"` or without `inputmode`, the drawer gets keys alone. You can choose between `"text"` and `"none"` as in the example above. `exact check windows` refuses an `inputmode` that reads its text directly from a state variable.
 - Linux accepts a literal `tabindex=0` on a box such as a `view` or `column`, and `0` or `-1` on a `button`. It refuses `tabindex` on a canvas. A canvas under [`surfaces` in `app.json`](../../@main/contract/reference/docs/recipes/gpu-module.md) takes the focus without `tabindex`: at a press, or when it appears and nothing else in the window has the focus. The Rust that draws it hears the keys, and a `keydown` action on the canvas does not run.
 - On iOS, a tap or `focus("id")` gives the canvas the focus when the app's Rust data crate (`data/Cargo.toml`) draws it. A tap on a canvas under `surfaces` in `app.json` gives it the hardware keyboard, and the Rust that draws it [hears the keys](../../@main/contract/reference/docs/recipes/gpu-module.md#hear-fingers-the-mouse-and-keys). With `inputmode="text"`, the tap also opens the software keyboard. Changing `inputmode` to `"none"` hides that keyboard and keeps the hardware keys. `focus("id")` does not reach that canvas, so ask the person to tap it. The canvas of a game passes `exact check ios`, but neither a tap nor `focus("id")` gives it the focus.
@@ -483,13 +483,17 @@ component Notes:
       button "Delete" command="show-modal" commandfor="confirm"
       dialog id="confirm" role="alertdialog" aria-label="Delete the note?":
         text "This can't be undone."
-        button "Delete" press=remove commandfor="confirm" command="close"
+        button "Delete" press=remove commandfor="confirm" command="close" destructive=true
         button "Cancel" commandfor="confirm" command="close"
       if deleted:
         text "Deleted" role="status"
 ```
 
-The web draws the alert itself and shows the `aria-label` above the texts, unless the alert has a heading. Write the question once, as the `aria-label`, and it shows once on every platform. An alert gets a plain look in both themes. Once you style the `dialog`, its box and its buttons look as you write them.
+On the web, the alert shows its `aria-label` above the message unless you give it a heading. Write the question once in `aria-label`. The alert follows the light or dark theme and stacks its buttons in the order you wrote them. Each button is at least 44 CSS pixels tall. Use `destructive=true` for an action such as Delete. It gets a red label and a tinted background. You can style individual buttons or the `::backdrop`. Styling the `dialog` itself gives you control of the whole layout.
+
+On iOS, macOS and the web, put `-exact-return-presses="default"` on one alert button to give it Return. A disabled default leaves the alert open. Escape still cancels.
+
+On the web, the default needs a `dialog role="alertdialog"`. A popover on another element cannot take a default. A prompt keeps focus in its field and Return presses the default unless the field has a `submit` action. If you move focus to a button, Return presses that button.
 
 Other platforms show their own alert. Styles on the `dialog` and its buttons change nothing there, so you can keep them for the web. A person can always close it: when an `if` hides every button, the alert gets the system's OK, or a tap beside it closes it.
 
@@ -1193,6 +1197,8 @@ For a short tip under an iPad pointer, use [`title`](#gestures-and-pointer-event
 | `auto` | Closes it | Details, pickers and menus |
 | `manual` | Leaves it open | A message that stays until you close it |
 
+On the web, Linux and Windows, the press closes an `auto` popover as it ends, and only if it also began outside. Selecting text in a panel and letting go over the page leaves the panel open. Open a popover from `press` and not from `pointerdown` or `pointerup`, because the end of that same press is outside the popover and can close it. On macOS, and in a [system menu on Windows](platforms/windows.md#open-a-menu-from-a-button), the system closes a popover as the press begins.
+
 On the web, macOS, Windows and Linux, a button that names a panel in `popovertarget` toggles it by default. Set `popovertargetaction="show"` to leave an open panel open. With the default action, **Details** in the second row closes the panel that the first row opened, and a second press opens it beside the second row. To move the panel with one press instead, open it from the action:
 
 ```contract
@@ -1853,12 +1859,37 @@ component App:
 - The `scroll` moves over the enlarged photo. While the photo is smaller than the `scroll`, it stays in the middle.
 - In a [row of pages](#rest-on-a-card-or-a-page), a swipe turns the page. On an enlarged photo, a swipe moves the photo first, and a swipe that begins at its edge turns the page.
 - Put one element in the `scroll`. To zoom a photo together with its caption, put both in a `column`. The `scroll` moves and scales that element, so give it no `transform`, `translate`, `rotate`, `scale` or `gesture`.
-- A new image source starts again at the full size.
+- When an `image` is the direct child, changing its source resets zoom to 1×. To replace a thumbnail with the full image without losing the zoom or pan, keep the same `column` around the image. Give each photo its own keyed scroll.
 - Two taps on a button, a link or a field inside press it and do not zoom. To turn the double tap off everywhere, set `touch-action="manipulation"` on the `scroll`.
 - TalkBack offers "Zoom in" and "Zoom out" as actions of the photo. On iOS 17 and later, VoiceOver can zoom the `scroll` in and out.
 - On Android a `scroll` action receives positions within the size before the zoom.
 
 `exact check` refuses `-exact-max-zoom` for Linux and Windows. On those hosts, let a button give the photo a larger `width` and `height`.
+
+On iOS and Android, `zoomend` gives an action the scale and the point at the centre of the scroll when a zoom or pan settles. The coordinates run from 0 to 1 across and down the child. Save all three numbers in app state to return to that point even when the scroll changes size.
+
+```contract
+component App:
+  state scale = 1
+  state x = 0.5
+  state y = 0.5
+  action save(z: number, cx: number, cy: number):
+    scale = z
+    x = cx
+    y = cy
+  state visible = true
+  action toggle:
+    visible = !visible
+  view:
+    column:
+      button (visible ? "Hide" : "Show") press=toggle
+      if visible:
+        scroll height=300 -exact-max-zoom=4 -exact-initial-zoom=scale -exact-zoom-center-x=x -exact-zoom-center-y=y zoomend=save:
+          column width="100%" height="100%":
+            image "https://picsum.photos/id/10/1200/800" width="100%" height="100%" object-fit="contain" alt="Lake"
+```
+
+The scroll reads the three initial values once when it mounts. It limits the scale to the allowed range and pans as close to the point as it can. For a private photo, show the scroll only after checking access and use saved values only for the same photo. For another photo, start with `1`, `0.5` and `0.5`.
 
 ### Open a sideways scroll at its end
 
@@ -2691,6 +2722,20 @@ component App:
 ### Lay out a row's title and value
 
 A row with a title and a value, each a direct `text` child, gets the platform's layout. The value stands at the far edge. When the two do not fit on one line, it moves below the title. On iOS it is always there at the accessibility text sizes. macOS keeps the two side by side.
+
+To give the free width to the value, write `flex=1` on it and not on the title. The title then keeps the width of its words. Without `text-align="end"` the value starts beside the title. This value ends in an ellipsis where it is longer than the room it gets:
+
+```contract
+component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text "Server"
+          text "us-west-2.internal.example.com" flex=1 text-align="end" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+When the title leaves less than `5rem`, the value moves below it, except on macOS.
 
 The first `text` in the row is the title. It takes the free width, and a later `text` is drawn as a value, in the secondary colour. To put a number before the title, give the number a fixed `flex`, and give the title the free width and the label colour:
 

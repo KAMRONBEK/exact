@@ -968,6 +968,43 @@ impl Output {
         Ok(raw)
     }
 
+    /// The bundler keeps an import from outside the bundle after the last function that read its
+    /// names has gone. Blank lines replace it, so the source map still holds.
+    fn drop_unread_secrets(&mut self, stage: &Path) -> Result<(), BuildError> {
+        use oxc_ast::ast::{ImportDeclarationSpecifier, Statement};
+        if !self.imports.iter().any(|i| i.path == secrets::IMPORT) {
+            return Ok(());
+        }
+        let mut source =
+            self.read_source(stage, exact_js_ibex_compile::max_bundle_source_bytes())?;
+        let arena = oxc_allocator::Allocator::default();
+        let text = arena.alloc_str(&source);
+        let parsed = oxc_parser::Parser::new(&arena, text, oxc_span::SourceType::mjs()).parse();
+        let semantic = oxc_semantic::SemanticBuilder::new().build(&parsed.program);
+        let scope = semantic.semantic.scoping();
+        let mut read = false;
+        for statement in &parsed.program.body {
+            let Statement::ImportDeclaration(import) = statement else {
+                continue;
+            };
+            if import.source.value != secrets::IMPORT {
+                continue;
+            }
+            let names = import.specifiers.iter().flatten();
+            let mut names = names.map(ImportDeclarationSpecifier::local);
+            if names.any(|name| !scope.symbol_is_unused(name.symbol_id())) {
+                read = true;
+                continue;
+            }
+            let range = import.span.start as usize..import.span.end as usize;
+            let blank = source[range.clone()].replace(|c| c != '\n', " ");
+            source.replace_range(range, &blank);
+        }
+        fs::write(stage.join(BUNDLE_FILENAME), source)?;
+        self.imports.retain(|i| read || i.path != secrets::IMPORT);
+        Ok(())
+    }
+
     fn too_large(&self, bytes: u64, limit: usize) -> BuildError {
         let mut inputs: Vec<_> = self
             .inputs
@@ -1108,6 +1145,9 @@ fn bundle(
         }
         (meta, out) = run(entry)?;
         local = false;
+    }
+    if !public_env.omitted_exports.is_empty() {
+        out.drop_unread_secrets(stage)?;
     }
     meta.inputs.remove(NATIVE_ENTRY);
     out.inputs.remove(NATIVE_ENTRY);

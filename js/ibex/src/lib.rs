@@ -42,6 +42,8 @@ pub use clock::TestClock;
 pub mod download;
 mod faults;
 mod host;
+#[cfg(feature = "test-zone")]
+pub use host::ConsoleSink;
 mod runtime;
 mod turn_host;
 pub mod upload;

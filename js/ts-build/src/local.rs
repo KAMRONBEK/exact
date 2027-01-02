@@ -104,8 +104,7 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
     }
     if runtime {
         for op in schema.operations.iter().filter(|op| !op.read_only) {
-            let (withheld, mut offered): (Vec<_>, Vec<_>) =
-                (op.args.iter().cloned()).partition(|f| standard::contract_only(id, &f.name));
+            let mut offered = op.args.clone();
             let args = if op.args.is_empty() {
                 String::new()
             } else {
@@ -117,10 +116,6 @@ fn module(schema: &ModuleSchema, runtime: bool, encode: bool) -> String {
                 (false, false) => "options".to_owned(),
                 _ => codec.args(&offered),
             };
-            // The wire names every option.
-            let options = withheld.iter().fold(options, |options, f| {
-                format!("{{...{options},{}:null}}", f.name)
-            });
             let call = if codec.carries(op) {
                 format!("$exchange('{id}#{name}',()=>({options}))")
             } else {

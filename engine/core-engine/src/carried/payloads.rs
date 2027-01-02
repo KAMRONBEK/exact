@@ -256,6 +256,7 @@ pub(in super::super) fn publish_optional(
     node: u32,
     kind: exact_scene::Kind,
     set: &dyn Set,
+    _reports_zoom: impl FnOnce() -> bool,
 ) -> Result<(), exact_core::CoreFault> {
     use crate::publication::{insert, side};
     #[cfg(any(
@@ -265,9 +266,23 @@ pub(in super::super) fn publish_optional(
     if let Some(max) =
         super::number(set, PropId::MaxZoom).filter(|_| kind == exact_scene::Kind::Scroll)
     {
+        let max = max.clamp(1., f32::MAX as f64);
         side(
             sides,
-            exact_scene::ScrollZoom::new(node, max.max(1.) as f32),
+            exact_scene::ScrollZoom::new(
+                node,
+                max as f32,
+                super::number(set, PropId::InitialZoom)
+                    .unwrap_or(1.)
+                    .clamp(1., max) as f32,
+                super::number(set, PropId::ZoomCenterX)
+                    .unwrap_or(0.5)
+                    .clamp(0., 1.) as f32,
+                super::number(set, PropId::ZoomCenterY)
+                    .unwrap_or(0.5)
+                    .clamp(0., 1.) as f32,
+                u32::from(_reports_zoom()),
+            ),
         );
     }
     #[cfg(any(

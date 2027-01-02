@@ -12,6 +12,7 @@ import java.time.LocalTime
 import java.time.ZoneId
 import kotlin.math.abs
 import kotlin.math.ceil
+import org.json.JSONArray
 import org.json.JSONObject
 
 /** The notification id of a reminder that had a time. A session that closes removes only posts with id 0. */
@@ -39,6 +40,13 @@ internal class ReminderAlarms(private val now: () -> Long = System::currentTimeM
             .put("title", reminder.title).put("body", reminder.body).put("path", reminder.path)
             .put("channel", reminder.channel).put("group", reminder.group).put("summary", reminder.summary)
             .put("due", due).put("daily", daily)
+        if (reminder.actions.isNotEmpty()) {
+            val buttons = JSONArray()
+            for (button in reminder.actions) {
+                buttons.put(JSONObject().put("action", button.action).put("title", button.title))
+            }
+            row.put("actions", buttons)
+        }
         put(reminder.tag, row)
     }
 
@@ -87,6 +95,12 @@ internal class ReminderAlarms(private val now: () -> Long = System::currentTimeM
     private fun JSONObject.reminder(tag: String) = Reminder(
         tag, getString("title"), opt("body") as String?, opt("path") as String?,
         getString("channel"), opt("group") as String?, optBoolean("summary"),
+        optJSONArray("actions")?.let { rows ->
+            List(rows.length()) { i ->
+                val row = rows.getJSONObject(i)
+                ReminderAction(row.getString("action"), row.getString("title"))
+            }
+        }.orEmpty(),
     )
 }
 

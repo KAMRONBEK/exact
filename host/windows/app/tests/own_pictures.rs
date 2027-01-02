@@ -479,12 +479,11 @@ fn seeded_only_the_apps_own_heic_can_have_more_than_8_mib() {
     }
 }
 
-#[cfg(feature = "provider-images")]
+#[cfg(all(feature = "provider-images", feature = "app-code"))]
 #[test]
 #[ignore = "builds a provider with Cargo"]
 fn saved_decoder() {
-    use exact_module_schema::{local, Target};
-    use exact_windows_app::modules::Package;
+    use exact_windows::app_code::{AppCode, AppIdentity};
     let dir = tempfile::tempdir().unwrap();
     let root = dir.path();
     write(
@@ -499,59 +498,34 @@ fn saved_decoder() {
     );
     write(
         root,
-        "modules/photo/rust/Cargo.toml",
-        b"[package]\nname='photo'\nversion='0.1.0'\nedition='2021'\n",
-    );
-    write(
-        root,
-        "modules/photo/rust/Cargo.lock",
-        b"version = 4\n[[package]]\nname='photo'\nversion='0.1.0'\n",
-    );
-    write(
-        root,
-        "modules/photo/rust/lib.rs",
+        "modules/photo/app.rs",
         br#"
-use super::api::{Context, Operations, PictureArgs, picture::{ImageDecoder, Srgb}};
 #[derive(Default)]
-pub struct Provider;
-impl Operations for Provider {
-    fn picture(&mut self, _: &Context, _: PictureArgs) -> Result<String, String> {
+struct Photo;
+exact_app::export!(Photo: picture; decodeImage);
+impl Photo {
+    async fn picture(&self) -> Result<String,exact_app::Error> {
         Ok("app:/data/modules/photo/a".into())
     }
-    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width,height)| {
-        match file {
-            b"panic" => panic!(),
-            b"bad" => return Some(Err("torn rows".into())),
-            _ => (),
-        }
-        let color = match (width,height) {
-            (80,60) => [255,0,0,255],
-            (160,120) => [0,0,255,255],
-            _ => return Some(Err(format!("unexpected target {width} x {height}"))),
-        };
-        let mut rgba = color.repeat((width*height) as usize);
-        if file == b"short" { rgba.pop(); }
-        Some(Ok(Srgb {natural:(4000,3000),width,height,rgba}))
-    });
+}
+#[allow(non_snake_case)]
+fn decodeImage(file:&[u8], width:f64,height:f64) -> Vec<u8> {
+    let error=|reason:&str| [0u32.to_le_bytes().as_slice(),reason.as_bytes()].concat();
+    if file==b"panic" {panic!("bad file")}
+    if file==b"bad" {return error("torn rows")}
+    let (width,height)=(width as u32,height as u32);
+    let color=match (width,height) {
+        (80,60)=>[255,0,0,255],
+        (160,120)=>[0,0,255,255],
+        _=>return error("unexpected target"),
+    };
+    let mut bytes:Vec<_>=[4000,3000,width,height].into_iter().flat_map(u32::to_le_bytes).collect();
+    bytes.extend(color.repeat((width*height) as usize));
+    if file==b"short" {bytes.pop();}
+    bytes
 }
 "#,
     );
-    let schema = local::load(root, "local/photo", Target::Windows).unwrap();
-    let library = local::rust::desktop::Library::select(&schema, Target::Windows, "test")
-        .unwrap()
-        .unwrap();
-    let system = match std::env::consts::OS {
-        "macos" => "apple-darwin",
-        "windows" => "pc-windows-msvc",
-        _ => "unknown-linux-gnu",
-    };
-    let triple = format!("{}-{system}", std::env::consts::ARCH);
-    library
-        .build(root, &root.join("target"), &triple, root)
-        .unwrap();
-    let compiled = fs::read(root.join(library.file())).unwrap();
-    let decoder = library.image_decoder(&compiled).unwrap();
-    assert_eq!(decoder, "photo");
     let source = r#"use picture from "local/photo"
 component App:
   resource shot = picture() as shape string else empty()
@@ -577,26 +551,46 @@ component App:
     else {
         panic!()
     };
-    let app = App {
-        providers: Some(BUILT.into()),
-        ..describe(root, false).unwrap()
+    let plans = contract::app_code_plans(root, Some(&plan), Some("windows")).unwrap();
+    let lib = root.join("calls.dll");
+    let manifest = serde_json::from_slice(&fs::read(root.join("app.json")).unwrap()).unwrap();
+    let sdk = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../..")
+        .canonicalize()
+        .unwrap();
+    exact_library_build::build_shared(
+        root,
+        &sdk,
+        &root.join("target"),
+        exact_library_build::Host::Windows,
+        exact_toolchain_api::TARGET,
+        &manifest,
+        Some(&plans),
+        false,
+        &lib,
+    )
+    .unwrap();
+    let open = |file: &Path, expected| {
+        AppCode::open_file(
+            file,
+            expected,
+            &plan,
+            false,
+            AppIdentity::new(&plan.app_id, false),
+        )
     };
-    let runner = admit(&plan, &app).unwrap();
-    let bytes = encode(&app, &plan, &Art::default()).unwrap();
     let photo = include_bytes!("../../tests/files/red.heic");
     let open = |file: &[u8], codec: Decode| {
         write(root, "modules/photo/a", file);
-        let package = Package::library(
-            &serde_json::to_vec(&schema).unwrap(),
-            root.join(library.file()),
-            library.build,
-            None,
-        )
-        .unwrap();
-        let linked = link(BUILT, move || Ok(vec![package]), |_| Some(root.into()));
-        let (_, plan, mut page) = check_linked(&bytes, runner, linked).unwrap();
-        exact_windows_app::modules::install_decoders(&mut page, &[decoder]);
-        let art = Arc::make_mut(page.artwork.as_mut().unwrap());
+        let code = open(&lib, None).unwrap();
+        let mut page = exact_windows_app::Standard::default();
+        page.app_code = Some(code);
+        let art = Arc::make_mut(page.artwork.get_or_insert_with(Default::default));
+        art.folder = Some(root.into());
+        page.app_code
+            .as_ref()
+            .unwrap()
+            .add_decoders(&mut art.decoders.get_or_insert_with(Default::default).0);
         art.codec = Codec(Arc::new(Mutex::new(codec)));
         let asked = Arc::new(Mutex::new(Vec::new()));
         let log = asked.clone();
@@ -608,7 +602,8 @@ component App:
             log.lock().unwrap().push(size);
             original(file, size)
         });
-        let page = Page::open(|wake| Display::with_calls(plan, page, SIZE, 192, wake).unwrap());
+        let page =
+            Page::open(|wake| Display::with_calls(plan.clone(), page, SIZE, 192, wake).unwrap());
         (page, asked)
     };
     let missing: Decode = |_, _| Err("no codec".into());

@@ -3,8 +3,8 @@
 //! the app uses (LLP 1279 step 5c, P9, P11).
 
 use crate::codegen_packages::{
-    contract_only_option, package_type_name, parse_package, upper_camel_name, ParsedPackage,
-    PkgField, WireType, PACKAGE_DECLARATIONS,
+    package_type_name, parse_package, upper_camel_name, ParsedPackage, PkgField, WireType,
+    PACKAGE_DECLARATIONS,
 };
 use crate::codegen_swift::{swift_case_name, swift_ident, swift_str};
 use std::collections::BTreeSet;
@@ -111,7 +111,7 @@ fn emit_decode_expr(ty: &WireType, expr: &str, pkg: &ParsedPackage, views_var: &
     }
 }
 
-fn emit_swift_options_struct(out: &mut String, struct_name: &str, fields: &[&PkgField]) {
+fn emit_swift_options_struct(out: &mut String, struct_name: &str, fields: &[PkgField]) {
     let _ = writeln!(out, "  public struct {struct_name}: Equatable, Sendable {{");
     for f in fields {
         let fname = swift_lower_camel(&f.wire_name);
@@ -235,18 +235,8 @@ fn emit_swift_package(out: &mut String, pkg: &ParsedPackage) {
     for op in &pkg.operations {
         let fn_name = swift_lower_camel(&op.wire_name);
         let ret_ty = swift_wire_ty(&op.result, true);
-        let visible_opts: Vec<&PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .collect();
-        if visible_opts.is_empty() {
-            let args_expr = if op.options.is_empty() {
-                "Value.list([])".to_owned()
-            } else {
-                let nones = vec!["Value.none"; op.options.len()].join(", ");
-                format!("Value.list([Value.record([{nones}])])")
-            };
+        if op.options.is_empty() {
+            let args_expr = "Value.list([])";
             let _ = writeln!(
                 out,
                 "  public static func {fn_name}() async throws -> {ret_ty} {{\n\
@@ -259,8 +249,9 @@ fn emit_swift_package(out: &mut String, pkg: &ParsedPackage) {
             out.push_str("  }\n");
         } else {
             let opt_struct = format!("{}Options", upper_camel_name(&op.wire_name));
-            emit_swift_options_struct(out, &opt_struct, &visible_opts);
-            let all_optional = visible_opts
+            emit_swift_options_struct(out, &opt_struct, &op.options);
+            let all_optional = op
+                .options
                 .iter()
                 .all(|f| matches!(f.ty, WireType::Option(_)));
             let default_suffix = if all_optional {
@@ -276,16 +267,12 @@ fn emit_swift_package(out: &mut String, pkg: &ParsedPackage) {
                  \x20   let rec = Value.record(["
             );
             for f in &op.options {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    out.push_str("      Value.none,\n");
-                } else {
-                    let expr = format!("options.{}", swift_lower_camel(&f.wire_name));
-                    let _ = writeln!(
-                        out,
-                        "      {},",
-                        emit_encode_expr(&f.ty, &expr, pkg, "reqViews")
-                    );
-                }
+                let expr = format!("options.{}", swift_lower_camel(&f.wire_name));
+                let _ = writeln!(
+                    out,
+                    "      {},",
+                    emit_encode_expr(&f.ty, &expr, pkg, "reqViews")
+                );
             }
             let _ = writeln!(
                 out,
@@ -333,8 +320,7 @@ fn emit_swift_package(out: &mut String, pkg: &ParsedPackage) {
             );
         } else {
             let opt_struct = format!("{}Options", upper_camel_name(&st.wire_name));
-            let opt_refs: Vec<&PkgField> = st.options.iter().collect();
-            emit_swift_options_struct(out, &opt_struct, &opt_refs);
+            emit_swift_options_struct(out, &opt_struct, &st.options);
             let all_optional = st
                 .options
                 .iter()

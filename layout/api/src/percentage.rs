@@ -1,7 +1,7 @@
 #[cfg(exact_core_no_std)]
 #[allow(unused_imports)]
 use crate::no_std_prelude::*;
-use crate::LayoutUnit;
+use crate::{LayoutSum, LayoutUnit};
 use core::str::FromStr;
 
 /// An authored CSS percentage, expressed in decimal. The default is zero.
@@ -77,13 +77,32 @@ impl AuthoredPercentage {
         Self::from_parts(basis_points as i64, -4)
     }
 
-    /// The nearest binary fraction, for bounds that need no exact units.
+    /// An approximate binary fraction for bounds that need no exact units.
     pub fn fraction(self) -> f64 {
         #[cfg(not(exact_core_no_std))]
         let scale = 10f64.powi(self.exponent);
         #[cfg(exact_core_no_std)]
         let scale = libm::pow(10.0, f64::from(self.exponent));
         self.coefficient() as f64 * scale
+    }
+
+    // Chromium parses the percentage as a double before narrowing it. Going
+    // through a fraction can move it across a single-precision midpoint.
+    fn anchor_percent(self) -> Option<f32> {
+        let coefficient = self.coefficient();
+        let exponent = self.exponent.saturating_add(2);
+        // Both operands are exact in binary64 through 2^53 and 10^22.
+        let value = if coefficient.unsigned_abs() <= 1 << 53 && exponent.unsigned_abs() <= 22 {
+            let power = 10_u128.pow(exponent.unsigned_abs()) as f64;
+            if exponent < 0 {
+                coefficient as f64 / power
+            } else {
+                coefficient as f64 * power
+            }
+        } else {
+            format!("{coefficient}e{exponent}").parse::<f64>().ok()?
+        };
+        Some(value as f32)
     }
 
     pub fn is_zero(self) -> bool {
@@ -164,4 +183,30 @@ impl AuthoredPercentage {
         };
         LayoutUnit::from_raw(raw.clamp(i128::from(i32::MIN), i128::from(i32::MAX)) as i32)
     }
+}
+
+/// Distance from the physical low edge for an `anchor()` percentage or
+/// the `center` keyword (no percentage). Chromium 156 computes the point
+/// in single precision, then rounds to the nearest unit, ties away from zero.
+pub fn anchor_offset(
+    basis: LayoutUnit,
+    percentage: Option<AuthoredPercentage>,
+    reversed: bool,
+) -> Option<LayoutSum> {
+    let span = basis.raw() as f32;
+    let raw = if let Some(percent) = percentage {
+        let value = percent.anchor_percent()?;
+        let physical = if reversed { 100. - value } else { value };
+        span * physical / 100.
+    } else {
+        span * 0.5
+    };
+    #[cfg(not(exact_core_no_std))]
+    let rounded = raw.round();
+    #[cfg(exact_core_no_std)]
+    let rounded = libm::roundf(raw);
+    if !rounded.is_finite() {
+        return None;
+    }
+    i64::try_from(rounded as i128).ok().map(LayoutSum::from_raw)
 }

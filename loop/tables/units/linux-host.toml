@@ -9,6 +9,5 @@ paths = [
   "apple/tool/tests/navigation/visit_picker.contract",
   "host/linux",
   "painted/tests/pixels",
-  "modules/rust-runtime",
 ]
 reason = "Linux host: frames against exact2's CPU painter images, a keypad's focus on exact2's remote cases, the session's timers, scrolling, dialogs, Back with no step left and shown-frame input, and a keyboard's typing, Tab and chords and a pointer's and a finger's presses and scrolling on exact2's keyboard and touch cases."

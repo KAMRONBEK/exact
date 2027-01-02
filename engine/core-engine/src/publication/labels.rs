@@ -71,7 +71,14 @@ impl<const SELECT: u32> Sites<SELECT> {
             )
         ))]
         if let Some(set) = carried_ref {
-            carried::publish_optional(sides, node, kind, set).map_err(fault)?;
+            carried::publish_optional(sides, node, kind, set, || {
+                let declaration = self.plan.node(exact_plan::NodesId(site.declaration));
+                declaration
+                    .handlers
+                    .iter()
+                    .any(|id| self.plan.handler(id).event == exact_plan::EventKind::Zoomend)
+            })
+            .map_err(fault)?;
         }
         #[cfg(all(exact_native, exact_host_appkit))]
         if let Some(carried) = carried_ref {

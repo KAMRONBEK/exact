@@ -1,0 +1,4 @@
+test "the app and both modules answer":
+  expect text "name" == "North"
+  expect text "card" == "QUEEN"
+  expect text "score" == "16"

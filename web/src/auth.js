@@ -149,11 +149,6 @@ function accountViews(){
   const arrived=turn.waits.arrival;
   turn.waits=null;
   if(arrived)queueMicrotask(()=>turn.receive({navigationType:'traverse'}));
-}
-// A row drawn without its view keeps its inputs when the view arrives.
-function accountRedraw(){
-  if(typeof bindingCache!=='undefined')for(const row of bindingCache.values())row.inputs=[Symbol()];
-  if(typeof regionCache!=='undefined')for(const row of regionCache.values())row.inputs=[Symbol()];
 }/*}else{*//*}views*/
 // A draft can copy any answer, so a fence resets state, visit locals and cached bindings with
 // the answers. A queued or outstanding send fails as login-changed and is never sent again.

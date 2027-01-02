@@ -191,7 +191,7 @@ pub(in crate::build) fn prepare_for_app(
             "live_activities {kind:?} names press {press:?}; declare an app source {press}(activity: string, name: string, value: string) that returns unit, bool or string");
     }
     let compiled_all: BTreeSet<String> = app_dir
-        .map(super::super::app_code::sources)
+        .map(|app| super::super::app_code::sources(app, exact_library_build::Host::Ios))
         .transpose()
         .map_err(|e| e.to_string())?
         .unwrap_or_default()

@@ -613,11 +613,13 @@ fn ends_in(phone: &dyn Phone, dir: &Path, mode: &str) {
 }
 
 #[test]
-#[ignore = "builds and kills the UIKit app on the assigned simulator"]
+#[ignore = "builds and kills the UIKit app on a simulator"]
 fn ios_kept_writes() {
     let stage = tempfile::tempdir().unwrap();
+    let device =
+        exact_apple_tool::simulator::Simulator::named("kept-writes").expect("start a simulator");
     let phone = Simulator {
-        id: std::env::var("EXACT_TEST_BOOTED_SIMULATOR").expect("set the assigned simulator id"),
+        id: device.id.clone(),
         app: ios_app(stage.path(), true),
     };
     for mode in ["applied", "unsent", "storage"] {

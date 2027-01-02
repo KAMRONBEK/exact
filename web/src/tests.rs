@@ -8,6 +8,12 @@ pub(crate) mod bun;
 mod forms;
 pub(crate) use forms::form;
 
+#[path = "mode_census_tests.rs"]
+mod mode_census_tests;
+
+#[path = "swatch_tests.rs"]
+mod swatch_tests;
+
 struct Mono;
 impl exact_engine_api::StyledPlatform for Mono {
     fn measure(&self, r: &exact_engine_api::Measurement<'_>) -> exact_engine_api::Metrics {

@@ -33,6 +33,14 @@ pub(super) fn check_report(
     report.ok = report.error_count() == 0;
     let is_error = |d: &Diagnostic| d.severity == exact_diag::Severity::Error;
     let mut findings = Vec::with_capacity(report.diagnostics.len());
+    if report.ok && request.verb == "check" {
+        let host = exact_library_build::Host::for_target(request.host);
+        if let Some(root) = path.parent() {
+            if let Err(why) = exact_library_build::delivery::validate_inputs(root, host) {
+                findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+            }
+        }
+    }
     let calculations = |ctx: &admit::AdmissionContext, errors: &mut Vec<Diagnostic>| {
         let links = contract::target_links(ctx.host, ctx.plan).0;
         let mut summary = None;
@@ -101,6 +109,17 @@ pub(super) fn check_report(
                 return None;
             }
             target_findings = check_web(request, &path, session, Default::default());
+            let app = path.parent().unwrap_or(&request.cwd);
+            if request.verb == "check"
+                && contract::delivery_file(app).is_file()
+                && !target_findings.iter().any(is_error)
+            {
+                if let Err(message) =
+                    check_rust_app_code(app, None, Some("web"), request.flag("release"))
+                {
+                    target_findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
+                }
+            }
             let manifest = (path.parent()).and_then(|app| contract::Manifest::read(app).ok());
             target_findings.extend(manifest.and_then(|m| widgets_elsewhere(host, &m.json)));
             // The web refuses what the compile for no host only warns about.
@@ -618,7 +637,12 @@ pub(super) fn check_report(
                         }
                         if key == "NSFaceIDUsageDescription"
                             && map.admitted_manifest().is_some_and(|(m, _)| {
-                                exact_library_build::services_need(app_dir, &m.json).secrets
+                                exact_library_build::services_need(
+                                    app_dir,
+                                    &m.json,
+                                    exact_library_build::Host::for_target(Some(host)),
+                                )
+                                .secrets
                             })
                         {
                             continue;
@@ -811,11 +835,14 @@ pub(super) fn check_report(
                     } else if !has_app_code {
                         "app.json".into()
                     } else {
-                        exact_android_tool::app_code::detect_all(app_dir)
-                            .ok()
-                            .and_then(|v| v.into_iter().next())
-                            .map(|(lang, _)| lang.file_name().to_owned())
-                            .unwrap_or_else(|| "app.rs".into())
+                        exact_android_tool::app_code::detect_all_for(
+                            app_dir,
+                            exact_library_build::Host::Android,
+                        )
+                        .ok()
+                        .and_then(|v| v.into_iter().next())
+                        .map(|(lang, _)| lang.file_name().to_owned())
+                        .unwrap_or_else(|| "app.rs".into())
                     };
                     refuse(message, Some(key), None, Default::default());
                 }
@@ -973,7 +1000,13 @@ pub(super) fn check_report(
         }
         findings.append(&mut in_app_module);
         admit::join_rotations(&mut findings);
-        if (release || host == "ios" && exact_apple_tool::build::app_code::file(app_dir).is_some())
+        if (release
+            || host == "ios"
+                && exact_apple_tool::build::app_code::file(
+                    app_dir,
+                    exact_library_build::Host::for_target(Some(host)),
+                )
+                .is_some())
             && !findings.iter().any(is_error)
         {
             findings.extend(admit::release_inputs(&ctx, is_origin, android_queries));
@@ -1074,9 +1107,11 @@ pub(super) fn check_report(
                 .ok()
                 .map(|m| m.json)
                 .unwrap_or(serde_json::Value::Null);
-            if let Err(message) =
-                exact_library_build::check_service_grants(app_dir, &manifest_json, None)
-            {
+            if let Err(message) = exact_library_build::check_service_grants(
+                app_dir,
+                &manifest_json,
+                exact_library_build::Host::Hostless,
+            ) {
                 findings.push(Diagnostic::new(ids::CHECK_FINDING, message));
             } else {
                 for warning in crate::ops::release::service_probes::app_machine_service_warnings(
@@ -1138,7 +1173,8 @@ fn check_rust_app_code(
     host: Option<&str>,
     release: bool,
 ) -> Result<(), String> {
-    let langs = exact_library_build::detect_all(app)?;
+    let langs =
+        exact_library_build::detect_all_for(app, exact_library_build::Host::for_target(host))?;
     if !langs.iter().any(|(l, _)| l.needs_plans()) {
         return Ok(());
     }
@@ -1172,7 +1208,7 @@ fn check_rust_app_code(
         .iter()
         .any(|(l, _)| *l == exact_library_build::Language::Rust);
     let target = check_rust_target(host, has_rust);
-    let crate_type = if host.is_none() && !has_rust {
+    let crate_type = if host == Some("web") || (host.is_none() && !has_rust) {
         exact_library_build::CrateType::Cdylib
     } else {
         exact_library_build::CrateType::StaticLib
@@ -1236,7 +1272,7 @@ fn fixed_answers(
         || !app.join("rust").is_dir()
         || app.join("app.ts").is_file()
         || app.join("app.ibc").is_file()
-        || exact_apple_tool::build::app_code::file(app).is_some()
+        || exact_apple_tool::build::app_code::file(app, exact_library_build::Host::Ios).is_some()
     {
         return None;
     }

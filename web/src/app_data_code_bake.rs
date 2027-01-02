@@ -476,7 +476,11 @@ pub(super) fn specialize_build_time(
 
 /// Returns which names in `rust_sources` are still referenced by a runtime resource or `Send`
 /// mutation in `compiled` after build-time folding.
-pub(super) fn remaining_sources(compiled: &Plan, rust_sources: &[String]) -> Vec<String> {
+pub(super) fn remaining_sources(
+    compiled: &Plan,
+    rust_sources: &[String],
+    has_ts: bool,
+) -> Vec<String> {
     let mut used: BTreeSet<&str> = compiled
         .resources
         .iter()
@@ -490,7 +494,8 @@ pub(super) fn remaining_sources(compiled: &Plan, rust_sources: &[String]) -> Vec
     }
     rust_sources
         .iter()
-        .filter(|name| used.contains(name.as_str()))
+        // Imports used only by app.ts have no resource or Send instruction.
+        .filter(|name| used.contains(name.as_str()) || has_ts && name.contains('/'))
         .cloned()
         .collect()
 }

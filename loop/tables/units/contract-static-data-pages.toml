@@ -8,6 +8,7 @@ gate = true
 package = "contract"
 
 paths = [
+  "modules/schema/src/local/install/process",
     "apple/tool/tests/navigation/late_scroll.contract",
   "apps/apple-list/a-rotor.contract",
   "apps/apple-list/disclosure.contract",

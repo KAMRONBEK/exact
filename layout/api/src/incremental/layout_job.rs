@@ -81,7 +81,8 @@ impl LayoutJob {
         }
         // Ask before creating the future so it need not hold the question's space.
         let root_q = Question { solver, node, kind };
-        let asked = if self.state.bookmarks.get(&node).is_some()
+        let asked = if self.tree.children(node).len() >= crate::incremental::RESUMED
+            && self.state.bookmarks.get(&node).is_some()
             && !self.tree.style(node).display.is_grid_lanes()
         {
             self.ask(&mut work, root_q, None)

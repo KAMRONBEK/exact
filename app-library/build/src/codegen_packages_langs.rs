@@ -5,8 +5,8 @@
 //! `exact_package_subscribe` interface in `exact_services.h`.
 
 use super::{
-    c_snake, contract_only_option, parse_package, rust_mod_name, upper_camel_name, ParsedPackage,
-    PkgField, WireType, PACKAGE_DECLARATIONS,
+    c_snake, parse_package, rust_mod_name, upper_camel_name, ParsedPackage, WireType,
+    PACKAGE_DECLARATIONS,
 };
 use crate::codegen_c::c_str_lit;
 use crate::codegen_cpp::cpp_ident;
@@ -283,33 +283,12 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
         let fn_name = cpp_ident(&field_name(&op.wire_name));
         let cname = c_snake(&op.wire_name);
         let ret_ty = cpp_pkg_ty(&op.result);
-        let visible_opts: Vec<&PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .collect();
-        if visible_opts.is_empty() {
+        if op.options.is_empty() {
             let _ = writeln!(out, "inline exact::Task<{ret_ty}> {fn_name}() {{");
-            if op.options.is_empty() {
-                let _ = writeln!(
+            let _ = writeln!(
                     out,
                     "    auto res = co_await exact::packages::detail::call_empty_c(&exact_pkg_{c_prefix}_{cname});"
                 );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "    exact_buf args; exact_buf_init(&args);\n\
-                     \x20   exact_val_w_list(&args, 1u); exact_val_w_record(&args, {}u);",
-                    op.options.len()
-                );
-                for _ in &op.options {
-                    out.push_str("    exact_val_w_none(&args);\n");
-                }
-                let _ = writeln!(
-                    out,
-                    "    auto res = co_await exact::packages::detail::call_args_c(&exact_pkg_{c_prefix}_{cname}, std::move(args), {{}});"
-                );
-            }
             let _ = writeln!(
                 out,
                 "    {ret_ty} out{{}};\n\
@@ -324,7 +303,7 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
         } else {
             let opt_struct = cpp_ident(&format!("{}Options", upper_camel_name(&op.wire_name)));
             let _ = writeln!(out, "struct {opt_struct} {{");
-            for f in &visible_opts {
+            for f in &op.options {
                 let _ = writeln!(
                     out,
                     "    {} {}{{}};",
@@ -343,16 +322,12 @@ fn emit_cpp_package(out: &mut String, pkg: &ParsedPackage) {
                 op.options.len()
             );
             for f in &op.options {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    out.push_str("    exact_val_w_none(&args);\n");
-                } else {
-                    let fid = cpp_ident(&field_name(&f.wire_name));
-                    let fty = cpp_pkg_ty(&f.ty);
-                    let _ = writeln!(
+                let fid = cpp_ident(&field_name(&f.wire_name));
+                let fty = cpp_pkg_ty(&f.ty);
+                let _ = writeln!(
                         out,
                         "    exact::packages::detail::PkgCodec<{fty}>::write(&args, &views, options.{fid});"
                     );
-                }
             }
             let _ = writeln!(
                 out,
@@ -744,11 +719,6 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
         let fn_name = zig_ident(&lower_camel(&op.wire_name));
         let cname = c_snake(&op.wire_name);
         let c_sym = format!("exact_zig_pkg_{prefix}_{cname}");
-        let visible_opts: Vec<&PkgField> = op
-            .options
-            .iter()
-            .filter(|f| !contract_only_option(&pkg.package_id, &f.wire_name))
-            .collect();
         if op.options.is_empty() {
             let _ = writeln!(
                 out,
@@ -760,39 +730,20 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
                 "    extern fn {c_sym}(*exact.Call, ?[*]const u8, usize, ?[*]const exact.Bytes, usize, exact.services.CPkgCb, ?exact.CDropCb, ?*anyopaque) callconv(.c) void;"
             );
         }
-        if visible_opts.is_empty() {
+        if op.options.is_empty() {
             let _ = writeln!(
                 out,
                 "    pub fn {fn_name}(call: *exact.Call, ctx: ?*anyopaque, on_reply: exact.PkgCb, on_drop: ?exact.DropCb) void {{"
             );
-            if op.options.is_empty() {
-                let _ = writeln!(
-                    out,
-                    "        exact.packages.callEmptyC(call, &{c_sym}, ctx, on_reply, on_drop);"
-                );
-            } else {
-                let _ = writeln!(
-                    out,
-                    "        const alloc = call.turnAllocator();\n\
-                     \x20       var buf: std.ArrayList(u8) = .empty;\n\
-                     \x20       var w = exact.slab.ValWriter{{ .buf = &buf, .alloc = alloc }};\n\
-                     \x20       w.listHeader(1) catch return;\n\
-                     \x20       w.recordHeader({}) catch return;",
-                    op.options.len()
-                );
-                for _ in &op.options {
-                    out.push_str("        w.noneVal() catch return;\n");
-                }
-                let _ = writeln!(
-                    out,
-                    "        exact.packages.callArgsC(call, &{c_sym}, buf.items, &.{{}}, ctx, on_reply, on_drop);"
-                );
-            }
+            let _ = writeln!(
+                out,
+                "        exact.packages.callEmptyC(call, &{c_sym}, ctx, on_reply, on_drop);"
+            );
             out.push_str("    }\n");
         } else {
             let opt_name = zig_ident(&format!("{}Options", upper_camel_name(&op.wire_name)));
             let _ = writeln!(out, "    pub const {opt_name} = struct {{");
-            for f in &visible_opts {
+            for f in &op.options {
                 let zf = zig_ident(&field_name(&f.wire_name));
                 let zt = zig_pkg_ty(&f.ty);
                 let def = match &f.ty {
@@ -823,12 +774,8 @@ fn emit_zig_package(out: &mut String, pkg: &ParsedPackage) {
                 op.options.len()
             );
             for f in &op.options {
-                if contract_only_option(&pkg.package_id, &f.wire_name) {
-                    out.push_str("                try w.noneVal();\n");
-                } else {
-                    let zf = zig_ident(&field_name(&f.wire_name));
-                    emit_zig_write_val(out, &f.ty, &format!("opt.{zf}"), pkg, "                ");
-                }
+                let zf = zig_ident(&field_name(&f.wire_name));
+                emit_zig_write_val(out, &f.ty, &format!("opt.{zf}"), pkg, "                ");
             }
             let _ = writeln!(
                 out,

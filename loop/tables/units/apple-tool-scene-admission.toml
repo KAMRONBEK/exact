@@ -13,7 +13,7 @@ platform = "macos"
 
 package = "exact-apple-tool"
 
-paths = ["apple", "scene", "session/ios/src/pool.rs", "apps/caltrain/app.contract"]
+paths = ["apple", "scene", "session/ios/src/pool.rs", "apps/caltrain"]
 
 requires = ["xcrun --sdk iphonesimulator --show-sdk-path"]
 

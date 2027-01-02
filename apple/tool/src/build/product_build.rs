@@ -853,7 +853,7 @@ pub(super) fn link(
         }
         hooks.scroll_zoom = scroll && own.config.scroll_zoom;
         if hooks.scroll_zoom {
-            scroll_zoom::emit(companion, &mut header, &mut registry);
+            scroll_zoom::emit_ios(&plan, companion, reloadable, &mut header, &mut registry);
             sources.swift(true, "scroll/ScrollZoom");
         }
         hover_look::emit_uikit(
@@ -1232,7 +1232,7 @@ pub(super) fn link(
         }
         if hooks.checks_script() {
             header += "bool exact_ibex_update_loads(const uint8_t *, size_t, const uint8_t *, size_t, const uint8_t *, size_t, uint8_t *, size_t);\n";
-            registry += &app_code::delivery_sources(hooks.app_code, app_dir)?;
+            registry += &app_code::delivery_sources(hooks.app_code, app_dir, app_code::Host::Ios)?;
         }
         hooks.link_control_focus(&mut sources, &mut header, &mut registry);
         hooks.emit(&mut registry);

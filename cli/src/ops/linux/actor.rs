@@ -13,9 +13,14 @@ pub(super) fn without_script(what: &str) -> String {
 }
 
 /// The sources that share the client, after the refusal of an app whose window cannot keep it.
-pub(super) fn sources(root: &Path, plan: &exact_plan::Plan) -> Result<Vec<String>, String> {
+pub(super) fn sources(
+    map: &contract::SourceMap,
+    plan: &exact_plan::Plan,
+) -> Result<Vec<String>, String> {
+    let root = map.compiled_app_root();
     let manifest = contract::Manifest::read(root)?;
-    let sources = manifest.data_actor();
+    let mut sources = manifest.data_actor();
+    sources.retain(|name| !map.omitted_exports().contains(name));
     if sources.is_empty() {
         return Ok(sources);
     }
@@ -60,7 +65,11 @@ pub(super) fn compile(
         ));
     }
     let direct = match code {
-        Some(code) => stage::direct_surface(map.compiled_app_root(), code.uses_direct)?,
+        Some(code) => stage::direct_surface(
+            exact_library_build::Host::Linux,
+            map.compiled_app_root(),
+            code.uses_direct,
+        )?,
         None => None,
     };
     let reserved = Reservations {
@@ -71,7 +80,8 @@ pub(super) fn compile(
     let declarations = map
         .publication_declarations_excluding(plan, true, false, native)?
         .ok_or("missing TypeScript declarations for app.ts")?;
-    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned());
+    let env = PublicEnv::for_app(map.app_settings()?, map.api_bases().keys().cloned())
+        .with_omitted_exports(map.omitted_exports());
     let bytes = calls::compile_app_with_direct(
         map.compiled_app_root(),
         &declarations.text,

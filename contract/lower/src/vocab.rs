@@ -145,7 +145,7 @@ pub fn host_note(name: &str) -> Option<&'static str> {
         "-exact-button-role" => Some(
             r#"On a button directly in a `dialog role="alertdialog"`, "cancel" keeps a closing button with `press` as Cancel. Escape and Back run the same action. Leave `cancel` off the dialog.
 
-On a button directly in a route's `header`, "close", "cancel" or "confirm" on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows show an ordinary button with its title, or with its `-exact-fallback-title`, and refuse a role without either."#,
+On a button directly in a route's `header`, "close", "cancel" or "confirm" on iOS and macOS. A button with no title gets the system's: iOS draws its own symbol, macOS shows the word, and both speak it in the app's language. A title replaces what the button shows. An `aria-label` replaces the word and leaves the symbol. "confirm" is prominent on iOS. For Return on a Mac add `-exact-return-presses="default"`. The button's `press` or command still decides what happens. The web, Android, Linux and Windows need a title or `-exact-fallback-title`. Android, Linux and Windows show it on an ordinary button. The web tints Cancel and Done, gives Done more weight and uses the fallback title to name the Close symbol."#,
         ),
         "-exact-fallback-title" => Some(
             r#"The title of a button with an `-exact-button-role` on the web, Android, Linux and Windows and in `exact test`, which have no system toolbar buttons. iOS and macOS leave it out and show the system's symbol or word."#,
@@ -172,7 +172,7 @@ On a button directly in a route's `header`, "close", "cancel" or "confirm" on iO
             r#""text-entry" on the `select` with `toolbarPlacement="search"` in a route's `header`, on iOS. The scopes appear with the first character instead of with the search, and stay until Cancel."#,
         ),
         "-exact-return-presses" => Some(
-            r#"On macOS, "descendants" lets Return activate the focused button and "none" restores the default keyboard behavior. On the web, both leave Return to the focused control. Put the attribute on a link, a disclosure summary, a focusable press target or a container around them or a button. Only iOS and macOS accept "default" on an alert or header button."#,
+            r#"On macOS, "descendants" lets Return activate the focused button and "none" restores the default keyboard behavior. On the web, both leave Return to the focused control. Put the attribute on a link, a disclosure summary, a focusable press target or a container around them or a button. On iOS, macOS and the web, "default" gives Return to one alert button. On the web the alert must be a `dialog role="alertdialog"`. Only iOS and macOS also accept it on a header button."#,
         ),
         "wakelock" => Some(
             r#""screen" requests an awake display while the element is mounted and displayed on a visible route. An ancestor with `display: none`, a closed `dialog` or a route a stack keeps under its top hides it; a sheet over its route does not. "none" withdraws the request. Standalone UIKit apps and Android keep the display awake while a foreground window's session holds a request. In standalone AppKit apps, a visible window counts even when another app has focus. Hiding, fully covering or miniaturizing the window withdraws its contribution. Tests read the session request with `expect wakelock held` or `expect wakelock released`. A visible web page asks through the Screen Wake Lock API and releases the lock when hidden. The browser may decline."#,
@@ -352,6 +352,10 @@ pub const CONTEXTUAL: &[(&str, &str)] = &[
         "a `button` with an `-exact-button-role`",
     ),
     ("-exact-max-zoom", "a `scroll` with one child"),
+    ("-exact-initial-zoom", "a `scroll` with `-exact-max-zoom`"),
+    ("-exact-zoom-center-x", "a `scroll` with `-exact-max-zoom`"),
+    ("-exact-zoom-center-y", "a `scroll` with `-exact-max-zoom`"),
+    ("zoomend", "a `scroll` with `-exact-max-zoom`"),
     ("fadeDuration", "`image`"),
     ("-exact-lift-shape", "a draggable link"),
     ("-exact-lift-background", "a draggable link"),

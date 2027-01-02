@@ -591,6 +591,18 @@ pub(super) const MUTATIONS: &[Mutation] = &[
     },
     Mutation {
         file: "MenuLabels.swift",
+        anchor: "column != nil ||",
+        replacement: "(!$active && column != nil) ||",
+        failure: "a row lost its caption column or trailing symbol",
+    },
+    Mutation {
+        file: "MenuLabels.swift",
+        anchor: "authored.state & ExactSceneAuthored.vertical != 0",
+        replacement: "($active || authored.state & ExactSceneAuthored.vertical != 0)",
+        failure: "a horizontal box became a caption column",
+    },
+    Mutation {
+        file: "MenuLabels.swift",
         anchor: "(face?.flags ?? 0) & 256 == 0",
         replacement: "($active ? face?.image_placement != 2 : (face?.flags ?? 0) & 256 == 0)",
         failure: "a trailing symbol joined the two labels",

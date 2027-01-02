@@ -665,11 +665,15 @@ export function implementation(context, host = globalThis) {
     (value) => value ?? null,
     (err) => ({ error: refusalCode(err, denied) }),
   );
+  // The Clipboard API cannot restrict synchronization or expire a copy.
+  const copy = (args, run) => args?.localOnly || args?.expiresIn != null
+    ? Promise.resolve({ error: "UNAVAILABLE" })
+    : answer(run);
   return {
     readText: () => answer(() => session.readText(callContext()), "PermissionDenied"),
 /*paste{*/    readImage: (_, signal) => answer(() => session.readImage(callContext(), signal), "PermissionDenied"),
-/*}else{*//*}paste*/    writeText: (args) => answer(() => session.writeText(args?.text, callContext())),
-    /*html{*/writeHtml: (args) => answer(() => session.writeHtml(args?.html, callContext(), args?.text)),
+/*}else{*//*}paste*/    writeText: (args) => copy(args, () => session.writeText(args?.text, callContext())),
+    /*html{*/writeHtml: (args) => copy(args, () => session.writeHtml(args?.html, callContext(), args?.text)),
     /*}else{*//*}html*//*link{*/writeUrl: (args) => answer(() => session.writeUrl(args?.url, args?.title, callContext())),
     /*}else{*//*}link*//*image{*/    writeImage: (args) => answer(() => session.writeImage(args?.source, callContext())),
 /*}else{*//*}image*/    writePng: (args) => answer(() => session.writePng(args?.png, callContext())),

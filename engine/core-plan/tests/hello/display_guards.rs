@@ -401,7 +401,7 @@ component Panel(query: string, mode: string):
     }
 }
 
-fn component_free_links() -> exact_core_plan::Links {
+pub(super) fn component_free_links() -> exact_core_plan::Links {
     use exact_core_link::DYNAMIC;
     use exact_core_plan::{display_in_scope, StyleUnit};
     const STYLES: StyleUnit = StyleUnit {

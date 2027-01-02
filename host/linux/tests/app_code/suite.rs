@@ -682,7 +682,7 @@ fn run_lang_desktop_check(
     .into_iter()
     .map(str::to_owned)
     .collect();
-    let inspected = direct::inspect(app).unwrap();
+    let inspected = direct::inspect(app, exact_library_build::Host::Linux).unwrap();
     let surface = DirectSurface {
         tables: inspected.tables,
         functions: inspected.functions,
@@ -1078,7 +1078,7 @@ pub fn run_desktop_session(
         "sumOrders".to_owned(),
         "denied".to_owned(),
     ];
-    let inspected = direct::inspect(app).unwrap();
+    let inspected = direct::inspect(app, exact_library_build::Host::Linux).unwrap();
     let surface = DirectSurface {
         tables: inspected.tables,
         functions: inspected.functions,

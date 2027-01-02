@@ -116,6 +116,7 @@ pub(crate) fn parse_kotlin_export_header(text: &str) -> Result<ExportDecl, Strin
         return Err("app.kt exports no source. Name one in exactExport, or remove app.kt.".into());
     }
     Ok(ExportDecl {
+        package: None,
         app_type,
         sources,
         direct,
@@ -180,10 +181,15 @@ pub(crate) fn inspect_kotlin_direct(
     let clean = strip_kotlin_comments_and_strings(sources_text);
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
-    let mut owners = Vec::with_capacity(export.direct.len());
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
+        if fn_name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         let sig = find_kotlin_fn_signature(&clean, fn_name).ok_or_else(|| {
             format!(
                 "app.kt names direct function `{fn_name}` in exactExport, but defines no top-level `fun {fn_name}(...): ReturnType`."
@@ -224,7 +230,6 @@ pub(crate) fn inspect_kotlin_direct(
         });
         // Kotlin exceptions are unchecked; generated trampolines always catch Throwable.
         fallible.push(true);
-        owners.push(crate::Language::Kotlin);
         owned_table_params.push(owned_flags);
     }
 
@@ -232,7 +237,7 @@ pub(crate) fn inspect_kotlin_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

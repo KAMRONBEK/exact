@@ -2,14 +2,58 @@
 use super::*;
 
 impl SourceMap {
-    pub(crate) fn return_default_error(target: &str, span: Span) -> CompileError {
-        contract_lower::LowerError {
-            id: "lower-attr-value",
-            span,
-            message: format!(
+    pub(crate) fn return_default_error(
+        plan: &Plan,
+        target: &str,
+        map: Option<&Self>,
+    ) -> Option<CompileError> {
+        use exact_core_plan::{ancestor_nodes, native_tables, node_bindings, BindingKey};
+
+        if matches!(target, "ios" | "macos") {
+            return None;
+        }
+        let mut span = match map {
+            Some(map) => map.sites.return_default?,
+            None if native_tables::plan_uses_return_default(plan) => Span::default(),
+            None => return None,
+        };
+        let message = if target == "web" {
+            // Lowering already checked the shape and uniqueness. Only a dialog
+            // owns the browser's modal focus and cancel handling.
+            let (index, _) = plan.nodes.iter().enumerate().find(|(_, node)| {
+                node_bindings(plan, node).any(|b| {
+                    b.is_prop(PropId::ReturnPresses) && b.direct_text(plan) == Some("default")
+                }) && !ancestor_nodes(plan, node.parent, node.arm)
+                    .into_iter()
+                    .any(|id| {
+                        let parent = plan.node(id);
+                        let has = |prop, value: &str| {
+                            node_bindings(plan, &parent)
+                                .any(|b| b.is_prop(prop) && b.direct_text(plan) == Some(value))
+                        };
+                        has(PropId::SemanticTag, "dialog")
+                            && has(PropId::AccessibilityRole, "alertdialog")
+                    })
+            })?;
+            if let Some((_, at)) =
+                map.and_then(|m| m.named_binding_source(index, "-exact-return-presses"))
+            {
+                span = at;
+            }
+            r#"On the web, `-exact-return-presses="default"` needs a button in a `dialog role="alertdialog"`. Remove the attribute from a header or popover, or use a dialog for the alert."#.into()
+        } else {
+            format!(
                 r#"`{target}` does not support `-exact-return-presses="default"`. Remove it or use an explicit confirmation control."#
-            ),
-        }.into()
+            )
+        };
+        Some(
+            contract_lower::LowerError {
+                id: "lower-attr-value",
+                span,
+                message,
+            }
+            .into(),
+        )
     }
 
     /// Reads in the actions that survived publication pruning.
@@ -89,12 +133,7 @@ impl SourceMap {
             let span = crate::module_targets::import(map.parts().1, name).unwrap_or_default();
             errors.push(refusal("contract-module-target-unsupported", span, message));
         }
-        if let Some(span) = sites
-            .return_default
-            .filter(|_| !matches!(target, "ios" | "macos"))
-        {
-            errors.push(Self::return_default_error(target, span));
-        }
+        errors.extend(Self::return_default_error(full, target, Some(map)));
         errors.extend(crate::module_targets::event_target_refusal(
             full,
             target,
@@ -191,6 +230,11 @@ impl SourceMap {
             errors.push(error);
         }
         errors.extend(crate::module_targets::drag_file_refusals(target, sites));
+        errors.extend(
+            sites
+                .zoom_state
+                .and_then(|span| crate::module_targets::zoom_state_refusal(target, span)),
+        );
         if let Some(error) = sites
             .max_zoom
             .and_then(|span| crate::module_targets::max_zoom_refusal(target, span))

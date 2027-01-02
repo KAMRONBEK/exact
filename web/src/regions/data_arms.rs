@@ -525,7 +525,8 @@ pub(super) fn split(
         return Ok(None);
     }
     let blur = declares.contains_key("routeBlur");
-    let login = crate::admission::auth::declared(plan);
+    let login = crate::admission::auth::declared(plan)
+        || !plan.route_guards.is_empty() && crate::web_persist::fences(plan);
     let fades = plan.facts.route_options.page_fade;
     let fields = a.context_fields(&declares, &context);
     let mut out = if plan.facts.route_options.client_shell {

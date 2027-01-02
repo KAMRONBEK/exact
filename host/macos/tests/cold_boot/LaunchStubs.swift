@@ -3,7 +3,6 @@
 @MainActor func identifyMacMenu(_ item: NSMenuItem, _ name: String) {}
 @MainActor func addMacListDelete(to menu: NSMenu) {}
 @MainActor func closeMacUpdates(_ app: ExactMacAppDelegate) {}
-@MainActor func finishMacStreams() {}
 func macQuitReply(_: ExactMacAppDelegate, _ reply: NSApplication.TerminateReply)
   -> NSApplication.TerminateReply
 { reply }

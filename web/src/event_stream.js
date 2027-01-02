@@ -37,7 +37,7 @@ async function startEvents(entry,spec){
     timeout=setTimeout(()=>{expired=true;controller.abort();},spec.idle);
   }
   function publish(body){
-    if(current()&&turn(body)!=='Accepted')throw Error('Stream turn refused');
+    /*slide{*/slideFlush();/*}else{*//*}slide*/if(current()&&turn(body)!=='Accepted')throw Error('Stream turn refused');
   }
   try {
     arm();
@@ -121,7 +121,8 @@ async function startEvents(entry,spec){
   }finally{
     clearTimeout(timeout);
     controller.abort();
-    reader?.releaseLock();/*reconnect{*/
+    reader?.releaseLock();
+    /*slide{*/slideFlush();/*}else{*//*}slide*//*reconnect{*/
     if(spec.reconnect&&entry.dropped&&current()){
       if(reopen(entry,spec,(/*development{*/globalThis.exactClock?.now()??/*}else{*//*}development*/performance.now())-entry.opened))return;
       failure=['error','Stream turn refused',''];

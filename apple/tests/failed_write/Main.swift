@@ -97,20 +97,29 @@ final class RedirectProof: NSObject, URLSessionTaskDelegate, @unchecked Sendable
         for body in [Data(), Data("payload".utf8)] {
           for mode in ["close", "reset", "gone"] {
             let reset = mode == "reset"
-            let client = make()
-            var server: LocalServer!
-            server = LocalServer { peer, request in
-              if request.path == "/warm" {
-                LocalServer.reply(peer)
-                return true
+            // Nothing promises that the write reuses the connection of the first request.
+            let reuses = !name.hasPrefix("app.ts") && name != "Account actor"
+            var client: WriteClient! = nil
+            var server: LocalServer! = nil
+            var outcome = Outcome()
+            for _ in 0..<5 {
+              client?.close()
+              server?.close()
+              client = make()
+              server = LocalServer { peer, request in
+                if request.path == "/warm" {
+                  LocalServer.reply(peer)
+                  return true
+                }
+                if reset { LocalServer.reset(peer) }
+                if mode == "gone" { server.stopListening() }
+                return false
               }
-              if reset { LocalServer.reset(peer) }
-              if mode == "gone" { server.stopListening() }
-              return false
+              let warm = client.send(server.origin + "/warm", "GET", Data())
+              expect(warm.status == 200, "\(name) warm")
+              outcome = client.send(server.origin + "/drop", method, body)
+              if !reuses || Set(server.requests.map(\.connection)).count == 1 { break }
             }
-            let warm = client.send(server.origin + "/warm", "GET", Data())
-            expect(warm.status == 200, "\(name) warm")
-            var outcome = client.send(server.origin + "/drop", method, body)
             if name.hasPrefix("compiled") && faults.contains("success") { outcome = Outcome() }
             if name.hasPrefix("compiled") && faults.contains("compiled-unsent") {
               outcome = Outcome(failure: 10, failed: true)
@@ -133,7 +142,7 @@ final class RedirectProof: NSObject, URLSessionTaskDelegate, @unchecked Sendable
             }
             if name == "Contract" { expect(outcome.failure == 0, "\(label) unknown") }
             if name.hasPrefix("Account") { expect(outcome.failure == 1, "\(label) unknown") }
-            if !name.hasPrefix("app.ts") && name != "Account actor" {
+            if reuses {
               expect(
                 server.requests.first?.connection == writes.first?.connection,
                 "\(label) reused connection")

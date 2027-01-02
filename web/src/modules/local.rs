@@ -3,7 +3,7 @@
 use super::bundler::{inputs, minify, read_graph, Entry, Job};
 use super::*;
 use exact_js_ts_build::Tools;
-use exact_module_schema::{local, local::rust::web, FieldDecl, ModuleSchema, Target, TypeRef};
+use exact_module_schema::{local, FieldDecl, ModuleSchema, Target, TypeRef};
 use oxc_ast::{ast::Expression, AstKind};
 use sha2::{Digest, Sha256};
 use std::fs;
@@ -15,9 +15,6 @@ const MODULE_URL: &str = "__exactModuleURL";
 /// The scanner's decoder runs in a worker, so it stands outside `exact-pkg/local/`, whose scripts
 /// run in the page.
 const SCANNER_FILES: &str = "exact-pkg/barcode-scanner/";
-
-/// What `web/image-decoder` gets for `exact:rust`: a script, and the module that it loads.
-const RUST_DECODER: [&str; 2] = ["rust-decoder.mjs", "rust-decoder.wasm"];
 
 /// The address is relative to the provider's own, so both come from one build under any base path.
 /// `mark` stands for the content-hashed directory while the provider is bundled. The files of a split
@@ -166,8 +163,6 @@ pub(super) struct Bundle {
     pub needs_activation: bool,
     /// The provider can start a worker of `modules/web`.
     pub workers: bool,
-    /// It runs a module in Rust in a worker whose text it holds.
-    pub runs_wasm: bool,
 }
 
 fn outside(file: &str, name: &str) -> Refused {
@@ -175,15 +170,13 @@ fn outside(file: &str, name: &str) -> Refused {
 }
 
 /// Bundles `source` for a worker and publishes it as `name` in a directory under `folder` that its
-/// digest names. `file` is what an error calls the source. `rust` compiles the module that the source
-/// gets for `exact:rust`, and runs only if the source uses it.
+/// digest names. `file` is what an error calls the source.
 fn worker(
     tools: &Tools,
     app: &Path,
     release: bool,
     (folder, name): (&str, &str),
     (source, file): (&str, &str),
-    rust: Option<&dyn Fn() -> Result<Vec<u8>, Refused>>,
     assets: &mut BTreeMap<String, Vec<u8>>,
 ) -> Result<String, Refused> {
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
@@ -191,20 +184,11 @@ fn worker(
     fs::write(&input, source).map_err(|e| e.to_string())?;
     let out = dir.path().join("worker");
     let graph = dir.path().join("worker.json");
-    let made = RUST_DECODER.map(|name| dir.path().join(name));
-    let mut alias = Vec::new();
-    if rust.is_some() {
-        // Only the bundler knows whether a script uses the import, so it first gets an empty module.
-        for (path, bytes) in made.iter().zip([super::rust::DECODER, ""]) {
-            fs::write(path, bytes).map_err(|e| e.to_string())?;
-        }
-        alias.push((web::IMPORT, &*made[0]));
-    }
     let job = Job {
         entry: Entry::Source(&input),
         name,
         wasm: "[name]",
-        alias,
+        alias: Vec::new(),
         external: None,
         splitting: false,
         minify: release,
@@ -213,41 +197,24 @@ fn worker(
     };
     job.run(tools, app, release)
         .map_err(|e| e.app(|why| format!("{file}: {why}")))?;
-    let made = made.map(|path| path.canonicalize().ok());
     // The bundler names the files of a linked module by their real place.
     let own = file
         .split(' ')
         .next()
         .and_then(|file| Path::new(file).parent());
     let own = own.and_then(|dir| app.join(dir).canonicalize().ok());
-    let mut in_rust = false;
     for name in inputs(&read_graph(&graph)?)? {
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if !path.starts_with(app) && !own.as_ref().is_some_and(|dir| path.starts_with(dir)) {
-            if !made.contains(&Some(path)) {
-                return Err(outside(file, name));
-            }
-            in_rust = true;
-            continue;
+            return Err(outside(file, name));
         }
         exact_js_ts_build::refuse_mixed(name, &path).map_err(|e| e.to_string())?;
     }
-    // The bundler names each input in a comment. The generated ones have a new path in each build.
-    let mark = dir.path().file_name().unwrap().to_string_lossy();
     let mut files = BTreeMap::new();
     for entry in fs::read_dir(&out).map_err(|e| e.to_string())? {
         let entry = entry.map_err(|e| e.to_string())?;
-        let mut bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
-        if in_rust && entry.path().extension() == Some("mjs".as_ref()) {
-            let text = String::from_utf8_lossy(&bytes);
-            let lines = text.split_inclusive('\n');
-            let lines = lines.filter(|line| !(line.starts_with("//") && line.contains(&*mark)));
-            bytes = lines.collect::<String>().into_bytes();
-        }
+        let bytes = fs::read(entry.path()).map_err(|e| e.to_string())?;
         files.insert(entry.file_name().to_string_lossy().into_owned(), bytes);
-    }
-    if let Some(compile) = rust.filter(|_| in_rust) {
-        files.insert(RUST_DECODER[1].into(), compile()?);
     }
     let version = digest(files.iter().map(|(name, bytes)| (name.as_str(), &**bytes)));
     for (name, bytes) in files {
@@ -275,7 +242,6 @@ fn decoder(
         release,
         place,
         (local::scanner::DECODER, &file),
-        None,
         assets,
     )?;
     Ok(format!("../../../{path}"))
@@ -311,18 +277,10 @@ pub(super) fn image_decoder(
         quote(&format!("./{file}")),
         crate::image_decoder::WORKER
     );
-    let rust = || {
-        let entry = format!("modules/{slug}/{}", local::rust::ENTRY);
-        if !app.join(&entry).is_file() {
-            return Err(format!("{file} imports {}, so the app needs {entry}", web::IMPORT).into());
-        }
-        let schema = local::load(&app, pkg, Target::Web)?;
-        super::rust::decoder(&schema, slug, &app).map_err(|why| format!("{pkg}: {why}").into())
-    };
     let release = !plan.facts.development;
     let place = (crate::image_decoder::FILES, slug);
     let source = (&*source, &**file);
-    worker(&tools, &app, release, place, source, Some(&rust), assets).map(Some)
+    worker(&tools, &app, release, place, source, assets).map(Some)
 }
 
 pub(super) fn bundle(
@@ -366,10 +324,7 @@ pub(super) fn bundle(
         job.run(&tools, &app, release)
             .map_err(|e| e.app(|why| format!("{file}: {}", name_helper(&why, &mark))))
     };
-    let rust = dir.path().join("rust.mjs");
     let input = dir.path().join("standard.mjs");
-    let mut module_in_rust = None;
-    let mut in_rust = None;
     let mut job = Job {
         entry: Entry::Source(&input),
         name: "index",
@@ -410,29 +365,6 @@ pub(super) fn bundle(
         job.entry = Entry::File(&file);
         job.splitting = true;
         job.alias.push((MODULES, &modules));
-        if web::imported(&app.join("modules").join(slug))? {
-            // `web/image-decoder` can name the import for itself, and its Rust need not compile as a
-            // provider.
-            let (trial, graph) = (dir.path().join("trial"), dir.path().join("trial.json"));
-            let trial = Job {
-                alias: job.alias.clone(),
-                external: Some(web::IMPORT),
-                out: &trial,
-                graph: &graph,
-                ..job
-            };
-            run(&trial, &file)?;
-            let graph = read_graph(&graph)?;
-            let files = graph["inputs"].as_object().into_iter().flatten();
-            let imports = files.flat_map(|(_, file)| file["imports"].as_array());
-            if imports.flatten().any(|i| i["path"] == web::IMPORT) {
-                let (module, source) = super::rust::provider(&schema, slug, &app)
-                    .map_err(|why| format!("{pkg}: {why}"))?;
-                module_in_rust = Some(module);
-                fs::write(&rust, source).map_err(|e| e.to_string())?;
-                job.alias.push((web::IMPORT, &rust));
-            }
-        }
     }
     run(&job, &file)?;
     let meta = read_graph(&meta)?;
@@ -444,12 +376,6 @@ pub(super) fn bundle(
         let path = app.join(name).canonicalize().map_err(|e| e.to_string())?;
         if modules.canonicalize().is_ok_and(|modules| modules == path) {
             generated = Some(name);
-            continue;
-        }
-        if rust.canonicalize().is_ok_and(|rust| rust == path) {
-            // A comment can name the import too. Only the bundler knows that a script uses it.
-            assets.extend(module_in_rust.take());
-            in_rust = Some(name);
             continue;
         }
         if !path.starts_with(&app) && !module.as_ref().is_some_and(|dir| path.starts_with(dir)) {
@@ -520,9 +446,6 @@ pub(super) fn bundle(
             .split_inclusive('\n')
             .filter(|line| !(line.starts_with("//") && line.contains(&*mark)))
             .collect();
-        if let Some(name) = in_rust {
-            *text = text.replace(name, web::IMPORT);
-        }
     }
     if let Some(name) = generated {
         let directory = link_modules(&app, &file, files.values(), assets)?;
@@ -573,7 +496,6 @@ pub(super) fn bundle(
             .iter()
             .any(|op| op.requires_user_activation),
         workers,
-        runs_wasm: in_rust.is_some(),
     })
 }
 

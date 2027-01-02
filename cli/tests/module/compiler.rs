@@ -82,7 +82,7 @@ fn missing_method(host: &str, source: &str, text: &str) {
                 "{finding}"
             );
         }
-        if source == "rust/lib.rs" {
+        if source == "app.rs" {
             assert!(String::from_utf8_lossy(&output.stderr).contains("error[E0599]"));
         }
         let at = text.find("missingMethod").unwrap();
@@ -136,13 +136,16 @@ suspend fun normalize(context: ExactModuleContext, value: String): String =
 fn rust_provider() {
     missing_method(
         std::env::consts::OS,
-        "rust/lib.rs",
-        r#"use super::api::{Context, NormalizeArgs, Operations};
+        "app.rs",
+        r#"use exact_app::Error;
+use exact_types::NormalizeOptions;
 
 #[derive(Default)]
-pub struct Provider;
-impl Operations for Provider {
-    fn normalize(&mut self, _: &Context, args: NormalizeArgs) -> Result<String, String> {
+struct Reader;
+exact_app::export!(Reader: normalize);
+
+impl Reader {
+    async fn normalize(&self, args: NormalizeOptions) -> Result<String, Error> {
         Ok(args.value.missingMethod())
     }
 }
@@ -163,7 +166,7 @@ fn only_authored_positions_are_module_findings() {
             ".exact-nv-stage.123/src/provider_reader/Reader.kt",
             6,
         ),
-        ("rust/lib.rs", "modules/reader/rust/lib.rs", 5),
+        ("app.rs", "modules/reader/app.rs", 5),
     ] {
         let file = format!("modules/reader/{source}");
         let path = app.join(&file);
@@ -205,7 +208,7 @@ fn linked_module_keeps_its_app_path_after_a_generated_error() {
 fn linux_output_prefix_does_not_hide_a_rust_error() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
-    for file in ["modules/reader/rust/lib.rs", "crates/helper/src/lib.rs"] {
+    for file in ["modules/reader/app.rs", "crates/helper/src/lib.rs"] {
         fs::create_dir_all(app.join(file).parent().unwrap()).unwrap();
         fs::write(app.join(file), "x.bad()").unwrap();
         let log = format!("build/output: {file}:1:3: error: bad");

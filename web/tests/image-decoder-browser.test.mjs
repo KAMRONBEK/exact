@@ -614,26 +614,29 @@ test.each([['width=100 height=80', '100x80'], ['width=100', '100x2048']])('an in
 // The same picture, by the decoder of the module's Rust. The page never calls `name` there, so it can
 // name a folder that the web does not have.
 const inRust = {
-  'modules/dots/web/image-decoder.mjs': `export { decode } from 'exact:rust';`,
-  'modules/dots/rust/lib.rs': `use super::api::{picture::{ImageDecoder, Srgb}, Context, NameArgs, Operations};
-#[derive(Default)]
-pub struct Provider;
-impl Operations for Provider {
-    fn name(&mut self, context: &Context, _: NameArgs) -> Result<String, String> {
-        Ok(context.data_dir()?.display().to_string())
+  'modules/dots/web/index.mjs': null,
+  'modules/dots/web/image-decoder.mjs': null,
+  'modules/dots/app.rs': `#[derive(Default)]
+struct Dots;
+exact_app::export!(Dots: name; decodeImage);
+impl Dots {
+    async fn name(&self) -> Result<String, exact_app::Error> {
+        Ok("Dots".into())
     }
-    #[cfg(any(target_os = "linux", windows, target_family = "wasm"))]
-    const IMAGE_DECODER: Option<ImageDecoder> = Some(|file, (width, height)| {
-        let dot = file.strip_prefix(b"DOT")?;
-        if dot.len() < 7 {
-            return Some(Err("the dot ends early".into()));
-        }
-        assert!(dot[3] != 255, "a dot of 255 pixels");
-        let scale = (width as f64 / 400.0).min(height as f64 / 300.0).min(1.0);
-        let [width, height] = [400.0, 300.0].map(|side: f64| (side * scale).ceil() as u32);
-        let rgba = [dot[0], dot[1], dot[2], 255].repeat((width * height) as usize);
-        Some(Ok(Srgb { natural: (400, 300), width, height, rgba }))
-    });
+}
+
+#[allow(non_snake_case)]
+fn decodeImage(file: &[u8], width: f64, height: f64) -> Vec<u8> {
+    let Some(dot) = file.strip_prefix(b"DOT") else { return vec![] };
+    if dot.len() < 7 {
+        return [0u32.to_le_bytes().as_slice(), b"the dot ends early"].concat();
+    }
+    assert!(dot[3] != 255, "a dot of 255 pixels");
+    let scale = (width / 400.0).min(height / 300.0).min(1.0);
+    let [width, height] = [400.0, 300.0].map(|side: f64| (side * scale).ceil() as u32);
+    let mut bytes: Vec<_> = [400, 300, width, height].into_iter().flat_map(u32::to_le_bytes).collect();
+    bytes.extend([dot[0], dot[1], dot[2], 255].repeat((width * height) as usize));
+    bytes
 }
 `,
 };
@@ -708,14 +711,15 @@ test.each([['TypeScript', inScript], ['Rust', inRust]])('a picture that a source
     expect(await boxes()).toEqual(['1x1', '100x100', '200x200']);
     await log('400x300 1');
 
-    for (const [button, reason] of [['Damaged', 'the dot ends early'], ['Panic', 'a dot of 255 pixels'],
+    for (const [button, reason] of [['Damaged', 'the dot ends early'], ['Panic', language === 'Rust' ? /unreachable|decoder failed|panicked/i : 'a dot of 255 pixels'],
       ['Unknown', 'no decoder of the app reads this format']]) {
       await press(button);
       const told = page.getByTestId('log').filter({hasText: 'error: '});
       await told.filter({hasText: reason}).waitFor();
       const line = logs.filter(line => line.startsWith('exact: ')).at(-1);
       expect(line).toContain(`/photos/${button.toLowerCase()}.dot: `);
-      expect(line).toContain(reason);
+      if (reason instanceof RegExp) expect(line).toMatch(reason);
+      else expect(line).toContain(reason);
       expect(line).not.toContain('key=');
     }
     // A failure does not stop the decoder, and a resource that ends leaves no address.
@@ -785,7 +789,9 @@ test('an embedded app reads an answered picture, and frees it when it ends', asy
 }, 300_000);
 
 test('an image from the network goes through a decoder in Rust, which a page without such a picture does not load', async () => {
-  const site = publish('in-rust', {...inRust, 'app.contract': single});
+  // No other operation should request this library on either page.
+  const pictures = source => source.replace(/^use name .*\n|^  resource label .*\n|^      text label\n/gm, '');
+  const site = publish('in-rust', {...inRust, 'app.contract': pictures(single)});
   const {asked, log, colours, press, close} = await open(site);
   try {
     await log('400x300');
@@ -796,7 +802,7 @@ test('an image from the network goes through a decoder in Rust, which a page wit
   } finally {
     await close();
   }
-  const other = await open(publish('in-rust', {...inRust, 'app.contract': readable}));
+  const other = await open(publish('in-rust', {...inRust, 'app.contract': pictures(readable)}));
   try {
     await other.log('8x4');
     expect(other.asked.filter(path => path.includes('image-decoder') || path.endsWith('.wasm'))).toEqual([]);
@@ -869,22 +875,21 @@ test('a decoder that gives every pixel reads an answered picture once', async ()
   }
 }, 60_000);
 
-test('a decoder in Rust that is not there stops the build', () => {
-  expect(() => publish('no-rust', {...inRust, 'modules/dots/rust/lib.rs': null})).toThrow(/needs modules\/dots\/rust\/lib\.rs/);
-  const native = inRust['modules/dots/rust/lib.rs'].replace(', target_family = "wasm"', '');
-  expect(() => publish('native-rust', {...inRust, 'modules/dots/rust/lib.rs': native})).toThrow(/sets no IMAGE_DECODER for the web.*target_family/);
+test('a missing direct decoder or one with the wrong signature stops the build', () => {
+  for (const change of ['fn other(', 'fn decodeImage(_extra: bool, ']) {
+    const source = inRust['modules/dots/app.rs'].replace('fn decodeImage(', change);
+    expect(() => publish('bad-decoder', {...inRust, 'modules/dots/app.rs': source})).toThrow(/decodeImage/);
+  }
 }, 300_000);
 
 test('a module with a stream decodes in Rust, with the sources of the other hosts', async () => {
-  const lib = inRust['modules/dots/rust/lib.rs'].replace('NameArgs, Operations}', 'NameArgs, Operations, Sender, TicksArgs}')
-    .replace('    fn name(', `    fn ticks(&mut self, _: &Context, _: TicksArgs, sender: Sender<f64>) -> Result<(), String> {
-        std::thread::spawn(move || sender.send(1.0));
-        Ok(())
+  const lib = inRust['modules/dots/app.rs'].replace('Dots: name;', 'Dots: name, ticks;')
+    .replace('    async fn name(', `    async fn ticks(&self, sender: exact_app::EveryStream<f64>) -> Result<(), exact_app::Error> {
+        sender.send(1.0).await.map_err(|_| exact_app::Error::code("E_CLOSED", "Closed"))
     }
-    fn name(`);
-  const site = publish('streams', {...inRust, 'app.contract': single, 'modules/dots/rust/lib.rs': lib,
-    'modules/dots/module.contract': files['modules/dots/module.contract'] + '  stream ticks: number lossless(2)\n',
-    'modules/dots/web/index.mjs': files['modules/dots/web/index.mjs'] + '\nexport async function* ticks() { yield 1; }\n'});
+    async fn name(`);
+  const site = publish('streams', {...inRust, 'app.contract': single, 'modules/dots/app.rs': lib,
+    'modules/dots/module.contract': files['modules/dots/module.contract'] + '  stream ticks: number lossless(2)\n'});
   const {log, close} = await open(site);
   try {
     await log('400x300');
@@ -893,20 +898,11 @@ test('a module with a stream decodes in Rust, with the sources of the other host
   }
 }, 120_000);
 
-test('only a script that imports `exact:rust` gets the Rust, whatever its name and folder', () => {
-  const modules = site => [...new Bun.Glob('exact-pkg/*/**/*.wasm').scanSync(site)].map(path => path.split('/')[1]);
-  const comment = publish('comment', {'modules/dots/web/image-decoder.mjs': `// Not from exact:rust.\n${decoder.replace(/^import.*\n/, '').replace(/.*instantiateStreaming.*\n/, '')}`});
-  expect(modules(comment)).toEqual([]);
-  // The provider's own Rust would not compile here, because it names the folder of the app's data.
-  const helper = publish('helper', {...inRust, 'modules/dots/web/image-decoder.mjs': `export { decode } from './codec.mjs';`,
-    'modules/dots/web/codec.mjs': inRust['modules/dots/web/image-decoder.mjs']});
-  expect(modules(helper)).toEqual(['image-decoder']);
-  const nested = publish('nested', {'modules/dots/web/image-decoder.mjs': null,
-    'modules/dots/web/index.mjs': `export * from './of/image-decoder.mjs';`,
-    'modules/dots/web/of/image-decoder.mjs': `export * from 'exact:rust';`,
-    'modules/dots/rust/lib.rs': inRust['modules/dots/rust/lib.rs'].replace('context: &Context', '_: &Context').replace('context.data_dir()?.display().to_string()', '"Dots".into()')});
-  expect(modules(nested)).toEqual(['local']);
-}, 300_000);
+test('the image worker is absent when no picture uses it', () => {
+  const site = publish('without-picture', {...inRust, 'app.contract': 'component App:\n  view:\n    text "No pictures"\n'});
+  expect([...new Bun.Glob('**/*.wasm').scanSync(site)]).toEqual([]);
+  expect([...new Bun.Glob('**/image-worker.*').scanSync(site)]).toEqual([]);
+});
 
 test('an ambiguous decoder or one without `decode` stops the build', () => {
   expect(() => publish('duplicate', {'modules/dots/web/image-decoder.js': decoder})).toThrow(/Keep one of .*image-decoder\.mjs and .*image-decoder\.js/);

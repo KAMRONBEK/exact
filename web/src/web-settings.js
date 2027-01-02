@@ -74,7 +74,67 @@ function persistOpen(name) {
   row.saved = persistSnapshot(value);
   return value;
 }
-/*origin{*/function persistChange({storageArea, key, newValue}) {
+/*origin{*//*shares{*/// What another tab has saved since. `named` is the key of an event, whose value can be gone.
+function persistNews(named, empty) {
+  const news = [];
+  /*account{*/if (!persistPartition) return news;
+  /*}else{*//*}account*/try {
+    for (const row of PERSIST_SLOTS) {
+      /*window{*/if (row[4]) continue;/*}else{*//*}window*/
+      const raw = empty ? null : globalThis.localStorage.getItem(row[1]);
+      /*settings{*/// An imported value is saved under its own key until it changes.
+      if (!empty && raw === null && named !== row[1] && globalThis.localStorage.getItem(row[1] + ':import')) continue;
+      /*}else{*//*}settings*/const value = raw === null ? row.initial : persistDecode(row, raw);
+      if (value === undefined) continue;
+      const next = persistSnapshot(value);
+      if (next !== row.saved) news.push([row, value, next, empty ? undefined : raw]);
+    }
+  } catch { return null; }
+  return news;
+}
+// `heard` keeps `persistSave` from storing the value again. After a refused turn it can be old, so
+// `persistSave` compares it with the storage.
+function persistHear(named, cleared) {
+  /*views{*/// A guarded page clears the old view while the new one loads.
+  turn.bare = true;
+  /*}else{*//*}views*/const slots = read();
+  for (const [row, value, next, raw] of persistNews(named, cleared) ?? persistNews(named, true)) {
+    row.heard = [next, raw];
+    slots[row[0]] = value;
+  }
+  // The guard reads the slots in this turn, before its queued writes run.
+  restore(slots);
+}
+let persistRetry;
+function persistChange(event, expired) {
+  const {storageArea, key} = event;
+  if (hidden || !r.isConnected) return;
+  const saves = 'exact:saves:' + routeAfKey;
+  if (key === saves) {
+    if (!persistRetry || event.newValue !== null) return;
+  } else if (key !== null && !PERSIST_SLOTS.some(row => /*window{*/!row[4] && /*}else{*//*}window*/row[1] === key)) return;
+  try {
+    if (storageArea !== globalThis.localStorage) return;
+    // The reset follows the values. If the sending tab closes mid-save, try once without its mark.
+    const mark = storageArea.getItem(saves);
+    clearTimeout(persistRetry);
+    persistRetry = 0;
+    if (mark && mark !== expired && Date.now() - mark < 1000) {
+      persistRetry = setTimeout(() => persistChange(event, mark), 1000);
+      return;
+    }
+  } catch { return; }
+  // Storage can be ahead of the reset event.
+  if (typeof $hearReset === 'function') {
+    if (typeof routeFenceSync === 'function') {
+      const rec = routeAfRead();
+      if (rec && routeAfNum(rec.g) > routeAfNum(routeAuthGen)) return routeFenceSync(rec.g, rec.u, false, rec.w);
+    }
+    $hearReset();
+  }
+  if (persistNews(key)?.length) turn(() => persistHear(key));
+}
+/*}else{*/function persistChange({storageArea, key, newValue}) {
   if (/*account{*/!persistPartition || /*}else{*//*}account*/hidden || !r.isConnected) return;
   const updates = [];
   try {
@@ -102,7 +162,7 @@ function persistOpen(name) {
     for (const [row, , , previous] of updates) row.saved = previous;
   }
 }
-addEventListener('storage', persistChange);
+/*}shares*/addEventListener('storage', persistChange);
 /*}else{*//*}origin*/
 /*hears{*/// The restored states belong to the person before the `reset` of another tab. The history entry
 // takes the number of that reset, so that `past-page.js` keeps what is chosen from here on.
@@ -148,7 +208,30 @@ function persistRemove(index, initial) {
     console.warn(key + ' was not forgotten. The next start reads the last saved value. ' + why);
   }
 }
-/*}else{*//*}forgets*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
+/*}else{*//*}forgets*//*fences{*/// Another tab takes the values with the `reset`, so they are stored before it hears of that.
+function persistFence(commit) {
+  const saves = 'exact:saves:' + routeAfKey;
+  try { globalThis.localStorage.setItem(saves, Date.now()); } catch {}
+  persistSave();
+  /*forget{*/// Consume the forgets here so the command queue cannot repeat them after the reset.
+  for (let i = 0; i < browserCommands?.length;) {
+    const [run, ...args] = browserCommands[i];
+    if (run === persistRemove) {
+      browserCommands.splice(i, 1);
+      run(...args);
+    } else i++;
+  }
+  /*}else{*//*}forget*/commit();
+  try { globalThis.localStorage.removeItem(saves); } catch {}
+}
+// A broadcast can arrive before any of the writes. Wait for the last one, even across tasks.
+function persistTold(sent, receive, delay = 1) {
+  if (routeAfNum(routeAuthGen) >= routeAfNum(sent.g)) return;
+  if (!sent.s || routeAfNum(routeAfRead()?.g) >= routeAfNum(sent.g)) return receive();
+  if (delay < 1000) setTimeout(() => persistTold(sent, receive, delay * 2), delay);
+  else routeFenceSync(null, '/', true);
+}
+/*}else{*//*}fences*/function persistSave(/*forget{*/rows/*}else{*//*}forget*/) {/*account{*/
   if (!persistPartition) return;/*}else{*//*}account*/
   const values = read();
   for (const row of /*forget{*/rows ?? /*}else{*//*}forget*/PERSIST_SLOTS) {
@@ -158,7 +241,14 @@ function persistRemove(index, initial) {
       const value = values[index];
       const next = persistSnapshot(value);
       if (next === undefined || row.saved === next) continue;
-      /*settings{*/const stable = row[3];/*}else{*//*}settings*/
+      /*shares{*/const heard = row.heard;
+      row.heard = undefined;
+      // If the reset reached us without its values, keep the defaults here only.
+      if (heard?.[0] === next && (heard[1] === undefined || heard[1] === globalThis.localStorage.getItem(key))) {
+        row.saved = next;
+        continue;
+      }
+      /*}else{*//*}shares*//*settings{*/const stable = row[3];/*}else{*//*}settings*/
       const limit = /*settings{*/stable ? SETTING_BYTES : /*}else{*//*}settings*/65536;
       const tooLong = 'Keep its JSON within ' + limit / 1024 + ' KiB.';
       // Even without escapes, JSON adds two quotes. UTF-8 needs at least one byte per code unit.

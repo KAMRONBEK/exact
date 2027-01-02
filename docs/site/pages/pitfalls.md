@@ -536,19 +536,39 @@ component Tab(size: number):
 
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
 
-A component can't share its body if its view starts with an `if` that calls another component in an arm. When it is part of a form that has state, each wrapper around that form is copied too. Put the `if` in an element:
+When a view starts with an `if`, Exact normally needs four uses to share the body. One call in a fill can count several times when the wrapper draws it in different arms. Each arm of the root `if` can hold one direct component call, one supported element or nothing. A `with style` around an arm’s call prevents sharing. Here four calls share one `Panel` body without an extra `column` around the `if`. Press a counter and only its own count changes.
 
-```text
-component FormField(kind: string):
+```contract
+component App:
+  state wide = true
+  action flip:
+    wide = !wide
   view:
     column:
-      if kind == "date":
-        DateField()
-      else:
-        TextField()
+      button "Flip" press=flip
+      Panel(wide=wide)
+      Panel(wide=!wide)
+      Panel(wide=wide)
+      Panel(wide=!wide)
+
+component Panel(wide: bool):
+  view:
+    if wide:
+      Counter(label="Wide")
+    else:
+      Counter(label="Narrow")
+
+component Counter(label: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    column:
+      button press=tap appearance="none":
+        text `${label} ${taps}`
 ```
 
-Ten wrappers that each draw their `children` in two branches around such a form then need 40 nodes in the plan instead of 5,129. `contract check app.contract --progress` shows the number as `nodes` on the line with `"ended":"lower"`.
+An arm can also hold one element or be empty. Calls that need their parent's placement, such as a call in a popover, can still expand separately. Run `contract check app.contract --progress` and look for `nodes`, `definitions` and `component_uses` on the line with `"ended":"lower"`.
 
 The type check and those passes still copy `children` into each place in cases such as these:
 

@@ -8,13 +8,36 @@ enum UIAccessibility {
 
 typealias ZoomScrollBase = UIScrollView
 final class SessionView: UIView, UIScrollViewDelegate {
+  var snapshot: Snapshot?
+  enum Event { case zoomend }
+  func nativeInput(_ id: UInt32, _ event: Event, value: String) {
+    precondition(id == 1)
+    reports += 1
+    saved = value.split(separator: ",").map { CGFloat(Double($0)!) }
+  }
+  var saved: [CGFloat] = []
+  var reports = 0
   var views = [UInt32: UIView]()
   func placement(_ key: UInt32) -> (UIView, CGRect)? { (self, views[key]!.bounds) }
 }
 struct Revision { let raw: Int = 0 }
-struct ZoomRow { let node: UInt32 }
+struct ZoomRow {
+  let node: UInt32 = 1
+  var initial: Float = 1
+  var center_x: Float = 0.5
+  var center_y: Float = 0.5
+  var reports: UInt32 = 1
+}
 final class Snapshot {
-  var raw: Float = 3
+  var raw: Snapshot { self }
+  var limit: Float = 3
+  let row = UnsafeMutablePointer<ZoomRow>.allocate(capacity: 1)
+  init() { row.initialize(to: ZoomRow()) }
+  deinit {
+    row.deinitialize(count: 1)
+    row.deallocate()
+  }
+  func nativeTarget(_ id: UInt32) -> UInt32? { id }
   var size = CGSize(width: 300, height: 200)
   struct Node { let generation: UInt32 = 1 }
   func node(_ id: UInt32) -> Node? { Node() }
@@ -22,7 +45,12 @@ final class Snapshot {
   func children(_ id: UInt32) -> [UInt32] { [2] }
   func scrollExtent(_ id: UInt32) -> CGSize { size }
 }
-func exact_snapshot_scroll_zoom(_ limit: Float, _ id: UInt32) -> Float { id == 1 ? limit : 0 }
+func exact_snapshot_zoom_settings(_ scene: Snapshot, _ id: UInt32) -> UnsafePointer<ZoomRow>? {
+  id == 1 ? UnsafePointer(scene.row) : nil
+}
+func exact_snapshot_scroll_zoom(_ scene: Snapshot, _ id: UInt32) -> Float {
+  id == 1 ? scene.limit : 0
+}
 func exact_revision_scroll_zooms(_: Int, _: inout Int) -> UnsafePointer<ZoomRow>? { nil }
 
 // A picture with extended edges keeps the pixels on a backdrop.
@@ -36,6 +64,7 @@ final class BackdropPhoto: UIImageView {
 MainActor.assumeIsolated {
   let host = SessionView()
   let scene = Snapshot()
+  host.snapshot = scene
   let scroll = ZoomScroll(frame: CGRect(origin: .zero, size: scene.size))
   let photo = BackdropPhoto(frame: scroll.bounds)
   photo.contentMode = .scaleAspectFit
@@ -61,6 +90,31 @@ MainActor.assumeIsolated {
   let point = CGPoint(x: 80, y: 40)
   precondition(scroll.accessibilityZoomIn(at: point))
   precondition(scroll.zoomScale == 2 && scroll.contentOffset == point)
+  host.scrollViewDidEndZooming(scroll, with: photo, atScale: scroll.zoomScale)
+  precondition(host.saved == [2, 230.0 / 600, 0.35])
+  let mounted = ZoomScroll(frame: CGRect(x: 0, y: 0, width: 450, height: 300))
+  let box = UIView(frame: .zero)
+  mounted.addSubview(box)
+  scene.row.pointee = ZoomRow(
+    initial: Float(host.saved[0]), center_x: Float(host.saved[1]), center_y: Float(host.saved[2]))
+  scene.row.pointee.reports = 0
+  host.views = [1: mounted, 2: box]
+  applyScrollZoom(host, Revision(), scene, [1])
+  scene.row.pointee = ZoomRow()
+  box.frame = mounted.bounds
+  applyScrollZoom(host, Revision(), scene, [1])
+  precondition(mounted.zoomScale == 2 && mounted.contentOffset == CGPoint(x: 120, y: 60))
+  scene.row.pointee = ZoomRow()
+  applyScrollZoom(host, Revision(), scene, [1])
+  precondition(mounted.zoomScale == 2 && mounted.contentOffset == CGPoint(x: 120, y: 60))
+  precondition(host.reports == 1)
+  mounted.contentOffset = CGPoint(x: 225, y: 150)
+  reportSettledZoom(host, mounted)
+  precondition(host.reports == 2 && host.saved == [2, 0.5, 0.5])
+  mounted.zoomScale = 0.99999994
+  reportSettledZoom(host, mounted)
+  precondition(host.saved[0] == 1)
+  host.views = [1: scroll, 2: photo]
   if !zoomOwnsExtent(scroll) { scroll.contentSize = scene.size }
   settleLinkedHosts(host, Revision(), scene, [], [1], false)
   precondition(scroll.contentOffset == point)
@@ -87,15 +141,17 @@ MainActor.assumeIsolated {
   applyScrollZoom(host, Revision(), scene, [2])
   precondition(scroll.accessibilityZoomIn(at: point))
   rememberPhotoZoom(host, [1])
-  scene.raw = 0
+  let reports = host.reports
+  scene.limit = 0
   applyScrollZoom(host, Revision(), scene, [1])
   precondition(scroll.zoomScale == 1 && scroll.maximumZoomScale == 1 && photo.transform.isIdentity)
+  precondition(host.reports == reports)
   precondition(!scroll.accessibilityTraits.contains(.supportsZoom))
   precondition(host.viewForZooming(in: scroll) == nil && tap.view == nil)
   precondition(photo.frame.origin == .zero && scroll.contentSize == scene.size)
   precondition(scroll.delegate == nil && !zoomOwnsExtent(scroll))
 
-  scene.raw = 3
+  scene.limit = 3
   applyScrollZoom(host, Revision(), scene, [1])
   scroll.zoomScale = 2
   retireLinkedView(host, 1, scroll, departing: false, held: false)

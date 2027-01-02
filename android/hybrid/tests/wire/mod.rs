@@ -56,6 +56,7 @@ pub struct Node {
     pub content_width: f32,
     pub content_height: f32,
     pub max_zoom: Option<f32>,
+    pub zoom_state: Option<[f32; 4]>,
     pub background: u32,
     pub light_icons: Option<bool>,
     pub light_navigation: Option<bool>,
@@ -109,6 +110,7 @@ pub struct Node {
     pub line_inks: Option<[u32; 2]>,
     /// How far the underline is below the baseline, where the font does not decide it.
     pub underline_offset: Option<f32>,
+    pub strike_start: u8,
     /// Whether the underline lies over that of a text around it.
     pub underlines_again: bool,
     /// Whether it is out of the flow of an underlined box and shows its own underline alone.
@@ -490,8 +492,14 @@ impl Mirror {
                 let look = (alignment & 0x10 != 0).then(|| ([r.u32(), r.u32()], r.f32()));
                 node.line_inks = look.map(|(inks, _)| inks);
                 node.underline_offset = look.map(|(_, at)| at).filter(|at| !at.is_nan());
-                node.underlines_again = alignment & 8 != 0;
-                node.underlines_apart = alignment & 4 != 0;
+                let starts = if alignment & 28 == 28 {
+                    r.u8()
+                } else {
+                    alignment & 12
+                };
+                node.strike_start = starts >> 5;
+                node.underlines_again = starts & 8 != 0;
+                node.underlines_apart = starts & 4 != 0;
             }
             if mask & MASK_CLIP != 0 {
                 let bits = r.u8();
@@ -506,6 +514,7 @@ impl Mirror {
                 let zooms =
                     node.kind == KIND_SCROLL && node.flags & exact_android::FLAG_SCROLL_ZOOM != 0;
                 node.max_zoom = zooms.then(|| r.f32());
+                node.zoom_state = zooms.then(|| [r.f32(), r.f32(), r.f32(), r.f32()]);
             }
             if mask & MASK_CHILDREN != 0 {
                 let count = r.u32();

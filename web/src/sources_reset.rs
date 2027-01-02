@@ -93,7 +93,8 @@ pub(super) fn hear_resets(plan: &Plan, mut runtime: String) -> Checked<String> {
                 "function release(){",
                 "if(!$started){$started=true;queueMicrotask($hearReset);}",
             )?;
-            code += include_str!("reset-answers.js");
+            let saves = crate::web_persist::fences(plan);
+            code += &select_template(include_str!("reset-answers.js"), "saves", saves);
         }
     }
     Ok(runtime + &crate::events::compact_script(&code))

@@ -6,7 +6,6 @@ use std::sync::{
     Arc, Mutex,
 };
 
-#[path = "../../../../modules/rust-runtime/later.rs"]
 mod shared;
 pub(super) use shared::{answer, Reply};
 

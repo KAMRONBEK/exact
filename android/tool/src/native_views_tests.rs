@@ -6,7 +6,6 @@ use crate::hybrid_verify::{
 use crate::hybrid_verify_tests::{build_zip, minimal_dex, MockTools};
 use crate::link_fixture::{link_process, links, passed};
 use crate::native_views::{sdk_tests::linked_manifest, stage_android_native_views};
-use crate::native_views_library_tests::build_for_java;
 use crate::tests::elf;
 use crate::PAGE;
 use std::ffi::OsString;
@@ -1177,8 +1176,8 @@ fn only_an_iframe_with_a_tab_setting_links_webkit() {
 
 #[test]
 #[ignore = "requires the Android SDK, Kotlin and Java 17 or newer"]
-fn rust_through_generated_calls() {
-    run_generated_calls("../android-runtime", "notes", "exact.android.RustTestKt");
+fn clock_through_generated_calls() {
+    run_generated_calls("../android-runtime", "notes", "exact.android.ClockTestKt");
     a_swapped_id_does_not_compile();
 }
 
@@ -1236,7 +1235,6 @@ fn run_with_doubles(package: &str, app: &str, main: &str, doubles: &[&str]) {
     let staged = dir.path().join(app.replace('/', "-"));
     let app = fixtures.join(app);
     stage_package(&app, &staged);
-    build_for_java(&android_plan(&app), &app, dir.path());
     let doubles: Vec<_> = doubles.iter().map(|name| fixtures.join(name)).collect();
     run_staged(&staged, main, &doubles);
 }

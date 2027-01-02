@@ -450,6 +450,20 @@ pub(super) fn check_object_pattern_purity(
     Ok(())
 }
 
+/// Check that all `app.ts` resource rows are supported by the browser ESM carrier.
+pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Result<(), String> {
+    let wrapped = crate::plan::Plan::new(plan);
+    for row in &plan.resources {
+        let src = plan.str(row.source);
+        if !names.iter().any(|n| n == src) {
+            continue;
+        }
+        let member = crate::resource::sources::family_member(&wrapped, row)?;
+        crate::resource::sources::resource(&wrapped, &member)?;
+    }
+    Ok(())
+}
+
 /// Refuse an import that the page cannot link, at its place in the file `name`. With `client`, no
 /// module calls a package.
 pub(super) fn check_imports(
@@ -501,7 +515,11 @@ pub(super) fn check_imports(
         let at = (name, source, span.start as usize..span.end as usize);
         if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
             let hosts = exact_js_ts_build::package_hosts(root, specifier);
-            if client || hosts.1.is_some() {
+            // A compiled entry is the web implementation that the declaration misses.
+            let lacks = hosts.1.as_ref().is_some_and(|why| {
+                !exact_library_build::supplies_missing(root, "web", specifier, why)
+            });
+            if client || lacks {
                 let bundling = client.then_some("dataActor");
                 return Err(Refused::package_import(bundling, specifier, hosts, at));
             }

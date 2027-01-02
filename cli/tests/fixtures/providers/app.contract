@@ -1,0 +1,11 @@
+use deal from "local/deck"
+use points from "local/score"
+component App:
+  resource name = player() as shape string
+  resource card = deal(value="queen") as shape string
+  resource score = points(n=8) as shape number
+  view:
+    column padding=32 gap=8:
+      text name testId="name"
+      text card testId="card"
+      text score testId="score"

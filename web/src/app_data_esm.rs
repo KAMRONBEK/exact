@@ -211,6 +211,9 @@ pub(crate) fn prepare_with_direct(
         };
         let mut text =
             String::from_utf8(bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        if let std::borrow::Cow::Owned(bound) = exact_js_ts_build::direct::module_imports(&text) {
+            text = bound;
+        }
         let source = text.as_str();
         let parent = file.parent().expect("canonical app file");
         let allocator = oxc_allocator::Allocator::default();
@@ -267,6 +270,12 @@ pub(crate) fn prepare_with_direct(
             }
             if specifier.starts_with("local/") || specifier.starts_with("@exact/") {
                 for name in names {
+                    let qualified = format!("{specifier}.{name}");
+                    if super::app_source(plan, &qualified)
+                        && plan.sources.iter().any(|s| plan.str(s.name) == qualified)
+                    {
+                        continue;
+                    }
                     if !plan.modules.iter().any(|m| {
                         (m.send || m.live && specifier.starts_with("local/"))
                             && plan.str(m.package) == specifier
@@ -1152,7 +1161,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         (String::new(), "", "settle(true,v)")
     };
     let call = choose(owned, "$sourceCall(fn,args)", "fn(...args)");
-    let live = "{read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
+    let live = "{resource:i,read:seq,live:()=>resources[i]?.seq===seq&&resources[i].pending}";
     let release_inner = match (owned, wasm) {
         (true, true) => {
             "m['exact:with']?m['exact:with']($ac.signal,()=>$sourceCall(fn,args)):$sourceCall(fn,args)"
@@ -1195,7 +1204,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
                return m.bind((pkg,op,args)=>$modReady.then(h=>{{\
                  if(lease.signal.aborted||(live&&(hidden||!live())))throw Error('retired');\
                  return {call};\
-               }}));\
+               }}),lease.signal);\
              }}"
         );
         // The first yield clears pending. Its iterator still owns the module calls.
@@ -1292,6 +1301,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         "if($appAborts.get(i)?.[0]===seq)$appAborts.delete(i);",
     );
     let wasm_aborted = pick(wasm, "||$ac.signal.aborted");
+    let flush = crate::routes::slide::settle(plan);
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1330,7 +1340,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
            {release}\
              if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
              {wasm_start}const settle=(ok,val)=>{{\
-               {wasm_done}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
+               {wasm_done}{flush}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\
@@ -1377,7 +1387,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
                     "$sourceCall(mod[source],entry.request.pageArgs,mod)",
                     original,
                 );
-                let read = "{read:entry,live:current}";
+                let read = "{resource:entry.resource,read:entry,live:current}";
                 let call = crate::test_hooks::source_call(plan, "source", args, call, read);
                 runtime.patch(original, &call)?;
             }
@@ -1467,19 +1477,7 @@ pub(crate) fn wire(plan: &Plan, mut runtime: String, delivery: bool) -> Result<S
     Ok(runtime)
 }
 
-/// Check that all `app.ts` resource rows are supported by the browser ESM carrier.
-pub(crate) fn admit_resources(plan: &exact_plan::Plan, names: &[String]) -> Result<(), String> {
-    let wrapped = Plan::new(plan);
-    for row in &plan.resources {
-        let src = plan.str(row.source);
-        if !names.iter().any(|n| n == src) {
-            continue;
-        }
-        let member = crate::resource::sources::family_member(&wrapped, row)?;
-        crate::resource::sources::resource(&wrapped, &member)?;
-    }
-    Ok(())
-}
+pub(crate) use admit::admit_resources;
 
 #[cfg(test)]
 #[path = "app_data_esm_tests.rs"]

@@ -2138,7 +2138,10 @@
     {"id": 411, "name": "accessibilityDropPoints", "kind": "str"},
     {"id": 412, "name": "videoCuts", "kind": "str"},
     {"id": 413, "name": "frameNavigation", "kind": "str", "_comment": "LLP 1247.000. Report automatic navigation attempts in an Android inline reader."},
-    {"id": 414, "name": "navigationBarStyle", "kind": "str", "_comment": "LLP 1105. Android navigation icon contrast."}
+    {"id": 414, "name": "navigationBarStyle", "kind": "str", "_comment": "LLP 1105. Android navigation icon contrast."},
+    {"id": 415, "name": "initialZoom", "kind": "float"},
+    {"id": 416, "name": "zoomCenterX", "kind": "float"},
+    {"id": 417, "name": "zoomCenterY", "kind": "float"}
   ],
   "_enums": "Wire discriminant is the 0-based index. An unknown discriminant is a typed decode rejection, never a fallback. refused: keywords the wire carries and the compiler refuses an author, because no presenter builds them (LLP 1043.000 §3 D1); `contract vocab` lists the others. No wire reads it, so it is outside the digest.",
   "enums": {
@@ -6139,6 +6142,11 @@
       "history",
       "clock.arrow.circlepath",
       "M3.5 12a8.5 8.5 0 1 0 2.5-6L3.5 8.5M3.5 4v4.5H8M12 7.5V12l3 2"
+    ],
+    [
+      "archive",
+      "archivebox",
+      "M3 4h18v4H3ZM5 8v12h14V8M10 12h4"
     ]
   ],
   "symbolAliases": [

@@ -1,11 +1,11 @@
 check = "cargo test -p exact-apple-session --test failed_write -- --include-ignored --nocapture --skip ios_device_kept_writes"
 builds = "Compiles the Apple HTTP delegates and local-server fixtures for the simulator."
 exclusive = ["simulator"]
-simulator_slots = 1
+simulator_slots = 2
 
 gate = false
 platform = "macos"
 package = "exact-apple-session"
 paths = ["apple/transport", "apple/account-origin/swift", "apple/account-origin/src/windows.rs", "apple/origin/src/windows.rs", "apple/native-views", "apple/src/kept_folder.rs", "apple/src/core_product.rs", "apple/tool/src/build/core_archive.rs", "apple/tool/src/build/core_product.rs", "apple/tool/src/build/origin.rs", "apple/tool/src/build/origin_product.rs", "apple/tool/src/build/product_build.rs", "apple/tool/src/selection.rs", "host/macos/src/links.rs", "host/macos/src/select.rs", "host/macos/src/transport_links.rs", "host/macos/swift/Wake.swift", "apple/tests/failed_write.rs", "apple/tests/failed_write"]
 requires = ["xcrun --find swiftc", "xcrun --find simctl"]
-reason = "Checks failed writes, replay, file uploads and streamed uploads on macOS and on the assigned EXACT_TEST_BOOTED_SIMULATOR. `apple-http-kept-write-device` runs the one test that needs an iPhone or iPad."
+reason = "Checks failed writes, replay, file uploads and streamed uploads on macOS and on two iPhone simulators, one for each ignored test. `apple-http-kept-write-device` runs the one test that needs an iPhone or iPad."

@@ -1014,6 +1014,10 @@ fn an_unconditional_choice_needs_no_answer_to_replay() {
 #[test]
 fn a_request_chooses_the_language_before_the_first_read() {
     let source = replaced(&[
+        (
+            r#"link href="/" testId="back""#,
+            r#"link href=(item.name == "bad" ? "/missing" : "/") testId="back""#,
+        ),
         ("product(route.params.id)", "product(t(\"id\"))"),
         (
             "        SaveButton()",
@@ -1042,15 +1046,53 @@ fn a_request_chooses_the_language_before_the_first_read() {
     .unwrap();
     std::fs::write(strings.join("ar.json"), r#"{"label":"مصباح","id":"2"}"#).unwrap();
     let server = prepare(dir.path()).unwrap();
-    let page = render(
+    let arabic = || Target {
+        url: "/products/7",
+        languages: &["ja", "ar-EG"],
+    };
+    let expired = render(
         &server,
-        Target {
-            url: "/products/7",
-            languages: &["ja", "ar-EG"],
+        arabic(),
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
         },
-        LIMITS,
-        found,
+        |_| panic!("expired before the first read"),
     );
+    assert_eq!(expired.status, 504);
+    let log = expired.log.unwrap();
+    assert!(
+        log.contains("/products/:id") && log.contains("component App"),
+        "{log}"
+    );
+    assert!(
+        expired.html.contains(r#"<html lang="ar" dir="rtl">"#),
+        "{}",
+        expired.html
+    );
+    assert!(expired.html.contains("الصفحة غير متاحة"));
+    let refused = render(&server, arabic(), LIMITS, |url| {
+        (200, answer(url).replace("Lamp 2", "bad"))
+    });
+    assert_eq!(refused.status, 500, "{refused:?}");
+    assert!(refused.html.contains("<title>500</title>"));
+    assert!(refused.html.contains("الصفحة غير متاحة"));
+    let fallback = render(
+        &server,
+        target(),
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        |_| panic!(),
+    );
+    assert_eq!(fallback.status, 504);
+    assert!(
+        fallback.html.contains(r#"<html lang="en-GB">"#),
+        "{}",
+        fallback.html
+    );
+    let page = render(&server, arabic(), LIMITS, found);
     assert_eq!(page.status, 200, "{:?}", page.refusal);
     assert!(page.html.contains("Lamp 2"));
     assert!(page.html.contains(r#"<html lang="ar" dir="rtl">"#));
@@ -1059,4 +1101,24 @@ fn a_request_chooses_the_language_before_the_first_read() {
     let base = render(&server, target(), LIMITS, found);
     assert!(base.html.contains(r#"<html lang="en-GB">"#));
     assert!(base.html.contains(r#"data-exact-language="en""#));
+}
+
+#[test]
+fn an_untranslated_error_page_uses_english() {
+    let dir = app(FIXTURE);
+    let manifest = dir.path().join("app.json");
+    let config = std::fs::read_to_string(&manifest).unwrap();
+    std::fs::write(manifest, config.replacen('{', r#"{"lang":"nl","#, 1)).unwrap();
+    let page = render(
+        &prepare(dir.path()).unwrap(),
+        "/products/7",
+        Limits {
+            render_timeout: Duration::ZERO,
+            ..LIMITS
+        },
+        found,
+    );
+    assert_eq!(page.status, 504);
+    assert!(page.html.contains(r#"<html lang="en">"#));
+    assert!(page.html.contains("This route cannot be served"));
 }

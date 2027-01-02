@@ -294,13 +294,13 @@ static bool exact_lsr_dispatch_(
     return ok;
 }
 
-static const char *const RULES_SRCS[] = {
-    "rules open and keep",
-    "rules read kept",
-    "rules package bytes",
-    "rules http error",
-    "rules socket error",
-    "rules transfer error",
+static const exact_source_export_ RULES_SRCS[] = {
+    { "rules open and keep", "" },
+    { "rules read kept", "" },
+    { "rules package bytes", "" },
+    { "rules http error", "" },
+    { "rules socket error", "" },
+    { "rules transfer error", "" },
 };
 
 static void *rules_open(const exact_host *host) {
@@ -500,13 +500,13 @@ static bool exact_bld_dispatch_(
         (const uint8_t *)source.data, source.len, dp, dl, NULL, 0u);
 }
 
-static const char *const RULES_SRCS[] = {
-    "rules open and keep",
-    "rules read kept",
-    "rules package bytes",
-    "rules http error",
-    "rules socket error",
-    "rules transfer error",
+static const exact_source_export_ RULES_SRCS[] = {
+    { "rules open and keep", "" },
+    { "rules read kept", "" },
+    { "rules package bytes", "" },
+    { "rules http error", "" },
+    { "rules socket error", "" },
+    { "rules transfer error", "" },
 };
 
 static void *rules_open(const exact_host *host) {

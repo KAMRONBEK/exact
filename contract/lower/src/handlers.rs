@@ -144,6 +144,7 @@ impl Lowerer<'_> {
                 | "panrelease"
                 | "pinch"
                 | "pinchrelease"
+                | "zoomend"
                 | "detentrelease"
                 | "heightrelease"
                 | "transformgeometry"

@@ -185,7 +185,15 @@ fn a_read_of_the_host_counts_against_every_limit() {
         ),
         (Limits { waves: 0, ..LIMITS }, 502),
     ] {
-        assert_eq!(ask(&server, limits, answer).status, status);
+        let page = ask(&server, limits, answer);
+        assert_eq!(page.status, status);
+        if status == 502 {
+            let line = page.log.unwrap();
+            assert!(
+                line.contains("resource item") && line.contains("app.contract:"),
+                "{line}"
+            );
+        }
     }
     let long = ask(&server, LIMITS, |_| {
         Ok(json!({"title": "x".repeat(600_000)}))
@@ -483,8 +491,9 @@ fn preparation_refuses_what_app_ts_does_not_answer_with_one_value() {
 fn preparation_refuses_a_function_that_can_return_an_iterator() {
     let manifest = r#"{"name":"Stream","app":{"id":"dev.exact.web.stream","name":"Stream"},"packages":["local/link"]}"#;
     let live = edit(&[("render=build", "render=client")]);
-    let answer = |manifest: &str, lookup: &str| {
-        let app = format!("import {{ titles }} from \"local/link\";\n{lookup}");
+    let import = "import { titles } from \"local/link\";";
+    let answer = |manifest: &str, titles: &str, lookup: &str| {
+        let app = format!("{titles}\n{lookup}");
         let files = [
             ("app.ts", app.as_str()),
             (
@@ -504,14 +513,15 @@ fn preparation_refuses_a_function_that_can_return_an_iterator() {
 
     let one = format!("export async function lookup(id: string): Promise<{{title: string}}> {{ {each} return {{ title }}; return {{ title: id }}; }}\n");
     let owned = manifest.replacen('{', r#"{"modules":["app-sources"],"#, 1);
-    for (manifest, why) in [
-        (manifest, "only a function of app.ts"),
-        (&owned, "async iterator"),
+    let own = "async function* titles() { yield 'Lamp'; }";
+    for (manifest, titles, why) in [
+        (manifest, import, "only a function of app.ts"),
+        (&owned, own, "async iterator"),
     ] {
-        let error = answer(manifest, &many).unwrap_err();
+        let error = answer(manifest, titles, &many).unwrap_err();
         assert!(error.contains(why), "{error}");
     }
-    assert_eq!(answer(manifest, &one), Ok(()));
+    assert_eq!(answer(manifest, import, &one), Ok(()));
 }
 
 #[test]
@@ -635,7 +645,7 @@ fn documents_and_fragments_both_check_source_arguments() {
 fn preparation_refusal_keeps_the_reason_in_the_server_log() {
     let answer = |log: &mut dyn io::Write| {
         let mut page = Answer::refused("private/file");
-        Places::default().explain(&mut page, "/details/:id", true);
+        Places::default().explain(&mut page, "/details/:id", true, None, 0);
         let page = page.logged(log);
         assert_eq!(page.status, 500);
         assert!(page.html.contains("This route cannot be served"));
@@ -659,10 +669,16 @@ fn an_app_with_app_rs_or_modules_web_keeps_the_published_shell() {
         (MANIFEST, FIXTURE.to_owned(), ("app.rs", RUST)),
         (OWNED, live(), ("modules/web/index.mjs", MODULE)),
     ] {
-        let server = prepared_with(manifest, &source, &[file], &[]).unwrap();
-        let page = render_interactive(&server, "/details/7", LIMITS, no_get).unwrap();
+        let manifest = manifest.replacen('{', r#"{"lang":"fr-CA","#, 1);
+        let server = prepared_with(&manifest, &source, &[file], &[]).unwrap();
+        let target = Target {
+            url: "/details/7",
+            languages: &["ja"],
+        };
+        let page = render_interactive(&server, target, LIMITS, no_get).unwrap();
         assert_eq!(page.status, 500, "{page:?}");
-        assert!(page.html.contains("This route cannot be served"));
+        assert!(page.html.contains("<title>500</title>"));
+        assert!(page.html.contains("Page indisponible"));
         assert!(!page.html.contains("lookup"));
         let why = page.refusal.unwrap();
         assert_eq!(why, "Serve the published shell for lookup()");

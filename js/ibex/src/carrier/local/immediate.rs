@@ -113,6 +113,15 @@ impl HostlessCarrier {
         self
     }
 
+    /// Give `sink` each line that a function or the session actor writes to its console, also
+    /// when the call then fails or never ends. The lines can hold kept secrets.
+    #[cfg(feature = "test-zone")]
+    pub fn with_test_console(self, sink: crate::ConsoleSink) -> Self {
+        let host = &self.carrier.engine.host_state;
+        host.borrow_mut().console_sink = Some(sink);
+        self
+    }
+
     /// Bind `exact:app` direct functions and `exact:table` shared tables from opened compiled
     /// libraries.
     #[cfg(feature = "direct")]
@@ -126,9 +135,14 @@ impl HostlessCarrier {
 
     /// As [`IbexAppCarrier::with_local_streams`], for a call that
     /// [`IbexAppCarrier::start_local_answer`] starts.
-    pub fn with_local_streams(mut self) -> Self {
+    pub fn with_local_streams<'a>(
+        mut self,
+        compiled: impl Iterator<Item = &'a str>,
+    ) -> Result<Self, String> {
+        let allowed = Host::build_allowed(&self.carrier.plan, true, compiled)?;
         self.carrier = self.carrier.with_local_streams();
-        self
+        self.carrier.local_allowed = std::cell::OnceCell::from(Rc::new(allowed));
+        Ok(self)
     }
 
     /// The app a session actor starts its calls with.

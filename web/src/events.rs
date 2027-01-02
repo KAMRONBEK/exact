@@ -239,6 +239,7 @@ pub(crate) const fn disposition(kind: EventKind) -> Disposition {
         E::Compositionstart => Disposition::Lowered(Lowered { dom: "compositionstart", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::Compositionend => Disposition::Lowered(Lowered { dom: "compositionend", inline: false, carried: Carried::Composition, attachment: Attachment::Listener }),
         E::ExactDetentChange => Disposition::Refused("Remove -exact-detent-change and use responsive layout or display the requested stop."),
+        E::Zoomend => Disposition::Refused("Remove zoomend or build for iOS or Android."),
         E::Accessibilityfocuschange => Disposition::Refused("The web does not expose screen reader focus to a page. Remove `accessibilityfocuschange` and keep the controls on screen."),
         E::Scrolldragstart | E::Scrolldragend => Disposition::Inert,
         E::Detentrelease => Disposition::Lowered(Lowered { dom: "detentrelease", inline: false, carried: Carried::Fixed(&["e.target", "e.velocity"]), attachment: Attachment::Gesture }),

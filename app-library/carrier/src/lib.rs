@@ -5,6 +5,8 @@
 mod batch;
 mod net_ops;
 mod opening;
+mod picture;
+pub use picture::{ImageDecoder, Picture};
 mod service_ops;
 mod table;
 

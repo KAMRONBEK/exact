@@ -1,4 +1,4 @@
-use super::api::{Context, Operations, Sender, WindowCaptureArgs, WindowCaptureState};
+use super::{Stream as Sender, WindowCaptureState};
 use std::{
     sync::{Arc, Condvar, Mutex, Weak},
     time::Instant,
@@ -48,29 +48,14 @@ pub struct Provider {
     current: Weak<Inbox>,
 }
 
-impl Operations for Provider {
-    #[cfg(feature = "audio")]
-    fn window_audio_scope(
-        &mut self,
-        _: &Context,
-        _: super::api::WindowAudioScopeArgs,
-    ) -> Result<super::api::WindowAudioScope, String> {
-        Ok(super::api::WindowAudioScope::ProcessTree)
-    }
-
-    fn window_capture(
-        &mut self,
-        context: &Context,
-        _: WindowCaptureArgs,
-        sender: State,
-    ) -> Result<(), String> {
+impl Provider {
+    pub fn window_capture(&mut self, owner: Option<isize>, sender: State) -> Result<(), String> {
         if self.current.upgrade().is_some_and(|s| !s.stopped()) {
             return report(&sender, "ended", "busy", 0);
         }
-        let Some(owner) = context.app_window() else {
+        let Some(owner) = owner else {
             return report(&sender, "ended", "unsupported", 0);
         };
-        let owner = owner as isize;
         let inbox = Arc::new(Inbox::default());
         self.current = Arc::downgrade(&inbox);
         let close = self.current.clone();
@@ -94,11 +79,13 @@ impl Operations for Provider {
 }
 
 fn report(sender: &State, state: &str, reason: &str, skipped: u64) -> Result<(), String> {
-    sender.send(WindowCaptureState {
-        state: state.into(),
-        reason: reason.into(),
-        skipped: skipped as f64,
-    })
+    sender
+        .push(WindowCaptureState {
+            state: state.into(),
+            reason: reason.into(),
+            skipped: skipped as f64,
+        })
+        .map_err(|e| e.to_string())
 }
 
 struct Apartment;

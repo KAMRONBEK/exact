@@ -3,10 +3,51 @@
 version = 4
 
 [[package]]
+name = "exact-app"
+version = "0.1.0"
+dependencies = [
+ "exact-library-abi",
+ "exact-slab",
+]
+
+[[package]]
+name = "exact-app-code"
+version = "0.0.0"
+dependencies = [
+ "exact-app",
+ "exact-packages",
+ "exact-types",
+ "windows",
+ "windows-core",
+]
+
+[[package]]
+name = "exact-library-abi"
+version = "0.1.0"
+
+[[package]]
+name = "exact-packages"
+version = "0.0.0"
+dependencies = [
+ "exact-app",
+]
+
+[[package]]
+name = "exact-slab"
+version = "0.1.0"
+
+[[package]]
+name = "exact-types"
+version = "0.0.0"
+dependencies = [
+ "exact-app",
+]
+
+[[package]]
 name = "proc-macro2"
-version = "1.0.107"
+version = "1.0.113"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "985e7ec9bb745e6ce6535b544d84d6cd6f7ad8bd711c398938ae983b91a766d9"
+checksum = "00f528c9ee4b908f08eb962dc889d0131b4f10de6eecd9e83c18fbaee1bef229"
 dependencies = [
  "unicode-ident",
 ]
@@ -36,14 +77,6 @@ name = "unicode-ident"
 version = "1.0.27"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a2c754d6c33795a1c324727428e5a7dedb5b06195f9890bdbcba760d3e246563"
-
-[[package]]
-name = "window-capture"
-version = "0.1.0"
-dependencies = [
- "windows",
- "windows-core",
-]
 
 [[package]]
 name = "windows"

@@ -1,7 +1,8 @@
 //! Popovers that an action opens or closes, and the `toggle` that a popover hears (LLP 1231.000).
 use exact_core_plan::{
-    any_command, has_role_token, native_tables::binding_uses_menu_placement, node_bindings,
-    BindingKey,
+    any_command, has_role_token,
+    native_tables::{binding_uses_menu_placement, is_popover_hide_action},
+    node_bindings, BindingKey,
 };
 use exact_plan::{EventKind, NodesRow, Plan};
 use exact_plan_analysis::arguments::{opens_or_closes_popover, popover_commands};
@@ -30,8 +31,10 @@ pub(super) fn used(plan: &Plan) -> bool {
     let mut bindings = plan.bindings.iter();
     any_command(plan, |name, _| opens_or_closes_popover(name))
         || plan.handlers.iter().any(|h| h.event == EventKind::Toggle)
-        || bindings
-            .any(|b| b.is_prop(PropId::Popovertargetaction) && b.direct_text(plan) != Some("hide"))
+        || bindings.any(|b| {
+            b.is_prop(PropId::Popovertargetaction)
+                && !b.direct_text(plan).is_some_and(is_popover_hide_action)
+        })
 }
 
 /// Whether each command names a popover and an element of the page, and each `toggle` is on a

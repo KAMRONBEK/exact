@@ -1,5 +1,7 @@
 use DepartureActivity, DepartureState, ServiceAlertActivity, ServiceAlertState from "./activities.contract"
 use NextTrains, NextTrainsProps from "./widget.contract"
+use Departure, countdownText from "./departure.contract"
+use SkySurface, DepartureStack from "./surfaces.contract" by platform
 use Deck from "./deck.contract" by platform
 
 // Caltrain — the v1 app, in Contract, on the LLP 1004 boundary.
@@ -16,11 +18,7 @@ routes nav:
     stations "/stations" render=build
     webDeck "/web-deck" render=build
 
-// @ref LLP 1035.005.000 D8 — Caltrain's own wording, over the roster's floor,
-// max and toString: whole minutes to a departure (a ceiling is -floor(-x),
-// never below 0), miles to one decimal ("nearby" under 0.1; the tenths are
-// split so 2 prints "2.0"), and a walk at 80 metres a minute, at least 1.
-fn countdownText(at: number, now: number) -> string = max(0, -floor(-((at - now) / 60000))).toString()
+// @ref LLP 1035.005.000 D8 — Miles to one decimal and a walk at 80 metres a minute.
 fn tenthsText(tenths: number) -> string = `${floor(tenths / 10)}.${tenths - floor(tenths / 10) * 10}`
 fn distanceText(metres: number) -> string = metres / 1609.344 < 0.1 ? "nearby" : `${tenthsText(floor(metres / 1609.344 * 10 + 0.5))} mi`
 fn walkText(metres: number) -> string = `${max(1, -floor(-(metres / 80)))} min walk`
@@ -41,14 +39,6 @@ type Station = {
   name: string,
   zone: number,
   distance: number,
-}
-
-type Departure = {
-  id: string,
-  train: number,
-  service: string,
-  headsign: string,
-  at: number,
 }
 
 // What the binary knows about its own delivery (LLP 1030 D7): the runner
@@ -324,14 +314,9 @@ component Sky:
     dim: bool
   slot
   view:
-    // The sky is optional (the "Sky off" button): the same content inside
-    // the aurora canvas — captured through its surface, the shader every
-    // frame — or in a plain scroll, to see what each costs on a phone.
-    // The fixed sky tint dims the artwork on TV, independently of the UI scheme.
-    // It fills the screen (`viewport-fit="cover"`); the content keeps to the
-    // safe area: a phone's status bar and home indicator, a TV's overscan.
+    // The artwork covers the screen. Keep its scroll content inside the safe area.
     if on:
-      canvas surface=glass(material, selectedId) width="100%" height="100%" testId="sky":
+      SkySurface(material=material, selectedId=selectedId):
         scroll width="100%" height="100%" background-color=(dim ? "#05081a99" : "#05081a00") padding-top="env(safe-area-inset-top)" padding-right="env(safe-area-inset-right)" padding-bottom="env(safe-area-inset-bottom)" padding-left="env(safe-area-inset-left)" box-sizing="border-box":
           children
     else:
@@ -480,28 +465,16 @@ component Content:
           // Only text drawn directly over the material takes its input scheme.
           ArtworkScheme(on=sky, scheme=(material == "glass" ? "dark" : "light")):
             column padding=20 gap=4 height=(tv ? 220 : "auto") box-sizing="border-box" justify-content="flex-end" testId="aurora":
-              if material == "glass":
-                text "Next stop" font-size="0.75em"
-                  font-weight=700
-                  letter-spacing=1.2
-                  color="-exact-secondary-label"
-                text station.name font-size="2.125em"
-                  font-weight=800
-                  color="CanvasText"
-                  testId="aurora-title"
-                text `${distanceText(station.distance)} · ${walkText(station.distance)} · the whole app laid out by the kernel, painted by CoreText, refracted by the aurora` font-size="0.75em"
-                  color="-exact-secondary-label"
-              else:
-                text "Next stop" font-size="0.75em"
-                  font-weight=700
-                  letter-spacing=1.2
-                  color="-exact-secondary-label"
-                text station.name font-size="2.125em"
-                  font-weight=800
-                  color="CanvasText"
-                  testId="aurora-title"
-                text `${distanceText(station.distance)} · ${walkText(station.distance)} · the whole app laid out by the kernel, painted by CoreText, composed by the surface` font-size="0.75em"
-                  color="-exact-secondary-label"
+              text "Next stop" font-size="0.75em"
+                font-weight=700
+                letter-spacing=1.2
+                color="-exact-secondary-label"
+              text station.name font-size="2.125em"
+                font-weight=800
+                color="CanvasText"
+                testId="aurora-title"
+              text `${distanceText(station.distance)} · ${walkText(station.distance)} · ${material == "glass" ? "Glass" : material == "ink" ? "Ink" : "CRT"}` font-size="0.75em"
+                color="-exact-secondary-label"
           canvas surface=allStations.map(selectedId, northBoard, nowMs, tv ? 24 : 16) width="100%" height="15em" border-radius=16 background-color="-exact-secondary-grouped-background" testId="line-map":
             column height="100%" box-sizing="border-box" padding-top=16 padding-bottom=16 justify-content="space-between":
               for s in allStations key=s.id:
@@ -526,15 +499,7 @@ component Content:
         if screen == "home":
           section aria-label="Departures" display="flex" flex-direction="column" gap=14 testId="home-screen":
             if deck:
-              canvas surface=stack(northBoard, focus, deck, nowMs) width="100%" height=460 testId="deck":
-                for d in northBoard key=d.id:
-                  button press=focusDeparture(d.id) aria-label=`Train ${d.train}` testId=`card-${d.id}` width="100%" text-align="start":
-                    column border-radius=16 padding=16 gap=6 background-color="-exact-secondary-grouped-background" width="100%" box-sizing="border-box":
-                      row gap=8 align-items="flex-end":
-                        text countdownText(d.at, nowMs) font-size="1.875em" font-weight=800
-                        text "min" font-size="0.8125em" color="-exact-secondary-label"
-                      text `${formatTime(d.at, 0, "short")} · Train ${d.train} · ${d.service} to ${d.headsign}` font-size="0.8125em"
-                        color="-exact-secondary-label"
+              DepartureStack(board=northBoard, focus=focus, open=deck, nowMs=nowMs, select=focusDeparture)
             else:
               DirectionCard(
                 title="Northbound",

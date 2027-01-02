@@ -96,12 +96,6 @@ pub(crate) fn written(id: &str) -> Option<&'static str> {
     }
 }
 
-/// An option that TypeScript cannot use. The checks of each host read it from the Contract call.
-pub(super) fn contract_only(id: &str, field: &str) -> bool {
-    matches!(id, local::NOTIFICATIONS | local::clipboard::PACKAGE_ID)
-        && local::records_presence(id, field)
-}
-
 /// Whether the build generates the module behind this import.
 pub(crate) fn generated(id: &str) -> bool {
     id.starts_with("local/") || declaration(id).is_some()

@@ -76,7 +76,9 @@ pub(super) fn check(
         reject_if!(!app_code::uses_any(app, plan) =>
             "APK packed {LIB} without used compiled app code (violates P9)");
         let config = super::app_config(app)?;
-        reject_if!(exact_library_build::services_need(app, &config).sockets != installs_sockets =>
+        let services =
+            exact_library_build::services_need(app, &config, exact_library_build::Host::Android);
+        reject_if!(services.sockets != installs_sockets =>
             "{SOCKETS_INSTALL} in DEX disagrees with the WebSockets of the compiled app code. Rebuild the APK.");
     }
     reject_if!(!dex.contains(NATIVE_CLASS) =>
@@ -97,15 +99,16 @@ pub(super) fn check(
 
     let sources = match options.app_dir.as_deref() {
         Some(app) => {
-            if app_code::detect_all(app)
-                .ok()
-                .is_some_and(|v| v.iter().any(|(l, _)| *l == app_code::Language::Kotlin))
-            {
-                for keep in [
-                    "exact.app.JniBridge",
-                    "exact.app.JniSession",
-                    "ExactAppEntry",
-                ] {
+            let entries: Vec<_> = app_code::detect_all_for(app, app_code::Host::Android)?
+                .into_iter()
+                .filter(|(l, _)| *l == app_code::Language::Kotlin)
+                .map(|(_, source)| exact_library_build::kotlin_entry_class(&source))
+                .collect();
+            if !entries.is_empty() {
+                for keep in ["exact.app.JniBridge", "exact.app.JniSession"]
+                    .into_iter()
+                    .chain(entries.iter().map(String::as_str))
+                {
                     reject_if!(!dex.contains(keep) =>
                         "APK with app.kt is missing R8-kept class `{keep}` in DEX");
                 }
@@ -398,7 +401,7 @@ pub(super) fn check_services(
 ) -> Result<String> {
     let need = match (manifest, app) {
         (Some(manifest), Some(app)) => Some(if app_code::present(app) {
-            exact_library_build::services_need(app, manifest)
+            exact_library_build::services_need(app, manifest, exact_library_build::Host::Android)
         } else {
             Default::default()
         }),

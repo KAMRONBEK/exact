@@ -149,6 +149,7 @@ pub(super) fn compile_loaded_once(
     }
     // Manifest admission knows the requested host even when checking all platform branches.
     let requested_host = host.or(cx.page_target.as_deref());
+    let app_host = exact_library_build::Host::for_target(requested_host);
     if let Err(error) = manifest.check_sockets(&file, requested_host, sources.allow_web_options) {
         return Err(vec![sources.resolve(error.into())]);
     }
@@ -545,6 +546,7 @@ pub(super) fn compile_loaded_once(
             plan,
             manifest,
             &sources,
+            app_host,
             if account { account_actor } else { device_actor },
         )
     };

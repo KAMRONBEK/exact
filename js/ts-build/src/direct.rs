@@ -11,6 +11,125 @@ use std::fmt::Write as _;
 pub(crate) const APP_CAPABILITY: &str = "exact:app";
 pub(crate) const TABLE_CAPABILITY: &str = "exact:table";
 
+/// Bind module imports to the identifiers shared by the bytecode trailer and
+/// WebAssembly. Change only imported names, preserving aliases and re-exports.
+pub fn module_imports(source: &str) -> std::borrow::Cow<'_, str> {
+    use oxc_ast::{
+        ast::{Expression, ImportDeclarationSpecifier, Statement},
+        AstKind,
+    };
+    use oxc_span::{GetSpan, SourceType};
+    if !source.contains("exact:app/") {
+        return source.into();
+    }
+    let arena = oxc_allocator::Allocator::default();
+    let parsed = oxc_parser::Parser::new(&arena, source, SourceType::ts()).parse();
+    let mut edits = Vec::new();
+    let mut semantic = None;
+    for stmt in &parsed.program.body {
+        let mut names = Vec::new();
+        let mut namespace = None;
+        let spec = match stmt {
+            Statement::ImportDeclaration(import) => {
+                if !import.source.value.starts_with("exact:app/") {
+                    continue;
+                }
+                for row in import.specifiers.iter().flatten() {
+                    if let ImportDeclarationSpecifier::ImportSpecifier(item) = row {
+                        names.push((item.imported.span(), item.imported.name(), item.local.span));
+                    } else if let ImportDeclarationSpecifier::ImportNamespaceSpecifier(item) = row {
+                        namespace = Some(item);
+                    }
+                }
+                &import.source
+            }
+            Statement::ExportFromDeclaration(export) => {
+                for item in &export.specifiers {
+                    names.push((item.local.span(), item.local.name(), item.exported.span()));
+                }
+                &export.source
+            }
+            _ => continue,
+        };
+        let Some(package) = spec
+            .value
+            .as_str()
+            .and_then(|s| s.strip_prefix("exact:app/"))
+        else {
+            continue;
+        };
+        let Some(("local" | "@exact", slug)) = package.split_once('/') else {
+            continue;
+        };
+        if slug.is_empty()
+            || !slug
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
+        {
+            continue;
+        }
+        if let Some(item) = namespace {
+            // Only references to this import count. A parameter can have the same name.
+            let scope = semantic.get_or_insert_with(|| {
+                oxc_semantic::SemanticBuilder::new()
+                    .with_build_nodes(true)
+                    .build(&parsed.program)
+                    .semantic
+            });
+            let Some(id) = item.local.symbol_id.get() else {
+                continue;
+            };
+            let mut bindings = std::collections::BTreeMap::new();
+            for reference in scope.symbol_references(id) {
+                let node = reference.node_id();
+                let (span, name) = match scope.nodes().parent_kind(node) {
+                    AstKind::StaticMemberExpression(m) => (m.span, m.property.name.as_str()),
+                    AstKind::ComputedMemberExpression(m)
+                        if m.object.span() == scope.nodes().kind(node).span() =>
+                    {
+                        let Expression::StringLiteral(key) = &m.expression else {
+                            continue;
+                        };
+                        let Some(name) = key.value.as_str() else {
+                            continue;
+                        };
+                        (m.span, name)
+                    }
+                    _ => continue,
+                };
+                let imported = exact_js_api::direct::module_function(package, name);
+                let local = bindings.entry(imported).or_insert_with_key(|key| {
+                    let mut alias = format!("__exact{}${key}", item.span.start);
+                    while source.contains(&alias) {
+                        alias.push('$');
+                    }
+                    alias
+                });
+                edits.push((span, local.clone()));
+            }
+            let imports = bindings
+                .into_iter()
+                .map(|(name, alias)| format!("{name} as {alias}"))
+                .collect::<Vec<_>>();
+            edits.push((item.span, format!("{{ {} }}", imports.join(", "))));
+        }
+        for (span, name, alias) in names {
+            let mut binding = exact_js_api::direct::module_function(package, name.as_str());
+            if span == alias {
+                write!(binding, " as {}", span.source_text(source)).unwrap();
+            }
+            edits.push((span, binding));
+        }
+        edits.push((spec.span, "\"exact:app\"".to_owned()));
+    }
+    let mut output = source.to_owned();
+    edits.sort_by_key(|(span, _)| span.start);
+    for (span, value) in edits.into_iter().rev() {
+        output.replace_range(span.start as usize..span.end as usize, &value);
+    }
+    output.into()
+}
+
 /// Direct functions and flat Contract tables available to `app.ts` during compilation.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct DirectSurface {
@@ -257,6 +376,34 @@ mod tests {
             &Reservations::default(),
             surface,
         )
+    }
+
+    #[test]
+    fn direct_imports_bind_the_same_name_from_two_modules() {
+        let dir = temp_app(
+            "modules",
+            r#"import { score as hand } from "exact:app/local/hand";
+import { score as deck } from "exact:app/local/deck";
+export function score(): number { return hand() + deck(); }
+"#,
+        );
+        let surface = DirectSurface {
+            tables: vec![],
+            functions: ["$local$deck$score", "$local$hand$score"]
+                .map(|name| DirectFunction {
+                    name: name.into(),
+                    params: vec![],
+                    ret: DirectReturn::Number,
+                })
+                .to_vec(),
+        };
+        let ibc = compile(&dir, Some(&surface)).unwrap();
+        let payload = exact_js_api::CompiledModule::payload(&ibc).unwrap();
+        let pos = payload.windows(4).rposition(|w| w == b"XD01").unwrap();
+        let grants = StatelessGrants::decode(&payload[pos..]).unwrap();
+        let trailer = DirectTrailer::decode(&grants.direct).unwrap();
+        assert_eq!(trailer.functions, surface.functions);
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

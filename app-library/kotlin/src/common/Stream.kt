@@ -129,6 +129,7 @@ internal class EveryChannel<T>(
     private val callId: Long,
     private val shared: SharedState,
     private val capacity: Int,
+    private val recent: Boolean,
     private val encode: (T) -> StreamSampleWire,
 ) : AnyStreamSource {
     private val sync = PlatformConditionLock()
@@ -148,12 +149,14 @@ internal class EveryChannel<T>(
         val res = sync.withLock {
             if (closedByHost || closedBySender) {
                 StreamTrySendResult.CLOSED
-            } else if (queue.size >= capacity || credits <= 0) {
+            } else if (!recent && (queue.size >= capacity || credits <= 0)) {
                 StreamTrySendResult.FULL
             } else {
+                // A replaceable sample spends its credit only at delivery.
+                if (queue.size == capacity) queue.removeFirst()
                 queue.addLast(value)
-                credits--
-                if (!notified) {
+                if (!recent) credits--
+                if (!notified && (!recent || credits > 0)) {
                     notified = true
                     shouldWake = true
                 }
@@ -164,7 +167,14 @@ internal class EveryChannel<T>(
         return res
     }
 
+    private fun sendRecent(value: T) {
+        if (trySend(value) == StreamTrySendResult.CLOSED) {
+            throw ExactError.code("E_CLOSED", "the stream closed")
+        }
+    }
+
     suspend fun sendAsync(rt: Runtime, callId: Long, value: T) {
+        if (recent) return sendRecent(value)
         while (true) {
             var shouldWake = false
             var waiter: Waiter<Unit>? = null
@@ -205,6 +215,7 @@ internal class EveryChannel<T>(
     }
 
     fun sendBlocking(value: T) {
+        if (recent) return sendRecent(value)
         if (shared.isOnTurnThread()) {
             throw ExactError.code(
                 "E_WOULD_DEADLOCK",
@@ -264,16 +275,21 @@ internal class EveryChannel<T>(
 
     override fun grantDemand(credits: Int) {
         if (credits <= 0) return
+        var shouldWake = false
         var toWake: List<Waiter<Unit>> = emptyList()
         sync.withLock {
-            if (closedByHost || closedBySender) return
+            if (closedByHost || (closedBySender && queue.isEmpty())) return
             this.credits = (this.credits + credits).coerceAtMost(capacity)
-            if (this.credits > 0 && queue.size < capacity) {
+            if (recent && !notified && queue.isNotEmpty()) {
+                notified = true
+                shouldWake = true
+            } else if (this.credits > 0 && queue.size < capacity) {
                 toWake = asyncWaiters.values.toList()
                 asyncWaiters.clear()
                 sync.signalAll()
             }
         }
+        if (shouldWake) shared.wakeStream(callId)
         for (w in toWake) w.resolve(Result.success(Unit))
     }
 
@@ -284,11 +300,12 @@ internal class EveryChannel<T>(
         sync.withLock {
             notified = false
             if (closedByHost) return false
-            while (queue.isNotEmpty()) {
+            while (queue.isNotEmpty() && (!recent || credits > 0)) {
                 batch.add(queue.removeFirst())
+                if (recent) credits--
             }
             if (closedBySender) {
-                ended = true
+                ended = queue.isEmpty()
             } else if (credits > 0 && queue.size < capacity && asyncWaiters.isNotEmpty()) {
                 toWake = asyncWaiters.values.toList()
                 asyncWaiters.clear()
@@ -390,12 +407,13 @@ class EveryStream<T> internal constructor(
         /** Opens an every-value stream for the active source call (called by generated `ExactEntry`). */
         suspend fun <T> openForCurrentCall(
             capacity: Int = DEFAULT_EVERY_STREAM_CAPACITY,
+            recent: Boolean = false,
             encode: (T) -> StreamSampleWire,
         ): EveryStream<T> {
             val ctx = currentCallContext()
             val rootId = ctx.runtime.rootCallIdOf(ctx.callId)
             val cap = capacity.coerceAtLeast(1)
-            val ch = EveryChannel(rootId, ctx.runtime.shared, cap, encode)
+            val ch = EveryChannel(rootId, ctx.runtime.shared, cap, recent, encode)
             ctx.runtime.openStream(rootId, Abi.STREAM_EVERY, cap, ch)
             return EveryStream(ctx.runtime, ch)
         }

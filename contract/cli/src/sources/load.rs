@@ -91,15 +91,6 @@ impl Loader<'_, '_> {
         }
     }
 
-    pub(super) fn selected_entry(&self, file: &File) -> Option<File> {
-        // A session without a host or a target answers `exactPage().platform` as the web.
-        let hostless = self.cx.hostless.then_some("web");
-        let target = self.cx.page_target.as_deref().or(hostless)?;
-        let manifest = self.sources.manifest.as_ref();
-        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
-        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
-    }
-
     pub(super) fn load_inputs(&mut self) -> Result<(), Vec<CompileError>> {
         self.load_implicit_packages()?;
         self.load_api_bases()?;

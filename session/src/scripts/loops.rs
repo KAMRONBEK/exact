@@ -31,16 +31,33 @@ pub(crate) fn streams(plan: &exact_plan::Plan) -> Streams {
 pub(crate) struct Fixture {
     pub events: Arc<[(u32, StreamEvent)]>,
     shape: Shape,
+    pub library: Option<exact_plan::TypesId>,
 }
 
 /// The fixtures by the source of the stream.
-pub(crate) fn fixtures(plan: &exact_plan::Plan) -> Result<HashMap<String, Fixture>, String> {
+pub(crate) fn fixtures(
+    plan: &exact_plan::Plan,
+    compiled: &std::collections::BTreeSet<String>,
+) -> Result<HashMap<String, Fixture>, String> {
     crate::test_faults::module_streams(plan)
-        .map(|m| {
-            let source = plan.source(m.source);
+        .map(|m| plan.source(m.source))
+        .chain(plan.sources.iter().filter(|s| {
+            let name = plan.str(s.name);
+            name.contains('/') && compiled.contains(name)
+        }))
+        .map(|source| {
             let shape = Shape::from_plan(plan, source.ty)?;
             let events = Arc::default();
-            Ok((plan.str(source.name).into(), Fixture { events, shape }))
+            let name = plan.str(source.name);
+            let library = compiled.contains(name).then_some(source.ty);
+            Ok((
+                name.into(),
+                Fixture {
+                    events,
+                    shape,
+                    library,
+                },
+            ))
         })
         .collect()
 }
@@ -177,6 +194,7 @@ struct Reading {
     id: u64,
     source: String,
     fixture: Option<Fixture>,
+    library: Option<Library>,
     start: f64,
     next: usize,
     /// The request that waits for an event.
@@ -184,6 +202,13 @@ struct Reading {
 }
 
 impl Reading {
+    fn reply(&mut self, reply: Sample) -> Next {
+        match self.asked.take().unwrap() {
+            (_, Some(op)) => Next::Actor(op, reply),
+            (request, None) => Next::Reply(request, reply),
+        }
+    }
+
     fn due(&self) -> Option<f64> {
         self.asked.as_ref()?;
         let (at, _) = self.fixture.as_ref()?.events.get(self.next)?;
@@ -214,10 +239,18 @@ impl Loops {
     ) {
         match ask {
             Ask::Open {
-                request, source, ..
+                request,
+                source,
+                args,
             } => {
                 let fixture = faults.and_then(|f| f.lock().loops.get(&source).cloned());
+                let library = fixture.as_ref().and_then(|f| f.library).map(|ty| Library {
+                    args: Some(args),
+                    ty,
+                    samples: Arc::default(),
+                });
                 self.readings.push(Reading {
+                    library,
                     id: request,
                     source,
                     fixture,
@@ -243,13 +276,22 @@ impl Loops {
 
     /// Give the function the first event that is due at `now`.
     pub fn deliver(&mut self, now: f64, faults: Option<&Faults>) -> Option<Next> {
+        for reading in &mut self.readings {
+            if let Some(library) = &reading.library {
+                if reading.asked.is_some() {
+                    let sample = library.samples.lock().unwrap().pop_front();
+                    if let Some(reply) = sample {
+                        return Some(reading.reply(reply));
+                    }
+                }
+            }
+        }
         let due = |r: &Reading| r.due().filter(|at| *at <= now);
         let mut waiting: Vec<_> = (self.readings.iter_mut())
             .filter_map(|r| Some((due(r)?, r)))
             .collect();
         waiting.sort_by(|a, b| a.0.total_cmp(&b.0));
         let (_, reading) = waiting.into_iter().next()?;
-        let (request, actor) = reading.asked.take()?;
         let fixture = reading.fixture.as_ref()?;
         let (_, event) = &fixture.events[reading.next];
         reading.next += 1;
@@ -275,10 +317,7 @@ impl Loops {
                 Err(failure(INTERRUPTED))
             }
         };
-        Some(match actor {
-            Some(op) => Next::Actor(op, reply),
-            None => Next::Reply(request, reply),
-        })
+        Some(reading.reply(reply))
     }
 
     /// Whether the function failed because the test broke one of its streams.
@@ -295,4 +334,84 @@ pub(super) fn endless(source: &str, faults: Option<&Faults>) -> Reply {
         faults.lock().error(format!("{source}: {why}"));
     }
     failed(source, why)
+}
+
+type Sample = Result<Vec<u8>, CallFailure>;
+type Samples = std::sync::Mutex<std::collections::VecDeque<Sample>>;
+
+struct Library {
+    args: Option<Vec<u8>>,
+    ty: exact_plan::TypesId,
+    samples: Arc<Samples>,
+}
+
+/// The loop owns the subscription. Dropping it also retires the library call,
+/// even when the enclosing function continues to run.
+#[derive(Clone)]
+pub(crate) struct Reader {
+    ty: exact_plan::TypesId,
+    samples: std::sync::Weak<Samples>,
+}
+
+impl Reader {
+    pub fn live(&self) -> bool {
+        self.samples.strong_count() != 0
+    }
+
+    pub fn send(&self, action: crate::libraries::StreamAction, plan: &exact_plan::Plan) {
+        use crate::libraries::StreamAction;
+        use base64::Engine as _;
+        let Some(samples) = self.samples.upgrade() else {
+            return;
+        };
+        let value = match action {
+            StreamAction::Opened { .. } => return,
+            StreamAction::Value { bytes, .. } => Value::from_bytes(&bytes)
+                .map(Some)
+                .map_err(|e| e.to_string()),
+            StreamAction::Table { table, .. } => {
+                exact_slab::decode_table(plan, self.ty, table.as_slice(), None)
+            }
+            StreamAction::RawBytes { bytes, .. } => Ok(Some(Value::str(
+                &base64::engine::general_purpose::STANDARD.encode(bytes.as_slice()),
+            ))),
+            StreamAction::Failed(error) => {
+                samples.lock().unwrap().push_back(Err(error));
+                return;
+            }
+            StreamAction::Ended => Ok(None),
+        };
+        let reply = value
+            .map(|v| Value::list(v.into_iter().collect()).to_bytes())
+            .map_err(|why| CallFailure::new(CallFailureKind::Unavailable, why));
+        samples.lock().unwrap().push_back(reply);
+    }
+}
+
+impl super::Scripts {
+    pub(crate) fn open_streams(
+        &mut self,
+        mut open: impl FnMut(super::Issued, String, Vec<u8>, Reader),
+    ) {
+        let shared = self
+            .actor
+            .streams
+            .iter_mut()
+            .filter_map(|(calls, loops)| Some((calls.first()?, loops)));
+        let functions = self.loops.values_mut().map(|(call, loops)| (&*call, loops));
+        for (call, streams) in functions.chain(shared) {
+            for reading in &mut streams.readings {
+                let Some(library) = &mut reading.library else {
+                    continue;
+                };
+                if let Some(args) = library.args.take() {
+                    let reader = Reader {
+                        ty: library.ty,
+                        samples: Arc::downgrade(&library.samples),
+                    };
+                    open(call.issued.clone(), reading.source.clone(), args, reader);
+                }
+            }
+        }
+    }
 }

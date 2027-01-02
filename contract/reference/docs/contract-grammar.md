@@ -455,10 +455,9 @@ A child that also owns a data resource or a task has fewer places:
 - With a task, use the child at a fixed place, under an `if`, in a
   `match` arm other than `some` and `none`, or in a tab panel as described
   below.
-- On a page that an `outlet` shows, the route's own component can own a task if
-  it declares a `state` and the task has no scheduling option, such as `wait=`.
+- On a page that an `outlet` shows, the route's own component can own a task.
   Outside a tab panel, a child on that page can do the same if it has its own
-  state and no mutation or data resource.
+  state, no mutation or data resource and no scheduling option, such as `wait=`.
 - The web and tvOS refuse a task on a page. There, keep the task and its state
   in the root, share the state with `provide` and read it on the page with
   `inject`.

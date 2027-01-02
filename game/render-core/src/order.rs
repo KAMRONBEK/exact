@@ -2,8 +2,8 @@
 //! record added, removed or moved rewrites a chunk and not the list.
 //!
 //! A chunk owns [`CHUNK`] consecutive entries of its producer's order buffer, and
-//! holds its records' indexes from the first of them. A list is its chunks in
-//! order; it is drawn one draw a chunk, whose instances are the chunk's entries.
+//! holds its records' indexes from the first of them. Draws follow list order,
+//! which can differ from the physical order of the chunks.
 
 use crate::mirror::Mirror;
 use exact_game_core::data::KeySet;
@@ -348,11 +348,10 @@ impl List {
         })
     }
 
-    /// The instances that draw the records whose keys are in `keys`: one span a
-    /// chunk, in order.
-    pub fn spans(&self, keys: &Range<u64>) -> Vec<(u32, u32)> {
+    /// Instances in key order. Keep chunk boundaries when a later step uses them.
+    pub fn spans(&self, keys: &Range<u64>, join: bool) -> Vec<(u32, u32)> {
         let first = self.first_chunk(keys.start);
-        let mut spans = Vec::new();
+        let mut spans: Vec<(u32, u32)> = Vec::new();
         for chunk in &self.chunks[first..] {
             self.planning_step();
             if chunk.entries[0].0 .0 >= keys.end {
@@ -361,7 +360,11 @@ impl List {
             let start = self.lower_bound(chunk, keys.start) as u32;
             let end = self.lower_bound(chunk, keys.end) as u32;
             if start < end {
-                spans.push((chunk.id * CHUNK + start, chunk.id * CHUNK + end));
+                let base = chunk.id * CHUNK;
+                match spans.last_mut() {
+                    Some((_, tail)) if join && *tail == base + start => *tail = base + end,
+                    _ => spans.push((base + start, base + end)),
+                }
             }
         }
         spans

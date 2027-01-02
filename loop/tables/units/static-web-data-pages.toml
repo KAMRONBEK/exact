@@ -8,6 +8,8 @@ gate = true
 package = "exact-static-web"
 
 paths = [
+  "app-library/web/worker_page.mjs.in",
+  "app-library/web/turn_worker.mjs",
     "semantics/corpus/actions/assets/tick.wav",
   "semantics/corpus/routes/binding-trap.contract",
   "web/src/static_pages.rs",

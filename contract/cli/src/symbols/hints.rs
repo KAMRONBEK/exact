@@ -50,7 +50,7 @@ fn task_call(file: &File, span: Span) -> Option<RelatedLocation> {
     let child = file
         .components
         .iter()
-        .find(|c| c.tasks.iter().any(|task| task.span == span) && c.supports_frame_tasks(true))?;
+        .find(|c| c.tasks.iter().any(|task| task.span == span))?;
     let mut calls = file.components.iter().flat_map(|parent| {
         Node::walk(&parent.view).filter_map(move |node| match node {
             Node::Use { name, span, .. } if name == &child.name => Some(*span),

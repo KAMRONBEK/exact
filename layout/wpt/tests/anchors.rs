@@ -1,4 +1,4 @@
-//! Static, named anchor-size() declarations (CSS Anchor Positioning 1 §5.1).
+//! Static, named anchor queries (CSS Anchor Positioning 1).
 use crate::{
     css::space,
     document::{Document, MAX_VISITS},
@@ -8,7 +8,7 @@ use crate::{
     runner, values,
 };
 use exact_layout::*;
-use exact_layout_block::anchor::{AnchorAxis, AnchorSizes};
+use exact_layout_block::anchor::{AnchorAxis, AnchorSide, AnchorSizes, InsetEdge};
 use std::collections::BTreeMap;
 
 fn dashed(name: &str) -> bool {
@@ -28,7 +28,7 @@ enum Longhand {
     Size(usize),
     Minimum(usize),
     Maximum(usize),
-    Inset(usize),
+    Inset(InsetEdge),
     Margin(usize),
 }
 
@@ -44,10 +44,10 @@ impl Longhand {
             "min-height" => (Self::Minimum(height), Height),
             "max-width" => (Self::Maximum(width), Width),
             "max-height" => (Self::Maximum(height), Height),
-            "top" => (Self::Inset(0), Height),
-            "right" => (Self::Inset(1), Width),
-            "bottom" => (Self::Inset(2), Height),
-            "left" => (Self::Inset(3), Width),
+            "top" => (Self::Inset(InsetEdge::Top), Height),
+            "right" => (Self::Inset(InsetEdge::Right), Width),
+            "bottom" => (Self::Inset(InsetEdge::Bottom), Height),
+            "left" => (Self::Inset(InsetEdge::Left), Width),
             "margin-top" => (Self::Margin(0), Height),
             "margin-right" => (Self::Margin(1), Width),
             "margin-bottom" => (Self::Margin(2), Height),
@@ -61,26 +61,46 @@ impl Longhand {
             Self::Size(axis) => &mut style.size[axis],
             Self::Minimum(axis) => &mut style.min_size[axis],
             Self::Maximum(axis) => &mut style.max_size[axis],
-            Self::Inset(edge) => &mut style.inset[edge],
+            Self::Inset(edge) => &mut style.inset[edge as usize],
             Self::Margin(edge) => &mut style.margin[edge],
         };
         *slot = LengthValue::Px(px);
     }
 }
 
+enum Measurement {
+    Size(Longhand, AnchorAxis),
+    Inset(InsetEdge, AnchorSide),
+}
+
 struct Query {
     name: String,
-    axis: AnchorAxis,
     fallback: Option<f32>,
-    property: Longhand,
+    measurement: Measurement,
+}
+
+fn side(word: &str) -> Option<AnchorSide> {
+    Some(match word {
+        "left" => AnchorSide::Edge(InsetEdge::Left),
+        "right" => AnchorSide::Edge(InsetEdge::Right),
+        "top" => AnchorSide::Edge(InsetEdge::Top),
+        "bottom" => AnchorSide::Edge(InsetEdge::Bottom),
+        "center" => AnchorSide::Center,
+        _ => {
+            let (_, "%") = values::dimension(word)? else {
+                return None;
+            };
+            AnchorSide::Percentage(word.strip_suffix('%')?.parse().ok()?)
+        }
+    })
 }
 
 fn query(property: &str, value: &str, writing: Writing) -> Option<Query> {
     let (property, implicit) = Longhand::parse(property, writing)?;
-    let body = value.strip_prefix("anchor-size(")?.strip_suffix(')')?;
+    let (function, body) = value.strip_suffix(')')?.split_once('(')?;
     let (args, fallback) = if let Some((args, other)) = body.split_once(',') {
         let (n, unit) = values::dimension(other.trim_matches(space))?;
-        if n < 0. || unit != "px" {
+        if unit != "px" || (n < 0. && function == "anchor-size") {
             return None;
         }
         (args, Some(n))
@@ -89,27 +109,59 @@ fn query(property: &str, value: &str, writing: Writing) -> Option<Query> {
     };
     let mut words = args.split(space).filter(|part| !part.is_empty());
     let name = words.next()?;
-    let axis = match words.next() {
-        None => implicit,
-        Some("width") => AnchorAxis::Width,
-        Some("height") => AnchorAxis::Height,
-        Some("inline") => AnchorAxis::Inline,
-        Some("block") => AnchorAxis::Block,
-        Some("self-inline") => AnchorAxis::SelfInline,
-        Some("self-block") => AnchorAxis::SelfBlock,
+    let measurement = match (function, property) {
+        ("anchor", Longhand::Inset(edge)) => Measurement::Inset(edge, side(words.next()?)?),
+        ("anchor-size", property) => Measurement::Size(
+            property,
+            match words.next() {
+                None => implicit,
+                Some("width") => AnchorAxis::Width,
+                Some("height") => AnchorAxis::Height,
+                Some("inline") => AnchorAxis::Inline,
+                Some("block") => AnchorAxis::Block,
+                Some("self-inline") => AnchorAxis::SelfInline,
+                Some("self-block") => AnchorAxis::SelfBlock,
+                _ => return None,
+            },
+        ),
         _ => return None,
     };
     (dashed(name) && words.next().is_none()).then(|| Query {
         name: name.into(),
-        property,
-        axis,
+        measurement,
         fallback,
     })
+}
+
+pub fn handles(property: &str, value: &str) -> bool {
+    matches!(property, "anchor-name" | "transform")
+        || value.starts_with("anchor-size(")
+        || value.starts_with("anchor(")
+}
+
+pub fn refusal(value: &str) -> &'static str {
+    if value.starts_with("anchor(") {
+        "anchor inset"
+    } else {
+        "anchor size"
+    }
 }
 
 // A dashed identifier is case-sensitive. Validate it before value folding
 // or comparison of declaration priorities.
 pub fn declaration(property: &str, value: &str) -> Result<String, String> {
+    if property == "transform" {
+        let (x, y) = value
+            .strip_prefix("translate(")
+            .and_then(|s| s.strip_suffix(')'))
+            .and_then(|s| s.split_once(','))
+            .ok_or("property transform")?;
+        return [x, y]
+            .iter()
+            .all(|v| matches!(v.trim_matches(space), "0" | "0px"))
+            .then(|| value.to_owned())
+            .ok_or_else(|| "property transform".into());
+    }
     if property == "anchor-name" {
         return (value == "none" || names(value).all(dashed))
             .then(|| value.to_owned())
@@ -123,7 +175,7 @@ pub fn declaration(property: &str, value: &str) -> Result<String, String> {
     };
     let writing = Writing::default();
     let physical = values::physical(property, writing);
-    query(physical.as_deref().unwrap_or(property), &value, writing).ok_or("anchor size")?;
+    query(physical.as_deref().unwrap_or(property), &value, writing).ok_or(refusal(&value))?;
     Ok(value)
 }
 
@@ -131,6 +183,7 @@ pub fn declaration(property: &str, value: &str) -> Result<String, String> {
 pub struct Queries {
     names: BTreeMap<String, Vec<usize>>,
     targets: BTreeMap<usize, Vec<Query>>,
+    pub identity_transforms: Vec<usize>,
 }
 
 fn validate_containers(doc: &Document<'_>, computed: &[Computed]) -> Result<(), String> {
@@ -195,7 +248,7 @@ impl Queries {
             self.targets
                 .entry(index)
                 .or_default()
-                .push(query(property, value, writing).ok_or("anchor size")?);
+                .push(query(property, value, writing).ok_or(refusal(value))?);
         }
         Ok(())
     }
@@ -247,7 +300,8 @@ impl Queries {
         laid: &mut LaidOut,
         nodes: &[NodeKey],
     ) -> Result<Result<(), LayoutRefusal>, String> {
-        let scope = AnchorSizes::from_layout(&laid.job)?;
+        let scope = AnchorSizes::from_layout(&laid.job)?
+            .with_identity_transforms(self.identity_transforms.iter().map(|&i| nodes[i]))?;
         let named: BTreeMap<_, Vec<_>> = self
             .names
             .into_iter()
@@ -259,7 +313,16 @@ impl Queries {
             let mut style = laid.job.tree().style(target).clone();
             for q in queries {
                 let candidates = named.get(&q.name).map(Vec::as_slice).unwrap_or_default();
-                let value = match scope.resolve(target, candidates, q.axis)? {
+                let (property, measured) = match q.measurement {
+                    Measurement::Size(property, axis) => {
+                        (property, scope.resolve(target, candidates, axis)?)
+                    }
+                    Measurement::Inset(edge, side) => (
+                        Longhand::Inset(edge),
+                        scope.resolve_inset(target, candidates, edge, side)?,
+                    ),
+                };
+                let value = match measured {
                     Some(size) => {
                         let px = size.to_f64() as f32;
                         if f64::from(px) != size.to_f64() {
@@ -272,7 +335,7 @@ impl Queries {
                         None => continue,
                     },
                 };
-                q.property.set(&mut style, value);
+                property.set(&mut style, value);
             }
             if style != *laid.job.tree().style(target) {
                 updates.push((target, style));

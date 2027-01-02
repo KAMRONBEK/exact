@@ -20,6 +20,7 @@ paths = [
     "contract/reference/docs/patterns/dashboard/chart",
     "contract/reference/docs/patterns/dashboard/parts.contract",
     "contract/cli/tests/it/child_state_lifetime/keyed-editor.contract",
+    "contract/cli/tests/it/child_state_lifetime/keyed-feed.contract",
     "contract/cli/tests/it/child_state_lifetime/parent-editor.contract",
     "contract/cli/tests/it/child_state_lifetime/preview.contract",
     "contract/tests/fixtures/editor-steps.contract",

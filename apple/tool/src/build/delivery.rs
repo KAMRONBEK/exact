@@ -263,8 +263,13 @@ fn source_needs(
 ) -> Result<std::collections::BTreeSet<String>> {
     let mut needs = ios_needs(plan);
     if app_code {
-        let digest = super::app_code::delivery_digest(app_dir, plan, &manifest.json)
-            .map_err(Failure::check)?;
+        let digest = super::app_code::delivery_digest(
+            app_dir,
+            exact_library_build::Host::Ios,
+            plan,
+            &manifest.json,
+        )
+        .map_err(Failure::check)?;
         needs.extend(digest.map(|value| format!("{}{value}", exact_delivery::IOS_APP_CODE)));
     }
     let worlds = publication::worlds(&manifest.json)?;

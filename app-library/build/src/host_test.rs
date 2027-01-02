@@ -37,18 +37,27 @@ pub fn build_host_libraries(
         return Err(format!("no compiled app code file in {}", app.display()));
     }
     let work = check_work_dir(app);
-    let lock = lock_work(&work)?;
+    let _lock = lock_work(&work)?;
     let target = host_target();
-    let app_canon = app.canonicalize().unwrap_or_else(|_| app.to_path_buf());
+
     let ext = Path::new(CrateType::Cdylib.artifact(&target))
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("so");
 
     let mut results = Vec::with_capacity(langs.len());
-    for (lang, source) in langs {
-        let source_canon = source.canonicalize().unwrap_or(source);
-        let cache_dir = work.join("host-test").join(lang.id());
+    let symbols = crate::entry_symbols(&langs.iter().map(|(lang, _)| *lang).collect::<Vec<_>>());
+    for ((lang, source), symbol) in langs.into_iter().zip(symbols) {
+        let entry = if lang == Language::Swift {
+            &symbol
+        } else {
+            lang.entry_symbol()
+        };
+        let cache_dir = work
+            .join("host-test")
+            .join(source.strip_prefix(app).unwrap());
+        let source_canon = source.canonicalize().unwrap_or_else(|_| source.clone());
+        let app_canon = source_canon.parent().unwrap().to_path_buf();
         let stamp_path = cache_dir.join("stamp.txt");
         let deps_path = cache_dir.join("deps.txt");
         let prefix = format!("libexact_app_{}-", lang.id());
@@ -94,7 +103,10 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
                 })?;
-                Some(swift::swift_types_for(&app_canon, plans, &target)?)
+                Some(format!(
+                    "{entry}\n{}",
+                    swift::swift_types_for(&app_canon, plans, &target)?
+                ))
             }
             Language::Kotlin => {
                 let plans = plans.ok_or_else(|| {
@@ -141,7 +153,7 @@ pub fn build_host_libraries(
             env: &[],
             plans,
         }
-        .build_lang_with_lock(lang, false, &lock)?;
+        .for_source(&source, |pkg| pkg.build_entry(lang, &source, false, entry))?;
 
         fs::create_dir_all(&cache_dir).map_err(|e| format!("{}: {e}", cache_dir.display()))?;
         let mut deps: Vec<PathBuf> = built
@@ -227,13 +239,17 @@ fn compute_stamp(
     types_src: Option<&str>,
     deps: &[PathBuf],
 ) -> Result<String, String> {
-    let mut extra = vec!["host-test-v2", lang.id(), target];
+    let mut extra = vec!["host-test-v3", lang.id(), target];
     if let Some(types) = types_src {
         extra.push(types);
     }
     let mut content = vec![source.to_path_buf()];
+    let manifest = code_config::manifest_path(app);
+    if manifest.is_file() {
+        content.push(manifest);
+    }
     if lang == Language::Rust {
-        let author = cargo_toml::load(app)?;
+        let author = cargo_toml::load(source.parent().unwrap_or(app))?;
         content.extend(author.files);
     } else if lang == Language::C {
         let cfg = code_config::load(app, "c", target)?;

@@ -37,6 +37,8 @@ mod flex_bases;
 mod flex_in_flex;
 #[path = "cold_and_general/flex_order.rs"]
 mod flex_order;
+#[path = "cold_and_general/flex_over_ratio.rs"]
+mod flex_over_ratio;
 #[path = "cold_and_general/floats.rs"]
 mod floats;
 #[path = "cold_and_general/grid_heights.rs"]
@@ -180,7 +182,7 @@ impl MeasureLeaf for ShrinkingLine {
 }
 
 /// Two words of 40, the second in a font whose line is 24 high with its baseline at 20. A line of
-/// the first alone is 16 high with its baseline at 12.
+/// the first alone is 16 high with its baseline at 12. The baseline stays in the box.
 struct FallbackWord;
 impl MeasureLeaf for FallbackWord {
     fn natural_block_is_final(&self) -> bool {
@@ -195,7 +197,7 @@ impl MeasureLeaf for FallbackWord {
         };
         let mut metrics = LeafMetrics::fixed([width, known[1].unwrap_or(units(natural))]);
         metrics.contributions[1] = MinMaxSizes::fixed(units(natural));
-        metrics.baseline = Some(units(baseline));
+        metrics.baseline = Some(units(baseline).min(known[1].unwrap_or(units(natural))));
         metrics.widest_line = units(if natural == 40 { 40 } else { 80 });
         if known[0].is_none() {
             metrics.contributions[0].min_content = units(40);

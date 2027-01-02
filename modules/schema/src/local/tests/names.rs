@@ -98,7 +98,7 @@ fn each_language_declares_the_string_ids_its_bindings_name() {
         assert!(!files[0].content.contains("ExactId_Book"));
         assert!(files[1].content.contains(ty));
     }
-    let rust = codegen::generate_rust_provider(&schema, Target::Ios).unwrap();
+    let rust = codegen::generate_linux(&schema).unwrap();
     assert!(rust.contains("pub struct ExactId_Card(pub String);"));
     assert!(rust.contains("Option<Vec<ExactId_Card>>") && !rust.contains("ExactId_Book"));
     // TypeScript declares every record, so it needs the IDs of each.

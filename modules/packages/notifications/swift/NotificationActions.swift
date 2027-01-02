@@ -123,10 +123,6 @@ func prepareActions(
   _ context: CallContext
 ) throws -> PrepareReminder? {
   guard let actions = args.actions, !actions.isEmpty else { return nil }
-  guard args.at == nil, args.daily == nil, args.tapUrl == nil else {
-    throw ModuleCallError.invalidArgument(
-      field: "actions", detail: "Omit at, daily and tapUrl for a reminder with actions.")
-  }
   let category = try NotificationAction.category(
     actions.map {
       NotificationAction(

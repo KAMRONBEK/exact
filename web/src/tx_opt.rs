@@ -96,10 +96,9 @@ pub(crate) fn no_delivery_routed(plan: &Plan, development: bool, cold: bool) -> 
         && !crate::window_mode::repaints(plan)
 }
 
-/// True when the cold view of `plan` (under `plan.facts.route_arms`) carries at least one
-/// non-navigation interactive handler (press, input, change, submit, etc.).
-pub(crate) fn has_cold_interactive_handlers(plan: &Plan) -> bool {
-    plan.nodes.iter().any(|node| {
+/// The first node in the selected cold view with a handler other than navigation.
+pub(crate) fn cold_interactive_handler(plan: &Plan) -> Option<usize> {
+    plan.nodes.iter().position(|node| {
         plan.events(&node)
             .any(|event| event != exact_plan::EventKind::Navigate)
             && crate::regions::included(plan, node.parent, node.arm)

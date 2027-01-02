@@ -350,6 +350,9 @@ pub(super) fn open(
         let tuple = crate::mode::words(plan, runner.view_tuple_at(node.id)).join(" ");
         attrs.push_str(&format!(" data-exact-mode=\"{}\"", escape(&tuple)));
     }
+    if tag == "dialog" && styles::alert_inherits_scheme(plan, site.0 as usize) == Some(true) {
+        attrs.push_str(" data-exact-inherit");
+    }
     let role = node.props.str(PropId::AccessibilityRole);
     nodes::input_attributes(plan, site, tag, role, |name, value| {
         attrs.push_str(&format!(r#" {name}="{value}""#));

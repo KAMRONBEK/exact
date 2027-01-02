@@ -333,7 +333,7 @@ fn dev_preview_infers_omitted_action_after_module_resolution() {
     fs::create_dir_all(&module).unwrap();
     fs::write(
         module.join("module.contract"),
-        include_str!("../../../../../apps/shop/modules/item-code/module.contract"),
+        include_str!("../../../../tests/fixtures/item-code/module.contract"),
     )
     .unwrap();
     fs::write(

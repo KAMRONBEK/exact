@@ -29,6 +29,9 @@ pub struct Game {
     /// `[package.metadata.exact.world]`.
     pub hosted_with_assets: Option<HostedWithAssets>,
     pub assets: Option<&'static [u8]>,
+    /// For a package with `models` there.
+    #[cfg(feature = "models")]
+    pub places: Option<crate::models::Places>,
 }
 
 /// The logical pixels of one line of a wheel.
@@ -78,6 +81,8 @@ pub(crate) struct Playing {
     last: WallTime,
     #[cfg(feature = "sound")]
     sound: Option<exact_game_host::MobileAudioController>,
+    #[cfg(feature = "models")]
+    pub models: crate::models::Models,
 }
 
 impl Playing {
@@ -100,6 +105,8 @@ impl Playing {
         if world.audio_output().is_some() {
             eprintln!("exact: surface {name}: This build plays no sound. Mix it with exact-game-audio-player.");
         }
+        #[cfg(feature = "models")]
+        let models = crate::models::Models::open(&mut world, game.places)?;
         Ok(Self {
             name,
             shown: true,
@@ -108,6 +115,8 @@ impl Playing {
             last: wall(),
             #[cfg(feature = "sound")]
             sound: (world.audio_output()).map(|mix| crate::sound::controller(mix, wake)),
+            #[cfg(feature = "models")]
+            models,
             world,
         })
     }

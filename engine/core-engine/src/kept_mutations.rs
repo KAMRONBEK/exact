@@ -664,10 +664,13 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             } else {
                 self.apply_kept_intents(runtime, queued, window, now);
             }
+            // The runtime's revision stands while another window still has this window's last owner.
+            let same_owners = runtime.window_owners.get(&window) == Some(&owners);
             runtime.set_window(window, owners.clone(), now);
             #[cfg(exact_servers)]
             runtime.release_rejection(window);
             if !waits
+                && same_owners
                 && self.kept_mutations.seen == Some(runtime.revision)
                 && runtime.events.get(&window).is_none_or(Vec::is_empty)
                 && self

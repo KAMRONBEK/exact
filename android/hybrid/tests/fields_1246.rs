@@ -848,10 +848,7 @@ component App
 #[cfg(all(exact_native, exact_canvas_images, exact_dynamic_colours))]
 #[test]
 fn shop_search_input_projects_exact_field_hints_over_android_wire() {
-    let shop_path = repo().join("apps/shop/app.contract");
-    let plan = contract::compile_path(&shop_path)
-        .expect("compile apps/shop")
-        .encode();
+    let plan = super::apps::plan("shop").expect("compile apps/shop");
     let mut session = Session::boot(
         &plan,
         1,

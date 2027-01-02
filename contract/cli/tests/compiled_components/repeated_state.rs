@@ -18,7 +18,7 @@ fn owns_in_fill(plan: &Plan) -> bool {
     })
 }
 
-/// `Tally` calls a component that no body can share, so each call of it is expanded.
+/// Two roots in one arm keep `Pick` and its caller `Tally` inline.
 const LEAVES: &str = r#"component Tally(name: string):
   slot
   state n = 1
@@ -32,6 +32,7 @@ const LEAVES: &str = r#"component Tally(name: string):
 component Pick(n: number):
   view:
     if n == 1:
+      text "first"
       Leaf(n=n)
     else:
       Leaf(n=n + 1)

@@ -24,7 +24,7 @@ pub(in crate::ops) fn publish(root: &Path, dir: &Path) -> Result<WindowsStart, U
     platform()?;
     let package = compile_for(root, false, true)?;
     let (exe, _) = package.host(root, package.tool(false)?, false, dir, false)?;
-    fs::write(dir.join(PACKAGE), package.bytes).map_err(|e| e.to_string())?;
+    pack(&package, root, false, &exe, dir)?;
     let calls = package.display_calls;
     Ok(Box::new(move |display| {
         let display = match display {

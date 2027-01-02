@@ -1,9 +1,6 @@
 //! Compile an app's Rust providers with the source of its host (LLP 1231.000 D29, 1271.008).
 use exact_engine_carrier::{environment, live, query_inputs, Inputs, Supply};
-use exact_module_schema::{
-    local::{self, rust::desktop::Library},
-    ModuleSchema, Target,
-};
+use exact_module_schema::{local, ModuleSchema, Target};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -48,6 +45,7 @@ pub(super) struct Stage {
     /// A packaged picture that requires a decoder in a compiled Windows library.
     pub decoder_for: Option<String>,
     pub taskbar_badge: bool,
+    pub login_item: bool,
     pub toasts: bool,
     pub toast_identity: bool,
     pub toast_activation: bool,
@@ -59,8 +57,6 @@ pub(super) struct Stage {
     pub clipboard_write_image: bool,
     pub queries: Option<(exact_engine_carrier::live::Selection, Vec<String>)>,
     originals: BTreeMap<String, PathBuf>,
-    /// The providers that the program loads, with the names of their packages.
-    pub libraries: Vec<(String, Library)>,
 }
 
 impl Stage {
@@ -106,59 +102,6 @@ impl Stage {
         let name = self.place(schema, files.into())?;
         self.originals
             .insert(format!("src/{name}/implementation.rs"), path);
-        Ok(())
-    }
-
-    /// Have the program load the provider in `rust/`, where `host` is the path of `Package`. False
-    /// if the module has a provider for `target` alone.
-    pub fn load(
-        &mut self,
-        schema: &ModuleSchema,
-        target: Target,
-        digest: &str,
-        host: &str,
-    ) -> Result<bool, String> {
-        let Some(library) = Library::select(schema, target, digest)? else {
-            return Ok(false);
-        };
-        let window = match target {
-            Target::Windows => format!("Some({host}::window)"),
-            _ => "None".into(),
-        };
-        let file = format!("{:?}", library.file());
-        let (parameter, file) = if target == Target::Windows {
-            ("file: &std::path::Path", "file".to_owned())
-        } else {
-            ("", file)
-        };
-        let package = format!(
-            r#"use {host}::Package;
-pub fn package({parameter}) -> Result<Package, String> {{
-    Package::library(include_bytes!("schema.json"), {file}, {}, {window})
-}}
-"#,
-            library.build
-        );
-        let name = self.place(schema, vec![("mod.rs", package.into_bytes())])?;
-        self.libraries.push((name, library));
-        Ok(true)
-    }
-
-    /// Compile the providers that a Linux program loads and put them in `output`. No picture loads
-    /// one without a decoder.
-    pub fn compile(&mut self, root: &Path, cache: &Path, output: &Path) -> Result<(), String> {
-        for (name, library) in &self.libraries {
-            library.build(root, cache, exact_toolchain_api::TARGET, output)?;
-            let path = output.join(library.file());
-            let bytes = fs::read(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            if library.image_decoder(&bytes).is_none() {
-                let file = self.files.get_mut(&format!("src/{name}/mod.rs"));
-                let file = file.ok_or("a provider lost its package")?;
-                let source = String::from_utf8_lossy(file);
-                let plain = source.replace("::library(", "::library_without_decoder(");
-                *file = plain.into_bytes();
-            }
-        }
         Ok(())
     }
 

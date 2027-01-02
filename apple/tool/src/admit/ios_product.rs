@@ -384,7 +384,7 @@ pub fn check_ios_bundles(
         });
     }
     let mut advice = PurposeAdvice {
-        unused: if exact_library_build::file(app_dir).is_some() {
+        unused: if exact_library_build::file(app_dir, exact_library_build::Host::Ios).is_some() {
             Vec::new()
         } else {
             manifest.json["apple"]["permissions"]

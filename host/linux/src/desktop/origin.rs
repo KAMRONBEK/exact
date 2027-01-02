@@ -446,6 +446,13 @@ impl<D: Store> Backend for Device<D> {
     fn take_surface_messages(&mut self) -> Vec<exact_core_engine::SurfaceMessage> {
         std::mem::take(&mut self.view.messages)
     }
+    #[cfg(feature = "surface-models")]
+    fn models(&mut self, turn: &mut super::backend::ModelTurn) -> Result<(), String> {
+        match turn(self.session.engine.0.engine_mut())? {
+            true => self.settle(),
+            false => Ok(()),
+        }
+    }
     #[cfg(feature = "videos")]
     fn take_seeks(&mut self) -> Vec<(u32, f64)> {
         std::mem::take(&mut self.view.seeks)

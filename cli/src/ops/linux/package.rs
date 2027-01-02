@@ -63,6 +63,7 @@ pub(super) fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camer
         || api::videos::remote(plan)
         || app.app_code.as_ref().is_some_and(|code| code.http)
         || world.is_some_and(|world| world.descriptor().models)
+        || api::surfaces::models(app)
     {
         packages.push("ca-certificates");
     }

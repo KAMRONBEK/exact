@@ -359,7 +359,8 @@ pub(super) fn needs_restart(current: Option<Bundle<'_>>, next: Option<Bundle<'_>
 /// What `app.rs` was compiled from in the last build, for the host that this run keeps or for an
 /// app that was linked `whole`.
 pub(super) fn code_files(app: &Path, run_root: &Path, whole: bool) -> Vec<PathBuf> {
-    let Some(manifest) = app_code::file(app).and_then(|_| contract::Manifest::read(app).ok())
+    let Some(manifest) = app_code::file(app, exact_library_build::Host::Ios)
+        .and_then(|_| contract::Manifest::read(app).ok())
     else {
         return Vec::new();
     };

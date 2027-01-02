@@ -762,12 +762,13 @@ fn dev_session_caches_wasm_across_contract_edits_and_rebuilds_on_app_rs_edit() {
     let app = temp.path().join("app");
     write_app(
         &app,
-        SIMPLE_MANIFEST,
+        r#"{"app":{"id":"dev.exact.testapp","name":"TestApp"},"code":{"inputs":["part.txt"]}}"#,
         SIMPLE_CONTRACT,
         Some(SIMPLE_APP_RS),
         None,
     );
 
+    fs::write(app.join("part.txt"), "one").unwrap();
     let mut session = crate::DevSession::default();
     let build = |session: &mut crate::DevSession, name: &str| {
         crate::build_dev(
@@ -992,6 +993,7 @@ impl TypesApp {
             "blocked".into(),
         ],
         CompiledCode::Plain(fs::read(&wasm).unwrap()),
+        Turns::Inline,
         &parse_fetch_grants(&serde_json::from_str(&manifest).unwrap()).unwrap(),
         true,
         "account",

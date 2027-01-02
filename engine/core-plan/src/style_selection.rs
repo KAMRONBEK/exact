@@ -52,12 +52,10 @@ fn layout_prop(id: u16) -> bool {
 // Numeric sizes avoid dependence on flex sizing or a percentage reference box.
 fn flow_box(p: &Plan, node: &NodesRow) -> bool {
     use StyleId::*;
-    matches!(
-        NodeType::from_wire(node.node_type),
-        Some(NodeType::View | NodeType::Text)
-    ) && node_bindings(p, node).all(|b| {
+    node_bindings(p, node).all(|b| {
         if b.kind == BindingKind::Prop {
-            return !layout_prop(b.id);
+            return !layout_prop(b.id)
+                && !(node.node_type == NodeType::Pressable as u8 && b.is_prop(PropId::Href));
         }
         match StyleId::from_bit(b.id.into()) {
             Some(PositionType) => {
@@ -91,10 +89,19 @@ fn local_display<const OPTIONAL: bool>(
             .all(|word| Value::str(word).conforms(p, p.slot(slot).ty))
 }
 
-/// Whether a node is a text outside any other. Layout measures it whole, so block and flex are
-/// the same to it. A run is part of the line around it, which block would break.
-fn paragraph(mounts: &Mounts<'_>, node: &NodesRow) -> bool {
-    node.node_type == NodeType::Text as u8 && !crate::runs::in_text(mounts, node)
+/// Block and flex have the same inner layout for a box measured whole.
+/// A run inside a paragraph must stay on the surrounding line.
+fn measured_whole(mounts: &Mounts<'_>, node: &NodesRow) -> bool {
+    matches!(
+        NodeType::from_wire(node.node_type),
+        Some(
+            NodeType::Text
+                | NodeType::TextInput
+                | NodeType::Control
+                | NodeType::Image
+                | NodeType::Svg
+        )
+    ) && !crate::runs::in_text(mounts, node)
 }
 
 /// For each binding that can select block, `choice` says whether it can also select none.
@@ -130,11 +137,19 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
             || crate::code::value_expr(p, &p.binding(id))
                 .and_then(|expr| crate::direct(&p.code_at(expr), exact_plan::Opcode::LoadSlot))
                 .is_some_and(|slot| crate::code::external_slot(p, exact_plan::SlotsId(slot)));
-        if alone && !foreign && paragraph(&mounts, &node) {
+        if alone && !foreign && measured_whole(&mounts, &node) {
             continue;
         }
-        let safe = alone && node.node_type == NodeType::View as u8 && local && flow_box(p, &node);
-        panels.push((NodesId(index as u32), id, safe));
+        // A button choosing block lowers to a button box. One caption needs no
+        // arrangement of children, unlike a button with a custom face.
+        let button = node.node_type == NodeType::Pressable as u8;
+        let guard = if button {
+            !foreign
+        } else {
+            node.node_type == NodeType::View as u8 && local
+        };
+        let safe = alone && guard && flow_box(p, &node);
+        panels.push((NodesId(index as u32), id, safe, button.then_some(false)));
     }
     if panels.is_empty() {
         return;
@@ -143,11 +158,23 @@ pub fn unsupported_blocks<const OPTIONAL: bool>(
     let dynamic = crate::sites::mount_parents(p).map(|parent| (parent, None));
     for (parent, child) in direct.chain(dynamic) {
         if let Ok(at) = panels.binary_search_by_key(&parent, |&(id, ..)| id) {
-            panels[at].2 &= child.is_some_and(|n| flow_box(p, &n));
+            let (_, _, safe, caption) = &mut panels[at];
+            *safe &= child.is_some_and(|n| {
+                if let Some(seen) = caption {
+                    if *seen || n.node_type != NodeType::Text as u8 {
+                        return false;
+                    }
+                    *seen = true;
+                }
+                matches!(
+                    NodeType::from_wire(n.node_type),
+                    Some(NodeType::View | NodeType::Text)
+                ) && flow_box(p, &n)
+            });
         }
     }
-    for &(_, id, safe) in &panels {
-        if !safe {
+    for &(_, id, safe, caption) in &panels {
+        if !safe || caption == Some(false) {
             refuse(id);
         }
     }

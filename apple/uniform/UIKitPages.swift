@@ -45,7 +45,22 @@ extension UniformPages {
 
 /// Opens the GPU on another thread while the app makes its first window.
 @MainActor func prepareRenderer(_ app: UIApplication) {
-  if app.applicationState != .background { exact_uniform_prepare() }
+  // UIKit can still report background during scene configuration and even sceneWillEnterForeground.
+  let center = NotificationCenter.default
+  let name = UIApplication.willEnterForegroundNotification
+  center.removeObserver(UniformStart.self, name: name, object: app)
+  if app.applicationState == .background {
+    center.addObserver(
+      UniformStart.self, selector: #selector(UniformStart.enter), name: name, object: app)
+  } else {
+    exact_uniform_prepare()
+  }
+}
+
+@MainActor private final class UniformStart: NSObject {
+  @objc static func enter(_ notice: Notification) {
+    if let app = notice.object as? UIApplication { prepareRenderer(app) }
+  }
 }
 
 extension UniformPages {

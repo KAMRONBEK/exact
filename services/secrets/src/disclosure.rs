@@ -111,12 +111,16 @@ impl Disclosure {
         })
     }
 
+    /// The name to show in place of a console line in a test report.
+    pub fn console_secret(&self, line: &str) -> Option<String> {
+        let records = self.0.lock().unwrap_or_else(|e| e.into_inner());
+        let (name, _) = matching(&records, line)?;
+        Some(name.to_owned())
+    }
+
     /// Returns a refusal detail if a failure string discloses a recorded secret.
     pub fn refuse_failure(&self, detail: &str) -> Option<String> {
         let records = self.0.lock().unwrap_or_else(|e| e.into_inner());
-        if records.is_empty() {
-            return None;
-        }
         search(&records, [detail], "a failure detail")
     }
 }
@@ -412,13 +416,18 @@ fn search<'a>(
     texts: impl IntoIterator<Item = &'a str>,
     boundary: &str,
 ) -> Option<String> {
-    let mut texts = texts.into_iter().map(one_line);
-    let (name, found) = texts.find_map(|text| {
-        let holds = |f: &&Found| f.forms.iter().any(|form| text.contains(form));
-        let mut known = records.iter();
-        known.find_map(|known| Some((&known.name, known.found.iter().find(holds)?)))
-    })?;
+    let (name, found) = texts.into_iter().find_map(|text| matching(records, text))?;
     Some(refusal(name, found, boundary))
+}
+
+fn matching<'a>(records: &'a [Known], text: &str) -> Option<(&'a str, &'a Found)> {
+    if records.is_empty() {
+        return None;
+    }
+    let text = one_line(text);
+    let holds = |f: &&Found| f.forms.iter().any(|form| text.contains(form));
+    let mut known = records.iter();
+    known.find_map(|known| Some((known.name.as_str(), known.found.iter().find(holds)?)))
 }
 
 fn refusal(name: &str, found: &Found, boundary: &str) -> String {

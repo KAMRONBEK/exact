@@ -113,7 +113,7 @@ typedef struct {
 views. It returns a value of fixed size, a borrowed `exact_view` for a `Table<T>` (released once through `drop_view` when the JavaScript handle is collected), or writes into memory that its caller gives it. It has no session and no way to call Exact, so it cannot enter the TypeScript that waits for it.
 Its time does not count towards the two seconds after which Ibex stops an endless loop of `app.ts`.
 Two threads can call it at once, so it keeps nothing between calls. A number other than 0 as its result code becomes an exception in TypeScript.
-On macOS, iOS, Android, Linux, Windows, the web, and hostless `exact test`, direct functions come from `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr` (refused on Windows), `app.blood` (refused on Android), `app.swift`, and `app.kt`: record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` (borrowed for the call) or owned `Table<R>` (reusing the reference count in O(1) when passed back from the same library) and returning scalars, fixed-size records, or `Table<R>`, `app.c` exports them through `EXACT_EXPORT_DIRECT(fn_name)`, `app.cpp` exports them through `EXACT_EXPORT_DIRECT(fn_name)` (catching uncaught C++ exceptions before C), `app.zig` exports them through `pub const exact_direct = .{"fn_name"};`, `app.lsr` exports them through `const EXACT_DIRECT = "fn_name"` (catching runtime stops before C), `app.blood` exports them through `pub const EXACT_DIRECT: str = "fn_name"` (reporting runtime traps through Blood's framed export trap status), `app.swift` exports them through `let exactApp = exactExport(direct: "fn_name")` (or `let exactApp = exactExport(App.self, "src", direct: "fn_name")`), `app.kt` exports them through `val exactApp = exactExport(direct = listOf("fn_name"))` (or `val exactApp = exactExport(::App, "src", direct = listOf("fn_name"))`), and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). An app may export disjoint direct functions from several compiled languages at once (at most one large-runtime language). Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; Rust panics, C++ exceptions, Laser S stops, Blood traps, and Kotlin exceptions are caught before C (and on the web traps reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
+On macOS, iOS, Android, Linux, Windows, the web, and hostless `exact test`, direct functions come from `app.rs`, `app.c`, `app.cpp`, `app.zig`, `app.lsr` (refused on Windows), `app.blood` (refused on Android), `app.swift`, and `app.kt`: record types are declared once in `app.contract` (or a file it `use`s), `app.rs` exports direct functions through `exact_app::export!(App: ...; fn_name)` (or `exact_app::export!(direct: fn_name)`) taking `Rows<'_, R>` (borrowed for the call) or owned `Table<R>` (reusing the reference count in O(1) when passed back from the same library) and returning scalars, fixed-size records, or `Table<R>`, `app.c` exports them through `EXACT_EXPORT_DIRECT(fn_name)`, `app.cpp` exports them through `EXACT_EXPORT_DIRECT(fn_name)` (catching uncaught C++ exceptions before C), `app.zig` exports them through `pub const exact_direct = .{"fn_name"};`, `app.lsr` exports them through `const EXACT_DIRECT = "fn_name"` (catching runtime stops before C), `app.blood` exports them through `pub const EXACT_DIRECT: str = "fn_name"` (reporting runtime traps through Blood's framed export trap status), `app.swift` exports them through `let exactApp = exactExport(direct: "fn_name")` (or `let exactApp = exactExport(App.self, "src", direct: "fn_name")`), `app.kt` exports them through `val exactApp = exactExport(direct = listOf("fn_name"))` (or `val exactApp = exactExport(::App, "src", direct = listOf("fn_name"))`), and `app.ts` imports them from `"exact:app"` alongside `"exact:table"` (re-entering the same table constructor from a row getter on native hosts throws an error). Import a module’s direct functions from `exact:app/<package>`, such as `exact:app/local/deck`. The package qualifies the name in the bytecode and the library, so two modules can each export `score`. Direct entry validates the IBSL v1 header, schema hash, stride, and length in O(1) while encoders enforce finiteness, bounds, and UTF-8; Rust panics, C++ exceptions, Laser S stops, Blood traps, and Kotlin exceptions are caught before C (and on the web traps reopen the Wasm instance on the next call, refusing handles from before the trap); and the SHA-256 digest of each function's canonical types is checked at build time and again when the library opens.
 The limit of 1 µs holds for a native library that is called without JNI. On the web the build puts the function in the worker of `app.ts`. A trusted browser source runs in
 the page, so it calls a source instead. LLP 1172.026 §3.2 refuses direct calls between languages, and this is an exception to it.
 
@@ -135,6 +135,22 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
 **Kotlin on the Pixel 10 Pro XL,** run by Android's own runtime, three runs. A direct function cost 0.3 to 0.6 µs more than the function alone. A source answered in 48 to 55 µs, or 170 to 410 µs at the 95th percentile.
 
 *Settled by:* step 1, which still reads this on the oldest phones that Exact supports and then sets the limit for a turn.
+
+A compiled module exports its operations under its package name. Only
+the package may answer them. The declaration fixes types, grants and stream
+policy. On the web the page owns the carrier and host services. A library
+using `blocking` with no direct exports runs its turns in a dedicated worker.
+Transfer batches and copy borrowed views before transfer. If the instance
+can restart without losing state and its only call was cancelled, a new
+call can start in a fresh worker.
+
+A picture decoder uses a direct function with a fixed signature. Invoke
+`decodeImage` with a borrowed byte span and two binary64 target dimensions.
+The returned byte span is empty for an unknown format. A zero first word
+precedes a UTF-8 error. Otherwise four little-endian unsigned 32-bit words
+give the original and raster dimensions, width before height, followed by
+upright straight-alpha sRGB RGBA bytes. The host checks the dimensions
+and byte count before accepting pixels. The image thread needs no turn.
 
 ### D2. Native, and a restart for an edit
 
@@ -170,6 +186,9 @@ In Chrome, a source in Rust or C answered in 3.2 to 3.6 µs and a direct functio
   An iPhone app cannot restart itself either, so it opens a new session in the same process, and the installed native library stays unused. The interpreter
   is part of the development app and never of a release. It has limits on memory and on instructions. `exact dev` builds the WebAssembly form when it installs the app, so that code
   which only compiles for 64 bits is refused then and not at the first edit.
+- **A test answers the stream.** In hostless and browser tests, `answer events` supplies events to the named resource and to a loop over an imported stream of that name. The loop computes its own result. Without a schedule both read the library. Another resource on the same call still runs the library.
+- **Each Swift library has its own kit.** Swift includes the module name in a type's runtime identity. After the first library, give `ExactApp`, `ExactTypes` and `ExactPackages` names suffixed by the library symbol. Swift module aliases preserve the imports in source.
+- **Update identity comes from source.** Pin exported signatures, the selected entry and adjacent sources and headers, configured code, package and lock files, and literal dependencies reached from source. Include whole local packages transitively, by the files that Git tracks, so that every clone of a commit has one identity. Outside a repository every file counts except build trees. An incomplete clone is an error. A package around an app leaves out the app's folder, and a package in an app's folder counts by its manifest, build script and sources, because screens update without them. Use checkout-relative names so a publisher needs no prior build. `code.inputs` names additional files or directories relative to the owning manifest, including inputs a compiler cannot report. Only for apps taking signed updates, check compiler reports against that set in `exact check` and release builds. Exempt Exact and installed dependencies outside the repository.
 - **Compiled code changes with a release.** An update can change the screens and `app.ts`. Each signed update envelope records a canonical SHA-256 digest of the installed compiled app code (`app-code#<sha256>` in `linked_capabilities`, hashing the language, compiled source files' exact text, their helper files, headers, local packages, lock files and settings, exported source and direct signatures, and network grants under LLP 1172.014 E7): updates that change only Contract screens or `app.ts` keep the same digest and install cleanly while the installed library stays in place, whereas any edit to compiled source (even a comment, since changed source may behave differently) changes the digest and is refused until a new binary ships; updates for an installed version are published from the commit that version was built from. An update can also name `app.ts` as the new owner of a source,
   and an `app.ts` can replace a function that it imported with its own. The library's is then not called. This is how an author changes what compiled code does without a release. The TypeScript can use only the grants and host services that the installed app has. It cannot read the
   library's state. In a release it keeps none between calls, except as a trusted source on the web. So a source that shares state with others is harder to move. Undoing the update gives the source back to the library.
@@ -222,8 +241,7 @@ grants say. A manifest cannot prevent it, and Exact does not slow the code down 
 - **Exact copies a batch of work before it checks it,** and treats every length, id and handle in it as
   untrusted.
 - **A memory fault in native code ends the app, and a trap in Swift does too.** Swift traps (failed preconditions, force-unwraps, arithmetic overflow) terminate the process and cannot be caught across the C interface. A Rust panic ends only the library, because the build lets it unwind and stops it at the interface, as it does for
-  modules today. In WebAssembly every fault ends only the library, and a call that runs for 60 seconds does too (LLP 1172.008.003 D3). Exact cannot stop
-  native code that never returns: that library answers nothing until the app restarts, and the rest of the app goes on.
+  modules today. A WebAssembly fault ends only that library. A worker has no deadline while its caller still wants the answer. A dropped call can end a worker that the author marked restartable. Native code that never returns leaves its library unable to answer until the app restarts.
 
 ### D4. Exact owns the data, and each language gets a view
 
@@ -340,8 +358,9 @@ outside the engine makes it pleasant to use. The engine contains nothing about a
 - **Swift and Kotlin are for every host,** and not only for their own.
 - **On Android, Kotlin runs on the platform's runtime,** and Exact calls it through JNI once for each turn. Kotlin's
   [own compiler for Android is deprecated](https://kotlinlang.org/docs/native-target-support.html).
-- **An app has at most one library with a large runtime** beside TypeScript: Go, C# or Kotlin. Each brings a collector,
-  threads and sometimes signal handlers. Two in one process were not tried, and some cannot link twice. Kotlin is the only one today. A build refuses a second one once there is another.
+- **Each Kotlin module has a package of its own.** The compiler puts the entry, default-package helpers and generated
+  bindings under that package. Two libraries may choose the same class names. Android packages the SDK once and opens
+  each entry by its qualified name. Native links keep each library's entry symbol. Each web library has its own Wasm instance.
 - **Young languages change.** Name one version of the compiler of Blood, Laser S and Zig for each Exact release, and refuse others.
 
 A calculation can also be written in `.ibx.ts`, which stays with LLP 1208.001 and waits for an app that needs it.
@@ -411,8 +430,12 @@ This list covers both documents. Each step lands by itself, and its new pieces f
    Kotlin. Go and C# follow when someone asks for them. Each gets every row that Rust has, with typed sources, tables and direct functions, and its own way to run work side by side. Swift and Kotlin use the system's frameworks as any Swift or Kotlin app does.
 7. **Modules** move to the interface once it has everything that they use (LLP 1279.000 D8). A module in native code can do what the app's own native code can.
 
-Steps 1 to 5 changed what the older documents said about app code. Step 7 still changes LLP 1172.008.003 D3 (imports of a module on the web), LLP 1260.000 and LLP 1271.008 D8 (the older interfaces of a module). LLP 1229 D1 stays, and its
-check learns the one place that loads a library at the start of a process.
+A provider puts its compiled entry beside `module.contract`. The declaration
+supplies the source signatures. Each module answers its own operations.
+A matching export in a different library cannot satisfy the declaration.
+The app and its selected modules each have their own library and session state. The host and the build enumerate them
+in manifest order. The web publisher emits one artifact per library
+(LLP 1172.008.003 D3). LLP 1229 D1 governs loading at process start.
 
 ## Alternatives
 

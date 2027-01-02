@@ -1270,8 +1270,10 @@ const START: &str = "$start:";
 const SHARED_START: &str = "regionLibrary.start=function";
 
 /// The declarations of a start that act on the page: they import the module host, open the channels
-/// between windows, start the worker that signs in, and watch the clock.
-const ACTING: [&str; 5] = [
+/// between windows, start the worker that signs in, open the sends that outlast the page, and watch
+/// the clock.
+const ACTING: [&str; 6] = [
+    "const keptMutationAdapters",
     "const $modReady=",
     "let routeWinBc=",
     "const accountChannel=",

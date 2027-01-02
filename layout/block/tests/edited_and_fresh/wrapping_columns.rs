@@ -1113,3 +1113,34 @@ fn an_empty_wrapping_column_shrinks_no_row() {
         }
     }
 }
+
+/// The column is as wide as the image at its written height. The image shrinks to the height of its
+/// source and stretches over its share of the width. The sizes are Chromium's.
+#[test]
+fn an_image_in_a_column_that_wraps_is_measured_at_the_height_of_the_column() {
+    for height in [100, 60] {
+        let mut list = flex(FlexDirection::Column);
+        list.flex_wrap = FlexWrap::Wrap;
+        list.size = [
+            LengthValue::Keyword(SizeKeyword::FitContent),
+            px(height as f32),
+        ];
+        let mut image = sized(LengthValue::Auto, px(200.));
+        image.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        let image = Node(image, images::loaded(40, 10), vec![]);
+        let texts = [2, 3].map(|n| text(style(Display::Block), n));
+        let list = node(list, std::iter::once(image).chain(texts).collect());
+        let tree = block(vec![list]);
+        let (boxes, _) = turns(&in_width(4000), &tree, &[], Lay::Fresh);
+        let size = |at: usize| boxes[0][at].2;
+        let pixels = |width, height| LayoutSize {
+            width: LayoutUnit::from_raw(64 * width),
+            height: LayoutUnit::from_raw(64 * height),
+        };
+        assert_eq!(size(2), pixels(600, 100), "{height}");
+        assert_eq!(size(1), pixels(920, height), "{height}");
+        assert_fresh(tree, &[Edit::Text(3, 6), Edit::Text(4, 1)]);
+    }
+}

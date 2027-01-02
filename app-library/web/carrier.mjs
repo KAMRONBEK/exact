@@ -71,6 +71,7 @@ import {
 } from './abi.mjs';
 import {
   Events,
+  LibraryFailure,
   WEB_REFUSAL_BACKGROUND,
   WEB_REFUSAL_LIFE_BG_TASK,
   WEB_REFUSAL_PLATFORM,
@@ -80,6 +81,7 @@ import {
   createOpfsStore,
   createWebStream,
   decodeWorkBatch,
+  directSymbol,
   handleWebFileWork,
   inspectWasmModule,
   instantiateModule,
@@ -94,22 +96,11 @@ import {
   writeNetEvent,
 } from './net.mjs';
 
-export { LIMIT_BYTES, createWebNetService, reserve };
+export { LIMIT_BYTES, LibraryFailure, createWebNetService, directSymbol, reserve };
 
 const VIEW_SIZE = 16;
 const BATCH_SIZE = 16;
 const HOST_SIZE = 16;
-
-/** Why a call has no answer. `unknown` is true when a write may have happened. */
-export class LibraryFailure extends Error {
-  constructor(kind, message, code = null) {
-    super(message);
-    this.name = 'LibraryFailure';
-    this.kind = kind;
-    this.code = code;
-    this.unknown = kind === 'unknown';
-  }
-}
 
 export const align8 = (n) => Math.ceil(n / 8) * 8;
 
@@ -124,7 +115,9 @@ export function inspectModule(module) {
  * `services` is `(replies, opfs) => ({ send, stop, ... })` or `{ send, stop, ... }`.
  */
 export function start(module, services) {
+// @local
   const { exports: libraryExports, instance: initialDirect } = inspectModule(module);
+// @worker exports
   const opfs = createOpfsStore();
 
   let directInstance = initialDirect;
@@ -232,6 +225,8 @@ export function start(module, services) {
   }
 
   function isReady() {
+// @local
+// @worker ready
     return opening !== null && (opening.again || !opening.events.isEmpty());
   }
 
@@ -265,6 +260,8 @@ export function start(module, services) {
         handleAsk(message);
         break;
       case 'drop':
+// @local
+// @worker cancel
         if (opening !== null) {
           const stream = opening.streams.get(message.id);
           if (stream) {
@@ -274,6 +271,8 @@ export function start(module, services) {
           } else {
             const call = opening.calls.get(message.id);
             if (call && call.resolve !== null) {
+// @local
+// @worker drop
               call.resolve = null;
               call.reject = null;
               opening.events.dropped(message.id);
@@ -487,6 +486,8 @@ export function start(module, services) {
         return;
       }
     }
+// @local
+// @worker defer
     const tables = asked.tables.map((bytes) => {
       opening.lastHandle += 1n;
       return [opening.lastHandle, bytes];
@@ -532,6 +533,7 @@ export function start(module, services) {
       answered: false,
     };
 
+// @local
     const imports = {
       exact: {
         wake(openingArg) {
@@ -596,17 +598,17 @@ export function start(module, services) {
     if (app === 0) return failOpen('the library could not start');
 
     state.app = app;
+// @worker opening
     state.events.opened(failed);
     opening = state;
     return null;
   }
 
-  function checkWork(state, work, events) {
+  function checkWork(state, work, events, streams) {
     const answered = new Set();
     const kept = new Set(state.kept.keys());
     const timers = new Set(state.timers.keys());
     const pkgSubs = new Set(state.pkgSubs.keys());
-    const streams = new Set(state.streams.keys());
     const sockets = new Set(state.sockets);
     let lastRequest = state.lastRequest;
     for (const item of work) {
@@ -1041,7 +1043,8 @@ export function start(module, services) {
         const call = state.calls.get(item.call);
         const openingNum = state.number;
         const callId = item.call;
-        if (call && !call.allowStream) {
+        if (!call?.resolve) break;
+        if (!call.allowStream) {
           const reject = call.reject;
           call.resolve = null;
           call.reject = null;
@@ -1055,9 +1058,11 @@ export function start(module, services) {
           );
           break;
         }
+        const policy = libraryExports.find(e => !e.function && e.name === call?.source)?.digest;
+        const bounded = /^(every|recent)\/([1-9][0-9]*)$/.exec(policy);
         const stream = createWebStream(
-          item.streamKind === STREAM_LATEST,
-          item.capacity,
+          policy === 'latest' || (!bounded && item.streamKind === STREAM_LATEST),
+          bounded ? Number(bounded[2]) : item.capacity,
           (credits) => {
             inbox.push({ type: 'stream_demand', opening: openingNum, call: callId, credits });
             scheduleMicrotask();
@@ -1068,6 +1073,7 @@ export function start(module, services) {
               scheduleMicrotask();
             }
           },
+          bounded?.[1] === 'recent',
         );
         state.streams.set(callId, stream);
         if (call) {
@@ -1111,7 +1117,8 @@ export function start(module, services) {
     }
   }
 
-  function executeTurn(state, events) {
+// @local
+  function executeTurn(state, events, streams) {
     const records = events.recordsBytes();
     const views = events.views;
     const total = BATCH_SIZE + BATCH_SIZE + views.length * VIEW_SIZE + records.byteLength;
@@ -1169,6 +1176,7 @@ export function start(module, services) {
       state.trapped = true;
       return { error: `the library trapped: ${err.message}` };
     }
+// @worker batch
     if (copied.error) {
       return { error: `the library's work was refused: ${copied.error}` };
     }
@@ -1178,7 +1186,7 @@ export function start(module, services) {
     } catch (err) {
       return { error: `the library's work was refused: ${err.message}` };
     }
-    const checkError = checkWork(state, work, events);
+    const checkError = checkWork(state, work, events, streams);
     if (checkError) {
       return { error: `the library's work was refused: ${checkError}` };
     }
@@ -1209,7 +1217,9 @@ export function start(module, services) {
       events.prependClock(wallSecs, wallNanos, monoSecs, monoNanos, entropy);
     }
 
-    const result = executeTurn(state, events);
+// @local
+    const result = executeTurn(state, events, new Set(state.streams.keys()));
+// @worker run
     if (result.error) {
       if (state.afterFailure && !state.answered) ended = result.error;
       failed = true;
@@ -1294,6 +1304,7 @@ export function start(module, services) {
       stream.fail(new LibraryFailure('unavailable', why));
     }
     state.streams.clear();
+// @local
     // Do not call exact_close on an instance that trapped.
     if (!state.trapped) {
       try {
@@ -1302,6 +1313,7 @@ export function start(module, services) {
         // A trap while closing stays inside the library.
       }
     }
+// @worker close
     state.live = false;
     state.kept.clear();
     state.keptBytes = 0;
@@ -1377,7 +1389,7 @@ export function start(module, services) {
         (entry) => entry.function && entry.name === name && entry.digest === digest,
       );
       if (!found) return null;
-      const symbol = `exact_function_${name}`;
+      const symbol = directSymbol(name);
       return (views = [], outSize = 0) => {
         const instance = ensureDirectInstance();
         const byteViews = views.map(asBytes);

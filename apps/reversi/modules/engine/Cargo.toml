@@ -1,0 +1,2 @@
+[dependencies]
+reversi-engine = { path = "../../engine" }

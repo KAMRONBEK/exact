@@ -825,6 +825,20 @@ fn title_buttons_need_an_inline_heading() {
 }
 
 #[test]
+fn a_button_that_hides_a_popover_opens_nothing_in_any_case_of_letters() {
+    let unplaced = |action: &str| {
+        let app = route(&format!(
+            "  row role=\"group\"\n    h3 \"Today\"\n    button \"Menu\" popovertarget=\"more\" popovertargetaction=\"{action}\""
+        )) + "          column popover=\"auto\" id=\"more\"\n            text \"More\"\n";
+        let warnings = crate::warnings::warned(&app);
+        warnings.iter().any(|(id, _)| id == "lower-header-unplaced")
+    };
+    let [show, hide] = ["show", "hide"].map(unplaced);
+    assert_ne!(show, hide);
+    assert_eq!(["Show", "Hide", "HIDE"].map(unplaced), [show, hide, hide]);
+}
+
+#[test]
 fn only_title_buttons_need_level_two() {
     for child in [
         r#"button "Menu" popovertarget="more""#,

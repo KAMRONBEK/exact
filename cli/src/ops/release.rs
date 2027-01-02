@@ -1,5 +1,4 @@
-//! Release distribution, setup, offline symbolication, and exact2 migration CLI handlers
-//! (`LLP 1209.002` D1–D3, `LLP 1209.004` D1–D2, `LLP 1209.008` D1/D4).
+//! Release, symbolication and migration (LLPs 1209.002, 1209.004 and 1209.008).
 
 #[cfg(windows)]
 use exact_android_tool::windows_host as android;
@@ -779,7 +778,8 @@ fn build_admitted(input: &mut std::borrow::Cow<'_, Request>) -> Outcome {
         && (contract::Manifest::needs_standalone_build(&manifest, host_str, release)
             || host_str == "ios"
                 && (!request.strings("extension-product").is_empty()
-                    || exact_apple_tool::build::app_code::file(&request.cwd).is_some()
+                    || exact_library_build::file(&request.cwd, exact_library_build::Host::Ios)
+                        .is_some()
                     || !release && exact_apple_tool::build::keeps_secrets(&request.cwd)
                     || manifest
                         .as_ref()

@@ -1,4 +1,5 @@
 //! Only live bindings and admitted action bodies enter the activation closure.
+mod bodies;
 #[path = "events.rs"]
 pub(crate) mod events;
 mod fields;
@@ -10,6 +11,7 @@ use crate::events::Template;
 use crate::lowering::{live, lower, Expr, Stage, REPEATS};
 use crate::plan::Plan;
 use crate::projection::props::{disposition, Disposition, Printer};
+pub(crate) use bodies::{visit, visit_bodies, walk, walks_through, Bodies, Decoded};
 use exact_kernel_style::{NodeType, PropId, PropList};
 use exact_plan::{
     bytecode::Instruction, ArmsId, BindingKind, Code, EventKind, HandlersId, NodesId, Opcode,
@@ -25,7 +27,6 @@ pub(crate) use reach::{reached, reads_context, Reached};
 use std::{
     collections::{btree_map::Entry, BTreeMap, BTreeSet},
     rc::Rc,
-    sync::{Arc, Mutex},
 };
 
 type Writes = Vec<(u32, Expr)>;
@@ -903,97 +904,6 @@ impl Active {
             + &helpers.definitions(plan, census.development, false)?
             + &js)
     }
-}
-
-pub(crate) fn walk(plan: &Plan, pending: Vec<Code>) -> Vec<Instruction> {
-    let mut result = vec![];
-    visit(plan, pending, |ops, _| result.extend_from_slice(ops));
-    result
-}
-
-#[derive(Default)]
-pub(crate) struct Bodies {
-    walk: u64,
-    decoded: std::collections::HashMap<Code, (u64, Arc<Body>)>,
-}
-
-struct Body {
-    ops: Box<[Instruction]>,
-    inputs: Box<[Code]>,
-}
-
-#[derive(Default)]
-pub(crate) struct Decoded(Mutex<std::collections::HashMap<Code, Arc<Body>>>);
-
-impl Decoded {
-    fn body(&self, plan: &Plan, code: Code) -> Arc<Body> {
-        let mut shared = self.0.lock().unwrap();
-        let body = shared.entry(code).or_insert_with(|| {
-            let ops: Box<[_]> = exact_plan::bytecode::instructions(plan.code(code))
-                .map(Result::unwrap)
-                .collect();
-            let mut inputs = vec![];
-            for i in &ops {
-                if i.op == Opcode::LoadDerive {
-                    inputs.push(plan.derives[i.args[0] as usize].body);
-                }
-                inputs.extend(plan.direct_call(i).map(|id| plan.action(id).body));
-                if uses_resource(i.op) {
-                    inputs.extend(resource_inputs(plan, &plan.resources[i.args[0] as usize]));
-                }
-            }
-            crate::route_results::codes(plan, code, &mut inputs);
-            Arc::new(Body {
-                ops,
-                inputs: inputs.into_boxed_slice(),
-            })
-        });
-        body.clone()
-    }
-}
-
-pub(crate) fn visit(
-    plan: &Plan,
-    pending: Vec<Code>,
-    mut emit: impl FnMut(&[Instruction], &mut Vec<Code>),
-) {
-    visit_bodies(plan, pending, |_, ops, inputs, pending| {
-        pending.extend_from_slice(inputs);
-        emit(ops, pending);
-    })
-}
-
-// Only the first visit in this projection locks the shared table. Nested
-// walks take their own marks and can visit the same body again.
-pub(crate) fn visit_bodies(
-    plan: &Plan,
-    mut pending: Vec<Code>,
-    mut emit: impl FnMut(Code, &[Instruction], &[Code], &mut Vec<Code>),
-) {
-    let mut bodies = plan.facts.bodies.take();
-    bodies.walk += 1;
-    while let Some(code) = pending.pop() {
-        let (seen, body) = bodies
-            .decoded
-            .entry(code)
-            .or_insert_with(|| (0, plan.facts.view.analysis.decoded.body(plan, code)));
-        if *seen == bodies.walk {
-            continue;
-        }
-        *seen = bodies.walk;
-        emit(code, &body.ops, &body.inputs, &mut pending);
-    }
-    plan.facts.bodies.set(bodies);
-}
-
-/// Whether the evaluation of `root` can run `code`.
-pub(crate) fn walks_through(plan: &Plan, root: Code, code: Code) -> bool {
-    let mut found = false;
-    visit_bodies(plan, vec![root], |_, _, inputs, pending| {
-        found |= inputs.contains(&code);
-        pending.extend_from_slice(inputs);
-    });
-    found
 }
 
 pub(crate) fn access(plan: &Plan, code: Code, wanted: Opcode) -> BTreeSet<u32> {

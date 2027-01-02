@@ -276,7 +276,7 @@ pub fn kept_names(root: &Path) -> Vec<String> {
         exact_data_seam::grants::parse(&literal_grants(root).unwrap_or_default())
             .map(|grants| grants.secrets().map(str::to_owned).collect())
             .unwrap_or_default();
-    if exact_library_build::file(root).is_none() {
+    if exact_library_build::file(root, exact_library_build::Host::Hostless).is_none() {
         return names;
     }
     if let Ok(manifest) = crate::Manifest::read(root) {

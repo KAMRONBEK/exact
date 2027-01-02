@@ -92,6 +92,9 @@ fn app_hops_send_override_once() {
 }
 
 fn run(simulator: bool) {
+    let device = simulator.then(|| {
+        exact_apple_tool::simulator::Simulator::named("failed-writes").expect("start a simulator")
+    });
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let stage = tempfile::tempdir().unwrap();
     let dir = stage.path();
@@ -205,11 +208,9 @@ fn run(simulator: bool) {
             "{}",
             String::from_utf8_lossy(&built.stderr)
         );
-        let mut command = if simulator {
+        let mut command = if let Some(device) = &device {
             let mut command = Command::new("xcrun");
-            let device = std::env::var("EXACT_TEST_BOOTED_SIMULATOR");
-            let device = device.as_deref().unwrap_or("booted");
-            command.args(["simctl", "spawn", device]).arg(&program);
+            command.args(["simctl", "spawn", &device.id]).arg(&program);
             command
         } else {
             Command::new(&program)
@@ -265,7 +266,7 @@ fn macos_failed_writes() {
 }
 
 #[test]
-#[ignore = "runs the same Apple delegates on a booted iOS simulator"]
+#[ignore = "runs the same Apple delegates on an iOS simulator"]
 fn ios_failed_writes() {
     run(true);
 }

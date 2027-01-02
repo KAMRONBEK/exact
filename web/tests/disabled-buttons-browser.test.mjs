@@ -97,3 +97,94 @@ for (const engine of ['chromium', 'webkit', 'firefox']) for (const mode of ['rel
     } finally { await browser.close(); }
   }, 60000);
 }
+
+for (const engine of ['chromium', 'webkit', 'firefox']) {
+  test(`${engine} header roles supply overridable navigation actions`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      for (const colorScheme of ['light', 'dark']) {
+        const page = await browser.newPage({colorScheme});
+        const html = readFileSync(join(sites, 'bar-release.html'), 'utf8');
+        await page.route('https://app.test/', route => route.fulfill({contentType: 'text/html', body: html}));
+        await page.goto('https://app.test/');
+        page.setDefaultTimeout(5000);
+        const button = name => page.getByRole('button', {name, exact: true});
+        const css = (name, key) => button(name).evaluate((el, key) => getComputedStyle(el)[key], key);
+        for (const name of ['Done', 'Cancel', 'Close']) {
+          expect(await css(name, 'appearance')).toBe('none');
+          expect(await css(name, 'borderTopWidth')).toBe('0px');
+          expect(await css(name, 'backgroundColor')).toBe('rgba(0, 0, 0, 0)');
+          expect(await css(name, 'minHeight')).toBe('36px');
+        }
+        expect(await css('Done', 'fontWeight')).toBe('600');
+        expect(await css('Cancel', 'fontWeight')).toBe('400');
+        const accent = colorScheme === 'light' ? 'rgb(11, 102, 214)' : 'rgb(104, 165, 254)';
+        expect(await css('Done', 'color')).toBe(accent);
+        expect(await css('Cancel', 'color')).toBe(accent);
+        expect(await css('Close', 'color')).not.toBe(await css('Done', 'color'));
+        expect(await button('Close').textContent()).toBe('×');
+        expect(await css('Save', 'color')).toBe('rgb(18, 52, 86)');
+        expect(await css('Save', 'fontWeight')).toBe('700');
+        expect(await css('Save', 'backgroundColor')).toBe('rgb(171, 205, 239)');
+        expect(await css('Plain', 'minHeight')).not.toBe('36px');
+        await page.keyboard.press('Tab');
+        await button('Cancel').focus();
+        expect(await page.locator('button:focus-visible').evaluate(el => getComputedStyle(el).outlineStyle)).toBe('solid');
+        await button('Done').hover();
+        const hover = await css('Done', 'backgroundColor');
+        expect(hover).not.toBe('rgba(0, 0, 0, 0)');
+        await page.mouse.down();
+        expect(await css('Done', 'backgroundColor')).not.toBe(hover);
+        await page.mouse.up();
+        await button('Dismiss').waitFor();
+        expect(Number(await css('Done', 'opacity'))).toBeLessThan(1);
+        await page.close();
+      }
+      if (engine === 'chromium') {
+        const page = await browser.newPage({hasTouch: true});
+        await page.setContent(readFileSync(join(sites, 'bar-release.html'), 'utf8'));
+        expect(await page.getByRole('button', {name: 'Done'}).evaluate(el => el.offsetHeight)).toBeGreaterThanOrEqual(44);
+        await page.close();
+      }
+    } finally { await browser.close(); }
+  }, 60000);
+}
+
+for (const engine of ['chromium', 'webkit', 'firefox']) for (const mode of ['release', 'development']) {
+  test(`${engine} ${mode} header roles keep the palette and the looks of their page`, async () => {
+    const browser = await suiteBrowser(engine);
+    try {
+      const page = await browser.newPage({colorScheme: 'dark'});
+      await page.route('https://app.test/*', route => {
+        const name = new URL(route.request().url()).searchParams.get('site');
+        const file = join(sites, `${name}-${mode}.html`);
+        return name ? route.fulfill({contentType: 'text/html', body: readFileSync(file, 'utf8')}) : route.abort();
+      });
+      const open = name => page.goto(`https://app.test/?site=${name}`);
+      const button = name => page.getByRole('button', {name, exact: true});
+      const css = (name, key) => button(name).evaluate((el, key) => getComputedStyle(el)[key], key);
+      await open('bar-fixed');
+      page.setDefaultTimeout(5000);
+      expect(await page.evaluate(() => getComputedStyle(document.documentElement).colorScheme)).toBe('normal');
+      for (const name of ['Cancel', 'Done', 'Boxed']) expect(await css(name, 'color')).toBe('rgb(160, 16, 96)');
+      const [symbol, word] = await button('Keep').evaluate(el => [...el.children].map(child => {
+        const {left, top, width, height} = child.getBoundingClientRect();
+        return {left, right: left + width, middle: top + height / 2};
+      }));
+      expect(word.left).toBeGreaterThanOrEqual(symbol.right);
+      expect(Math.abs(word.middle - symbol.middle)).toBeLessThan(2);
+      expect(await css('Leave', 'fontSize')).toBe(await css('Cancel', 'fontSize'));
+      expect(await css('Leave', 'color')).toBe(await css('Close', 'color'));
+      expect(parseFloat(await css('Close', 'fontSize'))).toBeGreaterThan(parseFloat(await css('Cancel', 'fontSize')));
+      await button('Cancel').click();
+      await page.waitForFunction(() => document.querySelector('button:disabled'));
+      for (const [name, opacity] of Object.entries({Send: '1', Fill: '1', Done: '0.45', Boxed: '0.45'})) {
+        expect([name, await css(name, 'opacity')]).toEqual([name, opacity]);
+      }
+      await open('bar-ink');
+      for (const name of ['Native', 'Filled', 'Pinned']) {
+        expect([name, await css(name, 'color')]).toEqual([name, 'rgb(11, 102, 214)']);
+      }
+    } finally { await browser.close(); }
+  }, 60000);
+}

@@ -54,19 +54,20 @@ internal fun note(context: Context, channel: String, tag: String, title: CharSeq
         .setAutoCancel(true)
 
 /** A tap opens the running app or starts it. A path arrives as a link does. */
-internal fun tap(context: Context, tag: String, path: String?, reminder: Reminder? = null): PendingIntent {
+internal fun tap(context: Context, tag: String, path: String?, reminder: Reminder? = null, action: String? = null): PendingIntent {
     // The launcher entry can be an alias that a later choice of icon disables.
     val open = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
         .setClassName(context, "exact.android.ExactActivity").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
     if (path != null) open.setAction(Intent.ACTION_VIEW).setData(Uri.parse("https://localhost$path"))
     if (REMINDER_CLICKS && path == null && reminder != null) {
+        val fields = arrayOf(tag.removePrefix("exact.reminder."), reminder.title, reminder.body.orEmpty())
         open.setClassName(context, "exact.android.ReminderTap")
-            .putExtra("reminder", arrayOf(tag.removePrefix("exact.reminder."), reminder.title, reminder.body.orEmpty()))
+            .putExtra("reminder", if (action == null) fields else fields + action)
     }
     // Reach the open activity instead of starting a second one above it.
     open.addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
     // Two posts with one path keep their own pending intents.
-    open.setIdentifier(tag)
+    open.setIdentifier(if (action == null) tag else "action.${tag.length}.$tag.$action")
     return PendingIntent.getActivity(context, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
 }
 
@@ -74,10 +75,15 @@ internal class NotificationStatus(val available: Boolean, val state: String)
 
 internal class NotificationSettings(val authorizationStatus: String, val alertSetting: String, val badgeSetting: String)
 
+internal class ReminderAction(
+    val action: String, val title: String, val placeholder: String? = null, val textInputButtonTitle: String? = null,
+)
+
 /** What a reminder shows, and where. */
 internal class Reminder(
     val tag: String, val title: String, val body: String?, val path: String?,
     val channel: String, val group: String?, val summary: Boolean,
+    val actions: List<ReminderAction> = emptyList(),
 ) {
     fun post(context: Context, id: Int = 0) {
         val post = note(context, channel, tag, title, body, path, this)
@@ -85,6 +91,10 @@ internal class Reminder(
             .setGroupSummary(summary)
             // An app posts the summary beside a new reminder. Only the reminder makes a sound.
             .setGroupAlertBehavior(if (summary) Notification.GROUP_ALERT_CHILDREN else Notification.GROUP_ALERT_ALL)
+        for (button in actions) {
+            val press = tap(context, tag, null, this, button.action)
+            post.addAction(Notification.Action.Builder(null, button.title, press).build())
+        }
         context.getSystemService(NotificationManager::class.java).notify(tag, id, post.build())
     }
 }
@@ -128,7 +138,18 @@ internal class ReminderProvider(
         requestPermission: Boolean?,
         at: Double?,
         daily: String?,
+        actions: List<ReminderAction>? = null,
     ) {
+        if (!actions.isNullOrEmpty()) {
+            require(REMINDER_CLICKS) { "Bind notificationclick to receive reminder buttons" }
+            require(actions.map { it.action }.toSet().size == actions.size) { "Use distinct action identifiers" }
+            for (button in actions) {
+                require(button.action.isNotBlank() && button.title.isNotBlank()) { "Give each button an action and title" }
+                require(button.placeholder == null && button.textInputButtonTitle == null) {
+                    "Open a page for text input. A reminder button opens the activity through an immutable intent."
+                }
+            }
+        }
         val due = if (at == null && daily == null) null else checkNotNull(clock) { "This build has no clock for reminders" }.due(at, daily)
         require(id.isNotBlank()) { "Use a reminder id that is not blank" }
         require(tapUrl?.startsWith("/") != false) { "Use a path of the app for tapUrl" }
@@ -148,7 +169,7 @@ internal class ReminderProvider(
         if (manager.getNotificationChannel(channel).importance == NotificationManager.IMPORTANCE_NONE) {
             throw ExactPermissionDenied("Allow the channel $channel of this app in Settings")
         }
-        val reminder = Reminder(tag, title, body, tapUrl, channel, group, groupSummary == true)
+        val reminder = Reminder(tag, title, body, tapUrl, channel, group, groupSummary == true, actions.orEmpty())
         synchronized(undirected) {
             check(!closed) { "The session has closed" }
             if (!newest.remove(tag, turn)) return

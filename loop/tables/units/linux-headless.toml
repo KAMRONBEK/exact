@@ -5,6 +5,6 @@ readings_ms = [245, 240, 234, 230, 217]
 
 gate = true
 
-paths = ["host/linux", "modules/rust-runtime"]
+paths = ["host/linux"]
 
 reason = "A Contract compiled once gives stills and video frames whose pixels match the accessibility tree, without a display. The optional feature needs a build of its own."

@@ -91,7 +91,9 @@ fn part(node: &Node, styles: &[StyleDecl]) -> Part {
             .any(|w| c.eq_ignore_ascii_case(w))
     };
     let item = attrs.iter().any(disabled)
-        || (has(attrs, "popovertarget") && literal(attrs, "popovertargetaction") != Some("hide"))
+        || (has(attrs, "popovertarget")
+            && !literal(attrs, "popovertargetaction")
+                .is_some_and(|action| action.eq_ignore_ascii_case("hide")))
         || (has(attrs, "commandfor") && literal(attrs, "command").is_some_and(opens));
     if has(attrs, "press") || (tag == "button" && item) {
         return Part::Pressable;

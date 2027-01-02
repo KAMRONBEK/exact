@@ -4,6 +4,7 @@
 //! (module_events.rs) and send effects as statements (LLP 1133.004 D5).
 
 mod illustrations;
+mod statements;
 
 use crate::CompileError;
 use contract_syntax::scope::{Kind, Scope};
@@ -39,6 +40,19 @@ impl Known<'_> {
     }
 }
 
+fn commands(body: &[Stmt], call: &str) -> bool {
+    body.iter().any(|stmt| match stmt {
+        Stmt::Command { name, .. } => name == call,
+        Stmt::If {
+            then, otherwise, ..
+        } => commands(then, call) || commands(otherwise, call),
+        Stmt::Match { some, none, .. } => commands(&some.1, call) || commands(none, call),
+        Stmt::MatchArms { arms, .. } => arms.iter().any(|arm| commands(&arm.body, call)),
+        Stmt::Call { body, .. } => commands(body, call),
+        _ => false,
+    })
+}
+
 /// Rewrite every call of a module name in `file`, and declare the records
 /// the calls build. Authored tests have no native clipboard target.
 pub(crate) fn desugar(
@@ -62,7 +76,14 @@ pub(crate) fn desugar(
     for m in &mut file.modules {
         let writes = (m.package.as_str(), m.declared.as_str())
             == (local::clipboard::PACKAGE_ID, local::clipboard::WRITE_TEXT);
-        if writes {
+        // App code passes the provider its options. A statement of a host without a provider is
+        // a command, which takes only the text.
+        let to_provider = m.imported
+            && (matches!(clipboard_target, Some("android" | "ios" | "macos"))
+                || !(file.components.iter())
+                    .flat_map(|c| &c.actions)
+                    .any(|action| commands(&action.body, &m.name)));
+        if writes && !to_provider {
             let passed = local::CLIPBOARD_OPTIONS
                 .into_iter()
                 .any(|option| local::passes(&m.substitute, option));
@@ -176,7 +197,7 @@ pub(crate) fn desugar(
             .map(|m| (m.name.clone(), m.shape.clone()))
             .collect();
         for a in &mut c.actions {
-            stmts(&mut a.body, &modules, &shapes, &surfaces, &mut errors);
+            statements::stmts(&mut a.body, &modules, &shapes, &surfaces, &mut errors);
         }
     }
     crate::module_events::bind(file, scopes, &mut errors);
@@ -185,131 +206,6 @@ pub(crate) fn desugar(
         Ok(())
     } else {
         Err(errors)
-    }
-}
-
-fn stmts(
-    body: &mut [Stmt],
-    modules: &HashMap<String, ModuleDecl>,
-    shapes: &HashMap<String, TypeExpr>,
-    surfaces: &Known<'_>,
-    errors: &mut Vec<CompileError>,
-) {
-    for stmt in body {
-        match stmt {
-            Stmt::Send {
-                target,
-                source,
-                args,
-                span,
-                ..
-            } => {
-                let Some(m) = modules.get(source.as_str()) else {
-                    continue;
-                };
-                if matches!(m.kind, ModuleKind::Event | ModuleKind::Surface) {
-                    errors.push(event_kind(m, *span));
-                    continue;
-                }
-                if m.data_only {
-                    errors.push(error(
-                        "contract-module-bytes",
-                        format!(
-                            "Use `{}` only in `fetch=`. Contract cannot store its bytes.",
-                            m.declared
-                        ),
-                        *span,
-                    ));
-                    continue;
-                }
-                let recording = m.package == local::media::PACKAGE_ID
-                    && matches!(
-                        m.declared.as_str(),
-                        local::media::START | local::media::START_VIDEO
-                    );
-                let image = m.package == local::clipboard::PACKAGE_ID
-                    && m.declared == local::clipboard::WRITE_IMAGE;
-                if m.kind == ModuleKind::Send && m.answers.is_none() && !recording && !image {
-                    errors.push(error(
-                        "contract-module-answers",
-                        format!(
-                            "`{}` answers nothing: call it as a statement, `{}(…)`",
-                            m.declared,
-                            surfaces.repair_name(*span, m)
-                        ),
-                        *span,
-                    ));
-                    continue;
-                }
-                if m.kind == ModuleKind::Source {
-                    errors.push(error(
-                        "contract-module-kind",
-                        format!(
-                            "`{}` is a source of `{}`: a resource reads it, `resource r = {}(…) as shape …`",
-                            m.declared, m.package, surfaces.repair_name(*span, m)
-                        ),
-                        *span,
-                    ));
-                    continue;
-                }
-                if let Some(shape) = shapes.get(target.as_str()) {
-                    check_answers(m, args, Some(shape), target, *span, errors);
-                }
-                match call(m, std::mem::take(args), *span, surfaces) {
-                    Ok(rewritten) => *args = rewritten,
-                    Err(e) => errors.extend(e),
-                }
-            }
-            Stmt::Command { name, args, span } => {
-                let Some(m) = modules.get(name.as_str()) else {
-                    continue;
-                };
-                let refusal = match (m.kind, &m.answers) {
-                    (ModuleKind::Send, None) => None,
-                    (ModuleKind::Send, Some(_)) => Some(format!(
-                        "`{}` answers: a mutation sends it, `send m = {}(…)`",
-                        m.declared, surfaces.repair_name(*span, m)
-                    )),
-                    (ModuleKind::Source, _) => Some(format!(
-                        "`{}` is a source of `{}`: a resource reads it, `resource r = {}(…) as shape …`",
-                        m.declared, m.package, surfaces.repair_name(*span, m)
-                    )),
-                    (ModuleKind::Event | ModuleKind::Surface, _) => {
-                        errors.push(event_kind(m, *span));
-                        continue;
-                    }
-                };
-                if let Some(message) = refusal {
-                    errors.push(error("contract-module-kind", message, *span));
-                    continue;
-                }
-                match call(m, std::mem::take(args), *span, surfaces) {
-                    Ok(rewritten) => *args = rewritten,
-                    Err(e) => errors.extend(e),
-                }
-            }
-            Stmt::If {
-                then, otherwise, ..
-            } => {
-                stmts(then, modules, shapes, surfaces, errors);
-                stmts(otherwise, modules, shapes, surfaces, errors);
-            }
-            Stmt::Match { some, none, .. } => {
-                stmts(&mut some.1, modules, shapes, surfaces, errors);
-                stmts(none, modules, shapes, surfaces, errors);
-            }
-            Stmt::MatchArms { arms, .. } => {
-                for arm in arms {
-                    stmts(&mut arm.body, modules, shapes, surfaces, errors);
-                }
-            }
-            Stmt::Call { body, .. } => stmts(body, modules, shapes, surfaces, errors),
-            Stmt::Let { .. }
-            | Stmt::Assign { .. }
-            | Stmt::Refresh { .. }
-            | Stmt::More { .. }
-            | Stmt::Retry { .. } => {}
-        }
     }
 }
 
@@ -1423,6 +1319,7 @@ mod tests {
             sync: None,
             data_only: false,
             imported: false,
+            compiled_provider: false,
             view_only: false,
             command_view: None,
             substitute: r#"{"literal":["items"],"declares":{"items":"id"}}"#.into(),

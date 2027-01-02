@@ -7,6 +7,14 @@ exact_app::export!(FilesApp: fileOp);
 
 impl FilesApp {
     async fn file_op(&self, op: String) -> Result<String, Error> {
+        #[cfg(not(target_arch = "wasm32"))]
+        if op == "write" {
+            let dirs = files::dirs().await?;
+            let notes = dirs.module_dir("local/notes")?;
+            if notes != dirs.data.join("modules").join("notes") {
+                return Err(Error::code("folder", "Unexpected module folder"));
+            }
+        }
         match op.as_str() {
             "write" => {
                 files::private::write("notes/hello.txt", b"from-files").await?;

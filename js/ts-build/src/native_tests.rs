@@ -158,6 +158,62 @@ export async function load(): Promise<number> {
     keep(Some("signin"), &["session"]).unwrap();
 }
 
+/// The bundler keeps the import of a secret that only an omitted export reads.
+#[test]
+fn a_build_without_the_exports_that_keep_secrets_needs_no_store() {
+    if let Err(why) = Tools::resolve() {
+        eprintln!("SKIP omitted_secrets: native TS tools absent ({why})");
+        return;
+    }
+    let app = tempfile::tempdir().unwrap();
+    let phone = r#"import { read } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+export async function phone(): Promise<number> {
+  return ((await read("totp.entries")) ?? "").length;
+}
+"#;
+    let declarations = "export interface TypeScriptSources { shared(): Promise<number> }";
+    let env = PublicEnv::default().with_omitted_exports(&["phone".to_owned()]);
+    for (body, refused) in [("1", false), ("(await read('totp.entries'))!.length", true)] {
+        let shared =
+            format!("export async function shared(): Promise<number> {{ return {body}; }}");
+        std::fs::write(app.path().join("app.ts"), format!("{phone}{shared}")).unwrap();
+        let built = calls::compile(
+            app.path(),
+            declarations,
+            &["shared".to_owned()],
+            false,
+            &env,
+        );
+        match built {
+            Ok(_) => assert!(!refused, "{body}"),
+            Err(why) => assert!(
+                refused && why.contains("cannot load `exact:secrets`"),
+                "{why}"
+            ),
+        }
+    }
+}
+
+#[test]
+fn a_dropped_import_of_secrets_keeps_every_later_position() {
+    let stage = tempfile::tempdir().unwrap();
+    let path = stage.path().join(BUNDLE_FILENAME);
+    let rest = "function shared() {\n  return 1;\n}\nexport {\n  shared\n};\n";
+    let import = "import {\n  read,\n  write\n} from \"exact:secrets\";\n";
+    fs::write(&path, format!("{import}{rest}")).unwrap();
+    let mut out: Output = serde_json::from_value(serde_json::json!({
+        "imports": [{"path": secrets::IMPORT}], "exports": ["shared"], "inputs": {}
+    }))
+    .unwrap();
+    out.drop_unread_secrets(stage.path()).unwrap();
+    assert!(out.imports.is_empty());
+    let text = fs::read_to_string(&path).unwrap();
+    let (blank, kept) = text.split_at(import.len());
+    assert_eq!(kept, rest);
+    assert_eq!((blank.trim(), blank.lines().count()), ("", 4));
+}
+
 /// A module that keeps a secret has no computed keys, and its host still refuses ESM beside it.
 #[test]
 fn a_confined_actor_comes_as_bytecode_alone() {

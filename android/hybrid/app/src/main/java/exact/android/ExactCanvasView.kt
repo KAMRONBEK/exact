@@ -440,6 +440,7 @@ class ExactCanvasView(
         reportVelocity(0f)
         if (LIST_PLACEMENT) restPlaced(held)
         downHit = null
+        if (SCROLL_ZOOM && report && !held) reportPan(scene.nodes[activeScrollId])
         reports.flush(renderRootOverride)
         if (!held) reports.end()
     }
@@ -476,6 +477,7 @@ class ExactCanvasView(
         if (SWIPE_ROWS && step.nextX != node.scrollX) swipes?.rowMoves(node)
         val report = node.moveScroll(step.nextX, step.nextY)
         scrolledLocally(node, syncOverlays)
+        if (SCROLL_ZOOM) reportPan(node)
         if (report) reports.offer(node, force = true)
         // Several jumps of one action end together, where the last one left the scroller.
         if (report && reports.moved(node) || SNAP_CHANGES && reports.owesEnd) post { if (!isScrolling) reports.end() }

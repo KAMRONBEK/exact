@@ -17,6 +17,16 @@ function notificationDouble(shown = [], permission = { state: "granted" }) {
 }
 
 describe("@exact/notifications web adapter (local Beta slice)", () => {
+  test("native schedules and buttons cannot become an immediate plain post", async () => {
+    const shown = [];
+    const session = createNotificationsSession({ sessionId: 4, notificationCtor: notificationDouble(shown) });
+    for (const option of [{ at: 1 }, { daily: "08:30" }, { actions: [{ action: "go", title: "Go" }] }]) {
+      await expect(session.scheduleLocal({ id: "r", title: "Reminder", ...option })).rejects.toThrow(/unavailable/);
+    }
+    expect(shown).toEqual([]);
+    await session.destroy();
+  });
+
   test("permission is opt-in and only an approved live prompt can post the body", async () => {
     const shown = [], permission = { state: "default" };
     const ctor = notificationDouble(shown, permission);

@@ -24,6 +24,7 @@ internal const val SCROLL_ZOOM = true
 /** On a scroller: a person zooms its child, and its scroll row ends with the most that it grows. */
 private const val FLAG_SCROLL_ZOOM = FLAG_FIELD_BLUR
 
+private const val ZOOM_END = 83
 private const val DOUBLE_TAP = 2f
 private const val GLIDE_MS = 300f
 private const val AX_ZOOM_IN = 0x02060000
@@ -48,7 +49,9 @@ internal fun zoomAxis(port: Float, from: Float, size: Float, content: Float, sca
 }
 
 /** How far a person has zoomed one scroller (LLP 1172.002). */
-internal class Zoom(val generation: Int) {
+internal class Zoom(val id: Int, val generation: Int, var initial: Float, val centerX: Float, val centerY: Float) {
+    var reports = false
+    var last: String? = null
     var most = 1f
     var scale = 1f
     var child: SceneNode? = null
@@ -158,9 +161,18 @@ internal fun SceneState.readZoom(node: SceneNode, buf: ByteBuffer) {
         node.zoom = null
         return
     }
+    val most = buf.float.also { check(it.isFinite() && it >= 1f) { "invalid zoom" } }
+    val initial = buf.float
+    val x = buf.float
+    val y = buf.float
+    check(initial in 1f..most && x in 0f..1f && y in 0f..1f) { "invalid initial zoom" }
+    val reports = buf.float
+    check(reports == 0f || reports == 1f) { "invalid zoom reporting flag" }
     val zoom = zooms[node.id]?.takeIf { it.generation == node.generation }
-        ?: Zoom(node.generation).also { zooms[node.id] = it }
-    zoom.most = buf.float.also { check(it.isFinite() && it >= 1f) { "invalid zoom" } }
+        ?: Zoom(node.id, node.generation, initial, x, y).also { zooms[node.id] = it }
+    zoom.most = most
+    if (zoom.reports != (reports == 1f)) zoom.last = null
+    zoom.reports = reports == 1f
     node.zoom = zoom
 }
 
@@ -178,7 +190,9 @@ internal fun SceneState.placeZooms(canvas: ExactCanvasView) {
             zoom.source == child.imageUrl
         if (!same) {
             canvas.stop(zoom)
-            zoom.scale = 1f
+            if (zoom.child != null) zoom.initial = 1f
+            zoom.scale = zoom.initial
+            zoom.last = null
             zoom.aspect = 0f
             zoom.childId = child?.id ?: 0
             zoom.childGeneration = child?.generation ?: 0
@@ -188,7 +202,13 @@ internal fun SceneState.placeZooms(canvas: ExactCanvasView) {
         zoomedChildren[child.id] = zoom
         val centre = zoom.resize(node)
         zoom.place(node, zoom.scale)
-        if (centre != null) {
+        if (zoom.initial > 1f) {
+            if (child.width <= 0f || child.height <= 0f || node.width <= 0f || node.height <= 0f) continue
+            val x = zoom.x.start + zoom.centerX * child.width * zoom.scale - node.width / 2f
+            val y = zoom.y.start + zoom.centerY * child.height * zoom.scale - node.height / 2f
+            node.moveScroll(x.coerceIn(0f, node.maxScrollX), y.coerceIn(0f, node.maxScrollY))
+            zoom.remember(node)
+        } else if (centre != null) {
             canvas.stop(zoom)
             canvas.panTo(node,
                 zoom.x.start + (child.width * zoom.scale - node.width) / 2f + centre.x,
@@ -196,6 +216,7 @@ internal fun SceneState.placeZooms(canvas: ExactCanvasView) {
         } else if (node.scrollX > node.maxScrollX || node.scrollY > node.maxScrollY) {
             canvas.panTo(node, node.scrollX, node.scrollY)
         } else zoom.remember(node)
+        zoom.initial = 1f
     }
 }
 
@@ -233,7 +254,7 @@ private fun ExactCanvasView.animate(zoom: Zoom, step: () -> Boolean) {
             if (zoom.motion !== this) return
             if (step()) return postOnAnimation(this)
             zoom.motion = null
-            restPan()
+            restPan(zoom)
         }
     }.also { postOnAnimation(it) }
 }
@@ -243,7 +264,7 @@ private fun ExactCanvasView.glideTo(scene: SceneState, id: Int, zoom: Zoom, scal
     if (!ValueAnimator.areAnimatorsEnabled()) {
         stop(zoom)
         zoomTo(node, zoom, scale, at, at)
-        return restPan()
+        return restPan(zoom)
     }
     val from = zoom.scale
     val began = SystemClock.uptimeMillis()
@@ -344,7 +365,7 @@ internal class ZoomTouch(
             }
             MotionEvent.ACTION_MOVE -> if (event.pointerCount == 1) drag(event)
             MotionEvent.ACTION_UP -> if (claimed) release() else tap(event)
-            MotionEvent.ACTION_CANCEL -> if (claimed) canvas.restPan()
+            MotionEvent.ACTION_CANCEL -> if (claimed) canvas.restPan(zoom)
         }
         return claimed
     }
@@ -377,7 +398,7 @@ internal class ZoomTouch(
         val vx = -tracker.getXVelocity(pointer) / place.scale
         val vy = -tracker.getYVelocity(pointer) / place.scaleY
         val least = ViewConfiguration.get(canvas.context).scaledMinimumFlingVelocity
-        if (!node.isZoomed || hypot(vx, vy) < least) return canvas.restPan()
+        if (!node.isZoomed || hypot(vx, vy) < least) return canvas.restPan(zoom)
         val scroller = OverScroller(canvas.context)
         scroller.fling(
             (node.scrollX * density).roundToInt(), (node.scrollY * density).roundToInt(), vx.roundToInt(), vy.roundToInt(),
@@ -415,7 +436,7 @@ internal fun SceneState.holdZoom(canvas: ExactCanvasView, hit: CanvasHitResult, 
     val zoom = node.zoom ?: return
     if (zoom.motion != null) {
         canvas.stop(zoom)
-        canvas.restPan()
+        canvas.restPan(zoom)
     }
     val place = FieldPlacement()
     if (!place.resolve(this, node, canvas.renderRootOverride, canvas.density, canvas::restingTransform)) return
@@ -437,7 +458,7 @@ internal fun SceneState.touchZoom(canvas: ExactCanvasView, event: MotionEvent): 
 }
 
 internal fun SceneState.cancelZoomTouch(canvas: ExactCanvasView) {
-    if (zoomTouch?.claimed == true) canvas.restPan()
+    zoomTouch?.takeIf { it.claimed }?.let { canvas.restPan(it.zoom) }
     dropZoomTouch()
 }
 
@@ -473,9 +494,27 @@ private fun ExactCanvasView.panTo(node: SceneNode, x: Float, y: Float) {
     invalidate()
 }
 
-private fun ExactCanvasView.restPan() {
+internal fun ExactCanvasView.reportPan(node: SceneNode?) {
+    node?.zoom?.let { reportZoom(it) }
+}
+
+private fun ExactCanvasView.restPan(zoom: Zoom) {
+    reportZoom(zoom)
     reports.flush(renderRootOverride)
     reports.end()
+}
+
+private fun ExactCanvasView.reportZoom(zoom: Zoom) {
+    val node = scene.nodes[zoom.id]
+    if (node != null && node.zoom === zoom && zoom.reports && zoom.width > 0f && zoom.height > 0f) {
+        val x = (node.scrollX + node.width / 2f - zoom.x.start) / (zoom.width * zoom.scale)
+        val y = (node.scrollY + node.height / 2f - zoom.y.start) / (zoom.height * zoom.scale)
+        val value = "${zoom.scale},${x.coerceIn(0f, 1f)},${y.coerceIn(0f, 1f)}"
+        if (zoom.last != value) {
+            zoom.last = value
+            commitGesture(node.id, ZOOM_END, value)
+        }
+    }
 }
 
 /** The picture for a box of this size, or a sharper one where a zoom enlarges it and that one is ready. */

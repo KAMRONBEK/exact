@@ -242,6 +242,27 @@ component App:
 
 A build for Android leaves out the first text. If the function also takes a value of the running app, the build keeps both sides, even when the function does not use that value.
 
+A condition also decides which functions of [`app.ts`](typescript.md) a build needs. Here only iOS calls `lastBackup`:
+
+```contract
+type Page = { platform: string }
+
+component Backup:
+  resource label = lastBackup() as shape string
+  view:
+    text label
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "ios":
+        Backup()
+      text "Inbox"
+```
+
+A Linux or Windows build leaves out `lastBackup` and the package calls and secrets that only it uses, such as `setAppBadge()`, which a desktop refuses in `app.ts`. Import these calls by name: if one function that stays reads an `import * as` name, every call through that name counts. Name the functions of your own files too: after `import * as helpers from './helpers'`, every package call and secret in `app.ts` and its files counts. If nothing in `app.ts` is left, the app runs no script, and a Linux app takes [signed updates](platforms/linux.md#signed-updates) as one without `app.ts` does.
+
 End a `use` line with `by platform` to give one platform its own version of a component or another declaration:
 
 ```text
@@ -1819,7 +1840,7 @@ A request that follows a form field, such as a search, can live in the root toge
 
 A component can also ask with its own state in these places:
 
-- In a [keyed call](#start-a-component-again-for-each-record) at a fixed place or under `if` or view `match` arms. A read can follow a local field with or without a timer.
+- In a [keyed call](#start-a-component-again-for-each-record) at a fixed place or under `if` or view `match` arms. A read can follow a local field or [the answer of a read above it](#ask-with-the-answer-of-another-read), with or without a timer.
 - On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
@@ -1871,7 +1892,46 @@ Press **First** again to keep the draft, read and original deadline. Press **Sec
 
 An accepted save can finish after the editor closes. Its result and handlers belong to the editor that sent it. Put the mutation in the parent if its handler must run after dismissal.
 
-A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. It can also live [on a screen with local state](#pause-while-a-page-is-covered).
+#### Ask with the answer of another read
+
+A read in a keyed call can use the answer of a read declared above it. Here the posts need the name that `lookup` returns. Write `when current(user)` so that the second read waits for the first one.
+
+```contract
+type User = { name: string }
+
+source lookup(id: string) -> User:
+  url "https://example.com/users/{id}"
+source feed(name: string) -> string[]:
+  url "https://example.com/posts/{name}"
+
+component App:
+  state selected = ""
+  action select(id: string):
+    selected = id
+  view:
+    column(gap=8):
+      button("Ana", press=select("1"))
+      button("Ben", press=select("2"))
+      button("Close", press=select(""))
+      if selected != "":
+        Profile(id=selected) key=selected
+
+component Profile(id: string):
+  resource user = lookup(id)
+  resource posts = feed(user.name) when current(user)
+  view:
+    column(gap=8):
+      if current(user):
+        text(user.name)
+      for post in posts key=post:
+        text(post)
+```
+
+If `user` changes its name after a `refresh`, `posts` asks again. Pressing **Ben** or **Close** ends both reads, whichever one is waiting. Without the `when`, `posts` first asks with the empty name of the placeholder.
+
+Declare the first read above the second (`syntax-child-request-state`). The second can read the answer directly, through a `derive`, or as a prop of a child that stays mounted for the whole call. The same rules apply on a [route's screen](#routes-and-overlays).
+
+A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. It can also live in a keyed call or [on a screen](#pause-while-a-page-is-covered).
 
 `resource name = source(args)` asks the source when the app starts and again when an argument changes. It does not ask again by itself: a change on the server stays unseen, and a request that failed offline stays failed when the connection is back. To ask again, use one of these:
 
@@ -1905,6 +1965,14 @@ In a component’s `requires` and properties, `item is Ok` tests whether the req
 `match` on a resource has four cases: `Ok(value)` for an answer, `Pending` while it is in flight, `Failed(e)` when it failed, and `Idle` for a resource whose `when` condition is false. A resource with no `when` is never `Idle`, so the compiler refuses that case for it (`type-match-unreachable`). Reading a resource directly without `match` (as in [The date](#the-date)) reads its current value, or the type's empty default until an answer arrives (`else empty()` sets an explicit placeholder).
 
 `Failed(e)` and `failure(items)` give a `Failure` record with `code`, `message` and `reason` strings (`failure(items)` returns `Failure?`). `pending(items)` and `failed(items)` read the same states as booleans, and `current(items)` is true when the answer is for the current arguments. When an argument changes and the new request fails, as it does offline, `failed(items)` is true and `items` still reads the answer for the old argument, so [check `current(items)`](#keep-what-loaded-when-a-request-fails) before you show a value beside an error. On the web, `current` cannot read a resource with `for`. `refresh items` in an action asks again.
+
+On a [page rendered for a request](../../@main/web/REFERENCE.md#request-rendering), handle a failed read in the visible view to keep the page status. For example, a shop can still show the product when the stock check fails.
+
+```text
+text failed(shelf) ? "Ask in the shop" : `${shelf.left} left`
+```
+
+Without a handler, the server returns 502. A work or byte limit also returns 502, and a render deadline returns 504. Visitors get a short error page. Check standard error for the route pattern, status, elapsed time and, when a read caused the error, the resource and its declaration. The line omits parameter values, query strings, headers and replies.
 
 If an argument contains `NaN` or infinity, even inside a record or list, Exact fails just that read. A header value containing a line break or a zero byte has the same effect. Exact sends no request and makes no call to the app. The rest of the turn runs. `failed(item)` is true, `pending(item)` is false and `failure(item)` gives code `error`. The failure message names the source and the problem without printing the header value. The browser logs it to the console. A Rust host can read it in `CoreEngine::failed_resources()` or, when rendering a web request, in `answer.failures`.
 
@@ -2853,7 +2921,7 @@ A component in a tab panel can own a task when all of these are true:
 
 Its timers and requests do not wait for its tab to be selected, and they continue while another tab is selected.
 
-A route's screen can own a task if it declares a `state`. Use `after`, `every`, `every(frame)` or `change` without scheduling options. Each visit gets its own timer. The same rules apply to a child that supplies the page element. A child inside that element needs its own component frame. If it declares a mutation or a data resource, keep the task on the screen or in the root. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
+A route's screen can own a task, and each visit gets its own timer. So can a child that supplies the page element. A child inside that element needs a `state` of its own and a task without scheduling options. If it declares a mutation or a data resource, keep the task on the screen or in the root. See [Pause while a page is covered](#pause-while-a-page-is-covered). tvOS refuses these tasks. A component in an optional `match` arm of the root cannot own a task (`syntax-child-request-place`).
 
 When a component cannot own the task, declare the task and the state that it uses in the root. Pass them to a component in a panel or an arm as props, and to a screen with [`provide` and `inject`](#provide-and-inject). Here the root saves a note half a second after the last edit on its screen:
 
@@ -2898,7 +2966,7 @@ component Note:
       text(draft == saved ? "Saved" : "Not saved yet", role="status")
 ```
 
-A [keyed child](#start-a-component-again-for-each-record) owns its state, reads, mutation results and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change` without scheduling options.
+A [keyed child](#start-a-component-again-for-each-record) owns its state, reads, mutation results and timers until its key changes or it leaves the view. It can own any task, also without a `state`.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 

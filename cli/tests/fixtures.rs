@@ -201,7 +201,7 @@ fn check_entry(entry: &Entry, emitted: &mut BTreeSet<(String, String)>) -> Vec<S
                 .unwrap()
                 .repeat(10);
             let file = root.join("android-stderr");
-            let rust = "error[E0599]: missing method\n --> modules/reader/rust/lib.rs:2:12\n";
+            let rust = "error[E0599]: missing method\n --> modules/reader/app.rs:2:12\n";
             std::fs::write(
                 &file,
                 format!("warning: host\n{rust}exact-android-tool: {report}"),

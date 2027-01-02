@@ -621,6 +621,19 @@ component App:
 "#
             .into(),
         );
+        emit(
+            format!("growing-values-{development}"),
+            r#"component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        for title in ["Server", "Primary database server", "The address of the primary database server"] key=title:
+          row testId=title:
+            text title
+            text "us-west-2.internal.example.com/a/path/longer/than/any/of/the/windows/that/show/it/in/this/test/of/one/line" flex=1 min-width=0 white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+"#
+            .into(),
+        );
         let spacing = app.join("app.forma");
         std::fs::write(&spacing, "forma gaps\n\ntheme\n  space = 40px\n").unwrap();
         emit(

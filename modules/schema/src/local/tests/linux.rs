@@ -252,3 +252,24 @@ fn a_program_joins_the_grant_only_with_a_new_release() {
         assert!(access().unwrap_err().contains("`command: string`"));
     }
 }
+
+#[test]
+fn missing_desktop_code_names_the_compiled_entry() {
+    let app = App::new();
+    for target in [Target::Linux, Target::Windows] {
+        let entry = format!("modules/barcode/{}/app.rs", target.as_str());
+        for extra in [false, true] {
+            if extra {
+                app.file(
+                    &format!("modules/barcode/{}/helper.rs", target.as_str()),
+                    "",
+                );
+            }
+            let why = load(&app.0, "local/barcode", target)
+                .err()
+                .unwrap()
+                .replace('\\', "/");
+            assert!(why.contains(&entry) && !why.contains("lib.rs"), "{why}");
+        }
+    }
+}

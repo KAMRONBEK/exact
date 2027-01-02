@@ -256,9 +256,13 @@ fn a_component_compiled_once_is_compared_in_the_references_names() {
             "ran handler select#2 ok",
         ]
     );
-    // One action serves both places of a fill.
+    // One action serves both places of a fill. A component with two roots in an arm stays inline.
     let twice = include_str!("../../../../semantics/corpus/components/fill-twice.contract");
-    let twice = contract::compile(twice).unwrap();
+    let (head, button) = twice.split_once("    button \"inc\"").unwrap();
+    let (button, _) = button.split_once("\ntest ").unwrap();
+    let inline = format!("    if n >= 0:\n      text \"one\"\n      button \"inc\"{button}")
+        .replace("\n      text `", "\n        text `");
+    let twice = contract::compile(&format!("{head}{inline}")).unwrap();
     let handlers = ["ran handler inc#2 ok", "ran handler other#2 ok"];
     assert_eq!(
         stated(&twice, &handlers.map(str::to_string)),

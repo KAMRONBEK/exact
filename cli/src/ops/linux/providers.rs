@@ -75,15 +75,11 @@ impl Sources {
         if !release.protocol_routes.is_empty() {
             return Err("Linux modules do not support protocol callbacks".into());
         }
-        for (id, digest) in &release.implementations {
+        for id in release.implementations.keys() {
             if !id.starts_with("local/") {
                 continue;
             }
             let schema = local::load(root, id, Target::Linux)?;
-            let host = "exact_linux::providers";
-            if out.stage.load(&schema, Target::Linux, digest, host)? {
-                continue;
-            }
             out.camera |= local::linux_access(&schema)? == local::LinuxAccess::Camera;
             let api = codegen::generate_linux(&schema)?;
             out.stage
@@ -291,7 +287,7 @@ pub(super) fn describe(
     app_code: Option<&exact_library_build::DesktopAppCode>,
 ) -> Result<api::App, api::Refusals> {
     let root = map.compiled_app_root();
-    let actor = super::actor::sources(root, plan)?;
+    let actor = super::actor::sources(map, plan)?;
     // Compiled code that answers every source leaves the crate without a call.
     let package = package.filter(|_| app_code.is_none_or(|code| !code.script_sources.is_empty()));
     if let Some(name) = package {
@@ -311,7 +307,7 @@ pub(super) fn describe(
     if script {
         let omit = if sources.camera {
             "a module that uses the camera"
-        } else if actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+        } else if actor.is_empty() && !super::kept_secrets(map, plan).is_empty() {
             "kept secrets, or name the sources that use them in `dataActor` in app.json"
         } else {
             ""
@@ -382,9 +378,9 @@ pub(super) fn window(
     if root.join("app.ibc").exists() || package.is_some() {
         return Err(format!("To use {uses} on Linux, omit app.ibc and rust.module.package. Use app.ts for application calls.").into());
     }
-    let actor = super::actor::sources(root, plan)?;
+    let actor = super::actor::sources(map, plan)?;
     let compiled_store = !script && app_code.is_some_and(|code| code.services.secrets);
-    if !compiled_store && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+    if !compiled_store && actor.is_empty() && !super::kept_secrets(map, plan).is_empty() {
         return Err(format!("To use {uses} on Linux, omit kept secrets, or name the sources that use them in `dataActor` in app.json.").into());
     }
     let module = script
@@ -427,6 +423,7 @@ fn compile_script(
         return super::actor::compile(map, plan, actor, None, app_code, release);
     }
     let direct = crate::ops::stage::direct_surface(
+        exact_library_build::Host::Linux,
         map.compiled_app_root(),
         app_code.is_some_and(|c| c.uses_direct),
     )?;
@@ -1250,6 +1247,10 @@ fn linked(sources: &Sources, app: &api::App, plan: &Plan) -> (String, String) {
     if app.surfaces.is_some() {
         features.push_str(r#"", "surfaces"#);
     }
+    if api::surfaces::models(app) {
+        features.push_str(r#"", "surface-models"#);
+        lock = format!("models-{lock}");
+    }
     if !app.streams.is_empty() {
         features.push_str(r#"", "event-streams"#);
     }
@@ -1298,12 +1299,6 @@ pub(super) fn link(
     output: &Path,
 ) -> Result<std::collections::BTreeSet<PathBuf>, String> {
     let (mut sources, input) = Sources::verified(root, plan, app)?;
-    if !sources.stage.libraries.is_empty() {
-        let cache = root.join("target/exact-linux/modules/rust");
-        sources.stage.compile(root, &cache, output)?;
-        // Cargo read the app's own files.
-        Sources::verified(root, plan, app)?;
-    }
     let sdk = sdk_root()?;
     let io = |e: std::io::Error| format!("Linux module SDK {}: {e}", sdk.display());
     let host = sdk.join("host/linux");

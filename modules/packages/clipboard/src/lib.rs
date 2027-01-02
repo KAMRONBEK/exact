@@ -674,3 +674,15 @@ impl L1Reducer for ClipboardReducer {
         )
     }
 }
+
+/// Linux and Windows offer both HTML and plain text to the system clipboard.
+pub fn desktop_html(fields: &BTreeMap<String, Json>) -> Result<(String, String), String> {
+    if fields.get(EXPIRES_IN).is_some_and(|v| !v.is_null()) {
+        return Err("This clipboard cannot expire a copy. Omit expiresIn.".into());
+    }
+    if fields.get(LOCAL_ONLY).and_then(Json::as_bool) == Some(true) {
+        return Err("This clipboard cannot prevent synchronization. Omit localOnly.".into());
+    }
+    let text = |name| fields.get(name).and_then(Json::as_str);
+    rich_html(text("html").unwrap_or_default(), text("text")).map_err(|e| e.code().to_owned())
+}

@@ -168,7 +168,12 @@ pub(super) fn app_module(
     }
     let release = request.flags.get("release") == Some(&true);
     let sources = exact_core_plan::app_sources(ctx.plan);
-    if exact_library_build::check_all_sources(root, &sources).is_err() {
+    let host = if ctx.host == "android" {
+        exact_library_build::Host::Android
+    } else {
+        exact_library_build::Host::Ios
+    };
+    if exact_library_build::check_all_sources(root, host, &sources).is_err() {
         // The check of the compiled code reports which file answers what.
         return None;
     }

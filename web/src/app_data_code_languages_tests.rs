@@ -1028,6 +1028,56 @@ mod['exact:close']();
 }
 
 #[test]
+fn only_blocking_libraries_without_direct_calls_load_a_worker() {
+    let temp = tempfile::tempdir().unwrap();
+    let app = temp.path();
+    fs::write(app.join("app.json"), "{}").unwrap();
+    let names = ["greeting".to_owned()];
+    for (suffix, worker) in [
+        ("// blocking()", false),
+        ("fn pause() { blocking(|| 7); }", true),
+        (
+            "fn pause() { blocking(|| 7); }\nfn twice(x: f64) -> f64 { x+x }",
+            false,
+        ),
+    ] {
+        let mut code = format!("{SIMPLE_APP_RS}\n{suffix}");
+        if suffix.contains("twice") {
+            code = code.replace("Simple: greeting", "Simple: greeting; twice");
+        }
+        fs::write(app.join("app.rs"), code).unwrap();
+        let module = build_code_module(
+            Some(app),
+            &contract::compile(SIMPLE_CONTRACT).unwrap(),
+            &names,
+            &names,
+            CompiledCode::Plain(vec![]),
+            Turns::select(
+                app,
+                Language::Rust,
+                !exact_library_build::direct::inspect(app, exact_library_build::Host::Web)
+                    .unwrap()
+                    .functions
+                    .is_empty(),
+            ),
+            &parse_fetch_grants(&json!({})).unwrap(),
+            false,
+            "app",
+            "app",
+        )
+        .unwrap();
+        assert_eq!(
+            module
+                .assets
+                .keys()
+                .any(|p| p.starts_with("assets/exact-turn.")),
+            worker,
+            "{suffix}"
+        );
+    }
+}
+
+#[test]
 fn client_routes_leave_compiled_answers_in_wasm() {
     use exact_library_build::{test_web_compiler, Language};
     let mut frozen = Vec::new();
@@ -1101,4 +1151,22 @@ component App:
         frozen.is_empty(),
         "client sources frozen at build time: {frozen:?}"
     );
+}
+
+#[test]
+fn module_build_directories_include_the_scope() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let mut paths = Vec::new();
+    for scope in ["modules", "packages"] {
+        let app = root.join(scope).join("deck");
+        fs::create_dir_all(&app).unwrap();
+        fs::write(
+            app.join("module.contract"),
+            "module:\n  read deal() -> string\n",
+        )
+        .unwrap();
+        paths.push(library_dir(root, &app, Language::C));
+    }
+    assert_ne!(paths[0], paths[1]);
 }

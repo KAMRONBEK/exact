@@ -9,6 +9,6 @@ gate = false
 platform = "linux"
 hourly_seconds = 45
 package = "reversi-engine"
-paths = ["apps/reversi", "modules/rust-runtime", "modules/schema", "web", "cli", "contract", "tools/browser", "package.json", "bun.lock"]
+paths = ["apps/reversi", "modules/schema", "web", "cli", "contract", "tools/browser", "package.json", "bun.lock"]
 
 reason = "The engine is checked against published counts and every end of a game, and a browser plays a whole game against its WebAssembly build."

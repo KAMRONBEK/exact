@@ -29,7 +29,7 @@ extension ExactClipboardModule {
   }
 
   /// Replaces the clipboard with one item: the link, then the other forms, the richest first.
-  /// `expiresIn` is in milliseconds. macOS has no expiry, and its build refuses the option.
+  /// `expiresIn` is in milliseconds. macOS has no pasteboard expiry.
   func write(
     link: URL? = nil, _ forms: KeyValuePairs<UTType, String>, for call: CallContext,
     expiresIn: Double? = nil, localOnly: Bool? = nil, sensitive: Bool? = nil,
@@ -40,6 +40,10 @@ extension ExactClipboardModule {
       throw ModuleCallError.declaredRefusal(reason: "A copy needs the app in front")
     }
     #if os(macOS)
+      guard expiresIn == nil else {
+        throw ModuleCallError.invalidArgument(
+          field: "expiresIn", detail: "macOS has no pasteboard expiry")
+      }
       let item = NSPasteboardItem()
       let taken =
         link.map { item.setString($0.absoluteString, forType: .URL) } != false

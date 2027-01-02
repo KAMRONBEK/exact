@@ -44,14 +44,18 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                     include_str!(concat!("install/", $name, "/module.contract")).into(),
                 ),
                 (
-                    "windows/lib.rs".into(),
-                    include_str!(concat!("install/", $name, "/lib.rs")).into(),
+                    "windows/app.rs".into(),
+                    include_str!(concat!("install/", $name, "/app.rs")).into(),
+                ),
+                (
+                    "windows/Cargo.toml".into(),
+                    include_str!("install/win32.toml").into(),
                 ),
             ]
         };
     }
     let pulse = include_str!("install/watch-pulse/Pulse.swift");
-    Ok(match name {
+    let mut files: Vec<(String, String)> = match name {
         "alarms" => {
             let mut files = apple!("alarms", "ios");
             files.push(("ios/AlarmAttributes.swift".into(), include_str!("install/alarms/AlarmAttributes.swift").into()));
@@ -193,10 +197,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 "macos/Provider.swift".into(),
                 include_str!("install/desktop-window/Provider.swift").into(),
             ),
-            (
-                "windows/lib.rs".into(),
-                include_str!("install/desktop-window/lib.rs").into(),
-            ),
+            ("windows/app.rs".into(), include_str!("install/desktop-window/app.rs").into()),
+            ("windows/placement.rs".into(), include_str!("install/desktop-window/placement.rs").into()),
+            ("windows/shape.rs".into(), include_str!("../../../../host/windows/src/shape.rs").into()),
+            ("windows/ratio.rs".into(), include_str!("install/desktop-window/ratio.rs").into()),
+            ("windows/Cargo.toml".into(), include_str!("install/win32.toml").into()),
         ],
         "documents" => vec![
             (
@@ -214,7 +219,9 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "global-pointer" => {
             let mut files = apple!("global-pointer", "macos");
-            files.push(("windows/lib.rs".into(), include_str!("install/global-pointer/lib.rs").into()));
+            files.push(("windows/app.rs".into(), include_str!("install/global-pointer/app.rs").into()));
+            files.push(("windows/hook.rs".into(), include_str!("install/global-pointer/hook.rs").into()));
+            files.push(("windows/Cargo.toml".into(), include_str!("install/win32.toml").into()));
             files
         }
         "global-shortcuts" => windows!("global-shortcuts"),
@@ -238,10 +245,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                 include_str!("install/process/module.contract").into(),
             ),
             (
-                "rust/lib.rs".into(),
-                include_str!("install/process/lib.rs").into(),
+                "app.rs".into(),
+                include_str!("install/process/app.rs").into(),
             ),
-            ("rust/windows.rs".into(), include_str!("install/process/windows.rs").into()),
+            ("command.rs".into(), include_str!("install/process/command.rs").into()),
+            ("windows.rs".into(), include_str!("install/process/windows.rs").into()),
         ],
         "reading-editor" => vec![
             (
@@ -297,7 +305,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         "reminders" => apple!("reminders"),
         "scanner" => apple!("scanner"),
-        "screen-capture" => windows!("screen-capture"),
+        "screen-capture" => {
+            let mut files = windows!("screen-capture");
+            files.push(("windows/capture.rs".into(), include_str!("install/screen-capture/capture.rs").into()));
+            files
+        }
         "screenshots" => windows!("screenshots"),
         "shortcut-holds" => apple!("shortcut-holds", "macos"),
         "process-speech" => {
@@ -362,19 +374,18 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("macos/Frame.swift".into(), include_str!("install/window-capture/Frame.swift").into()),
             ("macos/Audio.swift.in".into(), include_str!("install/window-capture/Audio.swift").into()),
             ("macos/Encoder.swift.in".into(), include_str!("install/window-capture/Encoder.swift").into()),
-            ("rust/Cargo.toml".into(), include_str!("install/window-capture/Cargo.toml.in").into()),
-            ("rust/Cargo.lock".into(), include_str!("install/window-capture/Cargo.lock").into()),
-            ("rust/lib.rs".into(), include_str!("install/window-capture/lib.rs").into()),
-            ("rust/session.rs".into(), include_str!("install/window-capture/session.rs").into()),
-            ("rust/picker.rs".into(), include_str!("install/window-capture/picker.rs").into()),
-            ("rust/frame.rs".into(), include_str!("install/window-capture/frame.rs").into()),
-            ("rust/audio.rs".into(), include_str!("install/window-capture/audio.rs").into()),
-            ("rust/packet.rs".into(), include_str!("install/window-capture/packet.rs").into()),
-            ("rust/encoder.rs".into(), include_str!("install/window-capture/encoder.rs").into()),
-            ("rust/encoding.rs".into(), include_str!("install/window-capture/encoding.rs").into()),
-            ("rust/nv12.rs".into(), include_str!("install/window-capture/nv12.rs").into()),
-            ("rust/queue.rs".into(), include_str!("install/window-capture/queue.rs").into()),
-            ("rust/source.rs".into(), include_str!("install/window-capture/source.rs").into()),
+            ("windows/Cargo.toml".into(), include_str!("install/window-capture/Cargo.toml.in").into()),
+            ("windows/app.rs".into(), include_str!("install/window-capture/app.rs").into()),
+            ("windows/session.rs".into(), include_str!("install/window-capture/session.rs").into()),
+            ("windows/picker.rs".into(), include_str!("install/window-capture/picker.rs").into()),
+            ("windows/frame.rs".into(), include_str!("install/window-capture/frame.rs").into()),
+            ("windows/audio.rs".into(), include_str!("install/window-capture/audio.rs").into()),
+            ("windows/packet.rs".into(), include_str!("install/window-capture/packet.rs").into()),
+            ("windows/encoder.rs".into(), include_str!("install/window-capture/encoder.rs").into()),
+            ("windows/encoding.rs".into(), include_str!("install/window-capture/encoding.rs").into()),
+            ("windows/nv12.rs".into(), include_str!("install/window-capture/nv12.rs").into()),
+            ("windows/queue.rs".into(), include_str!("install/window-capture/queue.rs").into()),
+            ("windows/source.rs".into(), include_str!("install/window-capture/source.rs").into()),
         ],
         _ => {
             return Err(
@@ -382,7 +393,16 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
                     .into(),
             )
         }
-    })
+    };
+    if files.iter().any(|(file, _)| file == "windows/Cargo.toml") {
+        let lock = if name == "window-capture" {
+            include_str!("install/window-capture/Cargo.lock")
+        } else {
+            include_str!("install/win32.lock")
+        };
+        files.push(("windows/Cargo.lock".into(), lock.into()));
+    }
+    Ok(files)
 }
 
 /// A new package has one working call on each target.

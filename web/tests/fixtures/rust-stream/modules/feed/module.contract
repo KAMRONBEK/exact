@@ -1,8 +1,8 @@
 type Row = { id: number, note: string? }
 module:
   stream rows(first: number): Row lossless(2)
-  stream recent(first: number): bytes loss-tolerant(2)
+  stream recent(first: number): string loss-tolerant(2)
   stream total: number latest-value
   async add(count: number) -> number
-  async finish(how: string) -> unit
+  async finish(how: string) -> boolean
   async readers() -> number

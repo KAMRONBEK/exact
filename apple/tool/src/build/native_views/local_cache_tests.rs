@@ -133,7 +133,7 @@ public func number() -> Int32 { packageVersion() }",
             directory: app.to_owned(),
             module: "LocalWords".into(),
             sources: vec![source],
-            library: None,
+
             bindings: String::new(),
             package: "local/cache".into(),
         }],
@@ -283,7 +283,7 @@ fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
         directory: module.clone(),
         module: "LocalStock".into(),
         sources: vec![source],
-        library: None,
+
         bindings: bindings(&schema),
         package: "local/stock".into(),
     });
@@ -291,7 +291,7 @@ fn editor_refresh_survives_a_broken_first_provider_and_deselection() {
         directory: app.to_owned(),
         module: "LocalWords".into(),
         sources: vec![],
-        library: None,
+
         bindings: "struct Words {}".into(),
         package: "local/words".into(),
     });
@@ -472,7 +472,7 @@ public macro word() -> Int = #externalMacro(module: "WordMacro", type: "Word")
                     directory: app.join(folder),
                     module: "LocalWords".into(),
                     sources: vec![source.clone()],
-                    library: None,
+
                     bindings: String::new(),
                     package: "local/words".into(),
                 }],

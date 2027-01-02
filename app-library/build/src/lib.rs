@@ -43,12 +43,15 @@ mod kotlin_android_tests;
 mod kotlin_maven;
 pub mod kotlin_native;
 mod kotlin_native_desktop;
+mod kotlin_scope;
 mod laser;
 #[cfg(test)]
 mod random_tests;
 pub mod rust_naming;
 mod rust_streams;
 mod services;
+mod streams;
+pub use streams::app_streams;
 mod swift;
 #[cfg(test)]
 mod swift_android_tests;
@@ -93,6 +96,17 @@ pub use kotlin::{
     android_dependency_inputs, check_kotlin_tools, check_kotlin_wasm_tools, kotlin_types_source,
     stage_android_dependencies, KotlinDevCompiler,
 };
+/// The Android verifier checks the same class that the JNI shim opens for each library.
+pub fn kotlin_entry_class(source: &Path) -> String {
+    source
+        .parent()
+        .and_then(kotlin_scope::namespace)
+        .map_or_else(
+            || "ExactAppEntry".to_owned(),
+            |name| format!("{name}.ExactAppEntry"),
+        )
+}
+
 pub use kotlin_maven::{cmp_maven_version, kotlin_manifest_placeholders};
 pub use kotlin_native::{
     build_kotlin_native_cdylib, check_kotlin_native_tools, KotlinNativeDevCompiler,
@@ -100,7 +114,8 @@ pub use kotlin_native::{
 };
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
 pub use services::{
-    active_stream, check_service_grants, services_for_plan, services_need, ServicesNeed,
+    active_stream, check_service_grants, services_for_plan, services_need, uses_blocking,
+    ServicesNeed,
 };
 pub use swift::swift_types_source;
 pub use swift_sdk::{
@@ -311,19 +326,34 @@ pub(crate) fn is_ident(arg: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Finds every compiled app code file present beside `app.contract` in deterministic order.
-pub fn detect_all(app: &Path) -> Result<Vec<(Language, PathBuf)>, String> {
-    let found: Vec<(Language, PathBuf)> = Language::ALL
-        .into_iter()
-        .map(|lang| (lang, app.join(lang.file_name())))
-        .filter(|(_, path)| path.is_file())
-        .collect();
-    Ok(found)
+mod providers;
+use providers::{detect_for_target, provider_package};
+pub use providers::{provider_conflict, provider_root, provider_roots_for, supplies_missing};
+
+/// Each static archive has one entry. The matching host and compiler walk the
+/// libraries in manifest order. A standalone dynamic library keeps the SDK name.
+pub fn entry_symbols(langs: &[Language]) -> Vec<String> {
+    langs
+        .iter()
+        .enumerate()
+        .map(|(i, lang)| {
+            let name = lang.entry_symbol();
+            if langs[..i].contains(lang) {
+                format!("{name}_{i}")
+            } else {
+                name.to_owned()
+            }
+        })
+        .collect()
+}
+
+pub(crate) fn entry_path(app: &Path, lang: Language) -> PathBuf {
+    app.join(lang.file_name())
 }
 
 /// Finds every compiled app code file in `app` and checks that `host` supports each one.
 pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>, String> {
-    let found = detect_all(app)?;
+    let found = providers::detect(app, host)?;
     for (lang, _) in &found {
         lang.check_host(host)?;
     }
@@ -347,28 +377,58 @@ pub fn detect_all_for(app: &Path, host: Host) -> Result<Vec<(Language, PathBuf)>
 /// the library's data. This is `rustc`'s choice: 1 MB, below the data, so such a call traps.
 pub(crate) const WASM_STACK: [&str; 2] = ["-zstack-size=1048576", "--stack-first"];
 
-/// Any compiled code file present beside `app.contract`.
-pub fn file(app: &Path) -> Option<PathBuf> {
-    Language::ALL
-        .into_iter()
-        .map(|lang| app.join(lang.file_name()))
+/// Any compiled code file the app selects.
+pub fn file(app: &Path, host: Host) -> Option<PathBuf> {
+    std::iter::once(app.to_owned())
+        .chain(
+            provider_roots_for(app, host)
+                .into_iter()
+                .map(|(_, dir)| dir),
+        )
+        .flat_map(|dir| {
+            Language::ALL
+                .into_iter()
+                .map(move |lang| dir.join(lang.file_name()))
+        })
         .find(|path| path.is_file())
 }
 
+/// The package is part of the wire name. Each library still implements its local method.
+pub fn qualified_source(package: &str, name: &str) -> String {
+    format!("{package}.{name}")
+}
+
+fn source_names(
+    app: &Path,
+    file: &Path,
+    lang: Language,
+    text: &str,
+) -> Result<Vec<String>, String> {
+    let mut names = lang.sources_in(text)?;
+    if file.parent() != Some(app) {
+        if let Some(package) = provider_package(file) {
+            for name in &mut names {
+                *name = qualified_source(&package, name);
+            }
+        }
+    }
+    Ok(names)
+}
+
 /// Exported source names grouped by compiled language in `app`.
-pub fn sources_by_language(app: &Path) -> Result<Vec<(Language, Vec<String>)>, String> {
-    let langs = detect_all(app)?;
+pub fn sources_by_language(app: &Path, host: Host) -> Result<Vec<(Language, Vec<String>)>, String> {
+    let langs = providers::detect(app, host)?;
     let mut out = Vec::with_capacity(langs.len());
     for (lang, file) in langs {
         let text = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        out.push((lang, lang.sources_in(&text)?));
+        out.push((lang, source_names(app, &file, lang, &text)?));
     }
     Ok(out)
 }
 
 /// All sources named across every compiled code file in `app`. The others are `app.ts`'s.
-pub fn sources(app: &Path) -> Result<Vec<String>, String> {
-    let by_lang = sources_by_language(app)?;
+pub fn sources(app: &Path, host: Host) -> Result<Vec<String>, String> {
+    let by_lang = sources_by_language(app, host)?;
     let mut seen: BTreeMap<String, Language> = BTreeMap::new();
     let mut all = Vec::new();
     for (lang, list) in by_lang {
@@ -412,13 +472,13 @@ pub fn ts_imports_direct(app: &Path) -> Result<bool, String> {
 }
 
 /// Whether `app` has any compiled file exporting direct functions imported by `app.ts`.
-pub fn uses_direct(app: &Path) -> bool {
-    let Ok(langs) = detect_all(app) else {
+pub fn uses_direct(app: &Path, host: Host) -> bool {
+    let Ok(langs) = providers::detect(app, host) else {
         return false;
     };
     langs.iter().any(|(l, _)| l.supports_direct())
         && ts_imports_direct(app).unwrap_or(false)
-        && direct::inspect(app).is_ok_and(|surface| !surface.functions.is_empty())
+        && direct::inspect(app, host).is_ok_and(|surface| !surface.functions.is_empty())
 }
 
 pub(crate) fn refuse_non_direct_lang(lang: Language) -> String {
@@ -448,7 +508,7 @@ fn collect_ts_direct_imports(
     let root_canon = root.canonicalize().unwrap_or_else(|_| root.to_path_buf());
     for spec in parsed.module_record.requested_modules.keys() {
         let spec = spec.as_str();
-        if matches!(spec, "exact:app" | "exact:table") {
+        if matches!(spec, "exact:app" | "exact:table") || spec.starts_with("exact:app/") {
             return Ok(true);
         }
         if !(spec.starts_with("./") || spec.starts_with("../")) {
@@ -552,18 +612,10 @@ fn resolve_local_ts(dir: &Path, spec: &str) -> Option<PathBuf> {
 /// file and `app.ts`, and validates direct function uniqueness.
 pub fn check_all_sources(
     app: &Path,
+    host: Host,
     plan_sources: &[String],
 ) -> Result<Vec<(Language, Vec<String>)>, String> {
-    check_all_sources_for(app, plan_sources, &host_target())
-}
-
-/// Check the same configured headers as the target compiler.
-pub fn check_all_sources_for(
-    app: &Path,
-    plan_sources: &[String],
-    target: &str,
-) -> Result<Vec<(Language, Vec<String>)>, String> {
-    let langs = detect_all(app)?;
+    let langs = providers::detect(app, host)?;
     if langs.is_empty() {
         return Ok(Vec::new());
     }
@@ -581,10 +633,12 @@ pub fn check_all_sources_for(
     let mut by_lang = Vec::with_capacity(langs.len());
     for (lang, path) in langs {
         let exported = if lang == Language::Cpp {
-            direct_cpp::cpp_exports(app, target)?.sources
+            direct_cpp::cpp_exports(path.parent().unwrap(), delivery::config_target(host))?
+                .for_entry(&path)
+                .sources
         } else {
             let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-            lang.sources_in(&text)?
+            source_names(app, &path, lang, &text)?
         };
         for name in &exported {
             if let Some(prev) = owned.insert(name.clone(), lang) {
@@ -617,7 +671,7 @@ pub fn check_all_sources_for(
         let answered = |name: &String| {
             owned.contains_key(name) || ts_exports.as_ref().is_some_and(|ts| ts.contains(name))
         };
-        let rust = code_text::compiled_code(app);
+        let rust = code_text::compiled_code(app, host, None);
         let written = |name: &&String| {
             let method = format!("fn {}(&self", rust_naming::field_name(name));
             (rust.iter()).any(|c| c.language == Language::Rust && c.text.contains(&method))
@@ -629,7 +683,7 @@ pub fn check_all_sources_for(
         }
     }
     // Validate no duplicate direct function names across compiled files.
-    let _ = direct::inspect(app)?;
+    let _ = direct::inspect(app, host)?;
     Ok(by_lang)
 }
 
@@ -679,7 +733,7 @@ pub fn plain_http(manifest: &serde_json::Value) -> Result<exact_grants::PlainHtt
 pub fn write_entry(
     work: &Path,
     manifest: &serde_json::Value,
-    entry_symbols: &[&str],
+    entry_symbols: &[String],
     expected_sources: &[String],
 ) -> Result<PathBuf, String> {
     let grants = grants(manifest)?;
@@ -830,9 +884,15 @@ pub(crate) fn env_value<'a>(env: &'a [(&'a str, &'a str)], key: &str) -> Option<
 
 pub(crate) fn is_system_path(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()) == Some("SDKSettings.json")
-        || ["/Applications/", "/System/", "/usr/", "/Library/"]
-            .iter()
-            .any(|p| path.starts_with(p))
+        || [
+            "/Applications/",
+            "/System/",
+            "/usr/",
+            "/opt/homebrew/",
+            "/Library/",
+        ]
+        .iter()
+        .any(|p| path.starts_with(p))
 }
 
 /// Runs `build` and writes `stamp_path` unless `ready` is true and `stamp_path` matches `stamp`.
@@ -968,7 +1028,31 @@ struct PreparedRust {
     extra_files: Vec<PathBuf>,
 }
 
+/// Relative build directory for a selected library, also used when the
+/// Android packager takes the Kotlin jars and their native dependencies.
+pub fn library_work(root: &Path, source: &Path) -> PathBuf {
+    let folder = source.parent().unwrap_or(root);
+    if folder == root {
+        return PathBuf::new();
+    }
+    let package = provider_package(source).expect("a module library has a declaration");
+    Path::new("modules").join(package)
+}
+
 impl Package<'_> {
+    fn for_source<T>(&self, source: &Path, f: impl FnOnce(&Package<'_>) -> T) -> T {
+        let app = source.parent().unwrap_or(self.app);
+        if app == self.app {
+            return f(self);
+        }
+        let work = self.work.join(library_work(self.app, source));
+        f(&Package {
+            app,
+            work: &work,
+            ..*self
+        })
+    }
+
     pub fn build_lang(&self, lang: Language, release: bool) -> Result<Built, String> {
         let lock = lock_work(self.work)?;
         self.build_lang_with_lock(lang, release, &lock)
@@ -980,7 +1064,10 @@ impl Package<'_> {
         release: bool,
         _lock: &WorkLock,
     ) -> Result<Built, String> {
-        let source = self.app.join(lang.file_name());
+        let source = detect_for_target(self.app, self.target)?
+            .into_iter()
+            .find_map(|(language, file)| (language == lang).then_some(file))
+            .unwrap_or_else(|| entry_path(self.app, lang));
         if !source.is_file() {
             return Err(format!(
                 "{} is missing in {}",
@@ -988,15 +1075,31 @@ impl Package<'_> {
                 self.app.display()
             ));
         }
+        self.for_source(&source, |pkg| {
+            let built = pkg.build_entry(lang, &source, release, lang.entry_symbol())?;
+            if release && self.signed_updates() {
+                delivery::check(pkg, &source, lang, &built.files)?;
+            }
+            Ok(built)
+        })
+    }
+
+    fn build_entry(
+        &self,
+        lang: Language,
+        source: &Path,
+        release: bool,
+        symbol: &str,
+    ) -> Result<Built, String> {
         match lang {
-            Language::Rust => self.build_rust(release),
-            Language::C => self.build_c(release, &source),
-            Language::Cpp => self.build_cpp(&source, release),
-            Language::Zig => self.build_zig(&source, release),
-            Language::Laser => self.build_laser(&source, release),
-            Language::Blood => self.build_blood(&source, release),
-            Language::Swift => self.build_swift(release, &source),
-            Language::Kotlin => self.build_kotlin(release, &source),
+            Language::Rust => self.build_rust(release, symbol),
+            Language::C => self.build_c(release, source, symbol),
+            Language::Cpp => self.build_cpp(source, release, symbol),
+            Language::Zig => self.build_zig(source, release, symbol),
+            Language::Laser => self.build_laser(source, release, symbol),
+            Language::Blood => self.build_blood(source, release, symbol),
+            Language::Swift => self.build_swift(release, source, symbol),
+            Language::Kotlin => self.build_kotlin(release, source, symbol),
         }
     }
 
@@ -1010,16 +1113,53 @@ impl Package<'_> {
         release: bool,
         lock: &WorkLock,
     ) -> Result<Vec<(Language, Built)>, String> {
-        let langs = detect_all(self.app)?;
+        self.build_all_with_compiler(release, lock, None)
+    }
+
+    pub fn build_all_with_compiler(
+        &self,
+        release: bool,
+        _lock: &WorkLock,
+        compiler: Option<&mut KotlinNativeDevCompiler>,
+    ) -> Result<Vec<(Language, Built)>, String> {
+        self.compile_all(release, release && self.signed_updates(), compiler)
+    }
+
+    fn signed_updates(&self) -> bool {
+        self.plans.is_some_and(|plans| plans.signed_updates)
+    }
+
+    fn compile_all(
+        &self,
+        release: bool,
+        verify: bool,
+        mut compiler: Option<&mut KotlinNativeDevCompiler>,
+    ) -> Result<Vec<(Language, Built)>, String> {
+        let langs = detect_for_target(self.app, self.target)?;
         if langs.is_empty() {
             return Err(format!(
                 "no compiled app code file in {}",
                 self.app.display()
             ));
         }
+        let symbols = entry_symbols(&langs.iter().map(|(lang, _)| *lang).collect::<Vec<_>>());
         let mut out = Vec::with_capacity(langs.len());
-        for (lang, _) in langs {
-            out.push((lang, self.build_lang_with_lock(lang, release, lock)?));
+        for ((lang, source), symbol) in langs.into_iter().zip(symbols) {
+            let entry = match self.crate_type {
+                CrateType::StaticLib => symbol.as_str(),
+                CrateType::Cdylib if lang == Language::Swift => symbol.as_str(),
+                CrateType::Cdylib => lang.entry_symbol(),
+            };
+            let built = self.for_source(&source, |pkg| match (lang, compiler.as_deref_mut()) {
+                (Language::Kotlin, Some(dev)) if !release => {
+                    pkg.compile_native(false, &source, Some(dev), entry)
+                }
+                _ => pkg.build_entry(lang, &source, release, entry),
+            })?;
+            if verify {
+                delivery::check(self, &source, lang, &built.files)?;
+            }
+            out.push((lang, built));
         }
         Ok(out)
     }
@@ -1027,7 +1167,7 @@ impl Package<'_> {
     /// Builds the single compiled language in `app` (used by single-language tests and tools).
     pub fn build(&self, release: bool) -> Result<Built, String> {
         let lock = lock_work(self.work)?;
-        let langs = detect_all(self.app)?;
+        let langs = detect_for_target(self.app, self.target)?;
         let (lang, _) = langs
             .into_iter()
             .next()
@@ -1043,52 +1183,59 @@ impl Package<'_> {
     }
 
     pub fn check_all_with_lock(&self, release: bool, _lock: &WorkLock) -> Result<(), String> {
-        for (lang, source) in detect_all(self.app)? {
-            match lang {
-                Language::Rust => {
-                    let prep = self.prepare_rust(release)?;
-                    let cargo = self.cargo_command(&prep, "check", release);
-                    let res = run(cargo, "check app.rs");
-                    if res.is_ok() {
-                        prep.author
-                            .sync_lock_after(&prep.app, &prep.package, release)?;
+        // A type check alone cannot tell us which files the compiler read.
+        if self.signed_updates() {
+            return self.compile_all(release, true, None).map(drop);
+        }
+        for (lang, source) in detect_for_target(self.app, self.target)? {
+            self.for_source(&source, |pkg| {
+                match lang {
+                    Language::Rust => {
+                        let prep = pkg.prepare_rust(release, lang.entry_symbol())?;
+                        let cargo = pkg.cargo_command(&prep, "check", release);
+                        let res = run(cargo, "check app.rs");
+                        if res.is_ok() {
+                            prep.author
+                                .sync_lock_after(&prep.app, &prep.package, release)?;
+                        }
+                        res?;
                     }
-                    res?;
-                }
-                Language::C => {
-                    self.check_c(&source)?;
-                }
-                Language::Cpp => {
-                    self.check_cpp(&source)?;
-                }
-                Language::Zig => {
-                    self.check_zig(&source)?;
-                }
-                Language::Laser => {
-                    self.check_laser(&source)?;
-                }
-                Language::Blood => {
-                    self.check_blood(&source)?;
-                }
-                Language::Swift => {
-                    if self.target.contains("android")
-                        || self.target.contains("linux")
-                        || self.target.contains("windows")
-                        || self.target.starts_with("wasm32")
-                        || (cfg!(target_os = "macos") && apple_target(self.target).is_ok())
-                    {
-                        self.check_swift(&source, release)?;
+                    Language::C => {
+                        pkg.check_c(&source)?;
+                    }
+                    Language::Cpp => {
+                        pkg.check_cpp(&source)?;
+                    }
+                    Language::Zig => {
+                        pkg.check_zig(&source)?;
+                    }
+                    Language::Laser => {
+                        pkg.check_laser(&source)?;
+                    }
+                    Language::Blood => {
+                        pkg.check_blood(&source)?;
+                    }
+                    Language::Swift => {
+                        if pkg.target.contains("android")
+                            || pkg.target.contains("linux")
+                            || pkg.target.contains("windows")
+                            || pkg.target.starts_with("wasm32")
+                            || (cfg!(target_os = "macos") && apple_target(pkg.target).is_ok())
+                        {
+                            pkg.check_swift(&source, release)?;
+                        }
+                    }
+                    Language::Kotlin => {
+                        pkg.check_kotlin(&source, release)?;
                     }
                 }
-                Language::Kotlin => {
-                    self.check_kotlin(&source, release)?;
-                }
-            }
+                Ok::<_, String>(())
+            })?;
         }
         Ok(())
     }
 
-    fn prepare_rust(&self, release: bool) -> Result<PreparedRust, String> {
+    fn prepare_rust(&self, release: bool, symbol: &str) -> Result<PreparedRust, String> {
         // Cargo runs in another folder.
         let absolute = |path: &Path| {
             path.canonicalize()
@@ -1107,6 +1254,12 @@ impl Package<'_> {
         let plans = self
             .plans
             .ok_or_else(|| "app.rs requires compiled Contract plans for exact_types.".to_owned())?;
+        let source = entry_path(&app, Language::Rust);
+        let rs_text =
+            fs::read_to_string(&source).map_err(|e| format!("{}: {e}", source.display()))?;
+        let decl = direct::rust_exports(&rs_text, Some(&app), self.target)?.for_entry(&source);
+        let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
+
         // Generate `package/types` (`exact_types` crate).
         let types_dir = package.join("types");
         fs::create_dir_all(types_dir.join("src")).map_err(|e| e.to_string())?;
@@ -1118,14 +1271,20 @@ impl Package<'_> {
                  [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n"
             ),
         )?;
-        let types_src = codegen::types_source_for(&app, plans, self.target)?;
+        let ir = ir::build(plans, &decl, &direct_surface)?;
+        let types_src = codegen::render_rust_entry(&ir, symbol)?;
         write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
         codegen_packages::prepare_rust_crate(&package, &app, &sdk_path, plans)?;
 
         // Validate and merge optional `<app>/Cargo.toml` and sync `<app>/Cargo.lock`.
+        let app = source.parent().unwrap().to_owned();
         let author = cargo_toml::load(&app)?;
         author.sync_lock_before(&app, &package, release)?;
-        let deps_section = author.render_dependencies(&sdk_path)?;
+        let mut deps_section = author.render_dependencies(&sdk_path)?;
+        if ir.screenshot_reads.is_some() {
+            let fs = path_toml(&self.root.join("fs"))?;
+            deps_section.push_str(&format!("\n[dependencies.exact-fs]\npath = {fs}\n"));
+        }
 
         let manifest_text = format!(
             "[package]\nname = \"exact-app-code\"\nversion = \"0.0.0\"\nedition = \"2021\"\npublish = false\n\n\
@@ -1133,7 +1292,7 @@ impl Package<'_> {
              {deps_section}\n\
              [profile.dev]\ndebug = \"line-tables-only\"\n\n\
              [profile.release]\n{release_profile}\n\n[workspace]\n",
-            path_toml(&app.join(FILE))?,
+            path_toml(&source)?,
             self.crate_type.as_str(),
         );
         let manifest = package.join("Cargo.toml");
@@ -1175,10 +1334,19 @@ impl Package<'_> {
         cargo
     }
 
-    fn build_rust(&self, release: bool) -> Result<Built, String> {
-        let prep = self.prepare_rust(release)?;
+    fn build_rust(&self, release: bool, symbol: &str) -> Result<Built, String> {
+        let prep = self.prepare_rust(release, symbol)?;
         let cargo = self.cargo_command(&prep, "build", release);
         run(cargo, "compile app.rs")?;
+        self.finish_rust(prep, release, self.crate_type.artifact(self.target))
+    }
+
+    fn finish_rust(
+        &self,
+        prep: PreparedRust,
+        release: bool,
+        artifact: &str,
+    ) -> Result<Built, String> {
         prep.author
             .sync_lock_after(&prep.app, &prep.package, release)?;
         let mut extra = prep.extra_files;
@@ -1191,7 +1359,7 @@ impl Package<'_> {
             .map(|p| format!("{}\n", p.to_string_lossy()))
             .collect();
         write_changed(&prep.package.join("extra-files.txt"), &extra_list)?;
-        let mut built = self.built_in("cargo", release)?;
+        let mut built = self.built_artifact("cargo", release, artifact)?;
         for file in extra {
             if !built.files.contains(&file) {
                 built.files.push(file);
@@ -1203,9 +1371,11 @@ impl Package<'_> {
     /// All files that the last builds across every compiled language in `app` were compiled from.
     pub fn built_files(&self, release: bool) -> Vec<PathBuf> {
         let mut all = BTreeSet::new();
-        if let Ok(langs) = detect_all(self.app) {
-            for (lang, _) in langs {
-                if let Ok(built) = self.built_in(lang.work_subdir(), release) {
+        if let Ok(langs) = detect_for_target(self.app, self.target) {
+            for (lang, source) in langs {
+                if let Ok(built) =
+                    self.for_source(&source, |pkg| pkg.built_in(lang.work_subdir(), release))
+                {
                     all.extend(built.files);
                 }
             }
@@ -1214,12 +1384,16 @@ impl Package<'_> {
     }
 
     pub(crate) fn built_in(&self, dir: &str, release: bool) -> Result<Built, String> {
+        self.built_artifact(dir, release, self.crate_type.artifact(self.target))
+    }
+
+    fn built_artifact(&self, dir: &str, release: bool, artifact: &str) -> Result<Built, String> {
         let library = self
             .work
             .join(dir)
             .join(self.target)
             .join(if release { "release" } else { "debug" })
-            .join(self.crate_type.artifact(self.target));
+            .join(artifact);
         let record = library.with_extension("d");
         let text = fs::read_to_string(&record).map_err(|e| format!("{}: {e}", record.display()))?;
         let mut files = depends(&text);
@@ -1261,10 +1435,14 @@ pub fn write_changed(file: &Path, text: &str) -> Result<(), String> {
     fs::write(file, text).map_err(|e| format!("{}: {e}", file.display()))
 }
 
-pub fn run(mut command: Command, what: &str) -> Result<(), String> {
+pub fn run(command: Command, what: &str) -> Result<(), String> {
+    run_output(command, what).map(drop)
+}
+
+fn run_output(mut command: Command, what: &str) -> Result<Vec<u8>, String> {
     let out = command.output().map_err(|e| format!("{what}: {e}"))?;
     if out.status.success() {
-        return Ok(());
+        return Ok(out.stdout);
     }
     let stderr = String::from_utf8_lossy(&out.stderr);
     let stdout = String::from_utf8_lossy(&out.stdout);

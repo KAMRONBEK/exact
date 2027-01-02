@@ -1,12 +1,16 @@
 use crate::common::*;
 use exact_layout::*;
-use exact_layout_block::anchor::{AnchorAxis, AnchorSizes};
+use exact_layout_block::anchor::{AnchorAxis, AnchorSide, AnchorSizes, InsetEdge};
 
 fn absolute() -> BoxStyle {
     BoxStyle {
         position: Position::Absolute,
         ..block()
     }
+}
+
+fn percentage(decimal: &str) -> AnchorSide {
+    AnchorSide::Percentage(decimal.parse().unwrap())
 }
 
 #[test]
@@ -112,6 +116,205 @@ fn anchor_sizes_keep_subpixel_edges_until_the_caller_reads_them() {
         scope.resolve(query, &[anchor], AnchorAxis::Width),
         Ok(Some(px(21) + LayoutUnit::from_raw(1)))
     );
+}
+
+#[test]
+fn anchor_insets_round_from_the_low_edge_before_measuring_from_either_side() {
+    use AnchorSide::Edge;
+    use InsetEdge::{Left, Right, Top};
+    use LengthValue::{Auto, Px};
+
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, block());
+    let cb = tree.insert(
+        Some(root),
+        BoxStyle {
+            position: Position::Relative,
+            writing: Writing {
+                direction: Direction::Rtl,
+                ..Writing::default()
+            },
+            border: physical_sides([px(1), px(3), px(2), px(5)]),
+            padding: [Px(4.); 4],
+            ..sized(100., 40.)
+        },
+    );
+    let anchor = tree.insert(
+        Some(cb),
+        BoxStyle {
+            position: Position::Absolute,
+            inset: [Px(0.), Auto, Auto, Px(-2.)],
+            ..sized(10.015625, 15.)
+        },
+    );
+    let target = tree.insert(Some(cb), absolute());
+    let mut job = session(tree);
+    run(&mut job, root, 200, 1);
+    let scope = AnchorSizes::from_layout(&job).unwrap();
+    let inset = |edge, side| scope.resolve_inset(target, &[anchor], edge, side);
+    let center = px(3) + LayoutUnit::from_raw(1);
+    assert_eq!(inset(Left, percentage("50")), Ok(Some(center)));
+    assert_eq!(inset(Right, percentage("50")), Ok(Some(px(108) - center)));
+    assert_eq!(inset(Left, percentage("100")), Ok(Some(px(-2))));
+    assert_eq!(
+        inset(Left, percentage("150")),
+        Ok(Some(px(-2) - LayoutUnit::from_raw(321)))
+    );
+    assert_eq!(inset(Left, Edge(Left)), Ok(Some(px(-2))));
+    assert_eq!(inset(Left, Edge(Top)), Ok(None));
+    assert_eq!(inset(Left, percentage("1e50")), Err("anchor percentage"));
+}
+
+#[test]
+fn hoisted_anchors_follow_the_shifted_container_and_the_query_axes() {
+    use InsetEdge::{Left, Top};
+    use LengthValue::{Auto, Px};
+
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            position: Position::Relative,
+            ..block()
+        },
+    );
+    let shifted = tree.insert(
+        Some(root),
+        BoxStyle {
+            position: Position::Relative,
+            inset: [Px(3.), Auto, Auto, Px(5.)],
+            writing: Writing {
+                mode: WritingMode::VerticalRl,
+                direction: Direction::Rtl,
+            },
+            ..sized(160., 200.)
+        },
+    );
+    let wrapper = tree.insert(Some(shifted), sized(30., 20.));
+    let anchor = tree.insert(
+        Some(wrapper),
+        BoxStyle {
+            position: Position::Absolute,
+            inset: [Px(20.), Auto, Auto, Px(40.)],
+            ..sized(80., 100.)
+        },
+    );
+    let inner = tree.insert(Some(shifted), absolute());
+    let outer = tree.insert(Some(root), absolute());
+    let mut job = session(tree);
+    run(&mut job, root, 250, 1);
+    let scope = AnchorSizes::from_layout(&job).unwrap();
+    let inset = |target, edge| scope.resolve_inset(target, &[anchor], edge, percentage("25"));
+    assert_eq!(inset(inner, Left), Ok(Some(px(100))));
+    assert_eq!(inset(inner, Top), Ok(Some(px(95))));
+    assert_eq!(inset(outer, Left), Ok(Some(px(65))));
+    assert_eq!(inset(outer, Top), Ok(Some(px(48))));
+}
+
+#[test]
+fn anchor_insets_use_the_same_cleared_padding_box_as_absolute_placement() {
+    use AnchorSide::Edge;
+    use InsetEdge::{Bottom, Left, Right, Top};
+    use LengthValue::{Auto, Px};
+
+    for (width, height, right, bottom) in [(100., 40., 56, 15), (20., 10., -14, -14)] {
+        let mut tree = SimpleTree::default();
+        let root = tree.insert(
+            None,
+            BoxStyle {
+                position: Position::Relative,
+                overflow: [Overflow::Scroll; 2],
+                border: physical_sides([px(1), px(3), px(2), px(5)]),
+                scrollbar_gutter: physical_sides([px(2), px(8), px(1), px(6)]),
+                absolute_clearance: physical_sides([px(5), px(7), px(3), px(9)]),
+                ..sized(width, height)
+            },
+        );
+        let anchor = tree.insert(
+            Some(root),
+            BoxStyle {
+                position: Position::Absolute,
+                inset: [Px(6.), Auto, Auto, Px(4.)],
+                ..sized(10., 8.)
+            },
+        );
+        let target = tree.insert(Some(root), absolute());
+        let credited = tree.insert(
+            Some(root),
+            BoxStyle {
+                positioned_flags: 1 << Top as usize,
+                ..absolute()
+            },
+        );
+        let mut job = session(tree);
+        run(&mut job, root, 200, 1);
+        let scope = AnchorSizes::from_layout(&job).unwrap();
+        assert_eq!(
+            scope.resolve_inset(credited, &[anchor], Top, Edge(Top)),
+            Err("anchor clearance")
+        );
+        assert_eq!(
+            scope.resolve_inset(credited, &[anchor], Left, Edge(Left)),
+            Ok(Some(px(4)))
+        );
+        for (edge, distance) in [(Top, 6), (Left, 4), (Right, right), (Bottom, bottom)] {
+            assert_eq!(
+                scope.resolve_inset(target, &[anchor], edge, Edge(edge)),
+                Ok(Some(px(distance))),
+                "{width} × {height} {edge:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn anchor_center_rounds_the_span_to_browser_precision_before_halving() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            position: Position::Relative,
+            ..block()
+        },
+    );
+    let mut style = sized(262_144., 10.);
+    style.padding[1] = LengthValue::Px(0.015625);
+    let anchor = tree.insert(Some(root), style);
+    let target = tree.insert(Some(root), absolute());
+    let mut job = session(tree);
+    run(&mut job, root, 200, 1);
+    let scope = AnchorSizes::from_layout(&job).unwrap();
+    assert_eq!(
+        scope.resolve(target, &[anchor], AnchorAxis::Width),
+        Ok(Some(px(262_144) + LayoutUnit::from_raw(1)))
+    );
+    assert_eq!(
+        scope.resolve_inset(target, &[anchor], InsetEdge::Left, AnchorSide::Center),
+        Ok(Some(px(131_072)))
+    );
+}
+
+#[test]
+fn anchor_percentages_narrow_only_the_final_inset() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(
+        None,
+        BoxStyle {
+            position: Position::Relative,
+            ..block()
+        },
+    );
+    let mut style = sized(20_000_000., 10.);
+    style.position = Position::Absolute;
+    style.inset[3] = LengthValue::Px(-20_000_000.);
+    let anchor = tree.insert(Some(root), style);
+    let target = tree.insert(Some(root), absolute());
+    let mut job = session(tree);
+    run(&mut job, root, 200, 1);
+    let scope = AnchorSizes::from_layout(&job).unwrap();
+    let inset = |side| scope.resolve_inset(target, &[anchor], InsetEdge::Left, side);
+    assert_eq!(inset(percentage("200")), Ok(Some(px(20_000_000))));
+    assert_eq!(inset(percentage("300")), Err("anchor distance"));
 }
 
 #[test]
@@ -232,6 +435,13 @@ fn the_winning_anchor_must_share_coordinates_with_the_containing_block() {
         },
     );
     let nested = tree.insert(Some(transformed), sized(20., 31.));
+    let unknown = tree.insert(
+        Some(transformed),
+        BoxStyle {
+            contains_fixed: true,
+            ..sized(12., 8.)
+        },
+    );
     let late = tree.insert(Some(root), sized(45., 23.));
     let target = tree.insert(Some(root), absolute());
     let mut job = session(tree);
@@ -246,7 +456,19 @@ fn the_winning_anchor_must_share_coordinates_with_the_containing_block() {
             scope.resolve(target, &[late, anchor], AnchorAxis::Width),
             Ok(Some(px(45)))
         );
+        assert_eq!(
+            scope.resolve_inset(target, &[early, anchor], InsetEdge::Top, percentage("0")),
+            Err("anchor coordinate space")
+        );
     }
+    let mapped = scope.with_identity_transforms([transformed]).unwrap();
+    let top = |node| mapped.resolve_inset(target, &[node], InsetEdge::Top, percentage("0"));
+    assert_eq!(top(nested), Ok(Some(px(15))));
+    assert_eq!(top(unknown), Err("anchor coordinate space"));
+    assert_eq!(
+        mapped.with_identity_transforms([early]).err(),
+        Some("anchor transform")
+    );
 }
 
 #[test]

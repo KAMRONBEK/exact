@@ -15,6 +15,7 @@ internal inline val SceneNode.extentX: Float get() = contentWidth
 internal inline val SceneNode.extentY: Float get() = contentHeight
 internal inline val SceneNode.zooms: Boolean get() = false
 
+internal fun ExactCanvasView.reportPan(node: SceneNode?) {}
 internal fun SceneNode.rememberZoomOffset() {}
 internal fun SceneNode.forgetZoom() {}
 internal fun SceneState.readZoom(node: SceneNode, buf: ByteBuffer) {}

@@ -657,6 +657,7 @@ fn check_handler(
                 | "panrelease"
                 | "pinch"
                 | "pinchrelease"
+                | "zoomend"
                 | "detentrelease"
                 | "heightrelease"
                 | "transformgeometry"

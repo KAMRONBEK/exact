@@ -998,7 +998,7 @@ fn refine_element_handlers(
                     "select" => vec![Ty::Record("MarkdownSelection".into())],
                     "scroll" | "pan" | "panrelease" | "detentrelease" | "heightrelease"
                     | "resize" => vec![Ty::Number, Ty::Number],
-                    "pinch" | "pinchrelease" => vec![Ty::Number; 3],
+                    "pinch" | "pinchrelease" | "zoomend" => vec![Ty::Number; 3],
                     "transformgeometry" => vec![Ty::Number; 4],
                     "transformrelease" => vec![Ty::Number; 6],
                     "reorderdrop" => {

@@ -92,10 +92,6 @@ pub(super) fn solve_simple_flex(
         cold.mark_transient_decline();
         return None;
     }
-    if s.uses_ratio() && space.fixed.contains(&None) && line::takes_size_by_ratio(node, space, ctx)
-    {
-        return None;
-    }
     let a = usize::from(s.flex_direction.is_column());
     let b = 1 - a;
 
@@ -180,6 +176,17 @@ pub(super) fn solve_simple_flex(
             }
         }
     }
+    let mut rises = false;
+    if s.aspect_ratio.is_some() {
+        let height;
+        (height, rises) = over_ratio::height_by_ratio(node, space, &bounds, c_inner[0], ctx)?;
+        if height.is_some() {
+            (c_inner[1], c_definite[1]) = (height, true);
+        }
+        if rises && a == 1 {
+            sole_flex = None;
+        }
+    }
     let height = c_inner[1].map(|_| Definite(c_definite[1]));
     let mut lines_break = false;
     if s.flex_wrap == FlexWrap::Wrap && a == 1 {
@@ -247,6 +254,7 @@ pub(super) fn solve_simple_flex(
         reads_height: info.hints.intrinsic_depends_on_block != 0,
         has_image,
         lines_break,
+        rises,
     };
     let obs_mark = cold.obs_mark();
     macro_rules! run_buf {

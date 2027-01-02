@@ -83,6 +83,7 @@ pub(crate) fn parse_zig_export_header(text: &str) -> Result<ExportDecl, String> 
     }
 
     Ok(ExportDecl {
+        package: None,
         app_type: (!sources.is_empty()).then(|| "App".to_owned()),
         sources,
         direct,
@@ -186,10 +187,15 @@ pub(crate) fn inspect_zig_direct(
     let clean = strip_zig_comments_and_strings(app_zig);
     let mut functions = Vec::with_capacity(export.direct.len());
     let mut fallible = Vec::with_capacity(export.direct.len());
-    let mut owners = Vec::with_capacity(export.direct.len());
     let mut owned_table_params = Vec::with_capacity(export.direct.len());
 
     for fn_name in &export.direct {
+        if fn_name == exact_library_abi::IMAGE_DECODER {
+            functions.push(crate::direct::decoder());
+            fallible.push(false);
+            owned_table_params.push(vec![false; 3]);
+            continue;
+        }
         let (params_raw, ret_raw) = find_zig_fn_signature(&clean, fn_name).ok_or_else(|| {
             format!(
                 "app.zig names direct function `{fn_name}` in exact_direct, but defines no top-level `pub fn {fn_name}(...)`."
@@ -223,7 +229,6 @@ pub(crate) fn inspect_zig_direct(
             ret,
         });
         fallible.push(is_fallible);
-        owners.push(crate::Language::Zig);
         owned_table_params.push(owned_flags);
     }
 
@@ -231,7 +236,7 @@ pub(crate) fn inspect_zig_direct(
         tables: shapes.tables.clone(),
         functions,
         fallible,
-        owners,
+        owners: Vec::new(),
         owned_table_params,
     })
 }

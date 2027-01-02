@@ -40,6 +40,7 @@ exact-service-files = { path = "../services/files" }
 exact-pkg-background = { path = "../modules/packages/background" }
 exact-kernel-style = { path = "../kernel/style" }
 exact-location = { path = "../location" }
+exact-slab = { path = "../app-library/slab", features = ["plan"] }
 exact-plan = { path = "../plan" }
 exact-plan-observe = { path = "../plan/observe" }
 exact-core-eval = { path = "../engine/core-eval" }

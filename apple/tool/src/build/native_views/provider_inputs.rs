@@ -56,11 +56,10 @@ impl Packages {
             .iter()
             .find(|p| p.package == package)
             .ok_or_else(|| format!("{package} is not selected. Use it in the Mac app first."))?;
-        if provider.library.is_some()
-            || !self
-                .operations
-                .iter()
-                .any(|op| op.module == provider.module)
+        if !self
+            .operations
+            .iter()
+            .any(|op| op.module == provider.module)
         {
             return Err(format!(
                 "Choose a Swift module with calls. {package} has no Swift call adapter."
@@ -81,7 +80,6 @@ impl Packages {
             let name = &provider.module;
             let glue = ctx.out.join(format!("{name}Bindings.swift"));
             let fallback = if local::app_owned(&provider.package)
-                && provider.library.is_none()
                 && self.preview_database.as_ref() != Some(name)
             {
                 "\nimport ExactAppModules\nextension ExactModuleContext { var previewDatabase: OpaquePointer? { nil } }\n"
@@ -124,7 +122,7 @@ impl Provider {
         flags: &[String],
     ) -> Result<Vec<String>, String> {
         let mut options = flags.to_vec();
-        if ctx.sdk_name != "macosx" && local::app_owned(&self.package) && self.library.is_none() {
+        if ctx.sdk_name != "macosx" && local::app_owned(&self.package) {
             crate::build::widgets::collect_shortcuts(
                 ctx.out,
                 &self.module,

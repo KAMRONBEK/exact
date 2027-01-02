@@ -163,8 +163,10 @@ fn a_press_elsewhere_closes_a_panel_of_an_action() {
     assert_eq!(rect(&d, "info"), None);
     send(&mut d, key());
     assert!(rect(&d, "info").is_some());
-    let (x, y) = middle(&d, "hide");
+    let (x, y) = middle(&d, "grow");
     send(&mut d, Input::Down(x, y));
+    assert!(rect(&d, "info").is_some());
+    send(&mut d, Input::Up(x, y));
     assert_eq!(rect(&d, "info"), None);
 }
 

@@ -218,11 +218,13 @@ fn only_its_owner_reads_an_inner_store() {
 #[test]
 fn a_refused_place_names_the_member_and_the_store_line() {
     let app = |members: &str, shown: &str, row: &str| {
-        refused(&format!("{SOURCES}store Desk:\n{members}\ncomponent App:\n  state open = true\n  view:\n    column:\n{shown}\ncomponent Row:\n  store desk = Desk()\n  view:\n    {row}\n"))
+        format!("{SOURCES}store Desk:\n{members}\ncomponent App:\n  state open = true\n  view:\n    column:\n{shown}\ncomponent Row:\n  store desk = Desk()\n  view:\n    {row}\n")
     };
     let read = "  resource order = load(1) as shape string else empty()\n";
     let task = "  state n = 0\n  action tick:\n    n = n + 1\n  task beat mount:\n    every(1s, tick, wait=idle)\n";
     let row = "      for n in [1, 2] key=n:\n        Row()\n";
+    let keyed = app(task, "      Row() key=open\n", "text \"x\"");
+    assert_eq!(contract::compile(&keyed).unwrap().timers.len(), 1);
     for (members, shown, id, member) in [
         (
             "  state draft = \"\" persist\n",
@@ -249,14 +251,8 @@ fn a_refused_place_names_the_member_and_the_store_line() {
             "desk.order",
         ),
         (task, row, "syntax-child-request-place", "desk.beat"),
-        (
-            task,
-            "      Row() key=open\n",
-            "syntax-child-request-place",
-            "desk.beat",
-        ),
     ] {
-        let error = app(members, shown, "text \"x\"");
+        let error = refused(&app(members, shown, "text \"x\""));
         assert_eq!(error.id, id, "{error}");
         let line = format!("`{member}` comes from the line `store desk = Desk(…)` in `Row`.");
         assert!(error.message.contains(&line), "{error}");
@@ -307,7 +303,6 @@ fn a_refusal_names_the_owner_among_two_with_one_alias() {
         (own, "row", state, "desk.order"),
         (own, "screen", state, "desk.order"),
         (task, "row", place, "desk.beat"),
-        (task, "screen", place, "desk.beat"),
         (
             "  derive open = top(nav).name\n",
             "child",

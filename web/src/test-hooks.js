@@ -6,6 +6,7 @@ function $testCall(name, args, run, entry) {
     target: send === undefined ? '' : hostTargets[1][mutations[send].base ?? send],
     ticket: entry?.capability?.ticket,
     read: entry?.read,
+    resource: entry?.resource,
     live: entry?.live ?? (() => entry?.status !== 'Cancelled'),
     imported: !!entry?.imported,
   }) : run();

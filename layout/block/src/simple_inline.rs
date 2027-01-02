@@ -118,7 +118,7 @@ fn styled_child<'a>(
         Display::GridLanes => non_scrolling_overflow(cs) && cold.has_builtin(Solver::Grid),
         _ => false,
     };
-    let sized = info.children.is_empty() || !cs.uses_ratio();
+    let sized = info.children.is_empty() || cs.display == Display::Flex || !cs.uses_ratio();
     let simple = supported && !info.has_leaf && sized;
     simple.then_some(None)
 }
@@ -196,7 +196,7 @@ fn try_answer_cold_block_inner(
     debug_assert!(depth == 0 || simple());
     // A patched port can resume the rows it saved even when the parent kept an older placement.
     if depth == 0 && !simple()
-        || s.is_scroll_container() && cold.has_patched(node) && cold.has_rows(node, sp)
+        || s.is_scroll_container() && cold.has_patched(node) && cold.has_rows((node, info), sp)
     {
         return None;
     }

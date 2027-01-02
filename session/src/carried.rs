@@ -868,9 +868,14 @@ fn compile_module(
         if !found.is_empty() {
             let langs: Vec<_> = found.iter().map(|(l, _)| *l).collect();
             let plan_sources = exact_core_plan::app_sources(plan);
-            let by_lang = exact_library_build::check_all_sources(app, &plan_sources)?;
+            let by_lang = exact_library_build::check_all_sources(
+                app,
+                exact_library_build::Host::Hostless,
+                &plan_sources,
+            )?;
             let own: Vec<String> = by_lang.into_iter().flat_map(|(_, srcs)| srcs).collect();
-            let uses_direct = exact_library_build::uses_direct(app);
+            let uses_direct =
+                exact_library_build::uses_direct(app, exact_library_build::Host::Hostless);
             let uses_source = plan_sources.iter().any(|name| own.contains(name));
             if uses_source || uses_direct {
                 let remaining: Vec<String> = plan_sources
@@ -977,7 +982,7 @@ impl crate::startup::SuiteBuild {
             && !plan.tools.is_empty()
             && (!app.join("app.ts").is_file()
                 || app.join("data/Cargo.toml").is_file()
-                || exact_library_build::file(app).is_some())
+                || exact_library_build::file(app, exact_library_build::Host::Hostless).is_some())
         {
             return Ok(Module::Withheld);
         }
@@ -1196,7 +1201,14 @@ fn script(
         names.insert(key, plan.str(plan.source(m.source).name).to_owned());
     }
     let table = faults.cloned();
-    let streams = crate::scripts::loops::streams(plan);
+    let mut streams = crate::scripts::loops::streams(plan);
+    if let Some(table) = &table {
+        for name in table.lock().loops.keys() {
+            if let Some((package, operation)) = crate::test_faults::compiled_call(name) {
+                streams.insert((package.into(), operation.into()), name.clone());
+            }
+        }
+    }
     let local = (!names.is_empty() || !streams.is_empty()).then(|| {
         Box::new(move |request: exact_js_ibex::LocalRequest| {
             let key = (request.package, request.operation);
@@ -1221,8 +1233,11 @@ fn script(
         }) as _
     });
     let secrets = crate::test_faults::KeptSecrets(faults.cloned());
-    let clock = faults.and_then(|table| table.lock().clock.clone());
-    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, clock, direct, streams)
+    let test = faults.and_then(|faults| {
+        let table = faults.lock();
+        Some((table.clock.clone()?, faults.console_sink()))
+    });
+    crate::scripts::Script::start(plan.encode(), bytes, local, secrets, test, direct, streams)
 }
 
 fn inline_carrier(running: impl FnOnce(ModuleNotice) -> Running, tell: Tell) -> Hostless {

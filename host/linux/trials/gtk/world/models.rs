@@ -1,5 +1,5 @@
 //! The places of a game that takes models from its page (LLP 1183.007 L6).
-use exact_linux::world_models::{ModelRequests, Places, Shown};
+use exact_linux::world_models::{Canvas, ModelRequests, Places, Shown};
 use exact_linux::Host;
 use libloading::Library;
 use std::{ffi::c_void, ptr::NonNull};
@@ -60,7 +60,14 @@ struct Mounted {
 }
 
 impl Places for Mounted {
-    fn change(&mut self, id: u64, place: &str, bundle: Option<&[u8]>) -> Result<(), String> {
+    fn change(
+        &mut self,
+        id: u64,
+        _: Canvas,
+        place: &str,
+        bundle: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        let bundle = bundle.as_deref();
         let (bytes, len) = bundle.map_or((std::ptr::null(), 0), |b| (b.as_ptr(), b.len()));
         // SAFETY: The worker owns the session, and both inputs live until return.
         unsafe { (self.send)(self.game, id, place.as_ptr(), place.len(), bytes, len) }

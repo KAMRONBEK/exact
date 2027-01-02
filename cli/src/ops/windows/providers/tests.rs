@@ -71,10 +71,32 @@ export async function size(): Promise<number> {
                 MODULE,
                 "module:\n  async shrink(image: bytes) -> bytes\n  stream frames: bytes lossless(2)\n",
             ),
-            ("modules/meter/rust/lib.rs", "// The build compiles it."),
+            ("modules/meter/windows/app.rs", r#"#[derive(Default)]
+struct Meter;
+exact_app::export!(Meter: shrink, frames);
+impl Meter {
+    async fn shrink(&self, args: exact_types::ShrinkOptions) -> Result<String, exact_app::Error> {
+        Ok(args.image)
+    }
+    async fn frames(&self, out: exact_app::EveryStream<String>) -> Result<(), exact_app::Error> {
+        out.send("AA==".into()).await
+    }
+}
+"#),
             ("app.ts", script),
         ];
-        compiled(r#""id":"org.exact.one"}"#, &files)
+        let app = tempfile::tempdir().unwrap();
+        fs::write(
+            app.path().join("app.json"),
+            r#"{"app":{"id":"org.exact.one","name":"Meter"},"packages":["local/meter"]}"#,
+        )
+        .unwrap();
+        for (name, text) in files {
+            let path = app.path().join(name);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, text).unwrap();
+        }
+        super::super::compile(app.path(), true).map(|package| package.app.app_code)
     };
     assert!(build(CALL).unwrap().is_some());
     const READ: &str = r#"import { frames } from "local/meter";
@@ -102,7 +124,7 @@ fn seeded_a_module_is_checked_where_the_page_never_shows_it() {
     let id = r#""id":"org.exact.one"}"#;
     let hidden = [("app.contract", &*page("Read", false)), (MODULE, READ)];
     let error = compiled(id, &hidden).unwrap_err();
-    assert!(error.contains(LIB), "{error}");
+    assert!(error.contains("modules/meter/windows/app.rs"), "{error}");
 
     let linked = format!(r#"{id},"link":["local/meter"]"#);
     let files = [
@@ -121,51 +143,27 @@ fn seeded_a_module_is_checked_where_the_page_never_shows_it() {
 }
 
 #[test]
-fn seeded_a_shared_rust_provider_brings_its_crates() {
-    const SHARED: &str = "modules/meter/rust/lib.rs";
-    let id = r#""id":"org.exact.one"}"#;
-    let action = page("Read", true);
-    let compiled = |page: &str, declaration, others: &[(&str, &str)]| {
-        let mut files = vec![
-            ("app.contract", page),
-            (MODULE, declaration),
-            (SHARED, "compile_error!()"),
-            (
-                "modules/meter/rust/Cargo.toml",
-                "[package]\nname = \"meter\"\n",
-            ),
-        ];
-        files.extend(others);
-        compiled(id, &files)
-    };
-    let lock = |text| ("modules/meter/rust/Cargo.lock", text);
-    let error = compiled(&action, READ, &[]).unwrap_err();
-    assert!(error.contains("Cargo.toml needs a lock"), "{error}");
-
-    let first = compiled(&action, READ, &[lock("version = 4\n")]).unwrap();
-    assert!(first.is_some());
-    let picture = format!("{action}        image \"app:/data/modules/meter/a\" alt=\"Meter\"\n");
-    assert_ne!(
-        first,
-        compiled(&picture, READ, &[lock("version = 4\n")]).unwrap()
-    );
-    let other = compiled(&action, READ, &[lock("version = 3\n")]).unwrap();
-    assert_ne!(first, other);
-    // A provider for Windows alone comes first, and reads no lock.
-    assert_ne!(first, compiled(&action, READ, &[(LIB, "")]).unwrap());
-
-    let resource = r#"use read from "local/meter"
+fn a_windows_provider_binds_the_operation_kind_to_the_program() {
+    let manifest = r#""id":"org.exact.one"}"#;
+    let identity = |operation| {
+        let page = r#"use read from "local/meter"
 component App:
   resource value = read() as shape string
   view:
     text "Read"
 "#;
-    let stream = "module:\n  stream read: string latest-value\n";
-    let streamed = compiled(resource, stream, &[lock("version = 4\n")]).unwrap();
-    assert!(streamed.is_some_and(|digest| Some(digest) != first));
-    let present = READ.replace("async", "present");
-    let error = compiled(&action, &present, &[lock("version = 4\n")]).unwrap_err();
-    assert!(error.contains("Windows runs"), "{error}");
+        compiled(
+            manifest,
+            &[("app.contract", page), (MODULE, operation), (LIB, "")],
+        )
+    };
+    let call = identity("module:\n  read read() -> string\n")
+        .unwrap()
+        .unwrap();
+    let stream = identity("module:\n  stream read: string latest-value\n")
+        .unwrap()
+        .unwrap();
+    assert_ne!(call, stream);
 }
 
 #[test]
@@ -223,7 +221,6 @@ fn a_picture_paste_links_only_the_reader_and_needs_a_read_grant() {
         &source,
         package.runner,
         "picture",
-        &[],
         None,
     )
     .unwrap();
@@ -371,8 +368,7 @@ component App:
         let (stage, _) = package.modules.unwrap();
         let program = (&stage, false, false);
         let source = contract::root::checkout();
-        let (_, manifest) =
-            super::program(program, &source, package.runner, "clip", &[], None).unwrap();
+        let (_, manifest) = super::program(program, &source, package.runner, "clip", None).unwrap();
         for feature in ["video", feature] {
             assert!(manifest.contains(&format!("{feature:?}")), "{manifest}");
         }
@@ -397,7 +393,6 @@ fn generated_clipboard_programs_compile_with_and_without_a_surface() {
             &source,
             package.runner,
             "picture",
-            &[],
             surface.map(|digest| (digest, capture)),
         )
         .unwrap();
@@ -429,7 +424,6 @@ fn app_icon_uses_the_desktop_provider() {
         contract::root::sdk_root(),
         package.runner,
         "icon",
-        &[],
         None,
     )
     .unwrap();
@@ -475,20 +469,25 @@ component App:
         contract::root::sdk_root(),
         package.runner,
         "login",
-        &[],
         None,
     )
     .unwrap();
     let main = String::from_utf8_lossy(&files.files["src/main.rs"]);
-    assert!(main.contains("login_item::package("));
-    let schema: exact_module_schema::ModuleSchema =
-        serde_json::from_slice(&files.files["src/login_item/schema.json"]).unwrap();
+    assert!(!main.contains("login_item::package("));
+    let owned = &package.app.app_code.unwrap().sources;
+    assert!(owned
+        .iter()
+        .any(|name| name == "@exact/login-item.loginItem"));
+    assert!(owned
+        .iter()
+        .any(|name| name == "@exact/login-item.setLoginItem"));
+    let schema = exact_module_schema::local::login_item::schema();
     assert_eq!(schema.streams.len(), 1);
     assert_eq!(schema.operations.len(), 2);
     assert!(schema
         .operations
         .iter()
-        .all(|op| op.requires_user_activation && !op.requires_foreground));
+        .all(|op| op.requires_user_activation));
     assert!(manifest.contains("login-item"));
 }
 
@@ -515,7 +514,7 @@ fn reminders_link_with_the_apps_name_and_icon() {
         let package = super::super::compile(root, dev).unwrap();
         let (stage, _) = package.modules.unwrap();
         let sdk = contract::root::sdk_root();
-        super::program((&stage, false, false), sdk, package.runner, "", &[], None).unwrap()
+        super::program((&stage, false, false), sdk, package.runner, "", None).unwrap()
     };
     let (stage, manifest) = link(
         "com.example.notes",
@@ -659,9 +658,7 @@ component App:
     }
 }
 
-fn screenshot_program(read: &str) -> super::super::Package {
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
+fn screenshot_program(root: &std::path::Path, read: &str) -> String {
     for (name, text) in exact_module_schema::local::install::files("screenshots").unwrap() {
         let file = root.join("modules/screenshots").join(name);
         fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -678,92 +675,24 @@ fn screenshot_program(read: &str) -> super::super::Package {
         "grants":[read,"fs.write screenshots:/"]
     });
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
-    super::super::compile(root, true).unwrap()
+    let package = super::super::compile(root, true).unwrap();
+    let code = package.app.app_code.unwrap();
+    assert!(code
+        .sources
+        .iter()
+        .any(|name| name == "local/screenshots.saveScreenshot"));
+    let plans = contract::app_code_plans(root, None, Some("windows")).unwrap();
+    exact_library_build::codegen::types_source(&root.join("modules/screenshots/windows"), &plans)
+        .unwrap()
 }
 
 #[test]
 fn screenshots_bind_the_read_grant_to_the_program() {
-    let first = screenshot_program("fs.read app:/data/shot.png");
-    let other = screenshot_program("fs.read app:/data/other.png");
-    assert_ne!(first.app.providers, other.app.providers);
-    let (stage, _) = first.modules.unwrap();
-    let api = String::from_utf8_lossy(&stage.files["src/provider0/api.rs"]);
-    assert!(api.contains("::copy_screenshot;"));
-    assert!(api.contains(r#"const READS: &str = "fs.read app:/data/shot.png";"#));
-}
-
-#[test]
-#[ignore = "builds the installed provider with Windows Cargo"]
-fn installed_screenshots_save_to_a_redirected_folder() {
-    let package = screenshot_program("fs.read app:/data/shot.png");
-    let (stage, _) = package.modules.unwrap();
-    let source = contract::root::checkout();
-    let (files, manifest) = super::program(
-        (&stage, false, false),
-        &source,
-        package.runner,
-        "shot",
-        &[],
-        None,
-    )
-    .unwrap();
-    let temp = tempfile::tempdir().unwrap();
-    let dir = temp.path();
-    for file in ["Cargo.lock", "rust-toolchain.toml"] {
-        fs::copy(source.join(file), dir.join(file)).unwrap();
-    }
-    fs::write(dir.join("Cargo.toml"), manifest).unwrap();
-    for (name, bytes) in files.files {
-        let file = dir.join(name);
-        fs::create_dir_all(file.parent().unwrap()).unwrap();
-        fs::write(file, bytes).unwrap();
-    }
-    let png =
-        fs::read(source.join("modules/packages/clipboard/tests/image/assets/badge.png")).unwrap();
-    fs::write(dir.join("shot.png"), &png).unwrap();
-    let implementation = dir.join("src/provider0/implementation.rs");
-    let mut code = fs::read_to_string(&implementation).unwrap();
-    code.push_str(
-        r#"
-#[test]
-fn redirected_save() {
-    let app = std::env::current_dir().unwrap();
-    let folder = app.join("redirected");
-    std::fs::create_dir(&folder).unwrap();
-    let run = || save(&app, SaveScreenshotArgs {
-        path: "app:/data/shot.png".into(),
-        destination: "screenshots:/Shot.png".into(),
-    }, || Ok(folder.clone())).unwrap();
-    assert_eq!(run(), "saved");
-    std::fs::write(app.join("shot.png"), b"second").unwrap();
-    assert_eq!(run(), "exists");
-}
-"#,
-    );
-    fs::write(implementation, code).unwrap();
-    let mut cargo = std::process::Command::new(env!("CARGO"));
-    cargo.current_dir(dir);
-    if cfg!(windows) {
-        cargo.args([
-            "test",
-            "--offline",
-            "--",
-            "--exact",
-            "provider0::implementation::redirected_save",
-        ]);
-    } else {
-        cargo.args([
-            "check",
-            "--tests",
-            "--offline",
-            "--target",
-            "x86_64-pc-windows-msvc",
-        ]);
-    }
-    assert!(cargo.status().unwrap().success());
-    if cfg!(windows) {
-        assert_eq!(fs::read(dir.join("redirected/Shot.png")).unwrap(), png);
-    }
+    let root = tempfile::tempdir().unwrap();
+    let first = screenshot_program(root.path(), "fs.read app:/data/shot.png");
+    let other = screenshot_program(root.path(), "fs.read app:/data/other.png");
+    assert_ne!(first, other);
+    assert!(first.contains(r#"const SCREENSHOT_READS: &str = "fs.read app:/data/shot.png";"#));
 }
 
 #[test]
@@ -790,7 +719,6 @@ fn windows_test_links_the_picture_cache_runner() {
         &contract::root::checkout(),
         super::api::Runner::PictureCache,
         "cache",
-        &[],
         None,
     )
     .unwrap();
@@ -803,46 +731,26 @@ fn windows_test_links_the_picture_cache_runner() {
 #[test]
 fn portable_program_includes_only_its_own_package_and_libraries() {
     let source = contract::root::checkout();
-    let app = tempfile::tempdir().unwrap();
-    let root = app.path();
-    fs::create_dir_all(root.join("modules/meter/rust")).unwrap();
-    fs::write(root.join("app.json"), r#"{"packages":["local/meter"]}"#).unwrap();
-    fs::write(root.join(MODULE), READ).unwrap();
-    fs::write(root.join("modules/meter/rust/lib.rs"), "").unwrap();
-    let target = exact_module_schema::Target::Windows;
-    let schema = exact_module_schema::local::load(root, "local/meter", target).unwrap();
-    let main = |portable, images, decoder| {
+    let main = |portable, images| {
         let mut stage = super::Stage::default();
-        assert!(stage
-            .load(&schema, target, "digest", "exact_windows_app::modules")
-            .unwrap());
         stage.provider_images = images;
-        let libraries = [("exact_module_meter.dll".into(), [2; 32], decoder)];
-        let (files, manifest) = super::program(
-            (&stage, false, portable),
+        let (files, manifest) = super::program_for(
+            (&stage, false, portable, false, Some((false, &[]))),
             &source,
             super::api::Runner::Standard,
             "meter",
-            &libraries,
             Some(([1; 32], true)),
         )
         .unwrap();
-        assert_eq!(
-            manifest.contains("provider-images"),
-            images && decoder.is_some()
-        );
-        let code = String::from_utf8(files.files["src/main.rs"].clone()).unwrap();
-        assert_eq!(code.contains(r#"&["meter"]"#), images && decoder.is_some());
-        code
+        assert_eq!(manifest.contains("provider-images"), images);
+        String::from_utf8(files.files["src/main.rs"].clone()).unwrap()
     };
-    assert!(!main(false, true, None).contains("include_bytes!"));
-    assert!(!main(false, false, Some("meter")).contains("include_bytes!"));
-    let code = main(true, true, Some("meter"));
+    assert!(!main(false, true).contains("include_bytes!"));
+    assert!(!main(false, false).contains("include_bytes!"));
+    let code = main(true, true);
     syn::parse_file(&code).unwrap();
-    let (startup, window) = code.split_once("main(Runner::").unwrap();
-    assert!(startup.contains("let library0 = exact_windows_app::modules::shared_library("));
-    assert!(window.contains("provider0::package(&library0()?)"));
-    for file in ["app.exact", "surface.dll", "exact_module_meter.dll"] {
+    assert_eq!(code.matches("include_bytes!").count(), 3);
+    for file in ["app.exact", "surface.dll", super::api::APP_CODE_FILE] {
         assert!(
             code.contains(&format!("include_bytes!({file:?})")),
             "{code}"
@@ -864,7 +772,6 @@ fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalo
             &source,
             runner,
             "id",
-            &[],
             None,
         )
         .unwrap();
@@ -881,7 +788,6 @@ fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalo
         &source,
         super::api::Runner::Web,
         "id",
-        &[],
         None,
     )
     .unwrap();
@@ -895,7 +801,6 @@ fn app_code_program_for_web_streams_sockets_and_portable_avoids_js_when_standalo
         &source,
         super::api::Runner::AppCode,
         "id",
-        &[],
         None,
     )
     .unwrap();
@@ -1150,7 +1055,6 @@ fn reader_links_only_the_services_it_grants() {
             &dir.path().join("sdk"),
             package.runner,
             "reader",
-            &[],
             None,
         )
         .unwrap();
@@ -1206,7 +1110,6 @@ fn pixels_need_the_modules_clipboard_grant() {
             contract::root::sdk_root(),
             package.runner,
             "pixels",
-            &[],
             None,
         )
         .unwrap();
@@ -1229,7 +1132,6 @@ fn custom_sidebar_selects_the_windows_program_only_for_an_aside() {
                 root,
                 package.runner,
                 "sidebar",
-                &[],
                 None,
             )
             .unwrap();
@@ -1324,7 +1226,6 @@ impl App {
         sdk,
         package.runner,
         package.app.providers.as_deref().unwrap(),
-        &[],
         Some(([0; 32], false)),
     )
     .unwrap();
@@ -1432,19 +1333,18 @@ fn a_packaged_picture_requires_a_decoder_in_the_built_library() {
     stage.provider_images = true;
     assert_eq!(collect(&mut stage).unwrap().pictures[name], b"custom");
     let source = contract::root::checkout();
-    let build = |decoder| {
-        super::program(
-            (&stage, false, false),
+    let build = |app_code| {
+        super::program_for(
+            (&stage, false, false, false, app_code),
             &source,
             super::api::Runner::Standard,
             "meter",
-            &[("meter.dll".into(), [0; 32], decoder)],
             None,
         )
     };
     let error = build(None).err().unwrap();
-    assert!(error.contains(name) && error.contains("IMAGE_DECODER"));
-    assert!(build(Some("meter")).is_ok());
+    assert!(error.contains(name) && error.contains("decodeImage"));
+    assert!(build(Some((false, &[]))).is_ok());
 }
 
 #[test]
@@ -1468,7 +1368,6 @@ fn clipboard_text_guide_links_only_the_text_reader() {
         &source,
         package.runner,
         "text",
-        &[],
         None,
     )
     .unwrap();

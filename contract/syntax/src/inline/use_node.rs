@@ -707,13 +707,11 @@ fn prepare_use<'a>(
         ctx.stack_read(*span)
     };
     let routed = route.is_some() || read.is_some();
-    let framed = !c.tasks.is_empty() && c.supports_frame_tasks(true);
     // The visit can host a timer even when the component cannot keep its own frame.
-    let visit_mount = !c.tasks.is_empty()
+    let visit_task = !c.tasks.is_empty()
         && route.is_some_and(|(_, visit, _)| {
             visit.parent_instance == ctx.instance || owned::page_element(ctx, visit, c, *span)
         });
-    let visit_task = framed && visit_mount;
     if let Some((routes, visit, index)) =
         route.filter(|(_, v, _)| v.parent_instance == ctx.instance)
     {
@@ -1124,16 +1122,19 @@ fn prepare_use<'a>(
         }
         child_subst.insert(derive.name.clone(), expr);
     }
-    // A keyed mount runs its tasks in the frame that owns this state.
-    let row_task = framed && !visit_task && owned::framed_row(ctx);
+    // A row runs a task in the frame of the component that declares it.
+    let row_task = !c.tasks.is_empty()
+        && !visit_task
+        && c.supports_frame_tasks(true)
+        && owned::framed_row(ctx);
     if (visit_task || row_task) && ctx.route_entry.is_some() {
         ctx.page_task.get_or_insert(*span);
     }
     // Requests need a separate row at each use. As on a route screen,
     // mount the timer in that arm even when the call expands inline.
     let keyed = owned::keyed_mount(ctx);
-    let arm_task = visit_task || (keyed && framed);
-    if row_task || (keyed && !c.tasks.is_empty() && !framed) {
+    let arm_task = visit_task || (keyed && !c.tasks.is_empty());
+    if row_task {
         ctx.task_frames.entry(c.name.clone()).or_insert(*span);
     }
     let lift_tasks = !c.tasks.is_empty() && !visit_task && !row_task && !keyed;
@@ -1170,9 +1171,7 @@ fn prepare_use<'a>(
         .with_kept(store_calls)
         .with_resources(&lifted_resources);
     if lift_tasks {
-        let Some(wrappers) =
-            super::owned::lift_tasks(c, n, &mut child, *span, routed, visit_mount, ctx)
-        else {
+        let Some(wrappers) = super::owned::lift_tasks(c, n, &mut child, *span, routed, ctx) else {
             // The actions that these mutations call are not lifted either.
             ctx.extra_mutations.truncate(mutations);
             return None;

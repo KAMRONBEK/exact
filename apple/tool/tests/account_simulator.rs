@@ -662,7 +662,9 @@ fn seeded_missing_account_app_sources_are_refused_before_linking() {
         let [finding] = refusal.findings.as_slice() else {
             panic!("{:?}", refusal.findings);
         };
-        assert!(finding.message.contains("app.ibc") && finding.message.contains(name));
+        assert!(finding
+            .message
+            .starts_with(&format!("No app code answers `{name}`.")));
         let remedy = format!("export `{name}` from `app.ts`");
         assert!(finding.message.contains(&remedy));
         assert!(finding.fixes[0].title.contains(&remedy));

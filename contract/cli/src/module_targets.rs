@@ -239,16 +239,10 @@ pub fn check_plan_target(
         return Err(vec![error]);
     }
     check_platform(plan, None, target)?;
-    if map.is_none()
-        && !matches!(target, "ios" | "macos")
-        && exact_core_plan::native_tables::plan_uses_return_default(plan)
-    {
-        return Err(vec![SourceMap::return_default_error(
-            target,
-            Span::default(),
-        )]);
-    }
     if map.is_none() {
+        if let Some(error) = SourceMap::return_default_error(plan, target, None) {
+            return Err(vec![error]);
+        }
         let refused = APPLE_ONLY.iter().filter(|only| (only.used)(plan));
         if let Some(error) = refused
             .filter_map(|only| only.refusal(target, Span::default()))
@@ -279,6 +273,11 @@ pub fn check_plan_target(
     }
     if map.is_none() && exact_core_plan::scroll_clip_margin(plan) {
         if let Some(error) = scroll_clip_margin_refusal(target, Span::default()) {
+            return Err(vec![error]);
+        }
+    }
+    if map.is_none() && exact_core_plan::zoom_state(plan) {
+        if let Some(error) = zoom_state_refusal(target, Span::default()) {
             return Err(vec![error]);
         }
     }

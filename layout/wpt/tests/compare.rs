@@ -77,7 +77,9 @@ fn offset_parent(
     }
     doc.ancestors(index).find(|&parent| {
         doc.elements[parent].name == "body"
-            || tree.style(nodes[parent]).position != Position::Static
+            || tree
+                .style(nodes[parent])
+                .contains_positioned(Position::Absolute)
             || (position == Position::Static
                 && matches!(doc.elements[parent].name.as_str(), "table" | "td"))
     })

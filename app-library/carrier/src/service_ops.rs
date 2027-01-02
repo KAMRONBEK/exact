@@ -253,6 +253,26 @@ impl Drop for MainClosure {
 pub enum StreamKind {
     Latest,
     Every { capacity: u32 },
+    Recent { capacity: u32 },
+}
+
+impl StreamKind {
+    pub fn declared(self, policy: &str) -> Self {
+        if policy == "latest" {
+            return Self::Latest;
+        }
+        let Some((mode, size)) = policy.split_once('/') else {
+            return self;
+        };
+        let Some(capacity) = size.parse::<u32>().ok().filter(|&n| n != 0) else {
+            return self;
+        };
+        match mode {
+            "every" => Self::Every { capacity },
+            "recent" => Self::Recent { capacity },
+            _ => self,
+        }
+    }
 }
 
 /// One sample pushed from a compiled stream (`EXACT_STREAM_EMIT*`).

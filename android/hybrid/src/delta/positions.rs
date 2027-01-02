@@ -166,7 +166,7 @@ impl Session {
                 wire_flags |= crate::FLAG_REFRESH;
             }
         }
-        if super::sparse::max_zoom(&self.snapshot, id).is_some() {
+        if super::sparse::scroll_zoom(&self.snapshot, id).is_some() {
             wire_flags |= crate::FLAG_SCROLL_ZOOM;
         }
         #[cfg(all(exact_native, any(exact_android_selection, not(target_os = "android"))))]

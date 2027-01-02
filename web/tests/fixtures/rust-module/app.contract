@@ -1,11 +1,23 @@
-use find from "local/index"
+use find, add, summary, fail, Summary from "local/index"
 
 component App:
+  mutation done as shape bool
   state query = "b"
   resource found = find(query=query) as shape string
   action pick(value: string):
     query = value
+  mutation size as shape number
+  mutation result as shape Summary
+  action insert:
+    send size = add(words=["date"], limit=1)
+  action copy:
+    send result = summary(pixels="AAH/")
+  action refuse:
+    send done = fail(how="refused")
   view:
     column:
       text found testId="found"
       button "Cherry" press=pick("ch")
+      button "Add" press=insert
+      button "Summary" press=copy
+      button "Refuse" press=refuse

@@ -22,26 +22,19 @@ fn locate(app: &Path, path: &Path, line: usize, column: usize) -> Option<Range> 
     let path = original(path)?;
     let extension = path.extension()?.to_str()?;
     let file = app.join(&path);
-    // A workspace link keeps its name under modules/. Only a declared Rust
-    // path dependency may report a source outside the app.
+    // Keep the app path of a workspace link in diagnostics.
     if path.components().any(|c| c == Component::ParentDir) {
         return None;
     }
-    let name = file.strip_prefix(app).unwrap_or(&file);
-    if !name.starts_with("modules") {
-        if extension != "rs" {
-            return None;
-        }
-        if name.is_absolute() {
-            let mut modules = app.join("modules").read_dir().ok()?.flatten();
-            let declared = modules.any(|dir| {
-                exact_module_schema::local::rust::inputs(&dir.path())
-                    .is_ok_and(|files| files.contains(&file))
-            });
-            if !declared {
-                return None;
-            }
-        }
+    let root;
+    let name = if let Ok(path) = file.strip_prefix(app) {
+        path
+    } else {
+        root = app.canonicalize().ok()?;
+        file.strip_prefix(root).ok()?
+    };
+    if !name.starts_with("modules") && (extension != "rs" || name.is_absolute()) {
+        return None;
     }
     let text = std::fs::read_to_string(&file).ok()?;
     let start = std::iter::once(0)
@@ -66,15 +59,14 @@ fn locate(app: &Path, path: &Path, line: usize, column: usize) -> Option<Range> 
     (remaining == 0).then(|| Range::in_text(name, &text, offset, offset))
 }
 
-fn position<'a>(app: &Path, line: &'a str) -> Option<(Range, &'a str)> {
-    let (place, message) = line.split_once(": error: ")?;
+fn position(app: &Path, place: &str) -> Option<Range> {
     let mut parts = place.rsplitn(3, ':');
     let column = parts.next()?.parse().ok()?;
     let line = parts.next()?.parse().ok()?;
     // Build tools can prefix the first line with an output directory or step.
     let file = Path::new(parts.next()?.rsplit(": ").next()?);
     match file.extension()?.to_str()? {
-        "swift" | "kt" | "rs" => Some((locate(app, file, line, column)?, message)),
+        "swift" | "kt" | "rs" => locate(app, file, line, column),
         _ => None,
     }
 }
@@ -85,7 +77,25 @@ pub fn module_error<S: Into<String>>(
     log: &str,
     argv: impl IntoIterator<Item = S>,
 ) -> Option<Diagnostic> {
-    let mut errors = log.lines().filter_map(|line| position(app, line));
+    // Cargo prints the primary location on the line after the error.
+    let mut previous = "";
+    let mut rust_report = false;
+    let mut errors = log.lines().filter_map(|line| {
+        let header = std::mem::replace(&mut previous, line);
+        if let Some(place) = line.trim_start().strip_prefix("--> ") {
+            if !header.starts_with("error[") && !header.starts_with("error: ") {
+                return None;
+            }
+            let range = position(app, place)?;
+            if !range.file.starts_with("modules/") {
+                return None;
+            }
+            rust_report = true;
+            return Some((range, header));
+        }
+        let (place, message) = line.split_once(": error: ")?;
+        Some((position(app, place)?, message))
+    });
     let (range, message) = errors.next()?;
     let line = range.line;
     let remedy = format!("Correct the code at {}:{line} and try again", range.file);
@@ -95,6 +105,9 @@ pub fn module_error<S: Into<String>>(
         .fix(Fix::command(remedy, Applicability::None, argv));
     for (range, message) in errors {
         finding = finding.related(range, message);
+    }
+    if rust_report {
+        eprintln!("{log}");
     }
     Some(finding)
 }

@@ -258,3 +258,22 @@ fn table_drives_host_and_direct_refusals() {
         .contains("iOS 16.0"));
     assert!(capabilities::host_refusal("web_local_network").contains("net.fetch local-network"));
 }
+
+#[test]
+fn desktop_process_evidence_runs_the_compiled_program() {
+    let process = capabilities::CAPABILITIES
+        .iter()
+        .find(|cap| cap.id == "process")
+        .unwrap();
+    for cell in process.cells.iter().filter(|cell| {
+        cell.language == "rust" && matches!(cell.status, capabilities::CellStatus::Works)
+    }) {
+        assert!(
+            cell.tests
+                .iter()
+                .any(|spec| spec.starts_with("cli/tests/app_code_suite.rs::")),
+            "{}",
+            cell.host.id()
+        );
+    }
+}

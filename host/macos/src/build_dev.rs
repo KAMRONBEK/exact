@@ -59,6 +59,7 @@ pub(super) fn host_key(
         "native-views/LibrarySockets.swift",
         "native-views/LibraryServices.swift",
         "native-views/StreamFramePacer.swift",
+        "native-views/WorkerStreamFrames.swift",
         "native-views/HttpUpload.swift",
         "native-views/HttpDownload.swift",
         "video/AudioPlayer.swift",

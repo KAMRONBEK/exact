@@ -12,7 +12,6 @@ mod hybrid_verify_uniform_tests;
 mod hybrid_verify_vectors_tests;
 #[path = "../tests/fixtures/modules.rs"]
 mod modules_fixture;
-mod native_views_library_tests;
 mod native_views_tests;
 #[cfg(unix)]
 mod sdk_tests;

@@ -29,7 +29,6 @@ paths = [
     "apps/apple-text",
     "modules/door",
     "modules/packages/notifications",
-    "modules/rust-runtime",
     "modules/schema",
     "vector/tests/dashes",
     "vector/tests/loops",

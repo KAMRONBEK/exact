@@ -627,6 +627,8 @@ fn a_plan_saved_for_another_platform_is_refused_on_the_web() {
     for (app, target) in [
         (&arm, "android"),
         (&arm, "ios"),
+        // No page is left in this plan.
+        (&arm, "linux"),
         (&file, "linux"),
         (&file, "ios"),
     ] {
@@ -925,6 +927,406 @@ export async function shared() { return { ok: true }; }
 "#,
     );
     contract::preflight(&app.0, Some("linux")).unwrap();
+}
+
+/// An app whose function `phone` only `gate` calls, while every platform calls `shared`.
+fn scripted(gate: &str, packages: Value, grants: Value) -> App {
+    let app = App::new();
+    let config = match packages[0] == "@exact/passkeys" {
+        true => json!({"@exact/passkeys": {"passkeys.rpId": "example.com"}}),
+        false => json!({}),
+    };
+    app.manifest(&json!({
+        "app": {"id": "example.platformpkg", "name": "PlatformPkg"},
+        "packages": packages,
+        "grants": grants,
+        "config": config
+    }));
+    app.write(
+        "app.contract",
+        &format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  resource title = shared() as shape string
+  view:
+    main:
+      if page.platform == "{gate}":
+        Phone()
+      text title
+component Phone:
+  resource label = phone() as shape string
+  view:
+    text label
+"#
+        ),
+    );
+    app
+}
+
+const SHARED_TS: &str = "export async function shared() { return 'everywhere'; }\n";
+
+/// The codes of the refusals on both desktop platforms, which agree.
+fn desktop(app: &App) -> Vec<String> {
+    let [linux, windows] = ["linux", "windows"].map(|host| refusals(app, Some(host)));
+    let codes = |rows: Vec<(String, String)>| rows.into_iter().map(|(code, _)| code);
+    let linux: Vec<_> = codes(linux).collect();
+    assert_eq!(linux, codes(windows).collect::<Vec<_>>());
+    linux
+}
+
+#[test]
+fn a_desktop_refuses_a_typescript_call_only_where_its_contract_reaches_it() {
+    for (gate, package, call, grants, keep) in [
+        (
+            "ios",
+            "@exact/notifications",
+            "setAppBadge({ count: 1 })",
+            json!(["notifications.deliver"]),
+            "",
+        ),
+        // iOS and Android run this call only from Contract too.
+        (
+            "web",
+            "@exact/clipboard",
+            "writeText({ text: 'x' })",
+            json!(["clipboard.write"]),
+            "",
+        ),
+        (
+            "ios",
+            "exact:secrets",
+            "write('login', 'x')",
+            json!([]),
+            "export const grants = 'secret.keep login';\n",
+        ),
+    ] {
+        let packages = match package.starts_with('@') {
+            true => json!([package]),
+            false => json!([]),
+        };
+        let app = scripted(gate, packages, grants);
+        let name = call.split('(').next().unwrap();
+        let phone = format!(
+            "import {{ {name} }} from '{package}';\n{keep}async function call() {{ await {call}; return 'x'; }}\nexport async function phone() {{ return call(); }}\n"
+        );
+        app.write("app.ts", &format!("{phone}{SHARED_TS}"));
+        assert_eq!(desktop(&app), Vec::<String>::new(), "{package}");
+        // The same call, from the function of every platform.
+        app.write(
+            "app.ts",
+            &format!("{phone}{}", SHARED_TS.replace("'everywhere'", "call()")),
+        );
+        assert_eq!(desktop(&app), [UNSUPPORTED], "{package}");
+        // A second refused operation stays refused beside the gated one.
+        if package == "@exact/notifications" {
+            let shared = SHARED_TS.replace("return", "await clearAppBadge(); return");
+            let text = format!("{phone}{shared}").replace(name, &format!("{name}, clearAppBadge"));
+            let text = text.replace("await setAppBadge, clearAppBadge", "await setAppBadge");
+            app.write("app.ts", &text);
+            assert_eq!(desktop(&app), [UNSUPPORTED], "{text}");
+        }
+    }
+}
+
+#[test]
+fn a_desktop_refuses_an_option_only_in_a_call_that_its_contract_reaches() {
+    let app = scripted("ios", json!(["local/speech-synthesis"]), json!([]));
+    // The app's own library speaks on both desktops.
+    std::fs::create_dir_all(app.0.join("modules/speech-synthesis")).unwrap();
+    app.write("modules/speech-synthesis/app.rs", "");
+    app.write(
+        "modules/speech-synthesis/module.contract",
+        "module:\n  async speak(text: string, audioSession: option<string>) -> string\n",
+    );
+    let phone = "import { speak } from 'local/speech-synthesis';
+const say = () => speak({ text: 'a', audioSession: 'ambient' });
+export async function phone() { return say(); }
+";
+    for (answer, expected) in [
+        ("'everywhere'", vec![]),
+        ("speak({ text: 'a' })", vec![]),
+        ("say()", vec![UNSUPPORTED]),
+        (
+            "speak({ text: 'a', audioSession: 'ambient' })",
+            vec![UNSUPPORTED],
+        ),
+    ] {
+        let shared = SHARED_TS.replace("'everywhere'", answer);
+        app.write("app.ts", &format!("{phone}{shared}"));
+        assert_eq!(desktop(&app), expected, "{answer}");
+    }
+}
+
+#[test]
+fn a_client_of_gated_functions_keeps_no_secret_for_linux() {
+    let app = scripted("ios", json!([]), json!([]));
+    let path = app.0.join("app.json");
+    let mut manifest: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap();
+    let script = |reader: &str| {
+        let body = |name| match name == reader {
+            true => "(await read('login')) ?? ''",
+            false => "'x'",
+        };
+        let [phone, shared] = ["phone", "shared"].map(body);
+        format!("import {{ read }} from 'exact:secrets';\nexport const grants = 'secret.keep login';\nexport async function phone() {{ return {phone}; }}\nexport async function shared() {{ return {shared}; }}\n")
+    };
+    for (sources, reader, refused) in [
+        (json!(["phone"]), "phone", false),
+        (json!(["phone", "shared"]), "shared", false),
+        (json!(["phone"]), "shared", true),
+    ] {
+        manifest["dataActor"] = json!({"scope": "session-reset", "sources": sources});
+        app.manifest(&manifest);
+        app.write("app.ts", &script(reader));
+        let errors = contract::preflight(&app.0, Some("linux")).err();
+        let errors = errors.unwrap_or_default();
+        assert_eq!(!errors.is_empty(), refused, "{sources}: {errors:?}");
+        if refused {
+            assert_eq!(errors[0].code, UNSUPPORTED);
+            let remedy = &errors[0].remedy;
+            assert!(
+                remedy.contains("only in an app with `dataActor`"),
+                "{remedy}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_namespace_keeps_a_package_only_where_code_reads_it() {
+    let app = scripted("ios", json!(["@exact/passkeys"]), json!(["passkeys"]));
+    let grants = "export const grants = 'passkeys';\n";
+    let named = "import { isSupported } from '@exact/passkeys';\nexport async function phone() { return String(await isSupported()); }\n";
+    let whole = "import * as passkeys from '@exact/passkeys';\nexport async function phone() { return String(await passkeys.isSupported()); }\n";
+    for (gated, shared) in [
+        // Only types read these.
+        (
+            format!("import type * as passkeys from '@exact/passkeys';\nexport type Found = passkeys.PasskeyCapabilities;\n{named}"),
+            "",
+        ),
+        (
+            format!("import type {{ PasskeyCapabilities }} from '@exact/passkeys';\nexport type {{ PasskeyCapabilities as Found }} from '@exact/passkeys';\n{named}"),
+            "",
+        ),
+        (
+            format!("import * as passkeys from '@exact/passkeys';\nexport type Found = passkeys.PasskeyCapabilities;\n{named}"),
+            "",
+        ),
+        (whole.to_owned(), ""),
+        (whole.to_owned(), "await passkeys.isSupported(); "),
+        (whole.to_owned(), "await import('@exact/passkeys'); "),
+    ] {
+        let text = SHARED_TS.replace("return", &format!("{shared}return"));
+        app.write("app.ts", &format!("{gated}{grants}{text}"));
+        let expected = if shared.is_empty() { vec![] } else { vec![UNSUPPORTED] };
+        assert_eq!(desktop(&app), expected, "{gated}{text}");
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_desktop_plan_leaves_out_the_group_that_only_another_platform_reads() {
+    let app = App::new();
+    super::providers::install(
+        &app.0,
+        "instrument",
+        "1.0.0",
+        &json!({"kind":"interface","name":"instrument",
+        "names":[{"send":"capture","answers":null},{"source":"status","answers":"string"}],
+        "groups":{"camera":["capture"],"lens":{"ready":{"over":"status","field":"ready"}}}}),
+    );
+    app.write(
+        "package.json",
+        r#"{"dependencies": {"instrument": "1.0.0"}}"#,
+    );
+    app.write(
+        "app.contract",
+        r#"type Page = { platform: string }
+component App:
+  resource page = exactPage() as shape Page
+  resource title = shared() as shape string
+  view:
+    main:
+      if page.platform == "ios":
+        Phone()
+      text title
+component Phone:
+  resource label = phone() as shape string
+  view:
+    text label
+"#,
+    );
+    app.manifest(&json!({"app":{"id":"example.group","name":"Group"}, "packages":["instrument"]}));
+    let names = |host: &str| {
+        let path = app.0.join("app.contract");
+        let built = contract::compile_path_ported_for_target(&path, host);
+        let contract::PortCompiled::Ordinary(plan, _) = built.unwrap() else {
+            panic!("unexpected collection")
+        };
+        let rows = plan.modules.iter();
+        let mut names: Vec<_> = rows.map(|m| plan.str(m.declared).to_owned()).collect();
+        names.sort();
+        names
+    };
+    let source = "import { camera, lens } from 'instrument';
+export const phone = () => { camera.capture(); return String(lens.ready()); };
+export const shared = () => 'everywhere';
+";
+    app.write("app.ts", source);
+    assert_eq!(names("ios"), ["capture", "status"]);
+    for host in ["linux", "windows"] {
+        assert_eq!(names(host), [""; 0], "{host}");
+    }
+    app.write(
+        "app.ts",
+        &source.replace("'everywhere'", "String(lens.ready())"),
+    );
+    for host in ["linux", "windows"] {
+        assert!(names(host).contains(&"status".to_owned()), "{host}");
+    }
+}
+
+/// A desktop's plan keeps `exactPage()` only where something of the component that declares it
+/// reads it, and then still leaves out the function for iPhones.
+#[test]
+fn a_desktop_plan_keeps_a_page_that_its_own_component_names() {
+    let page = "  resource page = exactPage() as shape Page\n";
+    let root = |members: &str, view: &str| {
+        format!("component App:\n{page}{members}  view:\n    main:\n      if page.platform == \"ios\":\n        Phone()\n{view}")
+    };
+    let named = |rest: &str| {
+        let note = "      Note(page=\"two\")\n";
+        format!("{}component Note(page: string):\n{rest}", root("", note))
+    };
+    let store = |view: &str| {
+        format!("store Device:\n{page}component App:\n  store device = Device()\n  view:\n    main:\n      if device.page.platform == \"ios\":\n        Phone()\n{view}")
+    };
+    let routed = |guard: &str| {
+        format!("routes nav:\n  home \"/\" Home\n    {guard}\n  login \"/login\" Login\n{}component Home:\n  view:\n    text \"Home\"\ncomponent Login:\n  view:\n    text \"Login\"\n", root("", "      outlet\n"))
+    };
+    let again = "      button \"Again\" press=again\n";
+    let sends = "  mutation saved as shape string\n    refreshes page\n  action again:\n    send saved = shared()\n";
+    let mut wrong = Vec::new();
+    for (program, kept) in [
+        (root("", "      text \"hi\"\n"), false),
+        (root("  action again:\n    refresh page\n", again), true),
+        (root("  action again:\n    retry page\n", again), true),
+        (root(sends, again), true),
+        (routed("when page.hasFocus else redirect login"), true),
+        (routed(""), false),
+        // Another component's parameter and a local of the root have the name too.
+        (named("  view:\n    text page\n"), false),
+        (
+            root(
+                "",
+                "      for page in [\"a\", \"b\"] key=page:\n        text page\n",
+            ),
+            false,
+        ),
+        // The component below reads its own resource, and the root none.
+        (
+            format!(
+                "{}component Note:\n{page}  view:\n    text (page.hasFocus ? \"on\" : \"off\")\n",
+                root("", "      Note()\n")
+            ),
+            true,
+        ),
+        (
+            store("      text (device.page.hasFocus ? \"on\" : \"off\")\n"),
+            true,
+        ),
+        (
+            store("      text \"hi\"\n").replace(
+                "  view:",
+                "  mutation saved as shape string\n    refreshes device.page\n  action again:\n    send saved = shared()\n  view:",
+            ) + again,
+            true,
+        ),
+        // A preview binds its own names, outside every component.
+        (
+            format!(
+                "{}component Note(size: number = 1 + 1):\n  view:\n    text `${{size}}`\npreview \"Note\":\n  Note(size=[1, 2].map(page => page + 1).length)\n",
+                root("", "      Note()\n")
+            ),
+            false,
+        ),
+        // The root is not the first component.
+        (
+            format!(
+                "app App uses [routes]\n{}",
+                routed("when page.hasFocus else redirect login").replace(
+                    "component App:",
+                    "component First:\n  view:\n    text \"First\"\ncomponent App:",
+                )
+            ),
+            true,
+        ),
+        (store("      text \"hi\"\n"), false),
+    ] {
+        let app = scripted("ios", json!([]), json!([]));
+        let program = format!("type Page = {{ platform: string, hasFocus: bool }}\n{program}component Phone:\n  resource label = phone() as shape string\n  view:\n    text label\n");
+        app.write("app.contract", &program);
+        app.write(
+            "app.ts",
+            &format!("export async function phone() {{ return 'x'; }}\n{SHARED_TS}"),
+        );
+        for host in ["linux", "windows"] {
+            let path = app.0.join("app.contract");
+            let built = contract::compile_path_ported_for_target(&path, host);
+            let contract::PortCompiled::Ordinary(plan, _) = built.unwrap() else {
+                panic!("unexpected collection")
+            };
+            let has = |name: &str| plan.resources.iter().any(|r| plan.str(r.source) == name);
+            if has("phone") || has("exactPage") != kept {
+                wrong.push(format!("{host}, exactPage kept: {kept}\n{program}"));
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[test]
+fn a_default_export_without_a_name_makes_its_own_calls() {
+    let packages = json!(["@exact/notifications"]);
+    let app = scripted("ios", packages, json!(["notifications.deliver"]));
+    let call = "{ await setAppBadge({ count: 1 }); return 'x'; }";
+    let mut wrong = Vec::new();
+    for (probe, runs) in [
+        (
+            format!("export default async function badge() {call}"),
+            false,
+        ),
+        (format!("export default async function () {call}"), false),
+        (format!("export default async () => {call};"), false),
+        (format!("export default (async function () {call});"), false),
+        (
+            format!("const badge = async () => {call};\nexport default badge;"),
+            false,
+        ),
+        // The module itself calls this one.
+        (
+            format!("export default await (async () => {call})();"),
+            true,
+        ),
+    ] {
+        app.write(
+            "probe.ts",
+            &format!("import {{ setAppBadge }} from '@exact/notifications';\n{probe}\n"),
+        );
+        let phone = "import probe from './probe';\nexport async function phone() { return String(probe); }\n";
+        app.write("app.ts", &format!("{phone}{SHARED_TS}"));
+        let expected = if runs { vec![UNSUPPORTED] } else { vec![] };
+        if desktop(&app) != expected {
+            wrong.push(probe.clone());
+        }
+        // Every platform reads it.
+        let shared = SHARED_TS.replace("'everywhere'", "String(probe)");
+        app.write("app.ts", &format!("{phone}{shared}"));
+        assert_eq!(desktop(&app), [UNSUPPORTED], "{probe}");
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// The check without a host gives the refusal of a page that runs the import, and only that one.

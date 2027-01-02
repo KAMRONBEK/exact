@@ -32,13 +32,10 @@ pub(super) fn display_calls(
     map: &contract::SourceMap,
 ) -> std::collections::BTreeMap<String, Result<(), String>> {
     let mut calls = std::collections::BTreeMap::new();
-    let Some(capture) = plan.modules.iter().find(|row| {
-        plan.str(row.package) == "local/screen-capture"
-            && plan.str(row.declared) == "captureScreens"
-    }) else {
+    let source = exact_library_build::qualified_source("local/screen-capture", "captureScreens");
+    if !plan.app_sources().any(|row| plan.str(row.name) == source) {
         return calls;
-    };
-    let source = plan.str(plan.source(capture.source).name);
+    }
     calls.insert("captureScreens".into(), Ok(()));
     for (alias, call) in exact_session::test_driver::call_names(plan, map.module_aliases()) {
         if !matches!(call, Ok(other) if other != source) {

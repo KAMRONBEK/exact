@@ -494,6 +494,17 @@ pub(super) fn link_menu() -> Probe {
     let trailing = firstAction()
     check(trailing.title == "Lake" && trailing.subtitle == "Day trip", "a trailing symbol joined the two labels")
     scene.face = ExactSceneButtonFace(image_placement: 2, flags: 256)
+    scene.captionColumn = true
+    let stacked = firstAction()
+    check(stacked.title == "Lake" && stacked.subtitle == "Day trip" && stacked.image != nil,
+          "a row lost its caption column or trailing symbol")
+    scene.hidden = [12]
+    check(firstAction().title == "Day trip" && firstAction().subtitle == nil, "hidden column title")
+    scene.hidden = []
+    scene.verticalCaption = false
+    check(menuCaptionColumn(scene, 5, hidden: { _ in false }) == nil,
+          "a horizontal box became a caption column")
+    scene.captionColumn = false
     let horizontal = firstAction()
     check(horizontal.title == "Lake Day trip" && horizontal.subtitle == nil,
           "side by side labels became a subtitle")

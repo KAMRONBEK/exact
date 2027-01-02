@@ -910,7 +910,7 @@ fn emit_tagged_json(out: &mut String, t: &TaggedEnumIr, type_ids: &BTreeMap<Stri
 }
 
 fn emit_source_answer(out: &mut String, s: &SourceIr) {
-    let sname = bld_ident(&s.name);
+    let sname = bld_ident(s.method());
     if let Some(tbl) = &s.ret_table {
         let rty = bld_ident(&tbl.name);
         let _ = writeln!(
@@ -989,7 +989,7 @@ fn render_entry_blood(ir: &AppIr, export: &ExportDecl, hooks: &BloodHooks) -> St
             "fn dispatch_inner(mut inst: app.App, call: exact.Call, source: str, data: [u8], views: [u64]) -> bool needs {{ {provide_list} }} {{"
         );
         for s in ir.sources.iter().filter(|s| s.exported && s.active) {
-            let fn_name = bld_ident(&s.name);
+            let fn_name = bld_ident(s.method());
             let _ = writeln!(out, "    if source == {} {{", bld_str_lit(&s.name));
             let _ = writeln!(
                 out,
@@ -1331,6 +1331,10 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
                 params.push(format!("p{i}: bool"));
                 args.push(format!("p{i}"));
             }
+            DirectParamIr::String if f.decoder() => {
+                params.push(format!("p{i}: [u8]"));
+                args.push(format!("p{i}"));
+            }
             DirectParamIr::String => {
                 params.push(format!("p{i}: [u8]"));
                 let _ = writeln!(
@@ -1390,6 +1394,9 @@ fn emit_blood_direct_export(out: &mut String, f: &DirectFnIr, provide_list: &str
     }
     match &f.ret {
         DirectReturnIr::Unit => unreachable!(),
+        DirectReturnIr::String if f.decoder() => {
+            out.push_str("        exact.direct_ret_bytes(res)\n    }\n}\n\n");
+        }
         DirectReturnIr::String => {
             out.push_str("        exact.direct_ret_str(res)\n    }\n}\n\n");
         }

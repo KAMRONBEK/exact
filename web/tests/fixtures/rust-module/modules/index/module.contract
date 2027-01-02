@@ -1,8 +1,8 @@
 enum Order = "as-given" | "sorted"
-type Photo = { pixels: bytes, mask: bytes? }
+type Photo = { pixels: string, mask: string? }
 type Summary = { words: string[], photo: Photo, order: Order, total: number? }
 module:
   read find(query: string) -> string
   async add(words: string[], limit: number?) -> number
-  async summary(pixels: bytes) -> Summary
-  async fail(how: string) -> unit
+  async summary(pixels: string) -> Summary
+  async fail(how: string) -> boolean

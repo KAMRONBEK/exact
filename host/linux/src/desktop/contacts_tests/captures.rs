@@ -109,15 +109,6 @@ fn scrollers(widget: &Widget, found: &mut Vec<ScrolledWindow>) {
     children.for_each(|child| scrollers(&child, found));
 }
 
-/// Wait until the window has placed what says `text`, which it shows first.
-async fn placed(hand: &Hand, text: &str) {
-    hand.shows(text).await;
-    let words = labelled(hand.0.upcast_ref(), text).unwrap();
-    while words.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
-}
-
 async fn press_places() {
     let hand = Hand::opened("Page").await;
     for (top, place, log) in [

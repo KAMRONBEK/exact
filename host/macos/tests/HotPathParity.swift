@@ -214,6 +214,8 @@ final class SessionView: NSView {
 
   var flip = true
   override var isFlipped: Bool { flip }
+  struct RestingCursor { func wake() {} }
+  let restingCursor = RestingCursor()
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var textMounts = MacTextMounts()
@@ -251,6 +253,7 @@ final class SessionView: NSView {
   var buttonBezels = MacButtonBezels()
   var scrollReportsStorage: AnyObject?
   var deferredWrites = MacDeferredWrites()
+  let restingCursor = (wake: {}, rests: false)
   var retiredViews = MacRetiredViews()
   var idleTrim: Timer?
   var updateFonts = MacUpdateFonts()

@@ -21,8 +21,8 @@ pub fn text_size_limit(plan: &Plan) -> bool {
 }
 
 /// A line that a parent draws can differ from its children's even without an explicit
-/// colour or offset. A leaf's plain underline stays with the font.
-pub fn underlines_children(plan: &Plan) -> bool {
+/// colour or offset. A leaf's plain line stays with the font.
+pub fn decorates_children(plan: &Plan) -> bool {
     plan.nodes
         .iter()
         .filter_map(|node| node.parent)
@@ -31,7 +31,8 @@ pub fn underlines_children(plan: &Plan) -> bool {
             node_bindings(plan, &plan.node(id)).any(|b| {
                 b.is_style(vocab::StyleId::TextDecorationLine)
                     && any_word(plan, &b, |word| {
-                        word.split_ascii_whitespace().any(|s| s == "underline")
+                        word.split_ascii_whitespace()
+                            .any(|s| matches!(s, "underline" | "line-through"))
                     })
             })
         })
@@ -47,7 +48,7 @@ pub fn decoration_ink(plan: &Plan) -> bool {
             b.style_id(),
             Some(TextDecorationColor | TextUnderlineOffset | TextStrokeWidth | TextStrokeColor)
         )
-    }) || underlines_children(plan)
+    }) || decorates_children(plan)
 }
 
 /// Whether a slider limits selection independently of its track.

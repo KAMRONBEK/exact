@@ -126,6 +126,8 @@ pub(crate) struct Page {
     pub(crate) sides: styles::Sides,
     pub media_styles: bool,
     pub destructive_ink: props::destructive::Ink,
+    pub(crate) confirmation: bool,
+    pub(crate) inherited_alert: bool,
     pub head: exact_plan_kernel_helpers::head::Head,
     pub hero_preloads: Vec<String>,
     /// A page that no other covers has a Markdown text or field that the reader in the browser
@@ -323,6 +325,7 @@ pub(crate) fn project_plan<'p>(
     #[cfg(test)]
     census.observe_routes(&mut plan);
     plan.facts.development = census.development;
+    plan.facts.shared_templates = plan.facts.tx_split || census.shared_region_url;
     plan.facts.test_hooks = census.test_hooks;
     plan.facts.drawings = census.drawings.clone();
     plan.facts.worlds = census.worlds.clone();
@@ -380,6 +383,13 @@ pub(crate) fn project_plan<'p>(
     plan.facts.transactional.take();
     census.local_turn |= plan.facts.local_turn();
     let live = live || plan.facts.local_turn();
+    if !live
+        && plan.router.is_some()
+        && plan.facts.route_arms.is_none()
+        && crate::press_keys::ALERT_DEFAULT.selected(&plan)
+    {
+        plan.facts.route_arms = Some(crate::regions::selection(&plan, runner)).into();
+    }
     if live {
         crate::commands::prove_row_ids(&plan);
     }
@@ -646,7 +656,7 @@ pub(crate) fn project_plan<'p>(
         page.run_once(&props::slider_paint(&root));
     }
     // Route templates reuse the opening document's styles, tooltip handler and disclosure listener.
-    let shared = plan.facts.tx_split || context.census.shared_region_url;
+    let shared = plan.facts.shared_templates;
     for (site, node) in plan.view_nodes() {
         let popover =
             || live && (props::has_prop(plan, site, PropId::Popover) || styles::dialog(plan, site));
@@ -698,6 +708,9 @@ pub(crate) fn project_plan<'p>(
     crate::text_fit::SCRIPT.publish(plan, &mut page, context.census);
     crate::hint_fit::SCRIPT.publish(plan, &mut page, context.census);
     let fits = crate::view_that_fits::SCRIPT.publish(plan, &mut page, context.census);
+    if crate::press_keys::ALERT_DEFAULT.selected(plan) {
+        crate::press_keys::ALERT_DEFAULT.publish(plan, &mut page, context.census);
+    }
     crate::autofocus::publish(plan, &mut page, context.census);
     let swipes = crate::swipes::SCRIPT.publish(plan, &mut page, context.census);
     page.press_haptic = plan.facts.emitted_press_haptic.get();
@@ -731,7 +744,7 @@ pub(crate) fn project_plan<'p>(
     }
     page.animation_style = crate::keyframes::stylesheet(plan, exits);
     if crate::webmcp::confirms(plan) {
-        styles::add_alert_rules(plan);
+        styles::add_alert_rules(plan, false);
     }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
     page.part_style.push_if(swipes, crate::swipes::RULE);

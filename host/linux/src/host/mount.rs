@@ -207,6 +207,8 @@ impl<
             companion: TerminalCompanion::default(),
             sheet: None,
             menus: Default::default(),
+            #[cfg(feature = "status-item")]
+            light_press: None,
             #[cfg(feature = "popover-actions")]
             told: Default::default(),
             #[cfg(feature = "field-ranges")]

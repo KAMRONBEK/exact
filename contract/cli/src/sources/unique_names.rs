@@ -8,7 +8,20 @@ impl Loader<'_, '_> {
     /// first, then depth-first `use` order) has it in that namespace, else
     /// `{name}__{file stem}`, numbered until unique. One file's two
     /// declarations of a name keep it, so the passes that refuse that refuse it.
-    pub(super) fn unique_names(&self) -> Vec<HashMap<(Kind, String), String>> {
+    pub(super) fn unique_names(&mut self) -> Vec<HashMap<(Kind, String), String>> {
+        // Admission can allocate names before the loader takes ownership
+        // of the manifest. Each declaration unit belongs to one package.
+        let host = exact_library_build::Host::for_target(self.cx.page_target.as_deref());
+        for unit in &mut self.units {
+            let Some(first) = unit.file.modules.first() else {
+                continue;
+            };
+            if exact_library_build::provider_root(self.app_root, host, &first.package).is_some() {
+                for member in &mut unit.file.modules {
+                    member.compiled_provider = true;
+                }
+            }
+        }
         // Note: `self.vars()` may rewrite `var(...)` in place before `unique_names()`, so
         // use the cached raw summary when no var/motion rewrites occurred, otherwise compute
         // directly from `&unit.file` (single read-only pass, zero File clones).
@@ -68,11 +81,36 @@ impl Loader<'_, '_> {
                     .chars()
                     .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
                     .collect();
+                let provider = unit.file.modules.first().filter(|m| m.compiled_provider);
                 let mut own = HashMap::new();
                 for (kind, name) in declarations(&unit.file) {
                     let key = (kind, name.to_owned());
                     if own.contains_key(&key) {
                         continue;
+                    }
+                    if let Some(provider) = provider.filter(|_| kind == Kind::Call) {
+                        // A provider generates bindings in its own namespace. Two modules
+                        // can expose different records under the same local name.
+                        let exported = unit
+                            .file
+                            .modules
+                            .iter()
+                            .find(|m| m.name == name)
+                            .map(|m| m.declared.as_str())
+                            .or_else(|| {
+                                unit.file
+                                    .shapes
+                                    .iter()
+                                    .any(|s| s.name == name)
+                                    .then_some(name)
+                            });
+                        if let Some(exported) = exported {
+                            own.insert(
+                                key,
+                                exact_library_build::qualified_source(&provider.package, exported),
+                            );
+                            continue;
+                        }
                     }
                     let mut unique = name.to_owned();
                     let mut n = 1;

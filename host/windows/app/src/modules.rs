@@ -16,8 +16,6 @@ pub use exact_windows::reminders;
 #[cfg(windows)]
 pub use exact_windows::{app_window, copy_screenshot, hold_shape, shaped};
 pub use exact_windows_api::Runner;
-#[cfg(feature = "authored-tests")]
-pub use serde_json;
 use std::path::PathBuf;
 
 #[cfg(feature = "query-files")]
@@ -123,11 +121,6 @@ fn verify_checks_names_without_starting_a_worker() {
     assert_eq!(provider.names, ["articles"]);
 }
 
-/// The app's own window or null, for a provider in a library of its own.
-#[cfg(windows)]
-pub extern "C" fn window() -> *mut std::ffi::c_void {
-    app_window().unwrap_or(std::ptr::null_mut())
-}
 /// The Win32 calls that a provider can make.
 #[cfg(windows)]
 pub use windows_sys;
@@ -173,20 +166,6 @@ fn link_page(
     }
 }
 
-/// Register only the providers whose compiled libraries supply a decoder.
-#[cfg(feature = "provider-images")]
-pub fn install_decoders(page: &mut Standard, names: &[&str]) {
-    let (Some(artwork), Some(services)) = (&mut page.artwork, &page.modules) else {
-        return;
-    };
-    let mut decoders = Default::default();
-    services.add_decoders(&mut decoders, |slug| names.contains(&slug));
-    if !decoders.is_empty() {
-        let art = std::sync::Arc::make_mut(artwork);
-        art.decoders.get_or_insert_with(Default::default).0 = decoders;
-    }
-}
-
 /// Whether the person works in a window of `process`.
 #[cfg(windows)]
 pub fn foreground(process: u32) -> bool {
@@ -225,17 +204,6 @@ fn verify_library(file: &std::path::Path, digest: [u8; 32]) -> std::io::Result<s
         ));
     }
     Ok(library)
-}
-
-fn verify_libraries(
-    program: &std::path::Path,
-    libraries: &[(&str, [u8; 32])],
-) -> Result<(), String> {
-    for (name, digest) in libraries {
-        verify_library(&program.with_file_name(name), *digest)
-            .map_err(|e| format!("{name}: {e}"))?;
-    }
-    Ok(())
 }
 
 #[cfg(any(test, feature = "portable"))]
@@ -335,45 +303,6 @@ pub(crate) fn embedded_library(
     unpack(&cache, name, digest, bytes)
 }
 
-/// Resolve a Rust provider before linking its schema. Workers may live until process exit.
-#[cfg(feature = "portable")]
-pub fn library(name: &str, digest: [u8; 32], bytes: &[u8]) -> Result<PathBuf, String> {
-    let (path, held) = embedded_library(name, digest, bytes)?;
-    std::mem::forget(held);
-    Ok(path)
-}
-
-/// Resolve once per app. A worker can still load the library after its window closes.
-#[cfg(any(test, feature = "portable"))]
-pub fn shared_library(
-    open: impl Fn() -> Result<PathBuf, String>,
-) -> impl Fn() -> Result<PathBuf, String> {
-    let path = std::sync::OnceLock::new();
-    move || path.get_or_init(&open).clone()
-}
-
-#[test]
-fn a_hundred_windows_share_one_verified_provider_file() {
-    use sha2::{Digest, Sha256};
-    let root = tempfile::tempdir().unwrap();
-    let opened = std::cell::Cell::new(0);
-    let library = shared_library(|| {
-        let (path, _held) = unpack(
-            root.path(),
-            "meter.dll",
-            Sha256::digest(b"meter").into(),
-            b"meter",
-        )?;
-        opened.set(opened.get() + 1);
-        Ok(path)
-    });
-    let path = library().unwrap();
-    for _ in 1..100 {
-        assert_eq!(library().unwrap(), path);
-    }
-    assert_eq!(opened.get(), 1);
-}
-
 /// The entry of the program that the build generates.
 pub fn main(
     runner: Runner,
@@ -381,10 +310,8 @@ pub fn main(
     #[cfg(not(feature = "toast-activation"))] packages: impl Fn() -> Result<Vec<Package>, String> + Sync,
     #[cfg(feature = "toast-activation")] packages: impl Fn(reminders::Activation) -> Result<Vec<Package>, String>
         + Sync,
-    libraries: &[(&str, [u8; 32])],
     #[cfg(feature = "portable")] embedded: &[u8],
     #[cfg(all(feature = "portable", feature = "app-code"))] app_code: &[u8],
-    #[cfg(feature = "provider-images")] decoders: &[&str],
     #[cfg(feature = "surfaces")] digest: [u8; 32],
     #[cfg(all(feature = "portable", feature = "surfaces"))] surface: &[u8],
     #[cfg(any(
@@ -418,11 +345,7 @@ pub fn main(
         runner,
         embedded,
         app_code,
-        move |request, app, plan, page| {
-            if embedded.is_none() && request == crate::Request::Verify && !libraries.is_empty() {
-                let program = std::env::current_exe().map_err(|e| e.to_string())?;
-                verify_libraries(&program, libraries)?;
-            }
+        move |_request, app, plan, page| {
             #[cfg(feature = "surfaces")]
             {
                 #[cfg(feature = "portable")]
@@ -501,11 +424,9 @@ pub fn main(
             {
                 page.activation = Some(activation.clone());
             }
-            #[cfg(feature = "provider-images")]
-            install_decoders(page, decoders);
             #[cfg(feature = "queries")]
             {
-                page.queries = Some(Box::new(Provider::new(request, names, || queries(app))?));
+                page.queries = Some(Box::new(Provider::new(_request, names, || queries(app))?));
             }
             Ok(())
         },
@@ -530,25 +451,6 @@ fn verify_surface_requires_the_library_of_this_build() {
         .unwrap_err()
         .to_string()
         .contains("another build"));
-}
-
-#[test]
-fn seeded_verification_requires_every_rust_library_from_this_build() {
-    use sha2::{Digest, Sha256};
-    let folder = tempfile::tempdir().unwrap();
-    let program = folder.path().join("Meter.exe");
-    let files = [
-        ("exact_module_first.dll", Sha256::digest(b"first").into()),
-        ("exact_module_meter.dll", Sha256::digest(b"meter").into()),
-    ];
-    std::fs::write(folder.path().join(files[0].0), b"first").unwrap();
-    let meter = folder.path().join(files[1].0);
-    let failure = || verify_libraries(&program, &files).unwrap_err();
-    assert!(failure().contains("exact_module_meter.dll"));
-    std::fs::write(&meter, b"other").unwrap();
-    assert!(failure().contains("another build"));
-    std::fs::write(&meter, b"meter").unwrap();
-    verify_libraries(&program, &files).unwrap();
 }
 
 #[test]

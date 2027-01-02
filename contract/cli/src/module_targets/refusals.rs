@@ -2,7 +2,6 @@
 
 use super::*;
 use exact_core_plan::{BindingKey, SuggestionKind};
-use exact_plan::RegionKind;
 
 /// The targets that have a feature, and their names in a message.
 type Hosts = (&'static [&'static str], &'static str);
@@ -332,9 +331,9 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     AppleOnly {
         hosts: APP_HOSTS,
         used: |plan| {
-            plan.router.is_some() && plan.component_uses.iter().any(|call| {
-                // A keyed call has its timers in the row itself, a screen in an arm of its visit.
-                let screen = |arm| plan.region(plan.arm(arm).region).kind != RegionKind::Each;
+            // An expanded call with `key=` outside the routes also mounts its timers in an arm.
+            plan.component_uses.iter().any(|call| {
+                let screen = |arm| exact_core_plan::native_tables::on_screen(plan, arm);
                 plan.visit_timers(call.def) && call.arm.is_some_and(screen)
             })
         },
@@ -681,6 +680,17 @@ pub(crate) fn drag_file_refusals(target: &str, sites: &contract_lower::Sites) ->
         )
     }));
     errors
+}
+
+pub(crate) fn zoom_state_refusal(target: &str, span: Span) -> Option<CompileError> {
+    if matches!(target, "ios" | "android") {
+        return None;
+    }
+    Some(contract_lower::LowerError {
+        id: "lower-attr-tag",
+        span,
+        message: format!("`{target}` cannot save and restore scroll zoom. Remove `zoomend`, `-exact-initial-zoom`, `-exact-zoom-center-x` and `-exact-zoom-center-y`, or build for iOS or Android."),
+    }.into())
 }
 
 pub(crate) fn max_zoom_refusal(target: &str, span: Span) -> Option<CompileError> {

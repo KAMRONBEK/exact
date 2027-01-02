@@ -780,6 +780,49 @@ fn an_outside_press_returns_focus_unless_another_control_takes_it() {
     }
 }
 
+/// [HTML](https://html.spec.whatwg.org/multipage/popover.html#popover-light-dismiss) compares where
+/// a press began with where it ended.
+#[test]
+fn a_press_that_crosses_the_edge_of_a_panel_leaves_it_open() {
+    let source = r#"component App:
+  view:
+    column width=400 height=400 align-items="start":
+      button "Open" popovertarget="card" testId="open"
+      button "Page" testId="page" margin-top=240
+      column id="card" popover="auto" width=160 padding=8 testId="card":
+        button "More" popovertarget="inner" testId="more"
+        column id="inner" popover="auto" position-area="right" width=100:
+          button "Deep" testId="deep"
+"#;
+    let mut d = open(source);
+    click(&mut d, "open");
+    click(&mut d, "more");
+    let press = |d: &mut Display<Standard>, from: (i32, i32), to: (i32, i32)| {
+        send(d, Input::Down(from.0, from.1));
+        show(d);
+        assert!(visible(d, "more") && visible(d, "deep"));
+        send(d, Input::Up(to.0, to.1));
+        show(d);
+    };
+    let places = ["open", "page", "more", "deep"].map(|name| (name, middle(&d, name)));
+    for (from, begins) in places {
+        for (to, ends) in places.into_iter().filter(|(to, _)| *to != from) {
+            press(&mut d, begins, ends);
+            let open = visible(&d, "more") && visible(&d, "deep");
+            assert!(open, "{from} to {to}");
+        }
+    }
+    // A press in the outer panel closes the inner one alone, and one on the page closes both.
+    let [x, y, _, h] = bounds(&d, "card");
+    let outer = (x + 4, y + h - 4);
+    press(&mut d, outer, outer);
+    assert!(visible(&d, "more") && !visible(&d, "deep"));
+    click(&mut d, "more");
+    let page = middle(&d, "page");
+    press(&mut d, page, page);
+    assert!(!visible(&d, "more") && !visible(&d, "deep"));
+}
+
 #[test]
 fn toggling_a_panel_by_shortcut_returns_focus_from_its_field() {
     let source = PANEL.replace(
@@ -1023,6 +1066,30 @@ fn a_submenu_choice_can_close_the_panel_that_opened_the_menu() {
     assert_eq!(said(&d), "Count 1");
     assert!(!visible(&d, "order"));
     assert_eq!(d.host.focus(), d.host.find("pick"));
+}
+
+#[test]
+fn a_menu_joins_a_caption_column_beside_its_symbol() {
+    let page = PAGE.replace(
+        r#"button "Pin" press=pin aria-checked=low"#,
+        r#"button press=pin display="flex":
+          column:
+            text "Archive Folder"
+            text "Excludes this folder from updates."
+          image "symbol:archive" aria-hidden=true"#,
+    );
+    let mut display = open(&page);
+    let menu = press_open(&mut display);
+    assert_eq!(
+        rows(&menu),
+        [
+            "Save",
+            "-",
+            "Archive Folder Excludes this folder from updates."
+        ]
+    );
+    let row = menu.menu.rows[2].as_ref().unwrap();
+    assert!(menu.icons.contains_key(&row.node));
 }
 
 #[test]

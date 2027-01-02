@@ -138,6 +138,7 @@ fn seeded_a_package_holds_the_library_of_its_surfaces() {
         app.surfaces = surfaces.then(|| api::surfaces::Surfaces {
             names: ["meter".to_owned()].into(),
             sha256: String::new(),
+            models: false,
         });
         let depends = debian_dependencies(&app, &plan, false);
         assert_eq!(depends.contains("libvulkan1"), surfaces);

@@ -861,10 +861,10 @@ mod tests {
         // six for the lit-3D summary and 3D starter pointer, two for the public docs notice, two
         // for a window's store and a blob its start cannot open, one for the Mac's Metal
         // compiler, 12 for the GPU times of a held native run, 38 for the chapter list and the
-        // headings of chapter 5, 35 for meshes and masks, and 38 for a game in a Linux app.
+        // headings of chapter 5, 35 for meshes and masks, and 44 for a game in a Linux app.
         assert!(
-            GUIDE.lines().count() <= 1_376,
-            "GUIDE.md exceeds 1,376 lines"
+            GUIDE.lines().count() <= 1_382,
+            "GUIDE.md exceeds 1,382 lines"
         );
     }
 

@@ -626,11 +626,11 @@ fn wrong_lines_fail(
         files.extend([
             (
                 "modules/item-code/module.contract",
-                &include_bytes!("../../../apps/shop/modules/item-code/module.contract")[..],
+                &include_bytes!("../fixtures/item-code/module.contract")[..],
             ),
             (
                 "modules/item-code/web/index.mjs",
-                &include_bytes!("../../../apps/shop/modules/item-code/web/index.mjs")[..],
+                &include_bytes!("../fixtures/item-code/index.mjs")[..],
             ),
         ]);
     }

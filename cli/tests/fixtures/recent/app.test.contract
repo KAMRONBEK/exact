@@ -1,0 +1,2 @@
+test "a full recent queue keeps its last value":
+  expect text "score" == "16"

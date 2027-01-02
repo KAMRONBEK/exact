@@ -392,10 +392,10 @@ pub fn compile(
             exact_library_build::check_service_grants(
                 app,
                 &manifest.json,
-                Some(app_code::Host::Watchos),
+                app_code::Host::Watchos,
             )?;
             let needed = exact_core_plan::app_sources(plan);
-            let exported: Vec<String> = app_code::check_all_sources_for(app, &needed, "aarch64-apple-watchos")?
+            let exported: Vec<String> = app_code::check_all_sources(app, app_code::Host::Watchos, &needed)?
                 .into_iter()
                 .flat_map(|(_, srcs)| srcs)
                 .collect();
@@ -406,7 +406,7 @@ pub fn compile(
             }
             app_code = true;
             app_http = app_code::sends(&manifest.json);
-            services = exact_library_build::services_need(app, &manifest.json);
+            services = exact_library_build::services_need(app, &manifest.json, app_code::Host::Watchos);
             // With no provider, the carrier answers package calls with E_UNSUPPORTED.
             services.packages &= !plan.modules.is_empty();
             Ok(())

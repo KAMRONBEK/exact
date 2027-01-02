@@ -1,8 +1,6 @@
 //! Load the package beside this program, check it and run it (LLP 1271.000).
 #[cfg(all(feature = "standard", any(windows, test)))]
 mod claim;
-#[cfg(all(windows, feature = "login-item"))]
-pub mod login;
 #[cfg(feature = "modules")]
 pub mod modules;
 #[cfg(feature = "standard")]
@@ -1064,6 +1062,19 @@ fn check_linked_for(
                     &code.sources,
                     libs,
                 )?);
+            }
+            #[cfg(feature = "provider-images")]
+            if let Some(artwork) = &mut page.artwork {
+                let mut decoders = Default::default();
+                app_code.add_decoders(&mut decoders);
+                if !decoders.is_empty() {
+                    let artwork = std::sync::Arc::make_mut(artwork);
+                    artwork
+                        .decoders
+                        .get_or_insert_with(Default::default)
+                        .0
+                        .extend(decoders);
+                }
             }
             page.app_code = Some(app_code);
         }

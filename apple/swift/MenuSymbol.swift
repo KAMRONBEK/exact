@@ -1,5 +1,9 @@
 import UIKit
 
+@inline(__always) func isImageSceneKind(_ kind: UInt32) -> Bool {
+  kind == SceneKind.image.rawValue
+}
+
 @MainActor
 func menuSymbol(_ host: SessionView, _ scene: Snapshot, _ id: UInt32, render: Bool)
   -> (key: String?, image: UIImage?, alternative: String)

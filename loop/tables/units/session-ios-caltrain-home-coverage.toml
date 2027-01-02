@@ -1,11 +1,11 @@
 check = "cargo test -p exact-session-ios --lib -- --ignored --nocapture --test-threads=1 --exact resident_tests::caltrain::resident_caltrain_home_remaining_coverage"
-hourly_seconds = 250.0
+hourly_seconds = 400.0
 builds = "Builds the staged app query carrier, drawer roster and selected resident product."
 exclusive = ["build-directory", "simulator", "cache:carrier", "target/skelios/rust-canvas-product"]
+unavailable_exit = 77
 gate = false
 daily = true
 platform = "macos"
 package = "exact-session-ios"
 paths = ["session/ios", "session/host", "engine", "apple", "scene", "apps/caltrain"]
-awaited = { reason = "The glass and stack comparisons see no pixels and the simulator has no result hover.", until = "UIKit draws glass and stack and a pointer run delivers result hover.", diagnostic = "UIKit census awaiting: glass pixels, stack pixels, result hover" }
-reason = "Track drawing, picker events and the iOS deck card while the UIKit Home presentation check runs independently."
+reason = "Check the sky, overlapping departure cards, keyboard input and deck message on iPhone, then pointer entry and exit on an iPad station result."

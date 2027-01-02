@@ -424,8 +424,7 @@ impl Inputs {
         Ok(())
     }
 
-    /// Run `command` in the folder where the app's configuration and toolchain file apply, as in
-    /// `modules/<slug>/rust/`.
+    /// Run `command` in the folder where the app's configuration and toolchain file apply.
     pub fn place(&self, command: &mut Command) -> Result<(), String> {
         command
             .current_dir(plain(&self.data))

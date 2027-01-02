@@ -211,6 +211,10 @@ fn an_action_shows_and_hides_a_unique_popover_from_its_source() {
             "popovertarget=\"tip\" popovertargetaction=\"hide\"",
         ),
         tooltip.replace(
+            "press=hide",
+            "popovertarget=\"tip\" popovertargetaction=\"Hide\"",
+        ),
+        tooltip.replace(
             "popover=\"manual\"",
             "popover=\"manual\" position-area=\"bottom\"",
         ),
@@ -234,6 +238,15 @@ fn an_action_shows_and_hides_a_unique_popover_from_its_source() {
         tooltip
             .replace("showPopover(\"tip\", source=\"a\")", "hidePopover(\"tip\")")
             .replace("showPopover(\"tip\", source=\"b\")", "hidePopover(\"tip\")"),
+        // No button or action opens it.
+        r#"component App:
+  view:
+    main:
+      button "Close" popovertarget="tip" popovertargetaction="Hide"
+      column id="tip" popover="manual":
+        text "Tooltip"
+"#
+        .to_owned(),
     ] {
         assert_ne!(invalid, tooltip);
         let result = inspect(&invalid);

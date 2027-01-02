@@ -100,6 +100,26 @@ pub(crate) fn reads_local_inset(css: &str) -> u32 {
     LengthReads::of(css).local_inset
 }
 
+/// The local insets that any of `texts` reads, or all of them when a text that can name an inset
+/// is not a custom property value.
+pub(crate) fn custom_local_insets<'a>(texts: impl Iterator<Item = &'a str>) -> u32 {
+    let mut read = 0;
+    for text in texts {
+        let names = text.contains("--exact-")
+            || (text.as_bytes().windows(4)).any(|w| w.eq_ignore_ascii_case(b"var("));
+        if !names {
+            continue;
+        }
+        // A template can split an inset name across strings. Never feed an unbounded fragment to
+        // the recursive CSS reader.
+        if !contract_lower::dataset::custom_value(text) {
+            return u32::MAX;
+        }
+        read |= reads_local_inset(text);
+    }
+    read
+}
+
 enum LengthEnd {
     Boundary,
     OpenComment,

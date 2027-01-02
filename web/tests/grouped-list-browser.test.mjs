@@ -1303,6 +1303,34 @@ test('a count keeps its digits beside a cut title and is read once with it', asy
   }
 });
 
+test('a growing value is cut in the room beside a title of its own width, or stands below it', async () => {
+  // For each row: whether the title is as wide as its words, whether the value reaches the end of
+  // the line, whether its text is cut, and whether it is below the title.
+  const read = () => cold.evaluate(`[...document.querySelectorAll('[data-testid]')].map(row=>{
+    const [title,value]=row.firstElementChild.children, line=title.parentElement.getBoundingClientRect();
+    const words=document.createRange(); words.selectNodeContents(title);
+    const t=title.getBoundingClientRect(), v=value.getBoundingClientRect();
+    return [Math.abs(t.width-words.getBoundingClientRect().width)<1,Math.abs(v.right-line.right)<1,
+      value.scrollWidth>value.clientWidth,v.top>=t.bottom-1];
+  })`);
+  const beside = [true, true, true, false];
+  const size = width => cold.send('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 1, mobile: false });
+  try {
+    for (const development of modes) {
+      await navigate(cold, `growing-values-${development}`, true);
+      for (const [width, font, below] of [[900, 16, 3], [390, 16, 2], [320, 16, 1], [390, 32, 1]]) {
+        await size(width);
+        await cold.evaluate(`document.documentElement.style.fontSize='${font}px'`);
+        const rows = await read();
+        expect(rows.slice(0, below)).toEqual(Array(below).fill(beside));
+        expect(rows.slice(below).map(row => row.slice(1))).toEqual(Array(3 - below).fill([true, true, true]));
+      }
+    }
+  } finally {
+    await size(1000);
+  }
+});
+
 test('a window resolves the theme and fixed calculations before collapsing section margins', async () => {
   for (const development of modes) {
     for (const tab of [cold, page]) {

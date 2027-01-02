@@ -244,7 +244,12 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
       ?? packedCGColor(macAppearanceIsDark(drawing) ? ink.1 : ink.0)
   }
 
-  private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance) {
+  override func clearDisplay() {
+    resetGlyphStrikeEdges(layer)
+    super.clearDisplay()
+  }
+
+  private func renderGlyphs(in ctx: CGContext, drawing: NSAppearance, strikeLayer: CALayer? = nil) {
     guard draws, !decodedLines.isEmpty, host?.session != nil else { return }
     let dark = macAppearanceIsDark(drawing)
     drawGlyphBackgrounds(self, ctx, dark)
@@ -276,7 +281,7 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
     ExglWire.draw(
       decodedLines, in: ctx, origin: .zero, height: bounds.height,
       font: { font($0, $1) }, ink: inkCG, inks: inks, dark: dark,
-      color: packedCGColor)
+      color: packedCGColor, strikeLayer: strikeLayer)
   }
 
   private func glyphEdge(_ session: UnsafeMutableRawPointer) -> CGFloat {
@@ -327,7 +332,9 @@ final class MacGlyphTextView: SceneBitmapView, MacTextRaster, MacBorderSurface, 
         guard let ctx = textBitmap(glyphEdge(session), scale, space) else { return nil }
         ctx.translateBy(x: 0, y: CGFloat(ctx.height) / scale)
         ctx.scaleBy(x: 1, y: -1)
-        renderGlyphs(in: ctx, drawing: drawing)
+        renderGlyphs(
+          in: ctx, drawing: drawing,
+          strikeLayer: macosIsUniform ? nil : resetGlyphStrikeEdges(layer))
         return ctx.makeImage()
       }
     }

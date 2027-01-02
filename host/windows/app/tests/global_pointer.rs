@@ -1,6 +1,6 @@
 //! Exercise the installed hook's filter and reader lifecycle without installing a hook.
 #![allow(dead_code)]
-#[path = "../../../../modules/schema/src/local/install/global-pointer/lib.rs"]
+#[path = "../../../../modules/schema/src/local/install/global-pointer/hook.rs"]
 mod provider;
 use provider::{Buttons, Inbox, Recording};
 use windows_sys::Win32::{
@@ -9,14 +9,9 @@ use windows_sys::Win32::{
 };
 
 // Stand-ins for the generated bindings and the page's queue.
+use api::{GlobalPointerEvent, Sender as EveryStream};
 mod api {
     use std::sync::{Arc, Mutex};
-    pub use windows_sys;
-
-    pub struct Context;
-    pub struct StartListeningArgs;
-    pub struct StopListeningArgs;
-    pub struct PressesArgs;
     #[derive(Clone, Debug)]
     pub struct GlobalPointerEvent {
         pub kind: String,
@@ -35,31 +30,18 @@ mod api {
         pub Arc<std::sync::atomic::AtomicBool>,
     );
     impl<T> Sender<T> {
-        pub fn closed(&self) -> bool {
+        pub fn is_closed(&self) -> bool {
             self.1.load(std::sync::atomic::Ordering::Acquire)
         }
         pub fn on_close(&self, _: impl FnOnce() + Send + 'static) {}
-        pub fn send_or_fail(&self, item: T) -> bool {
+        pub fn try_send(&self, item: T) -> Result<(), ()> {
             let mut items = self.0.lock().unwrap();
             if items.len() == 64 {
-                return false;
+                return Err(());
             }
             items.push(item);
-            true
+            Ok(())
         }
-        pub fn fail(self, reason: &str) {
-            panic!("{reason}")
-        }
-    }
-    pub trait Operations {
-        fn start_listening(&mut self, _: &Context, _: StartListeningArgs) -> Result<bool, String>;
-        fn stop_listening(&mut self, _: &Context, _: StopListeningArgs) -> Result<bool, String>;
-        fn presses(
-            &mut self,
-            _: &Context,
-            _: PressesArgs,
-            _: Sender<GlobalPointerEvent>,
-        ) -> Result<(), String>;
     }
 }
 

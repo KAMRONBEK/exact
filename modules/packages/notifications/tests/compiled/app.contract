@@ -1,0 +1,13 @@
+use notificationclick, NotificationEvent from "@exact/notifications"
+component App:
+  state heard = ""
+  mutation result as shape string
+  action clicked(e: NotificationEvent):
+    heard = e.action
+  action remind:
+    send result = postReminder()
+  view:
+    column notificationclick=clicked padding=32 gap=12:
+      button "Remind me" press=remind
+      text match result { case some(v) => v, case none => "Daily at 08:30" }
+      text heard

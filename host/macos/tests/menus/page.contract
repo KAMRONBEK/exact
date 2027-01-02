@@ -27,6 +27,15 @@ component App:
           text "Autoplay"
           if sort == "Date":
             image "symbol:sf/checkmark"
+        button role="menuitem" popovertarget="cards" popovertargetaction="hide" press=by("Size") destructive=true display="flex" align-items="center" gap=10:
+          image "symbol:archive" width=17 height=17 aria-hidden=true
+          column gap=2:
+            text "Archive Folder"
+            text "Excludes this folder from updates." font-size=12
+        button role="menuitem" press=by("Name") aria-label="Rename" display="flex":
+          column:
+            text "Rename Folder"
+          image "symbol:pencil" aria-hidden=true
       button "Options" popovertarget="options" disabled=locked testId="options"
       column id="options" popover="auto" role="menu":
         column role="group" aria-label="Actions":

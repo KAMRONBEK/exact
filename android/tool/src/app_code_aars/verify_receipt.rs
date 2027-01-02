@@ -63,10 +63,14 @@ pub(crate) fn parse_receipt(
     let Some(bytes) = bytes else {
         return Ok(None);
     };
-    reject_if!(dex_classes.contains("exact.app.JniBridge") && !dex_classes.contains("ExactAppEntry") =>
+    let has_entry = dex_classes.contains("ExactAppEntry")
+        || dex_classes
+            .iter()
+            .any(|c| c.starts_with("exact.module.") && c.ends_with(".ExactAppEntry"));
+    reject_if!(dex_classes.contains("exact.app.JniBridge") && !has_entry =>
         "The Kotlin bridge requires ExactAppEntry in DEX. Rebuild the app.");
     if let Some(app) = app_dir {
-        reject_if!(!dex_classes.contains("ExactAppEntry")
+        reject_if!(!has_entry
             && !app.join("AndroidManifest.xml").is_file()
             && exact_library_build::android_dependency_inputs(app)?.is_empty() =>
             "{RECEIPT_ASSET} present without AndroidManifest.xml or Android dependencies (violates P9)");

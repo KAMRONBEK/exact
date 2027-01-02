@@ -165,10 +165,10 @@ pub(crate) fn stage_kotlin_browser_assets(
 /// single-language (`openDirect`) and multi-language (`openDirectPool`) direct Wasm modules.
 pub(crate) fn build_direct_module(
     surface: &exact_js_ts_build::direct::DirectSurface,
-    owners: &BTreeMap<String, Language>,
+    owners: &BTreeMap<String, usize>,
     imported_fns: &BTreeSet<String>,
     uses_table: bool,
-    wasm_by_lang: &[(Language, &CompiledCode)],
+    libraries: &[(usize, Language, &CompiledCode)],
 ) -> Result<(String, BTreeMap<String, Vec<u8>>, Vec<String>), String> {
     let mut assets = BTreeMap::new();
     let mut extra_modules = Vec::new();
@@ -181,20 +181,20 @@ pub(crate) fn build_direct_module(
 
     // Select only the Wasm modules needed by imported direct functions (or the first direct module
     // if only `table` is imported).
-    let mut used_langs: Vec<Language> = Vec::new();
+    let mut used_libraries: Vec<usize> = Vec::new();
     for name in imported_fns {
-        let Some(&lang) = owners.get(name) else {
+        let Some(&owner) = owners.get(name) else {
             return Err(format!(
                 "app.ts imports direct function `{name}`, which no compiled file offers."
             ));
         };
-        if !used_langs.contains(&lang) {
-            used_langs.push(lang);
+        if !used_libraries.contains(&owner) {
+            used_libraries.push(owner);
         }
     }
-    if used_langs.is_empty() {
-        if let Some((lang, _)) = wasm_by_lang.first() {
-            used_langs.push(*lang);
+    if used_libraries.is_empty() {
+        if let Some((owner, _, _)) = libraries.first() {
+            used_libraries.push(*owner);
         } else {
             return Err("exact:table requires a compiled app file that supports tables.".into());
         }
@@ -207,14 +207,14 @@ pub(crate) fn build_direct_module(
         Kotlin(String, String),
     }
 
-    let mut wasm_paths = Vec::with_capacity(used_langs.len());
-    let mut lang_to_idx: BTreeMap<Language, usize> = BTreeMap::new();
-    let mut mod_entries: Vec<(String, WasmAdapter)> = Vec::with_capacity(used_langs.len());
-    for (idx, &lang) in used_langs.iter().enumerate() {
-        let compiled_code = wasm_by_lang
+    let mut wasm_paths = Vec::with_capacity(used_libraries.len());
+    let mut library_to_idx: BTreeMap<usize, usize> = BTreeMap::new();
+    let mut mod_entries: Vec<(String, WasmAdapter)> = Vec::with_capacity(used_libraries.len());
+    for (idx, &owner) in used_libraries.iter().enumerate() {
+        let &(_, lang, compiled_code) = libraries
             .iter()
-            .find_map(|(l, c)| (*l == lang).then_some(*c))
-            .ok_or_else(|| format!("missing compiled WebAssembly for {}", lang.file_name()))?;
+            .find(|(index, _, _)| *index == owner)
+            .ok_or_else(|| format!("missing compiled WebAssembly for library {owner}"))?;
         let (bytes, adapter) = match compiled_code {
             CompiledCode::Plain(b) if needs_ahead(b) => (b.as_slice(), WasmAdapter::Ahead),
             CompiledCode::Plain(b) => (b.as_slice(), WasmAdapter::Plain),
@@ -240,7 +240,7 @@ pub(crate) fn build_direct_module(
             }
         };
         let h = hash12(bytes);
-        let file = if used_langs.len() == 1 {
+        let file = if used_libraries.len() == 1 {
             format!("app.{h}.wasm")
         } else {
             format!("app-{}.{h}.wasm", lang.id())
@@ -249,12 +249,12 @@ pub(crate) fn build_direct_module(
         assets.insert(path.clone(), bytes.to_vec());
         wasm_paths.push(path);
         mod_entries.push((file, adapter));
-        lang_to_idx.insert(lang, idx);
+        library_to_idx.insert(owner, idx);
     }
 
-    let mut per_mod_imports: Vec<Vec<String>> = vec![Vec::new(); used_langs.len()];
+    let mut per_mod_imports: Vec<Vec<String>> = vec![Vec::new(); used_libraries.len()];
     let mut fn_exports = String::new();
-    let multi = used_langs.len() > 1;
+    let multi = used_libraries.len() > 1;
     for name in imported_fns {
         let func = surface
             .functions
@@ -263,7 +263,7 @@ pub(crate) fn build_direct_module(
             .ok_or_else(|| {
                 format!("app.ts imports direct function `{name}`, which no compiled file offers.")
             })?;
-        let idx = lang_to_idx[&owners[name]];
+        let idx = library_to_idx[&owners[name]];
         per_mod_imports[idx].push(format!("[{},{}]", quote(&func.name), quote(&func.digest())));
         let params: Vec<String> = func
             .params
@@ -495,6 +495,7 @@ pub(crate) fn combine_all_modules(
     ts: Option<(AppModule, Vec<String>)>,
     compiled: Vec<(AppModule, Vec<String>)>,
     account: bool,
+    test_hooks: bool,
 ) -> Result<AppModule, String> {
     if ts.is_none() && compiled.len() == 1 {
         return Ok(compiled.into_iter().next().unwrap().0);
@@ -567,9 +568,23 @@ pub(crate) fn combine_all_modules(
         .unwrap();
         bindings.push(format!("[{}]:$allWith", quote(WITH)));
         bindings.push(format!("[{}]:$allHost", quote(HOST)));
+        let invoke = if test_hooks {
+            "op.startsWith('@stream ')&&globalThis.__exactSourceCall?\
+             globalThis.__exactSourceCall(name,args,()=>$allWith(signal,()=>run(args),false),{imported:true}):\
+             $allWith(signal,()=>run(args),false)"
+        } else {
+            "$allWith(signal,()=>run(args),false)"
+        };
+        // Each app.ts invocation owns its signal, including across await.
+        // A compiled stream keeps the same lease until the iterator closes.
         writeln!(
             js,
-            "export function bind(c){{return Object.assign($b(c),{{{}}});}}",
+            "const $compiled={{{}}};\n\
+             export function bind(c,signal){{return Object.assign($b((pkg,op,args)=>{{\
+               const name=(pkg.includes('/')?pkg:'@exact/'+pkg)+'.'+op.replace(/^@stream /,'');\
+               const run=$compiled[name];\
+               return run?{invoke}:c(pkg,op,args);\
+             }}),$compiled);}}",
             bindings.join(",")
         )
         .unwrap();

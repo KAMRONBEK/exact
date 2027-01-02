@@ -1,7 +1,7 @@
 use super::*;
 use crate::host::shortcut::Ask;
 use crate::Host;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 const CONTEXT: &str = r#"component App:
   state target = "none"
@@ -253,34 +253,21 @@ impl Hand {
             // A button holds the focus for its label.
             labelled(&focus, text).filter(|w| *w == focus || w.parent().as_ref() == Some(&focus))
         };
-        for _ in 0..250 {
-            if holds().is_some() {
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
+        if until(|| holds().is_some()).await {
+            return;
         }
         let focus = gtk4::prelude::GtkWindowExt::focus(&self.0);
         panic!("{text} lacks the focus, which {focus:?} has");
     }
 
     pub async fn shows(&self, text: &str) {
-        for _ in 0..250 {
-            if labelled(self.0.upcast_ref(), text).is_some() {
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        panic!("the window does not show {text}");
+        let shows = until(|| labelled(self.0.upcast_ref(), text).is_some()).await;
+        assert!(shows, "the window does not show {text}");
     }
 
     pub async fn eventually(&self, holds: impl Fn(&Window) -> bool) {
-        for _ in 0..250 {
-            if holds(&self.0) {
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        panic!("the window does not change");
+        let changes = until(|| holds(&self.0)).await;
+        assert!(changes, "the window does not change");
     }
 
     /// Wait until the clipboard holds what `key` should have copied.
@@ -296,6 +283,18 @@ impl Hand {
     }
 }
 
+/// Wait until `holds`, and say whether it did before the limit, which only ends a test that hangs.
+pub(in crate::desktop) async fn until(holds: impl Fn() -> bool) -> bool {
+    let start = Instant::now();
+    while !holds() {
+        if start.elapsed() >= focus::LIMIT {
+            return false;
+        }
+        glib::timeout_future(Duration::from_millis(20)).await;
+    }
+    true
+}
+
 /// Without a window, a key goes through the X server, which repeats it while it is down.
 pub(in crate::desktop) async fn xdotool(args: &[&str]) {
     let mut command = std::process::Command::new("xdotool");
@@ -304,6 +303,32 @@ pub(in crate::desktop) async fn xdotool(args: &[&str]) {
         glib::timeout_future(Duration::from_millis(5)).await;
     }
     assert!(child.wait().unwrap().success(), "{args:?}");
+}
+
+/// From GTK 4.22 on, a widget that claims a press cancels the gestures around it. Do the same to
+/// those of the window on an older one.
+pub(in crate::desktop) fn cancel_around_a_claim(window: &Window) {
+    fn each(widget: &Widget, window: &Window) {
+        for gesture in native::yields::gestures(widget) {
+            let window = window.downgrade();
+            gesture.connect_sequence_state_changed(move |_, _, state| {
+                let claimed = state == gtk4::EventSequenceState::Claimed;
+                let window = window.upgrade().filter(|_| claimed);
+                for around in window
+                    .iter()
+                    .flat_map(|w| native::yields::gestures(w.upcast_ref()))
+                {
+                    around.reset();
+                }
+            });
+        }
+        below(widget, window);
+    }
+    fn below(widget: &Widget, window: &Window) {
+        let children = std::iter::successors(widget.first_child(), WidgetExt::next_sibling);
+        children.for_each(|child| each(&child, window));
+    }
+    below(window.upcast_ref(), window);
 }
 
 /// The shown label or field in `widget` that says `text`.
@@ -546,13 +571,8 @@ async fn copy_beside_a_command() {
             let bounds = draft.buffer().selection_bounds();
             bounds.map(|(a, z)| (a.offset(), z.offset()))
         };
-        for _ in 0..250 {
-            if ends_now() == ends {
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        panic!("the field selects {:?}, not {ends:?}", ends_now());
+        until(|| ends_now() == ends).await;
+        assert_eq!(ends_now(), ends, "what the field selects");
     };
     assert!(draft.grab_focus());
     hand.key("ctrl+a").await;
@@ -672,12 +692,7 @@ async fn reach_the_last_row_of_a_tall_menu() {
     // The focus brings its row into view, and a click reaches the row there.
     hand.key("End").await;
     hand.focused("Fourth").await;
-    for _ in 0..250 {
-        if axis.value() == 60. {
-            break;
-        }
-        glib::timeout_future(Duration::from_millis(20)).await;
-    }
+    until(|| axis.value() == 60.).await;
     assert_eq!(axis.value(), 60.);
     hand.click("1", "Fourth").await;
     hand.shows("Chose Fourth").await;
@@ -795,15 +810,8 @@ async fn use_named_anchors() {
         bounds(&label.parent().unwrap(), &hand.0).unwrap()
     };
     let stands = async |item: &str, x: i32, y: i32| {
-        let mut at = [0; 2];
-        for _ in 0..250 {
-            at.copy_from_slice(&place(item)[..2]);
-            if at == [x, y] {
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
-        }
-        panic!("{item} is at {at:?}, not at {:?}", [x, y]);
+        until(|| place(item)[..2] == [x, y]).await;
+        assert_eq!(place(item)[..2], [x, y], "{item}");
     };
     // A name changes neither the clicks nor the clip of its box.
     let row = labelled(hand.0.upcast_ref(), "Row A").unwrap().parent();
@@ -921,7 +929,7 @@ pub(in crate::desktop) fn alone_in(
     glib::MainContext::default().spawn_local(async move {
         hand.await;
         end.set(true);
-        glib::timeout_future(Duration::from_secs(10)).await;
+        glib::timeout_future(focus::LIMIT).await;
         panic!("the app goes on after the test");
     });
     run(format!("Menus-{}", std::process::id())).unwrap();
@@ -1067,18 +1075,18 @@ component App:
         hand.over(&title, 0.1, &twice).await;
         hand.shows("Chosen 6").await;
         hand.click("1", "Open").await;
-        for _ in 0..250 {
+        let answers = || {
             let windows = Window::list_toplevels();
-            let answered = |w: &&Widget| labelled(w, "Harbor").is_some();
-            if windows.iter().filter(answered).count() == 2 {
-                for window in windows {
-                    window.downcast::<Window>().unwrap().close();
-                }
-                return;
-            }
-            glib::timeout_future(Duration::from_millis(20)).await;
+            windows
+                .iter()
+                .filter(|w| labelled(w, "Harbor").is_some())
+                .count()
+        };
+        let second = until(|| answers() == 2).await;
+        assert!(second, "the second window shows no answer");
+        for window in Window::list_toplevels() {
+            window.downcast::<Window>().unwrap().close();
         }
-        panic!("the second window shows no answer");
     }
 
     #[cfg(all(feature = "query-clock", feature = "commands"))]

@@ -208,7 +208,9 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
 
 /// Passes the `canvas`'s arguments (0), a message (1), or what an input method drafts (2) or
 /// commits (3). A partial mark (4) prefixes the draft with two little-endian UTF-16 offsets. The
-/// folder for the save of a game (5) comes before the first frame.
+/// folder for the save of a game (5) comes before the first frame. With the `models` feature it also
+/// names the place in a game (6) that the next call fills with a converted model (7) or empties (8).
+/// `at` is then the number of the request.
 ///
 /// # Safety
 /// The session is open and this is its thread. The bytes are readable during the call.
@@ -231,6 +233,10 @@ pub unsafe extern "C" fn exact_linux_surface_pass_v1(
         if kind == 5 {
             use std::os::unix::ffi::OsStrExt;
             return canvas.folder(std::ffi::OsStr::from_bytes(bytes).as_ref());
+        }
+        #[cfg(all(feature = "models", target_os = "linux"))]
+        if let 6..=8 = kind {
+            return canvas.model(at, kind, bytes);
         }
         let edit = match kind {
             2 => {
@@ -416,7 +422,10 @@ pub unsafe extern "C" fn exact_linux_surface_frame_v1(
 /// Takes the oldest message (0), the newest record (1), the newest description (2), the reason why
 /// the surface ended (3), or the left edge, the top and the height of the text cursor (4), with a
 /// space between two of them. A test also asks for the names (5) of the adapter and, after the end, of
-/// the step that failed and the reason, each on a line. The text is readable until the next take.
+/// the step that failed and the reason, each on a line. With the `models` feature it takes the oldest
+/// answer to a request (6): its number, and `loaded` with the seconds, the bytes of the name and the
+/// name of each animation, `emptied`, or `failed` with the reason. The text is readable until the next
+/// take.
 ///
 /// # Safety
 /// The session is open and this is its thread. `ptr` and `len` are writable.
@@ -447,6 +456,8 @@ pub unsafe extern "C" fn exact_linux_surface_take_v1(
                 lines(adapter.unwrap_or_default(), "", "")
             }
         }),
+        #[cfg(all(feature = "models", target_os = "linux"))]
+        6 => session.canvas.as_mut().and_then(Canvas::take_model),
         _ => session.error.take(),
     };
     let Some(text) = told else {

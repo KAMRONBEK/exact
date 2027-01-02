@@ -106,6 +106,7 @@ func readMarkdownRuns(
   guard id == 2 else { return false }
   var span = snapshot.styles[id]!
   span.size = 22
+  if text == "was" { span.decoration |= 2 }
   visit(NSRange(location: 0, length: text.utf16.count), span)
   return true
 }
@@ -291,6 +292,103 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
           "nested underlines at green \(outer), blue \(inner)")
       }
     }
+    scene.parents[8] = nil
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 2)
+    scene.lines[8] = (red, adaptive)
+    scene.offsets[8] = nil
+    host.applyTypography(sample, 8, text: "H H H")
+    precondition(offsetPixels().tops.count == 1, "standalone strike")
+    scene.parents[8] = 9
+    scene.lines[8] = nil
+    scene.styles[9] = ExactSceneTextStyle(size: 48, decoration: 2)
+    scene.lines[9] = (red, adaptive)
+    scene.offsets[9] = nil
+    host.applyTypography(sample, 8, text: "H H H")
+    let nestedStrike = offsetPixels().tops
+    reader.display(sample.attributedText!)
+    let across = offsetPixels(selectable: true)
+    precondition(
+      across.columns.rangeView.count == 1 && across.columns.count > 60,
+      "strike behind selectable letters: \(across.columns.rangeView)")
+    reader.display(NSAttributedString(string: "H H H", attributes: [.font: sample.font!]))
+    precondition(offsetPixels(selectable: true).columns.isEmpty, "stale selectable strike")
+
+    let markdownLabel = TypographyLabel(frame: sample.bounds)
+    markdownLabel.textColor = .black
+    markdownLabel.overrideUserInterfaceStyle = .light
+    scene.parents[2] = 9
+    scene.styles[2] = ExactSceneTextStyle(size: 22, decoration: 2)
+    host.applyTypography(markdownLabel, 2, text: "HHH")
+    let markdownStrike = offsetPixels(label: markdownLabel)
+    precondition(markdownStrike.tops.count == 1, "Markdown strike \(markdownStrike.tops)")
+    var strikeAttributes = textDecoration(2)
+    markLineInk(&strikeAttributes, host, 2)
+    let selectable = selectableMarkdown(host, 2, "HHH", strikeAttributes)!
+    reader.display(selectable)
+    precondition(
+      selectable.attribute(.strikethroughStyle, at: 0, effectiveRange: nil) == nil
+        && offsetPixels(selectable: true).tops.count == 1, "one selectable Markdown strike")
+    scene.parents[2] = nil
+    scene.styles[2] = ExactSceneTextStyle(size: 22)
+    host.applyTypography(markdownLabel, 2, text: "was")
+    let local = selectableMarkdown(host, 2, "was", [:])!
+    for content in [markdownLabel.attributedText!, local] {
+      precondition(content.attribute(.strikethroughStyle, at: 0, effectiveRange: nil) != nil)
+    }
+    scene.styles[2] = ExactSceneTextStyle(decoration: 3)
+
+    let tiny = PlainTypographyLabel(frame: CGRect(x: 0, y: 0, width: 80, height: 16))
+    tiny.font = .systemFont(ofSize: 12)
+    tiny.textColor = .black
+    tiny.overrideUserInterfaceStyle = .light
+    scene.styles[8] = ExactSceneTextStyle(size: 12, decoration: 2)
+    scene.styles[9] = ExactSceneTextStyle(size: 96, decoration: 2)
+    host.applyTypography(tiny, 8, text: "HHHH")
+    tiny.layoutIfNeeded()
+    func hasOverhang(_ layer: CALayer) -> Bool {
+      let bitmap = CGContext(
+        data: nil, width: 80, height: 46, bitsPerComponent: 8, bytesPerRow: 320,
+        space: CGColorSpaceCreateDeviceRGB(),
+        bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+      bitmap.translateBy(x: 0, y: 16)
+      bitmap.scaleBy(x: 1, y: -1)
+      layer.render(in: bitmap)
+      let bytes = bitmap.data!.assumingMemoryBound(to: UInt8.self)
+      return (0..<30).contains { y in
+        (0..<30).allSatisfy { x in bytes[(y * 80 + x) * 4 + 1] > 150 }
+      }
+    }
+    precondition(hasOverhang(tiny.layer), "strike above a short label")
+    let glyphs = UIView(frame: tiny.bounds)
+    let context = CGContext(
+      data: nil, width: 80, height: 16, bitsPerComponent: 8, bytesPerRow: 320,
+      space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+    let owner = readLineInk(host, scene, 8)
+    _ = drawGlyphStrikes(
+      owner, context, 0, 40, 4, false, { _ in UIColor.green.cgColor },
+      resetGlyphStrikeEdges(glyphs.layer))
+    precondition(hasOverhang(glyphs.layer), "strike above small glyphs")
+    resetGlyphStrikeEdges(glyphs.layer)
+    precondition(!hasOverhang(glyphs.layer), "stale strike above small glyphs")
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 2)
+    scene.styles[9] = ExactSceneTextStyle(size: 48, decoration: 2)
+    host.applyTypography(sample, 8, text: "H H H H H H H H")
+    let wrappedStrikes = offsetPixels().tops
+    precondition(wrappedStrikes.count == 2, "strike on both rows: \(wrappedStrikes)")
+    scene.lines[8] = (blue, red)
+    scene.offsets[8] = 10
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 3)
+    host.applyTypography(sample, 8, text: "H H H")
+    let strike = offsetPixels().tops
+    let under = offsetPixels(blue: true).tops
+    precondition(
+      strike == nestedStrike && strike.count == 1 && under.count == 1 && under[0] - strike[0] > 20,
+      "outer strike at \(strike) and inner underline at \(under)")
+    scene.styles[9] = ExactSceneTextStyle(size: 24, decoration: 2)
+    host.applyTypography(sample, 8, text: "H H H")
+    let smaller = offsetPixels().tops
+    precondition(smaller.count == 1 && smaller[0] > strike[0], "strike follows the owner’s font")
     scene.styles[8] = ExactSceneTextStyle(size: 30)
     scene.lines[8] = nil
     host.applyTypography(sample, 8, text: "H H H")
@@ -397,6 +495,7 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
     scene.parents[2] = 9
     scene.offsets[9] = nil
     scene.styles[9] = ExactSceneTextStyle(size: 96, decoration: 1)
+    scene.lines[9] = (adaptive, red)
     for own in [false, true] {
       scene.lines[2] = own ? (blue, red) : nil
       scene.styles[2] = ExactSceneTextStyle(size: 20, decoration: 1)

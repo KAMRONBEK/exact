@@ -185,7 +185,6 @@ fn a_method_that_the_module_lacks_is_an_error_in_its_class() {
         module: "LocalMeter".into(),
         directory: app.path().into(),
         sources: vec![source.clone()],
-        library: None,
     };
     let call = provider
         .bindings

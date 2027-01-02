@@ -266,6 +266,47 @@ fn seeded_an_app_brings_its_own_games() {
     assert!(refused.is_err());
 }
 
+/// A page that changes the models of its game needs more of the presenter than one that does not.
+#[cfg(feature = "surfaces")]
+#[test]
+fn seeded_a_page_with_models_needs_the_presenter_for_them() {
+    let root = tempfile::tempdir().unwrap();
+    let manifest = r#"{"app":{"id":"org.example.own","name":"Own"},"worlds":{"arena":"my-game"}}"#;
+    fs::write(root.path().join("app.json"), manifest).unwrap();
+    let page = |call: &str| {
+        let source = format!(
+            r#"type Page = {{ platform: string }}
+component App:
+  resource page = exactPage() as shape Page
+  state opened = false
+  mutation model as shape bool
+  action change:
+    {call}
+  view:
+    column:
+      canvas surface=arena() width=100 height=40
+      button "Change" press=change
+"#
+        );
+        describe(root.path(), &contract::compile(&source).unwrap(), false)
+    };
+    assert!(!surfaces::models(&page("opened = true").unwrap()));
+    let elsewhere = r#"if page.platform == "web":
+      send model = unloadModel("arena", "stage")"#;
+    assert!(!surfaces::models(&page(elsewhere).unwrap()));
+    for call in [
+        r#"send model = loadModel("arena", "stage", "https://example.org/fox.model")"#,
+        r#"send model = unloadModel("arena", "stage")"#,
+    ] {
+        let app = page(call);
+        if cfg!(feature = "surface-models") {
+            assert!(surfaces::models(&app.unwrap()));
+        } else {
+            assert_eq!(app.unwrap_err(), surfaces::MODELS_REPAIR);
+        }
+    }
+}
+
 /// `app.json` serves every host, and the Linux entry can leave the canvas out.
 #[test]
 fn seeded_an_entry_without_a_canvas_has_no_surfaces() {
@@ -282,6 +323,7 @@ fn seeded_the_library_of_another_build_is_refused() {
     let mut surfaces = surfaces::Surfaces {
         names: Default::default(),
         sha256: String::new(),
+        models: false,
     };
     surfaces.seal(&file).unwrap();
     surfaces.check(&file).unwrap();

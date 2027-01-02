@@ -453,7 +453,9 @@ impl Store {
     /// The instances that draw a scope's records with keys in `keys`.
     pub fn spans(&self, scope: Scope, keys: &Range<u64>) -> Vec<(u32, u32)> {
         let list = self.lists.get(ScopeKey(scope));
-        list.map_or(Vec::new(), |list| list.spans(keys))
+        // Culling tests each chunk's bounds. Clipped producers split spans at scissor changes.
+        let join = self.spatial().is_none() && self.clip_hooks.is_none();
+        list.map_or(Vec::new(), |list| list.spans(keys, join))
     }
 
     #[cfg(all(test, debug_assertions))]

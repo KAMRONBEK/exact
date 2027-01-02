@@ -184,3 +184,22 @@ fn a_test_can_name_each_clipboard_call() {
         );
     }
 }
+
+/// Failed writes name values that the store never holds. They must not push out the one in use.
+#[test]
+fn the_report_looks_for_a_value_that_was_read_after_failed_writes() {
+    use exact_service_secrets::SecretStore;
+    let faults = Faults::default();
+    faults.lock().secrets.seed("token", "value-in-use");
+    let store = KeptSecrets(Some(faults.clone()));
+    for n in 0..8 {
+        let span = Span::default();
+        faults.lock().secret_faults.insert("token".into(), span);
+        let value = format!("refused-value-{n}");
+        store.write("token", None, Some(&value)).unwrap_err();
+    }
+    let value = store.read("token").unwrap().unwrap();
+    faults.console_sink()(&value);
+    let lines = faults.lock().console_report();
+    assert!(lines[0].contains("`token`"), "{lines:?}");
+}

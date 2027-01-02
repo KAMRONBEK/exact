@@ -38,6 +38,5 @@ paths = [
   "apps/web-fixture/app.json",
   "apps/web-fixture/article.contract",
   "apps/web-fixture/assets",
-  "modules/rust-runtime",
 ]
 reason = "Linux desktop packages: what an app's package holds, which runner opens it and what it refuses, on the example apps, and the scene a desktop window shows. linux-desktop-common-apps runs the tests it skips."
