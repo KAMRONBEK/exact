@@ -365,7 +365,7 @@ impl CoreLayoutDriver {
         );
         let mut stats = DriverStats::default();
         let (mut released, mut before) = (BTreeMap::new(), BTreeMap::new());
-        let (mut again, mut quiet) = (self.starts_measured(), 0);
+        let mut again = self.starts_measured();
         #[cfg(exact_view_that_fits)]
         let mut chosen = BTreeMap::new();
         #[cfg(exact_view_that_fits)]
@@ -508,17 +508,6 @@ impl CoreLayoutDriver {
                 && !resized
             {
                 break;
-            }
-            // A margin can move its own box out of the inset that it reads, and back without it. The
-            // same two rounds then follow until the limit, so go there.
-            quiet = if resized { 0 } else { quiet + 1 };
-            if quiet > 1 && (3..MEASURED_PASSES).contains(&pass) && self.swings(&before, pass) {
-                let skipped = (MEASURED_PASSES - 1 - pass) & !1;
-                let known = core::mem::take(&mut before).into_iter();
-                before = known
-                    .map(|((id, at), had)| ((id, at + skipped), had))
-                    .collect();
-                pass += skipped;
             }
             if pass == MEASURED_PASSES && core::mem::take(&mut again) {
                 self.start_again()?;
