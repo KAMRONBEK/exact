@@ -447,3 +447,41 @@ fn a_keyed_request_waits_for_the_status_of_an_earlier_one() {
         }
     }
 }
+
+#[test]
+fn a_constant_key_scopes_the_child_timer_to_each_preview() {
+    let source = include_str!("preview.contract");
+    let unkeyed = source.replace(" key=\"preview\"", "");
+    let error = contract::compile(&unkeyed).unwrap_err();
+    assert_eq!(error.id, "syntax-child-request-state");
+    let call = &error.related[0];
+    assert!(unkeyed
+        .lines()
+        .nth(call.span.line as usize - 1)
+        .unwrap()
+        .contains("Delay(value=n)"));
+    assert!(call.note.contains("key="));
+
+    let mut r = boot(source);
+    press(&mut r, "next").unwrap();
+    r.advance(500.).unwrap();
+    press(&mut r, "next").unwrap();
+    r.advance(1000.).unwrap();
+    assert_eq!(text(&r, "status"), "Waiting");
+    r.advance(1500.).unwrap();
+    assert_eq!(text(&r, "status"), "Done");
+
+    press(&mut r, "second").unwrap();
+    assert_eq!(text(&r, "status"), "Waiting");
+    press(&mut r, "next").unwrap();
+    r.advance(2000.).unwrap();
+    press(&mut r, "close").unwrap();
+    press(&mut r, "second").unwrap();
+    r.advance(3500.).unwrap();
+    assert_eq!(text(&r, "status"), "Waiting");
+    press(&mut r, "next").unwrap();
+    r.advance(4500.).unwrap();
+    assert_eq!(text(&r, "status"), "Done");
+    press(&mut r, "first").unwrap();
+    assert_eq!(text(&r, "status"), "Waiting");
+}

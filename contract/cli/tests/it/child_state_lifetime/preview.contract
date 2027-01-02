@@ -1,0 +1,38 @@
+enum Mode = First | Second | Closed
+
+component App:
+  state mode = Mode.First
+  action select(value: Mode):
+    mode = value
+  view:
+    column:
+      button "First" press=select(Mode.First) testId="first"
+      button "Second" press=select(Mode.Second) testId="second"
+      button "Close" press=select(Mode.Closed) testId="close"
+      if mode == Mode.First:
+        Panel() key="preview"
+      match mode:
+        Second:
+          Panel() key="preview"
+        First:
+          text "One"
+        Closed:
+          text "Closed"
+
+component Panel:
+  state n = 0
+  action next:
+    n = n + 1
+  view:
+    column:
+      button "Next" press=next testId="next"
+      Delay(value=n)
+
+component Delay(value: number):
+  state ready = false
+  task tick when value > 0 key=value:
+    after(1000, settle)
+  action settle:
+    ready = true
+  view:
+    text (ready ? "Done" : "Waiting") testId="status"

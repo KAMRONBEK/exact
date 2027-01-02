@@ -610,3 +610,33 @@ component Preview(reply: string, hint: string):
     expect(paths).toEqual(['A', 'edited', 'B', 'B']);
   });
 }, 30000);
+
+test('a constant key scopes the child timer to each preview', async () => {
+  const source = readFileSync(new URL('../../contract/cli/tests/it/child_state_lifetime/preview.contract', import.meta.url), 'utf8');
+  await exerciseSource(source, [[], ['--dev']], async (page, {click, show}) => {
+    await page.clock.install({time:0});
+    await page.clock.pauseAt(1000);
+    await page.goto('https://app.test/');
+    await click('Next');
+    await page.clock.runFor(500);
+    await click('Next');
+    await page.clock.runFor(500);
+    await show('Waiting');
+    await page.clock.runFor(500);
+    await show('Done');
+    await click('Second');
+    await show('Waiting');
+    await click('Next');
+    await page.clock.runFor(500);
+    await click('Close');
+    await show('Closed');
+    await click('Second');
+    await page.clock.runFor(1500);
+    await show('Waiting');
+    await click('Next');
+    await page.clock.runFor(1000);
+    await show('Done');
+    await click('First');
+    await show('Waiting');
+  });
+}, 30000);

@@ -7,15 +7,23 @@ Run a timer inside a child component, and stop it when the component's own condi
 **Targets** Web, iOS, Android, macOS, Linux
 
 Each use of a child component can run its own [timer](timers.md). Inside
-an `if` or view `match` arm, an unkeyed child's timer runs only while the arm shows and
+an `if` or view `match` arm without a keyed call, a child's timer runs only while the arm shows and
 the task's own `when` holds. The child's state initializes at launch and
 keeps its value while hidden.
 
-Outside a row or route screen, an unkeyed child's timer runs at the root.
+Outside a keyed call, row or route screen, a child's timer runs at the root.
 Its schedule, action and the child's state
 initializers cannot use a value bound by the arm or state that belongs
 to the arm (`syntax-child-request-state`). Pass those values and actions
 from outside the arm.
+
+To let a child timer read a panel's state until the panel closes, give the
+panel a constant key. In an `if shown` arm, write `Panel() key="preview"`.
+Inside the panel, pass its counter to `Delay(value=n)`. The child can use
+`task tick when value > 0 key=value` with `after(10, settle)`. Each change
+to a positive value replaces the deadline. Closing the panel cancels the
+timer. Reopening starts both components with fresh state, even with the
+same key. A child resource can also read the panel's draft through a prop.
 
 When the action changes the state of a component around the child, declare the
 task in that component. The state then keeps its value while the arm is hidden.
@@ -28,9 +36,8 @@ It continues while another tab is selected.
 To restart a child's state and timer together, give its call a key.
 With `Card(id=selected, title=title) key=selected`, a title edit keeps the
 deadline of a `mount` task. Switching cards starts a fresh timer, even on a
-return to the first card. This requires a child with local state, no mutation
-or data resource, and `after`, `every`, `every(frame)` or `change`, without
-scheduling options.
+return to the first card. Use a child with local state and `after`, `every`,
+`every(frame)` or `change`, without scheduling options.
 
 Here, the button starts the charge, and a second press pauses it.
 

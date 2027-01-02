@@ -1,4 +1,4 @@
-//! Authored action spelling hints walked only on refusal (`LLP 1089`, `LLP 1035.005.000`).
+//! Authored call sites and action spelling hints for refusals (`LLP 1089`, `LLP 1035.005.000`).
 
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::{scope::STATUS_CALLS, Attr, Component, Expr, File, Node, Span, TypeExpr};
@@ -18,6 +18,11 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
     // Only the handler establishes that a supplied value needs an action.
     // Its binding can precede the handler in the diagnostic list.
     for error in &mut errors {
+        if error.id == "syntax-child-request-state" {
+            if let Some(call) = task_call(file, error.span) {
+                error.related = Box::new([call]);
+            }
+        }
         if error.id == "route-shadowed" {
             if let Some(first) = earlier_path(file, error.span) {
                 error.related = Box::new([RelatedLocation {
@@ -37,6 +42,30 @@ pub(crate) fn authored_action_hints<E: Into<CompileError>>(
         }
     }
     errors
+}
+
+// The same declaration can be reached through several arms. Name the
+// caller only when the task has a single authored call site.
+fn task_call(file: &File, span: Span) -> Option<RelatedLocation> {
+    let child = file
+        .components
+        .iter()
+        .find(|c| c.tasks.iter().any(|task| task.span == span) && c.supports_frame_tasks(true))?;
+    let mut calls = file.components.iter().flat_map(|parent| {
+        Node::walk(&parent.view).filter_map(move |node| match node {
+            Node::Use { name, span, .. } if name == &child.name => Some(*span),
+            _ => None,
+        })
+    });
+    let span = calls.next()?;
+    calls.next().is_none().then(|| RelatedLocation {
+        span,
+        file: None,
+        note: format!(
+            "To give `{}` a fresh timer each time the arm opens, add `key=\"preview\"` to the call that owns the enclosing state.",
+            child.declared_name()
+        ),
+    })
 }
 
 fn earlier_path(file: &File, span: Span) -> Option<&contract_syntax::RouteDecl> {
