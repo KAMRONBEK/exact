@@ -24,6 +24,9 @@ impl Window {
         };
         Window {
             pitch: guess.pitch,
+            height_field: self
+                .height_field
+                .filter(|&field| other.height_field == Some(field)),
             estimate: guess.estimate,
             measured: guess.measured,
             short: self.short && other.short,

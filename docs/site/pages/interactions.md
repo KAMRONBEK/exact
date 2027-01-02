@@ -2692,6 +2692,20 @@ component App:
 
 A row with a title and a value, each a direct `text` child, gets the platform's layout. The value stands at the far edge. When the two do not fit on one line, it moves below the title. On iOS it is always there at the accessibility text sizes. macOS keeps the two side by side.
 
+To give the free width to the value, write `flex=1` on it and not on the title. The title then keeps the width of its words. Without `text-align="end"` the value starts beside the title. This value ends in an ellipsis where it is longer than the room it gets:
+
+```contract
+component App:
+  view:
+    list listStyle="inset-grouped":
+      section:
+        row:
+          text "Server"
+          text "us-west-2.internal.example.com" flex=1 text-align="end" white-space="nowrap" overflow="hidden" text-overflow="ellipsis"
+```
+
+When the title leaves less than `5rem`, the value moves below it, except on macOS.
+
 The first `text` in the row is the title. It takes the free width, and a later `text` is drawn as a value, in the secondary colour. To put a number before the title, give the number a fixed `flex`, and give the title the free width and the label colour:
 
 ```contract

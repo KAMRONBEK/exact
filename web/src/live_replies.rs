@@ -712,6 +712,7 @@ pub fn emit(plan: &Plan, picks: bool, callbacks: &str, development: bool, js: &m
         }
         let events = select(include_str!("event_stream.js"));
         let events = select_template(&events, "socket", sockets);
+        let events = select_template(&events, "slide", plan.facts.route_options.slide);
         let events = select_template(&events, "ndjson", replies.reads_ndjson());
         js.push_str(&select_template(
             &events,

@@ -1,7 +1,22 @@
+@MainActor private final class GlassFrames: NSObject {
+  let glass: NSView
+  var sizes: [CGSize] = []
+
+  init(_ glass: NSView) { self.glass = glass }
+
+  @objc func sample(_ link: CADisplayLink) {
+    if let size = glass.layer?.presentation()?.bounds.size { sizes.append(size) }
+  }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
     guard let window, let host = sessionView else { fatalError("missing window") }
+    // AppKit commits the effect's presentation layer only in an ordered window.
+    window.alphaValue = 0
+    window.orderFront(nil)
+    defer { window.orderOut(nil) }
     func control(_ name: String) -> SceneControlView? {
       host.testIds.first { $0.value == name }.flatMap { host.views[$0.key] as? SceneControlView }
     }
@@ -42,6 +57,12 @@ extension ExactMacAppDelegate {
       else { fatalError("wrong press for \(name)") }
       button.mouseUp(with: mouse(.leftMouseUp))
     }
+    // The display that shows the window, unless it sleeps and so draws no frames.
+    let screen = (window.screen ?? NSScreen.main).flatMap { screen -> NSScreen? in
+      let key = NSDeviceDescriptionKey("NSScreenNumber")
+      let display = screen.deviceDescription[key] as? CGDirectDisplayID
+      return CGDisplayIsAsleep(display ?? CGMainDisplayID()) == 0 ? screen : nil
+    }
     var pages: NSView?
     // The button that leads to each state, then whether Previous is enabled and which buttons share
     // one glass.
@@ -52,11 +73,22 @@ extension ExactMacAppDelegate {
       ("more", false, ["prev", "next"]),
     ]
     for (at, (press, enabled, pair)) in steps.enumerated() {
-      let before = pages.map { frame($0).width }
+      // Next leaves the row, then joins the column. Sample the effect on the screen's
+      // clock because a transparent window can stop its own display link.
+      let frames = (3...4).contains(at) && screen != nil ? pages.map(GlassFrames.init) : nil
+      let link = frames.flatMap {
+        screen?.displayLink(target: $0, selector: #selector(GlassFrames.sample(_:)))
+      }
+      link?.add(to: .main, forMode: .common)
+      defer { link?.invalidate() }
+      if let frames {
+        window.displayIfNeeded()
+        CATransaction.flush()
+        wait("initial glass size") { frames.sizes.last == frames.glass.bounds.size }
+      }
       if let press { click(press) }
       let next = at != 3
       let row = at == 6 ? ["last"] : ["first", "last"]
-      var widths = Set<CGFloat>()
       func lone(_ name: String) -> Bool { control(name).map { surfaces($0).count == 1 } ?? false }
       func members(_ names: [String]) -> [NSView] { names.compactMap(control) }
       func shared(_ names: [String]) -> NSView? {
@@ -65,17 +97,21 @@ extension ExactMacAppDelegate {
       }
       wait("glass around \(pair) in step \(at)") {
         window.layoutIfNeeded()
-        if let pages { widths.insert(frame(pages).width) }
         return control("prev")?.isAccessibilityEnabled() == enabled
           && (control("next") != nil) == next
           && (pair.isEmpty
             ? lone("prev") && lone("next")
             : shared(pair) != nil && members(pair).allSatisfy { surfaces($0).isEmpty })
       }
-      if at == 3, let before, let pages {
-        let after = frame(pages).width
-        guard widths.contains(where: { $0 < before - 1 && $0 > after + 1 }) else {
-          fatalError("the glass jumped from \(before) to \(after)")
+      if let frames {
+        let after = frames.glass.bounds.size
+        wait("final glass size") { frames.sizes.last == after }
+        let lengths = frames.sizes.map { at == 3 ? $0.width : $0.height }
+        let low = min(lengths.first!, lengths.last!)
+        let high = max(lengths.first!, lengths.last!)
+        let moved = lengths.contains { $0 > low + 1 && $0 < high - 1 }
+        guard moved != NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+          fatalError("unexpected glass sizes in step \(at): \(lengths)")
         }
       }
       wait("glass around \(row) in step \(at)") { shared(row) != nil }
@@ -125,8 +161,34 @@ extension ExactMacAppDelegate {
         })
       else { fatalError("VoiceOver lost a button in step \(at)") }
     }
+    // Next joins Previous again, and a press on it widens the gap while the glass still grows.
+    guard let pages else { fatalError("missing glass") }
+    func covers(_ names: [String]) -> Bool {
+      close(frame(pages), names.compactMap(control).map(frame).reduce(.null) { $0.union($1) })
+    }
+    click("more")
+    wait("glass around Previous alone") { control("next") == nil && covers(["prev"]) }
+    click("more")
+    wait("Next") { control("next") != nil }
+    window.layoutIfNeeded()
+    let moving = !covers(["prev", "next"])
+    let gap = control("next")!.frame.minY
+    click("next")
+    wait("wider gap") { control("next")!.frame.minY > gap }
+    let reduced = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+    guard moving == (screen != nil && !reduced) else {
+      fatalError("the glass \(moving ? "moved" : "jumped") as Next came back")
+    }
+    let end = Date(timeIntervalSinceNow: 0.6)
+    repeat {
+      window.layoutIfNeeded()
+      guard covers(["prev", "next"]) else {
+        fatalError("the old move took the glass to \(frame(pages))")
+      }
+      RunLoop.main.run(mode: .default, before: Date(timeIntervalSinceNow: 0.01))
+    } while Date() < end
     host.teardownForTermination()
-    guard pages?.isDescendant(of: host) == false else {
+    guard !pages.isDescendant(of: host) else {
       fatalError("closed session kept its glass")
     }
   }

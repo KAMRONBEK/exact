@@ -20,6 +20,54 @@ fn ordinary_menu_action_can_repeat_until_disabled() {
 }
 
 #[test]
+fn menu_caption_column_has_one_or_two_texts_and_one_optional_image() {
+    let source = r#"component App:
+  state archived = false
+  action archive:
+    archived = true
+  view:
+    column:
+      button "Folders" popovertarget="folders"
+      column id="folders" popover="auto" role="menu":
+        button role="menuitem" popovertarget="folders" popovertargetaction="hide" press=archive destructive=true display="flex" align-items="center" gap=10:
+          image "symbol:archive" width=17 height=17 aria-hidden=true
+          column gap=2:
+            text "Archive Folder"
+            text "Excludes this folder from updates." font-size=12
+"#;
+    let image = "          image \"symbol:archive\" width=17 height=17 aria-hidden=true\n";
+    let plain = source.replace(image, "");
+    for valid in [
+        source.to_owned(),
+        source.replace("symbol:archive", "assets/mark.png"),
+        format!("{source}            text \"Hidden\" display=\"none\"\n"),
+        plain.clone(),
+        format!("{plain}{image}"),
+        source
+            .split_once("            text \"Excludes")
+            .unwrap()
+            .0
+            .to_owned(),
+    ] {
+        let (dir, plan) = compile_ios_plan(&valid);
+        admit_ios_plan(&plan, dir.path(), false).unwrap();
+        assert!(product_menus(&plan).unwrap());
+    }
+    for invalid in [
+        source.replace("column gap", "row gap"),
+        source.replace("column gap", r#"column role="group" gap"#),
+        source.replace("column gap", r#"column role="separator" gap"#),
+        format!("{source}{image}"),
+        format!("{source}            text \"Third\"\n"),
+        format!("{source}          text \"Outside\"\n"),
+        source.replace("column gap", "column pointerdown=archive gap"),
+    ] {
+        let (_dir, plan) = compile_ios_plan(&invalid);
+        assert!(product_menus(&plan).is_err(), "{invalid}");
+    }
+}
+
+#[test]
 fn page_button_opens_the_menu_beside_it() {
     let source = r#"component App:
   state picked = "First"

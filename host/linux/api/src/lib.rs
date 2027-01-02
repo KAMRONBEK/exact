@@ -371,7 +371,13 @@ fn describe_build(
         app_code,
         streams: streams::names(&json, plan),
         #[cfg(feature = "data-actor")]
-        data_actor: strings(&json["dataActor"]["sources"]),
+        data_actor: {
+            // The compiler refuses a name that no platform's Contract calls.
+            let calls = exact_core_plan::app_sources(plan);
+            let mut names = strings(&json["dataActor"]["sources"]);
+            names.retain(|name| calls.contains(name));
+            names
+        },
         drag_reads: String::new(),
         regions: regions::request(&json)?,
         images: Images::collect(root, plan, (payload.as_ref(), uniform))?,

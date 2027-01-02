@@ -175,6 +175,7 @@ pub(crate) fn script(
     controls.picks = page.cold.picks.is_some();
     controls.cold_ime = page.cold.reader;
     controls.persisted_text = page.cold.persisted_text;
+    controls.keeps_visits = instance_slots.keeps();
     if !census.split_regions && !plan.facts.tx_split {
         controls.fresh_only(page.cold_control.is_some(), page.cold);
     }
@@ -258,7 +259,8 @@ pub(crate) fn script(
         js.push_if(development, "r.routeRequestWork=launch.work;");
     }
     js.push_str(&page.cold.replay(plan));
-    let restore_controls = startup && controls.restores_at_startup();
+    let startup_readers = startup && controls.has_field_readers();
+    let restore_controls = startup_readers && !controls.keeps_visits;
     controls.startup_restore = restore_controls;
     let bootstrap = controls.bootstrap(startup, page.cold.actions() && page.cold.choice_reader)?;
     if census.split_regions && !controls.retire().is_empty() {
@@ -537,7 +539,7 @@ pub(crate) fn script(
     census.list_windows = Default::default();
     let focus = crate::commands::selected(plan).focus;
     let variable_address = f.variable_address;
-    let cold_writer = !platform && !focus && !retire && (!restore_controls || controls.ordinary);
+    let cold_writer = !platform && !focus && !retire && (!startup_readers || controls.ordinary);
     f.keeps_static
         .set(!variable_address && cold_writer && crate::tx_opt::keeps_static(plan, census));
     let view = view(plan, None, None, census, instances);
@@ -691,6 +693,13 @@ pub(crate) fn script(
         let mut template = template;
         if transport.ranges {
             template.before("/*persist.commit*/", "seeRanges();")?;
+        }
+        // A scroll or a focus change can still refuse the turn after the history stamp.
+        if crate::web_persist::fences(plan) {
+            template.before(
+                "/*persist.commit*/",
+                "if(routeFenceNext)routeFenceCommit();else ",
+            )?;
         }
         let template = crate::web_persist::wire_commit(!persisted_slots.is_empty(), &template)?;
         let template = checkpoint(

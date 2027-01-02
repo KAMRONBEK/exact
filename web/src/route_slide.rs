@@ -33,6 +33,12 @@ pub(crate) fn admit(plan: &Plan, standalone: bool) -> Result<(), Box<exact_diag:
     Ok(())
 }
 
+/// Ends the wait of an earlier press for its picture. A reply, a stream or a timer does this before it
+/// checks that the page still wants it, because the change of that press can retire it.
+pub(crate) fn settle(plan: &Plan) -> &'static str {
+    crate::control_emission::pick(plan.facts.route_options.slide, "slideFlush();")
+}
+
 /// Whether the slide also moves an element from page to page (LLP 1013.000 D8).
 pub(crate) fn shared(plan: &Plan) -> bool {
     plan.facts.route_options.page_slide

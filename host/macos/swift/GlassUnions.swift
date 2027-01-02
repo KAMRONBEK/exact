@@ -8,6 +8,7 @@ private final class MacGlassUnionView: NSView {
   init() {
     super.init(frame: .zero)
     wantsLayer = true
+    animations = [#keyPath(glassFrame): CABasicAnimation()]
     var content: NSView = glass
     if #available(macOS 26.0, *) {
       // A `glassGroup` around the buttons draws its glass above its other content. A container of
@@ -28,22 +29,40 @@ private final class MacGlassUnionView: NSView {
     if let content = subviews.first, content.frame != bounds { content.frame = bounds }
   }
 
+  // Animating frame directly moves only the backing layer. AppKit resizes the glass inside
+  // its container at once. Give layout each intermediate frame so the effect follows it.
+  @objc dynamic var glassFrame: CGRect {
+    get { frame }
+    set { frame = newValue }
+  }
+
+  private var canAnimate: Bool {
+    guard let window, !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion else {
+      return false
+    }
+    // AppKit suspends the animator while the display sleeps.
+    let key = NSDeviceDescriptionKey("NSScreenNumber")
+    let display = window.screen?.deviceDescription[key] as? CGDirectDisplayID
+    return CGDisplayIsAsleep(display ?? CGMainDisplayID()) == 0
+  }
+
   /// A button that comes or goes changes the shape in one move. Layout changes it at once, as it
   /// does the buttons.
+  /// An update that keeps the shape, such as a button that becomes enabled, lets a move finish.
   func cover(_ rect: CGRect, moving: Bool) {
     guard shape != rect else { return }
-    let first = shape.isNull
+    let animate = moving && !shape.isNull && canAnimate
+    let interrupted = !shape.isNull && frame != shape
     shape = rect
-    guard moving, !first, window != nil,
-      !NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-    else {
+    if !animate {
       frame = rect
-      return
+      // Cancel an earlier move so its remaining frames cannot undo this layout.
+      if !interrupted { return }
     }
     NSAnimationContext.runAnimationGroup { context in
-      context.duration = 0.3
+      context.duration = animate ? 0.3 : 0
       context.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-      animator().frame = rect
+      animator().glassFrame = rect
     }
   }
 }

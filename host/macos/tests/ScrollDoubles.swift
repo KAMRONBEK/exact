@@ -97,7 +97,9 @@ struct AppEditorIdle {
   var inputs = 0
   mutating func activity() { inputs += 1 }
 }
+final class MacRestingCursor { func wake() {} }
 final class SessionView: NSView {
+  let restingCursor = MacRestingCursor()
   var pageZoom = MacPageZoom()
   override var isFlipped: Bool { true }
   var scrollActivity: [Bool] = []

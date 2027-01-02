@@ -1122,8 +1122,12 @@ final class SceneTextView: MacTextBox, MacTextRaster, MacBorderSurface, MacAcces
             ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
             drawHighlights(label.runs, line, in: ctx)
             drawAtoms(line, rect, ctx)
-            drawUnderlines(line, ctx)
+            let strikes = drawUnderlines(line, ctx)
             CTLineDraw(line, ctx)
+            if strikes {
+              ctx.textPosition = CGPoint(x: origins[i].x, y: baseline)
+              drawUnderlines(line, ctx, strikes: true)
+            }
           }
         }
       }
@@ -1317,7 +1321,8 @@ class SceneDrawingView: SceneIdentifiedView {
   _: T, _: CTLine, _: CGFloat, _ ctx: CGContext, _: CGFloat, _: CGColorSpace,
   _ draw: (CGContext) -> Void
 ) { draw(ctx) }
-@inline(__always) private func drawUnderlines<T>(_: T, _: CGContext) {}
+@inline(__always) private func drawUnderlines<T>(_: T, _: CGContext, strikes: Bool = false) -> Bool
+{ false }
 @inline(__always) private func strokeTarget<T>(_: T, _: CGFloat) -> CALayer? { nil }
 @inline(__always) private func strokeRadius<T>(_: T) -> CGFloat { 0 }
 @inline(__always) private func strokeLine<T>(

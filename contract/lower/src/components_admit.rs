@@ -585,20 +585,10 @@ pub(crate) fn prepare_with_expanded_tier(
         }
         return None;
     }
-    let mut use_counts = BTreeMap::<&str, usize>::new();
-    for (at, instance) in expanded.instances.iter().enumerate().skip(1) {
-        *use_counts.entry(&instance.component).or_default() += expanded.times(at);
-    }
-    let keyed = if allow_frames {
-        let (counts, targets) = crate::components_frames::reachable_component_uses(file);
-        for (name, count) in counts {
-            let entry = use_counts.entry(name).or_default();
-            *entry = (*entry).max(count);
-        }
-        targets
-    } else {
-        BTreeSet::new()
-    };
+    let use_counts = sites::use_counts(expanded);
+    let (reachable, keyed) = allow_frames
+        .then(|| crate::components_frames::reachable_component_uses(file))
+        .unwrap_or_default();
     let single_use = |name: &str| {
         allow_frames
             && (keyed.contains(name)
@@ -691,7 +681,10 @@ pub(crate) fn prepare_with_expanded_tier(
         } else {
             crate::components_frames::min_uses(c, false)
         };
-        let count = use_counts.get(c.name.as_str()).copied().unwrap_or(0);
+        let count = use_counts
+            .get(c.name.as_str())
+            .map_or(0, |u| u.total)
+            .max(reachable.get(c.name.as_str()).copied().unwrap_or(0));
         if count < min_count || web == Some(false) && count == 2 && panels.contains(c.name.as_str())
         {
             if let Some(cs) = census.as_deref_mut() {
@@ -1089,15 +1082,7 @@ pub(crate) fn prepare_with_expanded_tier(
         let mut body_called: BTreeSet<&str> = BTreeSet::new();
         let mut body_sites = Vec::new();
         let mut body_site_owner: BTreeMap<(&str, Span, u32), &str> = BTreeMap::new();
-        let mut root_clean_counts: BTreeMap<&str, usize> = BTreeMap::new();
-        for (&name, list) in &contexts {
-            let has_a11y_tmpl = a11y_templates.contains_key(name);
-            let count = list
-                .iter()
-                .filter(|&&(_, _, ctx, _)| ctx.is_some_and(|c| !c.a11y_merged || has_a11y_tmpl))
-                .count();
-            root_clean_counts.insert(name, count);
-        }
+        let root_clean_counts = sites::root_counts(&contexts, &a11y_templates);
         if allow_frames {
             for caller in called.iter().zip(&types.components).skip(1) {
                 let c = caller.0;
@@ -1165,6 +1150,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 effective_uses = next;
             }
         }
+        let places = sites::fill_places(&ex.root, &called, &repeats, &keep, &use_counts);
         let site_weight = |name: &str, spans: &[(Span, u32)], min_uses: usize| -> usize {
             spans.iter().fold(0usize, |acc, &(sp, ch)| {
                 let w = match body_site_owner.get(&(name, sp, ch)) {
@@ -1175,6 +1161,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         } else {
                             1
                         }
+                    }
+                    None if min_uses > 1 && contexts[name].len() == 1 => {
+                        places.get(name).copied().unwrap_or(1)
                     }
                     None => 1,
                 };
@@ -1196,7 +1185,7 @@ pub(crate) fn prepare_with_expanded_tier(
             let c = file.components.iter().find(|c| c.name == *name);
             // Without an enclosing element, the nested call inherits its
             // caller's placement. Its shared body assumes a plain parent.
-            let forwards_root = c.is_some_and(|c| matches!(c.view.as_slice(), [Node::Use { .. }]));
+            let forwards_root = c.is_some_and(crate::components_frames::forwards_root);
             let mut by_ctx: BTreeMap<ContextKey, Vec<(Span, u32)>> = BTreeMap::new();
             for &(span, chain, ctx, why) in all {
                 let reason = match ctx {

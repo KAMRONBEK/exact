@@ -10,6 +10,51 @@
   reader.drawsBackground = false
   host.addSubview(reader)
   defer { reader.removeFromSuperview() }
+  let strikes = [
+    ExactTextLineInk(lines: 8),
+    ExactTextLineInk(node: 0, lines: 2, through_light: 0x00ff_00ff),
+  ]
+  strikes.withUnsafeBufferPointer { rows in
+    scene.raw = rows.baseAddress
+    defer { scene.raw = nil }
+    let ink = readLineInk(host, scene, 1)
+    var attrs: [NSAttributedString.Key: Any] = [
+      .font: NSFont.systemFont(ofSize: 32), .foregroundColor: NSColor.black,
+      .strikethroughStyle: 1,
+    ]
+    ink.mark(&attrs, dark: false)
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    func longestSpan(_ data: Data, width: Int) -> Int {
+      var longest = 0
+      for y in 0..<(data.count / (4 * width)) {
+        var length = 0
+        for x in 0..<width {
+          let i = 4 * (y * width + x)
+          length = data[i + 1] > 150 ? length + 1 : 0
+          longest = max(longest, length)
+        }
+      }
+      return longest
+    }
+    reader.textStorage!.setAttributedString(NSAttributedString(string: "HHH", attributes: attrs))
+    if let layout = reader.textLayoutManager { layout.ensureLayout(for: layout.documentRange) }
+    let across = longestSpan(
+      pixels(reader, scale: 2, space: space, direct: true), width: Int(2 * reader.bounds.width))
+    precondition(across > 120, "selectable strike only crossed \(across) pixels")
+    for words in ["שָׁלוֹם", "عَرَبِيّ"] {
+      let line = CTLineCreateWithAttributedString(
+        NSAttributedString(string: words, attributes: attrs))
+      let ctx = fullBitmap(label.bounds, scale: 2, space: space)
+      ctx.scaleBy(x: 2, y: 2)
+      ctx.textPosition = CGPoint(x: 8, y: 20)
+      drawUnderlines(line, ctx, strikes: true)
+      let data = Data(bytes: ctx.data!, count: ctx.bytesPerRow * ctx.height)
+      let width = CTLineGetTypographicBounds(line, nil, nil, nil)
+      let span = longestSpan(data, width: ctx.width)
+      precondition(
+        abs(CGFloat(span) - 2 * width) <= 1.5, "\(words) strike width \(span) for \(width) pt")
+    }
+  }
   // At 2× the tops of the two lines are twelve pixels apart.
   let nested = [
     ExactTextLineInk(lines: 13, underline_offset: 10, underline_light: 0x0000_ffff),

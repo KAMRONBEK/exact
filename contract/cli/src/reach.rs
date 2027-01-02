@@ -171,7 +171,8 @@ pub(crate) fn from_manifest(
             return Err(error("This target cannot use dataActor beside this collection. On macOS use an origin collection, on iOS use an account collection, and on Linux or Android keep the collection on the device. Remove dataActor or the collection.".into()));
         }
         check_prerender(app_root, file, plan, &actor).map_err(error)?;
-        for name in actor {
+        let gated = |name: &String| sources.omitted_exports.contains(name);
+        for name in actor.into_iter().filter(|name| !gated(name)) {
             let runs_closed = |rows: &str, key: &str| {
                 let rows = manifest.json[rows].as_array();
                 rows.is_some_and(|rows| rows.iter().any(|row| row[key] == name))

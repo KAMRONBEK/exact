@@ -287,8 +287,9 @@ fn a_contained_edit_that_is_rolled_back_leaves_no_answer() {
     );
 }
 
-/// The first edit lays the item out again, while its row still holds its height from before.
-/// The second changes no line.
+/// The first edit lays the item out again, while its row still holds its height from before. The
+/// boxes around it have few children, so the fast path looks at those again. The second edit changes
+/// no line.
 #[test]
 fn a_contained_edit_costs_little_after_one_that_was_not() {
     let words = |n| text(padded(0.), n);
@@ -303,5 +304,6 @@ fn a_contained_edit_costs_little_after_one_that_was_not() {
     let inside = row(vec![node(item, vec![list, words(2)])]);
     let tree = node(flex(FlexDirection::Column), vec![words(2), inside]);
     let [whole, _] = assert_fresh(tree, &[Edit::Text(10, 9), Edit::Text(7, 2)]);
-    assert!(whole[2] * 10 < whole[1], "{whole:?}");
+    assert!(whole[1] * 3 < whole[0] * 2, "{whole:?}");
+    assert!(whole[2] * 10 < whole[0], "{whole:?}");
 }

@@ -148,7 +148,7 @@ impl Session {
         }
         let line_inks = sparse::line_inks(&self.snapshot, id, dark, &mut text_flags);
         if let Some((.., start)) = line_inks {
-            text_align |= 0x10 | start;
+            text_align |= 0x10 | if start & 96 != 0 { 12 } else { start };
         }
         push_u32(&mut buf, text_color_opt.unwrap_or(0));
         push_f32(&mut buf, font_size);
@@ -158,6 +158,8 @@ impl Session {
         // spacing after the line limit. Bit 5 announces a language after the spacing, and bit 4
         // the look of the lines after the language. Bit 3 says that the text underlines again what
         // a box around it underlines, and bit 2 that it is out of the flow of such a box.
+        // Those two cases exclude each other. Both bits together announce a byte
+        // with the starts of both lines after the offset.
         buf.push(text_align | (u8::from(spacing != 0.) << 7));
         // Bits 2 and 3 carry underline and line-through.
         buf.push(text_flags | (has_text_color << 4));
@@ -173,9 +175,12 @@ impl Session {
         if !language.is_empty() {
             push_str(&mut buf, language);
         }
-        if let Some((inks, offset, _)) = line_inks {
+        if let Some((inks, offset, start)) = line_inks {
             inks.into_iter().for_each(|ink| push_u32(&mut buf, ink));
             push_f32(&mut buf, offset);
+            if start & 96 != 0 {
+                buf.push(start);
+            }
         }
     }
 }

@@ -1,4 +1,5 @@
 mod actor;
+mod gated;
 mod guide;
 mod notebook;
 mod packages;

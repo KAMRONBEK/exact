@@ -134,9 +134,6 @@ pub fn apply_text_transform(text: &str, transform: u8) -> alloc::borrow::Cow<'_,
 
 #[cfg(any(exact_typography, exact_decoration_ink))]
 const ANCESTOR_DECORATION: P = P(0x7ffc);
-/// In `ANCESTOR_DECORATION`: a box around this one underlines text, but not the text in this one.
-#[cfg(any(exact_typography, exact_decoration_ink))]
-const OUT_OF_UNDERLINE: u8 = 4;
 /// The colours of the underline and the line through a text, each from the box that draws the line.
 #[cfg(exact_decoration_ink)]
 pub(super) const LINE_INKS: [P; 2] = [P(0x7ffa), P(0x7ffb)];
@@ -331,17 +328,21 @@ impl ComputedStyle {
             .into_iter()
             .chain([LINE_OFFSET])
             .any(|key| self.extension(key) != old.extension(key))
-            || self.underline_start() != old.underline_start()
+            || self.line_starts() != old.line_starts()
     }
 
-    /// What the underline of this box does in a box that underlines text too: 1 if it lies over that
-    /// underline, and 2 if this box is out of the flow and shows its own alone.
-    pub fn underline_start(&self) -> u8 {
+    /// Two bits per line, underline first. A box can add a line over its parent's
+    /// line (1) or start its own outside the parent's flow (2).
+    pub fn line_starts(&self) -> u8 {
         #[cfg(exact_decoration_ink)]
-        if self.text_decoration_line() & 1 != 0 {
+        {
+            let own = self.text_decoration_line();
             let around = self.text_keyword(ANCESTOR_DECORATION);
-            return around & 1 | (around & OUT_OF_UNDERLINE) >> 1;
+            let again = own & around;
+            let apart = own & (around >> 2);
+            return (again & 1) | (apart & 1) << 1 | (again & 2) << 1 | (apart & 2) << 2;
         }
+        #[cfg(not(exact_decoration_ink))]
         0
     }
 
@@ -455,7 +456,7 @@ impl ComputedStyle {
         }
         #[cfg(any(exact_typography, exact_decoration_ink))]
         if self.effective_decoration() != other.effective_decoration()
-            || self.underline_start() != other.underline_start()
+            || self.line_starts() != other.line_starts()
         {
             return true;
         }
@@ -590,7 +591,7 @@ impl ComputedStyle {
         {
             parent_dec &= 3;
             if self.decorating(Some(parent)).is_none() {
-                parent_dec = (parent_dec & 1) * OUT_OF_UNDERLINE;
+                parent_dec <<= 2;
             }
             if parent_dec != 0 {
                 self.set_extension(ANCESTOR_DECORATION, V::Keyword(parent_dec.into()))?;

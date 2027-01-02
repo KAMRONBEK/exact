@@ -439,6 +439,8 @@ pub(crate) struct Facts {
     pub(crate) url_input: Rc<[OnceCell<Option<crate::url_inputs::Input>>; 2]>,
     pub(crate) viewport_reads: Rc<OnceCell<exact_plan_analysis::viewport_reads::Declared>>,
     pub(crate) route_options: crate::routes::codec::Options,
+    /// The root states that the app keeps for one tab. A `reset` of another tab shares none.
+    pub(crate) window_slots: BTreeSet<u32>,
     pub(crate) wake_door: OnceCell<String>,
     /// Single-session transactional route-template splitting.
     pub(crate) tx_split: bool,
@@ -517,6 +519,7 @@ impl Facts {
     }
 
     pub(crate) fn worker(&self) -> impl Fn() -> Self + Send + Sync + use<> {
+        self.view.analysis.decoded.share();
         crate::route_documents::worker_inputs!(
             self,
             replies,
@@ -533,6 +536,7 @@ impl Facts {
             test_hooks,
             tab_keys,
             route_options,
+            window_slots,
             app_id,
             kept_pictures,
             tx_split,
@@ -556,6 +560,7 @@ impl Facts {
         target.app_module.clone_from(&self.app_module);
         target.test_hooks = self.test_hooks;
         target.route_options.clone_from(&self.route_options);
+        target.window_slots.clone_from(&self.window_slots);
         target.app_id.clone_from(&self.app_id);
         target.kept_pictures.clone_from(&self.kept_pictures);
         target.dead_length_arms.clone_from(&self.dead_length_arms);

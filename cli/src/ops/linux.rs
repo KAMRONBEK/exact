@@ -220,7 +220,7 @@ fn collection(
     let root = map.compiled_app_root();
     models::check(root, plan.plan())?;
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan.plan())?;
-    let actor = actor::sources(root, plan.plan())?;
+    let actor = actor::sources(map, plan.plan())?;
     let used_code = app_code.as_ref().filter(|c| c.used);
     let manifest = contract::Manifest::read(root)?;
     let streams = match plan.account_partition() {
@@ -263,7 +263,7 @@ fn collection(
     }
     if !account {
         if let Some(code) = used_code {
-            if script && actor.is_empty() && !contract::kept_secret_names(root).is_empty() {
+            if script && actor.is_empty() && !kept_secrets(map, plan.plan()).is_empty() {
                 return Err(KEPT_REFUSAL.into());
             }
             let meta = api::app_code::AppCode::new(code.sends_http, code.owned.clone())
@@ -291,7 +291,7 @@ fn collection(
             let module = actor::compile(map, plan.plan(), &actor, None, None, release)?;
             return api::origin::describe_script(root, bytes, dev, module);
         }
-        if !contract::kept_secret_names(root).is_empty() {
+        if !kept_secrets(map, plan.plan()).is_empty() {
             return Err(KEPT_REFUSAL.into());
         }
         let module = compile_script(calls::compile, map, plan.plan(), &[], release)?;
@@ -300,7 +300,7 @@ fn collection(
     let auth = manifest.auth()?.ok_or(
         "A Linux account partition needs an oauth2-pkce or password auth block in app.json",
     )?;
-    let kept = contract::kept_secret_names(root);
+    let kept = kept_secrets(map, plan.plan());
     if auth.user_info_endpoint.is_some()
         || root.join("app.ibc").exists()
         || kept.iter().any(|s| *s != auth.secret)
@@ -503,7 +503,7 @@ fn described(
     let root = map.compiled_app_root();
     let app_code = stage::check_app_code(root, exact_library_build::Host::Linux, plan)?;
     let used_code = app_code.as_ref().filter(|c| c.used);
-    let actor = actor::sources(root, plan)?;
+    let actor = actor::sources(map, plan)?;
     let drawing = drawing::setting(root)?;
     if api::providers::reminders(plan) {
         providers::check_settings(plan, drawing.is_some())?;
@@ -661,8 +661,16 @@ fn described(
     Ok((api::script::prepared(root, plan, dev, bytes, store)?, None))
 }
 
-fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
+pub(super) fn has_script(map: &contract::SourceMap, plan: &exact_plan::Plan) -> bool {
     map.compiled_app_root().join("app.ts").is_file() && !map.omits_script(plan)
+}
+
+/// The secrets that the app.ts of this build keeps.
+fn kept_secrets(map: &contract::SourceMap, plan: &exact_plan::Plan) -> Vec<String> {
+    if map.omits_script(plan) || map.omits_secrets() {
+        return Vec::new();
+    }
+    contract::kept_secret_names(map.compiled_app_root())
 }
 
 pub(super) fn compile_script(

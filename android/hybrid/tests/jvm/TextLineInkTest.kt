@@ -63,11 +63,13 @@ object TextLineInkTest {
     )
 
     private fun decoded() {
-        fun read(alignment: Int, vararg inks: Int, offset: Float = Float.NaN) = text(9, "", 0, LineInks(1, 1)).also {
+        fun read(alignment: Int, vararg inks: Int, offset: Float = Float.NaN, starts: Int = 0) = text(9, "", 0, LineInks(1, 1)).also {
             it.textAlign = alignment
-            val bytes = ByteBuffer.allocate(inks.size * 4 + 4).order(ByteOrder.LITTLE_ENDIAN)
+            val bytes = ByteBuffer.allocate(inks.size * 4 + 5).order(ByteOrder.LITTLE_ENDIAN)
             for (ink in inks) bytes.putInt(ink)
-            bytes.putFloat(offset).flip()
+            bytes.putFloat(offset)
+            if (starts != 0) bytes.put(starts.toByte())
+            bytes.flip()
             it.readLineInks(bytes)
         }
         val both = read(0x12, GREEN, RED)
@@ -78,6 +80,10 @@ object TextLineInkTest {
         same(LineInks(GREEN, 0, again = true) to 2, again.lineInks to again.textAlign, "an underline over another")
         val alone = read(0x16, GREEN, 0)
         same(LineInks(GREEN, 0, apart = true) to 2, alone.lineInks to alone.textAlign, "an underline without the others")
+        val mixed = read(0x1e, GREEN, RED, starts = 40)
+        same(LineInks(GREEN, RED, again = true, strikeStart = 1) to 2, mixed.lineInks to mixed.textAlign, "both lines start")
+        val outside = read(0x1e, 0, RED, starts = 64)
+        same(LineInks(0, RED, strikeStart = 2), outside.lineInks, "a strike outside the flow")
         same(null, read(2).lineInks, "the colours leave with their declaration")
         same(listOf(3, 0, 2, 1), listOf(null, LineInks(1, 1), LineInks(1, 0), LineInks(0, 1)).map { it.plain }, "other lines")
     }
@@ -151,6 +157,23 @@ object TextLineInkTest {
         )
     }
 
+    private fun strikes() {
+        val box = text(51, "", 8, null).apply {
+            kind = KIND_BOX
+            textColor = GREEN
+            fontSize = 48f
+        }
+        val label = text(52, "sale now", 8, LineInks(BLUE, 0, 4f)).apply {
+            parentId = box.id
+            fontSize = 20f
+        }
+        val painter = primitives()
+        fun shown(width: Float) = drawn { painter.drawTextFast(it, label, width, BLACK, scene) }
+        same(listOf("blue 0..80 at 20", "black sale now at 16", "green 0..80 at 11"), shown(200f), "two owners")
+        label.singleLineState = 0
+        same(listOf("green 0..40 at 11", "green 0..30 at 31"), shown(50f).filter { it.startsWith("green") }, "wrapped strike")
+    }
+
     private fun boxes() {
         val box = text(41, "", 0, LineInks(GREEN, 0, 4f)).apply { kind = KIND_BOX }
         val label = text(42, "sale now", 0, LineInks(BLUE, 0, 10f, again = true)).apply { parentId = box.id }
@@ -176,13 +199,13 @@ object TextLineInkTest {
         box.fontSize = 48f
         label.lineInks = LineInks(0, 0, again = true)
         label.textFlags = 20
-        val lines = scene.lineInksOf(label, BLACK, 1f) { it.fontSize / 10 to it.fontSize / 16 }
+        val lines = scene.lineInksOf(label, BLACK, 1f) { owner, _ -> owner.fontSize / 10 to owner.fontSize / 16 }
         same(listOf(OuterLine(GREEN, 4.8f, 3f)), lines?.around, "the button sets the size of its line")
         label.lineInks = null
         scene.invalidateUnderlines(box)
         same(listOf("green 0..40 at 18", "green 0..30 at 38"), bands(50f), "inherited underline")
         label.lineInks = LineInks(0, 0, apart = true)
-        same(emptyList<OuterLine>(), scene.lineInksOf(label, BLACK, 1f) { error("out of flow") }?.around, "absolute text")
+        same(emptyList<OuterLine>(), scene.lineInksOf(label, BLACK, 1f) { _, _ -> error("out of flow") }?.around, "absolute text")
     }
 
     /** A text that moves below another box takes that box's underline, in the text and in the group that holds it. */
@@ -331,6 +354,7 @@ object TextLineInkTest {
         decoded()
         paragraph()
         nested()
+        strikes()
         boxes()
         markdown()
         moved()

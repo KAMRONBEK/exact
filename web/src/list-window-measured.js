@@ -2,6 +2,23 @@
 function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTarget,/*}direct-width*/signal,scrollTarget){
   /*resize-pitch{*/let/*}else{*/const/*}resize-pitch*/ {rail,pitch,queue,port,node}=state;
   let rows=[],width,invalid=false,anchor;
+  /*height-field{*/
+  // Only inspect materialized data. A new key index means a new immutable input.
+  let source,tops;
+  function offsets(next){
+    if(!next._same||!next.length||next.length>65536)return;
+    const data=next[0]._w.src,starts=new Float64Array(next.length+1);
+    for(let i=0;i<next.length;i++){
+      const h=data[i]/*indexed{*/[0]/*}else{*//*}indexed*/?.[state.heightField];
+      if(!Number.isSafeInteger(h)||h<=0)return;
+      const y=starts[i]+h;
+      if(!Number.isSafeInteger(y))return;
+      starts[i+1]=y;
+    }
+    return starts;
+  }
+  const estimate=i=>tops?tops[i+1]-tops[i]:pitch;
+  /*}else{*//*}height-field*/
   /*window-kept{*/let visit,heights;
   /*presented{*/// The page below a modal is not the top visit.
   const owner=()=>(node.closest('[data-route-presenter]')?.inert&&nav.stack.at(-2)||routeTop())[0];
@@ -163,7 +180,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
   // Cache the height without the inset so a key can move through the first position.
   /*}else{*//*}sections*//*across{*/
   // The gap follows every item but one that is not displayed, whose size is null.
-  /*}else{*//*}across*//*sized{*/const size=(i,h)=>h===undefined?pitch:/*across{*/h===null?0:state.gap+(/*}else{*//*}across*//*sections{*/i===0?h+state.sectionInset:/*}else{*//*}sections*/h/*across{*/)/*}else{*//*}across*/;
+  /*}else{*//*}across*//*sized{*/const size=(i,h)=>h===undefined?/*height-field{*/estimate(i)/*}else{*/pitch/*}height-field*/:/*across{*/h===null?0:state.gap+(/*}else{*//*}across*//*sections{*/i===0?h+state.sectionInset:/*}else{*//*}sections*/h/*across{*/)/*}else{*//*}across*/;
   /*}else{*//*}sized*//*variable-estimate{*/
   // A changing estimate needs two prefix sums, the measured heights and their count.
   // A row measured at the old estimate counts too.
@@ -198,13 +215,13 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
       if(value)tree.set(i,value);
     }
   }
-  state.offsetAt=i=>i*pitch+prefix(tree,Math.min(i,rows.length))/*variable-estimate{*/-prefix(counts,Math.min(i,rows.length))*pitch/*}else{*//*}variable-estimate*//*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
+  state.offsetAt=i=>/*height-field{*/(tops?.[i]??i*pitch)/*}else{*/i*pitch/*}height-field*/+prefix(tree,Math.min(i,rows.length))/*variable-estimate{*/-prefix(counts,Math.min(i,rows.length))*pitch/*}else{*//*}variable-estimate*//*section-gaps{*/+edge(i)/*}else{*//*}section-gaps*/;
   state.rowAt=y=>{
     /*section-headers{*/if(state.sectionHeader>=0)y-=opening;/*}else{*//*}section-headers*/
     let i=0;
     for(let step=2**Math.floor(Math.log2(rows.length||1));step>=1;step/=2){
       /*work{*/node.windowRowWork.prefix++;/*}else{*//*}work*/
-      const j=i+step,cost=(tree.get(j)||0)+/*variable-estimate{*/(step-(counts.get(j)||0))/*}else{*/step/*}variable-estimate*/*pitch;
+      const j=i+step,cost=(tree.get(j)||0)+/*height-field{*/(tops?tops[j]-tops[i]-step*pitch:0)+/*}else{*//*}height-field*//*variable-estimate{*/(step-(counts.get(j)||0))/*}else{*/step/*}variable-estimate*/*pitch;
       if(j<=rows.length&&cost<=y){y-=cost;i=j;}
     }
     return i;
@@ -247,7 +264,13 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
     if(state.jump&&(/*end-keys{*/travel||/*}else{*//*}end-keys*/port!==node||invalid||anchor||state.pressed||moved()||
       Math.abs(state.jump-actual)>=1/*loose{*/&&!state.marks/*}else{*//*}loose*/))state.jump=0;
     /*}else{*//*}window-element*/
-    const y=(anchor||invalid)&&port.scrollTop;
+    /*height-field{*/if(state.heightField!==undefined&&source!==next._same){
+      source=next._same;
+      const starts=offsets(next);
+      if(tops||starts)invalid=true;
+      tops=starts;
+    }
+    /*}else{*//*}height-field*/const y=(anchor||invalid)&&port.scrollTop;
     if(anchor&&(anchor.k!==key||anchor.y!==y||!state.keys.has(key)))anchor=undefined;
     let changed=invalid/*variable-estimate{*/||resized/*}else{*//*}variable-estimate*/;
     if(invalid){
@@ -261,7 +284,7 @@ function measuredWindowExtent(state,observer,/*direct-width{*//*}else{*/widthTar
         const i=state.keys.get(k);
         if(i!==undefined)adjust(i,undefined,h);/*across{*/
         else if(spaced)heights.delete(k);/*}else{*//*}across*/
-      }else /*}else{*//*}reuses*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
+      }else /*}else{*//*}reuses*//*row-content{*/{/*section-gaps{*/heights.lacks?.clear();/*}else{*//*}section-gaps*/heights.seen?.clear();/*}else{*//*}row-content*/heights.clear();/*row-content{*/}/*}else{*//*}row-content*//*measured-end{*/const n=/*height-field{*/tops?.[next.length]??/*}else{*//*}height-field*/next.length*pitch;if(node._edgeQueue&&actual+state.height<=n)state.publish(n,true);/*}else{*//*}measured-end*/
       state.slots.forEach(measure);/*across{*/
       // The tree now holds the new rows.
       if(spaced){rows=next;dirty.clear();}/*}else{*//*}across*/

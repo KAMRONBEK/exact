@@ -78,3 +78,30 @@ fn a_menu_row_closes_its_menu_and_opens_a_dialog() {
     press(&mut session, &mut scene, "both");
     assert_eq!(open(&scene), ["Delete this item?", "Name"]);
 }
+
+#[test]
+fn a_menu_button_keeps_its_image_and_caption_column() {
+    let (mut session, mut scene) = boot_popovers(
+        r#"component App:
+  view:
+    main:
+      button "Folders" popovertarget="folders" testId="open"
+      column id="folders" popover="auto" role="menu":
+        button role="menuitem" popovertarget="folders" popovertargetaction="hide" testId="archive" display="flex":
+          image "symbol:archive" width=17 height=17 aria-hidden=true testId="icon"
+          column gap=2:
+            text "Archive Folder"
+            text "Excludes this folder from updates."
+"#,
+    );
+    let open = scene.by_test_id("open").unwrap();
+    assert!(session.press(scene.revision, open, scene.nodes[&open].generation, 1));
+    pump_all(&mut session, &mut scene);
+    let action = scene.any_by_test_id("archive")[0];
+    let icon = scene.any_by_test_id("icon")[0];
+    assert_eq!(scene.nodes[&icon].parent, action);
+    assert_eq!(
+        scene.texts_under(action),
+        ["Archive Folder", "Excludes this folder from updates."]
+    );
+}

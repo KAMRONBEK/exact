@@ -393,6 +393,100 @@ fn a_grouped_value_moves_below_a_title_with_a_size_of_its_own() {
     }
 }
 
+/// A value that grows takes the room its title leaves, as a `LabeledContent` value does. With less
+/// than 5rem left it moves below the title, except on the Mac.
+#[test]
+fn a_growing_value_takes_the_room_beside_its_title() {
+    use StyleColumn::{Ios, Mac, Material, Web};
+    let value = r#"text "us-west-2.internal.example.com/a/long/path/for/every/width" testId="value" white-space="nowrap" overflow="hidden" text-overflow="ellipsis""#;
+    let grown = format!("{value} flex=1");
+    let titled = |words: &str| format!("text \"{words}\" testId=\"title\"");
+    let short = titled("Server");
+    let pair = format!(
+        "dl:\n            dt testId=\"title\":\n              text \"Server\"\n            dd flex=1 testId=\"value\":\n              {}",
+        value.replace(" testId=\"value\"", "")
+    );
+    let chosen = format!("if true:\n            {grown}\n          else:\n            {grown}");
+    let stack = "column testId=\"title\":\n            text \"Server\"\n            text \"Main\"";
+    for (parts, letters, fits) in [
+        (vec![short.clone(), grown.clone()], 6, true),
+        (vec![short.clone(), format!("{grown} min-width=0")], 6, true),
+        (vec![short.clone(), format!("{value} class=Grow")], 6, true),
+        (
+            vec![short.clone(), format!("{value} flex=\"1 1 0\"")],
+            6,
+            true,
+        ),
+        (vec![short.clone(), chosen], 6, true),
+        (
+            vec![format!("{short} flex-shrink=0"), grown.clone()],
+            6,
+            true,
+        ),
+        (vec![format!("{short} class=Cut"), grown.clone()], 6, true),
+        (
+            vec!["image \"symbol:settings\"".into(), short, grown.clone()],
+            6,
+            true,
+        ),
+        (vec![stack.into(), grown.clone()], 6, true),
+        (vec![pair], 6, true),
+        (
+            vec![titled("Primary database server"), grown.clone()],
+            23,
+            true,
+        ),
+        (
+            vec![titled("The primary database server of"), grown.clone()],
+            30,
+            false,
+        ),
+        (
+            vec![
+                titled("The primary database server of"),
+                format!("{grown} min-width=0"),
+            ],
+            30,
+            false,
+        ),
+    ] {
+        let plan = compile(&format!(
+            "style Grow:\n  flex=1\nstyle Cut:\n  white-space=\"nowrap\"\ncomponent App:\n  view:\n    list listStyle=\"inset-grouped\":\n      section:\n        row:\n          {}\n",
+            parts.join("\n          ")
+        ));
+        for (column, font) in [
+            (Ios, 17.),
+            (Ios, 53.),
+            (Mac, 13.),
+            (Material, 16.),
+            (Web, 16.),
+        ] {
+            let mut sample = sample_at(390., 844.);
+            sample.font = font;
+            let mut engine = text_engine(&plan, sample.viewport(), column);
+            engine.open("/").unwrap();
+            let mut scene = Snapshot::default();
+            sync_snapshot(&mut engine, &mut scene);
+            let title = node_frame(&mut engine, &scene, "title");
+            let value = node_frame(&mut engine, &scene, "value");
+            let node = node_id(&mut engine, "value");
+            let line = scene.item(scene.parent(node).unwrap()).unwrap().node.width;
+            let at = format!("{column:?} {font} {parts:?}: {title:?} {value:?} in {line}");
+            assert!(
+                (value.0 + value.2 - line).abs() < 0.1,
+                "fills the line: {at}"
+            );
+            if font == 53. || !fits && column != Mac {
+                assert!(value.0 == 0. && value.1 >= title.1 + title.3, "below: {at}");
+            } else {
+                assert_eq!(title.2, letters as f32 * font / 2., "its words: {at}");
+                assert!(value.1 < title.1 + title.3, "beside: {at}");
+                assert!(value.2 >= 5. * font, "{at}");
+            }
+        }
+    }
+}
+
 /// UICollectionViewListCell with one body label on a 3x phone.
 #[test]
 fn grouped_row_tracks_the_uikit_cell_at_each_body_size() {

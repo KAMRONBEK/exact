@@ -61,6 +61,10 @@ impl<M: Marks + ?Sized> Marked<M> {
 /// chunk of the list, which may be the write that copies it, counting as five.
 const OVERLAYS: usize = 256;
 
+/// The fewest children of a box that an edit lays out from those it saved. The fast path looks at
+/// all of them again, which is cheaper for fewer.
+pub(crate) const RESUMED: usize = 5;
+
 /// How many rows a scroll container of another height keeps, at a unit for each chunk of them.
 const RESIZED_ROWS: usize = CHUNK_SIZE * 64;
 

@@ -452,6 +452,38 @@ export function saveFile(path: string, name: string) { Object.assign(window, { s
   });
 }, 15000);
 
+test('a client that a reset has ended sends no further request', async () => {
+  const contract = `routes nav:
+  home "/"
+component App:
+  mutation got as shape string
+  action start:
+    send got = dial()
+  action leave:
+    nav = reset(nav, "/")
+  view:
+    column:
+      button "Start" press=start
+      button "Leave" press=leave
+`;
+  const text = `export async function dial(): Promise<string> {
+  try { await fetch("/first"); await fetch("/second") } catch (error) { Object.assign(window, { ended: String(error) }) }
+  return "done"
+}
+`;
+  site = published(app('fetches', { modules: ['app-sources'], dataActor: { scope: 'session-reset', sources: ['dial'] } }, { 'app.contract': contract, 'app.ts': text }));
+  await open(async ({ page, press }) => {
+    const first = Promise.withResolvers();
+    await page.route('**/first', route => first.resolve(route));
+    await press('Start');
+    const held = await first.promise;
+    await press('Leave');
+    await held.fulfill({ body: '' });
+    await page.waitForFunction(() => window.ended);
+    expect(await page.evaluate(() => window.ended)).toContain('retired');
+  });
+}, 15000);
+
 test('the build names a source that the web module lacks', () => {
   const trusted = { modules: ['app-sources'], dataActor: undefined }, file = 'modules/web/index.mjs';
   const body = (name, text) => {

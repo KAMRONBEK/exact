@@ -23,16 +23,16 @@ internal inline fun CanvasPrimitives.inked(
 internal inline val CharSequence.styled get() = this is Spanned
 internal inline fun SpannableStringBuilder.inkLines(inks: LineInks?, start: Int, background: Int, density: Float) {}
 internal inline fun SceneState.lineInksOf(
-    run: SceneNode, ink: Int, density: Float, font: (SceneNode) -> Pair<Float, Float>,
+    run: SceneNode, ink: Int, density: Float, font: (SceneNode, Boolean) -> Pair<Float, Float>,
 ): LineInks? = null
 internal inline fun SceneState.runLineInks(
-    text: SceneNode, ink: Int, density: Float, font: (SceneNode) -> Pair<Float, Float>,
+    text: SceneNode, ink: Int, density: Float, font: (SceneNode, Boolean) -> Pair<Float, Float>,
 ): TreeMap<Int, LineInks?>? = null
 internal inline fun Paint.underlineThickness() = underlineThickness
 internal inline fun Canvas.drawOuterLines(inks: LineInks?, left: Float, right: Float, baseline: Float, paint: Paint) {}
 internal inline fun Layout.drawInked(canvas: Canvas) = draw(canvas)
 internal inline fun Canvas.drawInkedLines(
-    inks: LineInks?, left: Float, right: Float, underline: Float, through: Float, thickness: Float, paint: Paint,
+    inks: LineInks?, left: Float, right: Float, baseline: Float, underline: Float, through: Float, thickness: Float, paint: Paint,
     draw: () -> Unit,
 ) = draw()
 internal inline fun SceneState.invalidateUnderlines(box: SceneNode) {}

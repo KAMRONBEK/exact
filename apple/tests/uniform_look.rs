@@ -173,3 +173,69 @@ fn a_look_is_worked_out_again_when_the_traits_or_a_colour_behind_it_change() {
         assert!(!probe.status.success(), "stale {seed}");
     }
 }
+
+#[test]
+fn preparation_waits_for_the_first_foreground_after_background_configuration() {
+    let renderer = extract(
+        UIKIT_PAGES,
+        "@MainActor func prepareRenderer(",
+        "extension UniformPages",
+    );
+    let source = format!("{renderer}\n{FOREGROUND}");
+    let result = compile_and_run(
+        "uniform-foreground",
+        &[("Foreground.swift", &source)],
+        &["-parse-as-library"],
+    );
+    assert!(
+        result.status.success(),
+        "{}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+const FOREGROUND: &str = r#"
+import Foundation
+
+@MainActor final class UIApplication: NSObject {
+  static let willEnterForegroundNotification = Notification.Name("foreground")
+  enum State { case background, inactive }
+  var applicationState = State.background
+  func enter() {
+    NotificationCenter.default.post(name: Self.willEnterForegroundNotification, object: self)
+  }
+}
+
+@MainActor func exact_uniform_prepare() { Check.count += 1 }
+
+@main @MainActor struct Check {
+  static var count = 0
+
+  static func launch(_ configure: (UIApplication) -> Void) -> [Int] {
+    count = 0
+    let app = UIApplication()
+    configure(app)
+    configure(app)
+    UIApplication().enter()
+    app.enter()
+    var seen = [count]
+    app.applicationState = .inactive
+    app.enter()
+    seen.append(count)
+    app.enter()
+    seen.append(count)
+    configure(app)
+    seen.append(count)
+    return seen
+  }
+
+  static func main() {
+    let expected = [0, 1, 1, 2]
+    guard launch(prepareRenderer) == expected else { exit(1) }
+    let missed = launch { app in
+      if app.applicationState != .background { exact_uniform_prepare() }
+    }
+    guard missed != expected else { exit(2) }
+  }
+}
+"#;

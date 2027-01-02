@@ -205,7 +205,10 @@ extension ExactMacAppDelegate {
         win.encodeRestorableState(with: coder, backgroundQueue: queue)
         queue.waitUntilAllOperationsAreFinished()
         let decoded = try! NSKeyedUnarchiver(forReadingFrom: coder.encodedData)
-        precondition(!decoded.containsValue(forKey: "exact.window"))
+        let record = decoded.decodeObject(of: NSData.self, forKey: "exact.window") as Data?
+        // A state over the limit is left out, and the page is still saved.
+        precondition(
+          large ? record!.range(of: Data("selection=".utf8)) == nil : record == nil)
         return
       }
       let last = fresh(4)

@@ -43,7 +43,7 @@ function moduleShare(entry,open){
   if(!opens){
     // Resources that join together take the latest value together.
     if(stream.joined.push(entry)===1)queueMicrotask(()=>{
-      const joined=stream.joined.splice(0).filter(moduleReads);
+      /*slide{*/slideFlush();/*}else{*//*}slide*/const joined=stream.joined.splice(0).filter(moduleReads);
       if('latest' in stream)moduleTake(joined,stream.latest).forEach(drop);
     });
     return;
@@ -59,7 +59,7 @@ function moduleShare(entry,open){
     for(const reader of live())if(moduleReads(reader))settle(reader);
   };
   open(call.signal,v=>{
-    const taking=live();
+    /*slide{*/slideFlush();/*}else{*//*}slide*/const taking=live();
     if(call.signal.aborted||!taking.length)return;
     const refused=moduleTake(taking,v);
     if(refused.length===taking.length)throw refused[0][1];

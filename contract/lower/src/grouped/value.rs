@@ -1,7 +1,8 @@
 //! A grouped row's title and value stand side by side, and the value moves
 //! below the title when the two do not fit, as in UIKit's value cell. They
 //! are labels in an Exact row. UIKit does not mount a cell of its own.
-//! A box around the pair wraps. The title grows from its words' width. The
+//! A box around the pair wraps. The title grows from its words' width. Beside
+//! a value that grows it keeps that width, and the value takes the rest. The
 //! iOS accessibility gap forces the break. The Mac never breaks.
 //! The title's sizing and margins move to the box so a trailing accessory
 //! stays centred. A trailing labelled button reserves
@@ -16,6 +17,10 @@ use contract_syntax::{Attr, Expr, Node, Span};
 /// through the largest standard size, and past the row's width at the
 /// accessibility sizes, which put the button under the text.
 const BUTTON_TITLE_BASIS: &str = "9rem";
+
+/// The least room beside the title for a value that takes the rest of the line:
+/// about ten letters. With less, the value moves below the title.
+const VALUE_BASIS: &str = "5rem";
 
 /// A `button` that holds a `text`: a labelled action, not a symbol alone.
 fn worded_button(node: &Node) -> bool {
@@ -86,15 +91,23 @@ pub(super) fn boxed(
         return parts;
     }
     let mut held: Vec<Node> = parts.drain(title..=end).collect();
+    let yields = !button
+        && !rows.iter().any(|a| growth(a) == Some(true))
+        && children[value..=end].iter().any(|v| takes_rest(v, class));
+    if yields {
+        for value in &mut held[1..] {
+            leave_room(value, class, span);
+        }
+    }
     let basis = if button {
         Some(s("flex-basis", BUTTON_TITLE_BASIS, span))
-    } else if text && cut(&rows) {
+    } else if text && !yields && cut(&rows) {
         // It gives way to the value, except at the accessibility sizes.
         Some(n("flex-basis", 0.0, span))
     } else {
         None
     };
-    let moved = sized_by_box(&mut held[0], class, basis.as_ref(), span);
+    let moved = sized_by_box(&mut held[0], class, basis.as_ref(), yields, span);
     let instance = match &held[0] {
         Node::Element { instance, .. } => *instance,
         _ => 0,
@@ -171,7 +184,7 @@ pub(super) fn label(parts: &mut Vec<Node>, class: ClassRows<'_>, span: Span) {
         s("flex-direction", "row", span),
         s("align-items", "flex-start", span),
         m("gap", "row-gap", span),
-        n("flex-grow", 1., span),
+        n("flex-grow", if yielding(&title) { 0. } else { 1. }, span),
         n("min-width", 0., span),
     ];
     // The wrapping box measures the whole label against the value.
@@ -258,25 +271,97 @@ pub(super) fn cut(rows: &[Attr]) -> bool {
         })
 }
 
+/// Whether `value` takes the room that its title leaves, in each text that an
+/// `if` chooses from. A computed growth can be zero, and the title must then
+/// push the value to the far edge, so it does not count.
+pub(super) fn takes_rest(value: &Node, class: ClassRows<'_>) -> bool {
+    match value {
+        Node::Element { attrs, .. } => {
+            let rows = class.written(attrs);
+            let last = rows.iter().rfind(|a| growth(a).is_some());
+            last.is_some_and(|a| {
+                growth(a) == Some(true) && matches!(a.value, Expr::Number(..) | Expr::Str(..))
+            })
+        }
+        _ => {
+            let mut shown = value
+                .child_lists()
+                .flatten()
+                .filter(|n| !hidden(n))
+                .peekable();
+            shown.peek().is_some() && shown.all(|n| takes_rest(n, class))
+        }
+    }
+}
+
+/// Starts a value that grows from nothing, as `flex=1` does, at `VALUE_BASIS`.
+/// From nothing it would stay beside any title that fits the line by itself.
+pub(super) fn leave_room(value: &mut Node, class: ClassRows<'_>, span: Span) {
+    let Node::Element { attrs, .. } = value else {
+        for node in value.child_lists_mut().flatten() {
+            leave_room(node, class, span);
+        }
+        return;
+    };
+    let rows = class.written(attrs);
+    let from_nothing = rows.iter().rev().find_map(|a| match (&*a.name, &a.value) {
+        ("flex", Expr::Number(v, _)) => Some(*v > 0.0),
+        ("flex", Expr::Str(v, _)) => {
+            let parts: Vec<&str> = v.split_whitespace().collect();
+            Some(
+                growth(a) == Some(true)
+                    && match parts[..] {
+                        [one] => one.parse::<f64>().is_ok(),
+                        [_, two] => two.parse::<f64>().is_ok(),
+                        [.., basis] => matches!(basis, "0" | "0px" | "0%"),
+                        [] => false,
+                    },
+            )
+        }
+        ("flex" | "flex-basis", _) => Some(false),
+        _ => None,
+    });
+    if from_nothing == Some(true) {
+        attrs.push(Attr {
+            name: "flex-basis".into(),
+            ..s("flex-basis", VALUE_BASIS, span)
+        });
+    }
+}
+
+/// Whether the sheet keeps this title, or the titles an `if` chooses from, at
+/// its words' width.
+fn yielding(title: &Node) -> bool {
+    match title {
+        Node::Element { attrs, .. } => attrs
+            .iter()
+            .rfind(|a| a.name.strip_prefix(MARK) == Some("flex-grow"))
+            .is_some_and(|a| matches!(a.value, Expr::Number(0.0, _))),
+        _ => title.child_lists().flatten().any(yielding),
+    }
+}
+
 /// Lets the title grow and wrap in its box, and returns the sizes that the
 /// author gave it, which the box takes. A text that an `if` chooses keeps its
-/// margins.
+/// margins. A title that `yields` the line to its value keeps its sizes.
 fn sized_by_box(
     title: &mut Node,
     class: ClassRows<'_>,
     basis: Option<&Attr>,
+    yields: bool,
     span: Span,
 ) -> Vec<Attr> {
     let plain = |name: &str| match name {
+        _ if yields && !name.starts_with("margin") => None,
         "flex-grow" | "flex-shrink" => Some(n(name, 1.0, span)),
         "flex-basis" => Some(basis.cloned().unwrap_or_else(|| s(name, "auto", span))),
         "min-width" | "margin-top" | "margin-bottom" => Some(n(name, 0.0, span)),
         _ => None,
     };
-    let sizing = |a: &Attr| a.name == "flex" || plain(&a.name).is_some();
+    let sizing = |a: &Attr| !yields && a.name == "flex" || plain(&a.name).is_some();
     let Node::Element { attrs, .. } = title else {
         for node in title.child_lists_mut().flatten() {
-            let mut moved = sized_by_box(node, class, basis, span);
+            let mut moved = sized_by_box(node, class, basis, yields, span);
             moved.retain(|a| a.name.starts_with("margin"));
             if let Node::Element { attrs, .. } = node {
                 attrs.extend(moved);
@@ -306,6 +391,9 @@ fn sized_by_box(
     moved.extend(attrs.iter().filter(|a| sizing(a)).cloned());
     attrs.retain(|a| !sizing(a));
     attrs.splice(0..0, sheet);
+    if yields {
+        attrs.push(n("flex-grow", 0.0, span));
+    }
     attrs.extend(over);
     moved
 }

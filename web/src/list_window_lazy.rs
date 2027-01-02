@@ -27,6 +27,14 @@ pub(super) fn classify(
     (lazy, item_only_key)
 }
 
+/// Only a direct field has a height we can read without running the view.
+pub(super) fn height_field(plan: &Plan, row: &NodesRow) -> Option<u32> {
+    let height = crate::plan::first_style(plan, row, exact_kernel_style::StyleId::Height)?;
+    let [item, field] = crate::plan::pair(plan, height.expr)?;
+    (item.op == Opcode::LoadItem && item.args[0] == 0 && field.op == Opcode::Field)
+        .then_some(field.args[0] as u32)
+}
+
 /// Whether a key reads only its own item and index, on either side of a condition.
 fn own_key(code: &[u8]) -> bool {
     use exact_core_regions::template::delivered;

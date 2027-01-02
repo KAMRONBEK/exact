@@ -245,7 +245,7 @@ function releasePageApp(entry){
   /*page-stream{*/entry.live=current;
   /*}else{*//*}page-stream*/const source=resources[entry.resource].source;
   const settle=answer=>{
-    if(!current())return;
+    /*page.slide*/if(!current())return;
     const apply=()=>pageAnswer(resources[entry.resource],entry,answer);
     if(turn(apply)==='CommitRefused'&&current()){
       // The answer is spent even if the view also refuses the failure.

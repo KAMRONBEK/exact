@@ -220,6 +220,46 @@ fn a_client_shell_with_guards_splits_and_asks_only_for_views_no_guard_refuses() 
     assert_cached_session(guarded(1, "count = 0\n").path());
 }
 
+/// The sends that outlast the page deliver answers in turns. A start that is only asked for its views
+/// would go on beside the real one, as the person who was signed in at that time.
+#[test]
+fn a_start_that_is_only_asked_for_views_opens_no_kept_sends() {
+    let app = local_routes(true, 48);
+    let path = app.path().join("app.contract");
+    let source = std::fs::read_to_string(&path).unwrap();
+    let source = source
+        .replace(
+            "  page2 \"/page2\" render=client\n",
+            "  page2 \"/page2\" render=client\n    when count == 1 else redirect page1\n",
+        )
+        .replace(
+            "component App:\n",
+            r#"source post(text: string) -> string:
+  origin serving
+  url "/post/{operation}"
+  method "POST"
+  body json
+  timeout 5000
+component App:
+  mutation posted as shape string
+    keep 5m for "one"
+"#,
+        )
+        .replace(
+            "count = count + 1\n",
+            "count = count + 1\n    send posted = post(\"now\")\n",
+        );
+    std::fs::write(&path, source).unwrap();
+    let (regions, files) = published(app.path(), Default::default());
+    let runtime = &files[Path::new(&regions["continuation"].as_str().unwrap()[1..])];
+    let (asked, opens) = std::str::from_utf8(runtime)
+        .unwrap()
+        .split_once(crate::routes::requests::OPENING)
+        .unwrap();
+    assert!(!asked.contains("new KeptAdapter("));
+    assert!(opens.contains("new KeptAdapter("));
+}
+
 /// A page draws the first page of its own tab, unless a loop shows all the tabs at once.
 #[test]
 fn a_client_shell_with_tabs_starts_with_the_tabs_that_it_draws() {

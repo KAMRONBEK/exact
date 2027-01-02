@@ -10,7 +10,7 @@ mod calculations;
 pub(crate) use calculations::{bits, Lengths, Sharing, Use};
 mod children;
 mod deferred;
-pub(crate) use children::Bookmarks;
+pub(crate) use children::{Bookmarks, RESUMED};
 pub use children::{ChildAnswers, ChildResume, CompletedChildren, SavedChildren};
 pub(crate) use deferred::{Deferred, Runs};
 mod observe;

@@ -244,3 +244,40 @@ fn fixed_reader_timeline() {
         assert!(matches!(row, Err(e) if e.contains("KeyframeAnim")));
     }
 }
+
+#[cfg(all(exact_native, not(any(exact_android_canvas, exact_host_appkit))))]
+#[test]
+fn a_closed_menu_publishes_the_caption_axis_separately_from_its_button() {
+    use crate::failure_tests::{Host, Op};
+    let plan = contract::compile(
+        r#"component App:
+  state stacked = true
+  action turn:
+    stacked = !stacked
+  view:
+    column:
+      button "Turn" press=turn testId="turn"
+      button "Folders" popovertarget="folders"
+      column id="folders" role="menu" popover="auto":
+        button press=turn popovertarget="folders" popovertargetaction="hide" display="flex":
+          image "symbol:archive" aria-hidden=true
+          column testId="caption" width=180 height=60 flex-direction=(stacked ? "column" : "row"):
+            text "Archive"
+            text "Folder"
+"#,
+    )
+    .unwrap();
+    let mut host = Host::new(&plan);
+    host.apply(&Op::Open("/"));
+    for stacked in [true, false, true] {
+        let result = host.apply(&Op::Present);
+        assert!(result.starts_with("taken"), "{result}");
+        let caption = host.node("caption");
+        let axis = host.scene.row::<exact_scene::Authored>(caption);
+        assert_eq!(
+            axis.is_some_and(|(row, _)| row.state & exact_scene::state::VERTICAL != 0),
+            stacked
+        );
+        host.apply(&Op::Press("turn"));
+    }
+}

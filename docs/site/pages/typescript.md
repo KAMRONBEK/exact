@@ -744,7 +744,7 @@ exact dev android
 
 ### Keep a client on the web
 
-A page starts the client at the first call to a source that `dataActor` names. Push and back keep it. A reset, a reload and leaving the page end it. Tabs do not share a client. A guarded reset ends the client in every tab.
+A page starts the client at the first call to a source that `dataActor` names. Push and back keep it. A reset, a reload and leaving the page end it. Tabs do not share a client. A guarded reset ends the client in every tab. A reset leaves requests already sent in flight. When code that was waiting resumes on an ended client, the page refuses new calls to `fetch`. Call it by its plain name. This check does not cover `globalThis.fetch`, `window.fetch` or `XMLHttpRequest`.
 
 The limits, events and grants of timers and sockets are those above, with these differences:
 

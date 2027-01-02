@@ -105,9 +105,10 @@ pub(crate) struct Sources {
     pub(crate) package_admission: Vec<crate::module_targets::SavedPackage>,
     pub(crate) linked_locals: std::collections::BTreeSet<String>,
     pub(crate) omitted_exports: Vec<String>,
+    pub(crate) omits_secrets: bool,
     /// The listed packages that only the files of other targets use.
     pub(crate) used_elsewhere: std::collections::BTreeSet<String>,
-    /// The target that a `use … by platform` line chose a file for.
+    /// The target that a `use … by platform` line or a desktop's selection chose the program for.
     pub(crate) platform: Option<String>,
     pub(crate) absent_package_designs: HashSet<PathBuf>,
     pub(crate) endorsed: HashMap<usize, Vec<crate::declaration::Endorsed>>,
@@ -488,6 +489,11 @@ impl Loader<'_, '_> {
                     finish(&mut file, normalized).ok()?;
                     Some(Box::new(file))
                 });
+                // The plan may have lost the `exactPage()` that bound it to its target.
+                let chosen = self.cx.page_target.as_deref();
+                if selected.is_some() && data::selects_scripts(chosen) {
+                    self.sources.platform = chosen.map(str::to_owned);
+                }
                 self.sources.var_fallbacks.extend(fallbacks);
                 self.sources.entry_names = std::mem::take(&mut scopes[0].names);
                 if target == Some("android") {
@@ -866,6 +872,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 package_admission: Vec::new(),
                 linked_locals: Default::default(),
                 omitted_exports: Vec::new(),
+                omits_secrets: false,
                 used_elsewhere: Default::default(),
                 platform: None,
                 absent_package_designs: HashSet::new(),

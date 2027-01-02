@@ -1,5 +1,6 @@
 //! The script that adopts the controls of a published page, and the change listener it shares with the row writer.
 use super::*;
+use crate::{control_emission::select_template, events::compact_script};
 
 impl Hooks {
     #[rustfmt::skip]
@@ -8,13 +9,14 @@ impl Hooks {
             admission::writer();
         }
         let gestures = !self.ordinary && self.routed && (self.presses || choices);
+        let settle = self.settle();
         if self.input_text() && !startup && !gestures {
-            return Ok(self.text_history());
+            return Ok(if settle.is_empty() { self.text_history() } else { settle });
         }
         // A select without a value has nothing to repair.
         let free = pick(self.select_default, "&&!(n.localName==='select'&&n.model===undefined)");
         let unread = optional(self.unread, || format!("const controlObserve=e=>{{const n=e.target;if(n._control===1&&!n._reader{free})controlRepair(n)}};r.addEventListener('input',controlObserve,true);"));
-        let restore = self.input || self.change;
+        let restore = self.has_field_readers();
         let select = pick(self.select, if self.ordinary {
             "n.localName==='select'?n.options[n._choices?.get(n.model)??0]?.value:"
         } else {
@@ -22,7 +24,7 @@ impl Hooks {
         });
         let range = pick(self.range, "n._painted??");
         let bound = pick(self.unbound_text, "if(n._control===2&&n.model===undefined)continue;");
-        let early = startup && restore;
+        let early = startup && restore && !self.keeps_visits;
         let observation = if early && self.ordinary {
             "const p=snapshots?snapshots.get(n):controlRead(n);if(!p)continue;"
         } else if early {
@@ -96,10 +98,12 @@ impl Hooks {
             (argument,read.replace("controlRead(n);", "(shown??controlRead(n));"))
         } else { ("",read) };
         let read = argument.to_owned() + click_read + &read;
-        let restored = self.selected.then(|| compact_parts(include_str!("../control-snapshot.js"), &[
+        let restored = (self.selected && (gestures || !self.keeps_visits)).then(|| compact_parts(include_str!("../control-snapshot.js"), &[
             ("snapshot-open", &open),
             // A start that refuses its address leaves `hidden` unset, and this listener stays.
-            ("snapshot-guard", if gestures {
+            ("snapshot-guard", if self.keeps_visits {
+                "if(hidden)return;"
+            } else if gestures {
                 "if(e?.persisted||e?.type==='pageshow'&&performance.getEntriesByType('navigation')[0]?.type!=='back_forward'||hidden)return;"
             } else if early {
                 "if(e?.persisted||performance.getEntriesByType('navigation')[0]?.type!=='back_forward'||hidden)return;"
@@ -112,7 +116,7 @@ impl Hooks {
                 "if(adoption){captureControls();return;}const snapshots=controlRestored;"
             }),
                 pick(restore, order))),
-            ("snapshot-close", if early || gestures { "}addEventListener('pageshow',controlSnapshot);" } else { "});" }),
+            ("snapshot-close", if self.keeps_visits { "}" } else if early || gestures { "}addEventListener('pageshow',controlSnapshot);" } else { "});" }),
             ("snapshot-read", &read),
             ("snapshot-repair", if restore && all_read { "" } else if gestures { "if(!e||e.type==='pageshow')controlRepair(n);" } else { "controlRepair(n);" }),
             ("snapshot-targets", &format!("{}r.querySelectorAll('{targets}')",pick(gestures,"nodes??"))),
@@ -122,7 +126,7 @@ impl Hooks {
         let shared = pick(self.routed, "r._controlOffers??=");
         let kept = optional(self.change, || format!("const controlOffers={shared}new Set();addEventListener('pagehide',e=>{{if(!hidden&&e.persisted)for(const n of controlOffers){{{freeze_work}controlEnd(n);}}}});"));
         if !gestures {
-            return Ok(owned(&format!("{unread}{restored}{kept}")).into_owned());
+            return Ok(owned(&format!("{settle}{unread}{restored}{kept}")).into_owned());
         }
         let observations = include_str!("observe.js");
         let gesture_events = if self.text || self.editable {
@@ -134,6 +138,7 @@ impl Hooks {
             "if(n._control===1){controlSnapshot(e,[...controlFields()].filter(other=>other!==n));return;}".to_owned()
         } else { String::new() };
         let observations = observations.replace("/*control.targets*/", self.textarea_targets())
+            .replace("/*control.return*/", pick(self.keeps_visits, "if(e.type!=='pagehide'&&restoreVisitFields(e))return;"))
             .replace("/*control.gesture-events*/", gesture_events)
             .replace("/*control.choice-peers*/", &peers)
             .replace("/*control.fields*/", if self.gesture_targets.is_empty() { "[]" } else { "controlFields()" })
@@ -152,9 +157,20 @@ impl Hooks {
         } else {
             observations
         };
-        let parsed = pick(!early, "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>controlSnapshot()));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}");
+        let parsed = optional(!early && settle.is_empty(), || after_parse("controlSnapshot()"));
 
-        Ok(owned(&format!("{unread}{restored}{observations}{parsed}{kept}")).into_owned())
+        Ok(owned(&format!("{settle}{unread}{restored}{observations}{parsed}{kept}")).into_owned())
+    }
+
+    fn settle(&self) -> String {
+        optional(self.keeps_visits && (self.selected || self.several), || {
+            let script = compact_script(include_str!("settle.js"))
+                .replace("/*control.targets*/", self.textarea_targets())
+                .replace("/*control.offer*/", pick(self.change, "&&!n._offer"));
+            let script = select_template(&script, "fields", self.selected);
+            let script = select_template(&script, "choices", self.several);
+            script + &after_parse("restoreVisitFields()")
+        })
     }
 
     // Native blur delivers a pending edit first. Only that field's trusted
@@ -178,4 +194,9 @@ impl Hooks {
         );
         format!("n._change=events?.find(e=>e.event[0]==='change')?.press||(row.event?.[0]==='change'?row.press:null);if(n._change){{{listener}{blur}}}")
     }
+}
+
+// With an image still loading, Chromium restores the fields in the second task after parsing.
+fn after_parse(read: &str) -> String {
+    "if(performance.getEntriesByType('navigation')[0]?.type==='back_forward'){const parsed=()=>setTimeout(()=>setTimeout(()=>/*control.read*/));if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',parsed,{once:true});else parsed();}".replace("/*control.read*/", read)
 }

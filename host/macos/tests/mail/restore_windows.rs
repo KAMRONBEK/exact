@@ -24,7 +24,10 @@ fn unnamed_windows() {
             ("--bad", "missing window record boundary"),
             ("--refused", "invalid window state or stale schema"),
             ("--full", "worker queue is full"),
-            ("--large", "exceeds 16 KiB"),
+            (
+                "--large",
+                "omitted the window state because it exceeds 16 KiB",
+            ),
             ("--link", ""),
             ("", ""),
         ] {

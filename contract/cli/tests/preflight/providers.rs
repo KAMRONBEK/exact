@@ -1,7 +1,7 @@
 //! Web provider selection and the grants an interface's calls carry.
 use super::*;
 
-fn install(root: &std::path::Path, name: &str, version: &str, declaration: &Value) {
+pub(super) fn install(root: &std::path::Path, name: &str, version: &str, declaration: &Value) {
     let dir = root.join("node_modules").join(name);
     std::fs::create_dir_all(&dir).unwrap();
     let manifest = json!({"name": name, "version": version, "exports": "./exact.json"});

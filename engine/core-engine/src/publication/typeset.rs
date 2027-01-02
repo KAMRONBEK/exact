@@ -111,8 +111,8 @@ impl<const SELECT: u32> Sites<SELECT> {
         if let Some(style) = computed_style {
             line_ink(sides, node, kind, style);
             // The host follows a line through boxes that have no letters of their own.
-            if typography.is_none() && underlines_inside(kind, style) {
-                let owner = row.layout.filter(|_| style.text_decoration_line() & 1 != 0);
+            if typography.is_none() && decorates_inside(kind, style) {
+                let owner = row.layout.filter(|_| style.text_decoration_line() != 0);
                 #[cfg(exact_typography)]
                 let text = owner.map(|layout| layout.text).unwrap_or_default();
                 #[cfg(exact_typography)]
@@ -223,8 +223,8 @@ impl<const SELECT: u32> Sites<SELECT> {
     }
 }
 
-/// Whether the host itself draws the underline of this box under the text inside it.
-pub(super) fn underlines_inside(kind: Kind, style: &exact_core::style_ir::ComputedStyle) -> bool {
+/// Whether the host itself draws the lines of this box across the text inside it.
+pub(super) fn decorates_inside(kind: Kind, style: &exact_core::style_ir::ComputedStyle) -> bool {
     #[cfg(exact_canvas_images)]
     if kind == Kind::Image {
         return false;
@@ -238,11 +238,11 @@ pub(super) fn underlines_inside(kind: Kind, style: &exact_core::style_ir::Comput
             exact_no_scene_colours
         ))
     )) && kind != Kind::Text
-        && style.effective_decoration() & 1 != 0
+        && style.effective_decoration() != 0
 }
 
 /// The look of the lines that a text shows. A host that draws the lines itself also reads the
-/// underline of a box around an underlined text, which shows beneath the text's own.
+/// lines of the boxes around it.
 #[cfg(any(
     exact_text_line_ink,
     not(any(target_os = "android", target_os = "ios", exact_no_scene_colours))
@@ -253,7 +253,7 @@ fn line_ink(
     kind: Kind,
     style: &exact_core::style_ir::ComputedStyle,
 ) {
-    if kind != Kind::Text && !underlines_inside(kind, style) {
+    if kind != Kind::Text && !decorates_inside(kind, style) {
         return;
     }
     let [underline, through] = style.line_inks();
@@ -261,7 +261,7 @@ fn line_ink(
     let lines = u32::from(underline.is_some())
         | u32::from(through.is_some()) << 1
         | u32::from(offset.is_some()) << 2
-        | u32::from(style.underline_start()) << 3;
+        | u32::from(style.line_starts()) << 3;
     if lines == 0 {
         return;
     }

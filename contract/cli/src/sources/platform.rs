@@ -62,6 +62,22 @@ impl Loader<'_, '_> {
         uses.any(|u| u.by_platform)
     }
 
+    /// `file` with only what the target shows and runs, if that leaves out something.
+    pub(super) fn selected_entry(&self, file: &File) -> Option<File> {
+        // A session without a host or a target answers `exactPage().platform` as the web.
+        let hostless = self.cx.hostless.then_some("web");
+        let target = self.cx.page_target.as_deref().or(hostless)?;
+        let manifest = self.sources.manifest.as_ref();
+        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+        let known = &exact_plan::page::PLATFORMS;
+        let mut selected = contract_syntax::select_platform(file, target, known, &started)?;
+        // A desktop links a provider for each source of the plan, read or not.
+        if super::data::selects_scripts(Some(target)) {
+            contract_syntax::inline::drop_unread_pages(&mut selected);
+        }
+        Some(selected)
+    }
+
     /// Remove from `unused` each package that `entry` uses on another target. Only
     /// sources are loaded. If the files of a target do not load, what they use is
     /// unknown, so no package stays: the check of that target reports the error.

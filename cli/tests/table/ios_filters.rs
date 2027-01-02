@@ -473,7 +473,7 @@ fn ios_does_not_suggest_literal_values_for_an_unsupported_style() {
 }
 
 #[test]
-fn ios_does_not_offer_a_literal_paint_for_a_canvas_refusal() {
+fn ios_names_each_computed_paint_beside_a_canvas() {
     let source = br#"component App:
   state query = "none"
   view:
@@ -486,13 +486,17 @@ fn ios_does_not_offer_a_literal_paint_for_a_canvas_refusal() {
         "exact check ios",
         &[("app.contract", source), ("data/Cargo.toml", b"")],
     );
-    assert_eq!(
-        finding_sites(&out, "host.ios.node.3.style.background_image"),
-        [("app.contract", 7)]
-    );
-    assert_eq!(
-        finding_sites(&out, "style-binding.computed"),
-        [("app.contract", 5)]
+    let computed: Vec<_> = out
+        .findings
+        .iter()
+        .filter(|f| f.actual.as_deref() == Some("style-binding.computed"))
+        .map(|f| (f.range.as_ref().unwrap().line, f.message.as_str()))
+        .collect();
+    assert_eq!(computed.iter().map(|f| f.0).collect::<Vec<_>>(), [5, 7]);
+    assert!(
+        computed[1].1.contains("background-image"),
+        "{:?}",
+        out.findings
     );
     assert_eq!(out.findings.len(), 2, "{:?}", out.findings);
 }

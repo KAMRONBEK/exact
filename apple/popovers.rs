@@ -24,7 +24,7 @@ pub use popover_ids::may_target;
 use popover_ids::{open_id_pattern, pattern_may_match, patterns_apart, ByWord, IdPiece};
 
 pub const MESSAGE: &str = "UIKit needs an unambiguous popover target and a supported opener";
-pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. For a header menu, place the menu beside the header in the same navigation entry. Use show on the opener and hide on each action targeting that menu. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. A menu row can start with one symbol or a picture under assets/. Use a fixed path or choose between fixed paths. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
+pub const GUIDANCE: &str = "Open a panel with a button or showPopover. For selectionStart and selectionEnd, name a plain text input or textarea as source. Omit both offsets for a password or other control. Give the panel and any named source unique constant ids outside loops and conditions. For a header menu, place the menu beside the header in the same navigation entry. Use show on the opener and hide on each action targeting that menu. Open a menu from a button, or give a row or a routed link both contextmenu and contextPopover. Give it an id that nothing else on the page has, and mount it once, wherever they are mounted. Give a menu action one or two texts, directly or in a column. Place one optional symbol or picture under assets/ before or after the texts or their column. Use a fixed path or choose between fixed paths. A menu holds buttons, separators and role=\"group\" sections of them. Give a button a press action and hide the menu, or open a dialog with commandfor and command=\"show-modal\". At the top level of a menu opened by tapping a page button, use press without popovertarget or popovertargetaction to keep it open. Use menuitem for an ordinary action or menuitemcheckbox or menuitemradio with aria-checked for a choice. Elsewhere use an explicit hide or an ordinary popover with checkbox controls. In a loop, put the button and its menu in one box per row and build the menu id from fixed text and the row, such as `menu-${id}`. In nested loops, add the item or index of every loop to the id, such as `menu-${group}-${id}`.";
 
 pub fn last_prop(plan: &Plan, node: &NodesRow, prop: PropId) -> Option<BindingsRow> {
     node_props(plan, node)
@@ -545,7 +545,9 @@ fn collect_menu_nodes(
     // Check the definition. A conditional list can have no mounted actions later.
     let has_items = |menu| rows(menu).any(|id| !separator(id) && !heads(id));
     let labels_of = |id| match child_ids(id) {
-        [image, rest @ ..] if plan.node(*image).node_type == NodeType::Image as u8 => {
+        [image, rest @ ..] | [rest @ .., image]
+            if plan.node(*image).node_type == NodeType::Image as u8 =>
+        {
             let supported = |s: &str| {
                 exact_core_plan::button_symbol(s).is_some()
                     || s.starts_with("assets/") && exact_plan::is_portable_asset_path(s)
@@ -565,10 +567,44 @@ fn collect_menu_nodes(
             && standalone(plan, &plan.node(id))
             && handles(&plan.node(id), EventKind::Press)
     };
+    let fixed_style = |node: &NodesRow, key, value: &str| {
+        node_styles(plan, node)
+            .filter(|b| b.is_style(key))
+            .last()
+            .is_some_and(|b| all_closed_words(plan, &b, |s| s == value))
+    };
+    let caption = |id, labels: &[NodesId]| {
+        if labels.iter().all(|&label| text_label(id, label)) {
+            return (1..=2).contains(&labels.len());
+        }
+        let [column] = labels else { return false };
+        let stack = plan.node(*column);
+        if stack.node_type != NodeType::View as u8
+            || stack.parent != Some(id)
+            || stack.handlers.len != 0
+            || !standalone(plan, &stack)
+            || has(*column, AccessibilityRole)
+            || has(*column, Popovertarget)
+            || exact_core_plan::binds_focus_or_link(plan, &stack)
+            || !fixed_style(&stack, StyleId::FlexDirection, "column")
+            || !fixed_style(&stack, StyleId::Display, "flex")
+        {
+            return false;
+        }
+        let mut lines = 0;
+        for child in children(*column) {
+            if !text_label(*column, child) {
+                return false;
+            }
+            if !fixed_style(&plan.node(child), StyleId::Display, "none") {
+                lines += 1;
+            }
+        }
+        (1..=2).contains(&lines)
+    };
     let choice = |id: NodesId, root| {
         return_if!(separator(id) => true);
         let_or_return!(Some(labels) = labels_of(id) => false);
-        return_if!(!(1..=2).contains(&labels.len()) => false);
         let n = plan.node(id);
         let hides = || {
             standalone(plan, &n)
@@ -584,7 +620,7 @@ fn collect_menu_nodes(
                 Some("button" | "menuitem" | "menuitemcheckbox") => true,
                 _ => false,
             }
-            && labels.iter().all(|&label| text_label(id, label))
+            && caption(id, labels)
     };
     // A button with its own face, such as a background or glass, lowers to a pressable.
     let bare_button = |id| {

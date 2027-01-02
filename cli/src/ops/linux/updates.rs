@@ -71,7 +71,7 @@ impl Setting {
                     return Err("A live drawing retains its session. Set slots to {}.".into())
                 }
             };
-            if root.join("app.ts").exists() || root.join("app.ibc").exists() {
+            if has_script(map, plan) || root.join("app.ibc").exists() {
                 return Err(
                     "Use only the installed Linux drawing worker for signed updates.".into(),
                 );
@@ -127,7 +127,7 @@ impl Setting {
             };
             return Ok((app, Package { boot, bytes, live }));
         }
-        let actor = actor::sources(root, plan)?;
+        let actor = actor::sources(map, plan)?;
         if !actor.is_empty() && matches!(self, Self::Live { .. }) {
             return Err("Use mode nextLaunch in host.linux.updates with `dataActor`.".into());
         }
@@ -202,7 +202,7 @@ impl Setting {
             package.validate_size()?;
             return Ok((app, package));
         }
-        if actor.is_empty() && root.join("app.ts").exists()
+        if actor.is_empty() && has_script(map, plan)
             || root.join("app.ibc").exists()
             || exact_static_web::rust_snapshot::package(root)
                 .map_err(|e| e.detail)?

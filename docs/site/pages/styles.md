@@ -712,7 +712,8 @@ component App:
         button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The shape stays in one piece while Previous is disabled or pressed. On the last page, Next disappears and the glass shrinks to fit Previous. Press Previous and the glass expands to cover both buttons again.
+- The glass animates when a button joins or leaves. With Reduce Motion on, it changes size immediately. A change in layout, such as turning the row into a column with More, always takes effect immediately.
 - The gap plays no part, so More stays apart at the same distance.
 - Each button keeps its own action, disabled look and VoiceOver element.
 - The name joins only children of the same element. Every row of a list can use `"pages"` again.
@@ -1154,7 +1155,19 @@ component Reply:
         text " again."
 ```
 
-In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”. On native hosts, nested strikes still show only the innermost strike.
+In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”.
+
+On iOS, macOS and Android, a strike through a label keeps the colour and size of the element that declares it. A smaller word can add its own underline. The green strike in this example continues across both words, even when they wrap. The blue underline belongs to “today” alone.
+
+```contract
+component Offer:
+  view:
+    text font-size=24 color="#245c46" text-decoration="line-through":
+      text "Ends "
+      text "today" font-size=18 color="#222222" text-decoration="underline #245bcc"
+```
+
+On Linux and Windows, set the strike colour explicitly if the letters change colour. Each run places the strike using its own font and shows only the innermost strike.
 
 A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 

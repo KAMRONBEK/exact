@@ -251,6 +251,11 @@ impl SourceMap {
         &self.sources.omitted_exports
     }
 
+    /// Whether only the functions that this target omits import `exact:secrets`.
+    pub fn omits_secrets(&self) -> bool {
+        self.sources.omits_secrets
+    }
+
     /// The last TypeScript source can disappear with its platform arm.
     pub fn omits_script(&self, plan: &Plan) -> bool {
         !self.omitted_exports().is_empty() && !exact_core_plan::has_app_sources(plan)

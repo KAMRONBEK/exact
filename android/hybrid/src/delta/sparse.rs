@@ -93,8 +93,8 @@ pub(super) fn line_inks(
     } else {
         f32::NAN
     };
-    // How the alignment byte has bits 3 and 4.
-    let start = (row.lines & 8 | row.lines >> 2 & 4) as u8;
+    // A strike that starts over another line or outside its flow needs the extended flags.
+    let start = (row.lines & 104 | row.lines >> 2 & 4) as u8;
     Some((inks, offset, start))
 }
 

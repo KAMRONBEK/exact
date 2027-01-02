@@ -1027,3 +1027,95 @@ fn a_list_that_holds_its_end_selects_the_code_for_it() {
         .unwrap()
         .contains("windowHold"));
 }
+
+#[test]
+fn row_heights_guide_a_jump_before_measurement() {
+    let check = r#"
+const document={fonts:r},port={scrollTop:0},rail={style:{}};
+const state={port,node:port,rail,slots:new Map(),pitch:30,heightField:1,queue(){}};
+measuredWindowExtent(state,r,r,{},r);
+const key=item=>item[0],draw=()=>{throw Error('read a dormant view')};
+function load(data){
+  const rows=windowEach(data,key,draw,[''],'n1',0,true);
+  state.keys=rows._same.index;
+  state.next=rows;
+  state.revise(rows,null,0,0);
+  return rows;
+}
+function verify(offsets){
+  for(let i=0;i<offsets.length;i++){
+    if(state.offsetAt(i)!==offsets[i]||state.rowAt(offsets[i])!==i)throw Error('offset '+i+' '+state.offsetAt(i));
+    if(i>0&&state.rowAt(offsets[i]-1)!==i-1)throw Error('row '+i);
+  }
+}
+const data=[[1,10],[2,36],[3,22]];
+const rows=load(data);
+verify([0,10,46,68]);
+const slot={parentElement:rail,firstElementChild:{dataset:{k:rows[1].key}}};
+state.resize([{target:slot,contentRect:{height:40}}]);
+state.revise(rows,null,0,0);
+verify([0,10,50,72]);
+load(data);
+verify([0,10,50,72]);
+load([[1,40],[2,15]]);
+verify([0,40,55]);
+load([[1,40],[2,0]]);
+verify([0,30,60]);
+load([[1,10],[2,Number.MAX_SAFE_INTEGER]]);
+verify([0,30,60]);
+load([]);
+verify([0]);
+const large=Array.from({length:65537},(_,i)=>[i,12]);
+Object.defineProperty(large[0],1,{get(){throw Error('scanned oversized input')}});
+load(large);
+verify([0,30,60]);
+"#;
+    for mixed in [false, true] {
+        let runtime = release(
+            false,
+            Selection {
+                lazy: true,
+                height_field: true,
+                indexed: mixed,
+                variable_estimate: mixed,
+                resize_pitch: mixed,
+                ..selection(true)
+            },
+        );
+        let check = check.replace("key=item", if mixed { "key=([item])" } else { "key=item" });
+        crate::tests::run_js(&format!(
+            "const r={{addEventListener(){{}}}},addEventListener=()=>{{}};{runtime}{check}"
+        ));
+    }
+}
+
+#[test]
+fn only_direct_item_heights_supply_window_estimates() {
+    let source = r#"type Row = { id: number, h: number }
+source entries() -> Row[100]:
+  url "https://example.org/rows"
+component App:
+  resource rows = entries() as shape Row[100] else empty()
+  view:
+    list virtualized=true height=400 estimated-item-height=30:
+      for item in rows key=item.id:
+        row height=item.h padding=2 box-sizing="border-box":
+          text "${item.id}"
+"#;
+    for (from, to, expected) in [
+        ("item.h", "item.h", Some(1)),
+        ("item.h", "(item.h + 1)", None),
+        ("border-box", "content-box", None),
+    ] {
+        let compiled = contract::compile(&source.replace(from, to)).unwrap();
+        let plan = Plan::new(&compiled);
+        let window = *windows(&plan).values().next().expect(to);
+        assert_eq!(window.height_field, expected, "{to}");
+        let mut selection = Selection::default();
+        selection.include_flags(window);
+        assert_eq!(
+            release(false, selection).contains("windowHeightField"),
+            expected.is_some()
+        );
+    }
+}
