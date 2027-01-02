@@ -84,6 +84,8 @@ fn tab_stop_publications() {
         ),
         ("routed-menu", menu),
         ("routed-wake", wake_popover()),
+        ("local-header", header_tabs(false)),
+        ("local-component", header_tabs(true)),
         ("local-live", LIVE.into()),
         ("routed-toolbar", MENU.into()),
         ("routed-mounted-toolbar", MENU.into()),
@@ -165,6 +167,35 @@ fn tab_stop_publications() {
             println!("{kind}/{mode}: {}", result.result["files"]);
         }
     }
+}
+
+fn header_tabs(shared: bool) -> String {
+    let tabs = r#"row role="tablist" aria-label="Views":
+  button "One" role="tab" testId="one"
+  button "Two" role="tab" press=pick testId="two"
+  button "Blocked" role="tab" disabled=true press=pick testId="blocked""#;
+    let mut source = String::from(
+        r#"component App:
+  state count = 0
+  action pick:
+    count = count + 1
+  view:
+    column:
+      text count.toString() testId="count"
+      header:
+"#,
+    );
+    let indent = if shared {
+        source.push_str("        Tabs(pick=pick)\n      Tabs(pick=pick)\ncomponent Tabs(pick: action):\n  view:\n");
+        "    "
+    } else {
+        source.push_str("        if count >= 0:\n");
+        "          "
+    };
+    for line in tabs.lines() {
+        writeln!(source, "{indent}{line}").unwrap();
+    }
+    source
 }
 
 const ROUTED: &str = r#"routes nav

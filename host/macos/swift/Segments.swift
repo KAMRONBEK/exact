@@ -42,9 +42,13 @@ class MacSegments: NSSegmentedControl {
   override func keyDown(with event: NSEvent) {
     guard isEnabled, (0..<segmentCount).contains(selection),
       event.modifierFlags.intersection([.command, .option, .control, .shift]).isEmpty,
-      event.keyCode == 123 || event.keyCode == 124
+      event.keyCode == 49 || event.keyCode == 123 || event.keyCode == 124
     else {
       super.keyDown(with: event)
+      return
+    }
+    if event.keyCode == 49 {
+      if !event.isARepeat && isEnabled(forSegment: selection) { press(selection) }
       return
     }
     let leftward = userInterfaceLayoutDirection == .rightToLeft
