@@ -591,3 +591,20 @@ if #available(macOS 15.0, *) {
     }
   }
 }
+
+do {
+  let view = SceneTextAreaView(nodeId: 7, frame: frame)
+  let host = SessionView()
+  view.host = host
+  let prefix = String(repeating: "Draft 📝\0", count: 512)
+  for suffix in ["é", "e\u{301}"] {
+    let text = prefix + suffix
+    view.string = text
+    precondition(view.commitDraft(to: host, id: 7))
+    precondition(host.changes.count == 1)
+    let sent = host.changes.removeFirst()
+    precondition(sent.isContiguousUTF8 && sent.utf8.elementsEqual(text.utf8))
+    precondition(view.lastAuthoredValue.isContiguousUTF8)
+    precondition(view.commitDraft(to: host, id: 7) && host.changes.isEmpty)
+  }
+}
