@@ -462,7 +462,8 @@ fn consoles(rows: &[Value]) -> String {
         if let Some(platform) = row["platform"].as_str() {
             text.push_str(&format!("{platform}: "));
         }
-        text.push_str(&format!("Console of {} in {file}:", row["name"]));
+        let name = one_line(&row["name"].to_string());
+        text.push_str(&format!("Console of {name} in {file}:"));
         for line in lines.iter().filter_map(Value::as_str) {
             text.push_str("\n  ");
             let parts: Vec<_> = line.split('\n').map(one_line).collect();
@@ -694,11 +695,11 @@ mod tests {
     }
 
     #[test]
-    fn a_console_heading_escapes_the_file_name() {
-        let row = json!({"file": "a\u{1b}[2J.test.contract", "name": "b", "console": ["[log] hi"]});
+    fn a_console_heading_escapes_its_names() {
+        let row = json!({"file": "a\u{1b}[2J.test.contract", "name": "b\u{2028}c", "console": ["[log] hi"]});
         assert_eq!(
             consoles(&[row]),
-            "\nConsole of \"b\" in a\\u{1b}[2J.test.contract:\n  [log] hi"
+            "\nConsole of \"b\\u{2028}c\" in a\\u{1b}[2J.test.contract:\n  [log] hi"
         );
     }
 

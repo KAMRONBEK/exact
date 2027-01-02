@@ -1402,7 +1402,15 @@ impl KeptSecrets {
 
 impl exact_service_secrets::SecretStore for KeptSecrets {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
-        Ok(self.table(name, None)?.and_then(|t| t.secrets.read(name)))
+        let Some(mut table) = self.table(name, None)? else {
+            return Ok(None);
+        };
+        let value = table.secrets.read(name);
+        // The report looks for the newest values of a name, and a value in use is one of them.
+        if let Some(value) = &value {
+            table.secrets.disclosure.record(name, value);
+        }
+        Ok(value)
     }
 
     fn write(
