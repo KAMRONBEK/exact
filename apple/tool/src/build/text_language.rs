@@ -13,7 +13,7 @@ pub fn underline_offset(plan: &exact_plan::Plan) -> bool {
     plan.bindings
         .unique_iter()
         .any(|b| b.is_style(exact_schema::StyleId::TextUnderlineOffset))
-        || exact_core_plan::underlines_children(plan)
+        || exact_core_plan::decorates_children(plan)
 }
 
 pub(super) fn link_ink(
@@ -65,6 +65,7 @@ mod tests {
             (r#"button text-decoration="underline""#, true),
             (r#"text text-decoration="underline""#, true),
             (r#"column text-decoration="none""#, false),
+            (r#"column text-decoration="line-through""#, true),
             ("column", false),
         ] {
             let plan = contract::compile(&format!(

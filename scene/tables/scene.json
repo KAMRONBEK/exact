@@ -5665,7 +5665,7 @@
       "key": ["node"],
       "fields": [
         ["node", "u32"],
-        ["lines", "u32", [1, 31], "The lines of `TextStyle.decoration` with a look of their own. Bit 0 is the colour of the underline, bit 1 the colour of the line through, and bit 2 the distance of the underline. Bit 3 says that the text has an underline of its own over that of a box around it, and bit 4 that it is out of the flow of such a box and has its own alone."],
+        ["lines", "u32", [1, 127], "The lines of `TextStyle.decoration` with a look of their own. Bit 0 is the colour of the underline, bit 1 the colour of the line through, and bit 2 the distance of the underline. Bit 3 says that the text has an underline of its own over that of a box around it, and bit 4 that it is out of the flow of such a box and has its own alone. Bits 5 and 6 give the same two facts for a strike."],
         ["underline_light", "u32"],
         ["underline_dark", "u32"],
         ["through_light", "u32"],

@@ -76,6 +76,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
   }
 
   func resetRecycledGlyphText() {
+    resetGlyphStrikeEdges(layer)
     highlights = []
     inlineInks = []
     wireString = ""
@@ -253,7 +254,7 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
     Self.drawLines(
       decodedLines, in: ctx, session: session, originX: 0, originY: 0, canvasHeight: bounds.height,
       ink: inkColor.resolvedColor(with: traitCollection).cgColor, inks: inlineInks,
-      dark: traitCollection.userInterfaceStyle == .dark)
+      dark: traitCollection.userInterfaceStyle == .dark, strikeLayer: resetGlyphStrikeEdges(layer))
   }
 
   func drawSelection(in ctx: CGContext) {
@@ -276,12 +277,12 @@ class GlyphTextView: UIView, UIEditMenuInteractionDelegate, UIGestureRecognizerD
   static func drawLines(
     _ lines: [DecodedLine], in ctx: CGContext, session: UnsafeMutableRawPointer,
     originX: CGFloat, originY: CGFloat, canvasHeight: CGFloat, ink: CGColor,
-    inks: [ExglWire.Ink] = [], dark: Bool = false
+    inks: [ExglWire.Ink] = [], dark: Bool = false, strikeLayer: CALayer? = nil
   ) {
     ExglWire.draw(
       lines, in: ctx, origin: CGPoint(x: originX, y: originY), height: canvasHeight,
       font: { exact_session_font_ref(session, $0, $1) }, ink: ink, inks: inks, dark: dark,
-      color: { rgba($0).cgColor })
+      color: { rgba($0).cgColor }, strikeLayer: strikeLayer)
   }
 }
 

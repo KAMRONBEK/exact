@@ -52,6 +52,7 @@ public class Paint {
     public void setUnderlineText(boolean value) { underline = value; }
     public float getUnderlinePosition() { return 2; }
     public float getUnderlineThickness() { return 1; }
+    public float getStrikeThruThickness() { return 1; }
     public float getStrikeThruPosition() { return -5; }
     public void setStrikeThruText(boolean value) { strike = value; }
 

@@ -1,5 +1,6 @@
 import CoreText
 import Foundation
+import QuartzCore
 
 // Visual order can differ from source order. Keep the original UTF-8 cluster
 // bounds even when the advance is negative.
@@ -114,6 +115,14 @@ struct PlainLineInk: Equatable {
 }
 private func initialLineInk<T>(_: T.Type) -> PlainLineInk { .init() }
 
+@inline(__always) @discardableResult
+func resetGlyphStrikeEdges<T>(_: @autoclosure () -> T?) -> CALayer? { nil }
+
+@inline(__always) private func drawGlyphStrikes<T>(
+  _: T?, _: CGContext, _: CGFloat, _: CGFloat, _: CGFloat, _: Bool, _: (UInt32) -> CGColor,
+  _: CALayer?
+) -> Bool { false }
+
 @inline(__always) private func drawGlyphUnderlines<T>(
   _: T?, _: CGContext, _: CTFont, _: [CGGlyph], _: [CGPoint], _: Range<Int>, _: CGFloat,
   _: CGFloat, _: Bool, _: CGColor, _: (UInt32) -> CGColor
@@ -158,7 +167,7 @@ extension ExglWire {
   static func draw(
     _ lines: [DecodedLine], in ctx: CGContext, origin: CGPoint, height: CGFloat,
     font: (UInt32, UInt32) -> UnsafeRawPointer?, ink: CGColor, inks: [Ink], dark: Bool,
-    color: (UInt32) -> CGColor
+    color: (UInt32) -> CGColor, strikeLayer: CALayer? = nil
   ) {
     ctx.saveGState()
     ctx.translateBy(x: 0, y: height)
@@ -213,7 +222,12 @@ extension ExglWire {
           {
             rule(baseline - max(1.8, size * 0.12), strike: false)
           }
-          if decorations & decoLineThrough != 0 { rule(baseline + size * 0.30, strike: true) }
+          if decorations & decoLineThrough != 0,
+            !drawGlyphStrikes(
+              part.ink?.lines, ctx, left, right - left, baseline, dark, color, strikeLayer)
+          {
+            rule(baseline + size * 0.30, strike: true)
+          }
         }
       }
     }
