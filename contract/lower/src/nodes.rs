@@ -760,7 +760,11 @@ impl Lowerer<'_> {
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
         let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
-        let components = (&self.file.components[..], &style as &dyn Fn(&str) -> _);
+        let components = (
+            &self.file.components[..],
+            &style as &dyn Fn(&str) -> _,
+            &self.scrolling,
+        );
         let page = &self.nav_place;
         let grouped_page = page.grouped_page(tag, expanded, children, components, *span);
         let expanded = grouped_page.as_deref().unwrap_or(expanded);

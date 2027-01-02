@@ -3,11 +3,15 @@
 use super::*;
 use crate::components_admit_sites::{holding, may_scroll};
 use contract_syntax::Component;
+use std::cell::OnceCell;
 use std::collections::BTreeSet;
 use std::rc::Rc;
 
 /// The rows of a style by its name.
 type Styles<'a> = dyn Fn(&str) -> Option<&'a [Attr]> + 'a;
+
+/// The components of a file that hold a scroller, found at the first call that a route asks about.
+pub(crate) type Scrolling<'a> = OnceCell<BTreeSet<&'a str>>;
 
 /// Where an element sits relative to a navigation root (LLP 1038 D6, LLP
 /// 1075.003 §3.7). Every host finds a root's routes among its own children
@@ -151,12 +155,12 @@ impl NavPlace {
     /// the role its own way (`systemGroupedBackground` on iOS). `None` where
     /// this is no route, or the route's scroll is anything else or cannot be
     /// told.
-    pub(crate) fn grouped_page(
+    pub(crate) fn grouped_page<'f>(
         &self,
         tag: &str,
         attrs: &[Attr],
         children: &[Node],
-        components: (&[Component], &Styles<'_>),
+        components: (&'f [Component], &Styles<'_>, &Scrolling<'f>),
         span: Span,
     ) -> Option<Vec<Attr>> {
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
@@ -802,28 +806,27 @@ fn still_on_y(tag: &str, attrs: &[Attr]) -> bool {
 /// name or id, a class or a computed row on a box that may scroll): the
 /// platform's default is then not supplied, as a doubt is never the author's
 /// loss.
-fn scrolls_a_grouped_list<'n, 's: 'n>(
+fn scrolls_a_grouped_list<'n, 's: 'n, 'f: 'n>(
     tag: &'n str,
     attrs: &'n [Attr],
     children: &'n [Node],
-    (components, style): (&'n [Component], &'n Styles<'s>),
+    (components, style, scrolling): (&'f [Component], &'n Styles<'s>, &'n Scrolling<'f>),
 ) -> bool {
     /// What a shared body draws at its `children`, and what its caller draws at its own.
     struct Fill<'a>(&'a [Node], Supplied<'a>);
     type Supplied<'a> = Option<Rc<Fill<'a>>>;
     type El<'a> = (&'a str, &'a [Attr], &'a [Node], Supplied<'a>);
-    struct Calls<'a, 's> {
-        components: &'a [Component],
-        /// Those that hold a scroller.
-        scrolling: BTreeSet<&'a str>,
+    struct Calls<'a, 's, 'f> {
+        components: &'f [Component],
+        scrolling: &'a Scrolling<'f>,
         style: &'a Styles<'s>,
     }
     // The elements `nodes` hold, through `if`, `for`, `match` and shared calls but not
     // through an element, in order. A call without a scroller cannot be the one that scrolls.
-    fn level<'a>(
+    fn level<'a, 'f: 'a>(
         nodes: &'a [Node],
         supplied: &Supplied<'a>,
-        calls: &Calls<'a, '_>,
+        calls: &Calls<'a, '_, 'f>,
         out: &mut Vec<El<'a>>,
     ) {
         for node in nodes {
@@ -835,7 +838,12 @@ fn scrolls_a_grouped_list<'n, 's: 'n>(
                     ..
                 } => out.push((tag, attrs, children, supplied.clone())),
                 Node::Use { name, children, .. } => {
-                    let holds = |name: &String| calls.scrolling.contains(name.as_str());
+                    let scrolling = calls.scrolling.get_or_init(|| {
+                        holding(calls.components, |c| {
+                            Node::walk(&c.view).any(|n| may_scroll(n, calls.style))
+                        })
+                    });
+                    let holds = |name: &String| scrolling.contains(name.as_str());
                     let called = calls.components.iter().find(|c| c.name == *name);
                     let scrolls = holds(name)
                         || Node::walk(children).any(|n| match n {
@@ -861,9 +869,6 @@ fn scrolls_a_grouped_list<'n, 's: 'n>(
             }
         }
     }
-    let scrolling = holding(components, |c| {
-        Node::walk(&c.view).any(|n| may_scroll(n, style))
-    });
     let calls = Calls {
         components,
         scrolling,
