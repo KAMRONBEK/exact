@@ -517,7 +517,7 @@ pub fn handler_arity_message(
     }
     let hint = match event {
         "close" if !params.is_empty() => {
-            ". To learn which button closed the dialog, use dialog `bind` and give the button a `value`"
+            ". For a dialog without `bind`, use `action finish(choice: string)` to receive the closing button’s `value`. With `bind`, use an optional parameter such as `choice: string?`"
         }
         _ => "",
     };

@@ -208,7 +208,9 @@ impl Bindings<'_> {
                 ),
             ));
         }
-        let Some(Expr::Str(id, _)) = attrs.iter().find(|a| a.name == "id").map(|a| &a.value) else {
+        let Some(target @ Expr::Str(id, _)) =
+            attrs.iter().find(|a| a.name == "id").map(|a| &a.value)
+        else {
             return Err(bind_error(
                 span,
                 "Give the dialog with `bind` a literal `id`.",
@@ -227,7 +229,7 @@ impl Bindings<'_> {
                 "Use a separate state for each dialog `bind`.",
             ));
         }
-        let choice = self.dialog_choice(attrs, slot, id, children)?;
+        let choice = self.dialog_choice(attrs, slot, target, children)?;
         let current = Expr::Ident(slot.clone(), span);
         let next = Expr::Ident(Expr::BIND_PARAM.into(), span);
         let different =
@@ -317,13 +319,82 @@ impl Bindings<'_> {
         Ok(())
     }
 
+    fn invoker_choice(
+        &mut self,
+        attrs: &mut [Attr],
+        children: &mut [Node],
+    ) -> Result<(), SyntaxError> {
+        let Some(close) = attrs.iter().position(|a| a.name == "close") else {
+            return Ok(());
+        };
+        let Expr::Ident(action, span) = &attrs[close].value else {
+            return Ok(());
+        };
+        let Some([(ty, param)]) = self.actions.get(action).map(Vec::as_slice) else {
+            return Ok(());
+        };
+        if attrs.iter().any(|a| a.name == "popover") {
+            return Ok(());
+        }
+        if ty
+            .as_ref()
+            .is_some_and(|ty| !matches!(ty, TypeExpr::Named(name, _) if name == "string"))
+        {
+            return Err(bind_error(*param,
+                "Without `bind`, declare `action finish(choice: string)` or remove the parameter. For an optional choice such as `choice: Choice?`, use dialog `bind`."));
+        }
+        let span = *span;
+        let mut buttons = Vec::new();
+        if let Some(id) = attrs.iter().find(|a| a.name == "id") {
+            closing_values(children, &id.value, &mut buttons)?;
+        }
+        let empty = Expr::Str(String::new(), span);
+        if buttons.is_empty() {
+            attrs[close].value = Expr::Call(action.clone(), vec![empty].into(), span);
+            return Ok(());
+        }
+        let state = format!(
+            "{}@{}",
+            super::BOUND_DIALOG_VALUE,
+            self.generated_states.len()
+        );
+        self.choice_buttons(
+            buttons,
+            &state,
+            TypeExpr::Named("string".into(), span),
+            empty.clone(),
+        );
+        let body = vec![
+            Stmt::Command {
+                name: action.clone(),
+                args: vec![Expr::Ident(state.clone(), span)],
+                span,
+            },
+            Stmt::Assign {
+                target: state,
+                expr: empty,
+                span,
+            },
+        ];
+        let name = format!("@__invoker_close_{}", self.generated.len());
+        self.generated.push(crate::Action {
+            name: name.clone(),
+            params: vec![],
+            requires: vec![],
+            body,
+            span,
+        });
+        attrs[close].value = Expr::Ident(name, span);
+        Ok(())
+    }
+
     /// The state that carries the `value` of the button that closes the dialog to its `close`
     /// action. `None` when no button has one.
     fn dialog_choice(
         &mut self,
         attrs: &[Attr],
         slot: &str,
-        id: &str,
+        id: &Expr,
         children: &mut [Node],
     ) -> Result<Option<String>, SyntaxError> {
         let close = attrs.iter().find(|a| a.name == "close");
@@ -346,11 +417,9 @@ impl Bindings<'_> {
             return match ty {
                 Some((_, span)) => Err(bind_error(
                     span,
-                    format!(
-                    "The close action of a dialog takes the `value` of the button that closed it. \
+                    "The close action of a dialog with `bind` takes the `value` of the button that closed it. \
                      Remove the parameter, or give a button in this dialog a `value` beside \
-                     `commandfor=\"{id}\" command=\"close\"`."
-                ),
+                     `commandfor` and `command=\"close\"`.",
                 )),
                 None => Ok(None),
             };
@@ -368,30 +437,48 @@ impl Bindings<'_> {
             Some((Some(_), span)) => {
                 return Err(bind_error(
                     span,
-                    "Declare this parameter as optional, such as `choice: string?`, or \
+                    "With dialog `bind`, declare this parameter as optional, such as `choice: string?`, or \
                      `action(string?)` in a prop. It is `none` when Cancel, Escape or an action \
                      closes the dialog.",
                 ))
             }
             _ => TypeExpr::Option(Box::new(TypeExpr::Named("string".into(), first)), first),
         };
-        let TypeExpr::Option(item, _) = &ty else {
-            unreachable!("an optional type")
-        };
         let state = format!("{}{slot}", super::BOUND_DIALOG_VALUE);
+        self.choice_buttons(buttons, &state, ty, Expr::None(first));
+        Ok(Some(state))
+    }
+
+    fn choice_buttons(
+        &mut self,
+        buttons: Vec<&mut Attr>,
+        state: &str,
+        ty: TypeExpr,
+        initial: Expr,
+    ) {
+        let first = buttons[0].span;
+        let item = match &ty {
+            TypeExpr::Option(item, _) => item.as_ref(),
+            _ => &ty,
+        };
         let param = crate::Param {
             name: Expr::BIND_PARAM.into(),
-            ty: Some((**item).clone()),
+            ty: Some(item.clone()),
             span: first,
         };
-        let chosen = Expr::Some(Box::new(Expr::Ident(param.name.clone(), first)), first);
+        let chosen = Expr::Ident(param.name.clone(), first);
+        let chosen = if matches!(ty, TypeExpr::Option(..)) {
+            Expr::Some(Box::new(chosen), first)
+        } else {
+            chosen
+        };
         let choose = format!("{state}@set");
         self.generated.push(crate::Action {
             name: choose.clone(),
             params: vec![param],
             requires: vec![],
             body: vec![Stmt::Assign {
-                target: state.clone(),
+                target: state.into(),
                 expr: chosen,
                 span: first,
             }],
@@ -403,11 +490,10 @@ impl Bindings<'_> {
             value.value = Expr::Call(choose.clone(), vec![given].into(), value.span);
         }
         self.generated_states.push(crate::Binding {
-            name: state.clone(),
-            expr: Expr::Typed(Box::new(Expr::None(first)), ty, first),
+            name: state.into(),
+            expr: Expr::Typed(Box::new(initial), ty, first),
             span: first,
         });
-        Ok(Some(state))
     }
 
     fn decimal_target(&self, tag: &str, attrs: &[Attr], pos: usize) -> bool {
@@ -822,6 +908,8 @@ impl Bindings<'_> {
                             });
                             self.expand(attrs, pos, prop, event, ty.as_ref())?;
                         }
+                    } else if tag == "dialog" {
+                        self.invoker_choice(attrs, children)?;
                     }
                     if dates {
                         // ISO day keys contain no commas. Keep the existing scene text column.
@@ -900,10 +988,25 @@ impl Bindings<'_> {
     }
 }
 
+fn same_target(a: &Expr, b: &Expr) -> bool {
+    use crate::TemplatePart;
+    match (a, b) {
+        (Expr::Template(a, _), Expr::Template(b, _)) => {
+            a.len() == b.len()
+                && a.iter().zip(b).all(|pair| match pair {
+                    (TemplatePart::Text(a), TemplatePart::Text(b)) => a == b,
+                    (TemplatePart::Expr(a), TemplatePart::Expr(b)) => crate::same::same(a, b),
+                    _ => false,
+                })
+        }
+        _ => crate::same::same(a, b),
+    }
+}
+
 /// The `value` of each button under `nodes` that closes the dialog `id`.
 fn closing_values<'n>(
     nodes: &'n mut [Node],
-    id: &str,
+    id: &Expr,
     found: &mut Vec<&'n mut Attr>,
 ) -> Result<(), SyntaxError> {
     let is = |attrs: &[Attr], name: &str, word: &str| {
@@ -912,7 +1015,7 @@ fn closing_values<'n>(
     };
     for node in nodes {
         if !matches!(node, Node::Element { tag, attrs, .. }
-            if tag == "button" && is(attrs, "commandfor", id))
+            if tag == "button" && attrs.iter().any(|a| a.name == "commandfor" && same_target(&a.value, id)))
         {
             for (list, _) in node.scoped_child_lists_mut() {
                 closing_values(list, id, found)?;

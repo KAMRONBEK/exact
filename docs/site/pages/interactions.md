@@ -2949,6 +2949,24 @@ component App:
 
 ### Confirm before removing a row
 
+If you only need the button the person chose, open the dialog with `command="show-modal"` and leave out `bind`. Give its `close` action one `string` parameter. A button inside the dialog with `command="close"` passes its `value`. Use the same ID for `commandfor` and the dialog.
+
+```contract
+component App:
+  state result = ""
+  action finish(choice: string):
+    result = choice
+  view:
+    column:
+      text result
+      button "Ask" commandfor="d" command="show-modal"
+      dialog id="d" close=finish aria-label="Confirm" closedby="any":
+        button "Archive" commandfor="d" command="close" value="archive"
+        button "Cancel" commandfor="d" command="close"
+```
+
+Cancel, Escape, Back, a press outside that dismisses the dialog and `close("d")` all pass `""`, even after an earlier Archive. Give the action no parameters if you only need to know that the dialog closed.
+
 Bind one `dialog` to an optional item. Put it beside the container of repeated rows so removing a row keeps the dialog mounted. Both can be on a page or in an `if`, and a row can be a component that gets `ask` as a prop. Setting `pending = some(id)` opens the dialog. Its title and its close action read the same ID even if the selection changes.
 
 ```contract
@@ -2974,7 +2992,7 @@ component Orders:
 
 When the dialog closes, including on Cancel or Escape, Exact clears `pending` and runs `finish` in one turn. `finish` still reads the opening item. If that order is already gone, the filter removes nothing. Calling `preventDefault()` in a `cancel` action keeps the dialog open and preserves `pending`.
 
-The `value` of the button that closed the dialog is the argument of `finish`. With several buttons, such as Archive and Always Archive, give each its own `value`. The parameter is optional: Cancel, Escape and `close("remove")` pass `none`. To let `exact check` catch a misspelled value, declare `enum Choice = *"once" | "always"` and `choice: Choice?`. A `value` needs `command="close"` and takes the place of `press`. A dialog without `bind` passes none.
+The `value` of the button that closed the dialog is the argument of `finish`. With several buttons, such as Archive and Always Archive, give each its own `value`. The parameter is optional: Cancel, Escape and `close("remove")` pass `none`. To let `exact check` catch a misspelled value, declare `enum Choice = *"once" | "always"` and `choice: Choice?`. A `value` needs `command="close"` and takes the place of `press`.
 
 Assigning a different item closes the first dialog and opens a fresh one, which starts without a value. `finish` can also assign a different item to ask a second question. An action can assign `pending` once, and `pending` cannot use `persist`.
 

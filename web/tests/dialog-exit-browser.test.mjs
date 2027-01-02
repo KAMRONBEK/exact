@@ -698,3 +698,26 @@ component Person(label: string, person: string, ask: action(string)):
       }
     }
   });
+
+published('an invoker dialog gives its choice once', 'invoker-choice', `component App:
+  state log = ""
+  action finish(choice: string):
+    log = log + choice + ";"
+  view:
+    column:
+      text log testId="log"
+      button "Ask" commandfor="d" command="show-modal"
+      dialog id="d" close=finish closedby="any" aria-label="Confirm" width=260 height=180:
+        button "Archive" commandfor="d" command="close" value="archive"
+        button "Cancel" commandfor="d" command="close"
+`, '/', async page => {
+  let log = '';
+  for (const end of ['Archive', 'Escape', 'Archive', 'Cancel', 'Archive', 'outside']) {
+    await press(page, 'Ask');
+    if (end === 'Escape') await page.keyboard.press(end);
+    else if (end === 'outside') await page.mouse.click(4, 4);
+    else await press(page, end);
+    log += end === 'Archive' ? 'archive;' : ';';
+    await page.waitForFunction(value => document.querySelector('[data-testid="log"]').textContent === value, log);
+  }
+});

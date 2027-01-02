@@ -676,3 +676,35 @@ fn seeded_local_view_fixtures_check_the_file_and_its_declarations() {
         load().unwrap();
     }
 }
+
+#[test]
+fn a_dialog_choice_ends_with_the_opening_in_its_row() {
+    let app = r#"component App:
+  state log = ""
+  action finish(choice: string):
+    log = log + choice + ";"
+    if choice == "archive-1":
+      showModal("next")
+  view:
+    column:
+      for n in range(2) key=n:
+        column:
+          button "Ask" commandfor=`ask-${n}` command="show-modal" testId=`open-${n}`
+          dialog id=`ask-${n}` aria-label="Confirm" close=finish:
+            button "Archive" commandfor=`ask-${n}` command="close" value=`archive-${n}` testId=`yes-${n}`
+            button "Cancel" commandfor=`ask-${n}` command="close" testId=`cancel-${n}`
+      dialog id="next" close=finish aria-label="Again?":
+        button "Always" commandfor="next" command="close" value="always"
+"#;
+    let steps = r#"  tap "open-1"
+  tap "yes-1"
+  tap "Always"
+  tap "open-1"
+  back
+  tap "open-0"
+  tap "yes-0"
+  tap "open-0"
+  tap "cancel-0"
+"#;
+    assert_eq!(pressed(app, steps), "archive-1;always;;archive-0;;");
+}
