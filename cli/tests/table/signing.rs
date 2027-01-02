@@ -320,7 +320,7 @@ fn a_release_signed_before_a_renewal_still_warns() {
     }
 }
 
-/// A signed Android release for each of the steps that a test asks for.
+/// A release stream for checking, signing and staging updates.
 struct Feed {
     dir: Scratch,
     digest: String,
@@ -765,4 +765,161 @@ fn a_refused_renewal_names_a_help_command_that_runs_as_typed() {
         "{fix}"
     );
     assert_eq!(run(help, &[]).0.verdict, Verdict::Pass);
+}
+
+#[test]
+fn an_old_tab_bar_takes_text_without_a_new_reader() {
+    tab_update(false, true);
+    tab_update(false, false);
+}
+
+#[test]
+fn an_old_tab_bar_refuses_a_replacement_icon_by_name() {
+    tab_update(true, true);
+}
+
+fn tab_update(replace: bool, page_reader: bool) {
+    use exact_delivery::{
+        encode_hex,
+        prepare::{IOS_PICTURES, IOS_RELEASE_ICONS},
+    };
+    use mobile::common::blob;
+    use std::fs;
+
+    let source = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    row role="tablist":
+      button role="tab" press=pick("home"):
+        image "assets/mark.png" alt=""
+        text "Home"
+      button role="tab" press=pick("saved"):
+        image "symbol:star" alt=""
+        text "Saved"
+"#;
+    let old = contract::compile(source).unwrap().encode();
+    let new = contract::compile(&source.replace("Saved", "Bookmarks")).unwrap();
+    let built = exact_apple_tool::build::delivery::ios_needs(&new);
+    let new = new.encode();
+    let mut shipped = built.clone();
+    assert!(shipped.remove(IOS_RELEASE_ICONS));
+    if !page_reader {
+        assert!(shipped.remove(IOS_PICTURES));
+    }
+    let config = serde_json::json!({
+        "domain":"example.app", "channel":"stable", "origin":"https://updates.example/live/ios.json",
+        "target":"ios-arm64", "runtime_abi":1, "plan_format":7, "schema_version":1,
+        "linked_capabilities": shipped
+    }).to_string();
+    let feed = Feed {
+        dir: Scratch::new(&[
+            ("config.json", config.as_bytes()),
+            ("fleet.json", br#"[{"route":"ios","bootstrap":"shipped.json","recovery":"prior/update.json"}]"#),
+            ("set.json", br#"{"fleet":"fleet.json","changes":[{"route":"ios","candidate":"next/update.json"}],"exclude":[]}"#)
+        ]),
+        digest: String::new(),
+    };
+    feed.pass("keys config.json --out private");
+    feed.copy("private/delivery.json", "shipped.json");
+    let root = &feed.dir.0;
+    let state = br#"{"collections":{},"byte_store":{"min_reader_version":1,"written_version":1},"game_save":null}"#;
+    let prepare = |folder: &str,
+                   plan: &[u8],
+                   caps: &std::collections::BTreeSet<String>,
+                   icon: bool| {
+        let dir = root.join(folder);
+        fs::create_dir_all(dir.join("blobs")).unwrap();
+        let mut assets = serde_json::json!({});
+        let mut put = |name: &str, bytes: &[u8]| {
+            let file = blob(bytes);
+            fs::write(dir.join("blobs").join(encode_hex(file.sha256)), bytes).unwrap();
+            assets[name] = serde_json::json!(file);
+        };
+        put("evolution.json", state);
+        put("hello.plan", plan);
+        if icon {
+            put("assets/mark.png", b"blue");
+        }
+        let manifest = serde_json::json!({
+            "target":"ios-arm64","runtime_abi":1,"plan_format":7,"grants":[],
+            "linked_capabilities":caps,"schema":{"min_read":1,"max_read":1,"writes":1},"assets":assets
+        }).to_string();
+        fs::write(dir.join("manifest.json"), &manifest).unwrap();
+        format!("{:x}", Sha256::digest(&manifest))
+    };
+    let sign = |folder: &str, build: &str, digest: &str| {
+        feed.pass(&format!("sign {folder}/manifest.json --keys private/release --bootstrap {build}.json --sha256 {digest} --commit r"));
+    };
+    sign("prior", "shipped", &prepare("prior", &old, &shipped, false));
+    let pair = "--bootstrap shipped.json --recovery prior/update.json --candidate next";
+    #[cfg(unix)]
+    let set = "push --set set.json --out origin";
+    let digest = prepare("next", &new, &built, replace);
+    if replace {
+        let mut boot: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("shipped.json")).unwrap()).unwrap();
+        boot["linked_capabilities"] = serde_json::json!(built);
+        fs::write(root.join("new.json"), boot.to_string()).unwrap();
+        sign("next", "new", &digest);
+        for command in [
+            format!("push --check {pair}/manifest.json"),
+            format!("push --stage {pair}/update.json --expect {digest} --out stage"),
+            #[cfg(unix)]
+            format!("{set} --check"),
+            #[cfg(unix)]
+            format!("{set} --publish --expect {digest}"),
+        ] {
+            let out = feed.run(&command);
+            assert_eq!(out.verdict, Verdict::Findings, "{command}");
+            let message = &out.findings[0].message;
+            assert!(
+                message.contains("assets/mark.png") && message.contains(IOS_RELEASE_ICONS),
+                "{command}: {message}"
+            );
+        }
+        return;
+    }
+    // Checking and signing again helps only if the picture reader is all that is missing.
+    for (other, advised) in [(None, true), (Some("host.ios.v1.other"), false)] {
+        let mut listed = built.clone();
+        listed.extend(other.map(String::from));
+        let digest = prepare("next", &new, &listed, false);
+        let mut boot: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("shipped.json")).unwrap()).unwrap();
+        boot["linked_capabilities"] = serde_json::json!(listed);
+        fs::write(root.join("new.json"), boot.to_string()).unwrap();
+        sign("next", "new", &digest);
+        let out = feed.run(&format!(
+            "push --stage {pair}/update.json --expect {digest} --out stage"
+        ));
+        fs::remove_file(root.join("next/update.json")).unwrap();
+        assert_eq!(out.verdict, Verdict::Findings);
+        let message = &out.findings[0].message;
+        assert_eq!(message.contains("exact push --check"), advised, "{message}");
+        assert!(
+            message.contains(other.unwrap_or("host.ios.v1.")),
+            "{message}"
+        );
+    }
+    prepare("next", &new, &built, false);
+    let receipt = feed.check("prior", "next");
+    sign(
+        "next",
+        "shipped",
+        receipt.result["manifest_sha256"].as_str().unwrap(),
+    );
+    let expect = receipt.result["comparison"].as_str().unwrap();
+    feed.pass(&format!(
+        "push --stage {pair}/update.json --expect {expect} --out stage"
+    ));
+    #[cfg(unix)]
+    {
+        let receipt = feed.pass(&format!("{set} --check"));
+        let expected = receipt.result["comparison"].as_str().unwrap();
+        feed.pass(&format!("{set} --publish --expect {expected}"));
+    }
 }

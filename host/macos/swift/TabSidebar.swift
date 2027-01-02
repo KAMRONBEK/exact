@@ -1,5 +1,9 @@
 import AppKit
 
+@inline(__always) private func macReleasePicture(_: some StringProtocol)
+  -> (() throws -> (Data, CGFloat)?)?
+{ nil }
+
 /// The tabs of the root `tablist` as the sidebar of a window. The app owns the selection: a click
 /// or an arrow key presses the tab, and the list shows the tab that the app publishes.
 @MainActor
@@ -190,9 +194,10 @@ class MacTabSidebar: NSSplitViewController, NSOutlineViewDataSource,
         ?? NSImage(systemSymbolName: name, accessibilityDescription: nil)
     }
     guard
-      let image = Bundle.main.resourceURL.flatMap({
-        NSImage(contentsOf: $0.appendingPathComponent(name))
-      }), image.size.width > 0, image.size.height > 0
+      let image = try? macReleasePicture(name)?().map({ NSImage(data: $0.0) })
+        ?? Bundle.main.resourceURL.flatMap({
+          NSImage(contentsOf: $0.appendingPathComponent(name))
+        }), image.size.width > 0, image.size.height > 0
     else { return nil }
     let fit = 16 / max(image.size.width, image.size.height)
     image.size = NSSize(width: image.size.width * fit, height: image.size.height * fit)

@@ -18,16 +18,37 @@ pub(super) fn check_files(app: &DeliveryBootstrap, manifest: &BundleManifest) ->
     crate::check_mac_files(&app.linked_capabilities, manifest).map_err(invalid)
 }
 
+fn picture(name: &str) -> bool {
+    name.starts_with("assets/") || name.starts_with("ExactImages/assets/")
+}
+
+/// The Mac builder includes only pictures under these paths, even for
+/// extensionless names. Direct callers must meet the same condition.
+fn check_pictures(installed: &DeliveryBootstrap, manifest: &BundleManifest) -> Result<bool> {
+    let Some(name) = manifest.assets.keys().find(|name| picture(name)) else {
+        return Ok(false);
+    };
+    if !installed.linked_capabilities.contains(MAC_PICTURES)
+        || !manifest.linked_capabilities.contains(MAC_PICTURES)
+    {
+        return Err(invalid(format!(
+            "The update brings {name}. Ship a Mac build with {MAC_PICTURES}."
+        )));
+    }
+    Ok(true)
+}
+
 /// The bundle of an update built in `resources`. `roots` leads on from the root of `installed`.
 pub fn mac_manifest(
     installed: &DeliveryBootstrap,
+    shipped: &Path,
     resources: &Path,
     roots: &RootList,
 ) -> Result<BundleManifest> {
     // Only grants and linked features can differ. The envelope checks both as subsets.
     let mut build = mac_build(&resources.join("delivery.json"))?;
     let v = build.schema_version;
-    let manifest = BundleManifest {
+    let mut manifest = BundleManifest {
         target: build.target.clone(),
         runtime_abi: build.runtime_abi,
         plan_format: build.plan_format,
@@ -44,6 +65,15 @@ pub fn mac_manifest(
         assets: serde_json::from_slice(&input(&resources.join("delivery-assets.json"))?)?,
         plan_requirements: None,
     };
+    validated_blobs(&manifest.assets)?;
+    if !installed.linked_capabilities.contains(MAC_PICTURES) {
+        manifest
+            .assets
+            .retain(|name, blob| !picture(name) || !bundled_picture(shipped, name, *blob));
+    }
+    if !check_pictures(installed, &manifest)? {
+        manifest.linked_capabilities.remove(MAC_PICTURES);
+    }
     if let Err(error) = check_envelope(&manifest, &configuration(installed).envelope) {
         if !matches!(&error, Error::Envelope(reason) if reason.starts_with("capability ")) {
             return Err(error);
@@ -87,6 +117,7 @@ pub fn mac_manifest(
     for (name, blob) in &manifest.assets {
         if name != mac_plan_name(&installed.linked_capabilities)
             && !matches!(name.as_str(), VECTORS | "app.ibc")
+            && !picture(name)
         {
             return Err(invalid(format!("unexpected Mac update asset {name}")));
         }
@@ -182,13 +213,14 @@ fn saved_states(
     needs: PlanNeeds,
     roots: &RootList,
 ) -> Result<(String, Option<(u64, String)>)> {
+    check_pictures(installed, candidate.0)?;
     (needs.installed)(
         candidate.0,
         (shipped, false),
         ("plan.bin", candidate.1),
         None,
         None,
-        &|_| Ok(Vec::new()),
+        &|_| Err("Mac picture files must be listed by the build.".into()),
     )
     .map_err(invalid)?;
     let mut newest = None;

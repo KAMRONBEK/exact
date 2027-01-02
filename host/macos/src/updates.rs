@@ -295,6 +295,21 @@ pub(super) fn emit_checks(
     header: &mut String,
     swift: &mut String,
 ) {
+    if delivery && selected.release_pictures {
+        swift.push_str(
+            r#"
+func macReleasePicture(_ name: String) -> (() throws -> (Data, CGFloat)?)? {
+  MainActor.assumeIsolated {
+    guard let app = NSApp.delegate as? ExactMacAppDelegate else { return nil }
+    return DeliveryHost.attached(to: app)?.pictureReader(name)
+  }
+}
+func releaseIcon(_: AnyObject, _ name: String) throws -> Data? {
+  try macReleasePicture(name)?()?.0
+}
+"#,
+        );
+    }
     let relaunch = delivery && selected.archive_plan.mac_relaunch;
     crate::links_window::emit_window_records(selected, relaunch, header, swift);
     if relaunch {

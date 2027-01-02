@@ -621,6 +621,7 @@ fn bundle_records_the_plan_digest_only_for_delivery_apps() {
         b"envelope",
         None,
         None,
+        None,
     )
     .unwrap();
     let assets: BTreeMap<String, exact_delivery::Blob> =
@@ -1376,7 +1377,7 @@ fn a_release_brings_every_file_that_a_plan_points_into() {
     let mut delivered = std::collections::BTreeSet::new();
     for plan in ["hello.plan", "origin.plan", "plan.bin"] {
         let (ibc, exls) = (Some(&b"code"[..]), Some(&b"requests"[..]));
-        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls).unwrap();
+        record(bundle.path(), Some(b"{}"), plan, b"plan", ibc, exls, None).unwrap();
         let assets = fs::read(bundle.path().join("delivery-assets.json")).unwrap();
         let assets: BTreeMap<String, exact_delivery::Blob> =
             serde_json::from_slice(&assets).unwrap();

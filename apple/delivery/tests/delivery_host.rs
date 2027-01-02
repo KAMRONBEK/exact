@@ -184,6 +184,10 @@ fn build_release(
     add("app.plan", plan_bytes);
     add("plan.bin", plan_bytes);
     if plan_bytes == b"swift-v2" {
+        add(
+            "assets/icon.png",
+            include_bytes!("../../tool/tests/navigation/panes/assets/mark.png"),
+        );
         add("ExactImages/assets/star.svg.png", b"one");
         add("ExactImages/assets/star.svg.3x.png", b"three");
         add("ExactImages/assets/moon.svg.png", b"one");

@@ -176,12 +176,27 @@ pub(crate) fn sign(
     fs::File::open(path)?
         .take(limit as u64 + 1)
         .read_to_string(&mut manifest)?;
-    if manifest.len() > limit || sha256_hex(manifest.as_bytes()) != digest {
-        return Err(
-            "manifest exceeds the metadata bound or differs from the approved digest".into(),
-        );
+    let mismatch = "manifest exceeds the metadata bound or differs from the approved digest";
+    if manifest.len() > limit {
+        return Err(mismatch.into());
     }
-    let signed = sign_manifest(dir, &fs::read(bootstrap)?, manifest, seq, commit, now, None)?;
+    let bootstrap = fs::read(bootstrap)?;
+    if sha256_hex(manifest.as_bytes()) != digest {
+        // A check for an older binary can omit unused picture readers.
+        let (app, _) = DeliveryBootstrap::parse_for_launch(&bootstrap)?;
+        let mut candidate: BundleManifest = serde_json::from_str(&manifest)?;
+        if !exact_delivery::prepare::retain_picture_readers(
+            &app,
+            &mut candidate.linked_capabilities,
+        ) {
+            return Err(mismatch.into());
+        }
+        manifest = serde_json::to_string(&candidate)?;
+        if manifest.len() > limit || sha256_hex(manifest.as_bytes()) != digest {
+            return Err(mismatch.into());
+        }
+    }
+    let signed = sign_manifest(dir, &bootstrap, manifest, seq, commit, now, None)?;
     save(&path.with_file_name("update.json"), &signed.update)?;
     Ok(signed)
 }

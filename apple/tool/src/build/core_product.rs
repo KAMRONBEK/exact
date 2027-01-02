@@ -343,8 +343,7 @@ impl Selected {
                 || self.config.uikit.checkbox
                 || exact_core_plan::needs_popup(plan)
                 || super::button_metrics::sized(plan));
-        self.config.uikit.remote_tab_icons =
-            per_app && exact_core_link::native_tabs(plan, true).remote_icons;
+        self.config.uikit.remote_tab_icons = per_app && super::images::remote_tab_icons(plan);
         self.config.playback =
             crate::admit::playback(plan, manifest, per_app).map_err(|(_, message)| message)?;
         self.config.clipboard_writer = super::clipboard::select(plan, manifest, standalone)?;

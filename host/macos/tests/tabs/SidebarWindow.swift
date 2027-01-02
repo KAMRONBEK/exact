@@ -1,3 +1,10 @@
+// The fixture's release lists the tab picture while the directory exists.
+func macReleasePicture(_ name: String) -> (() throws -> (Data, CGFloat)?)? {
+  guard name == "assets/icons/review.png", FileManager.default.fileExists(atPath: "release")
+  else { return nil }
+  return { (try Data(contentsOf: URL(fileURLWithPath: "release/review.png")), 1) }
+}
+
 extension ExactMacAppDelegate {
   @MainActor func exerciseWindow() {
     applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
@@ -125,6 +132,20 @@ extension ExactMacAppDelegate {
     }
     let image = mark(1).image!
     expect(image.size == NSSize(width: 16, height: 8) && image.isTemplate, "\(image)")
+    func reviewIcon() -> NSImage? {
+      let cell = sidebar.outlineView(list, viewFor: nil, item: list.item(atRow: 1)!)
+      return (cell as? NSTableCellView)?.imageView?.image
+    }
+    let folder = URL(fileURLWithPath: "release")
+    try! FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    expect(reviewIcon() == nil, "a failed read showed the bundled tab picture")
+    let stripe = NSImage(size: NSSize(width: 4, height: 16), flipped: false) { _ in true }
+    try! stripe.tiffRepresentation!.write(to: folder.appendingPathComponent("review.png"))
+    let updated = reviewIcon()
+    expect(
+      updated?.size == NSSize(width: 4, height: 16) && updated?.isTemplate == true,
+      "stale release tab picture")
+    try! FileManager.default.removeItem(at: folder)
     let (shown, other, off) = (colour(0), colour(1), colour(2))
     test.click(1)
     test.shows(1, "review", narrow, "the tab with an image")

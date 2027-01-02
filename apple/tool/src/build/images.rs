@@ -229,72 +229,268 @@ pub fn uses_images(plan: &exact_plan::Plan) -> bool {
         || exact_core_plan::native_tables::video_poster(plan)
 }
 
-/// Closed sources select their own files. Only an open source needs a format check.
-#[derive(Default)]
-pub(super) struct PagePictures {
-    names: std::collections::BTreeSet<String>,
-    computed: bool,
+pub fn uses_release_pictures(plan: &exact_plan::Plan) -> bool {
+    page_pictures(plan).needed()
 }
 
-pub(super) fn page_pictures(plan: &exact_plan::Plan) -> PagePictures {
-    use exact_schema::PropId;
-    let mut pictures = PagePictures::default();
-    for binding in plan.bindings.iter() {
-        if binding.is_prop(PropId::AtomFaces) {
-            pictures.computed = true;
-        }
-        if ![
-            PropId::ImageSource,
-            PropId::ImagePlaceholder,
-            PropId::Poster,
-        ]
-        .iter()
-        .any(|&id| binding.is_prop(id))
-        {
-            continue;
-        }
-        let closed = exact_core_plan::closed_string_words(plan, &binding, |source| {
-            let path = source
-                .split('/')
-                .filter(|part| !matches!(*part, "" | "."))
-                .collect::<Vec<_>>()
-                .join("/");
-            if !path.starts_with("assets/") || path.split('/').any(|part| part == "..") {
-                return;
+pub(super) use exact_delivery::prepare::IOS_PICTURES as PICTURES;
+const READERS: [(&str, fn(&exact_plan::Plan) -> Pictures); 2] = [
+    (PICTURES, page_pictures),
+    (exact_delivery::prepare::IOS_RELEASE_ICONS, icon_pictures),
+];
+
+pub(super) fn picture_readers(
+    plan: &exact_plan::Plan,
+    include: bool,
+) -> impl Iterator<Item = String> + '_ {
+    READERS
+        .into_iter()
+        .filter_map(move |(name, sources)| (include && sources(plan).needed()).then(|| name.into()))
+}
+
+pub fn check_pictures(
+    plan: &exact_plan::Plan,
+    manifest: &exact_delivery::BundleManifest,
+    prefix: &exact_delivery::prepare::AssetPrefix<'_>,
+) -> std::result::Result<(), String> {
+    use exact_delivery::prepare::{MAC_PICTURES, MAC_TARGET};
+    let mac = [(
+        MAC_PICTURES,
+        page_pictures as fn(&exact_plan::Plan) -> Pictures,
+    )];
+    let (host, readers) = if manifest.target == MAC_TARGET {
+        ("Mac", mac.as_slice())
+    } else {
+        ("iOS", READERS.as_slice())
+    };
+    for &(cap, sources) in readers {
+        if !manifest.linked_capabilities.contains(cap) {
+            if let Some(name) = sources(plan).supplied(manifest, prefix)? {
+                return Err(format!("The update brings {name}. Both the installed {host} build and the update need {cap}. Ship a build with the release picture reader."));
             }
-            if path.to_ascii_lowercase().ends_with(".svg") {
-                for suffix in [".3x.png", ".png"] {
-                    pictures.names.insert(format!("ExactImages/{path}{suffix}"));
+        }
+    }
+    Ok(())
+}
+
+/// Closed sources select their own files. Only an open source needs a format check.
+#[derive(Default)]
+struct Pictures {
+    names: std::collections::BTreeSet<String>,
+    prefixes: std::collections::BTreeSet<String>,
+    tab_prefixes: std::collections::BTreeSet<String>,
+}
+
+fn picture_path(source: &str) -> String {
+    source
+        .split('/')
+        .filter(|part| !matches!(*part, "" | "."))
+        .collect::<Vec<_>>()
+        .join("/")
+}
+
+fn add_prefix(prefixes: &mut std::collections::BTreeSet<String>, start: &str) {
+    if "assets/".starts_with(start) || start.starts_with("assets/") {
+        prefixes.insert(start.to_owned());
+    }
+}
+
+fn page_pictures(plan: &exact_plan::Plan) -> Pictures {
+    let mut pictures = Pictures::default();
+    for node in plan.nodes.iter() {
+        for binding in exact_core_plan::node_bindings(plan, &node) {
+            contract::visit_image_source(plan, binding, node.arm, &|_| true, |s, prefix| {
+                let mut path = picture_path(s);
+                if prefix {
+                    if s.ends_with('/') && !path.is_empty() {
+                        path.push('/');
+                    }
+                    add_prefix(&mut pictures.prefixes, &path);
+                } else {
+                    pictures.add(&path);
                 }
-            }
-            pictures.names.insert(path);
-        });
-        pictures.computed |= !closed;
+            });
+        }
     }
     pictures
 }
 
-impl PagePictures {
-    pub(super) fn needed(&self) -> bool {
-        self.computed || !self.names.is_empty()
+fn icon_pictures(plan: &exact_plan::Plan) -> Pictures {
+    use exact_core_plan::native_tables::bundled_tab_icon;
+    let mut pictures = Pictures::default();
+    selection::visit_menu_pictures(plan, |binding, arm, calls| {
+        contract::visit_image_source(plan, binding, arm, calls, |s, prefix| {
+            if prefix {
+                add_prefix(&mut pictures.prefixes, s);
+            } else if !s.contains(['%', '\\']) && !s.split('/').any(|part| matches!(part, "" | "."))
+            {
+                pictures.add(s);
+            }
+        });
+    });
+    visit_tab_icons(plan, |s, prefix| {
+        if prefix {
+            add_prefix(&mut pictures.tab_prefixes, s);
+        } else if bundled_tab_icon(s) {
+            pictures.add(s);
+        }
+    });
+    pictures
+}
+
+/// Visits each whole icon of the native tabs, and the literal start of each open one.
+fn visit_tab_icons(plan: &exact_plan::Plan, mut visit: impl FnMut(&str, bool)) {
+    let mut cache = exact_core_plan::ComponentCache::default();
+    let mounts: exact_core_plan::Mounts = exact_core_plan::Mounts::new(plan, &mut cache);
+    mounts.visit_native_tab_icons(|binding, arm, source| match source {
+        Some(path) => visit(path, false),
+        None => contract::visit_image_source(plan, binding, arm, &|_| true, &mut visit),
+    });
+}
+
+/// An open icon needs the remote reader only if its literal start leaves room for an address.
+pub(super) fn remote_tab_icons(plan: &exact_plan::Plan) -> bool {
+    let mut remote = false;
+    visit_tab_icons(plan, |s, prefix| {
+        remote |= if prefix {
+            "https://".starts_with(s) || s.starts_with("https://")
+        } else {
+            exact_core_plan::native_tables::remote_tab_icon(s)
+        };
+    });
+    remote
+}
+
+impl Pictures {
+    fn add(&mut self, path: &str) {
+        if !path.starts_with("assets/") || path.split('/').any(|part| part == "..") {
+            return;
+        }
+        if path.to_ascii_lowercase().ends_with(".svg") {
+            for suffix in [".3x.png", ".png"] {
+                self.names.insert(format!("ExactImages/{path}{suffix}"));
+            }
+        }
+        self.names.insert(path.to_owned());
     }
 
-    pub(super) fn supplied<'a>(
+    fn needed(&self) -> bool {
+        !self.prefixes.is_empty() || !self.tab_prefixes.is_empty() || !self.names.is_empty()
+    }
+
+    fn selects<E>(
+        &self,
+        name: &str,
+        prefix: impl FnOnce() -> std::result::Result<Vec<u8>, E>,
+    ) -> std::result::Result<bool, E> {
+        let source = name.strip_prefix("ExactImages/").unwrap_or(name);
+        Ok(self.names.contains(name)
+            || self.tab_prefixes.iter().any(|p| name.starts_with(p))
+                && exact_core_plan::native_tables::bundled_tab_icon(name)
+            || self.prefixes.iter().any(|p| source.starts_with(p))
+                && (picture_name(name) || name.starts_with("assets/") && picture_bytes(&prefix()?)))
+    }
+
+    fn supplied<'a>(
         &self,
         manifest: &'a exact_delivery::BundleManifest,
         prefix: &exact_delivery::prepare::AssetPrefix<'_>,
     ) -> std::result::Result<Option<&'a str>, String> {
         for (name, blob) in &manifest.assets {
-            if self.names.contains(name)
-                || self.computed
-                    && (picture_name(name)
-                        || name.starts_with("assets/") && picture_bytes(&prefix(*blob)?))
-            {
+            if self.selects(name, || prefix(*blob))? {
                 return Ok(Some(name));
             }
         }
         Ok(None)
     }
+}
+
+/// Check source files only for readers missing from the archived executable.
+pub fn check_ios_source_pictures(
+    app: &Path,
+    plan: &exact_plan::Plan,
+    bundle: &Path,
+    installed: &exact_delivery::DeliveryBootstrap,
+) -> Result<()> {
+    let omitted = contract::Manifest::read(app)?.omitted_assets(app, "ios")?;
+    for (reader, select) in READERS {
+        if !installed.linked_capabilities.contains(reader) {
+            visit_files(app, select(plan), |name, blob| {
+                if !omitted.contains(name)
+                    && !exact_delivery::prepare::bundled_picture(bundle, name, blob)
+                {
+                    return Err(Failure::check(format!(
+                        "The update brings {name}. Ship an iOS build with {reader}."
+                    )));
+                }
+                Ok(())
+            })?;
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn record_pictures(
+    bundle: &Path,
+    plan: &exact_plan::Plan,
+    files: &mut BTreeMap<String, exact_delivery::Blob>,
+) -> Result<()> {
+    visit_files(bundle, page_pictures(plan), |name, blob| {
+        files.insert(name.into(), blob);
+        Ok(())
+    })
+}
+
+/// A plan and a manifest name files with `/` on every host.
+fn asset_name(path: &str, separator: char) -> String {
+    path.replace(separator, "/")
+}
+
+fn visit_files(
+    bundle: &Path,
+    pictures: Pictures,
+    mut visit: impl FnMut(&str, exact_delivery::Blob) -> Result<()>,
+) -> Result<()> {
+    use sha2::{Digest, Sha256};
+    use std::io::Read;
+    if !pictures.needed() {
+        return Ok(());
+    }
+    let mut folders = vec![bundle.join("assets"), bundle.join("ExactImages/assets")];
+    while let Some(dir) = folders.pop() {
+        if !dir.try_exists()? {
+            continue;
+        }
+        for entry in fs::read_dir(&dir)? {
+            let entry = entry?;
+            let kind = entry.file_type()?;
+            let path = entry.path();
+            if kind.is_dir() {
+                folders.push(path);
+                continue;
+            }
+            let name = path
+                .strip_prefix(bundle)
+                .unwrap()
+                .to_str()
+                .ok_or("Picture name is not UTF-8")?;
+            let name = &asset_name(name, std::path::MAIN_SEPARATOR);
+            let prefix = || -> std::io::Result<Vec<u8>> {
+                let mut bytes = Vec::new();
+                fs::File::open(&path)?.take(32).read_to_end(&mut bytes)?;
+                Ok(bytes)
+            };
+            if !kind.is_file() || !pictures.selects(name, prefix)? {
+                continue;
+            }
+            let mut file = fs::File::open(&path)?;
+            let mut digest = Sha256::new();
+            let bytes = std::io::copy(&mut file, &mut digest)?;
+            let sha256 = digest.finalize().into();
+            visit(name, exact_delivery::Blob { bytes, sha256 })?;
+        }
+    }
+    Ok(())
 }
 
 fn picture_bytes(bytes: &[u8]) -> bool {
@@ -472,7 +668,7 @@ impl swift_hooks::SwiftHooks {
     }
 
     pub(super) fn select_image_readers(&mut self, plan: &exact_plan::Plan, reloadable: bool) {
-        self.release_pictures = self.images && page_pictures(plan).needed();
+        self.release_pictures = self.images && uses_release_pictures(plan);
         self.image_data = self.images && (reloadable || uses_image_data(plan));
         self.image_fade = self.images && (reloadable || exact_core_plan::image_fade(plan));
         self.image_cache_only =

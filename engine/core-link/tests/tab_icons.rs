@@ -17,6 +17,10 @@ component App
 "#;
     let mixed = contract::compile(&source.replace("tablist", "Tablist")).unwrap();
     assert!(!exact_core_link::native_tabs(&mixed, true).bar);
+    let button = source.replacen("role=\"tab\"", "role=\"tab button\"", 1);
+    let remote = button.replace("symbol:house", "https://example.org/home.png");
+    let remote = exact_core_link::native_tabs(&contract::compile(&remote).unwrap(), true);
+    assert!(remote.bar && remote.remote_icons);
     let rail = "tablist\" aria-orientation=\"vertical";
     let rail = contract::compile(&source.replace("tablist", rail)).unwrap();
     assert!(!exact_core_link::plan_uses_native_tab_bar(&rail));
@@ -25,6 +29,8 @@ component App
         ("assets/icons/home.png", true),
         ("assets/icons/home.jpg", false),
         ("assets/../home.png", false),
+        ("./assets/home.png", false),
+        ("assets//home.png", false),
         ("https://example.org/home.png?v=4&s=64", true),
         ("http://example.org/home.png", false),
     ] {

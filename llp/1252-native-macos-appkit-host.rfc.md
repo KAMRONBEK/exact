@@ -453,6 +453,10 @@ The first window to draw starts the health timer and update checks once
 per launch, even if the primary window is closed. The `mac_push` test serves a damaged
 file for a signed update, relaunches and then serves the intact file.
 
+The publisher records the local pictures the plan can display from the
+staged app, after exclusions and SVG rendering. Windows and native menus
+read them through the delegate that opened the plan (LLP 1172.014).
+
 A standalone Mac app with `delivery.json` can call `relaunch()`. Its signed
 capability selects the command. The delegate checks its update store.
 Only a staged release requests termination. The host asks the document

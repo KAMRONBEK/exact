@@ -351,7 +351,7 @@ fn publishing_names_the_missing_expression_without_listing_body_digests() {
             serde_json::to_vec(candidate).unwrap(),
         )
         .unwrap();
-        mac_manifest(&installed, dir, &roots)
+        mac_manifest(&installed, dir, dir, &roots)
             .unwrap_err()
             .to_string()
     };

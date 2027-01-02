@@ -171,7 +171,7 @@ pub use contract_types::strings::Strings;
 /// The data seam, re-exported for an app's build script: the bake asks the
 /// crate its grants for the compatibility id (`Caltrain.grants()`).
 pub use exact_data_seam::DataSource;
-pub use image_sources::{needs_network_source, uses_image_data};
+pub use image_sources::{needs_network_source, uses_image_data, visit_image_source};
 pub use manifest::{
     admit_external_paths, apply_variant, delivery_file, external_paths, for_variant, macos_name,
     separate_routes, variant, web_auth, Activity, AlternateIcon, AuthManifest, CapturedManifest,

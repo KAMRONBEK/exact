@@ -374,7 +374,14 @@ pub fn release_set(
             let state = config.bootstrap.into_trust_state();
             let meta: SignedUpdateMetadata = serde_json::from_slice(&bytes)?;
             let current = admit(&state, &meta, now)?;
-            let (id, new) = verify_head(&current, meta.manifest.as_bytes(), &config.envelope)?;
+            let (id, new) = signed_candidate(
+                &current,
+                meta.manifest.as_bytes(),
+                &app,
+                &config.envelope,
+                &candidate,
+                needs,
+            )?;
             for item in &plan.shared {
                 let matched = new
                     .assets
@@ -424,7 +431,7 @@ pub fn release_set(
             let first: SignedUpdateMetadata = serde_json::from_slice(&initial)?;
             let first: BundleManifest = serde_json::from_str(&first.manifest)?;
             let build = ios.filter(|_| app.target == "ios-arm64");
-            let saved = check_plan_needs(
+            let (saved, _) = check_plan_needs(
                 (&installed, &first),
                 (&src, &new),
                 needs,
