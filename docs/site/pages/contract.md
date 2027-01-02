@@ -3005,13 +3005,15 @@ Put one flat JSON object per locale in `strings/<locale>.json` next to `app.cont
 
 ```json strings/en.json
 {
-  "greeting": "Hello, {name}"
+  "greeting": "Hello, {name}",
+  "system": "Use system language"
 }
 ```
 
 ```json strings/de.json
 {
-  "greeting": "Hallo, {name}"
+  "greeting": "Hallo, {name}",
+  "system": "Systemsprache verwenden"
 }
 ```
 
@@ -3077,8 +3079,8 @@ component App:
   view:
     column:
       text(t("greeting", name="Exact"))
-      button("Deutsch", press=german)
-      button("Use system language", press=system)
+      button("Deutsch", lang="de", press=german)
+      button(t("system"), press=system)
 ```
 
 Native apps package every language for offline use. In this example, a launch in English checks the English messages. The first press of Deutsch checks the German messages, and switching back reuses the English check. If a German message is missing at a German launch, the first lookup that needs English checks it too. The build still checks all languages.
