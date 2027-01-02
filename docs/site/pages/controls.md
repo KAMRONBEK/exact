@@ -1167,7 +1167,7 @@ Keep at least two plain radio buttons side by side with no gap and one choice ch
 
 You can put the buttons in a component. If you set `-exact-control-size="large"` on Grid, `exact check macos` and `exact check ios` point to that size. Remove the override to use the row’s size again. If the final layout or a bound value leaves the buttons separate, the development app warns once when they split. Omit `requires` for custom groups and on other hosts.
 
-On the web, macOS, Linux and Windows, and on iPad and Android with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux, Windows and Android, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. On Android, use `disabled` for an item that the keys must skip, because they still stop at one with `aria-disabled`. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
+On the web, macOS, Linux and Windows, and on iPad and Android with a keyboard, a `listbox` of `option` elements or a `tree` of `treeitem` elements has one Tab stop. Except on the web, make each item a `button`, or a `row`, `column` or `box` with a `press` action, so it can take keyboard focus. On Linux, Windows and Android, a `text` with a `press` works too. On macOS, give one item `tabindex=0` to reach the group when Keyboard Navigation is off. Up and Down move past disabled items. On the web, Linux and Windows, the keys also move past an item with `aria-disabled` or `visibility="hidden"`, and the focus moves on from an item that gets `aria-disabled`. On Android, use `disabled` for an item that the keys must skip, because they still stop at one with `aria-disabled`. Home and End go to the first and last available items. Type the start of a label to move to a match. Space and Enter run the focused item’s `press` action. Moving focus alone leaves the selection unchanged.
 
 ```contract
 component App:
@@ -1223,6 +1223,25 @@ component App:
 
 On macOS or iPad, press End to focus Town 999. Up skips the disabled rows and focuses Zurich. Typing Z from Town 999 reaches Zurich too. Press Space to select it.
 
+On the web, Linux and Windows, Tab also enters a virtualized list whose mounted rows are all disabled. It goes to the first available item and shows it.
+
+Use `aria-disabled` for a choice that a person can still click to learn why it is unavailable. The keys skip it, and the action checks the state:
+
+```contract
+component App:
+  state note = "Pick a seat"
+  action pick(seat: string, taken: bool):
+    note = taken ? `${seat} is taken` : `You have ${seat}`
+  view:
+    column:
+      column role="listbox" aria-label="Seats":
+        for seat in ["1A", "1B", "1C"] key=seat:
+          button seat role="option" aria-disabled=(seat == "1B") press=pick(seat, seat == "1B")
+      text note
+```
+
+To handle a key before the group does, put a `keydown` action on an element around the group and call `preventDefault()`. The action runs before the focus moves. An action on the group or an item replaces the group's keys.
+
 Write the keys yourself for virtualized trees on the web and for a flat tree that uses `aria-level` to describe its branches. A field that controls a popup keeps its own keys. Other roles, including `treegrid` and `menubar`, still need app keys. To avoid the `lower-role-keys` warning, handle the keys with `keydown` on the group or a member. If another element names the listbox or tree in `aria-controls`, handle the keys on that element. If the group uses `aria-activedescendant`, handle the keys on the group and update the active item’s id.
 
 ## Toolbars and grids
@@ -1260,7 +1279,7 @@ component App:
 - Left and Right follow the writing direction. Disabled and hidden controls are passed over. If the focused control is removed or disabled, the nearest one takes the focus.
 - A text field, a `select`, a slider, and a group inside with its own role each keep their keys and their own Tab stop.
 
-A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Windows and Android, that outer action hears an arrow before the focus moves, and `preventDefault()` keeps the focus where it is. On Linux, `keycapture` and `keydown` hear an arrow after the focus has moved. Windows refuses `keyup`.
+A `keydown`, `keycapture` or `keyup` action on the group supplies its own navigation. The same holds for an action inside the group, except on a text field or, on Android, a pressable member of the group. A grid with its own action inside a toolbar, for example in a popover, leaves the toolbar its arrows. To hear other keys, such as Page Down for the next month, put the action on an element around the group. It hears the arrows too. On Linux, Windows and Android, that outer action hears an arrow before the focus moves, and `preventDefault()` keeps the focus where it is. Windows refuses `keyup`.
 
 On iPad, the Days grid above starts each row on the right. From day 2, Left moves to day 3 and Right returns to day 2. Home reaches day 1. Set `direction="rtl"` on the grid or on a column around it. If your language picker [changes the layout direction](styles.md#spacing-that-follows-text-direction), the next arrow follows the new order.
 
@@ -1568,7 +1587,7 @@ On Android, a `label` can wrap a text field, a `textarea`, a checkbox, a switch 
 
 A `placeholder` is not a name, and neither is a symbol's own name, so a button that holds only `image "symbol:add"` needs an `aria-label`. A control with `aria-hidden` needs none. Neither does a button directly in a route's `header` with `-exact-button-role="close"`, `"cancel"` or `"confirm"`, because [iOS and macOS name it](navigation.md#close-cancel-and-done-with-the-systems-words). The other hosts need a title there, or an `-exact-fallback-title`. [`lower-control-unnamed`](../../@main/diag/REFERENCE.md#lower-control-unnamed) reports a control that nothing names, and [`lower-control-image-unnamed`](../../@main/diag/REFERENCE.md#lower-control-image-unnamed) a control that shows only an image.
 
-Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current`, `aria-required` and `aria-disabled`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. Both accept `aria-activedescendant`, which [names the active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus) of a combobox. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
+Linux and Windows refuse `aria-labelledby`, so name a control with `aria-label` in an app that ships on either host. Both also refuse `aria-description`, `aria-current` and `aria-required`, and `aria-valuetext` except on a [spinbutton of your own](accessibility.md#build-a-stepper). Both accept `aria-describedby`, which describes a control with the text of the elements whose `id`s it lists. On Linux, that works on a button, link, checkbox, switch, slider or text field. Both accept `aria-activedescendant`, which [names the active option](accessibility.md#name-the-active-option-while-a-field-keeps-the-focus) of a combobox. [Accessibility and screen readers](accessibility.md#states) shows which states each host reads out.
 
 A `role` must be an ARIA role: `exact check` refuses a misspelt one, such as `role="buton"` (`lower-unknown-role`). iOS and macOS refuse some roles:
 

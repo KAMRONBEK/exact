@@ -91,6 +91,7 @@ impl Reader<'_> {
         let text = row.is_some_and(|row| row.node_type == NodeType::Text as u8);
         name.paragraph &= text && in_text;
         let label = string(node, Field::String(StringProperty::Label));
+        let label = label.filter(|label| !label.trim_ascii().is_empty());
         let part = label.or_else(|| node.row.text.as_ref()?.as_str());
         if let Some(part) = part.filter(|part| !part.is_empty()) {
             if !name.text.is_empty() && !name.paragraph {

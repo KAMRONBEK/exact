@@ -271,6 +271,31 @@ component Edit:
 }
 
 #[test]
+fn aria_disabled_reaches_a_reader_and_does_not_stop_a_press() {
+    let mut display = open(
+        r#"component App:
+  state taken = ""
+  action take(name: string):
+    taken = name
+  view:
+    column:
+      button "Pear" testId="Pear" aria-label="" aria-disabled=true press=take("Pear")
+      column role="group" aria-disabled=true:
+        button "Plum" testId="Plum" press=take("Plum")
+      button "Fig" press=take("Fig")
+      text `Took ${taken}`
+"#,
+    );
+    let watch = read(&mut display);
+    let enabled = ["Pear", "Plum", "Fig"].map(|name| named(&watch.tree(), name).enabled);
+    assert_eq!(enabled, [false, false, true]);
+    for name in ["Pear", "Plum"] {
+        click(&mut display, name);
+        named(&watch.tree(), &format!("Took {name}"));
+    }
+}
+
+#[test]
 fn seeded_a_client_can_write_windows_line_breaks_in_a_textarea() {
     let mut display = open(
         r#"component App:

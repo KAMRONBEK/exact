@@ -111,7 +111,7 @@ impl Choice {
         if let Some(label) = &self.label {
             let value = read(label)?;
             let text = value.as_str()?;
-            if !text.is_empty() {
+            if !text.trim_ascii().is_empty() {
                 return Some(matches(text));
             }
         }

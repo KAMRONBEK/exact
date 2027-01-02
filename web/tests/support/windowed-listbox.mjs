@@ -49,4 +49,16 @@ export function registerWindowedListbox(published) {
       expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
     }, [], {}, engine);
   }
+  // Only the page can tell that no option shows, so the list mounts its rows to find one. It looks
+  // once, and the next Tab leaves it.
+  for (const engine of ['chromium', 'firefox', 'webkit']) {
+    const row = `text ${windowedLabel} height=24 role="option" visibility="hidden" press=pick(i)`;
+    published(`${engine} virtual listbox without an option to show`, 'windowed-none-' + engine, windowedChoices(row), '/', async page => {
+      await page.locator('input').first().focus();
+      await page.keyboard.press('Tab');
+      expect(await page.locator(':focus').getAttribute('aria-label')).toBe('Options');
+      await page.keyboard.press('Tab');
+      expect(await page.locator(':focus').getAttribute('aria-label')).toBe('After');
+    }, [], {}, engine);
+  }
 }

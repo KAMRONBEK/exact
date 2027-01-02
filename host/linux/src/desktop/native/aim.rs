@@ -111,6 +111,8 @@ pub(in crate::desktop) fn mount(
                     Request::ScrollWithin(port, aim)
                 }
                 Aimed::Focus => Request::Focus(native.widget.clone()),
+                // `Groups::tab_on` has done it.
+                Aimed::TabOn(_) => return None,
                 Aimed::Reveal(align) => Request::Align(native.widget.clone(), align),
                 #[cfg(feature = "commands")]
                 Aimed::Picker => Request::Open(native.widget.clone(), native.picker.clone()),

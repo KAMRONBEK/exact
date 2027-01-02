@@ -211,58 +211,41 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
                     if !stroke.repeat {
                         replayed.remove(&code);
                     }
-                    // An action around a toolbar or a grid hears its keys after the focus has moved.
                     let repeat = stroke.repeat;
-                    let moves = |presses| {
-                        let key = event.downcast_ref::<gdk::KeyEvent>()?;
-                        let window = weak.upgrade()?;
-                        let same = target().is_some_and(|(visit, ..)| visit == owner.0);
-                        Some(
-                            same && inside.press(
-                                &window,
-                                key.keyval(),
-                                event.modifier_state(),
-                                groups::By { presses, repeat },
-                            ),
-                        )
-                    };
-                    let moved = moves(false) == Some(true);
-                    let reach = inside.reach.take();
-                    let Some((visit, mut node, _)) = target().filter(|at| moved || *at == owner)
-                    else {
+                    let Some(key) = event.downcast_ref::<gdk::KeyEvent>() else {
                         continue;
                     };
-                    // A seek can retire the widget before GTK receives the new frame.
-                    let reach = match reach {
-                        Some(Action::Choice(target, text, typing, _)) => {
-                            let (reply, seek) = oneshot::channel();
-                            let _ = input.send(Action::Choice(target, text, typing, Some(reply)));
-                            let Ok(at) = seek.await else { continue };
-                            if typing {
-                                inside.typed.borrow_mut().follow(at);
-                            }
-                            node = Some(at);
-                            None
-                        }
-                        other => other,
+                    // A group has the focus when the turn of its key comes, which can be after an
+                    // earlier key moved it.
+                    let takes = |visit| {
+                        let window = weak.upgrade()?;
+                        let takes = inside.takes(&window, key.keyval());
+                        target().filter(|at| takes && at.0 == visit)
                     };
-                    let (answer, prevented) = oneshot::channel();
-                    if input
-                        .send(Action::Key(visit, node, stroke, answer))
-                        .is_err()
-                    {
+                    let grouped = takes(owner.0);
+                    let Some(at) = grouped.or_else(|| target().filter(|at| *at == owner)) else {
+                        continue;
+                    };
+                    let (reply, answer) = oneshot::channel();
+                    if input.send(Action::Key(at.0, at.1, stroke, reply)).is_err() {
                         break;
                     }
-                    if let Some(reach) = reach {
-                        let _ = input.send(reach);
-                    }
                     // The worker drops a press that no element can hear any more.
-                    let Ok(prevented) = prevented.await else {
+                    let Ok(answer) = answer.await else {
                         continue;
                     };
-                    // A radio move presses a button, and an arrow can press a branch of a tree.
-                    // Give the app a chance to cancel it.
-                    if moved || prevented || target() != Some(owner) || moves(true) == Some(true) {
+                    // As on the web, a group leaves the focus where the action moved it.
+                    let stays = target() == Some(at);
+                    let drops = match answer {
+                        Answer::Goes => false,
+                        Answer::Prevented => true,
+                        Answer::Moved => grouped.is_some(),
+                    };
+                    let Some(window) = weak.upgrade().filter(|_| stays && !drops) else {
+                        continue;
+                    };
+                    if inside.press(&window, key.keyval(), event.modifier_state(), repeat) {
+                        inside.landed().await;
                         continue;
                     }
                     (code, event)
@@ -287,6 +270,15 @@ fn attach(state: &WindowState, escape: Rc<screen::Escape>, initial: u64) -> Watc
         visit,
         groups,
     }
+}
+
+/// What the actions of the app made of a key.
+#[derive(Debug, PartialEq)]
+pub(super) enum Answer {
+    Goes,
+    Prevented,
+    /// They gave the focus to another element.
+    Moved,
 }
 
 pub(super) fn secure(widget: &Widget) -> bool {

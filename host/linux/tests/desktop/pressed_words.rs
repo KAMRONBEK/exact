@@ -34,7 +34,7 @@ const PAGE: &str = r#"component App:
     open = !open
   view:
     column width=240:
-      text testId="text":
+      text testId="text" aria-disabled=off:
         text "Read the "
         text "rules" role="link" testId="rules" press=run("rules")
         text " or "
@@ -86,6 +86,8 @@ fn a_screen_reader_finds_and_presses_a_word() {
         assert!(gtk4::test_accessible_has_state(button, As::Expanded));
         assert!(!gtk4::test_accessible_has_state(link, As::Expanded));
         assert_eq!(button.is_sensitive(), step < 2);
+        // The link is unavailable, and it still takes the focus and the press below.
+        assert!(semantics::says_off(link, step == 2));
         // A word keeps its widget, and with it the focus.
         let kept = first.get_or_insert_with(|| link.clone());
         assert!(kept == link && link.grab_focus() && link.is_focus());

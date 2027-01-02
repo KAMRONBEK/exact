@@ -34,6 +34,13 @@ pub fn row_steps() -> Vec<Vec<String>> {
     serde_json::from_str(include_str!("../../../tests/desktop/rows.json")).unwrap()
 }
 
+/// Items that the keys pass over.
+pub const ITEMS: &str = include_str!("../../../tests/desktop/items.contract");
+
+pub fn item_steps() -> Vec<Vec<String>> {
+    serde_json::from_str(include_str!("../../../tests/desktop/items.json")).unwrap()
+}
+
 /// The names that xdotool gives the keys.
 pub fn keys(step: &[String]) -> Vec<&str> {
     if step[0] == " " {

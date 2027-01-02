@@ -44,7 +44,7 @@ impl Model {
             if at(controls, *group).is_none() {
                 return false;
             }
-            let shows = |i: usize| controls[i].enabled && !controls[i].hidden;
+            let shows = |i: usize| !recovery::passed(&controls[i]);
             if at(controls, *stop).is_some_and(shows) && !off.contains(stop) {
                 return true;
             }
@@ -54,11 +54,12 @@ impl Model {
         });
     }
 
-    /// The group members that Tab passes over.
-    pub(super) fn passed(&self) -> HashSet<Target> {
-        let mut passed = HashSet::new();
+    /// The group members that Tab passes over, and the groups where it has to ask the engine for
+    /// an item.
+    pub(super) fn passed(&self) -> [HashSet<Target>; 2] {
+        let (mut passed, mut elsewhere) = (HashSet::new(), HashSet::new());
         let Some(controls) = self.grouped() else {
-            return passed;
+            return [passed, elsewhere];
         };
         for owner in controls.iter().filter(|c| c.keys.is_some()) {
             let group = recovery::read_direct(controls, owner);
@@ -71,8 +72,12 @@ impl Model {
                 .unwrap_or(0);
             let others = group.stops.iter().enumerate().filter(|(i, _)| *i != stop);
             passed.extend(others.map(|(_, t)| t).chain(&group.hidden));
+            let more = owner.items.as_ref().is_some_and(|items| items.more());
+            if more && group.stops.is_empty() && !self.empty.contains(&owner.target) {
+                elsewhere.insert(owner.target);
+            }
         }
-        passed
+        [passed, elsewhere]
     }
 
     /// Whether the focused control is in a group that has the arrow keys.
@@ -117,7 +122,7 @@ impl Model {
                 None
             }
             Move::Reach(stops, reach) => {
-                let reach = Action::Reach(owner, focused.node, stops, reach);
+                let reach = Action::Reach(owner, focused.node, stops, reach, None);
                 let _ = self.input.send(reach);
                 None
             }

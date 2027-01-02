@@ -347,6 +347,17 @@ impl Groups {
             [before, after] = place.cut(&nodes(&order));
         }
         let passed = self.passed(window);
+        let elsewhere = self.elsewhere();
+        let enter = |spot: &Spot| {
+            let mut groups = elsewhere.iter().filter(|_| spot.widget.is_mapped());
+            let Some(&group) = groups.find(|&&group| node(group) == spot.at) else {
+                return false;
+            };
+            self.enter(group, back);
+            // If the group has no item, Tab goes on from the same place.
+            self.places.start.set(start);
+            true
+        };
         let areas = [window.titlebar(), window.child(), Some(page.clone())];
         const PAGE: usize = 2;
         let inside = |area: &Widget| focus.as_ref().is_some_and(|w| w.is_ancestor(area));
@@ -366,8 +377,8 @@ impl Groups {
                 };
                 let on = focus.as_ref().map(|w| (w, step == 0));
                 return match back {
-                    true => walk(spots.iter().rev(), &order, direction, &passed, on),
-                    false => walk(spots.iter(), &order, direction, &passed, on),
+                    true => walk(spots.iter().rev(), &order, direction, &passed, on, enter),
+                    false => walk(spots.iter(), &order, direction, &passed, on, enter),
                 };
             }
             let Some(area) = areas[at].as_ref().filter(|area| *area != page) else {
@@ -390,16 +401,24 @@ impl Groups {
 }
 
 /// Give the focus to the first of `spots` that takes it, which are some of those of the `page`.
-/// `on` has the focus, and whether the walk leaves it or comes back to it around the window.
+/// `on` has the focus, and whether the walk leaves it or comes back to it around the window. `enter`
+/// ends the walk at a group where the engine finds the item.
 fn walk<'a>(
     spots: impl Iterator<Item = &'a Spot>,
     page: &[Spot],
     direction: DirectionType,
     passed: &[Widget],
     on: Option<(&Widget, bool)>,
+    enter: impl Fn(&Spot) -> bool,
 ) -> bool {
     let mut entered = Vec::new();
-    for spot in spots.filter(|spot| spot.stops) {
+    for spot in spots {
+        if enter(spot) {
+            return true;
+        }
+        if !spot.stops {
+            continue;
+        }
         let Spot { widget, holds, .. } = spot;
         if !widget.is_mapped()
             || passed.contains(native::front(widget))

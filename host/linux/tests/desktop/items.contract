@@ -1,0 +1,41 @@
+component App:
+  state off = "Pear"
+  action take(name: string):
+    off = name
+  view:
+    column width=320:
+      button "Before"
+      column role="listbox" aria-label="Fruit":
+        for name in ["Apple", "Pear", "Plum", "Quince"] key=name:
+          button name role="option" aria-disabled=(off == name) press=take(name)
+      column role="tree" aria-label="Folders":
+        button "Work" role="treeitem" aria-label="" press=take("Work")
+        button "Unseen" role="treeitem" visibility="hidden" press=take("Unseen")
+        button "Later" role="treeitem" visibility=(off == "Plum" ? "hidden" : "visible") press=take("Later")
+        button "Readme" role="treeitem" press=take("Readme")
+        column role="group" aria-disabled=true:
+          button "Old" role="treeitem" press=take("Old")
+      row role="toolbar" aria-label="Format":
+        button "Bold" aria-disabled=(off == "Bold") press=take("Bold")
+        button "Italic" aria-disabled=true press=take("Italic")
+        button "Code" press=take("Code")
+      list role="listbox" aria-label="Towns" virtualized=true height=96 estimated-item-height=24:
+        for n in range(200) key=n:
+          button `Town ${n}` role="option" height=24 disabled=(n < 60) press=take("Town")
+      list role="listbox" aria-label="Closed" virtualized=true height=96 estimated-item-height=24:
+        for n in range(200) key=n:
+          button `Shop ${n}` role="option" height=24 disabled=true press=take("Shop")
+      column aria-disabled=true:
+        list role="listbox" aria-label="Roads" virtualized=true height=96 estimated-item-height=24:
+          for n in range(200) key=n:
+            button `Road ${n}` role="option" height=24 press=take("Road")
+      column inert=true:
+        list role="listbox" aria-label="Lanes" virtualized=true height=96 estimated-item-height=24:
+          for n in range(200) key=n:
+            button `Lane ${n}` role="option" height=24 press=take("Lane")
+      fieldset disabled=true:
+        list role="listbox" aria-label="Paths" virtualized=true height=96 estimated-item-height=24:
+          for n in range(200) key=n:
+            button `Path ${n}` role="option" height=24 press=take("Path")
+      button "After"
+      text `Off ${off}`

@@ -12,6 +12,8 @@ pub(in crate::desktop) struct Word {
     name: String,
     state: u32,
     enabled: bool,
+    /// `aria-disabled`, here or on an element around it.
+    off: bool,
     hidden: bool,
     /// `aria-pressed` is there, also when it is false.
     toggle: bool,
@@ -47,6 +49,7 @@ impl Word {
             name: name.unwrap_or_else(|| crate::paint::label(scene, id)),
             state,
             enabled: !off,
+            off: crate::focus_group::turned_off(scene, id),
             hidden: around.take_while(|&id| id != text).any(hides),
             toggle: meta.toggle,
             mouse: meta.mouse_press,
@@ -121,6 +124,11 @@ impl Word {
             widget.reset_state(gtk4::AccessibleState::Expanded);
         }
         data.opens.set(opens);
+        // GTK writes this state itself when the widget turns on or off.
+        if self.off || data.off.get() {
+            widget.update_state(&[State::Disabled(self.off || !self.enabled)]);
+        }
+        data.off.set(self.off);
         let mut said = data.pressed.get();
         roles::say_on(widget, self.role, self.state, self.toggle, &mut said);
         data.pressed.set(said);
@@ -138,6 +146,8 @@ struct ShownData {
     press: Press,
     kind: Cell<Option<(Role, bool)>>,
     opens: Cell<bool>,
+    /// `aria-disabled` turned it off.
+    off: Cell<bool>,
     /// A screen reader skips it.
     unread: Cell<bool>,
     pressed: Cell<bool>,

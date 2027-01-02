@@ -162,6 +162,10 @@ impl WindowState {
         let replacements = focused
             .filter(|_| recover && !modal_changed)
             .and_then(|t| recovery::replacements(&old, t, &controls));
+        let on = frame.aim.iter().find_map(|(node, aim)| match aim {
+            crate::host::Aimed::TabOn(back) => Some((*node, *back)),
+            _ => None,
+        });
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -571,6 +575,9 @@ impl WindowState {
         self.groups
             .groups
             .settle_places(&self.window, left, closed, recover);
+        if let Some((group, back)) = on {
+            self.groups.groups.tab_on(&self.window, group, back);
+        }
         #[cfg(feature = "reader")]
         for (node, ask) in frame.asks {
             let mut shown = self.widgets.iter_mut();

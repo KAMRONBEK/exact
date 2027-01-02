@@ -145,7 +145,6 @@ function update(p){
     }/*}else{*//*}popups*/
     if(!p?.isConnected||/*choices{*/choice(p)&&!supplied(p)||/*}else{*//*}choices*/!root.contains(p)||p.hasAttribute('data-exact-key')||/*grid{*/p.role==='grid'&&!supplied(p)||/*}else{*//*}grid*//*bound{*/p.role==='grid'||/*}else{*//*}bound*/
         p.closest('[data-exact-tabs]')!==mount)return;
-    /*choices{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}else{*//*}choices*/
     /*grid{*/const grid=p.role==='grid'&&rows(p);/*}else{*//*}grid*/
     const all=/*panels{*/p.role==='tablist'?members(p):[]/*}else{*//*grid{*/grid?grid.all:/*}else{*//*}grid*/members(p)/*}panels*/;
     const active=doc.activeElement;
@@ -196,6 +195,10 @@ function update(p){
     }
     if(lost)focused=null;
     if(take)stop?.focus();
+    /*choices{*//*rows{*/if(choice(p)){
+        const index=!stop&&p._options&&eligible(p)?0:-1;
+        if(p.getAttribute('tabindex')!=index)p.tabIndex=index;
+    }/*}else{*/if(choice(p)&&p.getAttribute('tabindex')!=='-1')p.tabIndex=-1;/*}rows*//*}else{*//*}choices*/
     /*menus{*/if(p===opened){
         const enter=p.matches(':popover-open')&&!p.contains(active)&&
             (document.activeElement===document.body||opens(active)===p);
@@ -211,6 +214,18 @@ root.addEventListener('focusin',e=>/*menus{*/{
     /*}else{*//*}menus*/
     /*grid{*/moved(group(focused=e.target),focused)||/*}else{*//*}grid*/update(group(focused=e.target))
 /*menus{*/}/*}else{*//*}menus*/);
+/*rows{*/root.addEventListener('focusin',({target:p})=>{
+    const rows=p._options,held=state.get(p);
+    if(!rows||!held||held.stop||p.tabIndex||!p.matches(':focus-visible'))return;
+    for(let i=0;i<rows.length;i++){
+        const item=rows.item(i);
+        if(!item||!eligible(item))continue;
+        item.tabIndex=-1;
+        item.focus();
+        item.scrollIntoView({block:'nearest'});
+        return;
+    }
+});/*}else{*//*}rows*/
 root.addEventListener('focusout',({target,relatedTarget})=>{
     if(relatedTarget)focused=null;
     /*menus{*/left=relatedTarget?null:target;/*}else{*//*}menus*/

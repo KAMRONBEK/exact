@@ -1049,6 +1049,13 @@ pub(crate) fn pitch(plan: &Plan, id: NodesId) -> Option<Window> {
     Some(window.keyed(plan, id))
 }
 
+/// Whether the keys of this listbox reach options outside its window.
+pub(crate) fn reaches_options(plan: &Plan, id: NodesId) -> bool {
+    windows(plan)
+        .get(&(id.0 as usize))
+        .is_some_and(|window| window.options)
+}
+
 /// Whether the HTML of a virtualized list lacks rows that only a script can add. `live` markup
 /// leaves the rows of a list without a window to the script.
 pub(crate) fn unfinished(plan: &Plan, runner: &DevStyleSnapshot, view: u32, live: bool) -> bool {

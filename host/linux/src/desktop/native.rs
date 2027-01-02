@@ -263,6 +263,8 @@ pub(super) struct Native {
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// `aria-disabled`, here or on an element around it.
+    pub off: bool,
     /// What the player shows of its `visibility` hides it.
     pub unseen: bool,
     /// Whether the app hides it from a screen reader, from the first time that it does.
@@ -1062,6 +1064,7 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            off: false,
             unseen: false,
             unread: None,
             widget_facts: None,
@@ -1323,6 +1326,12 @@ impl Native {
             w.reset_state(gtk4::AccessibleState::Expanded);
             self.expanded_state = Some(false);
         }
+        // GTK writes this state itself when the widget turns on or off.
+        let off = c.state & state::ARIADISABLED != 0;
+        if off || self.off {
+            spoken.update_state(&[State::Disabled(off || !c.enabled)]);
+        }
+        self.off = off;
         let role = match c.role {
             // GTK's own widget says whether it is on.
             Role::Checkbox | Role::Switch if !roles::toggles(c) => Role::None,

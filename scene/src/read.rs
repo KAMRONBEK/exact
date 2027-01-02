@@ -233,6 +233,13 @@ impl Snapshot {
         self.name_in(node, false, &mut String::new()).map(Cow::into_owned)
     }
 
+    /// An empty or blank `aria-label` leaves the name to the content (Accessible Name and Description
+    /// Computation, step 2D).
+    pub fn label(&self, node: u32) -> Option<&str> {
+        let (_, label) = self.row::<Label>(node)?;
+        Some(label.as_str()).filter(|label| !label.trim_ascii().is_empty())
+    }
+
     /// Whether `id` is a `group` inside the tree item `item`. As in a browser, the name of the item
     /// leaves out what such a group holds.
     pub fn named_apart(&self, item: u32, id: u32) -> bool {
@@ -250,7 +257,7 @@ impl Snapshot {
         hides: impl Fn(u32) -> bool,
         name: &mut String,
     ) -> Option<Cow<'_, str>> {
-        if let Some((_, label)) = self.row::<Label>(node) {
+        if let Some(label) = self.label(node) {
             return Some(Cow::Borrowed(label));
         }
         let mut first_part: Option<&str> = None;
@@ -277,8 +284,7 @@ impl Snapshot {
                     .parent(id)
                     .and_then(|p| self.item(p))
                     .is_some_and(|parent| parent.node.kind == Kind::Text as u32);
-            let label =
-                if id == node { None } else { self.row::<Label>(id).map(|(_, s)| s.as_str()) };
+            let label = if id == node { None } else { self.label(id) };
             if let Some(part) = label
                 .or_else(|| self.row::<Text>(id).map(|(_, s)| s.as_str()))
                 .filter(|s| !s.is_empty())

@@ -15,7 +15,7 @@ fn a_list_gives_the_items_of_rows_that_are_not_mounted() {
           column testId=`row-${n}`:
             button `Town ${n}` role="option" disabled=(n == 200)
             text "Plain" role="option"
-            row role="option" aria-label=`Named ${n}` press=press:
+            row role="option" aria-label=(n == 201 ? " " : `Named ${n}`) press=press:
               text "Inside"
             Two(n=n, press=press)
             row role="toolbar":
@@ -87,7 +87,8 @@ component Two(n: number, press: action()):
             201,
             vec![
                 item(0, "Town 201"),
-                item(2, "Named 201"),
+                // A blank label leaves the name to the text.
+                item(2, "Inside"),
                 item(3, "One two 201"),
             ],
         ),

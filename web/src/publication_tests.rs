@@ -44,6 +44,7 @@ fn appending_tab_keys_does_not_double_a_large_document() {
         widgets: false,
         tree: false,
         listbox: false,
+        rows: false,
         popups: false,
         grid: false,
         own_grid: false,

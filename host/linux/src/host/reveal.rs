@@ -164,6 +164,19 @@ pub(crate) fn item_aims(item: u32) -> [(u32, Aimed); 2] {
     [(item, Aimed::Focus), (item, Aimed::Reveal(Align::NEAREST))]
 }
 
+/// What a window does for Tab into a group whose mounted rows have no item for it.
+#[cfg(all(target_os = "linux", feature = "desktop"))]
+pub(crate) fn entry_aims<const D: bool, const E: bool, const R: bool, const S: u32>(
+    engine: &mut exact_core_engine::CoreEngine<D, E, R, S>,
+    group: u32,
+    back: bool,
+) -> Vec<(u32, Aimed)> {
+    match engine.reach_item(group, group, &[], &exact_core_engine::Reach::First) {
+        Some((item, _)) => item_aims(item).into(),
+        None => vec![(group, Aimed::TabOn(back))],
+    }
+}
+
 /// The element that a command names. A screen under the open one stays mounted, and its elements
 /// can have the same ids, so an inert element answers only when no other has the name.
 pub(crate) fn named(
@@ -217,15 +230,23 @@ pub(crate) fn scroll_by(arguments: &[Value]) -> Option<(String, [u32; 2])> {
 impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u32>
     Host<C, H, D, E, R, S>
 {
+    /// Hand the item where Tab enters a group to the window.
+    pub(crate) fn enter_native(&mut self, group: u32, back: bool) -> Result<(), String> {
+        let aims = reveal::entry_aims(&mut self.engine, group, back);
+        self.settle()?;
+        self.native_aim.get_or_insert_default().extend(aims);
+        self.stale = true;
+        Ok(())
+    }
+
     /// Hand the item that a key reaches to the window.
-    #[cfg(all(target_os = "linux", feature = "desktop"))]
     pub(crate) fn reach_native(
         &mut self,
         group: u32,
         focused: u32,
         stops: &[exact_core_engine::Stop],
         reach: &exact_core_engine::Reach,
-    ) -> Result<(), String> {
+    ) -> Result<Option<u32>, String> {
         let reached = self.engine.reach_item(group, focused, stops, reach);
         self.settle()?;
         if let Some((item, _)) = reached {
@@ -233,6 +254,6 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
             requests.extend(reveal::item_aims(item));
             self.stale = true;
         }
-        Ok(())
+        Ok(reached.map(|(item, _)| item))
     }
 }

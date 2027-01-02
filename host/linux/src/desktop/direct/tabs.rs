@@ -38,7 +38,7 @@ impl Model {
     /// Move the focus to the next control of the page, or to the one before it. The Back button
     /// comes after the last.
     pub(super) fn step_in_page(&mut self, reverse: bool) {
-        let passed = self.passed();
+        let [passed, elsewhere] = self.passed();
         let order = Order::read(&self.frame);
         let placed = self
             .placed
@@ -46,7 +46,8 @@ impl Model {
             .map(|p| self.frame.controls[p.index].target);
         let placed: std::collections::HashSet<_> = placed.collect();
         let stops = order.controls.iter().enumerate().filter(|(_, (c, _))| {
-            c.enabled && !c.passive && c.interactive() && !passed.contains(&c.target)
+            let stops = !c.passive && c.interactive() && !passed.contains(&c.target);
+            c.enabled && stops || elsewhere.contains(&c.target)
         });
         let stops = stops.filter(|(_, (c, _))| placed.contains(&c.target));
         let mut stops: Vec<_> = stops
@@ -66,6 +67,12 @@ impl Model {
             false => stops[after..].first().or(stops.first()),
         };
         let Some(&(_, next)) = next else { return };
+        if let Hit::Control(group) = next {
+            if elsewhere.contains(&group) {
+                let _ = self.input.send(Action::Enter(group, reverse));
+                return;
+            }
+        }
         self.focus(Some(next));
         if let Hit::Control(target) = next {
             self.reveal(target);

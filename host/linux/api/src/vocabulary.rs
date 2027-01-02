@@ -186,6 +186,7 @@ pub(super) fn property(prop: PropId) -> bool {
             | AccessibilityChecked
             | AccessibilityPressed
             | AccessibilityBusy
+            | AccessibilityDisabled
             | AccessibilityControls
             | AccessibilityElementsHidden
             | AccessibilityOrientation
