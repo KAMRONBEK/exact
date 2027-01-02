@@ -1,4 +1,4 @@
-//! Attributes that cannot stand together on one element.
+//! Checks on attributes and the elements that take them.
 
 use crate::{err, values, LowerError};
 use contract_syntax::{Attr, Expr};
@@ -136,6 +136,24 @@ pub(crate) fn check_layout_pan(attrs: &[Attr], boxed: bool) -> Result<(), LowerE
             }
             return err(id, format!("`{name}` needs a layout `pan` handler on the same element. Keep a gesture program on a separate element."), a.span);
         }
+    }
+    Ok(())
+}
+
+pub(super) fn keyboard_context(tag: &str, a: &Attr) -> Result<(), LowerError> {
+    if !matches!(tag, "input" | "textarea") {
+        return err(
+            "lower-attr-tag",
+            "`-exact-keyboard-context` belongs on an `input` or `textarea`",
+            a.span,
+        );
+    }
+    if !matches!(&a.value, Expr::Str(value, _) if !value.trim().is_empty()) {
+        return err(
+            "lower-attr-value",
+            r#"`-exact-keyboard-context` needs a nonempty literal role such as "word""#,
+            a.span,
+        );
     }
     Ok(())
 }
