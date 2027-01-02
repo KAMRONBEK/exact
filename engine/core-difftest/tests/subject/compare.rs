@@ -90,6 +90,15 @@ fn plan_numbers(root: &BTreeSet<&str>, lines: &[&str]) -> BTreeMap<u32, u32> {
     numbers
 }
 
+/// The number of the plan's only action `base#…`. Children that a component draws at several
+/// places hold it once, and the reference has one for each place.
+fn only_action(plan: &Plan, base: &str) -> Option<u32> {
+    let actions = plan.actions.iter().map(|action| plan.str(action.name));
+    let mut numbers = actions.filter_map(numbered).filter(|(own, _)| *own == base);
+    let (_, number) = numbers.next()?;
+    numbers.next().is_none().then_some(number)
+}
+
 /// The reference's lines in the plan's numbers, without the state that the plan keeps for each
 /// use of a component it compiles once. The reference lists that state as `slot name#use`, the
 /// core only shows it through the views.
@@ -104,7 +113,8 @@ pub fn stated(plan: &Plan, reference: &[String]) -> Vec<String> {
     let renamed = |line: &str| {
         let (kind, name, tail) = named(line)?;
         let (base, number) = numbered(name)?;
-        let own = numbers.get(&number)?;
+        let own = (numbers.get(&number).copied())
+            .or_else(|| only_action(plan, base).filter(|_| kind == "ran handler "))?;
         Some(format!("{kind}{base}#{own}{tail}"))
     };
     let shared = |line: &str| {
@@ -245,6 +255,14 @@ fn a_component_compiled_once_is_compared_in_the_references_names() {
             "slot current#3 n0",
             "ran handler select#2 ok",
         ]
+    );
+    // One action serves both places of a fill.
+    let twice = include_str!("../../../../semantics/corpus/components/fill-twice.contract");
+    let twice = contract::compile(twice).unwrap();
+    let handlers = ["ran handler inc#2 ok", "ran handler other#2 ok"];
+    assert_eq!(
+        stated(&twice, &handlers.map(str::to_string)),
+        ["ran handler inc#1 ok", "ran handler other#2 ok"]
     );
     // Without such a component a slot that the core lacks is a difference.
     let plain = contract::compile(super::CHANGE).unwrap();

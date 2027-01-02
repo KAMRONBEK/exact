@@ -5,6 +5,6 @@ hourly_seconds = 60.0
 
 package = "exact-apple-delivery"
 
-paths = ["apple/delivery", "delivery"]
+paths = ["apple/delivery", "delivery", "apple/scene/MenuPicture.swift", "apple/image-pipeline/ImagePixels.swift", "apple/tool/tests/navigation/panes/assets/mark.png"]
 
 reason = "Runs the C and Swift delivery tests with refusal reporting enabled. The lifecycle test seeds failed writes and refused launches."

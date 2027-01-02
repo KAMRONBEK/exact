@@ -76,6 +76,21 @@ pub(crate) fn declared<'a>(plan: &'a Plan) -> &'a Operations {
     })
 }
 
+/// Whether a `navigate` handler can call `push` or `open`. In a client shell it also hears Back and
+/// Forward.
+pub(crate) fn moves_links(plan: &Plan) -> bool {
+    let handlers = plan.handlers.iter();
+    let roots = handlers
+        .filter(|h| h.event == exact_plan::EventKind::Navigate)
+        .map(|h| h.action)
+        .collect();
+    let bodies = plan.action_targets(roots).into_iter();
+    let verbs = [Stdlib::Push, Stdlib::Open].map(|verb| u64::from(verb as u8));
+    plan.any_instruction(bodies.map(|id| plan.action(id).body).collect(), |op| {
+        op.op == Opcode::Call && verbs.contains(&op.args[0])
+    })
+}
+
 pub(crate) fn back_or_select(plan: &Plan) -> bool {
     if plan.router.is_none() || !crate::active::reached(plan).moves {
         return false;

@@ -637,6 +637,24 @@ public final class DeliveryHost: @unchecked Sendable {
     try runBytes { exact_delivery_status($0, $1, $2) }
   }
 
+  /// Resolve a local picture before scheduling its decode. Prefer either released
+  /// SVG scale to a bundled one, even if the bundle has the larger size.
+  func pictureReader(_ source: String) -> (() throws -> (Data, CGFloat)?)? {
+    let parts = source.split(separator: "/").filter { $0 != "." }
+    guard parts.first == "assets", parts.count > 1, !parts.contains("..") else { return nil }
+    let name = parts.joined(separator: "/")
+    return {
+      if name.suffix(4).lowercased() == ".svg" {
+        for (suffix, scale) in [(".3x.png", 3), (".png", 1)] {
+          if let bytes = try self.picture("ExactImages/\(name)\(suffix)") {
+            return (bytes, CGFloat(scale))
+          }
+        }
+      }
+      return try self.picture(name).map { ($0, 1) }
+    }
+  }
+
   /// The view and its image loader belong to one launch. A later activation selects
   /// the next launch. Never pair this plan with a file from a demoted generation.
   func picture(_ name: String) throws -> Data? {

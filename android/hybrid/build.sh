@@ -282,7 +282,7 @@ echo "[1/6] Compiling Contract plan from $app_dir/app.contract..." >&3
 # `--json` reports refusals and warnings as one value, before the plan-size prose; it is shown
 # only when the build refuses.
 if ! host_tool contract \
-    build "$app_dir/app.contract" --target android -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
+    build "$app_dir/app.contract" --target android $([ "$profile" != host-dev ] || echo --dev) -o "$stage/assets/app.plan" --json > "$stage/contract.json"; then
     cat "$stage/contract.json" >&2
     exit 1
 fi
@@ -465,7 +465,7 @@ else
     if [ "$rust_queries" = 1 ]; then has_app_secrets=$(provider_flag app_secrets); fi
     rm -f "$stage/assets/app.ibc"
 fi
-[ "$app_code_http" != 1 ] && [ "$has_actor_sockets" != 1 ] || has_app_http=1
+[ "$app_code_http" != 1 ] || has_app_http=1
 app_http=$has_app_http app_upload=$has_app_upload app_download=$has_app_download
 if [ "$dev_host" = 1 ]; then has_app_http=1 has_app_upload=1 has_app_download=1 has_app_direct=1; fi
 if [ "$app_vectors" = "1" ]; then
@@ -768,6 +768,7 @@ if [ "$has_app_code" = 1 ] || [ "$dev_host" = 1 ]; then
     rustflags="--cfg exact_app_library $rustflags"
     [ "$app_code_dev" = 0 ] && [ "$dev_host" = 0 ] || rustflags="--cfg exact_app_code_dev $rustflags"
     { [ "$has_ibc$has_app_direct" != 11 ] && [ "$dev_host" = 0 ]; } || rustflags="--cfg exact_app_direct $rustflags"
+    [ "$has_app_http${app_code_http:-0}$dev_host" != 100 ] || rustflags="--cfg exact_no_library_http $rustflags"
     [ "${app_code_timers:-0}" = 0 ] || rustflags="--cfg exact_app_timers $rustflags"
     [ "${app_code_life:-0}" = 0 ] || rustflags="--cfg exact_app_life $rustflags"
     [ "${app_code_secrets:-0}" = 0 ] || rustflags="--cfg exact_app_library_secrets $rustflags"
@@ -783,7 +784,7 @@ if [ "$has_app_http" = 1 ]; then
     rustflags="--cfg exact_app_http $rustflags"
 fi
 if [ "${has_actor_sockets:-0}" = 1 ]; then
-    rustflags="--cfg exact_actor_sockets --cfg exact_app_sockets $rustflags"
+    rustflags="--cfg exact_actor_sockets $rustflags"
 fi
 if [ "$has_app_upload" = 1 ]; then
     rustflags="--cfg exact_app_upload $rustflags"
@@ -854,7 +855,7 @@ fi
 has_ibex_http=0
 [ "${has_app_http:-0}${has_ibc:-0}" != 11 ] || has_ibex_http=1
 has_library_http=0
-[ "${has_app_http:-0}${host_app_code:-0}" != 11 ] || has_library_http=1
+[ "${app_code_http:-0}${dev_host:-0}" = 00 ] || has_library_http=1
 has_library_sockets=0
 [ "${app_code_sockets:-0}${host_app_code:-0}" != 11 ] || has_library_sockets=1
 [ "${has_actor_sockets:-0}" = 0 ] || has_library_sockets=1
@@ -884,7 +885,7 @@ for option in \
     "$has_ibex_http:http:Java_exact_android_AppHttpNative_*;" \
     "${has_actor_sockets:-0}:data-actor:Java_exact_android_DataActorNative_*;" \
     "$has_library_http:library-http:Java_exact_android_LibraryHttpNative_*;" \
-    "$has_library_sockets:library-sockets:Java_exact_android_LibrarySocketsNative_*;" \
+    "$has_library_sockets:library-sockets:Java_exact_android_LibrarySockets*;" \
     "$has_library_services:library-services:Java_exact_android_LibraryServicesNative_*;" \
     "$has_app_secrets:secrets:Java_exact_android_KeptSecretsNative_install;" \
     "$has_clipboard:clipboard:Java_exact_android_ClipboardNative_*;" \

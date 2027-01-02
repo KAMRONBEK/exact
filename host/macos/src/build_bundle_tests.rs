@@ -28,8 +28,16 @@ fn bundle_plan_keeps_source_and_delivery_digests_distinct() {
     assert_eq!(&frame[8..16], &(raw.len() as u64).to_le_bytes());
 
     let dir = tempfile::tempdir().unwrap();
-    crate::build::delivery::record(dir.path(), Some(b"{}"), "plan.bin", &frame, None, None)
-        .unwrap();
+    crate::build::delivery::record(
+        dir.path(),
+        Some(b"{}"),
+        "plan.bin",
+        &frame,
+        None,
+        None,
+        None,
+    )
+    .unwrap();
     let manifest: serde_json::Value =
         serde_json::from_slice(&fs::read(dir.path().join("delivery-assets.json")).unwrap())
             .unwrap();
@@ -278,6 +286,76 @@ fn macos_keeps_the_raw_plan_when_framing_would_grow_it() {
     // The header and savings allowance leave only one byte for LZFSE.
     let tight = vec![0x41; 32 * 1024 + 17];
     assert_eq!(crate::bundle_plan::compress(tight.clone()), tight);
+}
+
+#[test]
+fn mac_release_pictures_follow_image_sources() {
+    let config = crate::build::MacosAppConfig::defaults_for("Pictures");
+    for (name, local) in [("assets/mark.png", true), ("symbol:star", false)] {
+        let plan =
+            contract::compile(&format!("component App:\n  view:\n    image \"{name}\"\n")).unwrap();
+        let selected = crate::build::select_for_plan(&plan, &config, true);
+        for delivery in [false, true] {
+            let (_, swift) = crate::links::emit_with_updates(&selected, delivery, false, false);
+            assert_eq!(
+                swift.contains("func macReleasePicture("),
+                delivery && local,
+                "{name}"
+            );
+        }
+    }
+}
+
+#[test]
+fn mac_update_signs_only_the_pictures_its_plan_can_display() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    fs::create_dir(root.join("assets")).unwrap();
+    fs::create_dir_all(root.join("ExactImages/assets")).unwrap();
+    let png = b"\x89PNG\r\n\x1a\n";
+    let baked = "ExactImages/assets/mark.svg.3x.png";
+    for name in ["assets/cover", "assets/other.png", baked] {
+        fs::write(root.join(name), png).unwrap();
+    }
+    fs::write(root.join("assets/notes"), "notes").unwrap();
+    for (source, local, all) in [
+        (r#"".//assets/mark.svg""#, true, false),
+        ("(name)", true, true),
+        ("`https://example.com/${name}.png`", false, false),
+        ("`assets/${name}.png`", true, true),
+    ] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  state name = ""
+  action edit(v: string):
+    name = v
+  view:
+    column:
+      input value=name input=edit aria-label="Image"
+      image {source} alt=""
+"#
+        ))
+        .unwrap();
+        crate::build::delivery::record(
+            root,
+            Some(b"{}"),
+            "plan.bin",
+            &plan.encode(),
+            None,
+            None,
+            Some(&plan),
+        )
+        .unwrap();
+        let files: serde_json::Value =
+            serde_json::from_slice(&fs::read(root.join("delivery-assets.json")).unwrap()).unwrap();
+        let config = crate::build::MacosAppConfig::defaults_for("Pictures");
+        let selected = crate::build::select_for_plan(&plan, &config, true);
+        assert_eq!(selected.release_pictures, local, "{source}: {files}");
+        assert_eq!(files[baked].is_object(), local);
+        assert_eq!(files["assets/cover"].is_object(), all);
+        assert_eq!(files["assets/other.png"].is_object(), all);
+        assert!(files["assets/notes"].is_null());
+    }
 }
 
 /// The numbers of an update's plan point into the drawings of the same release.

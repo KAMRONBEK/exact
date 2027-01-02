@@ -1,6 +1,8 @@
 package exact.android
 
 import exact.android.LibraryHttpTest.Req
+import exact.android.LibraryHttpTest.SocketPeer
+import exact.android.LibraryHttpTest.WsEv
 import exact.android.LibraryHttpTest.decodeHeaders
 import exact.android.LibraryHttpTest.encodeHead
 import exact.android.LibraryHttpTest.encodeWsSpec
@@ -45,7 +47,6 @@ object LibraryHttpRepairTest {
     private const val FLAG_REPORT_PROGRESS = 0x80
 
     private data class RawEv(val kind: Int, val status: Int, val data: ByteArray, val extra: Long)
-    private data class WsEv(val kind: Int, val argLong: Long, val argInt: Int, val d1: ByteArray, val d2: ByteArray)
 
     private fun encodeTransferSpec(
         id: String,
@@ -515,17 +516,28 @@ object LibraryHttpRepairTest {
         }
     }
 
+    internal object ActorPeer : SocketPeer() {
+        fun install(handle: Long, factory: LibrarySocketsFactory) = factory
+
+        // Only the actor asks for a route. Its URL has a different port from the admitted address.
+        fun addresses(port: Long, url: String): ByteArray {
+            check(url == "ws://127.0.0.1:1/")
+            return byteArrayOf(4, 127, 0, 0, 1, (port shr 8).toByte(), port.toByte())
+        }
+    }
+
     private fun testWsMessageLimit() {
         val limit = 1 shl 20
         val half = ByteArray(600 * 1024)
         val binary = 0x2
         // What the server sends, the limit of the socket, and the length of the message that arrives.
         val cases = listOf(
+            Triple(listOf(frameHead(binary, true, 2 * limit), ByteArray(2 * limit)), limit, null),
+            Triple(listOf(frameHead(binary, true, 2 * limit), ByteArray(2 * limit)), 64 shl 20, 2 * limit),
             Triple(listOf(frameHead(binary, true, limit), ByteArray(limit)), limit, limit),
             Triple(listOf(frameHead(binary, true, limit + 1)), limit, null),
             Triple(listOf(frameHead(binary, true, 64 shl 20), ByteArray(4 * limit)), limit, null),
             Triple(listOf(frameHead(binary, false, half.size), half, frameHead(0, true, half.size)), limit, null),
-            Triple(listOf(frameHead(binary, true, 2 * limit), ByteArray(2 * limit)), 64 shl 20, 2 * limit),
             Triple(listOf(frameHead(binary, true, Int.MAX_VALUE)), 64 shl 20, null),
         )
         for ((at, case) in cases.withIndex()) {
@@ -545,30 +557,31 @@ object LibraryHttpRepairTest {
                     sender.join(2000)
                 }
             }
-            val events = LinkedBlockingQueue<WsEv>()
-            val pool = NioLibrarySocketsPool(
-                13L,
-                { _, _, k, al, ai, d1, d2 -> events.offer(WsEv(k, al, ai, d1 ?: ByteArray(0), d2 ?: ByteArray(0))) },
-                {},
-                messageLimit = messageLimit,
-            )
+            val actor = messageLimit == limit
+            val peer = if (actor) ActorPeer else SocketPeer()
+            val factory = if (actor) installActorSockets(1) else LibrarySocketsFactory(peer::onEvent, peer::release)
+            val events = peer.events
+            val pool = factory.open(server.localPort.toLong())
             try {
-                pool.connect(1L, encodeWsSpec("ws://127.0.0.1:${server.localPort}/"))
+                val port = if (actor) 1 else server.localPort
+                pool.connect(1L, encodeWsSpec("ws://127.0.0.1:$port/"))
                 pool.read(1L, 1)
                 check(events.poll(5, TimeUnit.SECONDS)?.kind == 1)
                 val ev = events.poll(5, TimeUnit.SECONDS)
                 if (arrives == null) {
                     val why = "A WebSocket message takes at most ${messageLimit shr 20} MiB"
-                    check(ev?.kind == 5 && String(ev.d1) == why) { "case $at: $ev" }
+                    check(ev?.kind == 5 && String(ev.d1) == why) { "case $at: expected $why, got event ${ev?.kind}" }
                     val code = closes.poll(5, TimeUnit.SECONDS)
                     check(code == 1009) { "case $at: the server saw $code" }
                 } else {
-                    check(ev?.kind == 2 && ev.d1.size == arrives) { "case $at: $ev" }
+                    check(ev?.kind == 2 && ev.d1.size == arrives) { "case $at: expected $arrives bytes, got event ${ev?.kind}" }
                 }
             } finally {
                 pool.close()
                 server.close()
                 t.join(2000)
+                check(peer.released.tryAcquire(5, TimeUnit.SECONDS))
+                events.clear()
             }
         }
     }

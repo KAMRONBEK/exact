@@ -2,7 +2,7 @@
 
 use super::{boot, compare, snap_tree, Outcome};
 
-/// `Frame` draws its fill twice, and `Save` needs a copy of its action for each place. The
+/// `Frame` draws its fill twice, and `Save` stays inline with an action. The
 /// fill beside it keeps the style, the bounds and the label of each place, as it does
 /// inline, and a page the expansion refuses is refused.
 #[test]
@@ -81,11 +81,11 @@ component Scrolls(done: action):
     }
 }
 
-/// Each place that draws a fill needs a copy of its own, so the calls to `Frame` stay inline.
-/// The cards beside them and in them still share one body. A card shows its state in a text,
+/// The calls to `Frame` share a body, also with a fill whose child stays inline with an action.
+/// The cards beside them and in them share another. A card shows its state in a text,
 /// because a style snapshot decides a shared body's conditions from their first values.
 #[test]
-fn a_fill_drawn_twice_leaves_the_other_components_shared() {
+fn a_fill_drawn_twice_is_held_once_beside_other_shared_components() {
     let arms = "if wide:\n        row:\n          children\n      else:\n        children";
     for places in [arms, "children\n      children"] {
         let src = format!(
@@ -141,7 +141,7 @@ component Card(name: string):
         );
         let shared = contract::compile(&src).unwrap();
         let bodies = shared.component_defs.iter().map(|def| shared.str(def.name));
-        assert_eq!(bodies.collect::<Vec<_>>(), ["Card"], "{places}");
+        assert_eq!(bodies.collect::<Vec<_>>(), ["Card", "Frame"], "{places}");
         let inline = contract::compile_inline(&src).unwrap();
         let both = (Outcome::Accepted(shared), Outcome::Accepted(inline));
         compare(places, both, &[]).unwrap();

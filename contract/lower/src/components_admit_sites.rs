@@ -401,6 +401,17 @@ pub(crate) fn holding(
     }
 }
 
+/// The components that those which `holds` accepts call directly.
+pub(crate) fn called_by(
+    components: &[Component],
+    holds: impl Fn(&Component) -> bool,
+) -> BTreeSet<&str> {
+    let callers = components.iter().filter(|c| holds(c));
+    callers
+        .flat_map(crate::components_frames::direct_use_targets)
+        .collect()
+}
+
 fn scrolls(n: &Node) -> bool {
     matches!(n, Node::Element { tag, .. } if crate::components_frames::is_scroller(tag))
 }

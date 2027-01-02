@@ -448,3 +448,135 @@ fn a_part_block_formats_in_place() {
         "{once}"
     );
 }
+
+const COUNTER: &str = "store Counter:\n  state value = 0\n  action add:\n    value = value + 1\n";
+const OWNER: &str = "use Counter from \"./counter.contract\"\nuse Reader from \"./reader.contract\"\n\ncomponent App:\n  store counter = Counter()\n  members \"./more.contract\"\n  provide:\n    counter\n  view:\n    button   `${counter.value}` press=go:\n      Reader()\n";
+const READER: &str = "use Counter from \"./counter.contract\"\n\ncomponent Reader:\n  inject:\n    counter: Counter\n  action go:\n    counter.add()\n  view:\n    button   \"Add\" press=go\n";
+const MORE: &str = "members App:\n  action   go:\n    counter.add()\n";
+
+fn store_app() -> Folder {
+    let dir = Folder::new();
+    for (file, src) in [
+        ("app.contract", OWNER),
+        ("counter.contract", COUNTER),
+        ("reader.contract", READER),
+        ("more.contract", MORE),
+    ] {
+        dir.write(file, src);
+    }
+    dir
+}
+
+fn spaced_once(src: &str) -> String {
+    src.replace("button   ", "button ")
+        .replace("action   ", "action ")
+}
+
+/// A file that owns, injects or calls a store of another file formats, and one that names a store
+/// that no file declares is refused.
+#[test]
+fn a_store_of_another_file_formats_and_an_unknown_one_is_refused() {
+    let dir = store_app();
+    contract::compile_path(&dir.join("app.contract")).unwrap();
+    let fmt = |file: &str, src: &str, canonical| {
+        contract::format_source_at(&dir.join(file), src, canonical, |_| Ok(()))
+    };
+    for canonical in [false, true] {
+        for (file, src) in [
+            ("app.contract", OWNER),
+            ("reader.contract", READER),
+            ("more.contract", MORE),
+        ] {
+            let out = fmt(file, src, canonical).unwrap_or_else(|e| panic!("{file}: {e}"));
+            let once = spaced_once(src);
+            assert_ne!(src, once, "{file}");
+            assert_eq!(out, once, "{file}");
+        }
+        let call = "    counter.add()\n";
+        for (file, src, id) in [
+            (
+                "app.contract",
+                OWNER.replace("= Counter()", "= Desk()"),
+                "syntax-store-unknown",
+            ),
+            (
+                "reader.contract",
+                READER
+                    .replace("counter: Counter\n", "counter: Counter\n    desk: Desk\n")
+                    .replace(call, "    desk.add()\n"),
+                "syntax-method-call",
+            ),
+            (
+                "reader.contract",
+                READER.replace(call, "    counter.nope()\n"),
+                "syntax-store-access",
+            ),
+            (
+                "reader.contract",
+                READER.replace(call, "    counter.add()\n    counter.\n"),
+                "syntax-expected-name",
+            ),
+            (
+                "more.contract",
+                MORE.replace(call, "    desk.add()\n"),
+                "syntax-method-call",
+            ),
+            (
+                "more.contract",
+                MORE.replace(call, "    counter.nope()\n"),
+                "syntax-store-access",
+            ),
+        ] {
+            let error = fmt(file, &src, canonical).unwrap_err();
+            assert_eq!(error.id, id, "{file}: {error}");
+            assert_eq!(error.file.as_deref(), Some(&*dir.join(file)), "{error}");
+        }
+    }
+}
+
+/// Every file of the program is read from the editor's buffers, the formatted one too.
+#[test]
+fn formatting_resolves_stores_in_the_buffers() {
+    let dir = store_app();
+    let mut session = contract::CompileSession::new();
+    let counter = COUNTER.replace("action add", "action raise");
+    let [reader, more] = [READER, MORE].map(|src| src.replace("counter.add()", "counter.raise()"));
+    for (file, src) in [("reader.contract", &reader), ("more.contract", &more)] {
+        let path = dir.join(file);
+        let error = session.format_source(&path, src).unwrap_err();
+        assert_eq!(error.id, "syntax-store-access", "{error}");
+    }
+    session.set_contract_overlay(dir.join("counter.contract"), counter);
+    // The app reads the other open file as its buffer has it.
+    session.set_contract_overlay(dir.join("reader.contract"), reader.as_str());
+    for (file, src) in [("reader.contract", &reader), ("more.contract", &more)] {
+        let path = dir.join(file);
+        let out = session.format_source(&path, src);
+        let out = out.unwrap_or_else(|e| panic!("{file}: {e}"));
+        assert_eq!(out, spaced_once(src), "{file}");
+    }
+    // The text given to the formatter counts, not the one on disk.
+    assert!(session
+        .format_source(&dir.join("more.contract"), MORE)
+        .is_err());
+}
+
+/// The port check of `contract fmt` still sees the collection of a file with a `use` line.
+#[test]
+fn a_collection_beside_a_use_line_keeps_its_port_refusal() {
+    let dir = Folder::new();
+    std::fs::write(dir.join("note.contract"), "type Note = { id: string }\n").unwrap();
+    let file = dir.join("app.contract");
+    let src = "use Note from \"./note.contract\"\n\ncollection notes: Note key id origin:\n  order (id)\n\ncomponent App:\n  view:\n    text   \"x\"\n";
+    std::fs::write(&file, src).unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_contract"))
+        .args(["fmt", "--stdout"])
+        .arg(&file)
+        .output()
+        .unwrap();
+    let told = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && told.contains("lower-collection-port"),
+        "{told}"
+    );
+}

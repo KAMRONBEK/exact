@@ -198,17 +198,21 @@ fn plan_needs(
     ibc: Option<&[u8]>,
     newest: Option<&[u8]>,
     prefix: &exact_delivery::prepare::AssetPrefix<'_>,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     if manifest.target == "macos-arm64" {
-        if let (Some(prior), Some(plan)) = (read_plan(prior)?, read_plan(plan)?) {
-            if prior.declared_defaults().is_empty() && !plan.declared_defaults().is_empty() {
+        let candidate = read_plan(plan)?;
+        if let Some(plan) = &candidate {
+            exact_apple_tool::build::images::check_pictures(plan, manifest, prefix)?;
+            if read_plan(prior)?.is_some_and(|p| p.declared_defaults().is_empty())
+                && !plan.declared_defaults().is_empty()
+            {
                 return Err("The first field default needs a new Mac build. Ship a new build before this update.".into());
             }
         }
-        return Ok(());
+        return Ok(candidate.is_some());
     }
     if manifest.target != "ios-arm64" {
-        return Ok(());
+        return Ok(false);
     }
     let candidate = read_plan(plan)?;
     // A lone plan stays pending. A module or a second plan would pass with no check at all.
@@ -228,7 +232,7 @@ fn plan_needs(
         _ => format!("{name}: {why}"),
     })?;
     let newest = newest.map(read_plan).transpose()?.flatten();
-    candidate.map_or(Ok(()), |plan| {
+    candidate.map_or(Ok(false), |plan| {
         let stores = |plan: &Option<exact_plan::Plan>| {
             plan.as_ref().map(exact_plan::Plan::root_settings_required)
         };
@@ -239,7 +243,8 @@ fn plan_needs(
         {
             return Err("The installed iOS app has no settings store; ship a new build before adding a persisted state.".into());
         }
-        exact_apple_tool::build::delivery::check_prepared_ios_update(prior.as_ref(), &plan, manifest, prefix)
+        exact_apple_tool::build::delivery::check_prepared_ios_update(prior.as_ref(), &plan, manifest, prefix)?;
+        Ok(true)
     })
 }
 

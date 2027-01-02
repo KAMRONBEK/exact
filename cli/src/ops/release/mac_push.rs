@@ -79,7 +79,8 @@ pub(super) fn run(request: &Request) -> signer::Result<Outcome> {
     // The source of the app can hold a later root than the shipped build.
     let source = mac_build(&resources.join("delivery.json"))?;
     let roots = signer::roots::Roots::between(keys.as_deref(), &installed, &source)?;
-    let manifest = mac_manifest(&installed, &resources, roots.list())
+    let shipped = against.parent().ok_or("name the bundled delivery.json")?;
+    let manifest = mac_manifest(&installed, shipped, &resources, roots.list())
         .map_err(|e| format!("{e}. Remove the change or ship a new executable."))?;
     let embedded = exact_delivery::prepare::mac_embedded_plan(&against, &installed)?;
     let candidate = fs::read(resources.join(exact_delivery::mac_plan_name(

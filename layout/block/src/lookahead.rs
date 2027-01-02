@@ -61,7 +61,6 @@ impl MeasuredBlockFrame {
         let (parent, i) = *self.walk().last().unwrap_or(&(ctx.node, self.index));
         let contents = self.applies(BlockRule::InlineFollowsContents);
         let inside = self.applies(BlockRule::InlineInsideContents);
-        let boxless = self.applies(BlockRule::ContentsMakesNoPlace);
         let mut keeps = kept(&mut self.held).take();
         let scan = keeps
             .as_mut()
@@ -136,7 +135,7 @@ impl MeasuredBlockFrame {
             let s = ctx.tree.style(c);
             let none = s.display == Display::None;
             let wrapper = s.display == Display::Contents;
-            let place = !none && positioned(s) && !(wrapper && boxless);
+            let place = !none && positioned(s);
             let enters = if !none && !place && wrapper && inside {
                 let Some(renders) = scan.text_scan.step(ctx.tree, c) else {
                     break;

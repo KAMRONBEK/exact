@@ -1,6 +1,5 @@
 package exact.android
 
-import android.content.Context
 import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.InetAddress
@@ -27,12 +26,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLEngine
 import javax.net.ssl.SSLEngineResult
 
-internal const val LIBRARY_SOCKETS = true
-
 internal object LibrarySocketsNative {
-    @JvmStatic
-    external fun install(handle: Long, factory: LibrarySocketsFactory)
-
     @JvmStatic
     external fun onEvent(
         poolCtx: Long,
@@ -46,12 +40,6 @@ internal object LibrarySocketsNative {
 
     @JvmStatic
     external fun release(poolCtx: Long)
-}
-
-internal fun createLibrarySocketsFactory(): Any? = LibrarySocketsFactory()
-
-internal fun installLibrarySockets(handle: Long, context: Context) {
-    LibrarySocketsNative.install(handle, createLibrarySocketsFactory() as LibrarySocketsFactory)
 }
 
 internal typealias LibrarySocketsEvent =
@@ -95,7 +83,8 @@ internal class NioLibrarySocketsPool(
     sslContextProvider: () -> SSLContext = { SSLContext.getInstance("TLS").apply { init(null, null, null) } },
     private val connectTimeoutMs: Long = 30_000L,
     private val closeTimeoutMs: Long = 5_000L,
-    private val messageLimit: Int = if (ACTOR_SOCKETS) 1 shl 20 else 64 shl 20,
+    private val messageLimit: Int = 64 shl 20,
+    private val actor: Boolean = false,
     private val proxySelectorProvider: () -> ProxySelector? = { ProxySelector.getDefault() },
 ) : LibrarySocketsPool {
     private val sslContext by lazy(sslContextProvider)
@@ -505,7 +494,7 @@ internal class NioLibrarySocketsPool(
                         }
                         commands.offer(Cmd.Resolved(cmd.id, listOf(resolvedProxy), resolvedProxy, 0, null))
                     } else {
-                        val ordered = if (ACTOR_SOCKETS) {
+                        val ordered = if (ACTOR_SOCKETS && actor) {
                             actorAddresses(poolCtx, cmd.url, ::acquireRef, ::releaseRef)
                         } else {
                             interleaveHappyEyeballs(InetAddress.getAllByName(host)).map { InetSocketAddress(it, port) }

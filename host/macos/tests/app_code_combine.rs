@@ -541,7 +541,7 @@ component App:
     let resources = product.bundle.join("Contents/Resources");
     let installed = mac_build(&resources.join("delivery.json")).unwrap();
     let roots = RootList::first(installed.root_text.clone()).unwrap();
-    let manifest = mac_manifest(&installed, &resources, &roots).unwrap();
+    let manifest = mac_manifest(&installed, &resources, &resources, &roots).unwrap();
     let time = now();
     let update = fixture.signed_with(
         1,

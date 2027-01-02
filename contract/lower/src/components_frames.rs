@@ -1114,15 +1114,11 @@ pub(crate) fn reachable_component_uses(
 }
 
 /// Link each selectively inlined use to the same child of the same checked
-/// instance. Retaining a use can remove a whole subtree from the traversal. With `pruned`, a
-/// slot's fill can lose a use in one of its copies only, so each one left can be any of them.
-/// Places that share an instance in `full` ([`Expanded::repeats`]) each have their own in
-/// `selected`, which can be any of those that stand there.
-pub(crate) fn checked_instances(
-    full: &Expanded,
-    selected: &Expanded,
-    pruned: bool,
-) -> Vec<Vec<usize>> {
+/// instance. Retaining a use can remove a whole subtree from the traversal. Where the places
+/// differ in number, each one in `selected` can be any of those in `full`: one fill serves each
+/// place of a component, pruning can omit a use in one copy of a fill, and places that share an
+/// instance in `full` ([`Expanded::repeats`]) each have their own in `selected`.
+pub(crate) fn checked_instances(full: &Expanded, selected: &Expanded) -> Vec<Vec<usize>> {
     /// Every instance but the root with its parent and its call there, in the order of these.
     fn calls(ex: &Expanded) -> Vec<((usize, &str, Span), usize)> {
         let sites = ex.instances.iter().enumerate().skip(1);
@@ -1160,12 +1156,11 @@ pub(crate) fn checked_instances(
                 places * selected.times(parent) == kept * full.times(at)
             });
         let paired = complete && parents.len() == 1 && siblings.len() == originals.len();
-        // Projection checks that every possible owner agrees on each type.
-        let any = pruned || complete;
         for (i, &(_, child)) in siblings.iter().enumerate() {
             if paired {
                 corresponding[child].push(originals[i]);
-            } else if any {
+            } else {
+                // Projection checks that every possible owner agrees on each type.
                 corresponding[child].clone_from(&originals);
             }
         }
@@ -1231,7 +1226,7 @@ pub(crate) fn project<'a>(
     if !lifted && !surfaces {
         return Ok(types);
     }
-    let instances = checked_instances(full, selected, pruned.is_some());
+    let instances = checked_instances(full, selected);
     if surfaces {
         types.to_mut().components[0].place_surfaces(&instances);
     }

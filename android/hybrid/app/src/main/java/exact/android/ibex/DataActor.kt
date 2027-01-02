@@ -23,6 +23,8 @@ private class ActorSockets : LibrarySocketsFactory() {
         poolCtx,
         LibrarySocketsNative::onEvent,
         LibrarySocketsNative::release,
+        messageLimit = 1 shl 20,
+        actor = true,
         proxySelectorProvider = { null },
     )
 }

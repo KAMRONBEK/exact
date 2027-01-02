@@ -5,7 +5,7 @@ use crate::components::{
     component_inputs, reads_outer, reads_own_resource, router_read, ContextKey, SiteContexts,
 };
 use crate::components_admit_sites::{
-    attr_is_literal, attrs_of, holding, keeps, mostly_repeats, places_scroller,
+    attr_is_literal, attrs_of, called_by, holding, keeps, mostly_repeats, places_scroller,
     propagate_dimension_props, prune_elements, reads_rows, scrollers, RouteChoices, Selection,
     SiteFilter, UseContexts, ID_REFS,
 };
@@ -221,6 +221,7 @@ fn use_contexts<'a>(
                 children,
                 span,
             } => {
+                let children = Node::fill_of(children, *span);
                 let chain = use_parents.get(use_idx).map_or(
                     contract_syntax::inline::CallChainInterner::ROOT,
                     |&parent| chains.intern_instance(instances, parent),
@@ -527,9 +528,20 @@ pub(crate) struct Prepared {
 }
 
 fn has_constant_arm(c: &Component) -> bool {
-    Node::walk(&c.view).any(|n| {
-        matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some())
-    })
+    let settled = |n: &Node| matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some());
+    let mut pending = vec![c.view.as_slice()];
+    while let Some(nodes) = pending.pop() {
+        for n in nodes {
+            if settled(n) {
+                return true;
+            }
+            match n {
+                Node::Use { children, span, .. } => pending.push(Node::fill_of(children, *span)),
+                _ => pending.extend(n.child_lists()),
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> bool {
@@ -933,12 +945,11 @@ pub(crate) fn prepare_with_expanded_tier(
     }
     // A child copied into a shared wrapper also loses the caller's ancestors.
     copied.retain(|name| !placed_vars.contains(name) && !expands(name));
-    for c in file.components.iter().filter(|c| !c.resources.is_empty()) {
-        let calls = |n: &Node| matches!(n, Node::Use { name, .. } if *name == c.name);
-        let tied = |by: &&Component| around.tied.contains(by.name.as_str());
-        if (file.components.iter().skip(1).filter(tied)).any(|by| Node::walk(&by.view).any(calls)) {
-            copied.remove(c.name.as_str());
-        }
+    let tied = |c: &Component| around.tied.contains(c.name.as_str());
+    let called = std::cell::LazyCell::new(|| called_by(&file.components[1..], tied));
+    let owners = file.components.iter().filter(|c| !c.resources.is_empty());
+    for c in owners.filter(|c| called.contains(c.name.as_str())) {
+        copied.remove(c.name.as_str());
     }
     // Only the publication pass can omit a child. The full pass must
     // lower both arms to report errors at their original locations.

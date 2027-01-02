@@ -5,7 +5,7 @@ use exact_core_link::loaded_input;
 use exact_core_plan::{closed_string_words, BindingKey};
 use exact_kernel_style::{decorations::ATOM_FACE_FIELDS, PropId};
 use exact_plan::bytecode::stack::{Detail, Input, StackTypes};
-use exact_plan::{ArmsId, Code, Opcode, Plan, Stdlib, TypeKind, TypesId};
+use exact_plan::{ArmsId, Code, ComponentUsesRow, Opcode, Plan, Stdlib, TypeKind, TypesId};
 use std::cell::Cell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -36,32 +36,72 @@ pub fn needs_network_source(plan: &Plan) -> bool {
 
 fn uses_source(plan: &Plan, include_media: bool, matches: fn(&str, Part) -> bool) -> bool {
     plan.bindings.iter().enumerate().any(|(index, b)| {
-        let faces = b.is_prop(PropId::AtomFaces);
-        let image = [
-            PropId::ImageSource,
-            PropId::Poster,
-            PropId::ImagePlaceholder,
-        ]
-        .iter()
-        .any(|&prop| b.is_prop(prop));
-        let media = include_media && (b.is_prop(PropId::Src) || b.is_prop(PropId::MediaArtwork));
-        if !(faces || image || media) {
-            return false;
-        }
-        let mut found = false;
-        if !faces && closed_string_words(plan, &b, |s| found |= matches(s, Part::Source)) {
-            return found;
-        }
-        let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
-        let arm = plan.nodes.iter().find(holds).and_then(|n| n.arm);
-        let part = if faces { Part::Faces } else { Part::Source };
-        let mut sources = Sources {
-            plan,
-            matches,
-            seen: BTreeSet::new(),
+        let arm = || {
+            let holds = |n: &exact_plan::NodesRow| n.bindings.iter().any(|b| b.0 as usize == index);
+            plan.nodes.iter().find(holds).and_then(|n| n.arm)
         };
-        sources.can_match(b.expr, arm, part)
+        source_matches(plan, b, arm, include_media, &|_| true, matches)
     })
+}
+
+/// Visit each complete name or literal prefix in an image binding, including
+/// the icons of inline atoms. An unknown source has the empty prefix.
+/// `calls` selects the component calls whose arguments can supply the source.
+pub fn visit_image_source(
+    plan: &Plan,
+    binding: exact_plan::BindingsRow,
+    arm: Option<ArmsId>,
+    calls: &dyn Fn(&ComponentUsesRow) -> bool,
+    mut visit: impl FnMut(&str, bool),
+) {
+    let unknown = source_matches(
+        plan,
+        binding,
+        || arm,
+        false,
+        calls,
+        |text, part| {
+            visit(text, part == Part::Start);
+            false
+        },
+    );
+    if unknown {
+        visit("", true);
+    }
+}
+
+fn source_matches(
+    plan: &Plan,
+    b: exact_plan::BindingsRow,
+    arm: impl FnOnce() -> Option<ArmsId>,
+    include_media: bool,
+    calls: &dyn Fn(&ComponentUsesRow) -> bool,
+    mut matches: impl FnMut(&str, Part) -> bool,
+) -> bool {
+    let faces = b.is_prop(PropId::AtomFaces);
+    let image = [
+        PropId::ImageSource,
+        PropId::Poster,
+        PropId::ImagePlaceholder,
+    ]
+    .iter()
+    .any(|&prop| b.is_prop(prop));
+    let media = include_media && (b.is_prop(PropId::Src) || b.is_prop(PropId::MediaArtwork));
+    if !(faces || image || media) {
+        return false;
+    }
+    let mut found = false;
+    if !faces && closed_string_words(plan, &b, |s| found |= matches(s, Part::Source)) {
+        return found;
+    }
+    let part = if faces { Part::Faces } else { Part::Source };
+    Sources {
+        plan,
+        calls,
+        matches: &mut matches,
+        seen: BTreeSet::new(),
+    }
+    .can_match(b.expr, arm(), part)
 }
 
 /// A host skips the spaces before a URL and ignores the case of its header.
@@ -113,7 +153,8 @@ enum Start {
 /// URL: `assets/${id}.png` never is one, and `${folder}/a.png` can be.
 struct Sources<'a> {
     plan: &'a Plan,
-    matches: fn(&str, Part) -> bool,
+    calls: &'a dyn Fn(&ComponentUsesRow) -> bool,
+    matches: &'a mut dyn FnMut(&str, Part) -> bool,
     seen: BTreeSet<(u32, u32, Option<ArmsId>, Part)>,
 }
 
@@ -205,8 +246,9 @@ impl Sources<'_> {
             let row = plan.derives.get(id as usize);
             return row.is_none_or(|row| self.can_match(row.body, row.owner, part));
         };
-        // A component's prop takes its value from each use of the component.
-        let mut uses = plan.component_uses.iter().filter(|u| u.def == def);
+        // A component's prop takes its value from each selected use of the component.
+        let calls = self.calls;
+        let mut uses = (plan.component_uses.iter()).filter(|u| u.def == def && calls(u));
         uses.any(|u| {
             let arg = u.args.iter().nth(prop as usize);
             arg.is_none_or(|arg| self.can_match(plan.arg(arg).expr, u.arm, part))

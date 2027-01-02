@@ -1358,7 +1358,14 @@ extension MacTextDraft {
 }
 
 extension SceneTextAreaView: MacTextDraft {
-  var draftText: String { editSource }
+  var draftText: String {
+    let value = editSource
+    // Share one UTF-8 buffer across comparison, delivery and the controlled echo.
+    guard !value.isContiguousUTF8,
+      let bytes = (value as NSString).data(using: String.Encoding.utf8.rawValue)
+    else { return value }
+    return String(decoding: bytes, as: UTF8.self)
+  }
 }
 
 extension SessionView {

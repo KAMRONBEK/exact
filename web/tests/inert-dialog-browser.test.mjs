@@ -128,6 +128,48 @@ component App:
                 input value=words input=word aria-label="Words" testId="field"
                 button "Leave" press=leave testId="leave"
 `;
+// A dialog that waits on a covered page must leave the new page usable, and come back with its own.
+const covered = `routes nav:
+  home "/" Home
+  away "/away" Away
+component App:
+  state presses = 0
+  state closes = 0
+  provide:
+    count = count
+    closed = closed
+  action count:
+    presses = presses + 1
+  action closed:
+    closes = closes + 1
+  view:
+    main navigationKey=\`\${top(nav).id}\`:
+      text \`\${presses} \${closes}\` testId="read"
+      outlet
+component Home:
+  inject:
+    closed: action()
+  action open:
+    showModal("panel")
+  action leave:
+    nav = push(nav, "/away")
+  action played:
+    close("panel")
+  view:
+    column:
+      button "Open" testId="open" press=open
+      dialog id="panel" aria-label="Panel" close=closed:
+        audio src="https://tone.invalid/tone.wav" preload="none" ended=played testId="tone"
+        button "Leave" press=leave testId="leave"
+        button "Finish" press=leave commandfor="panel" command="close" testId="finish"
+component Away:
+  inject:
+    count: action()
+  view:
+    column:
+      h1 "Away" testId="at-away"
+      button "Count" press=count testId="count"
+`;
 // Give short pages enough visible text for WebKit to paint while the script is held.
 // https://bugs.webkit.org/show_bug.cgi?id=252413
 const instructions = `      text "${'Open the panel to add to the total. '.repeat(10)}"\n`;
@@ -329,7 +371,7 @@ const nested = `component App:
 `;
 // A part of the script that waits, in each of these pages.
 const doors = {split: 'async function verifiedRegion(', data: 'd.held=[]'};
-const sources = {page, shaped, routed, embedded, nested, guest, presses: early(), edits: early(field)};
+const sources = {page, shaped, routed, covered, embedded, nested, guest, presses: early(), edits: early(field)};
 
 const app = mkdtempSync(resolve(tmpdir(), 'exact-inert-dialog-'));
 const modes = ['release', 'development'];
@@ -508,15 +550,52 @@ for (const engine of engines) for (const mode of modes) {
       await node('open').click();
       await append('x')(page, node('field'));
       const open = await read();
-      await press(page, node('leave'));
+      // The dialog closes in the next frame.
+      await node('field').evaluate(n => {
+        document.querySelector('[data-testid=leave]').click();
+        n.value = 'late';
+        n.dispatchEvent(new Event('input', {bubbles: true}));
+      });
       await node('at-away').waitFor();
-      await node('field').evaluate(n => { n.value = 'late'; n.dispatchEvent(new Event('input', {bubbles: true})); });
       return [open, await read()];
     };
     const text = html[`routed ${mode}`];
     expect(await visit(engine, text, check)).toEqual(['ax', 'ax']);
     const uncovered = seeded(text, `||n.closest('[data-route-pane=""][inert]')`, '');
     expect(await visit(engine, uncovered, check)).toEqual(['ax', 'late']);
+  }, 60000);
+
+  test(`${engine} ${mode}: a dialog left open waits for its page to return`, async () => {
+    const check = async (page, node, read) => {
+      const modal = () => page.evaluate(() => !!document.querySelector('dialog:modal'));
+      const away = async button => {
+        await node(button).click();
+        await page.waitForFunction(() => document.activeElement.matches('[data-route-pane]:has([data-testid=at-away])'));
+      };
+      const back = async open => {
+        await page.goBack();
+        await page.waitForFunction(open => !!document.querySelector('dialog:modal') === open
+          && !document.querySelector('[data-testid=at-away]'), open);
+      };
+      await node('open').click();
+      await away('leave');
+      await node('count').click();
+      const seen = [await modal(), await read()];
+      await back(true);
+      // The press that leaves the page can also close the dialog, which then stays closed.
+      await away('finish');
+      await back(false);
+      seen.push(await read());
+      // So does one that an action of its page closes meanwhile.
+      await node('open').click();
+      await away('leave');
+      await node('tone').evaluate(n => n.dispatchEvent(new Event('ended')));
+      await back(false);
+      // Chromium sends `close` with a later frame.
+      await page.waitForFunction(() => document.querySelector('[data-testid=read]').textContent === '1 2');
+      return seen;
+    };
+    expect(await visit(engine, html[`covered ${mode}`], check)).toEqual([false, '1 0', '1 1']);
   }, 60000);
 }
 

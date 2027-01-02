@@ -287,7 +287,7 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
     let local = include_str!("../../tests/test_identifiers/app.contract");
     let remote = local.replace("symbol:layers", "https://example.org/profile.png");
     let root = root().join("apps/hello");
-    let select = |source, canvas, resident, origin| {
+    let select = |source: &str, canvas, resident, origin| {
         let plan = contract::compile(source).unwrap();
         let mut own = core_product::Selected::of(&BuildAction::Link);
         own.configure_plan_providers(&plan, &serde_json::json!({}), (canvas, resident, origin))
@@ -295,6 +295,10 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
         let mut files = Vec::new();
         let hosts =
             select_opt_in_hosts(&plan, &root, canvas, resident, false, &mut files, &own).unwrap();
+        assert_eq!(
+            files.iter().any(|f| f.ends_with("TabPhotos.swift")),
+            hosts.remote_tab_icons
+        );
         if !resident {
             let archive = core_product::CoreArchivePlan {
                 target: "aarch64-apple-ios".into(),
@@ -322,6 +326,50 @@ fn remote_tab_icons_follow_the_plan_and_reloadable_hosts() {
     assert_eq!(select(&remote, true, false, false), (false, false));
     assert_eq!(select(&remote, false, false, true), (false, false));
     assert_eq!(select(local, false, false, true), (true, false));
+    for (start, remote) in [("assets/tabs/", false), ("", true), ("https://", true)] {
+        let icon = format!("`{start}${{value}}.png`");
+        let source = local.replace("\"symbol:layers\"", &icon);
+        let linked = select(&source, false, false, false);
+        assert_eq!(linked, (true, remote), "{icon}");
+    }
+    let shared = r#"routes nav:
+  tab home "/"
+  tab saved "/saved"
+component App:
+  state path = ""
+  action edit(next: string):
+    path = next
+  action pick(name: string):
+    nav = select(nav, name)
+  view:
+    column:
+      input value=path input=edit aria-label="Icon" placeholder="Path"
+      Wrapper(icon="assets/a.png", pick=pick)
+      Wrapper(icon="assets/b.png", pick=pick)
+component Wrapper(icon: string, pick: action(string)):
+  view:
+    column:
+      Inner(icon=icon, pick=pick)
+      Inner(icon="assets/other.png", pick=pick)
+component Inner(icon: string, pick: action(string)):
+  view:
+    Bar(icon=icon, pick=pick)
+component Bar(icon: string, pick: action(string)):
+  view:
+    row role="tablist":
+      button role="tab" press=pick("home"):
+        image (icon) alt=""
+        text "Home"
+      button role="tab" press=pick("saved"):
+        image "symbol:star" alt=""
+        text "Saved"
+"#;
+    assert_eq!(select(shared, false, false, false), (true, false));
+    for arg in ["path", r#""https://example.org/me.png""#] {
+        let third = format!("      Wrapper(icon={arg}, pick=pick)\ncomponent Wrapper");
+        let source = shared.replace("component Wrapper", &third);
+        assert_eq!(select(&source, false, false, false), (true, true));
+    }
 }
 
 #[test]
@@ -549,4 +597,13 @@ fn embedded_button_symbols_survive_a_sibling_image() {
     ] {
         assert!(swift.contains(hook), "{hook}");
     }
+}
+
+#[test]
+fn a_windows_path_names_the_picture_of_the_plan() {
+    let plan =
+        contract::compile("component App:\n  view:\n    image \"assets/tabs/home.png\"\n").unwrap();
+    let name = asset_name(r"assets\tabs\home.png", '\\');
+    let unread = || Err::<Vec<u8>, _>("a literal needs no format check");
+    assert_eq!(page_pictures(&plan).selects(&name, unread), Ok(true));
 }

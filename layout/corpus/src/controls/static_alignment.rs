@@ -902,12 +902,12 @@ fn seeded_block_rules_of_a_place_turn_their_controls() {
         super::seeds::turns_exactly(ENDS, &ends, rule, file);
     }
     let wrappers = positioned_wrappers();
-    for (rule, file) in [
-        (R::ContentsMakesNoPlace, "contents-makes-no-place"),
-        (R::LastPlaceOpensItsRun, "last-place-opens-its-run"),
-    ] {
-        super::seeds::turns_exactly(WRAPPERS, &wrappers, rule, file);
-    }
+    super::seeds::turns_exactly(
+        WRAPPERS,
+        &wrappers,
+        R::LastPlaceOpensItsRun,
+        "last-place-opens-its-run",
+    );
     let alignments = alignments();
     for (rule, file) in [
         (R::SafeStartHeld, "safe-start-held"),

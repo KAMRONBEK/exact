@@ -734,6 +734,17 @@ fn frames_to_occurrences(
     })
 }
 
+/// The key of each row around a node, outer to inner. A fill is also in the rows around its slot.
+fn frames_to_row_keys(frames: &[Rc<DevFrame>], keys: &mut Vec<String>) {
+    for frame in frames {
+        match &frame.kind {
+            FrameKind::Row { key, .. } => keys.push(key.clone()),
+            FrameKind::Fill { shown, .. } => frames_to_row_keys(shown, keys),
+            _ => {}
+        }
+    }
+}
+
 fn frames_to_steps(frames: &[Rc<DevFrame>]) -> Vec<SsrInstanceStep> {
     frames
         .iter()
@@ -1092,11 +1103,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             } else if let Some((_, k)) = last_frames.as_ref().filter(|(p, _)| *p == ptr) {
                 Rc::clone(k)
             } else {
-                let row_key = |f: &Rc<DevFrame>| match &f.kind {
-                    FrameKind::Row { key, .. } => Some(key.clone()),
-                    _ => None,
-                };
-                let rc = to_rc(frames.iter().filter_map(row_key).collect());
+                let mut keys = Vec::new();
+                frames_to_row_keys(frames, &mut keys);
+                let rc = to_rc(keys);
                 last_frames = Some((ptr, Rc::clone(&rc)));
                 rc
             };

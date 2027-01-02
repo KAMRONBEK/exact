@@ -1167,13 +1167,17 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
                 && !(Node::has_local_id_calls(children) && ctx.parts_fill(name)) =>
             {
                 let rows = ctx.window_rows(name, children);
-                if ctx.lifts_state(children, rows) || ctx.shows(name, false) {
+                let declares = ctx.fill_declares(name, children, rows);
+                if declares == owned::Declares::Copies || ctx.shows(name, false) {
                     use_node::inline_use(n, subst, ctx, &mut out);
                 } else {
                     let blocked = ctx.row_blocked;
                     ctx.row_blocked |= rows;
                     let first = ctx.instances.len() + 1;
-                    vnext::inline_compiled_use(name, args, children, *span, subst, ctx, &mut out);
+                    let owns = declares == owned::Declares::State;
+                    vnext::inline_compiled_use(
+                        name, args, children, owns, *span, subst, ctx, &mut out,
+                    );
                     // The call itself stands once. Its retained loop represents
                     // both checked copies of each instance in the rows.
                     if rows && ctx.parts_fill(name) && first < ctx.instances.len() {

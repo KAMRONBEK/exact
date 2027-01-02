@@ -585,22 +585,29 @@ impl Ctx<'_> {
             })
     }
 
-    // Lift an inlined child's state and mutations under the arms around
-    // `children`, where each instance mounts (LLP 1191 S4b).
-    pub(super) fn lifts_state(&self, children: &[Node], rows: bool) -> bool {
+    /// What the `children` of a retained call declare, and whether the call can mount them.
+    /// An inlined child's state and mutations lift under the arms around `children`, where
+    /// each instance mounts (LLP 1191 S4b).
+    pub(super) fn fill_declares(&self, name: &str, children: &[Node], rows: bool) -> Declares {
         if children.is_empty() {
-            return false;
+            return Declares::Nothing;
         }
-        let mut pending = vec![(children, self.popover_child)];
+        // Only a component that draws its fill at several places multiplies it. The checks read
+        // each place. The arm of a fill owns state alone, because a request or a timer has one
+        // row at the root.
+        let mounts = self.checked.is_some() && !rows && self.draws_again(name);
+        let (mut state, mut work) = (false, false);
+        let here = self.fill.as_deref().filter(|fill| !fill.unknown);
+        let mut pending = vec![(children, self.popover_child, Some(here))];
         let mut seen = BTreeSet::new();
-        while let Some((nodes, popover)) = pending.pop() {
+        while let Some((nodes, popover, around)) = pending.pop() {
             for node in nodes {
                 let child_popover = match node {
                     Node::Element { attrs, .. } => is_popover(attrs),
                     _ => popover,
                 };
                 for list in node.child_lists().filter(|list| !list.is_empty()) {
-                    pending.push((list, child_popover));
+                    pending.push((list, child_popover, around));
                 }
                 match node {
                     Node::Use { name, span, .. } if !self.retained(name, *span, popover) => {
@@ -609,26 +616,60 @@ impl Ctx<'_> {
                         };
                         if seen.insert((index, popover)) {
                             let c = &self.file.components[index];
-                            if !c.states.is_empty() && !rows
-                                || !c.mutations.is_empty()
-                                || (!c.tasks.is_empty() && keyed_mount(self))
+                            if !c.mutations.is_empty() || (!c.tasks.is_empty() && keyed_mount(self))
                             {
-                                return true;
+                                return Declares::Copies;
                             }
-                            pending.push((&c.view, popover));
+                            state |= !c.states.is_empty() && !rows;
+                            work |= !c.tasks.is_empty()
+                                || c.resources.iter().any(|r| !reads_device(r))
+                                || c.states.iter().any(|s| s.name.starts_with('@'));
+                            // `children` in this view are those of a call already in the list.
+                            pending.push((&c.view, popover, None));
                         }
                     }
-                    Node::Children { .. } | Node::Slot { .. }
-                        if self.fill.as_ref().is_some_and(|fill| !fill.unknown) =>
-                    {
-                        return true
-                    }
+                    Node::Children { .. } | Node::Slot { .. } => match around {
+                        // Each place of a fill with a `localId` needs an id of its own.
+                        Some(Some(fill)) if mounts && !fill.local_ids => {
+                            let outer = fill.outer.as_deref().filter(|fill| !fill.unknown);
+                            let lists = fill.named.values().chain([&fill.nodes]);
+                            pending
+                                .extend(lists.map(|list| (list.as_slice(), popover, Some(outer))));
+                        }
+                        Some(Some(_)) => return Declares::Copies,
+                        None if !mounts && here.is_some() => return Declares::Copies,
+                        _ => {}
+                    },
                     _ => {}
                 }
             }
         }
-        false
+        match state {
+            false => Declares::Nothing,
+            true if mounts && !work => Declares::State,
+            true => Declares::Copies,
+        }
     }
+
+    /// Whether a component draws its `children` at more than one place.
+    fn draws_again(&self, name: &str) -> bool {
+        self.component_index.get(name).is_some_and(|&i| {
+            let view = &self.file.components[i].view;
+            let mut drawn = Node::walk(view).filter(|n| matches!(n, Node::Children { .. }));
+            drawn.nth(1).is_some()
+        })
+    }
+}
+
+/// What the `children` of a retained call declare ([`Ctx::fill_declares`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Declares {
+    /// Nothing that needs an owner.
+    Nothing,
+    /// State that each mount of the fill owns.
+    State,
+    /// Something that needs a copy of the body around each place.
+    Copies,
 }
 
 /// A root expression can show an `if` or view `match` arm. A component key

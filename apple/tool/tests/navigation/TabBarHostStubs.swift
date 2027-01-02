@@ -205,6 +205,7 @@ final class SessionView: UIView {
   var viewportRequests = 0
   func scheduleViewportUpdate() { viewportRequests += 1 }
   #if REMOTE_TAB_ICONS
+    var tabPicture: Result<Data?, Error> = .success(nil)
     let imageLoader = TabImageLoader()
     var results: [Bool] = []
     func imageFace(_ id: UInt32) {}

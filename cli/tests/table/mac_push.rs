@@ -100,7 +100,14 @@ fn mac_push() {
     let manifest = json!({"app":{"id":id, "name":"Reader"},
         "host":{"macos":{"updates":{"expressions":"any"}}}});
     fs::write(dir.join("app.json"), manifest.to_string()).unwrap();
+    fs::create_dir(dir.join("assets")).unwrap();
     let edit = |label: &str, value: u32, attribute: &str| {
+        let photo = fs::File::create(dir.join("assets/mark.png")).unwrap();
+        png::Encoder::new(photo, value, 1)
+            .write_header()
+            .unwrap()
+            .write_image_data(&vec![0; value as usize])
+            .unwrap();
         fs::write(
             dir.join("app.ts"),
             format!("export function answer(): number {{ return {value}; }}"),
@@ -113,8 +120,14 @@ fn mac_push() {
 component App:
   resource release = exactDelivery() as shape Release
   resource reply = answer() as shape number
+  state width = 0
+  action loaded(e: ImageLoadEvent):
+    width = e.naturalWidth
   view:
     column:
+      image "assets/mark.png" width=24 height=24 alt="" load=loaded
+      if width > 0:
+        text `Picture ${{width}}` testId="mark"
       if release.refusedReason == "content" && release.refusedSeq == {FIRST}:
         text `Refused ${{release.refusedReason}} ${{release.refusedSeq}}` testId="refusal"
       if release.refusedReason == "incompatible" && release.refusedSeq == {FIRST}:
@@ -153,12 +166,34 @@ component App:
     run("build macos --release --out installed", true);
     let bundle = dir.join("installed/Reader.app");
     let resources = bundle.join("Contents/Resources");
-    // Date the shipped root 91 days back before signing the app. The host and
-    // publisher then see the same expired root without setting the machine clock.
-    let old = signing::expired_first_root(dir);
     let file = resources.join("delivery.json");
     let mut shipped: exact_delivery::DeliveryBootstrap =
         serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    let reader = exact_delivery::prepare::MAC_PICTURES;
+    assert!(shipped.linked_capabilities.remove(reader));
+    fs::write(&file, serde_json::to_vec(&shipped).unwrap()).unwrap();
+    edit("Text only", 1, "");
+    run("push macos --against installed/Reader.app --keys private/release --commit text --out legacy", true);
+    let update: Value =
+        serde_json::from_slice(&fs::read(dir.join("legacy/update.json")).unwrap()).unwrap();
+    let text: exact_delivery::BundleManifest =
+        serde_json::from_str(update["manifest"].as_str().unwrap()).unwrap();
+    assert!(!text.assets.contains_key("assets/mark.png"));
+    assert!(!text.linked_capabilities.contains(reader));
+    let mark = dir.join("assets/mark.png");
+    let mut png = fs::read(&mark).unwrap();
+    png[0] ^= 1;
+    fs::write(mark, png).unwrap();
+    let refusal = run("push macos --against installed/Reader.app --check", false);
+    let why = format!("{:?}", refusal.findings);
+    assert!(
+        why.contains("assets/mark.png") && why.contains(reader),
+        "{why}"
+    );
+    shipped.linked_capabilities.insert(reader.into());
+    // Date the shipped root 91 days back before signing the app. The host and
+    // publisher then see the same expired root without setting the machine clock.
+    let old = signing::expired_first_root(dir);
     shipped.root_text = old.root_text;
     let (_, first_root) = exact_trust::parse_root(shipped.root_text.as_bytes()).unwrap();
     let installed = serde_json::to_vec(&shipped).unwrap();
@@ -211,8 +246,11 @@ component App:
         let release: exact_delivery::BundleManifest =
             serde_json::from_str(update["manifest"].as_str().unwrap()).unwrap();
         let mut files = BTreeMap::from([("/update.json".to_owned(), published)]);
-        for name in ["app.ibc", "vectors.bin", "plan.bin"] {
-            let blob = release.assets[name];
+        for name in ["app.ibc", "vectors.bin", "plan.bin", "assets/mark.png"] {
+            let blob = *release
+                .assets
+                .get(name)
+                .unwrap_or_else(|| panic!("missing {name}"));
             let file = format!("blobs/{}", exact_delivery::encode_hex(blob.sha256));
             let bytes = fs::read(dir.join("origin").join(&file)).unwrap();
             exact_delivery::verify_blob(&bytes[..], blob).unwrap();
@@ -311,6 +349,22 @@ component App:
         );
     };
     check();
+    let earlier = dir.join("earlier");
+    fs::create_dir(&earlier).unwrap();
+    fs::copy(resources.join("plan.bin"), earlier.join("plan.bin")).unwrap();
+    let reader = exact_delivery::prepare::MAC_PICTURES;
+    assert!(shipped.linked_capabilities.remove(reader));
+    fs::write(
+        earlier.join("delivery.json"),
+        serde_json::to_vec(&shipped).unwrap(),
+    )
+    .unwrap();
+    let refused = run("push macos --against earlier/delivery.json --check", false);
+    let why = format!("{:?}", refused.findings);
+    assert!(
+        why.contains("assets/mark.png") && why.contains(reader),
+        "{why}"
+    );
     let valid = publish(FIRST + 1, "installed/Reader.app");
     let published = fs::read(&head).unwrap();
     let restored = serve(
@@ -329,12 +383,19 @@ component App:
         "{restored}"
     );
     let offline = |name: &str, expected: &str| {
-        assert!(launch(name, "wait-for:answer:10000")
+        assert!(launch(name, "wait-for:answer:10000;wait-for:mark:10000")
             .arg("--exact-exit-after-probe")
             .status()
             .unwrap()
             .success());
         let probe = read(name).unwrap();
+        assert!(
+            probe["texts"]
+                .as_array()
+                .unwrap()
+                .contains(&json!("Picture 4")),
+            "{probe}"
+        );
         assert!(
             probe["texts"]
                 .as_array()

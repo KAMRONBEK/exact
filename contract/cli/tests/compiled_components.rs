@@ -36,6 +36,8 @@ mod page_components;
 mod placed_cards;
 #[path = "compiled_components/repeated_children.rs"]
 mod repeated_children;
+#[path = "compiled_components/repeated_state.rs"]
+mod repeated_state;
 #[path = "compiled_components/reviewed.rs"]
 mod reviewed;
 #[path = "compiled_components/runs.rs"]

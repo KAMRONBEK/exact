@@ -20,7 +20,7 @@ impl PathChoice<'_> {
 }
 
 mod place;
-pub(crate) use place::{matches_id, split_placeholder, NavPlace};
+pub(crate) use place::{matches_id, split_placeholder, NavPlace, Scrolling};
 
 /// Metadata from a declarative `routes` block used to synthesize `NavigationKey`,
 /// `NavigationBack`, and `NavigationScroll` when not authored explicitly (LLP 1212 D2/D3).

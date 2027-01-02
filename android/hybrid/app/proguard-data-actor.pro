@@ -1,4 +1,4 @@
-# Opt-in R8 keep rules for development APKs whose `dataActor` opens WebSockets (LLP 1192 D1, P9).
+# Opt-in R8 keep rules for APKs whose `dataActor` opens WebSockets (LLP 1192 D1, P9).
 -keep class exact.android.DataActorNative {
     public static native <methods>;
 }

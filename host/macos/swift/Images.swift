@@ -106,6 +106,13 @@ final class MacLoadedImage {
   let natural: CGSize
   let decodedOnMain = Thread.isMainThread
   let vector: Bool
+
+  func atScale(_ scale: CGFloat) -> MacLoadedImage {
+    guard scale != 1 else { return self }
+    let size = CGSize(width: natural.width / scale, height: natural.height / scale)
+    return MacLoadedImage(cgImage: cgImage, natural: size, bytes: bytes)
+  }
+
   /// What it keeps in memory: its pixels, or the file of one that is not decoded.
   let bytes: Int
   init(cgImage: CGImage, natural: CGSize, vector: Bool = false, bytes: Int? = nil) {
@@ -115,6 +122,10 @@ final class MacLoadedImage {
     self.bytes = bytes ?? cgImage.bytesPerRow * cgImage.height
   }
 }
+
+@inline(__always) private func macReleasePicture(_: some StringProtocol)
+  -> (() throws -> (Data, CGFloat)?)?
+{ nil }
 
 final class MacImageLoader {
   var pictures = SourcePictures()
@@ -766,12 +777,17 @@ final class MacImageLoader {
     let key = appFile ? CacheKey("app:/\(UUID())", pixels, fit, bundled: true) : kept
     assetWaiters[key, default: []].append(done)
     guard assetWaiters[key]?.count == 1 else { return }
+    let release = macReleasePicture(relPath)
     let queue = appFile ? diskQueue : decodeQueue
     queue.async { [weak self] in
       guard let self else { return }
       let result = Result {
         let source: CGImageSource?
         var (original, file) = (MacImageOriginal(), nil as AppImageFile?)
+        if let (bytes, scale) = try release?() {
+          let image = try Self.decodeCGImage(ImagePixels.source(bytes), pixels: pixels, fit: fit)
+          return image.atScale(scale)
+        }
         if let data = pictures.read(relPath) {
           source = ImagePixels.source(data)
         } else if appFile {
@@ -786,10 +802,7 @@ final class MacImageLoader {
             let drawn = dir.appendingPathComponent("ExactImages/\(relPath).\(kind)")
             guard let data = try? Data(contentsOf: drawn, options: .mappedIfSafe) else { continue }
             let image = try Self.decodeCGImage(ImagePixels.source(data), pixels: pixels, fit: fit)
-            let (width, height) = (image.natural.width / scale, image.natural.height / scale)
-            return MacLoadedImage(
-              cgImage: image.cgImage, natural: CGSize(width: width, height: height),
-              bytes: image.bytes)
+            return image.atScale(scale)
           }
           source =
             try imageDataURL(relPath, limit: ImagePixels.encodedLimit)

@@ -1238,7 +1238,7 @@ fn build_compiled(
     )?;
     apple_tool!("write Mac update manifest" =>
         delivery::record(&resources_dir, delivery_json.as_deref(), plan_name,
-            bytes, ibc.as_deref(), None));
+            bytes, ibc.as_deref(), None, is_update.then_some(plan)));
     if signed {
         let child = declared_helper.map(|path| contents_dir.join(path));
         signer.sign(

@@ -86,6 +86,30 @@ fn asks_app(plan: &Plan, url: &str) -> bool {
         })
 }
 
+/// The session imports the host in a microtask. The host then imports the
+/// provider. Request both together when a resource reads on startup.
+fn opening_sources(plan: &Plan) -> Option<(Module, Module)> {
+    let modules = &plan.facts.modules;
+    if !modules.app_sources || modules.account_sources || !plan.routes.is_empty() {
+        return None;
+    }
+    let entry = modules.loaders.get("app")?;
+    let sources = crate::app_data::source_names(plan);
+    let reads = plan.resources.iter().any(|row| {
+        row.each.is_empty()
+            && row.gate.is_empty()
+            && sources.iter().any(|name| name == plan.str(row.source))
+    });
+    if !reads {
+        return None;
+    }
+    let host = crate::modules::host_address(plan)?;
+    Some((
+        fixed(host),
+        fixed(crate::modules::address(plan, entry, true)),
+    ))
+}
+
 /// Request the dependencies that a startup script would otherwise discover as it runs.
 pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut Files) {
     let mut starts: Vec<_> = crate::modules::host_address(plan)
@@ -107,6 +131,7 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
     if starts.is_empty() && app.is_none() {
         return;
     }
+    let sources = opening_sources(plan);
     let mut changed = Files::new();
     let mut previous = std::collections::BTreeSet::new();
     let mut scripts = Vec::new();
@@ -136,6 +161,12 @@ pub(crate) fn request(plan: &Plan, documents: &[(String, String)], files: &mut F
                 false => asks_app(plan, url),
             });
         let mut addresses: Vec<&String> = Vec::new();
+        if let Some((host, provider)) = &sources {
+            if html.contains(&host.import) && html.contains(&provider.import) {
+                addresses.extend(&host.addresses);
+                addresses.extend(&provider.addresses);
+            }
+        }
         let mut fetches: Vec<&String> = Vec::new();
         for (module, found) in starts.iter().chain(app).zip(&mut imported) {
             if html.contains(&module.import) {

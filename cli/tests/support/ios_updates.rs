@@ -1015,3 +1015,95 @@ export async function label() { return String(cost() + (await fetch("https://api
         );
     }
 }
+
+#[test]
+fn an_older_binary_names_the_picture_it_cannot_replace() {
+    let (f, bootstrap) = ios_fixture();
+    let plan = contract::compile("component App:\n  view:\n    image \".//assets/mark.png\"\n")
+        .unwrap()
+        .encode();
+    let prior = [("evolution.json", STATE), ("hello.plan", plan.as_slice())];
+    let next = [
+        prior[0],
+        prior[1],
+        ("assets/another.png", b"unrelated".as_slice()),
+        ("assets/mark.png", b"blue".as_slice()),
+    ];
+    let mut pair = signed(&f, &bootstrap, &prior, &next);
+    let (_, candidate) = pair
+        .files
+        .iter_mut()
+        .find(|(name, _)| name == "next/manifest.json")
+        .unwrap();
+    let mut manifest: exact_delivery::BundleManifest = serde_json::from_slice(candidate).unwrap();
+    manifest
+        .linked_capabilities
+        .insert("host.ios.v1.pictures".into());
+    *candidate = serde_json::to_vec(&manifest).unwrap();
+    let out = check(&pair, None);
+    let reason = &out.findings[0].message;
+    assert!(
+        reason.contains("assets/mark.png") && reason.contains("host.ios.v1.pictures"),
+        "{reason}"
+    );
+    assert!(!reason.contains("another.png"), "{reason}");
+}
+
+#[test]
+fn a_source_check_compares_pictures_with_the_archived_app() {
+    let (_, bootstrap) = ios_fixture();
+    let source = "component App:\n  view:\n    image \"assets/mark.png\" alt=\"Before\"\n";
+    let plan = contract::compile(source).unwrap().encode();
+    let raw = serde_json::to_vec(&release_record(&plan, &bootstrap, true)).unwrap();
+    let mark = include_bytes!("../../../apple/tool/tests/navigation/panes/assets/mark.png");
+    let updated = source.replace("Before", "After");
+    let check = |picture: &[u8]| {
+        source_check(
+            &raw,
+            &bootstrap,
+            &[
+                ("app.contract", updated.as_bytes()),
+                ("assets/mark.png", picture),
+                ("App.app/assets/mark.png", mark),
+                ("App.app/hello.plan", &plan),
+            ],
+        )
+    };
+    let out = check(mark);
+    assert_eq!(out.verdict, Verdict::Pass, "{:?}", out.findings);
+    let mut changed = *mark;
+    changed[0] ^= 1;
+    let out = check(&changed);
+    assert_ne!(out.verdict, Verdict::Pass);
+    let why = format!("{:?}", out.findings);
+    assert!(
+        why.contains("assets/mark.png") && why.contains("host.ios.v1.pictures"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_unread_plan_keeps_every_picture_reader_it_lists() {
+    let (f, bootstrap) = ios_fixture();
+    let prior = [("evolution.json", STATE), ("hello.plan", b"old".as_slice())];
+    let next = [
+        prior[0],
+        ("hello.plan", b"another format".as_slice()),
+        ("assets/mark.png", b"blue".as_slice()),
+    ];
+    let mut pair = signed(&f, &bootstrap, &prior, &next);
+    assert_eq!(check(&pair, None).verdict, Verdict::Pass);
+    let (_, candidate) = pair
+        .files
+        .iter_mut()
+        .find(|(name, _)| name == "next/manifest.json")
+        .unwrap();
+    let mut manifest: exact_delivery::BundleManifest = serde_json::from_slice(candidate).unwrap();
+    let reader = exact_delivery::prepare::IOS_PICTURES;
+    manifest.linked_capabilities.insert(reader.into());
+    *candidate = serde_json::to_vec(&manifest).unwrap();
+    let out = check(&pair, None);
+    assert_ne!(out.verdict, Verdict::Pass, "{out:?}");
+    assert!(out.findings[0].message.contains(reader), "{out:?}");
+    assert!(out.result["manifest_sha256"].is_null(), "{out:?}");
+}

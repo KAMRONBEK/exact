@@ -1,6 +1,8 @@
 import ObjectiveC
 import UIKit
 
+@inline(__always) private func releaseIcon(_: some AnyObject, _: String) throws -> Data? { nil }
+
 @inline(__always) private func nativeViewsShown(_: some UIView) {}
 
 @MainActor func makeTabSlot(_: some UIView) -> UIViewController { UIViewController() }
@@ -993,18 +995,19 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
       guard source.hasPrefix("assets/") else {
         return session.symbolImage(source, points: points)
       }
-      guard !source.split(separator: "/").contains(".."),
-        let image = UIImage(named: source, in: .main, compatibleWith: traits),
+      let parts = source.split(separator: "/", omittingEmptySubsequences: false)
+      guard !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." }),
+        let image = try? releaseIcon(session as AnyObject, source).map(UIImage.init(data:))
+          ?? UIImage(named: source, in: .main, compatibleWith: traits),
         image.size.width > 0, image.size.height > 0
       else { return nil }
       let fit = points / max(image.size.width, image.size.height)
       let size = CGSize(
         width: (image.size.width * fit).rounded(), height: (image.size.height * fit).rounded())
       guard size.width > 0, size.height > 0 else { return nil }
-      let drawn = UIGraphicsImageRenderer(size: size).image { _ in
+      return UIGraphicsImageRenderer(size: size).image { _ in
         image.draw(in: CGRect(origin: .zero, size: size))
-      }
-      return drawn.withRenderingMode(.alwaysTemplate)
+      }.withRenderingMode(.alwaysTemplate)
     }
     updating = true
     defer { updating = false }
@@ -1049,8 +1052,7 @@ final class TabBarHost: NSObject, UITabBarControllerDelegate, UINavigationContro
           let img = tabImage(spec.symbol)
           let title = spec.barTitle(for: img)
           let tab: UITab
-          // UIKit enforces a single UISearchTab system identifier per UITabBarController;
-          // fall back to a distinct UITab for any duplicate rel="search" entry.
+          // UIKit allows one UISearchTab per controller. Later searches get a regular tab.
           if spec.isSearch && !searchAssigned {
             searchAssigned = true
             let st = UISearchTab { _ in vc }

@@ -440,6 +440,15 @@ fn scroll_keys(keys: &[(String, String)], depth: usize) -> String {
     selectors.join(",")
 }
 
+/// The selector of a covered page, if a page that stays in the document while another covers it can
+/// hold a dialog.
+pub(crate) fn covered_dialogs(plan: &Plan) -> Option<&'static str> {
+    let framed = |id| crate::routes::entry_frame(plan, &plan.node(NodesId(id as u32)));
+    crate::focus::pages(plan)
+        .filter(|_| crate::control::holds_dialog(plan, false, framed))
+        .map(|pages| pages.covered)
+}
+
 // A covered page clips even a descendant that sets visibility back to visible.
 pub(crate) const CAPTURE_BLOCKED: &str = r#"[hidden],[data-route-pane=""][inert]"#;
 
@@ -604,6 +613,10 @@ pub(crate) fn scroll_session(
     if let Some(selector) = presenter {
         session = session.replace("$presenter", &selector);
     }
+    let dialogs = covered_dialogs(plan).map(|covered| {
+        crate::events::compact_script(include_str!("route-dialogs.js")).replace("$covered", covered)
+    });
+    let leaves = dialogs.is_some();
     let source = [
         paths.as_deref().unwrap_or_default(),
         &crate::page_scroll::session(plan, &session),
@@ -629,6 +642,7 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
         "}/*}inline-focus*/\n",
         &runtime,
         &select_template(include_str!("route-focus.js"), "scroll-task", task),
+        &dialogs.unwrap_or_default(),
         &crate::page_scroll::session(plan, include_str!("route-commit.js")),
         choose(plan.facts.leaving.get().any, "  dropGone();", "  "),
         if retained { "/*native-pop{*/if(!target)/*}else{*//*}native-pop*/routeScrollConfirm(tabChanged,top);" } else { "" },
@@ -638,6 +652,7 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
         pick(slide, "if(changed&&slideAnimation?.types.size)slideCancel();"),
         &commit,
         pick(modal, "routePresenter=null;"),
+        pick(leaves, "if(moved)routeDialogs();"),
         &select_template(include_str!("route-receipt.js"), "slide", slide),
         &optional(shared, || {
             crate::events::compact_script(include_str!("route-shared.js"))
@@ -657,6 +672,8 @@ function routeRefocus(record){/*native-pop{*/record=routeTop()[opener]||record||
     let source = select_template(&source, "embed-leave", embed);
     let claims = crate::commands::selected(plan).claims_focus;
     let source = select_template(&source, "focus-claim", claims);
+    let moves = shell_travel && crate::routes::moves_links(plan);
+    let source = select_template(&source, "link-moves", moves);
     let source = select_template(&source, "shell-travel", shell_travel);
     // `navigate(url)` of an embedded app is a link of the page around it.
     let opened = shell_travel || plan.facts.route_options.embedded;

@@ -5,6 +5,6 @@ hourly_seconds = 60.0
 
 package = "exact-apple-delivery"
 
-paths = ["apple/delivery", "delivery"]
+paths = ["apple/delivery", "delivery", "apple/scene/MenuPicture.swift", "apple/image-pipeline/ImagePixels.swift", "apple/tool/tests/navigation/panes/assets/mark.png"]
 
 reason = "Verifies the opt-in Apple delivery link unit: its C ABI, the Swift host compiled against its header, file-streamed blobs, crash-marker handles that outlive their session, deinit on the host's own queue, forged or expired root handling, and Swift host seeds run in a child process."

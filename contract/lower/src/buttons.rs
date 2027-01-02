@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use crate::button_spinner::{spinner_as_image, takes_spinner};
 use crate::controls::literals;
+use crate::repeats::{Once, Repeats};
 use crate::tags::rows;
 
 /// Rows that place, size or show a native button without changing its face.
@@ -153,11 +154,14 @@ impl Lowerer<'_> {
         if shared.is_empty() {
             return (apart, in_box);
         }
+        let repeats = Repeats::of(&full.root.view, full.repeats);
+        let mut once = Once::new(&repeats);
         let mut pending: Vec<_> = full.root.view.iter().map(|n| (n, false)).collect();
         while let Some((node, boxed)) = pending.pop() {
             let inner = boxed || boxes_buttons(node);
-            let children = node.child_lists().into_iter().flatten();
-            pending.extend(children.map(|n| (n, inner)));
+            let children = node.child_lists().into_iter();
+            let unread = children.filter(|list| once.first(list, || inner));
+            pending.extend(unread.flatten().map(|n| (n, inner)));
             let bodies = shared.get(&node.span()).filter(|_| undecided_button(node));
             for &(name, drawn) in bodies.into_iter().flatten() {
                 let (_, look, instance) = self.look(node, false);

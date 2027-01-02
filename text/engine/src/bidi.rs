@@ -460,6 +460,10 @@ fn is_pure_ltr_class(c: C) -> bool {
     matches!(c, L | EN | ES | ET | CS | WS | ON | S | NSM | B)
 }
 
+pub(crate) fn is_pure_ltr(ch: char) -> bool {
+    is_pure_ltr_class(char_bidi_class(ch))
+}
+
 pub(crate) async fn resolve_steps(
     text: &str,
     requested: Option<u8>,
@@ -485,7 +489,7 @@ pub(crate) async fn resolve_steps(
             } else {
                 for ch in text.chars() {
                     charge!(work);
-                    if !is_pure_ltr_class(char_bidi_class(ch)) {
+                    if !is_pure_ltr(ch) {
                         break 'compact;
                     }
                 }

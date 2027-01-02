@@ -132,7 +132,15 @@ impl Build {
             )?;
         }
         self.record.check_sources(&plan, script.as_deref())?;
-        let needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        let mut needs = exact_apple_tool::build::delivery::ios_source_needs(cwd, &plan)?;
+        if exact_delivery::prepare::retain_picture_readers(&installed, &mut needs) {
+            exact_apple_tool::build::images::check_ios_source_pictures(
+                cwd,
+                &plan,
+                &self.bundle,
+                &installed,
+            )?;
+        }
         let missing: Vec<_> =
             exact_delivery::missing_capabilities(&needs, &installed.linked_capabilities)
                 .map_err(|what| format!("The update changes {what}. Restore the installed definitions or ship a new binary."))?

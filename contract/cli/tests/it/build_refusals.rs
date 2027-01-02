@@ -681,7 +681,7 @@ echo '{{"Ok":[{esm},"{{}}","{bytes}"]}}'
 }
 
 #[test]
-fn mac_release_refuses_cleartext_actor_sockets_before_calling_the_driver() {
+fn a_release_refuses_cleartext_actor_sockets_before_calling_the_driver() {
     let app = App::new();
     app.write(
         "app.contract",
@@ -693,26 +693,28 @@ fn mac_release_refuses_cleartext_actor_sockets_before_calling_the_driver() {
         r#"export const grants = "net.websocket ws://a.example.test"
 export function count() { return new WebSocket("ws://a.example.test").readyState }"#,
     );
-    let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
-        .args([
-            "build",
-            "app.contract",
-            "--json",
-            "-o",
-            "out.plan",
-            "--target",
-            "macos",
-        ])
-        .env("EXACT_TS_TOOLS_DIR", &app.0)
-        .current_dir(&app.0)
-        .output()
-        .unwrap();
-    let errors = diagnostics(&output, 1);
-    assert!(
-        errors[0]["message"].as_str().unwrap().contains("wss://"),
-        "{errors:?}"
-    );
-    assert!(!app.0.join("app.ibc").exists());
+    for (target, flags, refused) in [
+        ("macos", &[][..], true),
+        ("android", &[], true),
+        // A development APK may open `ws://`. Without a driver, this build stops after the rule.
+        ("android", &["--dev"], false),
+    ] {
+        let output = std::process::Command::new(env!("CARGO_BIN_EXE_contract"))
+            .args(["build", "app.contract", "--json", "-o", "out.plan"])
+            .args(["--target", target])
+            .args(flags)
+            .env("EXACT_TS_TOOLS_DIR", &app.0)
+            .current_dir(&app.0)
+            .output()
+            .unwrap();
+        let errors = diagnostics(&output, 1);
+        assert_eq!(
+            errors[0]["message"].as_str().unwrap().contains("wss://"),
+            refused,
+            "{target} {flags:?}: {errors:?}"
+        );
+        assert!(!app.0.join("app.ibc").exists());
+    }
 }
 
 /// Development and release builds for Linux publish the confined bytecode of `dataActor`, and send
