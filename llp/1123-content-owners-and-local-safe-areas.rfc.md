@@ -306,7 +306,9 @@ On a descendant box, `-exact-safe-area-padding="20px"` adds 20 points
 inside the box on each edge. It leaves the box's own reading alone.
 Ordinary padding adds space but contributes no unsafe depth. Project the
 incoming band into the box, add its reservation, then intersect the
-result with each reader. A scroll view consumes the incoming band.
+result with each reader. A scroll view consumes the incoming band. A box
+that only clips, as with `overflow: hidden` or `line-clamp`, leaves it
+to what it holds.
 A reservation inside its document still reaches the children there.
 Keep keyboard and region readings in their original coordinate space.
 

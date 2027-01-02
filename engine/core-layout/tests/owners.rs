@@ -7,6 +7,10 @@ use exact_core::{
     },
     CoreSession, SlotId,
 };
+use exact_core_layout::{
+    math::{eval_table, MathOp, MathTable},
+    with_math,
+};
 
 fn px(n: i32) -> V {
     V::Length(n * 64)
@@ -301,5 +305,79 @@ fn a_layer_keeps_its_place_when_the_bar_around_it_moves_into_the_safe_area() {
             [at, 20, 20],
             "bar, popover and dialog in step {step}"
         );
+    }
+}
+
+/// A scroll view clears the safe area for what it scrolls. Nothing scrolls a box that only clips, so
+/// what it holds clears the safe area itself, or grows into it.
+#[test]
+fn a_box_that_clips_leaves_the_safe_area_to_its_content() {
+    const TABLE: MathTable = MathTable {
+        roots: &[0, 1],
+        ops: &[MathOp::LocalInset(0), MathOp::LocalInset(3)],
+    };
+    const PLAIN: (LayoutKind, &[(P, V)]) = (LayoutKind::Container, &[]);
+    const HIDDEN: (LayoutKind, &[(P, V)]) = (
+        LayoutKind::Container,
+        &[
+            (P::OVERFLOW_X, V::Keyword(1)),
+            (P::OVERFLOW_Y, V::Keyword(1)),
+        ],
+    );
+    const CLAMPED: (LayoutKind, &[(P, V)]) =
+        (LayoutKind::Container, &[(P::LINE_CLAMP, V::Integer(2))]);
+    const SCROLL: (LayoutKind, &[(P, V)]) = (LayoutKind::Scroll, &[]);
+    let window = Constraints::new(200 * 64, 300 * 64);
+    let band = OwnerBlock {
+        size: window,
+        band: [24 * 64, 0, 0, 10 * 64],
+        reserved: 15,
+        ..Default::default()
+    };
+    // `-exact-safe-area-ignore="container top left"`
+    let grows = [(P::HEIGHT, px(40)), (P::SAFE_AREA, V::Keyword(1 | 8))];
+    let padded = [(P::PAD_TOP, V::Math(1)), (P::PAD_LEFT, V::Math(2))];
+    let clears = [(P::PAD_TOP, px(24)), (P::PAD_LEFT, px(10))];
+    // The boxes around, and whether the last box meets the safe area.
+    for (around, meets) in [
+        (&[PLAIN, PLAIN], true),
+        (&[HIDDEN, PLAIN], true),
+        (&[PLAIN, HIDDEN], true),
+        (&[HIDDEN, HIDDEN], true),
+        (&[CLAMPED, PLAIN], true),
+        (&[SCROLL, PLAIN], false),
+        (&[SCROLL, HIDDEN], false),
+        (&[HIDDEN, SCROLL], false),
+    ] {
+        // The height and the width left for content, and the same of a box that grows.
+        let size = |page: &[(P, V)], style: &[(P, V)]| {
+            let mut s = CoreSession::new(1);
+            let driver = exact_core_layout::driver_all_without_inline();
+            let driver = with_math(driver, |id, env, signed, intern| {
+                eval_table(&TABLE, id, env, signed, intern)
+            });
+            s.set_layout_driver(Some(driver.unwrap()));
+            let content = s.turn(|t| {
+                let mut at = t.layout_node("", None, LayoutKind::Container, window, site(page))?;
+                t.set_owner(at, Some(band), None)?;
+                let none = Constraints::new(0, 0);
+                for &(kind, style) in around {
+                    at = t.layout_node("", Some(at), kind, none, site(style))?;
+                }
+                at = t.layout_node("", Some(at), LayoutKind::Container, none, site(style))?;
+                let content =
+                    t.layout_node("", Some(at), LayoutKind::Container, none, site(&[]))?;
+                Ok([at, content])
+            });
+            let [outer, content] = content.unwrap().map(|id| s.layout_output(id).unwrap().rect);
+            [outer.height / 64, content.width / 64]
+        };
+        let [read, grown] = [size(&[], &padded), size(&clears, &grows)];
+        let expected = if meets {
+            [[24, 190], [64, 200]]
+        } else {
+            [[0, 200], [40, 190]]
+        };
+        assert_eq!([read, grown], expected, "{around:?}");
     }
 }
