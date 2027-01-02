@@ -205,3 +205,52 @@ fn seeded_tab_comes_up_in_the_field_that_it_leaves() -> Result<()> {
     }
     packaged(env!("CARGO_BIN_EXE_exact-windows-standard"), FIELD, check)
 }
+
+/// The editor of a field and its text service get the modifier too.
+#[test]
+#[ignore = "requires a signed-in Windows session for UI Automation"]
+fn a_modifier_alone_reaches_the_page_and_a_field() -> Result<()> {
+    const MODIFIERS: &str = r#"component App:
+  state log = ""
+  action hear(at: string, k: string, e: KeyboardEvent):
+    log = `${log}${at}:${k}@${e.target} `
+  view:
+    column keydown=hear("down") keyup=hear("up") align-items="start":
+      input id="name" aria-label="Name"
+      input id="secret" type="password" aria-label="Secret"
+      text `Heard ${log}.`
+"#;
+    unsafe fn check(desktop: &HSTRING, program: &Path) -> Result<()> {
+        const SHIFT: (usize, isize) = (0x10, 0x2a);
+        const CONTROL: (usize, isize) = (0x11, 0x1d);
+        const ESCAPE: (usize, isize) = (0x1b, 0x01);
+        let window = Window::open_dev(desktop, program)?;
+        window.shows("Heard .");
+        key(window.hwnd, SHIFT)?;
+        let page = "Heard down:Shift@ up:Shift@";
+        window.shows(&format!("{page} ."));
+        let editor = |name: &str| -> Result<HWND> {
+            until("the field", || window.find(name)).SetFocus()?;
+            Ok(until("the editor", || {
+                let focused = window.find(name)?.CurrentHasKeyboardFocus().ok()?;
+                let child = FindWindowExW(Some(window.hwnd), None, None, None).ok()?;
+                (focused.as_bool() && IsWindowVisible(child).as_bool()).then_some(child)
+            }))
+        };
+        key(editor("Name")?, CONTROL)?;
+        let field = "down:Control@name up:Control@name";
+        window.shows(&format!("{page} {field} ."));
+        // A password field tells the page of no modifier. Escape shows that the others are done.
+        let secret = editor("Secret")?;
+        key(secret, SHIFT)?;
+        key(secret, ESCAPE)?;
+        let escape = "down:Escape@secret up:Escape@secret";
+        window.shows(&format!("{page} {field} {escape} ."));
+        window.close()
+    }
+    packaged(
+        env!("CARGO_BIN_EXE_exact-windows-standard"),
+        MODIFIERS,
+        check,
+    )
+}

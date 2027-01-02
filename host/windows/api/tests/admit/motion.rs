@@ -42,7 +42,7 @@ component App:
 }
 
 #[test]
-fn a_state_scales_a_box_that_the_uniform_renderer_draws() {
+fn a_state_scales_a_box() {
     let page = |inside: &str| {
         plan(&format!(
             r#"component App:
@@ -67,13 +67,35 @@ fn a_state_scales_a_box_that_the_uniform_renderer_draws() {
     };
     let shown = page("text \"b\"");
     assert_eq!(admit(&shown, &uniform).unwrap(), Runner::Standard);
-    assert_eq!(admit(&shown, &App::default()).unwrap_err().len(), 3);
-    let around = admit(&page("scroll height=40"), &uniform).unwrap_err();
-    assert!(
-        around[0].message.contains("a `scroll`"),
-        "{}",
-        around[0].message
-    );
+    // The default renderer draws the opacity and the scale.
+    let refused = admit(&shown, &App::default()).unwrap_err();
+    assert_eq!(refused.len(), 1);
+    assert!(refused[0]
+        .message
+        .contains("`background-color` in `:active`"));
+    let pressed =
+        "button \"b\" press=go:\n        :active:\n          scale=0.9\n        scroll height=40";
+    for app in [uniform, App::default()] {
+        let around = admit(&page(pressed), &app).unwrap_err();
+        assert!(
+            around.iter().any(|e| e.message.contains("a `scroll`")),
+            "{around:?}"
+        );
+    }
+}
+
+/// The plain program has no motion engine, so it would show the button unchanged.
+#[test]
+fn a_pressed_look_needs_the_standard_program() {
+    let page = |style: &str| {
+        plan(&format!(
+            "component App:\n  action go:\n    focus(\"b\")\n  view:\n    button \"b\" id=\"b\" press=go:\n      :active:\n        {style}\n"
+        ))
+    };
+    for style in ["opacity=0.5", "opacity=(1 > 0 ? 0.5 : 1)", "scale=0.5"] {
+        let runner = admit(&page(style), &App::default()).unwrap();
+        assert_eq!(runner, Runner::Standard, "{style}");
+    }
 }
 
 #[test]

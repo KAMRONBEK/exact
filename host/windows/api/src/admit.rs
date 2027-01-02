@@ -716,7 +716,8 @@ pub fn admit(plan: &Plan, app: &App) -> Result<Runner, Vec<Refusal>> {
         head: false,
         scales: !moved.is_empty()
             || (plan.bindings.iter()).any(|b| exact_core_plan::presentation::transform_binding(&b)),
-        moves: false,
+        moves: (plan.bindings.iter())
+            .any(|b| b.is_style(StyleId::PressOpacity) || b.is_style(StyleId::PressOpacityTo)),
         moved,
         uniform: app.uniform,
         menus: Menus::read(plan),

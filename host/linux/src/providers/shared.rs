@@ -32,7 +32,7 @@ struct Owner {
     changed: Mutex<Option<mpsc::Sender<()>>>,
     /// Each window that started or joined the clock.
     #[cfg(feature = "reminder-clicks")]
-    windows: Mutex<Vec<Opener>>,
+    windows: reminders::Windows,
 }
 
 impl Owner {
@@ -47,10 +47,7 @@ impl Owner {
         #[cfg(feature = "reminder-clicks")]
         if let Some(window) = &from.opener {
             // A worker ticks again after each call.
-            let mut windows = self.windows.lock().unwrap();
-            if !windows.iter().any(|known| known.0.ptr_eq(&window.0)) {
-                windows.push(window.clone());
-            }
+            reminders::join(&self.windows, &window.window);
         }
         let mut started = self.changed.lock().unwrap();
         if let Some(changed) = &*started {
@@ -83,8 +80,11 @@ fn tick(owner: &Weak<Owner>, mut context: Context, changes: &mpsc::Receiver<()>)
         #[cfg(feature = "reminder-clicks")]
         {
             let mut windows = owner.windows.lock().unwrap();
-            windows.retain(Opener::live);
-            context.opener = windows.first().cloned();
+            windows.retain(|window| window.strong_count() != 0);
+            context.opener = windows.first().map(|window| Opener {
+                window: window.clone(),
+                windows: Some(owner.windows.clone()),
+            });
         }
         let Ok(wait) = owner.run(|service| service.tick(&context)) else {
             return;
@@ -131,7 +131,7 @@ impl Package {
                 shown: Mutex::new(Shown::Closed(Some(self.open))),
                 changed: Mutex::default(),
                 #[cfg(feature = "reminder-clicks")]
-                windows: Mutex::default(),
+                windows: Default::default(),
             }),
         }
     }
@@ -154,6 +154,16 @@ impl SharedPackage {
             schema: self.schema.clone(),
             open: Box::new(move || Box::new(OfWindow(owner))),
             library: None,
+        }
+    }
+}
+
+#[cfg(all(feature = "app-windows", feature = "reminder-clicks"))]
+impl Services {
+    /// A click on a reminder whose window has closed goes to the oldest open window that uses `all`.
+    pub fn together(&self, all: &std::sync::OnceLock<SharedPackage>) {
+        if let (Some(reminders), Some(all)) = (&self.gate.reminders, all.get()) {
+            let _ = reminders.windows.set(all.owner.windows.clone());
         }
     }
 }

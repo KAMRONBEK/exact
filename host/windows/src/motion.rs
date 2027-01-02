@@ -1,17 +1,14 @@
 //! The transitions of a page, sampled for each frame that its window shows (LLP 1271.005 D5).
 use crate::{reads::Host, Sources};
-#[cfg(feature = "uniform")]
-use display::host::motion::Stated;
 use display::{
-    host::motion::{Motion, TargetPoses},
+    host::motion::{Motion, Stated, TargetPoses},
     paint::{Effect, Painted},
 };
 use exact_core_plan::{literal_value, presentation::transition_text, BindingKey};
+use exact_scene::motion::hover_flag;
 use exact_schema::StyleId;
-#[cfg(feature = "uniform")]
-use std::collections::HashMap;
 use std::{
-    collections::VecDeque,
+    collections::{HashMap, VecDeque},
     time::{Duration, Instant},
 };
 
@@ -44,6 +41,22 @@ pub(crate) struct Player {
     turned: bool,
 }
 
+/// The `opacity` and `scale` in `:active` of the pressed control and the boxes around it. The check
+/// refuses the other styles there.
+pub(crate) fn pressed<C: Sources>(host: &Host<C>) -> HashMap<u32, Stated> {
+    let stated = host.active().filter_map(|node| {
+        let press = host.companion().held(node)?.press;
+        let has = |flag| press.flags & flag != 0;
+        let stated = Stated {
+            opacity: has(hover_flag::HAS_OPACITY).then_some(press.opacity),
+            background: None,
+            scale: has(hover_flag::HAS_SCALE).then_some([press.scale_x, press.scale_y]),
+        };
+        (stated != Stated::default()).then_some((node, stated))
+    });
+    stated.collect()
+}
+
 impl Player {
     /// Nothing for a page in which nothing plays. Its boxes rest where [`Host::pose`] says.
     pub fn of(plan: &exact_plan::Plan) -> Result<Option<Box<Self>>, String> {
@@ -61,10 +74,8 @@ impl Player {
         let states = plan.looks.iter().flat_map(|look| look.bindings.iter());
         let mut states = states.map(|id| plan.binding(id));
         let scales = states.any(|b| b.is_style(StyleId::Scale))
-            || plan
-                .bindings
-                .iter()
-                .any(|b| b.is_style(StyleId::PressScale));
+            || (plan.bindings.iter())
+                .any(|b| b.style_id().is_some_and(display::host::motion::pressed));
         let plays = scales || plan.bindings.iter().any(plays);
         if !plays && !exact_core_plan::uses_motion_results(plan) {
             return Ok(None);
@@ -132,7 +143,6 @@ impl Player {
     }
 
     /// What the states of elements make of each box from now on. A transition can go there.
-    #[cfg(feature = "uniform")]
     pub fn turn(&mut self, stated: HashMap<u32, Stated>) {
         if self.motion.stated != stated {
             self.motion.stated = stated;

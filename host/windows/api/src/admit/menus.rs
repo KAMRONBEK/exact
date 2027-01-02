@@ -1,7 +1,8 @@
 //! The menus that buttons open (LLP 1271.005 D7 and D13).
 use super::{literal, Report};
 use exact_core_plan::{
-    native_tables::is_popover_show_action, node_bindings, AdmissionSite, BindingKey,
+    native_tables::{is_popover_hide_action, is_popover_show_action},
+    node_bindings, AdmissionSite, BindingKey,
 };
 use exact_plan::{BindingsRow, NodesId, NodesRow, Plan};
 use exact_plan_analysis::arguments::popover_commands;
@@ -45,7 +46,7 @@ fn bound(plan: &Plan, node: &NodesRow, prop: PropId) -> bool {
 }
 
 fn hides(plan: &Plan, node: &NodesRow) -> bool {
-    literal(plan, node, PropId::Popovertargetaction) == Some("hide")
+    literal(plan, node, PropId::Popovertargetaction).is_some_and(is_popover_hide_action)
 }
 
 fn button(plan: &Plan, node: &NodesRow) -> bool {

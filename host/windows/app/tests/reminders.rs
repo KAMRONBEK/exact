@@ -2,7 +2,7 @@
 #![cfg(feature = "reminders")]
 mod support;
 use exact_module_schema::local;
-use exact_windows::{Display, Program, Targets};
+use exact_windows::{modules::SharedPackage, Display, Program, Targets};
 use exact_windows_api::{admit, describe, encode, Art};
 use exact_windows_app::{
     check_linked,
@@ -96,7 +96,7 @@ fn open_with(
     activation: Option<(Activation, &str)>,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
-    open_in(None, service, start, source, activation, wrap)
+    open_in(None, service, start, source, activation, None, wrap)
 }
 
 /// `data` is the folder of the app's own files.
@@ -106,6 +106,7 @@ fn open_in(
     start: &str,
     source: &str,
     activation: Option<(Activation, &str)>,
+    all: Option<&std::sync::OnceLock<SharedPackage>>,
     wrap: impl FnOnce(Package) -> Package,
 ) -> Page {
     let app = tempfile::tempdir().unwrap();
@@ -141,6 +142,9 @@ fn open_in(
     };
     let linked = check_linked(&bytes, runner, link("this build", packages, |_| data));
     let (app, plan, page) = linked.unwrap();
+    if let (Some(all), Some(modules)) = (all, &page.modules) {
+        modules.together(all);
+    }
     let expected = activation.as_ref().map(|(_, label)| *label);
     #[cfg(feature = "toast-activation")]
     let page = {
@@ -555,6 +559,48 @@ fn seeded_a_reply_after_exit_reaches_the_first_frame_once() {
     assert!(!activator().press(&argument, "again").unwrap());
 }
 
+/// Windows cannot start a development session again, so its toasts carry their own clicks.
+#[test]
+fn a_click_on_a_reminder_of_a_closed_window_goes_to_the_oldest_open_one() {
+    let all = std::sync::OnceLock::new();
+    let (send, changed) = mpsc::channel();
+    let screen = Screen {
+        #[cfg(feature = "toast-activation")]
+        activation: None,
+        toasts: Arc::default(),
+        changed: send,
+    };
+    let open = || {
+        let service = Box::new(Reminders(screen.clone()));
+        let wrap = |p: Package| p.for_window(&all);
+        open_in(None, service, "/", APP, None, Some(&all), wrap)
+    };
+    let mut windows = [(); 3].map(|()| open());
+    let press = |page: &mut Page| {
+        click(&mut page.display, "remind");
+        changed.recv_timeout(Duration::from_secs(20)).unwrap();
+        while page.display.host.unanswered() != 0 {
+            page.woken.recv_timeout(Duration::from_secs(20)).unwrap();
+            support::send(&mut page.display, exact_windows::Input::Tick);
+        }
+        let (_, click) = screen.toasts.lock().unwrap().pop_first().unwrap().1;
+        click.unwrap()
+    };
+    windows.iter_mut().for_each(|page| page.says("Start page"));
+    // While its window is open, a click goes there.
+    press(&mut windows[1])("", "");
+    windows[1].says("Note 42");
+    let click = press(&mut windows[0]);
+    let [first, second, mut third] = windows;
+    drop((first, second));
+    click("", "");
+    third.says("Note 42");
+    // No window is left.
+    let click = press(&mut third);
+    drop(third);
+    click("", "");
+}
+
 /// One provider serves both windows, so the second window's own never opens. A reminder outlives
 /// the window that posted it.
 #[cfg(feature = "toast-activation")]
@@ -780,9 +826,15 @@ impl Pc {
         let pc = self.clone();
         let source = TIMED.replace("DUE", &(NOW + HOUR).to_string());
         let toasts = Box::new(Reminders(self.clone()));
-        let mut page = open_in(Some(data.into()), toasts, "/", &source, None, |package| {
-            package.with_times(Ahead(pc.clone()), pc)
-        });
+        let mut page = open_in(
+            Some(data.into()),
+            toasts,
+            "/",
+            &source,
+            None,
+            None,
+            |package| package.with_times(Ahead(pc.clone()), pc),
+        );
         page.says("Start page");
         page
     }
@@ -1042,6 +1094,7 @@ fn the_toasts_windows_shows_after_exit_have_independent_clicks() {
             "/",
             &source,
             Some((active, heard)),
+            None,
             |package| package.with_times(Ahead(pc.clone()), pc.clone()),
         )
     };

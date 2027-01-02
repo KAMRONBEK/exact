@@ -108,6 +108,12 @@ pub(super) fn moves(style: StyleId) -> bool {
     )
 }
 
+/// Whether `:active` gives a box this style of motion.
+pub fn pressed(style: StyleId) -> bool {
+    use StyleId::{PressOpacity, PressOpacityTo, PressScale};
+    matches!(style, PressOpacity | PressOpacityTo | PressScale)
+}
+
 /// Whether a frame shows this property between its two values.
 #[cfg(all(target_os = "linux", feature = "frames"))]
 pub(super) fn plays(property: Property) -> bool {
@@ -126,9 +132,8 @@ impl Motion {
         check: impl Fn(&Transitions) -> Result<(), String>,
     ) -> Result<Option<Self>, String> {
         let moving = |b: exact_plan::BindingsRow| {
-            b.style_id().is_some_and(|style| {
-                moves(style) || matches!(style, StyleId::PressScale | StyleId::Visibility)
-            })
+            b.style_id()
+                .is_some_and(|style| moves(style) || pressed(style) || style == StyleId::Visibility)
         };
         let mut visibility = false;
         #[cfg(feature = "motion-ends")]
@@ -384,7 +389,9 @@ impl Motion {
             let still = transitions.is_none() && entering.is_empty();
             let at_rest = [px, percent, scale] == [[0.; 2], [0.; 2], [1.; 2]] && degrees == 0.;
             let before = self.nodes.get(&id).filter(|(held, _)| *held == generation);
-            if still && at_rest && list.is_none() && before.is_none() {
+            // The uniform renderer shows a state's opacity at once without a transition.
+            let fades = !cfg!(feature = "drawn-elsewhere") && stated.opacity.is_some();
+            if still && at_rest && !fades && list.is_none() && before.is_none() {
                 continue;
             }
             let calculation = paint.calculation();

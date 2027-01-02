@@ -290,7 +290,7 @@ impl Packages {
                     // Answers go to the script. A later click goes to the window that called it.
                     #[cfg(feature = "reminder-clicks")]
                     {
-                        job.context.opener = Some(super::super::Opener(window.clone()));
+                        job.context.opener = Some(self.gate.opener(window.clone()));
                     }
                     super::super::reminders::queue(&mut reminders, job);
                     continue;

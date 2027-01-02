@@ -53,6 +53,20 @@ pub fn layout(key: u16, held: Held, graph: bool) -> Option<Value> {
     character.map(Value::Character)
 }
 
+/// Whether the right Alt is down for the message that the window hears now.
+#[cfg(feature = "forms")]
+pub fn right_alt() -> bool {
+    unsafe { GetKeyState(VK_RMENU.into()) < 0 }
+}
+
+/// Whether a key types something with AltGr in the keyboard's layout.
+#[cfg(feature = "forms")]
+pub fn has_graph() -> bool {
+    // The digits and letters, then the keys with signs, whose places differ between layouts.
+    let mut keys = (VK_0..=VK_Z).chain(VK_OEM_1..=VK_OEM_102);
+    keys.any(|key| layout(key, Held::default(), true).is_some())
+}
+
 /// What a key that goes to a field is, before the field has it. None for a key that stays with the
 /// system or an input method, for a modifier alone and for an accent that waits for its letter.
 #[cfg(feature = "forms")]

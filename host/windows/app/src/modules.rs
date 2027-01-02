@@ -493,6 +493,10 @@ pub fn main(
             )))]
             let load = link(identity, &packages, folder);
             load(app, plan, page)?;
+            #[cfg(feature = "reminders")]
+            if let Some(modules) = &page.modules {
+                modules.together(&reminding);
+            }
             #[cfg(feature = "toast-activation")]
             {
                 page.activation = Some(activation.clone());

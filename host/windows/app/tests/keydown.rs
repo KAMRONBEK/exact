@@ -452,4 +452,117 @@ component App:
         show(&mut display);
         assert_eq!(log(&display), "ArrowUp:3 ArrowUp:4");
     }
+
+    /// Press a key as the window does for one that is a modifier.
+    fn modifier(display: &mut Display<Standard>, key: usize, l: isize, held: Held) {
+        let (name, held) = exact_windows::modifier_key(key, l, held, false, || true).unwrap();
+        down(
+            display,
+            Stroke(name, held, l & 1 << 30 != 0),
+            key_code(key, l),
+        );
+    }
+
+    #[test]
+    fn a_modifier_alone_is_a_press_and_a_release() {
+        const REPEAT: isize = 1 << 30;
+        let (key, left, right) = (0x10, 0x2a << 16, 0x36 << 16);
+        let mut display = open(PAGE);
+        let mut before = String::new();
+        focus(&mut display, "one");
+        modifier(&mut display, key, left, SHIFT);
+        modifier(&mut display, key, left | REPEAT, SHIFT);
+        assert_eq!(
+            heard(&display, &mut before),
+            "one:Shift+shift@one page:Shift+shift@one one:Shift+shift+repeat@one page:Shift+shift+repeat@one"
+        );
+        // Each Shift key has a release of its own, and Shift is held until the last.
+        modifier(&mut display, key, right, SHIFT);
+        heard(&display, &mut before);
+        send(&mut display, Release(key_code(key, left), None, SHIFT));
+        assert_eq!(
+            heard(&display, &mut before),
+            "ONE:Shift+shift@one PAGE:Shift+shift@one"
+        );
+        send(&mut display, Release(key_code(key, right), None, NONE));
+        assert_eq!(heard(&display, &mut before), "ONE:Shift@one PAGE:Shift@one");
+    }
+
+    #[test]
+    fn each_modifier_has_the_name_of_the_web() {
+        let control = Held {
+            control: true,
+            ..NONE
+        };
+        let both = Held {
+            alt: true,
+            ..control
+        };
+        let extended = 1 << 24;
+        let name = |key, l, held| exact_windows::modifier_key(key, l, held, false, || true);
+        assert_eq!(name(0x11, 0, control), Some(("Control", control)));
+        assert_eq!(name(0x12, 0, both), Some(("Alt", both)));
+        assert_eq!(name(0x12, extended, both), Some(("AltGraph", NONE)));
+        // The right Alt beside a held Control, in a layout without AltGr.
+        let plain = exact_windows::modifier_key(0x12, extended, both, true, || false);
+        assert_eq!(plain, Some(("Alt", both)));
+        assert_eq!(name(0x5b, extended, NONE), Some(("Meta", NONE)));
+        assert_eq!(name(0x41, 0, NONE), None);
+        // AltGr presses nothing and moves no focus.
+        let mut display = open(PAGE);
+        modifier(&mut display, 0x12, extended, both);
+        assert_eq!(log(&display), "page:AltGraph@");
+    }
+
+    /// Windows holds Control and Alt while AltGr is down. The page reads neither.
+    #[test]
+    fn no_modifier_key_shows_the_control_and_alt_of_alt_graph() {
+        let source = r#"component App:
+  state log = ""
+  action hear(k: string, e: KeyboardEvent):
+    log = `${log}${k}${e.ctrlKey ? "+ctrl" : ""}${e.altKey ? "+alt" : ""} `
+  view:
+    column keydown=hear keyup=hear:
+      text log testId="log"
+"#;
+        const CONTROL: (usize, isize) = (0x11, 0x1d << 16);
+        const RIGHT_ALT: (usize, isize) = (0x12, 0x138 << 16);
+        const LEFT_SHIFT: (usize, isize) = (0x10, 0x2a << 16);
+        let held = |control, alt| Held {
+            control,
+            alt,
+            ..NONE
+        };
+        // Each message with the modifiers and the right Alt as Windows has them then.
+        let turns = [
+            (true, CONTROL, held(true, false), false),
+            (true, RIGHT_ALT, held(true, true), true),
+            (true, LEFT_SHIFT, held(true, true), true),
+            (false, LEFT_SHIFT, held(true, true), true),
+            (false, CONTROL, held(false, true), true),
+            (false, RIGHT_ALT, held(true, false), false),
+        ];
+        let heard = |graph: bool| {
+            let mut display = open(source);
+            for (press, (key, l), held, right_alt) in turns {
+                let (name, held) =
+                    exact_windows::modifier_key(key, l, held, right_alt, || graph).unwrap();
+                let code = key_code(key, l);
+                if press {
+                    down(&mut display, Stroke(name, held, false), code);
+                } else {
+                    send(&mut display, Release(code, None, held));
+                }
+            }
+            log(&display)
+        };
+        assert_eq!(
+            heard(true),
+            "Control+ctrl AltGraph Shift Shift Control AltGraph"
+        );
+        assert_eq!(
+            heard(false),
+            "Control+ctrl Alt+ctrl+alt Shift+ctrl+alt Shift+ctrl+alt Control+alt Alt+ctrl"
+        );
+    }
 }

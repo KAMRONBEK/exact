@@ -1018,7 +1018,7 @@ impl Gate {
             job.context.clicks = self.reminders.as_ref().is_some_and(|d| d.clicks);
             #[cfg(feature = "reminder-clicks")]
             {
-                job.context.opener = Some(Opener::to(answer.mailbox()));
+                job.context.opener = Some(self.opener(Arc::downgrade(answer.mailbox())));
             }
         }
         job.context.output = line.clone().map(|line| {

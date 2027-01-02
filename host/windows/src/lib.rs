@@ -222,7 +222,7 @@ mod detail;
 mod tests;
 mod viewport;
 #[cfg(feature = "forms")]
-pub use viewport::key_code;
+pub use viewport::{key_code, modifier_key};
 #[cfg(feature = "web-pictures")]
 mod web_pictures;
 #[path = "win32/wheel.rs"]
@@ -890,8 +890,7 @@ impl Targets {
     fn for_program<C: Sources>(_program: &Program) -> Self {
         let targets = Self {
             #[cfg(all(windows, feature = "forms"))]
-            releases: (_program.app.plan().handlers.iter())
-                .any(|h| h.event == exact_plan::EventKind::Keyup),
+            keys: viewport::Keys::of(_program.app.plan()),
             #[cfg(all(feature = "app-windows", any(windows, test)))]
             apart: app_windows::uses(_program.app.plan()),
             ..Self::default()
@@ -940,9 +939,8 @@ pub struct Targets {
     field: Arc<std::sync::Mutex<win32::entry::Pending>>,
     #[cfg(all(windows, feature = "forms"))]
     forms: Arc<std::sync::Mutex<win32::forms::Pending>>,
-    /// The app has a `keyup` action. The window wakes it for no other release.
     #[cfg(all(windows, feature = "forms"))]
-    releases: bool,
+    keys: viewport::Keys,
     /// The app opens other windows. The window takes a middle press in no other app.
     #[cfg(all(feature = "app-windows", any(windows, test)))]
     apart: bool,

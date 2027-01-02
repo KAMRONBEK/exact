@@ -844,7 +844,8 @@ pub(super) fn menu_action(columns: Columns<'_>) -> Option<(Option<String>, bool)
     if target.is_none() {
         text(PropId::Popover)?;
     }
-    let hide = text(PropId::Popovertargetaction).is_some_and(|s| s.with_str(|a| a == "hide"));
+    let hide = text(PropId::Popovertargetaction)
+        .is_some_and(|s| s.with_str(exact_core_plan::native_tables::is_popover_hide_action));
     Some((target, hide))
 }
 

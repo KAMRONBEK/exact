@@ -840,7 +840,7 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 The table describes the default renderer and leaves out Windows:
 
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
-- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them. In `:active` it draws `opacity` and `scale`, and a `transition` eases both. It refuses the other rows of `:active`, also `background-color`.
 - **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.

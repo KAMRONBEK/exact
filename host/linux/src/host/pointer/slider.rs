@@ -123,13 +123,15 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
         self.presented()?.controls.iter().find(|c| c.node == node)
     }
 
+    /// The slider that a press on `node` moves. A press on a label of one moves none.
+    pub(in crate::host) fn slider_at(&self, node: u32, x: f32, y: f32) -> Option<&Control> {
+        let slider = self.range_control(node)?;
+        (slider.covers(x.floor() as i32, y.floor() as i32)).then_some(slider)
+    }
+
     pub(super) fn begin_slider(&mut self, x: f32, y: f32) {
         let Some(node) = self.pressed else { return };
-        let Some(bounds) = self
-            .range_control(node)
-            .filter(|c| c.covers(x.floor() as i32, y.floor() as i32))
-            .map(|c| c.rect)
-        else {
+        let Some(bounds) = self.slider_at(node, x, y).map(|c| c.rect) else {
             return;
         };
         #[cfg(feature = "pointer-events")]

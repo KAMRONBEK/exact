@@ -40,7 +40,7 @@ pub use family::run_windows;
 mod hotkey;
 #[cfg(feature = "surfaces")]
 pub(crate) mod ime;
-mod keys;
+pub(crate) mod keys;
 use keys::{message_keys, modifiers};
 #[cfg(feature = "authored-tests")]
 pub(super) mod observations;
@@ -1129,7 +1129,7 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
     }
     #[cfg(feature = "forms")]
     if hwnd == (*sender).hwnd
-        && targets.releases
+        && targets.keys.releases
         && message == WM_ACTIVATE
         && wparam as u32 & 0xffff == WA_INACTIVE
     {
@@ -1397,6 +1397,10 @@ unsafe fn handle(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LPARAM) -> LR
                     return 0;
                 }
                 Some(Value::Name(_)) => return 0,
+            }
+            #[cfg(feature = "forms")]
+            if let Some((name, sample)) = targets.modifier(wparam, lparam, sample) {
+                post(Input::Stroke(name, sample, repeat));
             }
             let Some(name) = keys::name(message, wparam as u16, held) else {
                 return DefWindowProcW(hwnd, message, wparam, lparam);

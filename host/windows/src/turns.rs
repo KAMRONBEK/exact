@@ -144,6 +144,18 @@ pub fn dispatch_composed(
     )
 }
 
+/// Where the primary button went down in the page, in client pixels. The editor of a field has a
+/// [`Input::FieldDown`] already, and repeats only a press that it did not get.
+#[cfg(feature = "forms")]
+fn pressed(input: &Input) -> Option<(i32, i32)> {
+    match *input {
+        Input::Down(x, y) => Some((x, y)),
+        #[cfg(feature = "pointers")]
+        Input::MouseDown(x, y, _) => Some((x, y)),
+        _ => None,
+    }
+}
+
 pub(super) fn position<C: Sources>(
     host: &Host<C>,
     view: Option<&Viewport>,
@@ -357,6 +369,13 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
     let press = press || matches!(input, Input::MouseDown(..));
     #[cfg(feature = "motion")]
     swap_seen(host, view.as_deref_mut(), press);
+    #[cfg(feature = "forms")]
+    if let (Some(at), Some(_)) = (pressed(&input), &view) {
+        let (x, y) = position(host, view.as_deref(), at.0, at.1);
+        if let Some(v) = view.as_deref_mut() {
+            v.forms.press(host.field_at(x, y), at);
+        }
+    }
     match input {
         Input::Size(w, h) | Input::Resize((w, h), _) if w == 0 || h == 0 => (),
         Input::Size(w, h) | Input::Resize((w, h), _) => {
@@ -622,10 +641,12 @@ pub(super) fn dispatch_frame<const HARDWARE: bool, const COLLECT: bool, C: Sourc
         if let Some(v) = view.as_deref_mut() {
             if let Some(motion) = &mut v.motion {
                 #[cfg(all(windows, feature = "uniform"))]
-                if let Some(uniform) = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut())
-                {
-                    motion.turn(uniform.stated(host));
-                }
+                let uniform = v.labels.as_mut().and_then(|labels| labels.uniform.as_mut());
+                #[cfg(all(windows, feature = "uniform"))]
+                let stated = uniform.map(|uniform| uniform.stated(host));
+                #[cfg(not(all(windows, feature = "uniform")))]
+                let stated = None;
+                motion.turn(stated.unwrap_or_else(|| crate::motion::pressed(host)));
                 // A page that draws for longer than a frame must still hear its input.
                 let timed = std::mem::take(&mut timed);
                 due |= motion.follow(host, Grid::new(host.size(), dest).scale(), timed)?;

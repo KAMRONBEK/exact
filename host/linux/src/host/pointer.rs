@@ -429,6 +429,20 @@ impl<
 
     /// `at` times the down for the click count.
     pub fn pointer_down_at(&mut self, x: f32, y: f32, at: Instant) -> Result<(), String> {
+        self.press_down(x, y, at, self.menus.serial)
+    }
+
+    /// `popovers` is [`Menus::serial`] before the listeners of this press ran. The press closes no
+    /// popover that they opened.
+    ///
+    /// [`Menus::serial`]: exact_core_engine::terminal_menus::Menus::serial
+    pub(super) fn press_down(
+        &mut self,
+        x: f32,
+        y: f32,
+        at: Instant,
+        #[cfg_attr(not(feature = "status-item"), allow(unused_variables))] popovers: u64,
+    ) -> Result<(), String> {
         self.pointer_leave();
         #[cfg(feature = "pointing")]
         if self.grip_bar(x, y) {
@@ -446,7 +460,7 @@ impl<
         let before = self.focus;
         self.aim(self.pressed);
         #[cfg(feature = "status-item")]
-        self.dismiss_outside_panel(x, y, before);
+        self.dismiss_outside_panel(x, y, before, popovers);
         #[cfg(feature = "dialogs")]
         self.press_outside(x, y);
         #[cfg(feature = "slider")]

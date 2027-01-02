@@ -162,6 +162,19 @@ fn a_field_sends_the_release_of_each_key_that_the_page_heard() {
     window.send(Input::Release(A, Some(Character('a')), bare));
     let second = "down:Escape@second up:Escape@second";
     assert!(window.log().ends_with(&format!("up:a@first {second}")));
+
+    // A modifier alone goes to the field and to the page around it.
+    window.click("first");
+    let field = window.active().face.field;
+    let shift = Held {
+        shift: true,
+        ..bare
+    };
+    let alone = (window.display.targets()).field_key(field, "Shift", shift, false);
+    window.deliver(alone.with_key(0x2a));
+    window.send(Input::Release(0x2a, None, bare));
+    let shift = "capture:Shift@first down:Shift@first up:Shift@first";
+    assert!(window.log().ends_with(shift));
 }
 
 /// Each field that a held Tab leaves hears the key come up before the next one hears it go down.

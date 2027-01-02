@@ -191,9 +191,9 @@ fn seeded_an_element_hears_a_press_in_the_field_that_has_the_focus() {
     );
 }
 
-/// The window sends no `Cancel` when this press gives a field the focus.
+/// As on the web, the press moves the focus after its listener, so the button has it in the end.
 #[test]
-fn seeded_a_button_that_moves_the_focus_to_a_field_keeps_its_press() {
+fn seeded_a_button_whose_listener_moves_the_focus_keeps_its_press() {
     let source = page(
         r#"      button press=go pointerdown=ask pointerup=up pointercancel=lost width=100 height=30:
         text "Ask"
@@ -205,7 +205,8 @@ fn seeded_a_button_that_moves_the_focus_to_a_field_keeps_its_press() {
     );
     let mut display = open(&source);
     send(&mut display, [MouseDown(10, 10, NONE), Expose]);
-    assert_eq!(display.host.focus(), display.host.find("code"));
+    let focus = display.host.focus();
+    assert!(focus.is_some() && focus != display.host.find("code"));
     send(&mut display, [MouseUp(10, 10, NONE)]);
     let log = display.host.text("log").unwrap();
     assert_eq!(log, "up 10,10 press ");
@@ -397,4 +398,136 @@ fn seeded_a_capture_listener_runs_before_the_press_moves_the_focus() {
     support::show(&mut display);
     let close = display.host.find("close");
     assert!(close.is_some() && display.host.focus() == close);
+}
+
+#[test]
+fn a_press_is_heard_before_it_moves_the_focus() {
+    let source = r##"component App:
+  state log = ""
+  action say(what: string):
+    log = `${log}${what}; `
+  action ask:
+    showModal("card")
+  view:
+    column width=300 height=400:
+      column width=300 height=80 pointerdown=say("down"):
+        input id="name" aria-label="Name" value="" focus=say("focus") blur=say("blur") width=150 height=40
+        box width=300 height=40
+      box width=300 height=40 pointerdown=ask
+      button "Panel" popovertarget="early" width=150 height=30
+      text log testId="log"
+      column id="early" popover="auto" width=80 height=40 toggle=say("toggle"):
+        text "Early"
+      dialog id="card" aria-label="Card" width=200 height=100:
+        button "Close" testId="close" commandfor="card" command="close"
+"##;
+    let mut display = open(source);
+    send(&mut display, [Resize((300, 400), 96), Expose]);
+    let mut before = String::new();
+    for (y, log) in [
+        (20, "down; focus; "),
+        (60, "down; blur; "),
+        (135, "toggle; "),
+        (60, "down; toggle; "),
+    ] {
+        send(
+            &mut display,
+            [MouseDown(100, y, NONE), MouseUp(100, y, NONE)],
+        );
+        support::show(&mut display);
+        let after = display.host.text("log").unwrap();
+        assert_eq!(after.strip_prefix(&before), Some(log), "{y}");
+        before = after;
+    }
+    // The focus stays in a dialog that the listener opened.
+    let press = [MouseDown(20, 100, NONE), MouseUp(20, 100, NONE)];
+    send(&mut display, press);
+    support::show(&mut display);
+    let close = display.host.find("close");
+    assert!(close.is_some() && display.host.focus() == close);
+}
+
+/// A press closes the popovers that were open before it, and none that its listener opens.
+#[test]
+fn a_popover_that_a_press_opens_stays_open() {
+    let source = r##"component App:
+  state log = ""
+  action say(what: string, e: ToggleEvent):
+    log = `${log}${what} ${e.newState}; `
+  action late:
+    showPopover("late", source="box")
+  action pinned:
+    showPopover("pinned", source="box")
+  view:
+    column width=300 height=400:
+      box id="box" width=300 height=40 EVENT=late
+      button "Late" EVENT=late width=150 height=40
+      box width=300 height=40 EVENT=pinned
+      button "Early" popovertarget="early" width=150 height=40
+      box width=300 height=40
+      text log testId="log"
+      column id="early" popover="auto" position-area="right" width=80 height=40 toggle=say("early"):
+        text "Early"
+      column id="late" popover="auto" position-area="right" width=80 height=40 toggle=say("late"):
+        text "Late"
+      column id="pinned" popover="manual" position-area="right" width=80 height=40 toggle=say("pinned"):
+        text "Pinned"
+"##;
+    for event in ["pointerdown", "pointerdowncapture"] {
+        let mut display = open(&source.replace("EVENT", event));
+        send(&mut display, [Resize((300, 400), 96), Expose]);
+        let mut before = String::new();
+        for (y, log) in [
+            (20, "late open; "),
+            (180, "late closed; "),
+            (60, "late open; "),
+            (180, "late closed; "),
+            (140, "early open; "),
+            (20, "early closed; late open; "),
+            (180, "late closed; "),
+            (140, "early open; "),
+            (100, "pinned open; early closed; "),
+        ] {
+            let press = [MouseDown(20, y, NONE), MouseUp(20, y, NONE)];
+            send(&mut display, press);
+            support::show(&mut display);
+            let after = display.host.text("log").unwrap();
+            assert_eq!(after.strip_prefix(&before), Some(log), "{event}: {y}");
+            before = after;
+        }
+    }
+}
+
+#[test]
+fn a_slider_that_its_listener_takes_away_ends_the_press() {
+    let source = r##"component App:
+  state log = ""
+  state off = false
+  action say(what: string):
+    log = `${log}${what}; `
+  action moved(what: string, to: number):
+    log = `${log}${what}; `
+  action down:
+    log = `${log}down; `
+    off = true
+    OPEN
+  view:
+    column width=300 height=400:
+      input type="range" value=50 GONE pointerdown=down pointermove=say("move") pointerup=say("up") pointercancel=say("cancel") input=moved("input") change=moved("change") aria-label="Level" width=200 height=40
+      text log testId="log"
+      dialog id="over" aria-label="Over":
+        button "Close"
+"##;
+    for (gone, opens) in [
+        ("disabled=off", ""),
+        (r#"display=(off ? "none" : "flex")"#, ""),
+        ("", r#"showModal("over")"#),
+    ] {
+        let mut display = open(&source.replace("GONE", gone).replace("OPEN", opens));
+        send(&mut display, [Resize((300, 400), 96), Expose]);
+        send(&mut display, [MouseDown(20, 20, NONE), Expose]);
+        send(&mut display, [drag(60, 20, NONE), MouseUp(60, 20, NONE)]);
+        let log = display.host.text("log").unwrap();
+        assert_eq!(log, "down; cancel; ", "{gone}{opens}");
+    }
 }

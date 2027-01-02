@@ -72,6 +72,9 @@ pub(super) const ANY: &[StyleId] = {
         ScrollSnapStop,
         BackgroundColor,
         Opacity,
+        PressOpacity,
+        PressOpacityTo,
+        PressScale,
         Scale,
         Translate,
         TranslatePercent,
@@ -199,6 +202,8 @@ pub(super) const UNFRAMED: &[StyleId] = {
     use StyleId::*;
     &[
         Opacity,
+        PressOpacity,
+        PressOpacityTo,
         BorderRadiusTopLeft,
         BorderRadiusTopRight,
         BorderRadiusBottomLeft,
@@ -317,7 +322,7 @@ impl Report<'_> {
                 return self.refuse(message, Some(site));
             }
             // A state and an effect that the uniform renderer draws (LLP 1172.023.007 D10, D20).
-            None if self.uniform && PRESSED.contains(&style) => (),
+            None if self.uniform && style == StyleId::PressBackgroundColor => (),
             None if self.uniform && EFFECTS.contains(&style) => {
                 if self.host_paints(on, site) {
                     let message = format!("Windows does not draw {name} on this control. Put it on a box around the control.");
@@ -493,14 +498,6 @@ const PLAYED: &[Property] = &[
     Property::Scale,
     Property::Rotate,
     Property::BackgroundColor,
-];
-
-/// What `:active` gives an element.
-const PRESSED: &[StyleId] = &[
-    StyleId::PressBackgroundColor,
-    StyleId::PressOpacity,
-    StyleId::PressOpacityTo,
-    StyleId::PressScale,
 ];
 
 /// What the uniform renderer draws of a box and what is in it, beside its colours.

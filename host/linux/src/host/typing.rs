@@ -673,7 +673,7 @@ impl<
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
         let typed = field(self).is_some() && types_in_field(name, held);
-        let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
+        let modifier = matches!(name, "Shift" | "Control" | "Alt" | "AltGraph" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         #[cfg(feature = "app-surfaces")]

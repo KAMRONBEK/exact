@@ -203,7 +203,7 @@ impl<C: Calls, H: Http, const D: bool, const E: bool, const R: bool, const S: u3
     }
 
     /// The control that is pressed and the nodes around it, as CSS's `:active` has them.
-    #[cfg(feature = "drawn-elsewhere")]
+    #[cfg(any(feature = "drawn-elsewhere", feature = "motion-ends"))]
     pub fn active(&self) -> impl Iterator<Item = u32> + '_ {
         let pressed = self.pressed.filter(|_| !self.click_canceled);
         std::iter::successors(pressed, |&node| self.snapshot.parent(node))
