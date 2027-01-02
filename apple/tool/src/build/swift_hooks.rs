@@ -78,15 +78,7 @@ pub(super) fn swift<'a>(selected: bool, enabled: &'a str, disabled: &'a str) -> 
     }
 }
 
-pub(super) fn app_group_id(manifest: &serde_json::Value) -> Option<String> {
-    manifest
-        .pointer("/host/ios/appGroups/0")
-        .and_then(|v| {
-            v.as_str()
-                .or_else(|| v.get("id").and_then(|id| id.as_str()))
-        })
-        .map(str::to_owned)
-}
+pub(super) use host_hooks::app_group_id;
 
 #[path = "background.rs"]
 pub(super) mod background;
@@ -744,6 +736,7 @@ pub(super) struct SwiftHooks {
     pub canvas_field_events: bool,
     pub resident: bool,
     pub linked_live: bool,
+    pub phone_live: bool,
     pub development: bool,
     pub observation: bool,
     pub simulator_nav_walk: bool,

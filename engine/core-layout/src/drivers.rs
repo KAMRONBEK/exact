@@ -48,6 +48,11 @@ fn measured<const GRID: bool>(flex: Option<SolverFactory>) -> CoreLayoutDriver {
 
 /// An inline flex box participates in a line even when the host measures all text.
 pub fn driver_inline_flex<const COLUMNS: bool, const GRID: bool>() -> Box<dyn LayoutDriver> {
+    Box::new(inspectable_inline_driver::<COLUMNS, GRID>())
+}
+
+/// `driver_inline_flex` as its concrete type for inspecting driver tables.
+pub fn inspectable_inline_driver<const COLUMNS: bool, const GRID: bool>() -> CoreLayoutDriver {
     let flex = if COLUMNS {
         FlexMode::Full
     } else {
@@ -64,7 +69,7 @@ pub fn driver_inline_flex<const COLUMNS: bool, const GRID: bool>() -> Box<dyn La
     driver
         .job
         .set_shaper(Some(Box::new(DeterministicShaper::default())));
-    Box::new(driver)
+    driver
 }
 
 /// Resolve the solver's margins after viewport units, host insets and CSS math have settled.

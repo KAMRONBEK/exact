@@ -160,13 +160,15 @@ impl Unwritten {
         }
     }
 
-    /// Takes out the records that `asker` asked, in order.
+    #[inline]
+    fn holds_asked_by(&self, asker: NodeKey) -> bool {
+        (self.last.get(asker.index as usize)).is_some_and(|&last| last != 0)
+    }
+
+    /// Takes out the records that `asker` asked, in order. It asked some that wait.
     fn take(&mut self, asker: NodeKey, taken: &mut Vec<u32>) {
-        let Some(last) = self.last.get_mut(asker.index as usize) else {
-            return;
-        };
         let from = taken.len();
-        let mut at = core::mem::take(last);
+        let mut at = core::mem::take(&mut self.last[asker.index as usize]);
         while at != 0 {
             taken.push(at - 1);
             at = self.before[at as usize - 1];
@@ -748,7 +750,11 @@ impl<T: LayoutTree> Asking<'_, T> {
     pub(crate) fn write_asked_by(&mut self, askers: impl Iterator<Item = NodeKey>) {
         let unwritten = self.state.deferred.unwritten.as_mut().unwrap();
         let mut taken = Vec::new();
-        askers.for_each(|asker| unwritten.take(asker, &mut taken));
+        for asker in askers {
+            if unwritten.holds_asked_by(asker) {
+                unwritten.take(asker, &mut taken);
+            }
+        }
         if !taken.is_empty() {
             self.write_taken(taken);
         }

@@ -138,6 +138,9 @@ fn build_with_products(
     }
     own.select_companions(&action, &manifest)?;
     if own.watch.is_some() {
+        if action.links_phone() {
+            return Err(actor::signs_only_the_app("a watch app"));
+        }
         watch::require_target(options.simulator)?;
     }
     let versions = manifest_id
@@ -273,7 +276,16 @@ fn build_with_products(
         BuildAction::SignPath { out, dsym, prepare } => {
             actor::signed_product(inputs, out, dsym, prepare).map(Some)
         }
-        _ => product_build::link(inputs, action),
+        _ => {
+            if let BuildAction::LinkPhone {
+                ready: Some(ready), ..
+            } = &action
+            {
+                let (app, extensions) = actor::signing(&inputs, simulator)?;
+                ready(&app, extensions)?;
+            }
+            product_build::link(inputs, action)
+        }
     }
 }
 

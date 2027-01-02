@@ -369,6 +369,13 @@ impl PlistOptions {
         self
     }
 
+    /// The client of `exact dev ios --phone` needs the permission for the local network.
+    pub fn explain_phone_saves(&mut self) {
+        self.local_network_usage.get_or_insert_with(|| {
+            "Connect to your Mac to display saved changes during development.".into()
+        });
+    }
+
     pub fn with_module_link(mut self, manifest: &contract::Manifest) -> Self {
         self.executable_name = sanitize_bundle_stem(&manifest.name);
         self.url_schemes.clear();

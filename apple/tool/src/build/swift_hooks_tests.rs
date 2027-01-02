@@ -1448,9 +1448,10 @@ fn a_batch_between_display_frames_keeps_the_next_rows_coming() {
 #[test]
 fn linked_live_hosts_select_the_reloader_and_keep_the_bundled_launch_path() {
     use crate::build::swift_link;
-    for linked_live in [false, true] {
+    for (linked_live, phone_live) in [(false, false), (true, false), (true, true)] {
         let hooks = SwiftHooks {
             linked_live,
+            phone_live,
             ibex_carrier: true,
             window_host: true,
             in_app_abi: true,
@@ -1465,13 +1466,14 @@ fn linked_live_hosts_select_the_reloader_and_keep_the_bundled_launch_path() {
         assert_eq!(has("LiveReload.swift"), linked_live);
         assert_eq!(header.contains("exact_live_scroll_pairs"), linked_live);
         assert_eq!(has("SimulatorSaves.swift"), !linked_live);
+        assert_eq!(has("LiveServer.swift"), linked_live && !phone_live);
+        assert_eq!(has("PhoneRevisions.swift"), phone_live);
+        let flags = host.config.product_rustflags();
+        assert_eq!(flags.contains(&"exact_phone_revisions"), phone_live);
+        assert_eq!(header.contains("exact_phone_open_status"), phone_live);
+        assert_eq!(has("SimulatorLaunch.swift"), !phone_live);
         assert_eq!(header.contains("exact_phone_save"), !linked_live);
-        assert_eq!(
-            host.config
-                .product_rustflags()
-                .contains(&"exact_phone_saves"),
-            !linked_live
-        );
+        assert_eq!(flags.contains(&"exact_phone_saves"), !linked_live);
         let flags = swift_link::host_defines(&hooks, &Default::default());
         assert_eq!(
             flags
@@ -1486,7 +1488,7 @@ fn linked_live_hosts_select_the_reloader_and_keep_the_bundled_launch_path() {
         );
         assert!(swift.contains("#if LINKED_LIVE"));
         let bypass = swift
-            .find(r#"if argument("--live-revision") != nil { return nil }"#)
+            .find("if followsLiveRevisions() { return nil }")
             .unwrap();
         assert!(swift[bypass..].contains("#endif\n  if let existing = slot"));
     }

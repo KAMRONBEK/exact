@@ -837,7 +837,7 @@ fn reminder_listener_requires_a_standalone_host() {
             assert_eq!(packages.can_register(), !hears);
             if hears {
                 let reason = packages
-                    .simulator_inputs(&app, output.path())
+                    .link_inputs(&app, output.path(), "iphonesimulator")
                     .unwrap()
                     .unwrap_err();
                 let installed = packages.attach_installed(&ctx, output.path()).unwrap_err();

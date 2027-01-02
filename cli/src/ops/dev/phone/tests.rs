@@ -54,11 +54,8 @@ fn the_key_bar_names_only_the_keys_that_act_on_the_phone() {
     }
 }
 
-/// The client of the phone host, linked for this Mac with the scene of `PhoneSavesTest.swift`.
 #[cfg(target_os = "macos")]
-#[test]
-fn the_client_reconnects_and_waits_for_its_scene() {
-    let work = tempfile::tempdir().unwrap();
+fn build_client(work: &TempDir, sources: &[&str]) -> PathBuf {
     let sdk = Command::new("xcrun")
         .args(["--sdk", "macosx", "--show-sdk-path"])
         .output()
@@ -81,11 +78,8 @@ fn the_client_reconnects_and_waits_for_its_scene() {
         .arg(ios.join("System/Library/Frameworks"))
         .arg("-L")
         .arg(ios.join("usr/lib"))
-        .args([
-            "../apple/phone/SessionSaves.swift",
-            "../apple/phone/PhoneSaves.swift",
-        ])
-        .arg("src/ops/dev/phone/PhoneSavesTest.swift")
+        .arg("../apple/phone/SaveConnection.swift")
+        .args(sources)
         .arg("-o")
         .arg(&bin)
         .output()
@@ -96,6 +90,36 @@ fn the_client_reconnects_and_waits_for_its_scene() {
         String::from_utf8_lossy(&built.stderr)
     );
 
+    bin
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_phone_revision_waits_for_the_worker_after_the_frame_is_ready() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = build_client(
+        &work,
+        &[
+            "../apple/phone/PhoneRevisions.swift",
+            "src/ops/dev/phone/PhoneRevisionsTest.swift",
+        ],
+    );
+    assert!(Command::new(bin).status().unwrap().success());
+}
+
+/// The client of the phone host, linked for this Mac with the scene of `PhoneSavesTest.swift`.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_client_reconnects_and_waits_for_its_scene() {
+    let work = tempfile::tempdir().unwrap();
+    let bin = build_client(
+        &work,
+        &[
+            "../apple/phone/SessionSaves.swift",
+            "../apple/phone/PhoneSaves.swift",
+            "src/ops/dev/phone/PhoneSavesTest.swift",
+        ],
+    );
     assert!(Command::new(&bin)
         .arg("--fragments")
         .status()
@@ -200,8 +224,12 @@ fn phone_saves_on_the_standalone_host() {
     let build = |request: &Request| {
         Phone::build(request, SdkTarget::Simulator, Ipv4Addr::LOCALHOST).unwrap()
     };
+    let pack = |phone: &Phone| match &phone.host {
+        Host::Template(template, _) => template.pack.clone(),
+        Host::Whole(_) => panic!("hello runs on the prebuilt phone host"),
+    };
     let written = |phone: &Phone| {
-        let manifest = phone.build.pack.join("apple/manifest.json");
+        let manifest = pack(phone).join("apple/manifest.json");
         fs::metadata(manifest).unwrap().modified().unwrap()
     };
     let mut phone = build(&request);
@@ -210,14 +238,14 @@ fn phone_saves_on_the_standalone_host() {
     request.cwd = app.clone();
     save("Hello rebuilt");
     let rebuilt = build(&request);
-    assert_eq!(phone.build.pack, rebuilt.build.pack);
+    assert_eq!(pack(&phone), pack(&rebuilt));
     assert_eq!(built_at, written(&rebuilt));
     assert_ne!(phone.pair.identity, rebuilt.pair.identity);
     assert_ne!(phone.pair.key, rebuilt.pair.key);
-    let product = &phone.first.product;
-    let bundle = product.bundle.to_str().unwrap();
-    simctl(&["install", &sim, bundle]);
-    simctl(&["launch", &sim, &product.identifier]);
+    let bundle = phone.bundle.to_str().unwrap().to_owned();
+    let id = phone.identifier.clone();
+    simctl(&["install", &sim, &bundle]);
+    simctl(&["launch", &sim, &id]);
     drop(phone.pair.connect(30).unwrap());
     // While the Mac is idle, the phone drops a connection and others stay without an owner.
     let address = phone.pair.listener.local_addr().unwrap();
@@ -230,8 +258,8 @@ fn phone_saves_on_the_standalone_host() {
         })
         .collect();
     thread::sleep(Duration::from_secs(2));
-    simctl(&["terminate", &sim, &product.identifier]);
-    let launch = simctl(&["launch", &sim, &product.identifier]);
+    simctl(&["terminate", &sim, &id]);
+    let launch = simctl(&["launch", &sim, &id]);
     thread::sleep(Duration::from_secs(40));
     save("Hello again");
     let start = Instant::now();

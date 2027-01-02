@@ -1,7 +1,7 @@
-//! Only the ported entries (`compile_path_ported`, and `compile_path_collection_mapped` over
-//! it) admit the origin collection port: every other compile entry the web build and the
-//! Apple tool call refuses an app that declares a collection with `lower-collection-port`.
-//! The seed admits the port on `compile_path_mapped`.
+//! The ported entries (`compile_path_ported`, and `compile_path_collection_mapped` over it)
+//! admit the origin collection port. The web publication keeps the collection in the browser.
+//! Every other compile entry refuses an app that declares a collection with
+//! `lower-collection-port`. The seed admits the port on `compile_path_mapped`.
 
 use crate::folder::Folder;
 use contract::{CompileError, CompiledCollection};
@@ -47,17 +47,12 @@ impl App {
 
 type Entry = fn(&Path) -> Result<(), CompileError>;
 
-/// Every compile entry the web build or the Apple tool calls.
+/// The compile entries that no host gives a store for the collection.
 fn entries() -> Vec<(&'static str, Entry)> {
     vec![
         ("compile_path", |p| contract::compile_path(p).map(drop)),
         ("compile_path_mapped", |p| {
             contract::compile_path_mapped(p).map(drop)
-        }),
-        ("compile_path_mapped_with_omissions", |p| {
-            contract::compile_path_mapped_with_omissions(p, true)
-                .map(drop)
-                .map_err(|errors| errors.into_iter().next().unwrap())
         }),
         ("compile_path_source_mapped", |p| {
             let source = std::fs::read_to_string(p).unwrap();
@@ -82,9 +77,17 @@ fn admitting(app: &Path, entries: &[(&'static str, Entry)]) -> Vec<String> {
 }
 
 #[test]
-fn every_web_and_apple_entry_refuses_the_collection_port() {
+fn every_entry_without_a_store_refuses_the_collection_port() {
     let app = App::new(NOTES);
     assert_eq!(admitting(&app.path(), &entries()), Vec::<String>::new());
+}
+
+#[test]
+fn the_web_publication_reads_the_collection_through_a_browser_window() {
+    let app = App::new(NOTES);
+    let (plan, _) = contract::compile_path_mapped_with_omissions(&app.path(), true).unwrap();
+    let windows = (plan.slots.iter()).filter(|slot| plan.str(slot.name).starts_with("#window:"));
+    assert_eq!(windows.count(), 1);
 }
 
 #[test]

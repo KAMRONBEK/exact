@@ -17,7 +17,7 @@ Write the views, state and actions in `app.contract`:
 - Write an element as `button "Add" press=add testId="add"`. Indent its children by two spaces under a line that ends with `:`.
 - Build a record by its type's name, as in `Item(id=1, name="Milk", done=false)`. Copy one with changes as `item with { done: true }`.
 - Give each screen, and each step of a form, its own route. Keep what a person types in the state of that screen and not in the root, so that a reload keeps it and the next person does not see it. If `exact check web` warns with `web.kept-values-disabled`, keep it in a `persist` record that names its owner. See https://exact.expo.dev/docs/learn/forms.md.
-- Use `persist` only for a number, string, bool or record, or an option or list of them, in the root component. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md. Collections run in standalone iOS apps and on Android, macOS and Linux. The web and Windows refuse collections.
+- Use `persist` only for a number, string, bool or record, or an option or list of them, in the root component. To keep records across launches, see https://exact.expo.dev/docs/learn/data.md. Collections run in standalone iOS apps and on the web, Android, macOS and Linux. Windows refuses them.
 - Give every control, and every value a test reads, a `testId`.
 
 Build one feature at a time. After each one:

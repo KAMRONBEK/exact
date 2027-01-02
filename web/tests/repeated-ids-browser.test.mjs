@@ -513,3 +513,187 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     });
   }, 30000);
 }
+
+// The type pass leaves a component with eight calls unexpanded.
+const leaves = '      Leaf(label="leaf")\n'.repeat(8);
+const buttonParts = `component Leaf(label: string):
+  view:
+    text label
+component MyBtn(label: string, id: string = ""):
+  slot
+  state downs = 0
+  action pressDown:
+    downs = downs + 1
+  view:
+    button id=id appearance="none" pointerdown=pressDown testId=label:
+      children
+      text \`\${downs}\`
+`;
+const button = (label, id, indent = '      ') =>
+  `${indent}MyBtn(label=${label}${id ? `, id=${id}` : ''}):\n${indent}  text ${label}\n`;
+
+// The pressed button has neither a test id nor an id.
+const pressed = async (page, name) => {
+  await press(page, name);
+  const focused = await page.waitForFunction(() => document.activeElement.dataset.testid || document.activeElement.id);
+  return focused.jsonValue();
+};
+
+published('a command finds its element among buttons that share a body', 'shared-targets', `component App:
+  state live = "live"
+  action goOther:
+    focus("other")
+  action goFixed:
+    focus("b")
+  action goLive:
+    live = "later"
+    focus("later")
+  view:
+    column:
+      button "Go other" press=goOther
+      button "Go fixed" press=goFixed
+      button "Go live" press=goLive
+      button "Other" id="other"
+${leaves}${button('"none"')}${button('"fixed"', '"b"')}${button('"computed"', 'live')}${buttonParts}`, '/',
+async page => {
+  expect(await pressed(page, 'Go other')).toBe('other');
+  expect(await pressed(page, 'Go fixed')).toBe('fixed');
+  expect(await pressed(page, 'Go live')).toBe('computed');
+  await page.getByTestId('fixed').click();
+  expect(await page.getByTestId('fixed').textContent()).toBe('fixed1');
+  expect(await page.getByTestId('none').textContent()).toBe('none0');
+});
+
+published('a command finds the element of its own row when every row has the id', 'row-targets', `component App:
+  action go:
+    focus("b")
+  view:
+    column:
+${leaves}      for row in ["one", "two"] key=row:
+        column:
+          button \`Go \${row}\` press=go
+${button('`${row} a`', '"a"', '          ')}${button('`${row} b`', '"b"', '          ')}${buttonParts}`, '/',
+async page => {
+  expect(await pressed(page, 'Go two')).toBe('two b');
+  expect(await pressed(page, 'Go one')).toBe('one b');
+});
+
+published('a command finds the element of its own page when two pages have the id', 'page-targets', `routes nav:
+  home "/" render=build Home
+  doc "/docs" render=build Doc
+component App:
+  view:
+    main:
+      outlet
+component Home:
+  action go:
+    focus("a")
+  view:
+    column:
+      button "Go home" press=go
+      a "Docs" href="/docs"
+${button('"home"', '"a"')}component Doc:
+  action go:
+    focus("a")
+  view:
+    column:
+      button "Go docs" press=go
+${button('"docs"', '"a"')}${buttonParts}`, '/', async page => {
+  expect(await pressed(page, 'Go home')).toBe('home');
+  await page.getByText('Docs', {exact: true}).click();
+  expect(await pressed(page, 'Go docs')).toBe('docs');
+  await page.goBack();
+  expect(await pressed(page, 'Go home')).toBe('home');
+});
+
+published('a command finds the element of its own screen in an authored stack', 'stack-targets', `routes nav:
+  home "/" render=build
+  doc "/docs" render=build
+  notfound render=build
+component App:
+  action go:
+    focus("field-search")
+  action open:
+    nav = push(nav, "/docs")
+  view:
+    column:
+${leaves}      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\`:
+            button "Go home" press=go
+            button "Docs" press=open
+            Field(label="home", kind="search")
+        if e.name == "doc":
+          column navigationKey=\`\${e.id}\`:
+            button "Go docs" press=go
+${button('"docs"', '"field-search"', '            ')}component Field(label: string, kind: string):
+  view:
+    MyBtn(label=label, id=\`field-\${kind}\`):
+      text label
+${buttonParts}`, '/', async page => {
+  expect(await pressed(page, 'Go home')).toBe('home');
+  await press(page, 'Docs');
+  expect(await pressed(page, 'Go docs')).toBe('docs');
+});
+
+published('a command finds the element of its own visit when a route is open twice', 'visit-targets', `routes nav:
+  home "/"
+    sort "/sort/:id"
+component App:
+  action go:
+    focus("field-search")
+  action open(to: string):
+    nav = push(nav, to)
+  view:
+    column:
+${leaves}      Field(label="p", kind="p")
+      Field(label="q", kind="q")
+      for e in stack(nav) key=e.id:
+        if e.name == "home":
+          column navigationKey=\`\${e.id}\`:
+            button "One" press=open("/sort/1")
+        if e.name == "sort":
+          column navigationKey=\`\${e.id}\` position="absolute" inset=0 background-color="white":
+            button "Two" press=open("/sort/2")
+            button \`Go \${e.params.id}\` press=go
+            Field(label=e.params.id, kind="search")
+component Field(label: string, kind: string):
+  derive target = \`field-\${kind}\`
+  view:
+    MyBtn(label=label, id=target):
+      text label
+${buttonParts}`, '/', async page => {
+  await press(page, 'One');
+  expect(await pressed(page, 'Go 1')).toBe('1');
+  await press(page, 'Two');
+  expect(await pressed(page, 'Go 2')).toBe('2');
+  await page.goBack();
+  expect(await pressed(page, 'Go 1')).toBe('1');
+});
+
+for (const [how, derive, id, target] of [
+  ['a derive', '  derive target = kind\n', 'target', 'a'],
+  ['a sum', '', '("x-" + kind)', 'x-a'],
+  ['a condition', '', '(kind == "p" ? "other" : kind)', 'a'],
+]) published(`a command finds the element of its own row when ${how} makes the id`, `row-${target}-${derive.length}-${id.length}`, `component App:
+  action go:
+    focus("${target}")
+  view:
+    column:
+${leaves}${button('"s"')}${button('"t"')}      Field(label="p", kind="p")
+      Field(label="q", kind="q")
+      for row in ["1", "2"] key=row:
+        column:
+          button \`Go \${row}\` press=go
+          Field(label=row, kind="a")
+component Field(label: string, kind: string):
+${derive}  state downs = 0
+  action down:
+    downs = downs + 1
+  view:
+    button id=${id} appearance="none" pointerdown=down testId=label:
+      text \`\${downs}\`
+${buttonParts}`, '/', async page => {
+  expect(await pressed(page, 'Go 2')).toBe('2');
+  expect(await pressed(page, 'Go 1')).toBe('1');
+});

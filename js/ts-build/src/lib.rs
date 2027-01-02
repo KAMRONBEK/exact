@@ -38,9 +38,11 @@ pub use exact_js_admit::{
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
 use exact_native_cache::Cache;
-pub use local::{bundle_local_esm, other_declaration};
+pub use local::{bundle_local_esm, other_declaration, package_hosts};
 pub use snapshot::watch_hoisted_inputs;
-pub use web::{bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule};
+pub use web::{
+    bundle_app_sources, factory_esm, AppBundleCache, Factory, RustBuild, RustModule, PAGE_PACKAGE,
+};
 
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};

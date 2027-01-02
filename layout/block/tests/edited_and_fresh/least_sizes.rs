@@ -316,3 +316,41 @@ fn a_column_adds_up_the_heights_of_vertical_items() {
     let page = |width| Edit::Style(0, sized(px(width), LengthValue::Auto));
     assert_fresh(root, &[page(300.), page(200.)]);
 }
+
+/// The automatic minimum of a card in a row is the least width of its content, which follows no
+/// width around it: a resize does not ask for it again. Limits in per cent do follow the row.
+#[test]
+fn a_card_keeps_the_least_width_of_its_content_through_a_resize() {
+    let all = LengthValue::Percent(1.);
+    let half = LengthValue::Percent(0.5);
+    let page = |display, [least, most]: [LengthValue; 2]| {
+        let mut card = style(display);
+        card.flex_basis = LengthValue::Percent(0.8);
+        (card.min_size[0], card.max_size[0]) = (least, most);
+        let mut wide = style(Display::Block);
+        wide.min_size[0] = px(50.);
+        let cards = (0..3).map(|i| {
+            let words = text(style(Display::Block), 2 + 3 * i);
+            let mut inside = vec![node(sized(all, px(9.)), vec![]), words];
+            inside.extend((i == 1).then(|| node(wide.clone(), vec![])));
+            node(card.clone(), inside)
+        });
+        block(vec![node(flex(FlexDirection::Row), cards.collect())])
+    };
+    let widths = || [90, 40, 200, 30, 300, 60].map(Edit::Window);
+    for display in [Display::Block, Display::Grid] {
+        for limits in [
+            [LengthValue::Auto; 2],
+            [half, LengthValue::Auto],
+            [LengthValue::Auto, half],
+        ] {
+            let mut edits = Vec::from(widths());
+            edits.insert(3, Edit::Text(4, 9));
+            assert_fresh(page(display, limits), &edits);
+        }
+        let [measured, given] = [LengthValue::Auto, px(0.)].map(|least| {
+            assert_fresh(page(display, [least, LengthValue::Auto]), &widths())[0].clone()
+        });
+        assert_eq!(measured[2..], given[2..]);
+    }
+}

@@ -465,7 +465,16 @@ impl crate::job::JobState {
         else {
             return false;
         };
-        if mark.scroll.is_none() || !self.arena.contains(mark.fragment) {
+        mark.scroll.is_some() && self.saved_at(mark, next)
+    }
+
+    /// Whether `node` saved its rows at the width that `next` gives. They fit no other.
+    pub(crate) fn has_rows(&self, node: NodeKey, next: &ConstraintSpace) -> bool {
+        (self.bookmarks.get(&node)).is_some_and(|mark| self.saved_at(mark, next))
+    }
+
+    fn saved_at(&self, mark: &Bookmark, next: &ConstraintSpace) -> bool {
+        if !self.arena.contains(mark.fragment) {
             return false;
         }
         let last = (self.arena).space(self.arena.with(mark.fragment, |f| f.key.0));

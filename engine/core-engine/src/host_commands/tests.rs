@@ -98,6 +98,45 @@ fn only_sharing_requires_a_unique_command_target() {
 }
 
 #[test]
+fn a_row_focuses_its_own_element_in_a_shared_body() {
+    use crate::failure_tests::{Host, Op};
+    let source = r#"component App:
+  action go:
+    focus("field")
+  view:
+    column:
+      for row in ["one", "two"] key=row:
+        column:
+          button "Go" press=go testId=`go-${row}`
+          Entry(name=`${row}-other`, id="other")
+          Entry(name=row, id="field")
+component Entry(name: string, id: string):
+  view:
+    button id=id testId=name appearance="none":
+      text name
+"#;
+    for (tier, shared) in [
+        (contract::ComponentTier::Frames, 2),
+        (contract::ComponentTier::Inline, 0),
+    ] {
+        let plan = contract::compile_at_tier(source, tier).unwrap();
+        assert_eq!(plan.component_uses.len(), shared);
+        let mut host = Host::new(&plan);
+        host.apply(&Op::Open("/"));
+        host.apply(&Op::Present);
+        for (go, row) in [("go-two", "two"), ("go-one", "one")] {
+            let target = host.node(row);
+            host.apply(&Op::Press(go));
+            assert_eq!(
+                host.engine.take_host_commands(),
+                [HostCommand::Focus(target)],
+                "{row}"
+            );
+        }
+    }
+}
+
+#[test]
 fn a_share_keeps_paths_between_their_pictures() {
     let files = |path: &str| {
         let none = || Value::Option(None);

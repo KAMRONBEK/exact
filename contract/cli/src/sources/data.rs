@@ -694,6 +694,8 @@ fn refused_on(
 }
 
 #[cfg(feature = "ts-imports")]
+mod page;
+#[cfg(feature = "ts-imports")]
 mod selection;
 #[cfg(not(feature = "ts-imports"))]
 pub(super) type Walked = ();

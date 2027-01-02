@@ -385,17 +385,18 @@ On hosts that show the app sooner, `pending(books)` is true while the store open
   - To edit a note, bind the field with `value` and one `input` handler that takes a string. Save with a button’s `press` handler. The local host refuses `submit`, `paste`, composition events, `InputEvent` and a field with both `input` and `change`.
   - Tap the field to focus it. The local host lacks `autofocus`, the `focus` and `blur` commands, switches and `aria-keyshortcuts`. For a toggle, use a `button` with `aria-pressed`.
   - Run `exact check ios` to find other unsupported handlers, commands and manifest settings. Examples include keyboard and hover handlers, `scrollMetrics`, `resize`, `intersect`, `truncationchange`, `copyText`, `share`, `openURL`, `showPicker`, `scrollIntoView` with `then=` and `share_target`.
-- **The web** refuses a collection with `web.input-invalid` and publishes no site. To keep many records in a browser, store them in IndexedDB from an app-owned view, as [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) describes.
+- **The web** keeps the records of a collection without a `partition` in the reader's browser. A page can use several collections. Show each in its own vertical virtualized list with a literal height, and put its loop directly in the list. [Offline data on the web](../../@main/web/DATA.md#offline-data-on-the-web) lists the other limits and says when a browser can remove the records. The web refuses a collection with an account partition or an HTTP source.
 - **Android** requires an `app.id` in `app.json`. A collection can share the app with `app.ts`, installed modules and HTTP sources. Include `app.collection` alongside `app.plan` in each signed update. The records belong to the installation. Android refuses account partitions and account calls in apps with a collection. Windows in the same process [share the records](windows.md#share-state-between-windows).
 - **Windows** refuses a collection.
 
 ## Where the records are stored
 
-Exact keeps a collection in its own store, a folder of files in the app's data folder. Exact does not offer SQLite to apps.
+On every host but the web, Exact keeps a collection in its own store, a folder of files in the app's data folder. Exact does not offer SQLite to apps.
 
 - iOS keeps local records in `Library/Application Support/Origin` in the app's data container.
 - macOS: the `<bundle id>/Origin` folder in the app's Application Support folder.
 - Linux: `$XDG_DATA_HOME/exact/apps/<app id>/Origin`, or `$HOME/.local/share/exact/apps/<app id>/Origin` when `XDG_DATA_HOME` is not set.
+- The web: an IndexedDB database of the site's origin, named by the site's base path and `app.id`. Clearing the site's data deletes the records.
 - Android: the `exact/<app id>` folder in the app's internal storage (`Context.getFilesDir`). Android's Auto Backup includes it, for an app with up to 25 MB of data. Uninstalling the app or clearing its storage deletes the records.
 - With an account partition, each account's records are in a folder of their own.
 

@@ -249,6 +249,27 @@ fn checker_input(line: &str, stage: &Path, checker_dir: Option<&Path>) -> Option
     (permitted && resolved.is_file()).then_some(resolved)
 }
 
+/// The file that was staged as `file`.
+pub(crate) fn source_file(
+    file: &Path,
+    app: &Path,
+    dep_root: Option<&Path>,
+    roots: Option<&crate::snapshot::PackageRoots>,
+    mounts: &crate::snapshot::SourceMounts,
+) -> PathBuf {
+    match (
+        roots.and_then(|r| r.root(file)),
+        dep_root,
+        file.strip_prefix("node_modules"),
+    ) {
+        (Some(root), _, Ok(rel)) => root.join(rel),
+        (_, Some(root), Ok(rel)) => crate::snapshot::dependency_directory(root).join(rel),
+        _ => mounts
+            .resolve(file)
+            .map_or_else(|| app.join(file), |(path, _)| path),
+    }
+}
+
 fn diagnostic<'a>(
     stage: &Path,
     req: &BuildRequest<'_>,
@@ -319,18 +340,7 @@ fn diagnostic<'a>(
                         .map(|row| byte_column(row, col))
                 })
                 .unwrap_or(col);
-            let file = match (
-                roots.and_then(|r| r.root(file)),
-                req.dep_root,
-                file.strip_prefix("node_modules"),
-            ) {
-                (Some(root), _, Ok(rel)) => root.join(rel),
-                (_, Some(root), Ok(rel)) => crate::snapshot::dependency_directory(root).join(rel),
-                _ => work
-                    .mounts
-                    .resolve(file)
-                    .map_or_else(|| req.app_dir.join(file), |(path, _)| path),
-            };
+            let file = source_file(file, req.app_dir, req.dep_root, roots, &work.mounts);
             Location { file, line, col }
         };
         messages.push(format!(

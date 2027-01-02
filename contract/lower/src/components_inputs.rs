@@ -298,7 +298,7 @@ pub(crate) fn shared_inputs<'a>(
     file: &'a contract_syntax::File,
     views: &BTreeMap<String, crate::DeclaredView>,
     family_tokens: &FamilyTokens<'_>,
-    (keep_ids, strict, keyed): (bool, bool, bool),
+    (strict, keyed): (bool, bool),
     styles: &BTreeMap<&str, &[Attr]>,
 ) -> Result<SharedInputs<'a>, Option<&'a Attr>> {
     use crate::{
@@ -398,11 +398,6 @@ pub(crate) fn shared_inputs<'a>(
             return Err(None);
         }
         for a in attrs {
-            // The web publisher counts literal targets after substituting the caller's props.
-            // A shared declaration would hide repeated IDs from that check.
-            if keep_ids && a.name == "id" {
-                return Err(Some(a));
-            }
             if matches!(
                 a.value,
                 Expr::Str(..) | Expr::Number(..) | Expr::Bool(..) | Expr::None(..)

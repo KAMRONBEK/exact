@@ -10,6 +10,7 @@ use crate::resource::quote;
 use cssparser::{Parser, ParserInput, ToCss, Token};
 use exact_kernel_style::{NodeType, PropId, StyleId};
 use exact_plan::{ArmsId, BindingKind, BindingsRow, NodesId, RegionKind, Value};
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -26,6 +27,8 @@ pub(crate) struct Definitions {
     clips: BTreeMap<String, bool>,
     /// A reference can name a local definition, even if a condition hides it.
     local_references: bool,
+    /// [`rows`], which reads every reference.
+    rows: OnceCell<bool>,
 }
 
 /// An element, with the elements and the arms around it from the outside in.
@@ -320,11 +323,13 @@ pub(crate) fn shared_sheet(plan: &Plan, css: &str) -> (String, String) {
 /// Whether a drawing refers to a definition that each row has.
 pub(crate) fn rows(plan: &Plan) -> bool {
     let definitions = definitions(plan);
-    !definitions.named.is_empty()
-        && references(plan).iter().any(|(from, _, name)| {
+    let named = || {
+        references(plan).iter().any(|(from, _, name)| {
             let target = definitions.nearest(plan, *from, name);
             target.is_ok_and(|sites| in_rows(plan, sites[0]))
         })
+    };
+    !definitions.named.is_empty() && *definitions.rows.get_or_init(named)
 }
 
 /// The id of a copy outside rows. A copy in a row takes its id from the row.

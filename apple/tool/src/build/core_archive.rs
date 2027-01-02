@@ -193,6 +193,7 @@ fn rustflags(plan: &CoreArchivePlan, linkage: Linkage) -> Vec<&'static str> {
             "exact_delivery_check",
         ),
         (plan.uikit.simulator_saves, "exact_phone_saves"),
+        (plan.uikit.phone_revisions, "exact_phone_revisions"),
         (plan.app_code, "exact_app_library"),
         (plan.app_direct, "exact_app_direct"),
         (plan.app_http, "exact_app_http"),
@@ -613,6 +614,7 @@ pub(super) fn core_links(out: &Path, source: &str) -> Result<String> {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct UIKitFeatures {
     pub(super) simulator_saves: bool,
+    pub(super) phone_revisions: bool,
     pub(super) image_events: bool,
     pub(super) remote_tab_icons: bool,
     pub(super) tab_placement: bool,

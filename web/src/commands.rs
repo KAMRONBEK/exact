@@ -1195,7 +1195,7 @@ pub(crate) fn wire(
         )?;
         // A focus target already has the authored id of its row.
         let field = idref::field::authored_field(plan);
-        script.push_str(&idref::field::read_authored(field, &focus));
+        script.push_str(&idref::field::read_authored(|| field, &focus));
         if plan.facts.mounted_refs {
             let references =
                 select_template(include_str!("mounted-references.js"), "bound-dialog", bound);
@@ -1393,7 +1393,7 @@ pub(crate) fn wire(
     }
     if selection.blur {
         script.push_str(&idref::field::read_authored(
-            idref::field::authored(plan),
+            || idref::field::authored(plan),
             &select_template(
                 include_str!("blur-target.js"),
                 "late-field",

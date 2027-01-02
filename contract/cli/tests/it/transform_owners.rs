@@ -128,6 +128,36 @@ component Row(name: string)
     }
 }
 
+/// Each arm is for one row, and the state of one row says nothing of the other's.
+#[test]
+fn the_states_of_two_rows_do_not_exclude_each_other() {
+    let page = nested_transform_targets(
+        "for n in [1, 2] key=n\n  Pair(n=n, all=on, move=geometry, done=release)",
+    );
+    for (read, lines) in [("open", 4), ("all", 0)] {
+        let handle = |target: &str| {
+            format!("          column transformDragFor=\"{target}\" transformgeometry=move transformrelease=done")
+        };
+        let choice = format!(
+            "        if {read}\n{}\n        else\n{}",
+            handle("outer"),
+            handle("inner")
+        );
+        let source = format!(
+            "{page}component Pair(n: number, all: bool, move: action(number, number, number, number), done: action(number, number, number, number, number, number))
+  state open = false
+  view
+    column
+      if n == 1
+{choice}
+      else
+{choice}
+"
+        );
+        assert_eq!(owner_warnings(&source).len(), lines, "{source}");
+    }
+}
+
 #[test]
 fn a_transform_target_repeated_by_a_row_template_is_warned_once() {
     for name in ["\"photo\"", "`photo-${row}`"] {

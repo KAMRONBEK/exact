@@ -265,11 +265,7 @@ pub(super) fn edit_key(bundle: &Path, live: bool) -> Option<String> {
 pub(super) fn authorize_live(dir: &Path, bundle: &Path, origin: &str) -> Result<()> {
     let digest =
         |name| std::fs::read(bundle.join(name)).map(|bytes| exact_toolchain::digest(&bytes));
-    let ibc = match digest("app.ibc") {
-        Ok(value) => Some(value),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => None,
-        Err(err) => return Err(err.into()),
-    };
+    let ibc = bytecode(bundle)?.map(|bytes| exact_toolchain::digest(&bytes));
     let approval = serde_json::json!({
         "origin": origin, "plan": digest("hello.plan")?, "sites": digest("hello.sites")?, "ibc": ibc
     });
@@ -278,6 +274,13 @@ pub(super) fn authorize_live(dir: &Path, bundle: &Path, origin: &str) -> Result<
     file.persist(dir.join("live.json"))
         .map_err(|err| err.error)?;
     Ok(())
+}
+
+fn bytecode(bundle: &Path) -> std::io::Result<Option<Vec<u8>>> {
+    match std::fs::read(bundle.join("app.ibc")) {
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        read => read.map(Some),
+    }
 }
 
 pub(super) fn publish_linked(dir: &Path, bundle: &Path, live: Option<&str>) -> Result<()> {
@@ -522,12 +525,28 @@ pub(super) fn edit(bundle: &Path, selections: bool) -> Result<Vec<u8>> {
         if name == "hello.plan" && part.len() > 2_097_152 {
             return Err("The plan exceeds the 2 MiB live edit limit.".into());
         }
-        if save.len() + part.len() + 4 >= 1 << 24 {
-            return Err("The plan and its tables exceed the 16 MiB live edit limit.".into());
-        }
-        save.extend((part.len() as u32).to_be_bytes());
-        save.extend(part);
+        append(&mut save, &part)?;
     }
+    Ok(save)
+}
+
+fn append(save: &mut Vec<u8>, part: &[u8]) -> Result<()> {
+    if save.len() + part.len() + 4 >= 1 << 24 {
+        return Err("The save exceeds the 16 MiB live edit limit.".into());
+    }
+    save.extend((part.len() as u32).to_be_bytes());
+    save.extend(part);
+    Ok(())
+}
+
+/// The plan, source table and bytecode of a save, for a host that opens them as one revision. An
+/// app without `app.ts` sends an empty bytecode.
+pub(super) fn revision(bundle: &Path) -> Result<Vec<u8>> {
+    let mut save = Vec::new();
+    for name in ["hello.plan", "hello.sites"] {
+        append(&mut save, &std::fs::read(bundle.join(name))?)?;
+    }
+    append(&mut save, &bytecode(bundle)?.unwrap_or_default())?;
     Ok(save)
 }
 
@@ -825,8 +844,14 @@ fn linked_saves_authorize_only_complete_revisions_and_keep_native_inputs_in_the_
     let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&path).unwrap()).unwrap();
     assert!(read()["ibc"].is_null());
     let previous = fs::File::open(&path).unwrap();
+    let phone = |ibc: &[u8]| {
+        let parts = [b"plan", &b"sites"[..], ibc];
+        parts.map(|part| [&(part.len() as u32).to_be_bytes(), part].concat())
+    };
+    assert_eq!(revision(bundle).unwrap(), phone(b"").concat());
     write("app.ibc", "code");
     assert_eq!(edit_key(bundle, true).unwrap(), key);
+    assert_eq!(revision(bundle).unwrap(), phone(b"code").concat());
     assert_ne!(edit_key(bundle, false).unwrap(), socket_key);
     publish_linked(dir, bundle, Some(origin)).unwrap();
     assert!(serde_json::from_reader::<_, serde_json::Value>(previous).unwrap()["ibc"].is_null());

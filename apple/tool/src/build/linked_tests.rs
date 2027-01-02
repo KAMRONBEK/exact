@@ -225,7 +225,8 @@ fn an_icon_in_a_skipped_folder_is_an_input() {
     app_files(app, &mut inputs).unwrap();
     assert!(inputs.is_empty());
     named_files(app, &manifest, &mut inputs).unwrap();
-    assert_eq!(inputs, digests(&[(icon, "first")]));
+    assert_eq!(inputs.len(), 2);
+    assert_eq!(inputs[icon], digest(b"first"));
     #[cfg(unix)]
     {
         let linked = app.join("node_modules/brand/linked.png");
@@ -529,4 +530,74 @@ fn staged_resources_must_be_data_and_leave_bundle_entries_intact() {
             "{name}"
         );
     }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_phone_save_refuses_a_changed_manifest_without_linking() {
+    let app = tempfile::tempdir().unwrap();
+    let root = app.path();
+    let out = root.join("build");
+    fs::create_dir(&out).unwrap();
+    fs::write(
+        root.join("app.contract"),
+        "component App:\n  view:\n    text \"Hello\"\n",
+    )
+    .unwrap();
+    let manifest = serde_json::json!({"app":{"id":"org.example.phone","name":"First"}});
+    let mut inputs = Digests::from(tools(&[root.canonicalize().unwrap()], "iphoneos").unwrap());
+    named_files(root, &manifest, &mut inputs).unwrap();
+    inputs.insert("what the app uses".into(), "old".into());
+    let old = Linked {
+        inputs,
+        ..Default::default()
+    };
+    fs::write(out.join(RECORD), serde_json::to_vec(&old).unwrap()).unwrap();
+    fs::write(
+        root.join("app.json"),
+        manifest.to_string().replace("First", "Next"),
+    )
+    .unwrap();
+    let error = actor::save_phone(root, &out, false)
+        .unwrap_err()
+        .to_string();
+    assert!(
+        error.contains("app.json changed") && error.contains("rebuild"),
+        "{error}"
+    );
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_phone_link_identifies_the_compiled_app_code() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.contract"),
+        "component App:\n  resource title = titleText() as shape string\n  view:\n    text title\n",
+    )
+    .unwrap();
+    let build = app_code::Build {
+        app,
+        manifest: &serde_json::json!({}),
+        work: app.join("work"),
+        target: catalogue::target(false),
+        minimum: "16.0",
+        plan: None,
+    };
+    let read = |title: &str| {
+        let code = r#"#include "exact_types.h"
+typedef struct { int unused; } Page;
+static void titleText(Page *app, exact_call *call) {
+    (void)app;
+    exact_answer_titleText(call, exact_str_lit("TITLE"));
+}
+EXACT_EXPORT(Page, titleText);
+"#;
+        fs::write(app.join("app.c"), code.replace("TITLE", title)).unwrap();
+        app_code_digest(&build).unwrap()
+    };
+    let first = read("first");
+    assert_eq!(read("first"), first);
+    assert_ne!(read("second"), first);
 }

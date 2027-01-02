@@ -1,7 +1,7 @@
 //! Standard packages use the same bindings as app-owned modules. Their
 //! interfaces come from the declarations shipped with the toolchain.
 
-use exact_module_schema::{local, ModuleSchema};
+use exact_module_schema::{local, ModuleSchema, Target};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::path::Path;
@@ -44,6 +44,21 @@ pub(super) const DECLARATIONS: &[(&str, &str)] = declarations![
     "vision",
     "webview",
 ];
+
+/// The declarations of the other packages, which only tell the hosts that have them.
+const WITHOUT_OPERATIONS: &[(&str, &str)] = declarations![
+    "calls",
+    "local-network",
+    "maps",
+    "pencil",
+    "sensors",
+    "shader",
+];
+
+fn without_operations(id: &str) -> Option<&'static str> {
+    let mut rows = WITHOUT_OPERATIONS.iter();
+    rows.find_map(|(name, text)| (*name == id).then_some(*text))
+}
 
 fn declaration(id: &str) -> Option<&'static str> {
     DECLARATIONS
@@ -92,11 +107,36 @@ pub(crate) fn generated(id: &str) -> bool {
     id.starts_with("local/") || declaration(id).is_some()
 }
 
+/// Whether a host and not TypeScript answers this import.
+pub(crate) fn hosted(id: &str) -> bool {
+    generated(id) || without_operations(id).is_some()
+}
+
 pub(super) fn interface(app: &Path, id: &str) -> Result<ModuleSchema, String> {
     match declaration(id) {
         Some(text) => read(text).map_err(|e| format!("{id}: {e}")),
         None => local::interface(app, id),
     }
+}
+
+/// The hosts that have the package `id`, and the reason if the web does not. Both are empty if its
+/// declaration cannot be read.
+pub fn package_hosts(app: &Path, id: &str) -> (Vec<&'static str>, Option<String>) {
+    let text = match declaration(id).or_else(|| without_operations(id)) {
+        Some(text) => Ok(text.to_owned()),
+        None => local::declaration(app, id),
+    };
+    let doc = text
+        .and_then(|text| serde_json::from_str::<Value>(&text).map_err(|error| error.to_string()));
+    let Ok(doc) = doc else {
+        return Default::default();
+    };
+    let refusals = &doc["targetRefusals"];
+    let hosts = Target::ALL.into_iter().map(Target::as_str);
+    (
+        hosts.filter(|host| refusals[*host].is_null()).collect(),
+        refusals["web"].as_str().map(str::to_owned),
+    )
 }
 
 /// Restore the types and calls that a declaration exports. Leave out an
@@ -146,19 +186,26 @@ mod tests {
     fn every_shipped_package_with_operations_has_an_interface() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../modules/registry/declarations");
         let mut shipped = BTreeSet::new();
+        let mut others = BTreeSet::new();
         for entry in std::fs::read_dir(dir).unwrap() {
             let text = std::fs::read_to_string(entry.unwrap().path()).unwrap();
             let doc: Value = serde_json::from_str(&text).unwrap();
             let operations = doc["operations"].as_array().is_some_and(|o| !o.is_empty());
-            if doc["kind"] == "module-schema" && operations {
-                shipped.insert(doc["name"].as_str().unwrap().to_owned());
+            if doc["kind"] == "module-schema" {
+                let name = doc["name"].as_str().unwrap().to_owned();
+                let list = if operations {
+                    &mut shipped
+                } else {
+                    &mut others
+                };
+                list.insert(name);
             }
         }
-        let bound: BTreeSet<_> = DECLARATIONS
-            .iter()
-            .map(|(id, _)| (*id).to_owned())
-            .collect();
-        assert_eq!(bound, shipped);
+        let names = |rows: &[(&str, &str)]| -> BTreeSet<_> {
+            rows.iter().map(|(id, _)| (*id).to_owned()).collect()
+        };
+        assert_eq!(names(DECLARATIONS), shipped);
+        assert_eq!(names(WITHOUT_OPERATIONS), others);
         for (id, text) in DECLARATIONS {
             assert_eq!(read(text).unwrap().package_id, *id);
         }

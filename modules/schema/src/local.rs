@@ -440,6 +440,7 @@ pub fn mac_framework_alias(path: &Path) -> Result<PathBuf, String> {
     Ok(alias)
 }
 
+pub mod page_script;
 mod provider_sources;
 use provider_sources::add_sources;
 mod providers;

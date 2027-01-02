@@ -398,11 +398,11 @@ pub(crate) fn site_drop_reason(
         return "no-reachable-uses";
     }
     if !had_valid_ctx {
-        return if all
-            .iter()
-            .all(|&(_, _, _, kind)| kind == Some("unproved_tint"))
-        {
+        let every = |reason| all.iter().all(|&(_, _, _, kind)| kind == Some(reason));
+        return if every("unproved_tint") {
             "unproved-svg-tint"
+        } else if every("repeated-id") {
+            "repeated-id"
         } else {
             "tainted-or-missing-a11y-template"
         };

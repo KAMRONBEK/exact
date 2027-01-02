@@ -323,14 +323,15 @@ impl Graph {
 #[cfg(test)]
 mod tests;
 
-/// The provider and final link search the same simulator frameworks. Their
+/// The provider and final link search the same frameworks. Their
 /// headers, module interfaces and resources can change independently of the binary.
 pub(in crate::build::native_views) fn stage_frameworks(
     provider: &Path,
+    sdk: &str,
     stage: &mut impl FnMut(&Path) -> crate::Result<()>,
 ) -> crate::Result<()> {
     let mut graph = Graph::default();
-    graph.frameworks(provider, "iphonesimulator")?;
+    graph.frameworks(provider, sdk)?;
     for framework in graph.frameworks.values() {
         let binary = framework.join(framework.file_stem().unwrap());
         reject_if!(!binary.is_file() => "missing framework binary {}", binary.display());

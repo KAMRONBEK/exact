@@ -926,3 +926,39 @@ export async function shared() { return { ok: true }; }
     );
     contract::preflight(&app.0, Some("linux")).unwrap();
 }
+
+/// The check without a host gives the refusal of a page that runs the import, and only that one.
+#[test]
+fn a_check_without_a_host_refuses_the_import_that_a_page_runs() {
+    let app = App::new();
+    let mut manifest = listed(&["local/lens"]);
+    manifest["host"].as_object_mut().unwrap().remove("macos");
+    app.manifest(&manifest);
+    std::fs::create_dir_all(app.0.join("modules/lens/ios")).unwrap();
+    app.write(
+        "modules/lens/module.contract",
+        "module:\n  async known() -> bool\n",
+    );
+    app.write("modules/lens/ios/Lens.swift", "// The provider\n");
+    app.write("app.contract", "component App:\n  resource word = read() as shape bool else empty()\n  view:\n    text (word ? \"yes\" : \"no\")\n");
+    app.write(
+        "app.ts",
+        "import { known } from 'local/lens';\nexport const read = async () => known();\n",
+    );
+    for target in [None, Some("web")] {
+        let errors = contract::preflight(&app.0, target).unwrap_err();
+        let [error] = errors.as_slice() else {
+            panic!("{target:?}: {errors:?}")
+        };
+        assert!(error.file.ends_with("app.ts"), "{target:?}: {error:?}");
+        assert_eq!(error.source_span().map(|span| span.line), Some(1));
+        assert_eq!(error.name.as_deref(), Some("local/lens"));
+    }
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Hello\"\n",
+    );
+    for target in [None, Some("web"), Some("ios")] {
+        assert_eq!(refusals(&app, target), [], "{target:?}");
+    }
+}

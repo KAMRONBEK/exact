@@ -196,28 +196,35 @@ pub(crate) fn authored(plan: &Plan) -> Option<String> {
             .dynamic
             .iter()
             .any(|&site| super::repeated_id(plan, site).is_some());
-    // A row's definition that a drawing names has `:` for `%` in its key.
-    let percent = if crate::svg_refs::rows(plan) {
-        "[:%]"
-    } else {
-        "%"
-    };
-    let rows = rows.then(|| format!(r".replace(/@\d+:{percent}5B\S*{percent}5D$/,'')"));
+    let rows = rows.then(|| {
+        // A row's definition that a drawing names has `:` for `%` in its key.
+        let percent = if crate::svg_refs::rows(plan) {
+            "[:%]"
+        } else {
+            "%"
+        };
+        format!(r".replace(/@\d+:{percent}5B\S*{percent}5D$/,'')")
+    });
     let calls = Vec::from_iter([authored_field(plan), rows].into_iter().flatten());
     (!calls.is_empty()).then(|| calls.concat())
 }
 
-/// The app gets authored ids from the page, and commands compare with them.
-pub(crate) fn read_authored(authored: Option<String>, script: &str) -> String {
+/// The app gets authored ids from the page, and commands compare with them. `authored` is asked
+/// only for a script that reads an id, because it looks through the whole plan.
+pub(crate) fn read_authored(authored: impl FnOnce() -> Option<String>, script: &str) -> String {
     let mut script = script.to_owned();
-    if let Some(authored) = authored {
-        for id in [
-            "node.id",
-            "button.id",
-            "e.target.id",
-            "e.relatedTarget?.id",
-            ".closest?.('[id]')?.id",
-        ] {
+    let reads = [
+        "node.id",
+        "button.id",
+        "e.target.id",
+        "e.relatedTarget?.id",
+        ".closest?.('[id]')?.id",
+    ];
+    if !reads.iter().any(|id| script.contains(id)) {
+        return script;
+    }
+    if let Some(authored) = authored() {
+        for id in reads {
             script = script.replace(id, &format!("{id}?{authored}"));
         }
     }
@@ -231,7 +238,7 @@ pub(crate) fn mount(plan: &Plan) -> crate::events::Mount {
         hosted: options.hosted,
         embedded: options.embedded,
         styled_markdown: plan.facts.replies.styled_markdown(),
-        pointer_fields: read_authored(authored(plan), &fields),
+        pointer_fields: read_authored(|| authored(plan), &fields),
     }
 }
 

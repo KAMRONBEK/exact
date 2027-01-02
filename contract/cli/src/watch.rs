@@ -132,6 +132,8 @@ fn attrs<'a>(tag: &str, attrs: impl IntoIterator<Item = &'a Attr>, errors: &mut 
                 "watch-surface",
                 "the watch has no GPU surface or media player; remove it from the watch entry",
             )),
+            // Lowering validates the role and emits no property for the watch driver.
+            Some(AttrTarget::Prop(PropId::KeyboardContext)) => {}
             Some(AttrTarget::Prop(p) | AttrTarget::InvertedBoolProp(p)) if !admits_prop(p) => {
                 errors.push(fail("watch-prop", "the watch driver does not draw this prop; remove it from the watch entry"));
             }
@@ -557,6 +559,20 @@ pub(crate) mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn the_watch_validates_and_omits_keyboard_context() {
+        let compile = |role| {
+            let source =
+                format!("component Watch:\n  view:\n    input aria-label=\"Draft\"{role}\n");
+            App::new(&[("watch.contract", &source)]).compile_at("watch.contract", "Watch")
+        };
+        let plain = compile("").unwrap();
+        let named = compile(r#" -exact-keyboard-context="draft""#).unwrap();
+        assert!(plain.encode() == named.encode());
+        let errors = compile(r#" -exact-keyboard-context=" ""#).err().unwrap();
+        assert_eq!(errors[0].id, "lower-attr-value");
     }
 
     #[test]

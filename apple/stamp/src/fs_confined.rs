@@ -124,7 +124,7 @@ pub fn write_file_mode(path: &Path, bytes: &[u8], executable: bool) -> Result<()
 
 /// Refuses a template entry the catalogue refuses. Leaves the template's executable
 /// to the caller, which holds the verified bytes.
-pub(crate) fn copy_dir_confined(
+pub fn copy_dir_confined(
     from: &Path,
     to: Option<&Path>,
     template: Option<&crate::host_manifest::VerifiedHost>,

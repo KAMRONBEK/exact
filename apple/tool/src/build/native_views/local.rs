@@ -658,10 +658,11 @@ impl Packages {
     }
 
     /// The inputs of the link, by a name that a person can look for, or why each build links.
-    pub(in crate::build) fn simulator_inputs(
+    pub(in crate::build) fn link_inputs(
         &mut self,
         app: &Path,
         work: &Path,
+        sdk: &str,
     ) -> crate::Result<Result<Vec<(String, String)>, String>> {
         use exact_apple_stamp::host_manifest::sha256_hex;
         let named = |path: &Path| path.strip_prefix(app).unwrap_or(path).display().to_string();
@@ -733,7 +734,7 @@ impl Packages {
             }
         }
         for provider in &mut self.providers {
-            super::sdk::stage_frameworks(&provider.directory, &mut |path| {
+            super::sdk::stage_frameworks(&provider.directory, sdk, &mut |path| {
                 stage(path, &mut inputs).map(drop)
             })?;
             let declaration = provider.directory.with_file_name("module.contract");

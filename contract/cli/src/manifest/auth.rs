@@ -881,8 +881,10 @@ pub(crate) fn check_unsealed_headers(
                 && headers.next().is_none()
         },
         |name, span| {
-            let message = if local {
-                format!("To send `{name}` from a local Mac collection, set app.id, declare `secret.keep {name}` without user presence in app.ts, choose a name other than auth.secret and use a non-streaming HTTPS source with a fixed origin.")
+            let message = if local && manifest.json["auth"]["secret"].as_str() == Some(name) {
+                format!("`{name}` is the token of this app's account. To send it from a local Mac collection, add `partition account keep-sealed` to the collection.")
+            } else if local {
+                format!("To send `{name}` from a local Mac collection, set app.id, declare `secret.keep {name}` without user presence in app.ts and use a non-streaming HTTPS source with a fixed origin.")
             } else if host == "android" {
                 format!("Android cannot fill `{name}` here. Remove the header or use exactAccount() and one Authorization header with `Bearer {{secret:{name}}}` on an HTTP source without streaming. Set auth.secret to that name and auth.resource to an HTTPS URL on the source's origin. Use an ASCII DNS name (Punycode for international names) or a canonical IP address on both.")
             } else if host == "web" {

@@ -441,6 +441,7 @@ fn seeded_grants_take_the_same_expressions_as_every_other_host() {
         .map(|_| ())
         .map_err(|refused| match refused {
             Refused::App(why) => why,
+            Refused::Located(refusal) => refusal.message,
             Refused::Tools(error) => error.to_string(),
         })
     };

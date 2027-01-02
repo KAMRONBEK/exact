@@ -425,7 +425,7 @@ fn a_body_stays_inline_when_its_child_needs_the_callers_values() {
             r#"input id="entry" aria-label="e" value=v"#,
             "string",
             [r#""a""#, r#""b""#],
-            Some(0),
+            Some(2),
         ),
         (
             r#"input type=v aria-label="e""#,

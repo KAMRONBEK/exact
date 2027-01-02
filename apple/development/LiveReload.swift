@@ -36,7 +36,9 @@ struct LiveDevRevision {
   let sites: Data
   let ibc: Data?
 
-  var matchesBundle: Bool {
+  /// Whether this revision has the bytes of `shown`, or of the bundle before the first revision.
+  func repeats(_ shown: LiveDevRevision?) -> Bool {
+    if let shown { return plan == shown.plan && sites == shown.sites && ibc == shown.ibc }
     func bundled(_ file: String) -> Data? {
       try? Data(
         contentsOf: Bundle.main.bundleURL.appendingPathComponent(file), options: .mappedIfSafe)
@@ -207,7 +209,7 @@ final class LiveDevReloader {
     return LiveDevRevision(id: manifest.revision, plan: plan, sites: sites, ibc: ibc)
   }
 
-  /// The initial revision can acknowledge the running bundle without replacing the session.
+  /// A revision with the bytes of the running page is acknowledged without replacing the session.
   @discardableResult
   func pollOnce(
     base: URL,
@@ -232,27 +234,41 @@ final class LiveDevReloader {
     #if LINKED_LIVE
       guard LinkedRevision.read()?.accepts(candidate) == true else { return false }
     #endif
+    let shown = commit(candidate, reload: onCommit)
+    #if LINKED_LIVE
+      if shown {
+        report()
+      } else if !Task.isCancelled {
+        report(refused: rev, reason: "could not open the current page")
+      }
+    #endif
+    return shown
+  }
+
+  /// Show a revision that differs from the page. A refused one leaves the previous revision.
+  func commit(
+    _ candidate: LiveDevRevision, reload: @MainActor (LiveDevRevision) -> Bool
+  ) -> Bool {
     let previous = active
     active = candidate
-    if !(previous == nil && candidate.matchesBundle) && !onCommit(candidate) {
-      active = previous
-      #if LINKED_LIVE
-        if !Task.isCancelled { report(refused: rev, reason: "could not open the current page") }
-      #endif
-      return false
+    if candidate.repeats(previous) || reload(candidate) { return true }
+    active = previous
+    return false
+  }
+
+  /// Open `revision`, or the bundled one, in place of a page that failed after it was shown.
+  func reopen(_ revision: LiveDevRevision?) {
+    active = revision
+    if let refusal = screen?.reloadLiveDevSessions() {
+      NSLog("Exact cannot open the last revision again: %@", refusal)
     }
-    #if LINKED_LIVE
-      report()
-    #endif
-    return true
   }
 
   private func pollLoop(base: URL) async {
     while !Task.isCancelled && screen != nil {
       _ = await pollOnce(base: base) { [weak self] revision in
-        guard !Task.isCancelled, let screen = self?.screen, screen.reloadLiveDevSessions() else {
-          return false
-        }
+        guard !Task.isCancelled, let screen = self?.screen, screen.reloadLiveDevSessions() == nil
+        else { return false }
         NSLog(
           "Exact live dev: loaded revision %@ (plan=%ld bytes, ibc=%ld bytes)",
           revision.id, revision.plan.count, revision.ibc?.count ?? 0)
@@ -261,16 +277,6 @@ final class LiveDevReloader {
       try? await Task.sleep(nanoseconds: 400_000_000)
     }
   }
-}
-
-@MainActor func startLiveDevReloader(_ screen: ScreenController) {
-  guard argument("--host-socket") == nil, LiveDevReloader.serverBaseURL() != nil else { return }
-  LiveDevReloader.attach(to: screen).startIfConfigured()
-}
-
-@MainActor func stopLiveDevReloader(_ screen: ScreenController?) {
-  guard let screen else { return }
-  LiveDevReloader.detach(from: screen)
 }
 
 @MainActor private func liveRevision(_ controller: UIViewController?) -> LiveDevRevision? {
@@ -287,8 +293,9 @@ final class LiveDevReloader {
 }
 
 extension ScreenController {
-  @MainActor func reloadLiveDevSessions() -> Bool {
-    guard !sessions.isEmpty, !view.bounds.isEmpty else { return false }
+  /// Open the active revision at the current URL of each session, or answer why the page stays.
+  @MainActor func reloadLiveDevSessions() -> String? {
+    guard !sessions.isEmpty, !view.bounds.isEmpty else { return "The app shows no page yet." }
     let previous = sessions
     sessions.removeAll()
     // A layout with no sessions would run launch handlers and deliver shared text again.
@@ -311,9 +318,10 @@ extension ScreenController {
         #endif
       }
       if next.session == nil || next.failure != nil {
+        let refusal = next.failure?.text ?? "The app could not open this revision."
         retire(sessions)
         sessions = previous
-        return false
+        return refusal
       }
     }
     let positions = zip(previous, sessions).map { $0.scrollPositions(for: $1) }
@@ -323,7 +331,7 @@ extension ScreenController {
       view.addSubview(session)
       session.restoreScrollPositions(saved)
     }
-    return true
+    return nil
   }
 
   private func retire(_ views: [SessionView]) {

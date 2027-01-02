@@ -535,13 +535,16 @@ pub(crate) fn content_width_over(
                 ..IntrinsicInput::new(HeightKnown::First)
             };
             let child = ctx.cold_child(node);
-            let sizes = cold.try_widths(s.display, input, enough, &child, 0, budget)?;
-            if widest && resized {
-                // The question left out its least width.
-                let widest = MinMaxSizes::fixed(sizes.max_content);
-                cold.intrinsic_memos.insert(node, true, widest);
+            let mut find = |cold: &mut ColdContext<'_>| {
+                cold.try_widths(s.display, input, enough, &child, 0, budget)
+            };
+            // Percentages inside a box as wide as its content refer to no width yet (CSS Sizing 3
+            // §5.2.1), so its widths are the same in every container and at every size of the root.
+            if by_content || widest && resized {
+                cold.kept_widths(node, enough, widest, find)?
+            } else {
+                find(cold)?
             }
-            sizes
         }
         _ => return None,
     };

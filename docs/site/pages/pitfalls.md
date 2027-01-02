@@ -620,8 +620,31 @@ Match `component` declarations to `call` sites by `id`. Both give the name, file
 
 - For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
 - For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
+- For `repeated-id` on the web, the call gives its element a literal `id` that another element also has, and an action such as `focus("search")` names an element by a literal `id`. Each of these calls keeps its own copy so that the action finds the element in its own row or page. Give each element a different `id`, or leave it out where nothing needs it. In a loop over `stack(nav)` every literal `id` counts as repeated, because two visits of one screen can be open together. An `id` from an `inject`, a `data` constant or a condition on a prop can equal any literal, so beside one each call with such an `id` or a literal one is a copy. Calls without an `id` share.
 - For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
 - For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+In this app the `Field` in each row has the id that `find` names, so it is a copy with the reason `repeated-id`. The other two share a body.
+
+```contract
+component App:
+  action find:
+    focus("search")
+  view:
+    column:
+      for panel in ["Mail", "Files"] key=panel:
+        column:
+          button `Find in ${panel}` press=find
+          Field(label=panel, id="search")
+      Field(label="Name")
+      Field(label="City")
+
+component Field(label: string, id: string = ""):
+  view:
+    column:
+      text label
+      input id=id aria-label=label
+```
 
 Each `size` line gives the nodes and bytes stored for a root, shared body or set of copies. Shared bodies count once. Their `bytes` include `call_bytes` for call records and arguments. The terminal summary can charge the same code at several uses. Here, code and arguments shared between components, pooled strings, headers and other common data go in `overhead`. So does all the code of a large app in `exact dev` for a native host, which stores repeated code once. Add the `bytes` of all `size` lines and `overhead` to get the size of the encoded plan in `total`.
 

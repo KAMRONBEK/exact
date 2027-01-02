@@ -255,3 +255,49 @@ fn each_host_with_a_pointer_takes_pointer_down_capture() {
         assert!(result.is_ok(), "{host}: {:?}", result.err());
     }
 }
+
+#[test]
+fn only_ios_keeps_keyboard_roles_in_native_plans() {
+    let dir = Folder::new();
+    let path = dir.join("app.contract");
+    let mut session = contract::CompileSession::new();
+    let mut compile = |host, view: &str| {
+        let source = format!("component App:\n  state role = \"draft\"\n  view:\n    {view}\n");
+        session.set_contract_overlay(&path, source);
+        session
+            .compile_path_ported_for_target(&path, host)
+            .map(|app| {
+                let contract::PortCompiled::Ordinary(plan, _) = app else {
+                    panic!("expected an editor plan")
+                };
+                plan.encode()
+            })
+    };
+    let named = r#"column:
+      input aria-label="Title" -exact-keyboard-context="draft"
+      textarea aria-label="Notes" -exact-keyboard-context="draft""#;
+    let editors = named.replace(r#" -exact-keyboard-context="draft""#, "");
+    for host in ["ios", "macos", "android", "linux", "windows", "tvos"] {
+        let plain = compile(host, &editors).unwrap();
+        let roles = compile(host, named).unwrap();
+        assert_eq!(plain == roles, host != "ios", "{host}");
+
+        for (element, id) in [
+            (r#"input -exact-keyboard-context=" ""#, "lower-attr-value"),
+            (
+                r#"textarea -exact-keyboard-context=role"#,
+                "lower-attr-value",
+            ),
+            (
+                r#"text "Title" -exact-keyboard-context="draft""#,
+                "lower-attr-tag",
+            ),
+        ] {
+            let errors = compile(host, element).unwrap_err();
+            assert!(
+                errors.iter().any(|e| e.id == id),
+                "{host} {element} {errors:?}"
+            );
+        }
+    }
+}

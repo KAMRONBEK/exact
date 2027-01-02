@@ -1,6 +1,6 @@
 prepare = "bun install --frozen-lockfile"
 tool_build = "cargo build --locked -p exact-cli --bin exact"
-check = "bun test --timeout 60000 web/tests/animation-start-browser.test.mjs web/tests/escape-first-input-browser.test.mjs web/tests/fragment-styles-browser.test.mjs web/tests/option-lines-browser.test.mjs web/tests/repeated-ids-browser.test.mjs web/tests/sign-out-fields-browser.test.mjs"
+check = "EXACT_SCHEDULES=200 bun test --timeout 60000 web/tests/animation-start-browser.test.mjs web/tests/escape-first-input-browser.test.mjs web/tests/fragment-styles-browser.test.mjs web/tests/option-lines-browser.test.mjs web/tests/repeated-ids-browser.test.mjs web/tests/sign-out-fields-browser.test.mjs web/tests/local-collection.test.mjs web/tests/local-store.test.mjs web/tests/local-schedules.test.mjs web/tests/shared-sections-browser.test.mjs"
 
 builds = "Build the publisher once for the browser fixtures."
 
@@ -8,12 +8,12 @@ exclusive = ["build-directory", "browser", "bun-install"]
 
 gate = false
 daily = true
-hourly_seconds = 120.0
+hourly_seconds = 390.0
 
 package = "exact-static-web"
 
-paths = ["web", "cli", "apps/hello/app.json", "tools/browser", "package.json", "bun.lock"]
+paths = ["web", "cli", "apps/hello/app.json", "apps/notes/fixtures/local", "tools/browser", "package.json", "bun.lock"]
 
 requires = ["command -v bun"]
 
-reason = "Check animation start times, the styles of fragments, option labels, repeated row identifiers, cleared fields after sign-out and Escape on a modal page that still loads in three engines."
+reason = "Check animation start times, the styles of fragments, option labels, repeated row identifiers, cleared fields after sign-out and Escape on a modal page that still loads in three engines. Notes keeps its rows on the device, seeded schedules compare interrupted writes with a model, and shared sections of a grouped list look and act as their copies."

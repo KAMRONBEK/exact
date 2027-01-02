@@ -83,6 +83,8 @@ fn asked(root: &Path) -> BTreeSet<String> {
             found.extend(repairs.map(|rest| rest.split('`').next().unwrap().to_owned()));
         }
     }
+    // The build compiles the programs of Rust queries itself, with the features they need.
+    found.retain(|feature| !feature.starts_with("query-"));
     assert!(found.contains("collection-windows") && found.contains("script-actor"));
     found
 }

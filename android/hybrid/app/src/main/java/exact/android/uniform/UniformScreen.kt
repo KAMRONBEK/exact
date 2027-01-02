@@ -61,7 +61,7 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
     /** Whether the window has drawn since its buffers were given back, and when that was. */
     private var drew = true
     private var freed = 0L
-    /** When the window or a whole frame was drawn last, and whether [free] is to run. */
+    /** When the window was drawn last, and whether [free] is to run. */
     private var drawn = 0L
     private var frees = false
     private val free = object : Runnable {
@@ -139,7 +139,7 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
         if (now != caret && field != null) leave(HANDLE_MS)
         caret = now
         // Also what Android draws over a whole frame, such as the ripple of a touch, takes buffers.
-        if (shows && SystemClock.uptimeMillis() > freed + FREED_MS) {
+        if (shows && host.rootView.isDirty && SystemClock.uptimeMillis() > freed + FREED_MS) {
             drew = true
             freeLater()
         }
@@ -206,9 +206,9 @@ internal class UniformScreen(private val host: ExactCanvasView) : SurfaceHolder.
 
     /** The window system has a whole frame, before the window's next one. */
     fun show() {
+        if (!shows && drew) freeLater()
         shows = true
         refusals = 0
-        if (drew) freeLater()
     }
 
     /**

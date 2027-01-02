@@ -103,7 +103,52 @@ pub fn link_interactive(app: &Path, out: &Path) -> super::Result<Product> {
     Options::development(true).link_standalone("actor", &app.join("app.contract"), action)
 }
 
-/// A fresh token accompanies each executable linked for Simulator saves.
+pub(super) type Ready<'a> = dyn Fn(&Entitlements, Extensions) -> super::Result<()> + 'a;
+
+pub(super) const PHONE_LIMITS: &str = "`exact dev ios --phone` sends saves to an app with one window, without a canvas, a shader, a collection, a Rust query crate or the uniform renderer. Build this app with `exact build ios --sdk device`.";
+
+pub(super) fn signs_only_the_app(part: impl std::fmt::Display) -> Failure {
+    Failure::check(format!("`exact dev ios --phone` signs only the app, and this one embeds {part}. Remove it or sign a build with `exact build ios --sdk device`."))
+}
+
+/// Link the app of `exact dev ios --phone` that the prebuilt phone host cannot run. The product in
+/// `out` is unsigned and holds no credentials. `prepare` checks the signing inputs before the link.
+pub fn link_phone(
+    app: &Path,
+    out: &Path,
+    simulator: bool,
+    prepare: impl Fn(&Entitlements, Extensions) -> Result<Box<SignBundle>, StampError>,
+) -> super::Result<(Product, Box<SignBundle>)> {
+    let signer = std::cell::RefCell::new(None);
+    let ready = |app: &Entitlements, extensions: Extensions| {
+        if let Some(path) = extensions.keys().next() {
+            return Err(signs_only_the_app(path.display()));
+        }
+        *signer.borrow_mut() = Some(prepare(app, extensions).map_err(signing_error)?);
+        Ok(())
+    };
+    let product = phone_product(app, out, simulator, Some(&ready))?;
+    let signer = signer.into_inner().ok_or("the phone build has no signer")?;
+    Ok((product, signer))
+}
+
+/// Build a save for the executable that [`link_phone`] left in `out`. An input of the link that
+/// changed refuses the save by name.
+pub fn save_phone(app: &Path, out: &Path, simulator: bool) -> super::Result<Product> {
+    phone_product(app, out, simulator, None)
+}
+
+fn phone_product(
+    app: &Path,
+    out: &Path,
+    simulator: bool,
+    ready: Option<&Ready<'_>>,
+) -> super::Result<Product> {
+    let action = BuildAction::LinkPhone { out, ready };
+    Options::development(simulator).link_standalone("actor", &app.join("app.contract"), action)
+}
+
+/// A fresh token accompanies each executable linked for in-place saves.
 pub const EDIT_LINK: &str = "ExactEditLink";
 
 pub fn has_widget_bundle(manifest: &contract::Manifest) -> bool {
@@ -338,13 +383,11 @@ pub(super) fn entitlements(
         .ios_entitlements(manifest, identifier, sdk, options.development, account)
 }
 
-/// Only the verified app and its receipt leave the private build directory.
-pub(super) fn signed_product(
-    inputs: super::BuildInputs<'_>,
-    out: &Path,
-    with_dsym: bool,
-    prepare: &Prepare<'_>,
-) -> super::Result<Product> {
+/// What the signer of the app and of each extension authorizes, known before the link.
+pub(super) fn signing(
+    inputs: &super::BuildInputs<'_>,
+    simulator: bool,
+) -> super::Result<(Entitlements, Extensions)> {
     let identifier = inputs.manifest_id.as_deref().expect("checked signing ID");
     let mut app = entitlements(
         &inputs.own,
@@ -367,8 +410,23 @@ pub(super) fn signed_product(
         &inputs.manifest,
         reads,
         &inputs.products,
-        SdkTarget::Device,
+        if simulator {
+            SdkTarget::Simulator
+        } else {
+            SdkTarget::Device
+        },
     );
+    Ok((app, extensions))
+}
+
+/// Only the verified app and its receipt leave the private build directory.
+pub(super) fn signed_product(
+    inputs: super::BuildInputs<'_>,
+    out: &Path,
+    with_dsym: bool,
+    prepare: &Prepare<'_>,
+) -> super::Result<Product> {
+    let (app, extensions) = signing(&inputs, false)?;
     let signer = prepare(&app, extensions)?;
     let stage = Staged::new(out, SdkTarget::Device, true).map_err(|e| Failure::check(e.message))?;
     let work = tempfile::tempdir_in(stage.path())?;

@@ -58,6 +58,14 @@ pub(super) fn session_calls(s: &mut super::Session) -> Result<Batch, String> {
     s.ordinary_calls()
 }
 
+impl Drop for super::Worker {
+    fn drop(&mut self) {
+        self.scope.invalidate();
+        // Provider callbacks can still own senders after the window closes.
+        let _ = self.requests.send(Request::Close);
+    }
+}
+
 impl super::Worker {
     pub(super) fn actor_calls<T>(
         &mut self,

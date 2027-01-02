@@ -40,8 +40,8 @@ impl Since {
     }
 
     /// A fresh session in the state `items`, which the kept turns leave.
-    pub fn fresh(&self, items: &[Item], measurer: usize) -> Fresh {
-        let (mut session, seen) = session(Seed::None, measurer);
+    pub fn fresh(&self, items: &[Item], draw: Draw, measurer: usize) -> Fresh {
+        let (mut session, seen) = session_of(draw, Seed::None, measurer);
         let mut ids = Vec::new();
         // Its keyed rows take edits only while a page is aside.
         let keyed = !self.turns.is_empty();

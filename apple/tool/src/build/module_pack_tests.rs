@@ -222,7 +222,9 @@ component App:
         assert_ne!(packages.reads_only(&[app]), shaded);
         (
             plan.encode(),
-            packages.simulator_inputs(app, work.path()).unwrap(),
+            packages
+                .link_inputs(app, work.path(), "iphonesimulator")
+                .unwrap(),
         )
     };
     let (before, first) = inputs("first");
@@ -290,6 +292,19 @@ component App:
     );
     fs::write(framework.join("Info.plist"), "new").unwrap();
     assert_ne!(changed, inputs("second").1.unwrap());
+
+    // A build for a phone links the frameworks of its own SDK.
+    let slice = "ios/Frameworks/iphoneos/Meter.framework/Meter";
+    fs::create_dir_all(module.join(slice).parent().unwrap()).unwrap();
+    fs::write(module.join(slice), "phone").unwrap();
+    let plan = contract::compile_path(&app.join("app.contract")).unwrap();
+    let mut packages = native_views::local::ios(&plan, app).unwrap();
+    let work = tempfile::tempdir().unwrap();
+    let phone = packages.link_inputs(app, work.path(), "iphoneos").unwrap();
+    let phone = phone.unwrap();
+    let frameworks = phone.iter().filter(|(name, _)| name.contains("Frameworks"));
+    let names: Vec<_> = frameworks.map(|(name, _)| name.as_str()).collect();
+    assert_eq!(names, [format!("modules/item-entry/{slice}")]);
 }
 
 #[test]
@@ -299,7 +314,9 @@ fn a_standard_package_keeps_the_link_while_its_files_stay_the_same() {
     let mut packages = native_views::local::ios(&plan, &app).unwrap();
     assert!(packages.can_reuse_host());
     let work = tempfile::tempdir().unwrap();
-    let inputs = packages.simulator_inputs(&app, work.path()).unwrap();
+    let inputs = packages
+        .link_inputs(&app, work.path(), "iphonesimulator")
+        .unwrap();
     let inputs = inputs.unwrap();
     let provider = "maps/swift/MapProvider.swift";
     let source = fs::read(root().join("modules/packages").join(provider)).unwrap();
@@ -441,7 +458,7 @@ component App:
         fs::create_dir(&build).unwrap();
         std::os::unix::fs::symlink(&build, work.path().join("link")).unwrap();
         let out = work.path().join("link/swift");
-        let key = packages.simulator_inputs(app, &out).unwrap();
+        let key = packages.link_inputs(app, &out, "iphonesimulator").unwrap();
         (key, work, packages)
     };
     let (initial, work, packages) = inputs("Read");

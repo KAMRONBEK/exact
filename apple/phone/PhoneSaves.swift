@@ -2,16 +2,24 @@ import CryptoKit
 import Network
 import UIKit
 
-// Only the standalone phone template has this client. A connection can carry one save and reply.
-private struct Pairing: Decodable {
+// Only the hosts of `exact dev ios --phone` have this client. A connection can carry one save and
+// its reply.
+struct Pairing: Decodable {
   let host: String
   let port: UInt16
   let identity: [UInt8]
   let key: [UInt8]
 
-  func exchange(
-    _ connection: NWConnection, saves: SessionSaves
-  ) async throws {
+  /// What the launcher put into the bundle before it signed the app.
+  static func bundled() -> Pairing? {
+    guard let file = Bundle.main.url(forResource: "ExactPhone", withExtension: "json"),
+      let pairing = try? JSONDecoder().decode(Pairing.self, from: Data(contentsOf: file)),
+      pairing.port > 0, pairing.key.count == 32, pairing.identity.count == 16
+    else { return nil }
+    return pairing
+  }
+
+  func exchange(_ connection: NWConnection, save: SaveReply) async throws {
     typealias MAC = HMAC<SHA256>
     let secret = SymmetricKey(data: key)
     let random = SymmetricKey(size: .bits256).withUnsafeBytes { Data($0) }
@@ -32,7 +40,7 @@ private struct Pairing: Decodable {
     guard (28...((1 << 24) + 28)).contains(length) else { throw CocoaError(.fileReadTooLarge) }
     let box = try await AES.GCM.SealedBox(combined: connection.read(length))
     let edit = try AES.GCM.open(box, using: SymmetricKey(data: derive("save")))
-    let reply = try await saves.reply(edit)
+    let reply = try await save(edit)
     let sealed = try AES.GCM.seal(reply, using: SymmetricKey(data: derive("reply"))).combined!
     var size = UInt32(sealed.count).bigEndian
     try await connection.write(withUnsafeBytes(of: &size) { Data($0) } + sealed)
@@ -40,12 +48,11 @@ private struct Pairing: Decodable {
 }
 
 @MainActor
-private final class PhoneSaves {
+final class PhoneSaves {
   static let key = unsafeBitCast(PhoneSaves.self, to: UnsafeRawPointer.self)
   var task: Task<Void, Never>?
 
-  init(_ host: SessionView, _ pairing: Pairing) {
-    let saves = SessionSaves(host)
+  init(_ pairing: Pairing, _ save: @escaping SaveReply) {
     task = Task {
       let tcp = NWProtocolTCP.Options()
       tcp.enableKeepalive = true
@@ -63,7 +70,7 @@ private final class PhoneSaves {
         connection.start(queue: .global(qos: .userInitiated))
         do {
           try await withTaskCancellationHandler {
-            try await pairing.exchange(connection, saves: saves)
+            try await pairing.exchange(connection, save: save)
           } onCancel: {
             connection.cancel()
           }
@@ -75,17 +82,12 @@ private final class PhoneSaves {
       }
     }
   }
-
 }
 
 @MainActor func startLiveDevReloader(_ screen: ScreenController) {
-  guard let host = screen.sessions.first,
-    let file = Bundle.main.url(forResource: "ExactPhone", withExtension: "json"),
-    let pairing = try? JSONDecoder().decode(Pairing.self, from: Data(contentsOf: file)),
-    pairing.port > 0, pairing.key.count == 32, pairing.identity.count == 16
-  else { return }
+  guard let pairing = Pairing.bundled(), let save = phoneSaves(screen) else { return }
   objc_setAssociatedObject(
-    screen, PhoneSaves.key, PhoneSaves(host, pairing), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
+    screen, PhoneSaves.key, PhoneSaves(pairing, save), .OBJC_ASSOCIATION_RETAIN_NONATOMIC)
 }
 
 @MainActor func stopLiveDevReloader(_ screen: ScreenController?) {

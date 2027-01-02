@@ -1,6 +1,12 @@
 //! Link the compiled app with its archives, sign it for the simulator and finish its bundle.
 use super::*;
 
+pub(super) fn write_edit_link(bundle: &Path, token: [u8; 16]) -> Result<()> {
+    // The signer rejects arbitrary bytes beginning with a script or executable header.
+    fs::write(bundle.join(actor::EDIT_LINK), prebuilt::digest(&token))?;
+    Ok(())
+}
+
 /// The archive worker and release packaging need line tables before the executable is stripped.
 pub(in crate::build) fn device_symbols(
     args: &mut Vec<String>,
@@ -71,6 +77,23 @@ pub(in crate::build) fn app_code_build<'a>(
     })
 }
 
+impl SwiftLinkInputs<'_> {
+    /// What an external signer needs beside the bundle.
+    pub(in crate::build) fn device_signing(&self) -> publication::DeviceSigning<'_> {
+        let entitlements = actor::entitlements(
+            self.own,
+            self.manifest,
+            self.identifier,
+            self.options,
+            self.origin,
+        );
+        let reads = self
+            .share_code
+            .is_some_and(share_target::ShareCode::reads_secrets);
+        (entitlements, self.manifest, reads)
+    }
+}
+
 pub(super) fn link_and_finalize(
     ctx: &SwiftLinkInputs<'_>,
     package_build: &native_views::local::Build<'_>,
@@ -85,16 +108,7 @@ pub(super) fn link_and_finalize(
         development,
         reference,
     } = ctx.options;
-    let entitlements = actor::entitlements(
-        ctx.own,
-        ctx.manifest,
-        ctx.identifier,
-        ctx.options,
-        ctx.origin,
-    );
-    let reads = ctx
-        .share_code
-        .is_some_and(share_target::ShareCode::reads_secrets);
+    let (entitlements, _, reads) = ctx.device_signing();
     let mut delivery_links = None;
     if let Some(canvas) = ctx.canvas_product {
         args.push(canvas.archive.display().to_string());
@@ -325,6 +339,7 @@ pub(super) fn link_and_finalize(
         hooks.canvas_capture || hooks.images || hooks.video || ctx.own.config.playback.audio || ctx.own.config.uikit.show_file || ctx.own.config.share_files || ctx.own.packages.picked_files || ctx.own.packages.writes_clipboard_image() || hooks.app_upload || hooks.app_download || hooks.drag_files, "images, video, audio, clipboard pictures, app files in requests or temporary file grants", "ExactAppFiles.swift" => ["ExactAppFiles"];
         hooks.ibex_carrier, "app.ts", "IbexCarrier.swift" => ["exact_ibex_carrier_create", "IbexCarrierHost"];
         hooks.resident || hooks.linked_live, "the development host", "LiveReload.swift" => ["LiveDevReloader"];
+        ctx.own.phone || hooks.phone_live, "`exact dev ios --phone`", "the clients in apple/phone" => ["PhoneSaves", "Pairing"];
         hooks.ibex_http() && hooks.has_script_background_tasks(), "background_tasks and `exact:http`", "WakeHTTP.swift" => ["WakeHTTP", "exact_wake_http_install", "exact_wake_http_cancel", "exact_wake_http_free"];
         hooks.app_code && hooks.app_services.any(), "compiled app services", "LibraryServices.swift" => ["ExactLibraryServicesHost", "exact_library_services_install"];
         !hooks.account_view && hooks.app_code && hooks.app_services.streams, "compiled app streams", "StreamFramePacer.swift" => ["ExactStreamFramePacer", "exact_mac_calls_pump_frame", "exact_origin_app_calls_pump_frame"];
@@ -397,6 +412,9 @@ pub(super) fn link_and_finalize(
         opts.build_version.clone_from(build);
     }
     opts.minimum_os = ctx.minimum_os.to_owned();
+    if hooks.phone_live {
+        opts.explain_phone_saves();
+    }
     ctx.own.apply_plist(&mut opts);
     if ctx.hooks.app_code || ctx.own.config.app_services.any() {
         if let Some(perms) = ctx

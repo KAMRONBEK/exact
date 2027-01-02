@@ -473,7 +473,6 @@ fn seeded_account_typescript_call_selects_the_host_product() {
     let range = finding.range.as_ref().unwrap();
     assert_eq!(range.file, "app.contract");
     assert_eq!(&source[range.start..range.end], "heading");
-    assert!(finding.message.contains("app.ibc"));
     assert!(finding.message.contains("export `heading` from `app.ts`"));
     for command in ["exact check", "exact verify"] {
         let (all, _) = super::run(command, missing);

@@ -159,9 +159,10 @@ impl Loader<'_, '_> {
             return;
         }
         refused.retain(|issue| {
+            // A page refuses a package at its import, in place of app.json.
             let same = |other: &PreflightDiagnostic| {
-                (&issue.code, &issue.pointer, &issue.name)
-                    == (&other.code, &other.pointer, &other.name)
+                (&issue.code, &issue.name) == (&other.code, &other.name)
+                    && (issue.call_span().is_some() || issue.pointer == other.pointer)
             };
             of_manifest(issue) && diagnostics.iter().any(same)
         });

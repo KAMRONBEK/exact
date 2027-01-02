@@ -99,7 +99,7 @@ fn vertical_preview_remeasures_its_columns() {
         text writing-mode="vertical-rl" height=130 width=96 font-size=20 line-height="24px" user-select="text" testId="padded":
           text "今日"
           strong "ABC" padding-left=6
-      text testId="fractional" user-select="text" width=300 font-size=13 line-height=1.45 "The quick brown fox jumps over the lazy dog, then it runs along the river until the evening and comes home by the light of the moon."
+      text testId="fractional" user-select="text" contextmenu=inspect width=300 font-size=13 line-height=1.45 "The quick brown fox jumps over the lazy dog, then it runs along the river until the evening and comes home by the light of the moon."
       text report testId="report"
       button press=enlarge testId="size":
         text "Font size"

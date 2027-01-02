@@ -138,9 +138,11 @@ fn a_grid_asks_its_items_no_more_than_needed() {
             work(&tracks, 20, width, in_block) - work(&tracks, 2, width, in_block)
         };
         let narrow = of_items(60., false);
-        assert_eq!(of_items(60., true), narrow, "{tracks:?}");
+        assert!(of_items(60., true) <= narrow, "{tracks:?}");
         if tracks == [from_zero(), from_zero()] {
-            assert_eq!(of_items(2000., false), narrow);
+            // The content of an item that does not fit is asked once more, for its least width.
+            let wide = of_items(2000., false);
+            assert!(wide <= narrow && narrow * 2 < wide * 3, "{narrow} {wide}");
         }
     }
 }

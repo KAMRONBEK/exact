@@ -190,8 +190,7 @@ component App:
     );
 }
 
-/// A value that a host can give is written once for all hosts. Windows draws no `:active` look, and
-/// says so.
+/// A value that a host can give is written once for all hosts.
 #[test]
 fn a_value_of_every_host_needs_no_branch() {
     let app = |body: &str| {
@@ -215,15 +214,12 @@ fn a_value_of_every_host_needs_no_branch() {
         format!("button appearance=\"none\" press=press:\n        :active:\n          scale={scale}\n        text \"Go\"")
     };
     let mut cases = vec![
-        (look("0.9"), 5),
-        (look("\"shrink\""), 5),
-        (look("(on ? \"shrink\" : \"rest\")"), 5),
-        (look("size"), 5),
-        ("text \"**Plain**\" markup=\"none\"".into(), 6),
-        (
-            "textarea bind=name markup=\"none\" aria-label=\"Name\"".into(),
-            6,
-        ),
+        look("0.9"),
+        look("\"shrink\""),
+        look("(on ? \"shrink\" : \"rest\")"),
+        look("size"),
+        "text \"**Plain**\" markup=\"none\"".into(),
+        "textarea bind=name markup=\"none\" aria-label=\"Name\"".into(),
     ];
     for control in [
         "input type=\"range\" APPEARANCE min=0 max=9 value=level input=slide aria-label=\"Level\"",
@@ -231,29 +227,20 @@ fn a_value_of_every_host_needs_no_branch() {
         "progress APPEARANCE value=level max=9 aria-label=\"Level\"",
         "select APPEARANCE bind=name aria-label=\"Name\":\n        option \"A\" value=\"a\"",
     ] {
-        cases.push((control.replace("APPEARANCE ", ""), 6));
-        cases.push((control.replace("APPEARANCE", "appearance=\"auto\""), 6));
+        cases.push(control.replace("APPEARANCE ", ""));
+        cases.push(control.replace("APPEARANCE", "appearance=\"auto\""));
     }
     let design = b"forma tools\n\ntheme\n  rest = 1\n  shrink = 0.9\n";
-    for (body, hosts) in cases {
+    for body in cases {
         let app = app(&body);
         let files: Files = &[
             ("app.contract", app.as_bytes()),
             ("app.forma", design),
             ("app.json", MANIFEST),
         ];
-        for (i, host) in ["ios", "macos", "android", "linux", "web", "windows"]
-            .into_iter()
-            .enumerate()
-        {
+        for host in ["ios", "macos", "android", "linux", "web", "windows"] {
             let (out, _) = run(&format!("exact check {host}"), files);
-            let admitted = i < hosts;
-            assert_eq!(
-                out.exit_code == 0,
-                admitted,
-                "{host}: {body}: {:?}",
-                out.findings
-            );
+            assert_eq!(out.exit_code, 0, "{host}: {body}: {:?}", out.findings);
         }
     }
     // Only a press takes a number of the design as its `scale`.

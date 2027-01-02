@@ -116,7 +116,9 @@ fun _exactKnInvokeMain(
     macosWindow: COpaquePointer?,
     windowsHwnd: COpaquePointer?,
     linuxGtk: COpaquePointer?,
-) = exactKnInvokeMain(ktSession, closureId, platformKind, iosScene, iosWindow, iosVc, macosWindow, windowsHwnd, linuxGtk)
+    watchApp: COpaquePointer?,
+    watchDevice: COpaquePointer?,
+) = exactKnInvokeMain(ktSession, closureId, platformKind, iosScene, iosWindow, iosVc, macosWindow, windowsHwnd, linuxGtk, watchApp, watchDevice)
 
 @CName("exact_kn_drop_main")
 fun _exactKnDropMain(ktSession: COpaquePointer?, closureId: Long) = exactKnDropMain(ktSession, closureId)

@@ -84,7 +84,7 @@ pub(crate) fn check(
     let (text, all_names) =
         signatures(plan, map).map_err(input_error("Check the Contract sources"))?;
     let names = expected_sources.unwrap_or(&all_names);
-    check_collected_with_direct(&checker, inputs, &text, names, direct).map_err(|error| {
+    check_collected_with_direct(app, &checker, inputs, &text, names, direct).map_err(|error| {
         if error.code.starts_with("toolchain.") {
             return tools_unavailable(error);
         }

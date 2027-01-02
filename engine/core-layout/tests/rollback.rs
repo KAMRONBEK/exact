@@ -587,7 +587,8 @@ fn every_prefix_of_a_generated_turn_rolls_back_whole() {
     let draws = [generated::Draw::Boxes, generated::Draw::Pages];
     let sequences = (1..=SEQUENCES).map(|s| (s, draws[s as usize % 2]));
     let moves = (1..=SEQUENCES / 8).map(|s| (s, generated::Draw::Moves));
-    let sequences: Vec<_> = sequences.chain(moves).collect();
+    let lines = (1..=SEQUENCES / 8).map(|s| (s, generated::Draw::Lines));
+    let sequences: Vec<_> = sequences.chain(moves).chain(lines).collect();
     for &(sequence, draw) in &sequences {
         let bits = sequence.wrapping_mul(0xd1b5_4a32_d192_ed03);
         match generated::sequence(
