@@ -952,6 +952,51 @@ fn output(plan: &Plan, id: usize, rows: String) -> Output {
     }
 }
 
+// Updating a position through the style declaration avoids reparsing the whole
+// attribute. Keep the normal writer for other units and for stale properties.
+fn position_writer(plan: &Plan) -> Option<String> {
+    if !passive_views(plan, 0) {
+        return None;
+    }
+    let (_, _, node) = crate::list_window::single_row(plan, &plan.regions[0])?;
+    let mut pattern = String::new();
+    let mut writes = String::new();
+    let mut count = 0;
+    let mut support = "";
+    let mut live: Vec<_> = crate::plan::bindings(plan, &node)
+        .filter(|b| !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)))
+        .map(|b| b.id)
+        .collect();
+    // Match the live declaration order in Site::live.
+    live.sort_unstable();
+    for bit in live {
+        let id = StyleId::from_bit(bit.into())?;
+        let px = r"-?\d+(?:\.\d+)?px";
+        let value = match id {
+            StyleId::Left | StyleId::Right | StyleId::Top | StyleId::Bottom => px.into(),
+            StyleId::TranslatePercent | StyleId::TranslateZ if !plan.facts.motion.enabled() => {
+                continue
+            }
+            StyleId::Translate => {
+                support = "&&'translate' in node.style";
+                format!("{px} {px}")
+            }
+            _ => return None,
+        };
+        count += 1;
+        let name = crate::projection::styles::css_name(id);
+        pattern.push_str(&format!("{name}:({value});"));
+        writes.push_str(&format!("css.{name}=values[{count}];"));
+    }
+    (count > 0).then(|| {
+        format!(
+            "if(name==='style'&&node._row&&node._row.attrs?.style!==value{support}){{\
+             const values=/^{pattern}$/.exec(value);\
+             if(values){{const css=node.style;{writes}if(css.length==={count})continue;}}}}"
+        )
+    })
+}
+
 pub(crate) const OWN_ATTRIBUTES: &str =
     "for(const name in row.attrs){if(!Object.hasOwn(row.attrs,name))continue;const value=row.attrs[name];";
 
@@ -1004,10 +1049,10 @@ pub(crate) fn ordered_dom(
     let end = hooks.walk_end(&source)?;
     source.insert_str(end, "if(cursor&&!old)remainingRows(parent,cursor);");
     if plan.facts.mapped_range.get() {
-        let attrs = ATTRIBUTE_KEYS.1;
+        let writer = if plain { position_writer(plan) } else { None }.unwrap_or_default();
         source.patch(
-            attrs,
-            &format!("if(node._row?.attrs!==row.attrs){OWN_ATTRIBUTES}"),
+            ATTRIBUTE_KEYS.1,
+            &format!("if(node._row?.attrs!==row.attrs){OWN_ATTRIBUTES}{writer}"),
         )?;
     }
     Ok(source)

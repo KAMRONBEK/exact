@@ -369,13 +369,46 @@ function check(count, tick) {
   });
 }
 check(2, 0);
+const writes = [];
+Object.defineProperties(first.style, {
+  left: {set(px) {
+    writes.push(px);
+    const stale = this.length > 1 ? 'color:red;' : '';
+    first.attributes.set('style', stale + 'left:' + px + ';');
+  }},
+  length: {value: 1, writable: true},
+});
 const [move, resize] = buttons(root);
 move.onclick(ev());
 check(2, 1);
+assert.deepEqual(writes, ['1px']);
+first.style.length = 2;
+first.setAttribute('style', 'color:red;left:33px;');
+move.onclick(ev());
+check(2, 2);
+assert.doesNotMatch(first.getAttribute('style'), /color/);
 resize.onclick(ev());
-check(3, 1);
+check(3, 2);
 resize.onclick(ev());
-check(2, 1);
+check(2, 2);
+"#,
+    );
+
+    let both = source.replace(
+        "left=(i * 10 + tick)",
+        "left=(i * 10 + tick) translate=`${i - tick}px ${tick}px`",
+    );
+    let page = crate::expr_tests::build(&both).unwrap();
+    component_dom::run(
+        &component_dom::extract_scripts(&page),
+        r#"
+const assert = require('node:assert/strict');
+const rows = root.firstElementChild.children[2];
+const style = rows.firstElementChild.style;
+Object.assign(style, {length: 2, translate: ''});
+buttons(root)[0].onclick(ev());
+assert.equal(style.left, '1px');
+assert.equal(style.translate, '-1px 1px');
 "#,
     );
 }
