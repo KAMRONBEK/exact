@@ -38,6 +38,8 @@ mod equal_shares;
 mod filled_columns;
 #[path = "edited_and_fresh/fitted_boxes.rs"]
 mod fitted_boxes;
+#[path = "edited_and_fresh/fitted_items.rs"]
+mod fitted_items;
 #[path = "edited_and_fresh/fitted_positioned.rs"]
 mod fitted_positioned;
 #[path = "edited_and_fresh/grid_edits.rs"]

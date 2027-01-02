@@ -18,11 +18,11 @@ use placer::{search_cells, Cell, Placer};
 use room::{leaves_room, room_for_only_column};
 use support::{
     accumulate_simple_col, can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share,
-    fits_unwrapped, grow_flexible_track, init_simple_cols, insert_or_reuse_childless,
-    is_simple_space, knows_image_widths, least_height, least_row_height, least_width, limits_read,
-    max_content_sum, positioned_item_offset, record_grid_child_obs, signed_h_margin,
-    simple_item_geometry, solve_childless_item, widths_read, ItemNat, PlacedGridItem,
-    PrebuiltGuard, Took,
+    fit_read, fit_width, fits_unwrapped, grow_flexible_track, init_simple_cols,
+    insert_or_reuse_childless, is_simple_space, knows_image_widths, least_height, least_row_height,
+    least_width, limits_read, max_content_sum, positioned_item_offset, record_grid_child_obs,
+    signed_h_margin, simple_item_geometry, solve_childless_item, widths_read, ItemNat,
+    PlacedGridItem, PrebuiltGuard, Took,
 };
 use support::{by_order, has_equal_columns, is_square_tile, tiles_fill_rows, tiles_width};
 
@@ -967,9 +967,10 @@ pub(crate) fn try_answer_cold_grid(
             calc,
         )?;
         if it.has_kids {
-            if mgeo.fit_inline {
-                return None;
-            }
+            let fit = match mgeo.fit_inline {
+                true => Some(fit_width(ctx, (it.node, cs), &mut mgeo, cold, budget)?),
+                false => None,
+            };
             let probe_fixed_x = mgeo.space.fixed[0];
             let (cid, serial, reused) = cold.layout_child(
                 ctx,
@@ -989,6 +990,7 @@ pub(crate) fn try_answer_cold_grid(
                 overflow: child.overflow,
                 baselines: child.baselines,
                 probe_fixed_x,
+                fit,
             };
         } else {
             let fitted = mgeo.fit_inline;
@@ -1160,16 +1162,23 @@ pub(crate) fn try_answer_cold_grid(
         }
         let slot = prev.map(|pf| (pf, idx));
         // A width the measuring pass fitted is fixed here.
-        let fitted = fgeo.fit_inline || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
+        let mut fit = match it.nat {
+            ItemNat::Container { fit, .. } => fit,
+            _ => None,
+        };
+        let fitted = fgeo.fit_inline
+            || fit.is_some()
+            || matches!(it.nat, ItemNat::Childless { fitted: true, .. });
         let (cid, child_run, in_slot, child) = if it.has_kids {
             if fgeo.fit_inline {
-                return None;
+                fit = Some(fit_width(ctx, (it.node, cs), &mut fgeo, cold, budget)?);
             }
             match it.nat {
                 ItemNat::Container {
                     overflow,
                     baselines,
                     probe_fixed_x,
+                    ..
                 } if can_reuse_prebuilt(
                     (tree, ctx.arena),
                     it.node,
@@ -1270,7 +1279,9 @@ pub(crate) fn try_answer_cold_grid(
         }
         if rec_obs {
             let reads_content = !matches!(it.nat, ItemNat::Unmeasured);
-            let widths = if it.leaves_room {
+            let widths = if let Some(fit) = fit.filter(|_| it.leaves_room || it.most.is_some()) {
+                fit_read(fit, it.most, cs, calc)
+            } else if it.leaves_room {
                 Some((None, Took::Both))
             } else if let Some(most) = it.most.filter(|_| !fitted) {
                 limits_read(most, cs, calc)
@@ -1285,7 +1296,7 @@ pub(crate) fn try_answer_cold_grid(
                 cols,
                 (c0, c1, reads_content),
                 (cid, child_run),
-                (fitted, keeps_run && in_slot),
+                (fitted, fit, keeps_run && in_slot),
                 widths,
             );
         }
