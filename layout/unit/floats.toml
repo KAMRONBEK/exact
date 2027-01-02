@@ -422,7 +422,7 @@ class = "distribution"
 reason = "An item's grow factor is tested against zero, one and the sum of its line's, and its shrink factor against zero and one, to decide what the parent read of it. Its share of the line's room is worked out only to compare it with two units; no size comes from it."
 "record_flex_child_obs" = "named 1, local 2, arithmetic 2, comparison 9, cast 1, call 4, constant 9, field 7"
 
-["layout/grid/src/simple_inline/support.rs"]
+["layout/grid/src/simple_inline/tiles.rs"]
 class = "distribution"
 reason = "A square tile is told by its ratio of 1 / 1 and its width, which can be 100%."
 "is_square_tile" = "call 1, constant 3"

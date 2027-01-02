@@ -185,3 +185,33 @@ fn padding_that_the_ratio_of_a_tile_takes_in_counts_for_its_width() {
         }
     }
 }
+
+/// Padding and a border cost a square tile nothing, in its first layout and in edits of its content.
+#[test]
+fn a_tile_with_padding_costs_what_one_without_does() {
+    let content = |height| sized(px(20.), px(height));
+    for tile in [style(Display::Block), flex(FlexDirection::Column)] {
+        let work = [
+            None,
+            Some(BoxSizing::BorderBox),
+            Some(BoxSizing::ContentBox),
+        ]
+        .map(|edges| {
+            let mut tile = tile.clone();
+            tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            if let Some(sizing) = edges {
+                (tile.box_sizing, tile.padding) = (sizing, [px(8.); 4]);
+                tile.border.top = units(1);
+                tile.border.left = units(1);
+            }
+            let mut photos = style(Display::Grid);
+            photos.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+            let tiles = (0..24).map(|_| node(tile.clone(), vec![node(content(20.), vec![])]));
+            let root = block(vec![node(photos, tiles.collect())]);
+            let edits = [30., 12.].map(|height| Edit::Style(3, content(height)));
+            let [work, _] = assert_fresh(root, &edits);
+            work
+        });
+        assert_eq!([&work[1], &work[2]], [&work[0]; 2]);
+    }
+}
