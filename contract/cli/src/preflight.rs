@@ -1313,11 +1313,15 @@ impl<'a> Issues<'a> {
         known: impl Iterator<Item = &'b str> + Clone,
         pointer: &str,
     ) {
-        let nearest = contract_syntax::suggestion(name, known);
-        let remedy = nearest.map_or_else(
+        let nearest = contract_syntax::suggestion(name, known.clone());
+        let mut remedy = nearest.map_or_else(
             || format!("Remove unknown key `{name}`."),
             |nearest| format!("Replace unknown key `{name}` with `{nearest}` or remove it."),
         );
+        if pointer == "/watch/sync" {
+            let keys = known.collect::<Vec<_>>().join(", ");
+            remedy.push_str(&format!(" Supported keys for watch.sync are {keys}."));
+        }
         self.named(
             "manifest-unknown-key",
             format!("{pointer}/{}", segment(name)),

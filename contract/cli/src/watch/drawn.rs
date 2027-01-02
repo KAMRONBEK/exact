@@ -268,6 +268,7 @@ mod tests {
             sync: Vec::new(),
             independent: true,
             watch_state: Vec::new(),
+            secrets: Vec::new(),
         };
         let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
         errors
@@ -313,6 +314,7 @@ component A:
             sync: vec![],
             independent: true,
             watch_state: vec![],
+            secrets: Vec::new(),
         };
         let plan = compile_drawn(&app.0, &entry).unwrap();
         assert_eq!(plan.page_platform(), Some("watchos"));
@@ -328,6 +330,7 @@ component A:
             sync: Vec::new(),
             independent: true,
             watch_state: Vec::new(),
+            secrets: Vec::new(),
         };
         for (name, declaration) in [
             (
@@ -375,6 +378,7 @@ component A:
                 sync: Vec::new(),
                 independent: true,
                 watch_state: Vec::new(),
+                secrets: Vec::new(),
             };
             let errors = compile_drawn(&app.0, &entry).err().unwrap_or_default();
             let errors = errors.into_iter().map(|e| (e.id, e.span.line, e.message));

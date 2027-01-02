@@ -1303,3 +1303,85 @@ component App:
         );
     }
 }
+
+#[test]
+fn watch_secrets_need_typescript_tools_to_verify_grants() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    fs::write(
+        dir.join("app.json"),
+        r#"{"app":{"id":"org.example.codes","name":"Codes"},
+        "watch":{"source":"watch.contract","component":"Codes","sync":{"secrets":["totp.entries"]}}}"#,
+    ).unwrap();
+    fs::write(
+        dir.join("app.contract"),
+        r#"component Codes:
+  mutation reply as shape string
+  action add:
+    send reply = keep()
+  view:
+    button("Add", press=add)
+"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("app.ts"),
+        r#"export const grants = "secret.keep totp.entries"
+export function keep(): string { return "" }"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("watch.contract"),
+        "component Codes\n  view\n    text \"Codes\"\n",
+    )
+    .unwrap();
+    let tools = TempDir::new().unwrap();
+    let out = Command::new(exact_bin())
+        .current_dir(dir)
+        .env("EXACT_TS_TOOLS_DIR", tools.path())
+        .args(["check", "ios", "--json"])
+        .output()
+        .unwrap();
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let findings = report["findings"].as_array().unwrap();
+    assert_eq!(findings.len(), 2, "{report}");
+    assert!(
+        findings[0]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Skipped compiling app.ts"),
+        "{report}"
+    );
+    let error = findings[1]["message"].as_str().unwrap();
+    assert!(
+        error.contains("watch.sync.secrets")
+            && error.contains("TypeScript tools")
+            && !error.contains("does not keep"),
+        "{error}"
+    );
+    let dev = mobile(dir, "dev ios --once", false);
+    assert_eq!(
+        dev["findings"][0]["message"],
+        contract::Manifest::WATCH_SECRETS_UNAVAILABLE,
+        "{dev}"
+    );
+}
+
+#[test]
+fn unknown_watch_sync_key_lists_the_supported_keys() {
+    let app = TempDir::new().unwrap();
+    let dir = app.path();
+    make_app(dir);
+    let file = dir.join("app.json");
+    let mut manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(&file).unwrap()).unwrap();
+    manifest["watch"] = serde_json::json!({
+        "source":"watch.contract", "component":"Hello", "sync":{"other":["a"]}
+    });
+    fs::write(file, manifest.to_string()).unwrap();
+    let report = mobile(dir, "check ios", false);
+    let message = report["findings"][0]["message"].as_str().unwrap();
+    for key in ["other", "state", "watchState", "secrets"] {
+        assert!(message.contains(key), "{message}");
+    }
+}

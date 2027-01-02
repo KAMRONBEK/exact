@@ -1297,6 +1297,11 @@ fn ios_refusals(request: &Request, mut error: exact_apple_tool::Failure) -> Vec<
         Admission, DevelopmentHost, Environment, ResidentSwift, Usage,
     };
     let app = &request.cwd;
+    // A check can validate the proposed secret list even though no host can send it.
+    if matches!(&error, exact_apple_tool::Failure::Check(reason) if reason == contract::Manifest::WATCH_SECRETS_UNAVAILABLE)
+    {
+        return vec![launch_refusal(app, error)];
+    }
     // A second compile could miss a transient memory excess in the first.
     if let Admission(found) | DevelopmentHost(found) = &mut error {
         found.iter_mut().for_each(contract::budget::from_host);

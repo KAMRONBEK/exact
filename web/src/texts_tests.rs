@@ -648,6 +648,7 @@ fn watch_entry_refuses_a_path_language() {
         independent: true,
         sync: vec![],
         watch_state: vec![],
+        secrets: Vec::new(),
     };
     fs::write(request.app.join(&entry.source), STACK).unwrap();
     let errors = contract::compile_watch(&request.app, &entry)

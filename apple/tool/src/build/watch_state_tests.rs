@@ -66,3 +66,30 @@ fn a_canvas_drawer_cannot_receive_watch_state() {
         .unwrap_err();
     assert!(error.to_string().contains("watch.sync"));
 }
+
+#[test]
+fn a_build_refuses_shared_secrets_until_the_phone_sends_them() {
+    let manifest = contract::Manifest {
+        json: serde_json::json!({
+            "app": {"id":"dev.exact.codes","name":"Codes"},
+            "watch": {"source":"watch.contract","component":"Codes","sync":{"secrets":["totp.entries"]}}
+        }),
+        ..Default::default()
+    };
+    for action in [
+        BuildAction::LinkSimulatorApp,
+        BuildAction::Link,
+        BuildAction::LinkOwn(Own::Core),
+        BuildAction::Compile,
+    ] {
+        let error = Selected::of(&action)
+            .select_watch(&action, &manifest)
+            .unwrap_err();
+        assert!(
+            error
+                .to_string()
+                .contains(contract::Manifest::WATCH_SECRETS_UNAVAILABLE),
+            "{error}"
+        );
+    }
+}

@@ -1301,3 +1301,55 @@ fn a_source_missing_from_the_export_list_is_the_only_finding_beside_app_ts() {
         );
     }
 }
+
+#[test]
+fn ios_checks_watch_names_against_the_phone_module() {
+    let app = tempfile::tempdir().unwrap();
+    let write = |name: &str, text: &str| std::fs::write(app.path().join(name), text).unwrap();
+    write(
+        "app.json",
+        r#"{"app":{"id":"org.example.codes","name":"Codes"},
+        "watch":{"source":"watch.contract","component":"Codes","sync":{"secrets":["totp.entries"]}}}"#,
+    );
+    for file in ["app.contract", "watch.contract"] {
+        write(file, "component Codes:\n  view:\n    text \"Codes\"\n");
+    }
+    let run = |cmd: &str| {
+        let args: Vec<_> = cmd.split_whitespace().map(str::to_string).collect();
+        crate::run(&args, app.path()).findings
+    };
+    let missing = run("check ios");
+    assert!(
+        missing
+            .iter()
+            .any(|f| f.message.contains("totp.entries") && f.message.contains("does not keep")),
+        "{missing:?}"
+    );
+    let module = exact_js_ibex_compile::compile_module(
+        "app.bundle.mjs",
+        "export function load() { return ''; }",
+    )
+    .unwrap();
+    let grant = |line: &str| {
+        let code = module.clone().with_secret_grants(&[line.into()]);
+        std::fs::write(app.path().join("app.ibc"), code.bytes).unwrap();
+    };
+    grant("secret.keep totp.entries user-presence");
+    let protected = run("check ios");
+    assert!(
+        protected
+            .iter()
+            .any(|f| f.message.contains("watch.sync.secrets") && f.message.contains("presence")),
+        "{protected:?}"
+    );
+    grant("secret.keep totp.entries");
+    let valid = run("check ios");
+    assert!(valid.is_empty(), "{valid:?}");
+    let build = run("build ios --plan --sdk simulator");
+    assert!(
+        build
+            .iter()
+            .any(|f| f.message.contains("watch.sync.secrets")),
+        "{build:?}"
+    );
+}

@@ -300,6 +300,7 @@ fn an_app_whose_link_reads_further_is_linked_each_time() {
         sync: Vec::new(),
         independent: true,
         watch_state: Vec::new(),
+        secrets: Vec::new(),
     });
     let further = |name: &str| Further {
         uniform: name == "the uniform renderer",
