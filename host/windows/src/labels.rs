@@ -841,11 +841,17 @@ impl Labels {
                 edges.bottom = edges.bottom.max(bottom);
                 edges.left = edges.left.max(left);
             }
+            // A clamp changes the layout height from which DirectWrite measures bottom overhang.
+            let bottom = if style.clamp > 0 {
+                (layout.GetMaxHeight() + edges.bottom) * sy - rect.h as f32
+            } else {
+                edges.bottom * sy
+            };
             let edge = |v: f32| -(v.ceil() as i32) - 2;
             let ink = rect.inset([
                 edge(edges.top * sy + above),
                 edge((edges.right + shift - spare) * sx),
-                edge(edges.bottom * sy - above),
+                edge(bottom - above),
                 edge(edges.left * sx),
             ]);
             let whole = ink.intersect(Rect {
