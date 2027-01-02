@@ -181,3 +181,28 @@ component Board:
     }
     editor.quit();
 }
+
+#[test]
+fn a_reader_of_an_unsaved_store_is_formatted() {
+    let dir = tempfile::tempdir().unwrap();
+    let reader = uri(&dir.path().join("reader.contract"));
+    let mut editor = Editor::start(json!({}), json!([]));
+    editor.edit(
+        &uri(&dir.path().join("counter.contract")),
+        1,
+        "store Counter:\n  state value = 0\n  action add:\n    value = value + 1\n",
+    );
+    let source = "use Counter from \"./counter.contract\"\n\ncomponent Reader:\n  inject:\n    counter: Counter\n  action go:\n    counter.add()\n  view:\n    button   \"Add\" press=go\n";
+    editor.edit(&reader, 1, source);
+    let query = json!({"textDocument":{"uri":reader}});
+    let edits = editor.request("textDocument/formatting", query.clone());
+    assert_eq!(
+        edits[0]["newText"],
+        source.replace("button   ", "button "),
+        "{edits}"
+    );
+    editor.edit(&reader, 2, &source.replace("./counter", "./missing"));
+    let refused = editor.request("textDocument/formatting", query);
+    assert_eq!(refused, Value::Null);
+    editor.quit();
+}
