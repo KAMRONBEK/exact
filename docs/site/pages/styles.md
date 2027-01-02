@@ -712,7 +712,8 @@ component App:
         button "More" buttonStyle="glass" press=turn width="5.5rem" height=44
 ```
 
-- The shape stays in one piece while Previous is disabled or pressed. When Next goes on the last page, the shape shrinks to Previous in one animated move.
+- The shape stays in one piece while Previous is disabled or pressed. On the last page, Next disappears and the glass shrinks to fit Previous. Press Previous and the glass expands to cover both buttons again.
+- The glass animates when a button joins or leaves. With Reduce Motion on, it changes size immediately. A change in layout, such as turning the row into a column with More, always takes effect immediately.
 - The gap plays no part, so More stays apart at the same distance.
 - Each button keeps its own action, disabled look and VoiceOver element.
 - The name joins only children of the same element. Every row of a list can use `"pages"` again.

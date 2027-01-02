@@ -1018,17 +1018,16 @@ fn glass_pair_keeps_separate_actions() {
 #[test]
 #[ignore = "disables, removes and moves the buttons of one glass union in an AppKit window"]
 fn named_buttons_keep_one_glass() {
+    let source = include_str!("../../../../apple/tool/tests/scene_admission/glass-union.contract");
+    // A press on Next changes only the layout of the pair.
+    let source = source.replacen("gap=8", "gap=(at == 0 ? 8 : 20)", 1);
     let app = tempfile::tempdir().unwrap();
     fs::write(
         app.path().join("app.json"),
         r#"{"app":{"name":"GlassUnion","id":"org.example.glass-union"},"host":{"macos":{"workerEngine":false}}}"#,
     )
     .unwrap();
-    fs::write(
-        app.path().join("app.contract"),
-        include_str!("../../../../apple/tool/tests/scene_admission/glass-union.contract"),
-    )
-    .unwrap();
+    fs::write(app.path().join("app.contract"), source).unwrap();
     exercise_window(
         app.path(),
         &workspace_root().join("target/macos-glass-union"),
