@@ -10,10 +10,20 @@ use exact_uniform::{
 /// What a part shows. A canvas is an empty box in an app with nothing that draws one.
 pub fn read(texts: &mut Texts, scene: &Snapshot, part: Part) -> Result<Read, String> {
     let mut read = texts.read(scene, part)?;
-    if !cfg!(exact_app_canvas) {
-        let canvases = read.display.iter_mut();
-        let canvases = canvases.filter(|it| it.unread == Some(VIEWS[0]));
-        canvases.for_each(|it| it.unread = None);
+    for drawing in &mut read.display {
+        if !cfg!(exact_app_canvas) && drawing.unread == Some(VIEWS[0]) {
+            drawing.unread = None;
+        }
+        // A moving box beyond the surface limit stays in the part around it.
+        #[cfg(exact_native)]
+        if drawing.unread == Some(exact_painted::TRANSFORM)
+            && let Some((row, _)) = scene.row::<exact_scene::Transform>(drawing.node)
+            && scene.plain_translation(drawing.node, [row.tx, row.ty])
+        {
+            drawing.rectangle.0 += row.tx;
+            drawing.rectangle.1 += row.ty;
+            drawing.unread = None;
+        }
     }
     Ok(read)
 }
@@ -224,6 +234,62 @@ mod tests {
     /// What is made ahead of a page with a filled box and this.
     fn made(besides: Drawing) -> Option<Ahead> {
         ahead().show(&Snapshot::default(), &[filled(1), besides], &[])
+    }
+
+    #[cfg(exact_native)]
+    #[test]
+    fn the_page_moves_only_plain_boxes_without_a_surface() {
+        use exact_scene::{Acknowledgement, Paint, Side, Transform};
+
+        let mut page = Tables::default();
+        for node in 1..=3 {
+            page.roots.push(node);
+            page.items.push(Item {
+                node: Node::new(node, 1, Kind::Box as u32, 0, 5., 6., 8., 8.),
+                children: vec![],
+            });
+            let paint = Paint {
+                node,
+                background_light: 0xff0000ff,
+                ..Default::default()
+            };
+            Paint::of_mut(&mut page.sides).insert(node.into(), (paint, String::new()));
+            let transform = Transform {
+                node,
+                tx: 10.,
+                ty: -3.,
+                scale: 1.,
+                scale_y: 1.,
+                axis_z: 1.,
+                angle: if node == 3 { 45. } else { 0. },
+                ..Default::default()
+            };
+            Transform::of_mut(&mut page.sides).insert(node.into(), (transform, String::new()));
+        }
+        let mut producer = Producer::new(1, 1).unwrap();
+        let mut scene = Snapshot::default();
+        let mut texts = Texts::default();
+        let part = Part {
+            apart: &[1],
+            ..Part::default()
+        };
+        for (revision, tx) in [(1, 10.), (2, 20.)] {
+            page.sides.transforms.get_mut(&2).unwrap().0.tx = tx;
+            let next = producer.next(page.clone()).unwrap().unwrap();
+            texts.apply(&mut scene, &next).unwrap();
+            let rows = read(&mut texts, &scene, part).unwrap().display;
+            assert_eq!(rows[0].unread, Some(APART));
+            assert_eq!(rows[1].unread, None);
+            assert_eq!(rows[1].rectangle, (5. + tx, 3., 8., 8.));
+            assert_eq!(rows[2].unread, Some(exact_painted::TRANSFORM));
+            producer
+                .acknowledge(&Acknowledgement {
+                    session: 1,
+                    generation: 1,
+                    revision,
+                })
+                .unwrap();
+        }
     }
 
     #[test]
