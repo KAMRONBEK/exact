@@ -59,7 +59,9 @@ pub unsafe extern "C" fn exact_linux_plant_life_v1(
             )
         };
         let mut canvas = Canvas::garden(shaders, pin, art)?;
-        canvas.sound = canvas.world.audio_output().map(super::sound::controller);
+        // The trial polls its sound on each tick of the window.
+        let sound = |mix| super::sound::controller(mix, std::sync::Arc::new(|| ()));
+        canvas.sound = canvas.world.audio_output().map(sound);
         Ok(Box::into_raw(Box::new(canvas)))
     })
     .unwrap_or_default()

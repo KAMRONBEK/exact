@@ -111,6 +111,8 @@ pub(super) enum Text {
     Draft = 2,
     Commit = 3,
     Marked = 4,
+    /// The folder for the save of a game.
+    Folder = 5,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Told {

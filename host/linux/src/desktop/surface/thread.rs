@@ -89,6 +89,10 @@ pub trait Output {
     #[cfg(feature = "test-receipts")]
     fn report(&self, _report: Report) {}
     fn name(&self) -> &str;
+    /// Where a game keeps its save.
+    fn folder(&self) -> Option<&Path> {
+        None
+    }
     fn say(&self, said: Said);
     fn picture(&self, width: u32, height: u32, rgba: &[u8]);
     fn describe(&self, text: String);
@@ -422,6 +426,9 @@ fn draw(
     #[cfg(feature = "test-receipts")]
     let opened = opened.inspect_err(|_| out.report(Report::failed("module", "load")));
     let mut session = opened?;
+    if let Some(folder) = out.folder() {
+        session.pass(0, Text::Folder, folder.as_os_str().as_encoded_bytes());
+    }
     #[cfg(feature = "test-receipts")]
     out.report(Report {
         adapter: session.report(None).adapter,

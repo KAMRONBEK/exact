@@ -61,15 +61,21 @@ fn seeded_an_app_draws_beside_its_queries() {
     use exact_linux_api::{decode, encode, live, Provider};
     let root = tempfile::tempdir().unwrap();
     let root = root.path();
-    let describe = |canvas: &str| {
+    let describe = |name: &str| {
+        let canvas = format!("canvas surface={name} width=100 height=40");
+        let asked = name.split('(').next().unwrap();
         let source = format!(
             r#"type Seen = {{ level: number }}
 component App:
   resource status = status() as shape string else empty()
   resource level = exactSurface("meter") as shape Seen
+  mutation answer as shape string
+  action ask:
+    send answer = requestPermission("accelerometer", "{asked}")
   view:
     column:
       text status
+      button "Shake" press=ask
       {canvas}
 "#
         );
@@ -78,7 +84,7 @@ component App:
         let plan = contract::compile_path(&entry).unwrap();
         (live::describe(root, &plan, false, "meter-logic"), plan)
     };
-    let canvas = "canvas surface=meter(1, 2) width=100 height=40";
+    let canvas = "meter(1, 2)";
     let manifest = |more| {
         let app = format!(r#"{{"app":{{"id":"org.example.meter","name":"Meter"}}{more}}}"#);
         fs::write(root.join("app.json"), app).unwrap();
@@ -88,7 +94,7 @@ component App:
     let refused = describe(canvas).0.unwrap_err();
     assert!(refused.contains("drawing surfaces"), "{refused}");
     manifest(METER);
-    let refused = describe("canvas surface=log width=100 height=40").0;
+    let refused = describe("log").0;
     assert!(refused.unwrap_err().contains("\"log\" has no drawer"));
 
     let (app, plan) = describe(canvas);
@@ -150,6 +156,26 @@ component App:
         .replace("postMessage(\"level\", \"meter\")", "said = \"\"");
     let refused = describe(&without, METER).unwrap_err();
     assert!(refused.contains("has no canvas"), "{refused}");
+    // The canvas has no row either when the app asks it for nothing but the sensor.
+    let asking = source
+        .replace(
+            "  resource level = exactSurface(\"meter\") as shape Seen\n",
+            "",
+        )
+        .replace(
+            "  state said",
+            "  mutation answer as shape string\n  state said",
+        )
+        .replace(
+            "postMessage(\"level\", \"meter\")",
+            "send answer = requestPermission(\"accelerometer\", \"meter\")",
+        );
+    let refused = describe(&asking, "").unwrap_err();
+    assert!(
+        refused.contains("requestPermission() asks for a game"),
+        "{refused}"
+    );
+    describe(&asking, METER).unwrap();
     let (app, plan) = describe(source, METER).unwrap();
     let (read, _) = origin::decode(&encode(&app, &plan).unwrap()).unwrap();
     assert!(read.surfaces.unwrap().names.contains("meter"));

@@ -65,7 +65,7 @@ pub(super) fn validate(
             let name = p.str(s.name);
             exact_plan::host_owned_source(name)
                 && !matches!(name, "exactPage" | "exactGeometry" | exact_plan::FRAMES)
-                && !(name == "exactSurface" && app.surfaces.is_some())
+                && !(app.surfaces.is_some() && super::surfaces::answers(name))
                 && !p.split_source(s.name)
         })
     {

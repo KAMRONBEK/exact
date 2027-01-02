@@ -1,7 +1,7 @@
 //! What a Debian package holds and installs for the parts of its app.
 #[cfg(target_os = "linux")]
 use super::super::{api, copy_fonts, debian};
-use super::super::{compile, debian_dependencies};
+use super::super::{compile, debian_dependencies, package::canvas_dependency};
 
 #[test]
 fn seeded_a_package_with_an_iframe_installs_its_library() {
@@ -17,6 +17,20 @@ fn seeded_a_package_with_an_iframe_installs_its_library() {
         for package in ["libwebkitgtk-6.0-4", "bubblewrap", "xdg-dbus-proxy"] {
             assert_eq!(depends.contains(package), page, "{depends}");
         }
+    }
+}
+
+#[test]
+fn a_package_installs_alsa_only_for_a_canvas_that_plays_sound() {
+    let dir = tempfile::tempdir().unwrap();
+    assert_eq!(canvas_dependency(dir.path()).unwrap(), None);
+    for (needed, package) in [
+        ("libvulkan.so.1", None),
+        ("libasound.so.2", Some("libasound2t64")),
+    ] {
+        let names = format!("\x7fELF\0{needed}\0libc.so.6\0");
+        std::fs::write(dir.path().join("surface.so"), names).unwrap();
+        assert_eq!(canvas_dependency(dir.path()).unwrap(), package);
     }
 }
 

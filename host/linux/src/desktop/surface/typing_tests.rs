@@ -78,6 +78,7 @@ fn canvas() -> (View, Rc<Live>) {
         name: "typed".into(),
         runs: true,
         inbox: Arc::default(),
+        ended: RefCell::default(),
         view: view.downgrade(),
         picture: RefCell::default(),
         description: RefCell::default(),

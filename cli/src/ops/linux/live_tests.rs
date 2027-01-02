@@ -288,7 +288,7 @@ fn requests_beside_live_queries_select_the_presenter_the_handoff_and_the_certifi
             .map(|(part, _)| part)
             .collect();
         assert_eq!(named, needs, "{source}");
-        assert_eq!(super::super::keeps(&app, &plan), keeps, "{source}");
+        assert_eq!(super::super::keeps(&app, &plan, None), keeps, "{source}");
         let depends = super::super::debian_dependencies(&app, &plan, false);
         assert_eq!(
             depends.contains("ca-certificates"),
@@ -330,7 +330,7 @@ component App:
     assert!(parts.iter().any(|(part, _)| *part == api::live::READS));
     assert!(parts.contains(&(api::PICTURES, api::PICTURES_REPAIR)));
     // One copy at a time holds the store.
-    assert!(super::super::keeps(&app, &plan));
+    assert!(super::super::keeps(&app, &plan, None));
     reopen(&root, app, &plan);
 }
 

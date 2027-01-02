@@ -15,6 +15,11 @@ pub(super) fn library(
 }
 
 impl Library {
+    /// Whether it holds a game, which locks its save while it runs.
+    pub(super) fn plays(&self) -> bool {
+        self.rows.values().any(|row| !row.contains("::"))
+    }
+
     /// Builds the library, puts it in `product` and answers the sources that it was built from.
     pub(super) fn build(
         &self,
@@ -35,7 +40,7 @@ impl Library {
 
 #[cfg(test)]
 mod tests {
-    use super::super::compile;
+    use super::super::{can_prelaunch, compile, keeps};
     use std::fs;
 
     /// The rows that the build links for a page whose canvas `arena` has this guard.
@@ -64,5 +69,36 @@ component App:
     fn a_build_links_only_the_games_that_linux_mounts() {
         assert_eq!(linked(r#"page.platform != "linux""#), ["meter"]);
         assert_eq!(linked(r#"page.platform != "web""#), ["arena", "meter"]);
+    }
+
+    /// The next window finds the save locked while the one before runs.
+    #[test]
+    fn dev_closes_the_window_of_a_game_before_it_opens_the_next() {
+        let page = r#"component App:
+  resource told = told() as shape string
+  view:
+    column:
+      text told
+      canvas surface=arena() width=100 height=40
+"#;
+        for (rows, closes) in [
+            (r#""worlds": {"arena": "my-game"}"#, true),
+            (r#""surfaces": {"arena": "arena::Arena"}"#, false),
+        ] {
+            let app = tempfile::tempdir().unwrap();
+            let manifest =
+                format!(r#"{{"app": {{"id": "org.example.game", "name": "Game"}}, {rows}}}"#);
+            fs::write(app.path().join("app.json"), manifest).unwrap();
+            fs::write(app.path().join("app.contract"), page).unwrap();
+            let script = "export const told = () => \"script\";\n";
+            fs::write(app.path().join("app.ts"), script).unwrap();
+            let (app, plan, extras) = compile(app.path(), true, None).unwrap();
+            assert!(can_prelaunch(app.provider(&plan)));
+            assert_eq!(
+                keeps(&app, &plan, extras.surfaces.as_ref()),
+                closes,
+                "{rows}"
+            );
+        }
     }
 }

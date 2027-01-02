@@ -207,7 +207,8 @@ pub unsafe fn open(rows: &'static [Row], name: *const u8, len: usize, host: Host
 }
 
 /// Passes the `canvas`'s arguments (0), a message (1), or what an input method drafts (2) or
-/// commits (3). A partial mark (4) prefixes the draft with two little-endian UTF-16 offsets.
+/// commits (3). A partial mark (4) prefixes the draft with two little-endian UTF-16 offsets. The
+/// folder for the save of a game (5) comes before the first frame.
 ///
 /// # Safety
 /// The session is open and this is its thread. The bytes are readable during the call.
@@ -225,6 +226,11 @@ pub unsafe extern "C" fn exact_linux_surface_pass_v1(
         if kind == 0 {
             canvas.args(bytes);
             return Ok(());
+        }
+        #[cfg(target_os = "linux")]
+        if kind == 5 {
+            use std::os::unix::ffi::OsStrExt;
+            return canvas.folder(std::ffi::OsStr::from_bytes(bytes).as_ref());
         }
         let edit = match kind {
             2 => {

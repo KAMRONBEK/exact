@@ -6,6 +6,21 @@ use std::{
     process::Command,
 };
 
+/// The package of `libasound.so.2`.
+const ALSA: &str = "libasound2t64";
+
+/// What the library of the app's canvases in `dir` needs: only the build tells whether a game in it
+/// plays sound.
+pub(super) fn canvas_dependency(dir: &Path) -> std::io::Result<Option<&'static str>> {
+    let library = match fs::read(dir.join(api::surfaces::FILE)) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        library => library?,
+    };
+    let name = b"libasound.so.2\0";
+    let sounds = library.windows(name.len()).any(|bytes| bytes == name);
+    Ok(sounds.then_some(ALSA))
+}
+
 pub(super) fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camera: bool) -> String {
     use exact_plan::{BindingKind, Opcode, StrId};
     let mut packages = vec!["libgtk-4-1 (>= 4.14)", "libc6 (>= 2.39)"];
@@ -78,7 +93,7 @@ pub(super) fn debian_dependencies(app: &api::App, plan: &exact_plan::Plan, camer
         packages.push("libvulkan1");
     }
     if world == Some(api::World::PlantLife) {
-        packages.push("libasound2t64");
+        packages.push(ALSA);
     }
     // GTK reads symbolic theme icons as SVG. A dynamic row can choose one at runtime.
     if plan.bindings.iter().any(|b| {

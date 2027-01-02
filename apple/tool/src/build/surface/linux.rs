@@ -98,6 +98,11 @@ pub fn library(
     if let Some(lock) = &lock {
         refresh_lock(lock, out)?;
     }
+    if !games.is_empty() && mixes_sound(root, &out.join("Cargo.toml"))? {
+        manifest["dependencies"]["exact-linux-surface"]["features"] = vec!["sound"].into();
+        let written = toml::to_string(&manifest).map_err(|e| e.to_string())?;
+        fs::write(out.join("Cargo.toml"), written)?;
+    }
     exact_surface_build::bake(
         root,
         (rows, &given.calls),
@@ -136,6 +141,24 @@ pub fn library(
         .map(|(name, _)| dirs[*name].join("examples/bake_shaders.rs"));
     let inputs = inputs.chain(bakers.filter(|file| file.is_file()));
     Ok((library, inputs.collect()))
+}
+
+/// Whether a game links the player of the engine's sounds. Only such a library links ALSA.
+fn mixes_sound(root: &Path, manifest: &Path) -> Result<bool> {
+    let output = cargo(root)?
+        .args(["tree", "--edges=normal", "--prefix=none", "--format={p}"])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .env_remove("CARGO_BUILD_TARGET")
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("cannot run cargo to read what the app's games link: {e}"))?;
+    reject_if!(!output.status.success() =>
+        "Cargo cannot resolve the crates of the app's games. Its output is above.");
+    let crates = String::from_utf8_lossy(&output.stdout);
+    Ok(crates
+        .lines()
+        .any(|line| line.starts_with("exact-game-audio-player ")))
 }
 
 fn surface_flags(windows: bool) -> &'static [&'static str] {

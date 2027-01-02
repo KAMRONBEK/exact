@@ -498,6 +498,8 @@ where
         (routes.as_ref()).is_some_and(|routes| crate::host::siblings::owns(routes, url, target))
     };
     let theme = Rc::<appearance::Theme>::default();
+    #[cfg(feature = "surfaces")]
+    let closing = surface::Closing::default();
     let (updates, mut events) = unbounded();
     if dev {
         let tx = updates.clone();
@@ -539,7 +541,7 @@ where
                     #[cfg(feature = "reader")]
                     pages: pages.clone(),
                     #[cfg(feature = "surfaces")]
-                    surfaces: surface::App::new(app),
+                    surfaces: surface::App::beside(app, closing.clone()),
                     member: Some(member),
                     commands: Some(commands::Policy::read(plan)),
                     slider: exact_core_plan::needs_slider(plan),

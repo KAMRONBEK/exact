@@ -63,6 +63,12 @@ impl Surfaces {
     }
 }
 
+/// Whether a window with the app's canvases supplies `source`: the record of a canvas, and the answer
+/// that this host has no motion sensor.
+pub(super) fn answers(source: &str) -> bool {
+    matches!(source, "exactSurface" | exact_plan::PERMISSION_SEND)
+}
+
 pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
     // A session without collections checks its sources itself.
     let collection = match &app.payload {
@@ -74,11 +80,12 @@ pub(super) fn admit(app: &App, p: &Plan) -> Result<(), String> {
         _ => false,
     };
     let Some(surfaces) = &app.surfaces else {
-        if collection && p.sources.iter().any(|s| p.str(s.name) == "exactSurface") {
-            return Err(if p.surfaces.is_empty() {
-                "exactSurface() reads what a canvas of the app publishes, and the Linux entry has no canvas. Add the canvas, or leave exactSurface() out."
-            } else {
-                "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\", or its game under \"worlds\", in app.json."
+        let mut sources = p.sources.iter().map(|s| p.str(s.name));
+        if let Some(source) = sources.find(|name| collection && answers(name)) {
+            return Err(match source {
+                "exactSurface" if p.surfaces.is_empty() => "exactSurface() reads what a canvas of the app publishes, and the Linux entry has no canvas. Add the canvas, or leave exactSurface() out.",
+                "exactSurface" => "exactSurface() reads what a canvas of the app publishes. Name the canvas's Rust type under \"surfaces\", or its game under \"worlds\", in app.json.",
+                _ => "requestPermission() asks for a game on a canvas of the app. Name the game under \"worlds\" in app.json.",
             }
             .into());
         }

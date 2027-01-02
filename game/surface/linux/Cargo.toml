@@ -9,9 +9,16 @@ publish = false
 # Draws the games of `worlds` in `app.json` beside the surfaces.
 games = ["dep:exact-game-core", "dep:exact-game-hosted", "dep:exact-game-input", "dep:exact-game-os-text", "dep:exact-game-session", "dep:exact-gpu-painter"]
 
+# Plays what a game mixes. It links the ALSA library of the system.
+sound = ["games", "dep:cpal"]
+
 [[test]]
 name = "games"
 required-features = ["games"]
+
+[[test]]
+name = "sound"
+required-features = ["sound"]
 
 [target.'cfg(any(target_os = "linux", windows))'.dependencies]
 exact-game-host.workspace = true
@@ -26,6 +33,7 @@ windows = { version = "0.62.2", features = ["Win32_Graphics_Direct2D_Common", "W
 windows-numerics = "0.3.1"
 
 [target.'cfg(target_os = "linux")'.dependencies]
+cpal = { version = "0.18.2", optional = true }
 exact-game-core = { workspace = true, optional = true }
 exact-game-hosted = { workspace = true, optional = true }
 exact-game-input = { workspace = true, optional = true }
@@ -44,3 +52,4 @@ chronobounce = { path = "../../fixtures/chronobounce" }
 exact-game-starter-2d = { path = "../../starter/2d" }
 exact-game-web.workspace = true
 exact-game-bake.workspace = true
+tempfile = "3"

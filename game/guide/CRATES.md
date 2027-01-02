@@ -15,6 +15,7 @@ code.
 | [`exact-game-mesh-gen`](#generate-a-lit-shape) | Lit shapes built in code |
 | [`exact-game-glb`](SPATIAL.md#convert-a-creators-glb-while-the-game-runs) | Models from GLB files that players upload |
 | [`exact-game-scene`](#write-scenes-as-text), [`exact-game-scene-text`](#write-scenes-as-text) | Scenes, prefabs and tables in text files |
+| [`exact-game-audio-player`](#play-sound-in-an-app) | Sound of a game in an iOS, Android or Linux app |
 | [`exact-game-music`](#stream-music) | Streamed music with crossfades |
 | [`exact-game-os-text`](#draw-text-with-system-fonts) | Text shaped with the system's fonts |
 | [`exact-game-foresight`](#look-ahead-and-rewind) | Futures, rewind and shareable moments |
@@ -237,6 +238,61 @@ Lantern Field's
 and
 [example](https://github.com/expo/exact/blob/main/game/fixtures/lantern-field/examples/field/mod.rs)
 show the full syntax, the tables and the registration.
+
+## Play sound in an app
+
+A game on iOS, Android or [a canvas of a Linux app](../GUIDE.md#in-an-app-on-linux)
+mixes its sound with `exact-game-audio-player`. Add that crate,
+`exact-game-audio` and `exact-game-sound` to the game's dependencies, and write
+this as `src/sound.rs`:
+
+```rust
+use exact_game_audio::Audio;
+use exact_game_audio_player::AudioRenderNode;
+use exact_game_hosted::{exact_game_host::Refusal, HostedWorld};
+use exact_game_session::Session;
+use exact_game_sound::Sound;
+
+/// The game of `session`, which ticks 60 times a second and plays the sounds of `audio`.
+pub fn hosted(
+    mut session: Session,
+    shaders: Option<Vec<u8>>,
+    audio: &Audio,
+) -> Result<HostedWorld, Refusal> {
+    let mut sound = Sound::new(audio, session.reader());
+    let node = AudioRenderNode::from_bank(sound.bank(), 60, 1, false)?;
+    let sender = node.sender();
+    let mut open = 0;
+    let world = HostedWorld::new(session, shaders)?.with_audio_output(node);
+    Ok(world.with_sound_sink(move |session| {
+        // The generation changes when the host opens an output. It is 0 while none is open.
+        let output = sender.stream_state();
+        if output.sample_rate_hz == 0 || output.generation == 0 {
+            if std::mem::take(&mut open) != 0 {
+                sound.close();
+            }
+            return;
+        }
+        if open != output.generation {
+            sound.open(output.sample_rate_hz);
+            open = output.generation;
+        }
+        let reader = sound.reader().clone();
+        let _ = session.take(&reader, &mut |sim, unread| {
+            sound.take(sim, unread);
+            let batch = &sound.output;
+            let push = || sender.try_push_for_generation(open, sim.tick().0, batch);
+            // After a batch that found no place, the next one states every voice again.
+            if !batch.is_empty() && push().is_err() {
+                sound.open(output.sample_rate_hz);
+            }
+        });
+    }))
+}
+```
+
+Call `sound::hosted` in `hosted_world` where you called `HostedWorld::new`. Pass
+the `Audio` whose sounds your ticks [play](../GUIDE.md#11-what-leaves-a-tick).
 
 ## Stream music
 

@@ -308,12 +308,12 @@ pub(super) fn list_geometry(plan: &Plan) -> bool {
         })
 }
 
-/// Whether the window itself supplies each source. A surface's record is one of them where
-/// `surfaces` draw its canvases.
+/// Whether the window itself supplies each source, with those of its canvases where `surfaces` draw
+/// them.
 pub(super) fn viewport_only(plan: &Plan, surfaces: bool) -> bool {
     let mut names = plan.sources.iter().map(|s| plan.str(s.name));
     plan.fetches.is_empty()
-        && names.all(|name| name == "exactViewport" || name == "exactSurface" && surfaces)
+        && names.all(|name| name == "exactViewport" || surfaces && super::surfaces::answers(name))
 }
 
 pub(super) fn package_protocol(app: &App, plan: &Plan) -> String {
@@ -1214,7 +1214,7 @@ impl App {
                 exact_plan::FRAMES => window = true,
                 "exactGeometry" if list_geometry(plan) => window = true,
                 "exactPage" => {}
-                "exactSurface" if self.surfaces.is_some() => {}
+                name if self.surfaces.is_some() && super::surfaces::answers(name) => {}
                 _ => self_contained = false,
             }
         }

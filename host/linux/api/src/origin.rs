@@ -73,6 +73,7 @@ pub(super) fn validated(
                     | "exactSurface"
                     | "exactGeometry"
                     | exact_plan::FRAMES
+                    | exact_plan::PERMISSION_SEND
             ) && !(linked && p.module_named(name).is_some())
                 && (!scripted || exact_plan::host_owned_source(name))
         })

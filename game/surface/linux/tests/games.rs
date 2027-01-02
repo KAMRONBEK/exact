@@ -51,12 +51,15 @@ fn starter() -> Canvas {
 }
 
 fn starter_with(hosted: fn(&str, Option<&[u8]>) -> Result<HostedWorld, Refusal>) -> Canvas {
-    use exact_game_starter_2d::{hosted_world_for, TheGame};
-    let game = Game {
+    starter_as(Game {
         hosted,
         hosted_with_assets: None,
         assets: None,
-    };
+    })
+}
+
+fn starter_as(game: Game) -> Canvas {
+    use exact_game_starter_2d::{hosted_world_for, TheGame};
     canvas(
         game,
         BakeSpec {
@@ -262,9 +265,15 @@ fn a_wheel_reaches_a_game_that_binds_it() {
     assert_eq!(turn(&mut window, 16.0), "8");
 }
 
-/// The starter with its marker on the left and right buttons of a mouse.
+/// The starter with its marker on the buttons of a mouse.
 fn clicked(_: &str, bundle: Option<&[u8]>) -> Result<HostedWorld, Refusal> {
-    bound(bundle, &[("left", "MouseLeft"), ("right", "MouseRight")])
+    let buttons = [
+        ("left", "MouseLeft"),
+        ("right", "MouseRight"),
+        ("left", "MouseBack"),
+        ("right", "MouseForward"),
+    ];
+    bound(bundle, &buttons)
 }
 
 #[test]
@@ -273,7 +282,7 @@ fn a_mouse_wakes_a_game_only_with_a_button_that_games_have() {
     let mut window = Window::new(starter_with(clicked));
     window.rest();
     assert_eq!(window.record(), "0");
-    let mut send = |phase, button| {
+    let send = |window: &mut Window, phase, button| {
         let mut pointer = Pointer::new(phase, [20.0; 2]);
         pointer.kind = PointerKind::Mouse;
         pointer.button = button;
@@ -281,15 +290,103 @@ fn a_mouse_wakes_a_game_only_with_a_button_that_games_have() {
         window.canvas.input(window.at, input).unwrap();
         window.frame()
     };
-    assert_eq!(send(Phase::Hover, 0), Again::Rest);
-    for button in [3, 4] {
-        assert_eq!(send(Phase::Down, button), Again::Rest);
-        assert_eq!(send(Phase::Up, button), Again::Rest);
+    assert_eq!(send(&mut window, Phase::Hover, 0), Again::Rest);
+    assert_eq!(send(&mut window, Phase::Down, 5), Again::Rest);
+    assert_eq!(send(&mut window, Phase::Up, 5), Again::Rest);
+    // The forward button and the right one go right, and the back button goes left.
+    for (button, at) in [(2, "4"), (4, "8"), (3, "4")] {
+        assert_ne!(send(&mut window, Phase::Down, button), Again::Rest);
+        send(&mut window, Phase::Up, button);
+        window.rest();
+        assert_eq!(window.record(), at);
     }
-    assert_ne!(send(Phase::Down, 2), Again::Rest);
-    send(Phase::Up, 2);
+}
+
+/// A window whose games keep their saves in `folder`.
+fn kept(folder: &std::path::Path) -> Window {
+    let mut canvas = starter();
+    canvas.folder(folder).unwrap();
+    Window::new(canvas)
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_game_goes_on_from_its_save() {
+    let root = tempfile::tempdir().unwrap();
+    let folder = root.path().join("games");
+    let go = |window: &mut Window| {
+        window.rest();
+        window.canvas.post(window.at, "right").unwrap();
+        window.rest();
+        window.record()
+    };
+    let mut first = kept(&folder);
+    assert_eq!(go(&mut first), r#"{"at":4}"#);
+    // A second canvas of the game plays from its start and leaves the save alone.
+    let mut second = kept(&folder);
+    assert_eq!(go(&mut second), r#"{"at":4}"#);
+    assert_eq!(go(&mut second), r#"{"at":8}"#);
+    drop(second);
+    drop(first);
+
+    // A message that no step has taken yet is in the save too.
+    let mut window = kept(&folder);
     window.rest();
-    assert_eq!(window.record(), "4");
+    assert_eq!(window.record(), r#"{"at":4}"#);
+    window.canvas.post(window.at, "right").unwrap();
+    drop(window);
+
+    let save = folder.join("arena.save");
+    let mut window = kept(&folder);
+    window.rest();
+    assert_eq!(window.record(), r#"{"at":8}"#);
+    // A window behind another, and a hidden canvas, have saved what came before.
+    for leave in [Input::Focus(false), Input::Focus(true)] {
+        let before = std::fs::read(&save).unwrap();
+        go(&mut window);
+        if matches!(leave, Input::Focus(true)) {
+            window.canvas.show(false).unwrap();
+        } else {
+            window.canvas.input(window.at, leave).unwrap();
+        }
+        assert_ne!(std::fs::read(&save).unwrap(), before);
+    }
+    drop(window);
+
+    // A save that the game cannot read stays beside the new one.
+    std::fs::write(&save, b"damaged").unwrap();
+    let mut window = kept(&folder);
+    window.rest();
+    assert_eq!(window.record(), r#"{"at":0}"#);
+    drop(window);
+    assert_eq!(
+        std::fs::read(folder.join("arena.aside")).unwrap(),
+        b"damaged"
+    );
+    assert_ne!(std::fs::read(&save).unwrap(), b"damaged");
+}
+
+/// The starter, which opens only with the assets that the build baked for it.
+fn with_art(
+    _: &str,
+    bundle: Option<&[u8]>,
+    assets: Option<&[u8]>,
+    _: exact_gpu_device::Capabilities,
+) -> Result<HostedWorld, Refusal> {
+    assert_eq!(assets, Some(&b"art"[..]));
+    exact_game_starter_2d::hosted_world("{}", bundle)
+}
+
+#[test]
+#[ignore = "requires SPIRV-Tools 2025.1 and a Vulkan device"]
+fn a_game_gets_its_baked_assets() {
+    let game = Game {
+        hosted: |_, _| panic!("the game has assets"),
+        hosted_with_assets: Some(with_art),
+        assets: Some(b"art"),
+    };
+    let mut window = Window::new(starter_as(game));
+    assert!(window.rest() > 0);
 }
 
 #[test]
