@@ -12,6 +12,7 @@ bench = false
 
 [dependencies]
 cc = "1"
+cfg-expr = "0.20"
 contract-syntax = { path = "../../contract/syntax" }
 exact-grants = { path = "../../grants" }
 exact-js-api = { path = "../../js/api" }

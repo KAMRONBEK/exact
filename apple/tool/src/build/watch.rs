@@ -395,7 +395,7 @@ pub fn compile(
                 Some(app_code::Host::Watchos),
             )?;
             let needed = exact_core_plan::app_sources(plan);
-            let exported: Vec<String> = app_code::check_all_sources(app, &needed)?
+            let exported: Vec<String> = app_code::check_all_sources_for(app, &needed, "aarch64-apple-watchos")?
                 .into_iter()
                 .flat_map(|(_, srcs)| srcs)
                 .collect();

@@ -47,6 +47,7 @@ mod laser;
 #[cfg(test)]
 mod random_tests;
 pub mod rust_naming;
+mod rust_streams;
 mod services;
 mod swift;
 #[cfg(test)]
@@ -98,7 +99,9 @@ pub use kotlin_native::{
     REQUIRED_KOTLIN_NATIVE_VERSION,
 };
 pub use laser::{find_laser, laser_types_source, REQUIRED_LASER_COMMIT, REQUIRED_LASER_SHORT};
-pub use services::{check_service_grants, services_need, ServicesNeed};
+pub use services::{
+    active_stream, check_service_grants, services_for_plan, services_need, ServicesNeed,
+};
 pub use swift::swift_types_source;
 pub use swift_sdk::{
     check_swift_android_tools, check_swift_wasm_tools, find_swift_android_sdk,
@@ -551,6 +554,15 @@ pub fn check_all_sources(
     app: &Path,
     plan_sources: &[String],
 ) -> Result<Vec<(Language, Vec<String>)>, String> {
+    check_all_sources_for(app, plan_sources, &host_target())
+}
+
+/// Check the same configured headers as the target compiler.
+pub fn check_all_sources_for(
+    app: &Path,
+    plan_sources: &[String],
+    target: &str,
+) -> Result<Vec<(Language, Vec<String>)>, String> {
     let langs = detect_all(app)?;
     if langs.is_empty() {
         return Ok(Vec::new());
@@ -568,8 +580,12 @@ pub fn check_all_sources(
     let mut owned: BTreeMap<String, Language> = BTreeMap::new();
     let mut by_lang = Vec::with_capacity(langs.len());
     for (lang, path) in langs {
-        let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
-        let exported = lang.sources_in(&text)?;
+        let exported = if lang == Language::Cpp {
+            direct_cpp::cpp_exports(app, target)?.sources
+        } else {
+            let text = fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            lang.sources_in(&text)?
+        };
         for name in &exported {
             if let Some(prev) = owned.insert(name.clone(), lang) {
                 return Err(format!(
@@ -1071,11 +1087,6 @@ impl Package<'_> {
         let plans = self
             .plans
             .ok_or_else(|| "app.rs requires compiled Contract plans for exact_types.".to_owned())?;
-        let rs_text = fs::read_to_string(app.join(FILE))
-            .map_err(|e| format!("{}: {e}", app.join(FILE).display()))?;
-        let decl = direct::parse_export_header(&rs_text)?;
-        let direct_surface = direct::inspect_for_build(&app, &rs_text)?;
-
         // Generate `package/types` (`exact_types` crate).
         let types_dir = package.join("types");
         fs::create_dir_all(types_dir.join("src")).map_err(|e| e.to_string())?;
@@ -1087,7 +1098,7 @@ impl Package<'_> {
                  [dependencies]\nexact-app = {{ path = {sdk_toml} }}\n"
             ),
         )?;
-        let types_src = codegen::render_types_crate(plans, &decl, &direct_surface)?;
+        let types_src = codegen::types_source_for(&app, plans, self.target)?;
         write_changed(&types_dir.join("src/lib.rs"), &types_src)?;
         codegen_packages::prepare_rust_crate(&package, &app, &sdk_path, plans)?;
 

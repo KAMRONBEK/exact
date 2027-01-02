@@ -77,7 +77,7 @@ pub fn load(app: &Path, lang_id: &str, target: &str) -> Result<CodeConfig, Strin
     Ok(cfg)
 }
 
-fn target_host_key(target: &str) -> Option<&'static str> {
+pub(crate) fn target_host_key(target: &str) -> Option<&'static str> {
     if target.starts_with("wasm32") {
         Some("web")
     } else if target.ends_with("-darwin") {

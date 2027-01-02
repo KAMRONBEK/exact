@@ -100,7 +100,7 @@ impl App {
 }
 "#;
     let decl = direct::parse_export_header(rs).unwrap();
-    assert!(decl.stream_sources["rawNums"].is_bytes);
+    assert!(decl.stream_sources["rawNums"].unwrap().is_bytes);
     let err = ir::build(&plans, &decl, &direct::AppDirectSurface::default())
         .expect_err("Stream<Bytes> backed by number[] must be refused at build time");
     assert!(

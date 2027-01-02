@@ -76,9 +76,17 @@ impl ContractPlans {
 /// Renders `exact_types/src/lib.rs` for `app` and `plans` without running Cargo, used both by
 /// `Package` and by cache-key calculation on the web host.
 pub fn types_source(app: &std::path::Path, plans: &ContractPlans) -> Result<String, String> {
+    types_source_for(app, plans, "wasm32-unknown-unknown")
+}
+
+pub(crate) fn types_source_for(
+    app: &std::path::Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<String, String> {
     let rs_text = std::fs::read_to_string(app.join(crate::FILE))
         .map_err(|e| format!("{}: {e}", app.join(crate::FILE).display()))?;
-    let decl = crate::direct::parse_export_header(&rs_text)?;
+    let decl = crate::direct::rust_exports(&rs_text, Some(app), target)?;
     let direct_surface = crate::direct::inspect_for_build(app, &rs_text)?;
     render_types_crate(plans, &decl, &direct_surface)
 }

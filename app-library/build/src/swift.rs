@@ -86,37 +86,13 @@ pub(crate) fn collect_swift_sources(
 
 /// Renders `(ExactTypes.swift, ExactEntry.swift, Option<ExactPackages.swift>)` for `app.swift`
 /// from `plans` via the shared language-neutral [`ir::AppIr`].
-pub(crate) fn render_swift_generated(
-    app: &Path,
-    plans: &ContractPlans,
-) -> Result<(String, String, Option<String>), String> {
-    render_swift_generated_for(app, plans, "aarch64-apple-darwin")
-}
-
 pub(crate) fn render_swift_generated_for(
     app: &Path,
     plans: &ContractPlans,
     target: &str,
 ) -> Result<(String, String, Option<String>), String> {
-    let swift_path = app.join(Language::Swift.file_name());
-    let text =
-        fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
-    let mut decl = direct_swift::parse_swift_export_header(&text)?;
+    let (decl, combined) = swift_exports(app, target)?;
     let shapes = direct::contract_shapes(app)?;
-    let cfg = swift_pkg::load_swift_config(app, target)?;
-    let sources = collect_swift_sources(app, &swift_path, &cfg)?;
-    let mut combined = text;
-    for extra in sources.iter().skip(1) {
-        if let Ok(s) = fs::read_to_string(extra) {
-            combined.push('\n');
-            combined.push_str(&s);
-        }
-    }
-    decl.stream_sources = direct_swift::detect_swift_stream_sources(
-        &combined,
-        decl.app_type.as_deref(),
-        &decl.sources,
-    );
     let (direct_surface, labels) = direct_swift::inspect_swift_direct(&combined, &decl, &shapes)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_swift::render_swift_types(&app_ir);
@@ -130,9 +106,17 @@ pub(crate) fn render_swift_generated_for(
     Ok((types_src, entry_src, packages_src))
 }
 
-/// Combined generated Swift source for cache-key stamping in `host_test.rs`.
+/// Combined generated Swift source for the web cache key.
 pub fn swift_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let (types, entry, packages) = render_swift_generated(app, plans)?;
+    swift_types_for(app, plans, "wasm32-unknown-unknown")
+}
+
+pub(crate) fn swift_types_for(
+    app: &Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<String, String> {
+    let (types, entry, packages) = render_swift_generated_for(app, plans, target)?;
     let mut out = format!("{types}\n// --- ENTRY ---\n{entry}");
     if let Some(pkg) = packages {
         out.push_str("\n// --- PACKAGES ---\n");
@@ -195,7 +179,8 @@ impl Package<'_> {
             false,
         )?;
 
-        let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
+        let (types_src, entry_src, packages_src) =
+            render_swift_generated_for(self.app, plans, self.target)?;
         let _ = ensure_exact_types_module(
             &types_out,
             &sdk_out,
@@ -293,7 +278,8 @@ impl Package<'_> {
             release,
         )?;
 
-        let (types_src, entry_src, packages_src) = render_swift_generated(self.app, plans)?;
+        let (types_src, entry_src, packages_src) =
+            render_swift_generated_for(self.app, plans, self.target)?;
         let types_lib = ensure_exact_types_module(
             &types_out,
             &sdk_out,
@@ -655,4 +641,29 @@ fn apple_swift_target(
         apple.sdk,
         apple_triple(target, apple.swift_system, min, apple.simulator),
     ))
+}
+
+pub(crate) fn swift_exports(
+    app: &Path,
+    target: &str,
+) -> Result<(direct::ExportDecl, String), String> {
+    let swift_path = app.join(Language::Swift.file_name());
+    let text =
+        fs::read_to_string(&swift_path).map_err(|e| format!("{}: {e}", swift_path.display()))?;
+    let mut decl = direct_swift::parse_swift_export_header(&text)?;
+    let cfg = swift_pkg::load_swift_config(app, target)?;
+    let sources = collect_swift_sources(app, &swift_path, &cfg)?;
+    let mut combined = text;
+    for extra in sources.iter().skip(1) {
+        if let Ok(s) = fs::read_to_string(extra) {
+            combined.push('\n');
+            combined.push_str(&s);
+        }
+    }
+    decl.stream_sources = direct_swift::detect_swift_stream_sources(
+        &combined,
+        decl.app_type.as_deref(),
+        &decl.sources,
+    );
+    Ok((decl, combined))
 }

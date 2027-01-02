@@ -248,6 +248,40 @@ Uncaught exceptions in a direct function are caught at the boundary and thrown a
 - **Streaming HTTP, transfers, and WebSockets:** `http::get(url).open()`, `.body_stream(body)` / `.body_stream(body, length)` with `http::body_channel()`, `.on_progress(cb)`, `.body_file(path)`, `.body_file_range(path, start, len)`, `.save_to_file(path)`, `exact::http::background_download` / `background_upload` (with `.id()`, `.method()`, `.header()`, `.user_initiated(title, body)`) / `transfer_events()`, and `exact::socket::connect(url).header(k, v).protocol(p)` (with `send_text`, `send_binary`, `send_ping`, `send_pong`, `recv`, `close`, `closed_info`, and the `kind()`, `status()` and `headers()` of a failed connection). `recv()` gives text, binary, ping and pong messages, told apart by `Message::kind`. `closed_info()` is empty when a connection failed; `close()` then fails with the reason. On Android 14 and later, `user_initiated` runs the transfer as a [user-initiated job](https://developer.android.com/develop/background-work/background-tasks/uidt) with that notification; other systems ignore it.
 - **Packages, platform handles, streams, and refresh:** include `"exact_packages.hpp"` for typed `exact::packages::<pkg>::*` calls (and `exact::packages::{call, subscribe, resolve_bytes}`), run synchronous main-thread work with `co_await exact::platform::main_thread([](exact::platform::Platform p) { .. })` (an exception in it fails the wait with `E_PANIC`), push live values with trailing `exact::Stream<T>` / `exact::EveryStream<T>` parameters (and `exact::Bytes`), and wake resources with `exact::refresh(name)` / `exact::refresh_many(names)` / `exact::refresh_all()` / `exact::refresher()` / `exact::on_wake(fn)`.
 
+A library can answer one resource once and send several values to another. Give each exported method an explicit return type. A trailing return type such as `auto title() -> exact::Task<std::string>` works too. With a deduced `auto` return, the check points to the method and asks for its task type.
+
+Exact reads the declaration on the exported class or its base, including declarations in local headers. If you define a method outside the class, put the sender parameter on its declaration. You can give the sender a name such as `using Ticks = exact::EveryStream<double>;`.
+
+Save this as `app.cpp`.
+
+```cpp
+#include "exact_types.hpp"
+
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+        co_await out.send(2.0);
+        out.close();
+    }
+};
+
+EXACT_EXPORT(Rooms, title, ticks);
+```
+
+In `app.contract`, `title()` returns once and `ticks()` sends both numbers in order.
+
+```contract
+component App:
+  resource title = title() as shape string else empty()
+  resource tick = ticks() as shape number else empty()
+  view:
+    text `${title}-${tick}`
+```
+
+Use `exact::Stream<double>` when only the latest value matters. On iOS and macOS, a screen that calls only `title()` needs no frame callback for `ticks()`. A Mac account collection can call `title()`. For a live feed there, use a [TypeScript actor](typescript.md#share-typescript-state-across-calls).
+
 ### Call lifetimes, sockets, and threads
 
 - **How waits end with a call or timeout:** Every coroutine awaitable unlinks its waiter node in its destructor. When a caller drops a call or `exact::timeout` expires, the coroutine frame is destroyed without running any further, cancelling in-flight requests and leaving no dangling waiters on a socket, reply, upload sender, watcher, subscription, or stream. Multiple coroutines may `co_await` the same socket, reply, subscription, or upload sender and wake in FIFO order (with errors reaching every waiter). If a server finishes an HTTP reply before an upload stream ends, the upload `BodySender::send` ends promptly with `E_CLOSED`.

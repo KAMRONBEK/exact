@@ -145,10 +145,14 @@ pub fn check_android(app: &Path, plan: &Plan, _has_collection: bool, has_pack: b
     };
     exact_library_build::check_service_grants(app, &manifest_json, Some(Host::Android))?;
     let contract_sources = exact_core_plan::app_sources(plan);
-    let exported: Vec<String> = exact_library_build::check_all_sources(app, &contract_sources)?
-        .into_iter()
-        .flat_map(|(_, srcs)| srcs)
-        .collect();
+    let exported: Vec<String> = exact_library_build::check_all_sources_for(
+        app,
+        &contract_sources,
+        "aarch64-linux-android",
+    )?
+    .into_iter()
+    .flat_map(|(_, srcs)| srcs)
+    .collect();
     if langs.iter().any(|(l, _)| *l == Language::Kotlin) {
         check_kotlin_tools()?;
     }

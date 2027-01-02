@@ -2,7 +2,7 @@
 //! (LLP 1279 D2, D5, D6).
 use crate::{
     c::{find_msvc_tool, find_unix_cc},
-    check_all_sources, detect_all_for, grants, lock_work, plain_http, run, sends, sources,
+    check_all_sources_for, detect_all_for, grants, lock_work, plain_http, run, sends, sources,
     uses_direct, write_changed, write_entry, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
@@ -118,7 +118,15 @@ pub fn check_desktop(
         .filter(|name| !store_sources.iter().any(|s| s == *name))
         .cloned()
         .collect();
-    let by_lang = check_all_sources(app, &app_plan_sources)?;
+    let by_lang = check_all_sources_for(
+        app,
+        &app_plan_sources,
+        match host {
+            Host::Linux => "x86_64-unknown-linux-gnu",
+            Host::Windows => "x86_64-pc-windows-msvc",
+            _ => "aarch64-apple-darwin",
+        },
+    )?;
     let exported: Vec<String> = by_lang
         .iter()
         .flat_map(|(_, srcs)| srcs.iter().cloned())

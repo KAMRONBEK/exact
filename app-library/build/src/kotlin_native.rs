@@ -726,20 +726,8 @@ pub(crate) fn render_kotlin_native_generated(
     plans: &ContractPlans,
     target: &str,
 ) -> Result<(String, String, crate::ir::AppIr), String> {
-    let kt_path = app.join(Language::Kotlin.file_name());
-    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
-    let mut decl = crate::direct_kotlin::parse_kotlin_export_header(&text)?;
+    let (decl, combined) = kotlin::kotlin_exports(app, target)?;
     let shapes = crate::direct::contract_shapes(app)?;
-    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
-    let sources = kotlin::collect_kotlin_sources(app, &kt_path, &cfg)?;
-    let mut combined = text;
-    for extra in sources.iter().skip(1) {
-        if let Ok(s) = fs::read_to_string(extra) {
-            combined.push('\n');
-            combined.push_str(&s);
-        }
-    }
-    crate::direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
     let direct_surface = crate::direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
     let app_ir = crate::ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, false);

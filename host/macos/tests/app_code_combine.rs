@@ -1308,6 +1308,8 @@ collection rooms: Room key id origin:
   order (id)
 component App:
   resource caption = transcript("general") as shape string else empty()
+  resource title = title() as shape string else empty()
+  resource tick = ticks() as shape number else empty()
   resource count = updates() as shape number else empty()
   task record when count > 0 key=count:
     change(save)
@@ -1318,6 +1320,7 @@ component App:
       write rooms.set("general", label="published")
   view:
     column:
+      text `${title}-${tick}` testId=`room-${title}-${tick}`
       text caption testId=`caption-${caption}`
       text `${count}` testId=`count-${count}`
       list virtualized=true height=160 estimated-item-height=40:
@@ -1329,17 +1332,21 @@ component App:
     .unwrap();
     fs::write(
         app.join("app.rs"),
+        "mod feed { pub mod captions; }\nexact_app::export!(feed::captions::Rooms: transcript);\n",
+    )
+    .unwrap();
+    fs::create_dir(app.join("feed")).unwrap();
+    fs::write(
+        app.join("feed/captions.rs"),
         r#"use exact_app::{Error, Stream};
 
 #[derive(Default)]
-struct Rooms {
+pub struct Rooms {
     feed: std::sync::Mutex<Option<Stream<String>>>,
 }
 
-exact_app::export!(Rooms: transcript);
-
 impl Rooms {
-    async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
+    pub async fn transcript(&self, room: String, out: Stream<String>) -> Result<(), Error> {
         out.send(format!("{room}-draft")).await?;
         out.send(format!("{room}-done")).await?;
         *self.feed.lock().unwrap() = Some(out);
@@ -1353,7 +1360,7 @@ impl Rooms {
         app.join("app.swift"),
         r#"import ExactApp
 
-final class Counts {
+class BaseCounts {
   func updates(_ out: EveryStream<Double>) async throws {
     try await out.send(1)
     try await out.send(2)
@@ -1361,7 +1368,26 @@ final class Counts {
   }
 }
 
+final class Counts: BaseCounts {}
 let exactApp = exactExport(Counts.self, "updates")
+"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.cpp"),
+        r#"#include "exact_types.hpp"
+
+struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+
+    exact::Task<void> ticks(exact::EveryStream<double> out) {
+        co_await out.send(1.0);
+        co_await out.send(2.0);
+        out.close();
+    }
+};
+
+EXACT_EXPORT(Rooms, title, ticks);
 "#,
     )
     .unwrap();
@@ -1379,7 +1405,7 @@ let exactApp = exactExport(Counts.self, "updates")
     let probe = run_probe(
         &product.executable,
         &out.path().join("rooms.json"),
-        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000"),
+        Some("wait-for:count-2:10000;wait-for:caption-general-done:10000;wait-for:published:10000;wait-for:room-Room-2:10000"),
         &[
             "--exact-origin-dir",
             out.path().join("store").to_str().unwrap(),
@@ -1389,7 +1415,8 @@ let exactApp = exactExport(Counts.self, "updates")
     assert!(
         texts.contains(&"general-done".into())
             && texts.contains(&"2".into())
-            && texts.contains(&"published".into()),
+            && texts.contains(&"published".into())
+            && texts.contains(&"Room-2".into()),
         "{probe}"
     );
 }

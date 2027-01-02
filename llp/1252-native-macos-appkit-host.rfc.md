@@ -2616,10 +2616,10 @@ the latest value through the same collection view (LLP 1279.000).
 An account collection shares its compiled libraries across windows.
 Number calls at the origin because window engines can issue the same
 ticket. Keep the original door capability for delivery under its login.
-An account view has no worker to receive a display callback. When
-a compiled source opens a stream, cancel it and answer the call once
-with a failure that names the source. A library can also export
-single-value sources, so decide on the open event for each call.
+An account view has no worker to receive a display callback. Refuse a
+typed stream by name when the account plan calls it. The same library
+can answer other sources once. If a callback opens a stream at run time,
+cancel it and answer the call once with a failure that names the source.
 
 The build reads the pinned tools in `EXACT_TS_TOOLS_DIR` or the shared
 `exact/ts-tools/esbuild-0.28.2-tsc-7.0.2` cache. On Apple Silicon macOS,

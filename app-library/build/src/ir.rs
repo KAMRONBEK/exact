@@ -167,14 +167,14 @@ pub struct SourceParamIr {
     pub kind: SourceParamKind,
 }
 
-/// Mode of a Contract stream handler detected in `app.rs` (`Stream<T>` vs `EveryStream<T>`).
+/// Delivery mode of a typed stream (`Stream<T>` vs `EveryStream<T>`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum StreamMode {
     Latest,
     Every,
 }
 
-/// Stream metadata for an exported source whose Rust method takes a trailing `Stream<T, Mode>`.
+/// A sender carries the Contract result type unless it sends bytes encoded as a string.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StreamSourceIr {
     pub mode: StreamMode,
@@ -196,7 +196,7 @@ pub struct SourceIr {
     pub ret: Option<TypeRef>,
     /// Present when the return type is a list of flat Contract records (`Table<R>`).
     pub ret_table: Option<TableIr>,
-    /// Present when the Rust handler accepts a trailing `Stream<T>` / `EveryStream<T>`.
+    /// Present when the handler accepts a trailing `Stream<T>` / `EveryStream<T>`.
     pub stream: Option<StreamSourceIr>,
     pub scalar_count: usize,
     pub table_count: usize,
@@ -440,7 +440,7 @@ pub fn build(
                 true,
                 exported,
                 whole_map.contains_key(name),
-                decl.stream_sources.get(name).copied(),
+                decl.stream_sources.get(name).copied().flatten(),
             )?);
         } else if let Some(&row) = whole_map.get(name) {
             sources.push(build_source(
@@ -451,7 +451,7 @@ pub fn build(
                 false,
                 exported,
                 true,
-                decl.stream_sources.get(name).copied(),
+                decl.stream_sources.get(name).copied().flatten(),
             )?);
         } else {
             sources.push(SourceIr {
@@ -462,7 +462,7 @@ pub fn build(
                 params: Vec::new(),
                 ret: None,
                 ret_table: None,
-                stream: decl.stream_sources.get(name).copied(),
+                stream: decl.stream_sources.get(name).copied().flatten(),
                 scalar_count: 0,
                 table_count: 0,
             });

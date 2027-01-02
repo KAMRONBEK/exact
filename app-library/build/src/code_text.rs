@@ -17,15 +17,32 @@ pub(crate) struct CodeText {
 /// One text for each language that the app has code in. C and C++ files beside another language
 /// form a text of their own.
 pub(crate) fn compiled_code(app: &Path) -> Vec<CodeText> {
+    compiled_code_for(app, "")
+}
+
+pub(crate) fn compiled_code_for(app: &Path, target: &str) -> Vec<CodeText> {
     let mut files = Files::new(app);
     for (language, entry) in detect_all(app).unwrap_or_default() {
         files.add(&entry, language);
         files.add_folder(app, language);
         for key in language_keys(language) {
-            files.add_listed(key, language);
+            files.add_listed(key, language, target);
         }
     }
     files.read_all()
+}
+
+/// C++ declarations visible through the entry file and configured sources.
+pub(crate) fn cpp_files(app: &Path, cfg: crate::code_config::CodeConfig) -> Vec<(PathBuf, String)> {
+    let mut files = Files::new(app);
+    files.includes = cfg.includes;
+    for source in cfg.sources {
+        files.add(&source, Language::Cpp);
+    }
+    files.add(&app.join("app.cpp"), Language::Cpp);
+    std::iter::from_fn(|| files.next_file())
+        .map(|(path, _, raw)| (path, raw))
+        .collect()
 }
 
 fn language_keys(language: Language) -> &'static [&'static str] {
@@ -43,7 +60,7 @@ fn language_keys(language: Language) -> &'static [&'static str] {
 fn extensions(language: Language) -> &'static [&'static str] {
     match language {
         Language::Rust => &["rs"],
-        Language::C | Language::Cpp => &["c", "h", "cc", "cpp", "hpp"],
+        Language::C | Language::Cpp => &["c", "h", "cc", "cpp", "hpp", "hh", "hxx"],
         Language::Zig => &["zig"],
         Language::Laser => &["lsr"],
         Language::Blood => &["blood"],
@@ -125,31 +142,33 @@ impl<'a> Files<'a> {
     }
 
     /// The files and include folders under `code.<key>` in `app.json`.
-    fn add_listed(&mut self, key: &str, language: Language) {
+    fn add_listed(&mut self, key: &str, language: Language, target: &str) {
         let Some(manifest) = fs::read_to_string(self.app.join("app.json"))
             .ok()
             .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
         else {
             return;
         };
-        let listed = |name: &str| -> Vec<PathBuf> {
-            manifest["code"][key][name]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|entry| entry.as_str())
-                .map(|entry| self.app.join(entry))
-                .collect()
-        };
-        let (sources, includes) = (listed("sources"), listed("includes"));
-        self.includes.extend(includes);
-        for path in sources {
-            self.add(&path, language);
+        let common = &manifest["code"][key];
+        let host = crate::code_config::target_host_key(target).map(|h| &common[h]);
+        for config in std::iter::once(common).chain(host) {
+            let listed = |name: &str| {
+                config[name]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(|entry| entry.as_str())
+                    .map(|entry| self.app.join(entry))
+                    .collect::<Vec<_>>()
+            };
+            self.includes.extend(listed("includes"));
+            for path in listed("sources") {
+                self.add(&path, language);
+            }
         }
     }
 
-    fn read_all(mut self) -> Vec<CodeText> {
-        let mut out: Vec<CodeText> = Vec::new();
+    fn next_file(&mut self) -> Option<(PathBuf, Language, String)> {
         while let Some((path, language)) = self.left.pop() {
             let Ok(raw) = fs::read_to_string(&path) else {
                 continue;
@@ -157,6 +176,14 @@ impl<'a> Files<'a> {
             for file in self.included(&path, &raw, language) {
                 self.add(&file, language);
             }
+            return Some((path, language, raw));
+        }
+        None
+    }
+
+    fn read_all(mut self) -> Vec<CodeText> {
+        let mut out: Vec<CodeText> = Vec::new();
+        while let Some((_, language, raw)) = self.next_file() {
             let text = plain_text(&raw, language);
             match out.iter_mut().find(|code| code.language == language) {
                 Some(code) => {
@@ -344,6 +371,9 @@ pub(crate) fn strip_comments_and_strings(source: &str, language: Language) -> St
                     depth -= 1;
                     i += 2;
                 } else {
+                    if bytes[i] == b'\n' {
+                        out.push('\n');
+                    }
                     i += 1;
                 }
             }
@@ -351,6 +381,7 @@ pub(crate) fn strip_comments_and_strings(source: &str, language: Language) -> St
             continue;
         }
         if let Some(length) = raw_string(source, i, language) {
+            out.extend(source[i..i + length].matches('\n').map(|_| '\n'));
             out.push(' ');
             i += length;
             continue;

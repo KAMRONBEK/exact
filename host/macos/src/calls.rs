@@ -145,7 +145,7 @@ pub(crate) fn compile_mapped(
             .or_else(|| contract::Manifest::read(dir).ok().map(|m| m.json))
             .unwrap_or(serde_json::Value::Null);
         app_code::check_service_grants(dir, &manifest_json, Some(app_code::Host::Macos))?;
-        let by_lang = app_code::check_all_sources(dir, &all_sources)?;
+        let by_lang = app_code::check_all_sources_for(dir, &all_sources, "aarch64-apple-darwin")?;
         if config.store {
             if let Some((owner, overlap)) = config.store_sources.iter().find_map(|name| {
                 by_lang
