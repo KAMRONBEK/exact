@@ -1338,7 +1338,7 @@ always "p":
 ```
 
 ```text
-2:17 [syntax-property-name] a property names a state or a derive by its bare name; fields are stage 2
+2:17 [syntax-property-name] Name a state or derive, such as `count` or `desk.count`. To check a field or list item, give it a derive.
 ```
 
 ### `syntax-property-old`

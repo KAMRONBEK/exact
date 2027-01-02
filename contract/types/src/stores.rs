@@ -207,26 +207,36 @@ pub(crate) fn check_arguments(
     sink: &mut Sink,
 ) {
     for used in c.stores.written() {
-        let Some(store) = file.stores().iter().find(|s| s.name == used.store) else {
+        check_call(file, used, scope, types, sink);
+    }
+}
+
+pub(crate) fn check_call(
+    file: &File,
+    used: &contract_syntax::stores::StoreUse,
+    scope: &Scope,
+    types: &Types,
+    sink: &mut Sink,
+) {
+    let Some(store) = file.stores().iter().find(|s| s.name == used.store) else {
+        return;
+    };
+    for (arg, param) in used.args.iter().zip(&store.props) {
+        // The check of the store refuses a parameter whose type is unknown.
+        let Some(Ok(want)) = param.ty.as_ref().map(|ty| types.shapes.resolve(ty)) else {
             continue;
         };
-        for (arg, param) in used.args.iter().zip(&store.props) {
-            // The check of the store refuses a parameter whose type is unknown.
-            let Some(Ok(want)) = param.ty.as_ref().map(|ty| types.shapes.resolve(ty)) else {
-                continue;
-            };
-            let got = sink.keep(infer(arg, scope, &types.shapes));
-            if !crate::checks::accepts_expr(&want, arg, &got, scope, &types.shapes) {
-                sink.push(TypeError::new(
-                    ARGUMENT,
-                    format!(
-                        "`{}` of the store `{}` is `{want}`, and this passes `{got}`",
-                        param.name,
-                        store.declared_name()
-                    ),
-                    arg.span(),
-                ));
-            }
+        let got = sink.keep(infer(arg, scope, &types.shapes));
+        if !crate::checks::accepts_expr(&want, arg, &got, scope, &types.shapes) {
+            sink.push(TypeError::new(
+                ARGUMENT,
+                format!(
+                    "`{}` of the store `{}` is `{want}`, and this passes `{got}`",
+                    param.name,
+                    store.declared_name()
+                ),
+                arg.span(),
+            ));
         }
     }
 }

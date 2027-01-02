@@ -25,14 +25,25 @@ impl Edit {
 /// literal list projections and press paints moved into an active part. Other syntax errors refuse the migration
 /// without changing the source.
 pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
-    let (mut parsed, mut edits) = crate::parser::parsed_with_edits(src, 0);
+    migrate_in(src, true)
+}
+
+/// Migrate syntax before the loader joins a members block to its component.
+/// The caller checks the result with the component and its imports.
+pub fn migrate_members(src: &str) -> Result<String, Vec<SyntaxError>> {
+    migrate_in(src, false)
+}
+
+fn migrate_in(src: &str, normalize: bool) -> Result<String, Vec<SyntaxError>> {
+    let read = |text: &str| crate::parser::parsed_with_edits_mode(text, 0, normalize, !normalize);
+    let (mut parsed, mut edits) = read(src);
     let needs_slate = parsed
         .as_ref()
         .is_err_and(|p| p.errors.iter().any(|e| is_slate_legacy(e.id)));
     let slate;
     let source = if needs_slate {
         slate = crate::fmt_slate::rewrite_legacy(src);
-        (parsed, edits) = crate::parser::parsed_with_edits(&slate, 0);
+        (parsed, edits) = read(&slate);
         slate.as_str()
     } else {
         src
@@ -58,13 +69,19 @@ pub fn migrate(src: &str) -> Result<String, Vec<SyntaxError>> {
         errors
     };
     // A press conflict names its declaration before canonical formatting moves it.
-    let file = crate::parse(&corrected).map_err(|e| authored(vec![e]))?;
+    let parse = |text: &str| {
+        read(text)
+            .0
+            .map_err(|mut partial| partial.errors.swap_remove(0))
+    };
+    let file = parse(&corrected).map_err(|e| authored(vec![e]))?;
     let after = press::rewrite(&corrected, &file).map_err(authored)?;
     if needs_slate {
         let shortened = crate::parser::shorten_optional_types(after);
-        return crate::fmt::format(&shortened).map_err(|e| vec![converted(&shortened, e)]);
+        return crate::fmt::format_checked_in::<SyntaxError>(&shortened, |_| Ok(()), normalize)
+            .map_err(|e| vec![converted(&shortened, e)]);
     }
-    crate::parse(&after).map_err(|e| vec![converted(&after, e)])?;
+    parse(&after).map_err(|e| vec![converted(&after, e)])?;
     Ok(after)
 }
 

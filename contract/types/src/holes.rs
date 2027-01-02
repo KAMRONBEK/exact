@@ -269,7 +269,23 @@ pub(crate) fn collect_and_report(
         let Some(ct) = types.components.get(ci) else {
             continue;
         };
-        let scope = types.component_scope(c, ct);
+        let mut scope = types.component_scope(c, ct);
+        // Replacing a read by `?` can remove the last use of an injected member.
+        // Offer every public member here without making the plan subscribe to it.
+        for input in c.stores.injected.iter().filter(|i| i.via.is_none()) {
+            let mut stores = file.stores().iter().zip(&types.stores);
+            let Some((store, ct)) = stores.find(|(s, _)| s.name == input.store) else {
+                continue;
+            };
+            let declared = types.component_scope(store, ct);
+            let mut members = Vec::new();
+            for (name, r, ty) in declared.frames.iter().flat_map(|f| &f.names) {
+                if !matches!(r, Ref::Prop(_)) && !name.contains(['.', '@', '#']) {
+                    members.push((format!("{}.{name}", input.alias), *r, ty.clone()));
+                }
+            }
+            scope.push(members);
+        }
         walker.check_component(c, ct, &scope);
     }
 

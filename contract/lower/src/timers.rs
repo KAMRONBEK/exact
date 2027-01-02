@@ -46,10 +46,17 @@ fn schedule(t: &Task) -> Result<Option<u32>, Vec<LowerError>> {
     }
 }
 
-/// The refused schedules in the stores that nobody owns, which are not lowered.
-pub fn unowned_schedules(file: &contract_syntax::File) -> Vec<LowerError> {
-    let tasks = file.unowned_stores().flat_map(|(_, store)| &store.tasks);
-    tasks.filter_map(|t| schedule(t).err()).flatten().collect()
+/// Check every declaration, including components that never get a frame. A lifted
+/// copy has a qualified name. Its interval may still need checking after substitution.
+pub fn declared_schedules(file: &contract_syntax::File) -> Vec<LowerError> {
+    file.stores()
+        .iter()
+        .chain(&file.components)
+        .flat_map(|c| &c.tasks)
+        .filter(|t| !t.name.contains('.'))
+        .filter_map(|t| schedule(t).err())
+        .flatten()
+        .collect()
 }
 
 impl Lowerer<'_> {

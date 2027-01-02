@@ -2,11 +2,29 @@
 
 use super::{uses, Loader, Refused};
 use crate::CompileError;
+use contract_lower::var_tokens::{rewrite_inputs, Tokens};
 use contract_syntax::scope::{summary, FileRefSummary};
-use contract_syntax::{File, Partial, TypeExpr};
+use contract_syntax::{File, Partial, Span, TypeExpr};
 use std::collections::HashSet;
 use std::path::Path;
 use std::sync::Arc;
+
+/// Lift the stores of `file`, then resolve the tokens in what its components pass on: an argument
+/// of a store is in the members by then. Returns each `var()` whose fallback was dropped.
+pub(super) fn lift(
+    file: &mut File,
+    tokens: Option<&Tokens>,
+) -> Result<Vec<(Span, String)>, Vec<CompileError>> {
+    contract_syntax::stores::lift(file).map_err(|e| vec![e.into()])?;
+    let Some(tokens) = tokens else {
+        return Ok(Vec::new());
+    };
+    let inputs = rewrite_inputs(file, tokens);
+    if !inputs.refused.is_empty() {
+        return Err(inputs.refused.into_iter().map(CompileError::from).collect());
+    }
+    Ok(inputs.fallbacks)
+}
 
 /// Run `pass` over the components and the stores of `file`. A member of a store that a component
 /// owns is refused there too, and is reported once.

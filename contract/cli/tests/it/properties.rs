@@ -66,14 +66,14 @@ fn refused_forms_name_the_authored_line() {
             "frame lines are admitted only inside `after`",
         ),
         (
-            "always \"p\"\n  expect state n.field whole\n",
+            "always \"p\"\n  expect state desk.n.field whole\n",
             2,
-            "a property names a state or a derive by its bare name; fields are stage 2",
+            "Name a state or derive",
         ),
         (
             "always \"p\"\n  expect state n[0] whole\n",
             2,
-            "fields are stage 2",
+            "Name a state or derive",
         ),
         (
             "always \"p\"\n  expect state n approximately 1\n",
@@ -507,4 +507,17 @@ fn forget_unknown_state_names_both_kinds_of_kept_state() {
         "{}",
         err.message
     );
+}
+
+#[test]
+fn a_property_names_the_root_stores_state_and_writes() {
+    let source = "store Desk:\n  state order = 0\n  action next:\n    order = order + 1\ncomponent App:\n  store desk = Desk()\n  view:\n    button desk.order.toString() press=desk.next\n";
+    let app = Folder::app(&[("app.contract", source)]);
+    let tests = "always \"order number\"\n  expect state desk.order whole\nafter \"desk.next\" \"one order\"\n  expect state desk.order == old + 1\n  only writes desk.order\n";
+    let formatted = contract_syntax::fmt::format(tests).unwrap();
+    let props = contract::properties(&formatted).unwrap();
+    contract::check_properties_path(&app, &props).unwrap();
+    let unknown = contract::properties(&tests.replace("desk.order", "desk.missing")).unwrap();
+    let errors = contract::check_properties_path(&app, &unknown).unwrap_err();
+    assert!(errors[0].message.contains("desk.missing"));
 }

@@ -75,7 +75,7 @@ fn check_scoped(
     };
     let key = contract_key(path);
     let mut errors = match load_in_app(cx, &key, text) {
-        Some(Ok(())) => {
+        Some(Ok(_)) => {
             let raw = parse_source_partial_raw(text, 0);
             return check(&raw.map_err(|mut partial| partial.errors.swap_remove(0))?);
         }
@@ -96,12 +96,13 @@ fn check_scoped(
 }
 
 /// Load the app around the file `key` with `text` in its place. `None` if there
-/// is no such app, or it does not use the file.
-fn load_in_app(
+/// is no such app, or it does not use the file. The number is the source id of
+/// the file in the app.
+pub(crate) fn load_in_app(
     cx: &mut CompileCx<'_>,
     key: &Path,
     text: &str,
-) -> Option<Result<(), Vec<CompileError>>> {
+) -> Option<Result<(File, u32), Vec<CompileError>>> {
     let app = (key.ancestors().skip(1))
         .map(|dir| dir.join("app.contract"))
         .find(|app| cx.held_contract_text(app).is_some() || app.is_file())
@@ -111,7 +112,7 @@ fn load_in_app(
     cx.contract_overlays.insert(key.into(), text.into());
     let mut refused = sources::Refused::default();
     let (loaded, sources) =
-        sources::load_partial_with_sources(cx, &app, &entry.text, root, &mut refused);
-    let used = sources.digested().any(|(path, _)| path == key);
-    used.then(|| refused.join(loaded).map(|_| ()))
+        sources::load_partial_with_sources(cx, &app, &entry.text, root, &mut refused, None);
+    let id = sources.paths().iter().position(|path| path == key)?;
+    Some(refused.join(loaded).map(|file| (file, id as u32)))
 }

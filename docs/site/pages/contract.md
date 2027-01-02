@@ -1086,6 +1086,20 @@ component Order:
     basket: Basket
   view:
     input value=basket.note input=basket.write aria-label="Note for the kitchen"
+
+preview "Kitchen note":
+  provide:
+    basket = Basket("Guest")
+  Order()
+```
+
+To preview a component that only reads the store, make an instance under the preview’s `provide:`. Here `Order` gets a basket of its own, including the `write` action. The preview adds nothing to the app’s plan.
+
+In a test file, a property can name a member of a store that the root owns. For example, this property checks that editing the note leaves the dishes alone.
+
+```text
+after "basket.write" "Only the note changes"
+  only writes basket.note
 ```
 
 A store on a route's screen lasts as long as the visit. Each visit has its own, and Back shows it as it was. Its arguments can read the route's parameters:
@@ -1093,6 +1107,8 @@ A store on a route's screen lasts as long as the visit. Each visit has its own, 
 ```contract
 source getNote(id: string) -> string:
   url "https://notes.example/{id}"
+source backup(id: string) -> string:
+  url "https://notes.example/backup/{id}"
 source putNote(id: string, text: string) -> string:
   method "POST"
   url "https://notes.example/{id}"
@@ -1100,7 +1116,7 @@ source putNote(id: string, text: string) -> string:
 
 store NoteDesk(id: string):
   state draft = ""
-  resource note = getNote(id) as shape string
+  resource note = getNote(id) as shape string else backup(id)
   mutation saved as shape string refreshes note
   action edit(value: string):
     draft = value
@@ -1136,6 +1152,8 @@ component Editor:
       input value=desk.draft input=desk.edit aria-label="Note"
       button "Save" press=desk.save disabled=pending(desk.saved)
 ```
+
+Both sources read the same route parameter. The editor shows the answer from `backup(id)` until `getNote(id)` answers.
 
 Any other component can own a store too. The store lasts as long as that component, so a row of a list keeps its own under its key when the list changes order, and the store ends with the row. A `task` in a store ends at the same time. A store can own another store for its own use, or take one from a component above its owner with `inject:`. Here each row has a timer, and every timer adds to the total in the root:
 

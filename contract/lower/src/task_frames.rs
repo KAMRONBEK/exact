@@ -8,13 +8,22 @@ pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerEr
     let refusal = |c: &Component| {
         let &span = uses.get(&c.name)?;
         let steps = c.frame_task_steps();
+        let name = c.declared_name();
+        let timer = c
+            .tasks
+            .iter()
+            .find(|t| !t.options.is_empty())
+            .unwrap_or(&c.tasks[0]);
+        let task = &timer.name;
         if !steps.is_empty() {
+            let rule = format!("`{name}` owns task `{task}`. To run tasks in this call, {steps}.");
             return Some(LowerError {
                 id: "syntax-child-request-place",
-                message: format!(
-                    "`{}` owns task `{}`. To run tasks in this call, {steps}. Otherwise move the task to the parent and pass the value as a prop.",
-                    c.declared_name(),
-                    c.tasks[0].name
+                message: file.misplaced(
+                    c,
+                    task,
+                    rule,
+                    " Otherwise move the task to the parent and pass the value as a prop.",
                 ),
                 span,
             });
@@ -26,7 +35,6 @@ pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerEr
         } else {
             "Move"
         };
-        let (name, task) = (c.declared_name(), &c.tasks[0].name);
         let rule = format!("`{name}` owns task `{task}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.");
         Some(LowerError {
             id: "syntax-child-request-place",

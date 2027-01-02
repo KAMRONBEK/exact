@@ -79,6 +79,25 @@ pub struct StoreUse {
     pub span: Span,
 }
 
+/// In a preview, `provide: desk = Desk("sample")` makes the preview root the owner.
+pub fn preview_store(file: &File, binding: &Binding) -> Option<StoreUse> {
+    let Expr::Call(name, args, named) = &binding.expr else {
+        return None;
+    };
+    let mut declarations = file.stores().iter().chain(&file.components);
+    declarations
+        .any(|c| c.stores.declared && &c.name == name)
+        .then(|| StoreUse {
+            alias: binding.name.clone(),
+            store: name.clone(),
+            args: args.to_vec(),
+            at: Splice::default(),
+            below: 0,
+            named: *named,
+            span: binding.span,
+        })
+}
+
 /// `inject: alias: Name`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Injected {
@@ -441,6 +460,16 @@ pub fn lift(file: &mut File) -> Result<(), SyntaxError> {
         stores.insert(c.name.clone(), members(c));
     }
     check_owners(file, &stores)?;
+    for binding in file.previews().iter().flat_map(|p| &p.provides) {
+        if let Some(used) = preview_store(file, binding) {
+            let store = file
+                .components
+                .iter()
+                .find(|c| c.name == used.store)
+                .unwrap();
+            arguments(&used, store, file)?;
+        }
+    }
     let mut reads = Reads {
         imported: (file.uses.iter())
             .filter_map(|u| u.namespace.clone())

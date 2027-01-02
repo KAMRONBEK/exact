@@ -274,13 +274,19 @@ pub(super) fn subst_resource(r: &ResourceDecl, s: &mut Subst<'_, Expr>) -> Resou
     if each.is_some() {
         s.leave();
     }
-    ResourceDecl {
+    let mut resource = ResourceDecl {
         args,
         pages,
         each,
         gate,
         ..r.clone()
+    };
+    if let Some(p) = &mut resource.placeholder {
+        for arg in &mut p.args {
+            *arg = subst_expr(arg, s);
+        }
     }
+    resource
 }
 
 /// An action moved into another component, with its calls of sibling actions renamed. A

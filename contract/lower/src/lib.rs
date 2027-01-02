@@ -177,7 +177,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::{timer_interval, unowned_schedules};
+pub use timers::{declared_schedules, timer_interval};
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
