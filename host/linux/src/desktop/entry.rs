@@ -493,11 +493,13 @@ pub(super) fn try_headless_background() -> Result<bool, String> {
 mod tests;
 
 pub(super) fn new_window(name: &str) -> gtk4::Window {
-    gtk4::Window::builder()
+    let window = gtk4::Window::builder()
         .title(name)
         .default_width(540)
         .default_height(480)
-        .build()
+        .build();
+    super::clicks::keep(&window);
+    window
 }
 
 // GTK needs the title bar before the window is realized. A later route

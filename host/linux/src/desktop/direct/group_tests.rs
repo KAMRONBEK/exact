@@ -41,9 +41,6 @@ fn keys_move_in_groups_on_wayland() {
     let side = update.nodes.iter().find(|(_, n)| n.label() == Some("Side"));
     let upright = Some(accesskit::Orientation::Vertical);
     assert_eq!(side.unwrap().1.orientation(), upright);
-    let mut links = update.nodes.iter();
-    let link = links.find(|(_, n)| n.label() == Some("Left page"));
-    assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
     window.host.focus(window.find("Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
         let name = if words == "Thick" { "Right" } else { name };
@@ -53,6 +50,12 @@ fn keys_move_in_groups_on_wayland() {
         }
         let focused = window.host.focused;
         assert_eq!(focused, window.find(words), "{name} to {words}, step {at}");
+        // The tree holds what is in view, which the keys scroll to.
+        if words == "Left page" {
+            let tree = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+            let link = tree.nodes.iter().find(|(_, n)| n.label() == Some(words));
+            assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
+        }
     }
 }
 

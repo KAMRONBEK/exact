@@ -247,9 +247,13 @@ fn select_folder() -> Result<Option<PathBuf>, String> {
         .title("Choose a folder for the document library")
         .accept_label("Open Library")
         .build();
-    let selection =
-        glib::MainContext::default().block_on(dialog.select_folder_future(None::<&Window>));
-    match selection {
+    let (send, selection) = futures_channel::oneshot::channel();
+    dialog.select_folder(None::<&Window>, None::<&gtk4::gio::Cancellable>, |answer| {
+        let _ = send.send(answer);
+    });
+    path_bar::keep();
+    let selection = glib::MainContext::default().block_on(selection);
+    match selection.map_err(|e| e.to_string())? {
         Ok(folder) => folder
             .path()
             .map(Some)

@@ -34,7 +34,8 @@ impl Frame {
 #[derive(Default)]
 pub(super) struct FrameData {
     leaves: Cell<bool>,
-    /// The last Tab that the page got. It can leave the page later, without a key.
+    /// The last Tab that the page got. The page answers later that the focus leaves it, and can
+    /// have got other keys by then.
     key: RefCell<Option<Event>>,
 }
 
@@ -69,7 +70,11 @@ impl WidgetImpl for FrameData {
         if self.leaves.replace(true) {
             return false;
         }
-        let key = self.key.take();
+        let tab = matches!(
+            direction,
+            DirectionType::TabForward | DirectionType::TabBackward
+        );
+        let key = self.key.take().filter(|_| tab);
         window.emit_by_name::<()>("move-focus", &[&direction]);
         self.leaves.set(false);
         // Another page needs the key to reach its first or last field.
@@ -92,10 +97,10 @@ fn page(window: &Window) -> Option<Widget> {
     GtkWindowExt::focus(window).filter(|w| w.parent().is_some_and(|w| w.is::<Frame>()))
 }
 
-/// Keep the key that `page` gets.
-fn keep(page: &Widget, key: Option<Event>) {
-    if let Some(frame) = page.parent().and_downcast::<Frame>() {
-        frame.imp().key.replace(key);
+/// Keep the Tab that `page` gets.
+fn keep(page: &Widget, tab: Option<Event>) {
+    if let Some((frame, tab)) = page.parent().and_downcast::<Frame>().zip(tab) {
+        frame.imp().key.replace(Some(tab));
     }
 }
 
@@ -124,8 +129,9 @@ pub(super) fn traversal(window: &Window) {
         keys.connect_key_pressed(|keys, key, _, modifiers| {
             let window = keys.widget().and_then(|w| w.root().and_downcast());
             if let Some(page) = window.as_ref().and_then(page) {
-                let tab = direction(key, modifiers).and(keys.current_event());
-                keep(&page, tab);
+                // WebKit also moves the focus while Alt is down.
+                let tab = direction(key, modifiers - ModifierType::ALT_MASK);
+                keep(&page, tab.and(keys.current_event()));
             }
             glib::Propagation::Proceed
         });

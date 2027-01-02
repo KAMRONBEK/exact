@@ -214,6 +214,8 @@ struct Rows {
     contains: Cell<bool>,
     /// How far the control layer is moved along that axis.
     shift: Cell<i32>,
+    /// How far measured rows have moved the offset along it in all.
+    carried: Cell<f64>,
     /// The list has gone to the end that it opens at.
     opened: Cell<bool>,
     /// Where the content of the last frame ended. GTK has yet to measure the first one.
@@ -708,9 +710,10 @@ impl Scroll {
             let steps = [axis.step_increment(), axis.page_increment()];
             axis.configure(end, axis.lower(), upper, steps[0], steps[1], page);
         } else if moved != 0. || grown != 0. {
-            let start = axis.value() + if leftward { grown - moved } else { moved };
+            let from = axis.value();
+            let start = from + if leftward { grown - moved } else { moved };
             let swipe = &self.swipes[usize::from(!port.across)];
-            swipe.set(swipe.get().map(|from| from + start - axis.value()));
+            swipe.set(swipe.get().map(|at| at + start - from));
             axis.configure(
                 start,
                 axis.lower(),
@@ -719,6 +722,8 @@ impl Scroll {
                 axis.page_increment(),
                 axis.page_size(),
             );
+            let carried = &self.rows.carried;
+            carried.set(carried.get() + axis.value() - from);
         }
         self.rows.place(&axis, &self.document);
         let at = axis.value();
@@ -916,64 +921,144 @@ pub(super) fn retire_press(button: &Widget, parent: &Fixed) {
     }
 }
 
-pub(super) fn watch_caret(field: &Widget, applying: Rc<Cell<bool>>) -> impl Fn(bool) {
-    let weak = field.downgrade();
-    let pending = Rc::new(Cell::new(false));
-    let anchor = Rc::new(RefCell::new(None::<Candidate>));
-    let composing = anchor.clone();
-    let request = move || {
-        let Some(field) = weak.upgrade() else { return };
+/// Shows the caret of a field in the scrollers around it.
+struct Caret {
+    field: glib::WeakRef<Widget>,
+    applying: Rc<Cell<bool>>,
+    /// The next idle, or the one after the next frame, shows the caret.
+    pending: Cell<bool>,
+    /// The field got the focus. GTK itself scrolls to it then.
+    entered: Cell<bool>,
+    /// The scrollers at the request.
+    stood: RefCell<Vec<Stand>>,
+    composing: RefCell<Option<Candidate>>,
+}
+
+/// Where a scroller stands: how far rows that were measured have carried it, and its offsets
+/// without that.
+struct Stand {
+    carried: f64,
+    offsets: [f64; 2],
+}
+
+impl Caret {
+    fn stands(field: &Widget) -> Vec<Stand> {
+        let stand = |layer: Layer| {
+            let port = layer.ancestor(ScrolledWindow::static_type());
+            let port = port.and_downcast::<ScrolledWindow>()?;
+            let rows = &layer.imp().rows;
+            let carried = rows.carried.get();
+            let mut offsets = [port.hadjustment().value(), port.vadjustment().value()];
+            offsets[usize::from(!rows.across.get())] -= carried;
+            Some(Stand { carried, offsets })
+        };
+        layers(field).filter_map(stand).collect()
+    }
+
+    /// Show the caret once the field has `entered` the focus or the caret has moved.
+    fn request(self: &Rc<Self>, entered: bool) {
+        let Some(field) = self.field.upgrade() else {
+            return;
+        };
         // A focus notification can precede the window's change of logical
         // focus. Check the settled owner again before moving any port.
-        if pending.get()
-            || applying.get()
+        if self.applying.get()
             || !(field.is_focus() || field.has_focus())
             || field.ancestor(Layer::static_type()).is_none()
         {
             return;
         }
-        pending.set(true);
-        let pending = pending.clone();
-        let weak = weak.clone();
-        let composing = composing.clone();
-        // GTK can move the insertion mark several times while replacing a
-        // selection. Read its final position after the input signal returns.
-        glib::idle_add_local_once(move || {
-            pending.set(false);
-            if let Some(field) = weak.upgrade().filter(|w| w.is_focus() && w.is_mapped()) {
-                let context = composing
-                    .borrow()
-                    .as_ref()
-                    .and_then(|c| c.context.upgrade());
-                reveal_caret(&field, context.as_ref());
-            }
-        });
-    };
-    let active = anchor.clone();
-    let focus = request.clone();
+        if !entered {
+            self.reveal(&field, false);
+        }
+        self.stood.replace(Self::stands(&field));
+        self.entered.set(entered);
+        if !self.pending.replace(true) {
+            self.wait();
+        }
+    }
+
+    /// GTK can move the insertion mark several times while replacing a selection. Read its final
+    /// position after the input signal returns.
+    fn wait(self: &Rc<Self>) {
+        let caret = self.clone();
+        glib::idle_add_local_once(move || caret.show());
+    }
+
+    fn show(self: &Rc<Self>) {
+        self.pending.set(false);
+        let stood = self.stood.take();
+        let field = self.field.upgrade();
+        let Some(field) = field.filter(|w| w.is_focus() && w.is_mapped()) else {
+            return;
+        };
+        let now = Self::stands(&field);
+        let all = |same: fn(&Stand, &Stand) -> bool| {
+            now.len() == stood.len() && now.iter().zip(&stood).all(|(a, b)| same(a, b))
+        };
+        // A later scroll wins.
+        let near = |a: &Stand, b: &Stand| (0..2).all(|i| (a.offsets[i] - b.offsets[i]).abs() < 0.5);
+        if !self.entered.get() && !all(near) {
+            return;
+        }
+        // GTK has yet to place the rows that were measured.
+        if !all(|a, b| a.carried == b.carried) {
+            self.stood.replace(now);
+            self.pending.set(true);
+            let caret = self.clone();
+            field.add_tick_callback(move |_, _| {
+                caret.wait();
+                glib::ControlFlow::Break
+            });
+            return;
+        }
+        self.reveal(&field, true);
+    }
+
+    fn reveal(&self, field: &Widget, moves: bool) {
+        let composing = self.composing.borrow();
+        let context = composing.as_ref().and_then(|c| c.context.upgrade());
+        reveal_caret(field, context.as_ref(), moves);
+    }
+}
+
+pub(super) fn watch_caret(field: &Widget, applying: Rc<Cell<bool>>) -> impl Fn(bool) {
+    let caret = Rc::new(Caret {
+        field: field.downgrade(),
+        applying,
+        pending: Cell::default(),
+        entered: Cell::default(),
+        stood: RefCell::default(),
+        composing: RefCell::default(),
+    });
+    let focus = caret.clone();
     field.connect_has_focus_notify(move |w| {
-        if w.has_focus() {
-            focus();
-        } else {
-            active.take();
+        if !w.has_focus() {
+            focus.composing.take();
+        } else if !w.is_focus() {
+            // GTK names the new owner after this. A field that is the owner already has the focus
+            // again because its window is active again, which scrolls nothing.
+            focus.request(true);
         }
     });
-    let changed = request.clone();
+    let changed = caret.clone();
     if let Some(text) = field.downcast_ref::<gtk4::Text>() {
-        text.connect_cursor_position_notify(move |_| changed());
+        text.connect_cursor_position_notify(move |_| changed.request(false));
     } else if let Some(view) = field.downcast_ref::<gtk4::TextView>() {
         view.buffer()
-            .connect_cursor_position_notify(move |_| changed());
+            .connect_cursor_position_notify(move |_| changed.request(false));
     }
-    let field = field.downgrade();
     move |marked| {
         if marked {
-            request();
-            if anchor.borrow().is_none() {
-                anchor.replace(field.upgrade().and_then(|w| Candidate::follow(&w)));
+            caret.request(false);
+            if caret.composing.borrow().is_none() {
+                let field = caret.field.upgrade();
+                caret
+                    .composing
+                    .replace(field.and_then(|w| Candidate::follow(&w)));
             }
         } else {
-            anchor.take();
+            caret.composing.take();
         }
     }
 }
@@ -1066,7 +1151,10 @@ fn insertion_line(view: &gtk4::TextView) -> (i32, i32, i32) {
     (x, y, rect.height())
 }
 
-fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
+/// Show the caret of a field. Without `moves` the scrollers stay, and this only ends what moves
+/// them by itself: GTK's own animation, and a glide or a fling that has the caret out of view. A
+/// scroller that moves after that got a later scroll.
+fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>, moves: bool) {
     let mut marked = None;
     let area = if let Some(text) = field.downcast_ref::<gtk4::Text>() {
         let start = text.position() as usize;
@@ -1096,7 +1184,7 @@ fn reveal_caret(field: &Widget, context: Option<&gtk4::IMContext>) {
     } else {
         return;
     };
-    reveal_area(field, area, marked);
+    reveal_area(field, area, marked, moves);
 }
 
 pub(super) fn reveal_keyboard_focus(window: &Window) {
@@ -1117,12 +1205,12 @@ pub(super) fn reveal_keyboard_focus(window: &Window) {
             return;
         };
         if let Some(bounds) = widget.compute_bounds(&widget) {
-            reveal_area(&widget, bounds, None);
+            reveal_area(&widget, bounds, None, true);
         }
     });
 }
 
-fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>) {
+fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>, moves: bool) {
     let at = area.top_left();
     let height = area.height();
     let mut child = field.clone();
@@ -1148,11 +1236,11 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
         let (Some(horizontal), Some(vertical)) = (port.hadjustment(), port.vadjustment()) else {
             return;
         };
-        fit(&port, &vertical, y - inset, y + height);
+        fit(&port, &vertical, y - inset, y + height, moves);
         let left = x - at.x();
         let width = field.width() as f32;
         if f64::from(width) <= horizontal.page_size() {
-            fit(&port, &horizontal, left, left + width);
+            fit(&port, &horizontal, left, left + width, moves);
         } else {
             // Leave room on both sides of the caret at fractional scales.
             let page = horizontal.page_size() as f32;
@@ -1161,7 +1249,7 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
                 .filter(|(a, b)| b - a + 1. <= page)
                 .unwrap_or((x, x));
             let pad = ((page - (b - a) - 1.) / 2.).clamp(0., 8.);
-            fit(&port, &horizontal, a - pad, b + 1. + pad);
+            fit(&port, &horizontal, a - pad, b + 1. + pad, moves);
         }
 
         // An adjustment can change before GTK allocates the new frame.
@@ -1175,7 +1263,7 @@ fn reveal_area(field: &Widget, area: graphene::Rect, marked: Option<(f32, f32)>)
     }
 }
 
-fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
+fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32, moves: bool) {
     let scroll = axis.value();
     let next = scroll
         .min(f64::from(start).floor())
@@ -1185,7 +1273,7 @@ fn fit(port: &Viewport, axis: &Adjustment, start: f32, end: f32) {
     }
     // GTK can be animating a wide field towards its far edge.
     // Setting even the current value cancels that pending move.
-    axis.set_value(next);
+    axis.set_value(if moves { next } else { scroll });
 }
 
 /// The adjustment data that holds the tick callback of its last glide.
@@ -1354,19 +1442,13 @@ fn glide(port: &Viewport, axis: &Adjustment, to: f64) {
 }
 
 pub(super) fn reveal(widget: &Widget, focus: bool) {
+    // A text area's scroll container can take focus from its editor.
+    let area = native::editor(widget).map(Widget::from);
+    let text = || Some(widget.downcast_ref::<gtk4::Entry>()?.delegate()?.into());
+    let field: Option<Widget> = area.clone().or_else(text).filter(|_| focus);
     // Asking an already focused entry for focus selects its entire value.
-    if focus
-        && !widget
-            .downcast_ref::<gtk4::Entry>()
-            .and_then(|entry| entry.delegate())
-            .is_some_and(|text| text.is_focus())
-    {
-        // A text area's scroll container can take focus from its editor.
-        if let Some(view) = native::editor(widget) {
-            view.grab_focus();
-        } else {
-            widget.grab_focus();
-        }
+    if focus && (area.is_some() || !field.as_ref().is_some_and(|text| text.is_focus())) {
+        area.as_ref().unwrap_or(widget).grab_focus();
     }
     let mut child = widget.clone();
     let mut next = child.parent();
@@ -1402,5 +1484,10 @@ pub(super) fn reveal(widget: &Widget, focus: bool) {
             }
         }
         child = port.upcast();
+    }
+    // Clear the boxes that stay in place over the scroller. `Caret` does so when the window is
+    // active, but this window can become active after later scrolls.
+    if let Some(field) = field.filter(|field| field.is_focus()) {
+        reveal_caret(&field, None, true);
     }
 }

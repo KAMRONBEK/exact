@@ -1258,10 +1258,12 @@ fn seeded_text_color_passes_through_the_colors_between() {
     stage.at(5.);
     assert_eq!(stage.ink().to_be_bytes(), rest);
     stage.at(5.5);
-    let [red, green, ..] = stage.ink().to_be_bytes();
+    // The theme's own text can be black.
+    let half = [(rest[0] as i32 + 0xff) / 2, rest[1] as i32 / 2];
+    let [red, green, ..] = stage.ink().to_be_bytes().map(i32::from);
     assert!(
-        red > rest[0] && red < 0xff && green < rest[1],
-        "{red:x} {green:x}"
+        red.abs_diff(half[0]) <= 1 && green.abs_diff(half[1]) <= 1,
+        "{red:x} {green:x} for {half:x?}"
     );
     drop(stage);
 

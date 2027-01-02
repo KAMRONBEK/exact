@@ -674,10 +674,9 @@ fn a_page_that_leaves_says_so_with_its_request() {
     assert!(host.take_close());
 }
 
-#[test]
+#[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn a_window_that_leaves_does_not_answer_its_own_request_on_a_display() {
-    gtk4::init().unwrap();
     let (updates, _events) = unbounded();
     let entry = |id| Entry::new("Notes", port_at(id, "/notes/3", updates.clone())).0;
     let asks = |live: &BTreeMap<u64, Entry>, leaves| {

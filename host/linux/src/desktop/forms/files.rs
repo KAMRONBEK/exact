@@ -721,6 +721,7 @@ impl Chooser {
         // parent and the dialog without a check that they are still there. So get the answer now,
         // and let nothing stop the dialog before GTK has handled it.
         WidgetExt::display(parent).sync();
+        path_bar::keep();
         glib::idle_add_local_full(glib::Priority::LOW, move || {
             let stop = stop.clone();
             // The session worker can cancel too.
