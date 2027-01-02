@@ -46,7 +46,9 @@ pub(super) struct Drawn {
     reads_parent: bool,
     nodes: Vec<Node>,
     tags: u32,
-    names: u32,
+    /// How many numbers of names came before this draw, whose own are `names` more.
+    pub(super) named_from: u32,
+    pub(super) names: u32,
     sites: usize,
     /// The instances that this draw made.
     pub(super) instances: Range<usize>,
@@ -366,6 +368,7 @@ impl Ctx<'_> {
             reads_parent: draw.reads_parent,
             nodes: nodes.to_vec(),
             tags: self.next_tag - draw.tags,
+            named_from: draw.names,
             names: *self.counter - draw.names,
             sites: self.sites - draw.sites,
             instances,

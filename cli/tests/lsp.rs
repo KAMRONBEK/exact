@@ -388,6 +388,117 @@ fn a_store_keeps_apart_its_parameter_and_the_argument_of_its_owner() {
     editor.quit();
 }
 
+/// A parameter of a store can stand in every expression, and as a bare name only after `refreshes`.
+/// Each such place is renamed with it. Any other bare name is refused.
+#[test]
+fn a_parameter_of_a_store_is_renamed_wherever_it_stands() {
+    let app = |members: &str| {
+        format!("source load(n: number) -> string:\n  url \"https://a.example/{{n}}\"\nsource save(n: number) -> string:\n  method \"POST\"\n  url \"https://a.example/{{n}}\"\n\ncomponent App:\n  resource other = load(1) as shape string else empty()\n  store desk = Desk(other)\n  view:\n    text other\n\nstore Inner(first: string):\n  mutation kept as shape string refreshes first\n  action go:\n    send kept = save(1)\n\nstore Desk(order: string):\n  state n = 0\n  mutation sent as shape string\n  action go:\n    n = n + 1\n{members}")
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("app.contract");
+    let mut editor = Editor::start(json!({}), json!([]));
+    for (version, members) in [
+        "  mutation again as shape string refreshes order\n",
+        "  mutation again as shape string refreshes order, mine\n  resource mine = load(2) as shape string else empty()\n",
+        "  store inner = Inner(order)\n  action run:\n    inner.go()\n",
+        "  task t when order != \"\":\n    after(1, go)\n",
+        "  task t key=order:\n    change(go)\n",
+        "  resource mine = load(order.length) when order != \"\" as shape string else empty()\n",
+        "  action run:\n    requires order != \"\"\n    send sent = save(order.length)\n",
+    ]
+    .iter()
+    .enumerate()
+    {
+        let source = app(members);
+        std::fs::write(&path, &source).unwrap();
+        editor.edit(&uri(&path), version as i32 + 1, &source);
+        assert_eq!(
+            editor.diagnostics(&uri(&path))["diagnostics"],
+            json!([]),
+            "{members}"
+        );
+        let at = |line: &str| source.lines().position(|l| l.starts_with(line)).unwrap();
+        for (line, character, old, new) in [
+            (at("store Desk("), 11, "order", "ticket"),
+            (at("  resource other"), 11, "other", "latest"),
+            (at("store Inner("), 12, "first", "start"),
+        ] {
+            let edits = editor.request(
+                "textDocument/rename",
+                json!({"textDocument":{"uri":uri(&path)},"position":{"line":line,"character":character},"newName":new}),
+            );
+            apply_rename(&edits, &path, &source, old, new);
+            contract::compile_path(&path).unwrap_or_else(|e| panic!("{members}{old}: {e}"));
+        }
+    }
+    for line in [
+        "  action run:\n    refresh order\n",
+        "  action run:\n    retry order\n",
+        "  action run:\n    more order\n",
+        "  action run:\n    forget order\n",
+        "  action run:\n    order = \"a\"\n",
+        "  action run:\n    send order = save(1)\n",
+        "  mutation again as shape string then order\n",
+        "  task t mount:\n    after(1, order)\n",
+        "  provide:\n    order\n",
+    ] {
+        let accepted = contract::compile(&app(line)).is_ok();
+        assert!(!accepted, "{line}");
+    }
+    editor.quit();
+}
+
+#[test]
+fn a_store_inside_another_store_is_renamed_with_its_parameter() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path().join("app.contract");
+    let source = r#"store Session:
+  state beats = 0
+  action beat(by: number):
+    beats = beats + by
+store Clock(step: number):
+  inject:
+    session: Session
+  action tick:
+    session.beat(step)
+  task run mount:
+    every(1000, tick)
+
+store Desk:
+  store clock = Clock(2)
+
+component App:
+  store session = Session()
+  provide:
+    session
+  view:
+    Board()
+
+component Board:
+  store desk = Desk()
+  view:
+    text "Board"
+"#;
+    let mut editor = Editor::start(json!({}), json!([]));
+    std::fs::write(&app, source).unwrap();
+    editor.edit(&uri(&app), 1, source);
+    assert_eq!(editor.diagnostics(&uri(&app))["diagnostics"], json!([]));
+    for (line, character, old, new) in [
+        (6, 13, "Session", "Account"),
+        (13, 17, "Clock", "Timer"),
+        (8, 18, "step", "pace"),
+    ] {
+        let edits = editor.request(
+            "textDocument/rename",
+            json!({"textDocument":{"uri":uri(&app)},"position":{"line":line,"character":character},"newName":new}),
+        );
+        apply_rename(&edits, &app, source, old, new);
+        contract::compile_path(&app).unwrap();
+    }
+    editor.quit();
+}
+
 fn apply_rename(edits: &Value, file: &Path, src: &str, old: &str, new: &str) {
     let changes = edits["changes"][uri(file)]
         .as_array()

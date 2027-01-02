@@ -261,6 +261,17 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
             related: Vec::new(),
         });
     }
+    // In the copy that an owner has of a store, a name that the store does not declare would be
+    // the owner's.
+    let before = errors.len();
+    for (store, ct) in types.called_stores.iter().zip(&types.stores) {
+        errors.extend(check_tasks(store));
+        errors.extend(check_mutation_continuations(store, ct));
+        errors.extend(sends::check(store));
+    }
+    if errors.len() > before {
+        return Err(errors);
+    }
     // Check timer targets against the actions declared in the same component.
     // Gates and keys see the expanded root so they include the caller's props.
     for (ci, c) in file.components.iter().enumerate() {
@@ -282,10 +293,6 @@ pub fn check_all(checked: &Checked<'_>) -> Result<Analysis, Vec<AnalyzeError>> {
             shapes: &types.shapes,
         };
         errors.extend(check_view(&c.view, &scope, &view));
-    }
-    for (at, store) in file.unowned_stores() {
-        errors.extend(check_mutation_continuations(store, &types.stores[at]));
-        errors.extend(sends::check(store));
     }
     let nodes = &expanded.root.view;
     let repeated = Node::repeated_lists(nodes, expanded.repeats);

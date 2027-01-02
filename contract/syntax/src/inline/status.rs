@@ -54,14 +54,18 @@ pub(super) fn owned(resources: &mut subst::Resources, c: &Component, root: bool)
         return;
     };
     for r in &c.resources {
-        let name = r.name.strip_suffix("@first").unwrap_or(&r.name);
         let target = if !root && reads_device(r) {
             hoisted(&c.name, &r.name)
         } else {
             resources.names.get(&r.name).unwrap_or(&r.name).clone()
         };
         let key = resources.visits.get(&r.name).cloned();
-        inputs.insert(name.into(), Request::Read(target, key));
+        let request = Request::Read(target, key);
+        if let Some(name) = r.name.strip_suffix("@first") {
+            inputs.insert(name.into(), request.clone());
+        }
+        // A reader of a store refreshes the first of two sources by its own name.
+        inputs.insert(r.name.clone(), request);
     }
 }
 

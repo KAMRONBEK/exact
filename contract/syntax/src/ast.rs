@@ -250,7 +250,7 @@ impl File {
     pub fn unknown_component_message(&self, name: &str) -> String {
         if self.stores().iter().any(|c| c.name == name) {
             let name = self.store_name(name);
-            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in the root or in a route's screen, and read its members in a component");
+            return format!("`{name}` is a store, which shows nothing. Write `store alias = {name}(…)` in a component, and read its members there or below it with `inject:`");
         }
         let names = self
             .components

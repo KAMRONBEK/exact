@@ -567,6 +567,9 @@ impl<'a> Ctx<'a> {
         for at in drawn.instances.clone() {
             let mut instance = self.instances[at].clone();
             instance.parent = instance.parent.map(here);
+            if instance.number > 0 {
+                instance.number += *self.counter - drawn.names - drawn.named_from;
+            }
             if let Some(span) = span.filter(|_| at == start) {
                 instance.parent = Some(self.instance);
                 instance.call = span;

@@ -501,7 +501,7 @@ pub(crate) fn compile_file_lowered<'a>(
     finalize_account: Option<&'a mut FinalizeAccount<'a>>,
 ) -> Result<(LoweredPlan, Option<contract_lower::Sites>), Vec<CompileError>> {
     let mut cx = CompileCx::empty();
-    compile_file_lowered_with_holes(
+    let mut result = compile_file_lowered_with_holes(
         &mut cx,
         file,
         assets,
@@ -513,7 +513,13 @@ pub(crate) fn compile_file_lowered<'a>(
         (None, false),
         BTreeMap::new(),
         None,
-    )
+    );
+    // A file with a path gets these where its errors are resolved.
+    if let Err(all) = &mut result {
+        let lines = crate::store_lines::StoreLines::of(file);
+        all.iter_mut().for_each(|e| lines.add_to(e));
+    }
+    result
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -889,7 +895,9 @@ fn compile_file_as_shared<'a>(
                 }
                 // A component nothing uses is not lowered; its literal values
                 // are checked as the lint checks them (LLP 1156.005 D3).
-                let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));
+                let mut unused =
+                    contract_lower::lint_unused_with_views(file, Some(&declared_views));
+                unused.extend(contract_lower::unowned_schedules(file));
                 match unused.is_empty() {
                     true => Ok(built),
                     false => Err(each(unused)),

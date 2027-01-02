@@ -651,6 +651,8 @@ pub struct Types {
     pub components: Vec<ComponentTypes>,
     /// Per store, in the order of [`File::stores`].
     pub stores: Vec<ComponentTypes>,
+    /// The stores themselves as they were checked, each call of an own action expanded.
+    pub called_stores: Vec<Component>,
 }
 
 impl Types {
@@ -1139,6 +1141,7 @@ fn check_with_sites(
         shapes,
         components: Vec::new(),
         stores: Vec::new(),
+        called_stores: Vec::new(),
     };
     let root = &file.components[0];
     // The root's entry stands in until the root itself is checked.
@@ -1189,7 +1192,7 @@ fn check_with_sites(
     let Some(stores) = stores::check(file, &mut types, &mut sink) else {
         return (Err(sink.errors), sink.holes);
     };
-    types.stores = stores;
+    (types.called_stores, types.stores) = stores.into_iter().unzip();
     for a in &ambiguous {
         sink.push(TypeError::new(
             contract_syntax::inline::calls::Ambiguous::ID,
@@ -1290,7 +1293,7 @@ fn check_with_sites(
         }
     }
     sink.surfaces = capture_sites.then(BTreeMap::new);
-    for e in tasks::starts_from_request(&called.components, &expanded) {
+    for e in tasks::starts_from_request(&called, &expanded) {
         sink.push(e);
     }
     // A comparison in the expanded root is judged where it was written.
@@ -1336,7 +1339,7 @@ fn check_with_sites(
         )
     } else {
         let mut errors = uses::prefer_call_sites(sink.errors, independent, file, &types, &expanded);
-        stores::caused_by_arguments(file, &mut errors);
+        stores::caused_by_arguments(file, file.components.iter(), &mut errors);
         for e in &mut errors {
             records::nominal(e, &types.shapes, file);
         }

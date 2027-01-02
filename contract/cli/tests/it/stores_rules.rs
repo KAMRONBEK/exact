@@ -173,28 +173,6 @@ fn a_source_text_reads_the_built_in_calls_of_a_store_without_an_owner() {
     }
 }
 
-/// A mutation that refreshes what it is given does not reach into a store either.
-#[test]
-fn a_resource_of_a_store_is_not_refreshed_through_an_input() {
-    let app = |owned: &str, given: &str, editor: &str| {
-        contract::compile(&format!("source load() -> string:\n  url \"https://a.example/notes\"\nsource save() -> string:\n  method \"POST\"\n  url \"https://a.example/save\"\n\nstore Desk:\n  resource order = load() as shape string else empty()\n\ncomponent App:\n{owned}  provide:\n    entries = {given}\n  view:\n    Editor{}\n\n{editor}  mutation saved as shape string refreshes entries\n  action go:\n    send saved = save()\n  view:\n    button entries press=go\n",
-            if editor.contains("inject") { "()".to_owned() } else { format!("(entries={given})") }))
-    };
-    let order = "  resource order = load() as shape string else empty()\n";
-    for editor in [
-        "component Editor:\n  inject:\n    entries: string\n",
-        "component Editor(entries: string):\n",
-    ] {
-        app(order, "order", editor).unwrap_or_else(|e| panic!("{editor}: {e}"));
-        let error = app("  store desk = Desk()\n", "desk.order", editor).expect_err(editor);
-        assert_eq!(error.id, "syntax-store-access", "{editor}: {error}");
-        assert!(
-            error.message.contains("only the store's own actions"),
-            "{error}"
-        );
-    }
-}
-
 struct Empty;
 
 impl DataSource for Empty {

@@ -320,6 +320,33 @@ fn a_forgotten_value_is_the_initial_one_in_every_window_and_stays_out_of_the_sto
     assert_eq!(store.text("draft"), "B");
 }
 
+/// A store in the root keeps its state under the name that readers use.
+#[test]
+fn a_store_gets_its_persisted_state_back() {
+    let plan = contract::compile(
+        r#"store Desk:
+  state draft = "" persist
+  action write(value: string):
+    draft = value
+component App:
+  store desk = Desk()
+  view:
+    column:
+      text desk.draft testId="saved"
+      button "Write" testId="write" press=desk.write("no salt")
+"#,
+    )
+    .unwrap();
+    let store = Arc::new(Store::default());
+    let open = || Window::open(&ExactApp::new(plan.clone()), &store, 1);
+    let mut first = open();
+    assert_eq!(first.saved(), "");
+    first.press("write");
+    assert_eq!(store.text("desk.draft"), "no salt");
+    drop(first);
+    assert_eq!(open().saved(), "no salt");
+}
+
 #[test]
 fn a_refused_turn_keeps_the_local_draft_until_the_next_save() {
     let plan = contract::compile(

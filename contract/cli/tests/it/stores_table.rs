@@ -2,6 +2,7 @@
 //! make the same plan, or the same diagnostic at the matching line (LLP 1035.005.004 D2).
 
 use crate::folder::Folder;
+use crate::stores_within::assert_store_line;
 use std::path::Path;
 
 /// A kind of member. In each text `§draft` is `desk.draft` with a store and `draft` by hand, and
@@ -11,6 +12,8 @@ use std::path::Path;
 struct Kind {
     name: &'static str,
     members: &'static str,
+    /// Another store, which `members` names.
+    below: &'static str,
     /// What the owner shows.
     owner: &'static str,
     /// What a component below it shows.
@@ -27,6 +30,8 @@ struct Kind {
     /// The call breaks the `where` of a parameter. An inject by hand has no `where`, so there only
     /// the owner refuses the call. A reader of a store refuses it too.
     bounded: bool,
+    /// Only the root can have the member, and by hand a component that nobody shows is refused.
+    kept: bool,
     /// The members without a `where`. Nobody can provide an action by hand whose parameter has
     /// one, so there the store makes the plan that these members make by hand.
     unbounded: Option<&'static str>,
@@ -35,6 +40,7 @@ struct Kind {
 const NOTHING: Kind = Kind {
     name: "",
     members: "",
+    below: "",
     owner: "      text \"x\"\n",
     reader: "      text \"x\"\n",
     injects: &[],
@@ -42,6 +48,7 @@ const NOTHING: Kind = Kind {
     call: "ran = true",
     alike: false,
     bounded: false,
+    kept: false,
     unbounded: None,
 };
 
@@ -51,7 +58,10 @@ const KINDS: &[Kind] = &[
         members: "  state draft = \"\"\n  action edit(value: string):\n    draft = value\n",
         owner: "      text §draft\n      button \"Owner\" press=§edit(\"a\")\n",
         reader: "      input value=§draft input=§edit aria-label=\"Draft\"\n",
-        injects: &[("draft", "string", "draft"), ("edit", "action(string)", "edit")],
+        injects: &[
+            ("draft", "string", "draft"),
+            ("edit", "action(string)", "edit"),
+        ],
         when: "§draft != \"\"",
         call: "§edit(\"b\")",
         ..NOTHING
@@ -141,7 +151,10 @@ const KINDS: &[Kind] = &[
         members: "  resource order = getOrder(\"7\") when visitVisible() as shape Order else empty()\n",
         owner: "      text §order.title\n",
         reader: "      text §order.title\n      if {pending(desk.order)|waits}:\n        text \"Wait\"\n",
-        injects: &[("order", "Order", "order"), ("waits", "bool", "pending(order)")],
+        injects: &[
+            ("order", "Order", "order"),
+            ("waits", "bool", "pending(order)"),
+        ],
         when: "§order.title != \"\"",
         ..NOTHING
     },
@@ -178,7 +191,10 @@ const KINDS: &[Kind] = &[
         members: "  state draft = \"\"\n  mutation saved as shape Saved\n  action save:\n    send saved = saveOrder(\"7\", draft)\n",
         owner: "      if pending(§saved):\n        text \"Saving\"\n      if failed(§saved):\n        text (failure(§saved)?.message ?? \"\")\n",
         reader: "      if {pending(desk.saved)|savedPending}:\n        text \"Saving\"\n      button \"Save\" press=§save\n",
-        injects: &[("save", "action()", "save"), ("savedPending", "bool", "pending(saved)")],
+        injects: &[
+            ("save", "action()", "save"),
+            ("savedPending", "bool", "pending(saved)"),
+        ],
         when: "§draft != \"\"",
         call: "§save()",
         ..NOTHING
@@ -198,7 +214,10 @@ const KINDS: &[Kind] = &[
         members: "  state ~focus = \"\"\n  action go(value: string):\n    ~focus = value\n    focus(\"field\")\n",
         owner: "      text §~focus\n      input value=\"\" id=\"field\" aria-label=\"Field\"\n",
         reader: "      text §~focus\n      button \"Go\" press=§go(\"a\")\n",
-        injects: &[("heldfocus", "string", "heldfocus"), ("go", "action(string)", "go")],
+        injects: &[
+            ("heldfocus", "string", "heldfocus"),
+            ("go", "action(string)", "go"),
+        ],
         when: "§~focus != \"\"",
         call: "§go(\"b\")",
         ..NOTHING
@@ -242,6 +261,108 @@ const KINDS: &[Kind] = &[
         when: "§draft != \"\"",
         ..NOTHING
     },
+    Kind {
+        name: "task",
+        members: "  state beats = 0\n  derive quick = beats < 3\n  action beat:\n    beats = beats + 1\n  task clock mount:\n    every(1s, beat)\n  task late when quick key=beats:\n    after(beats * 100, beat)\n",
+        owner: "      text `${§beats}`\n",
+        reader: "      button `${§beats}` press=§beat\n",
+        injects: &[("beats", "number", "beats"), ("beat", "action()", "beat")],
+        when: "§beats > 1",
+        call: "§beat()",
+        ..NOTHING
+    },
+    Kind {
+        name: "task beside a request",
+        members: "  state beats = 0\n  resource order = getOrder(\"7\") as shape Order else empty()\n  action beat:\n    beats = beats + 1\n    refresh order\n  task clock when beats < 9 && !pending(order):\n    after(1s, beat)\n",
+        owner: "      text `${§beats} ${§order.title}`\n",
+        reader: "      text §order.title\n",
+        injects: &[("beat", "action()", "beat"), ("order", "Order", "order")],
+        when: "§beats > 1",
+        call: "§beat()",
+        ..NOTHING
+    },
+    Kind {
+        name: "task that stands on the change of a value",
+        members: "  state draft = \"\"\n  state seen = 0\n  action edit(value: string):\n    draft = value\n  action note:\n    seen = seen + 1\n  task look key=draft:\n    change(note)\n",
+        owner: "      text `${§seen}`\n",
+        reader: "      input value=§draft input=§edit aria-label=\"Draft\"\n",
+        injects: &[
+            ("draft", "string", "draft"),
+            ("edit", "action(string)", "edit"),
+        ],
+        when: "§seen > 1",
+        call: "§edit(\"b\")",
+        ..NOTHING
+    },
+    Kind {
+        name: "state that persists",
+        members: "  state draft = \"a\" persist\n  action edit(value: string):\n    draft = value\n  action clear:\n    forget draft\n",
+        owner: "      text §draft\n      button \"Clear\" press=§clear\n",
+        reader: "      input value=§draft input=§edit aria-label=\"Draft\"\n",
+        injects: &[
+            ("draft", "string", "draft"),
+            ("edit", "action(string)", "edit"),
+        ],
+        when: "§draft != \"\"",
+        call: "§clear()",
+        kept: true,
+        ..NOTHING
+    },
+    Kind {
+        name: "state of a window",
+        members: "  state picked: string[] = [] restore\n  action pick(id: string):\n    picked = [id]\n  action clear:\n    forget picked\n",
+        owner: "      text `${§picked.length}`\n",
+        reader: "      button \"Pick\" press=§pick(\"a\")\n",
+        injects: &[("pick", "action(string)", "pick")],
+        when: "§picked.length > 0",
+        call: "§clear()",
+        kept: true,
+        ..NOTHING
+    },
+    Kind {
+        name: "store that owns a store",
+        members: "  state draft = \"a\"\n  {store inner = Inner(draft)|state count: number where 0..10 = 1\n  derive long = draft.length > count\n  resource page = getText(draft) as shape string else empty()\n  mutation stored as shape Saved refreshes page\n  action put(to: number where 0..10):\n    count = to\n  action keep:\n    send stored = saveOrder(\"7\", draft)\n  task beat when long:\n    every(1s, keep)}\n  derive line = `${{inner.count|count}} ${{inner.page|page}}`\n  action go:\n    draft = \"b\"\n    {inner.put(2)|put(2)}\n    {inner.keep()|keep()}\n",
+        below: "store Inner(draft: string):\n  state count: number where 0..10 = 1\n  derive long = draft.length > count\n  resource page = getText(draft) as shape string else empty()\n  mutation stored as shape Saved refreshes page\n  action put(to: number where 0..10):\n    count = to\n  action keep:\n    send stored = saveOrder(\"7\", draft)\n  task beat when long:\n    every(1s, keep)\n",
+        owner: "      text §line\n",
+        reader: "      text §draft\n      button §line press=§go\n",
+        injects: &[
+            ("draft", "string", "draft"),
+            ("line", "string", "line"),
+            ("go", "action()", "go"),
+        ],
+        when: "§draft != \"\"",
+        call: "§go()",
+        ..NOTHING
+    },
+    Kind {
+        name: "call of an inner store outside its where",
+        members: "  {store inner = Inner(\"a\")|state count: number where 0..10 = 1\n  action put(to: number where 0..10):\n    count = to}\n  action go:\n    {inner.put(11)|put(11)}\n",
+        below: "store Inner(draft: string):\n  state count: number where 0..10 = 1\n  action put(to: number where 0..10):\n    count = to\n",
+        ..NOTHING
+    },
+];
+
+/// Where the component with the members stands.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Place {
+    Root,
+    Screen,
+    /// The root draws it.
+    Child,
+    /// The root draws it under an `if`.
+    Arm,
+    /// The root draws one for each key.
+    Row,
+}
+
+/// The uses whose forms can differ with the place, for a component that is no screen.
+const INSIDE: &[Use] = &[
+    Use::Owner,
+    Use::Inject,
+    Use::ReaderCall,
+    Use::Call,
+    Use::Task,
+    Use::Preview,
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -374,8 +495,9 @@ fn form(text: &str, by_hand: bool) -> String {
     out + rest
 }
 
-/// The files of an app whose root or whose screen owns the members.
-fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str, String)> {
+/// The files of an app whose component at `place` owns the members.
+fn app(kind: &Kind, used: Use, place: Place, by_hand: bool) -> Vec<(&'static str, String)> {
+    let screen = place == Place::Screen;
     let arm = matches!(used, Use::OwnerArm | Use::ReaderArm);
     let calls_below = arm || used == Use::ReaderCall;
     let mut injects = kind.injects.to_vec();
@@ -411,7 +533,10 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         }
     };
     let calls = match used {
-        Use::Call => format!("  state ticks = 0\n  state ran = false\n  action run:\n    ticks = ticks + 1\n    {}\n", kind.call),
+        Use::Call => format!(
+            "  state ticks = 0\n  state ran = false\n  action run:\n    ticks = ticks + 1\n    {}\n",
+            kind.call
+        ),
         Use::Task => format!(
             "  state ticks = 0\n  state ran = false\n  task tick when {}:\n    after(1s, run)\n  action run:\n    {}\n",
             kind.when, kind.call
@@ -451,10 +576,9 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
         (Use::Unowned, false) => "component App:\n  view:\n    text \"x\"\n".into(),
         _ => owner,
     };
-    let owner = if screen {
-        owner
-    } else {
-        owner.replace("Screen", "App")
+    let owner = match place {
+        Place::Root => owner.replace("Screen", "App"),
+        _ => owner,
     };
     let inject = match by_hand {
         false => "  inject:\n    desk: Desk\n".to_owned(),
@@ -493,7 +617,7 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
     let reader = if reads { reader } else { String::new() };
     let show = kind.owner.contains("Show(");
     let reader = format!("{reader}\n{}", if show { SHOW } else { "" });
-    let store = format!("store Desk():\n{}", kind.members);
+    let store = format!("store Desk():\n{}\n{}", kind.members, kind.below);
     let store = if by_hand { String::new() } else { store };
     let routes = match (used, screen) {
         (Use::Guard, _) => {
@@ -501,7 +625,9 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
                 "[Item(ready=true)].some(desk => desk.ready) && ({})",
                 kind.when
             );
-            format!("type Item = {{ ready: bool }}\n\nroutes nav:\n  home \"/\" Home\n  far \"/far\" Home\n    when {guard} else redirect home\n")
+            format!(
+                "type Item = {{ ready: bool }}\n\nroutes nav:\n  home \"/\" Home\n  far \"/far\" Home\n    when {guard} else redirect home\n"
+            )
         }
         (_, true) => "routes nav:\n  home \"/\" Home\n  order \"/order\" Screen\n".into(),
         _ => String::new(),
@@ -510,18 +636,26 @@ fn app(kind: &Kind, used: Use, screen: bool, by_hand: bool) -> Vec<(&'static str
     let pages = match (used, screen) {
         (Use::Guard, _) => home.to_owned(),
         (_, true) => format!("component App:\n  view:\n    main:\n      outlet\n\n{home}"),
-        _ => String::new(),
+        _ => match place {
+            Place::Child => "component App:\n  view:\n    column:\n      Screen()\n".into(),
+            Place::Arm => "component App:\n  state open = true\n  action turn:\n    open = !open\n  view:\n    column:\n      button \"Turn\" press=turn\n      if open:\n        Screen()\n".into(),
+            Place::Row => "component App:\n  state ids = [\"a\", \"b\"]\n  action turn:\n    ids = [\"b\", \"a\"]\n  view:\n    column:\n      button \"Turn\" press=turn\n      for id in ids key=id:\n        Screen()\n".into(),
+            _ => String::new(),
+        },
     };
     let owner = match used {
         Use::Guard => format!("{owner}      main:\n        outlet\n"),
         _ => owner,
     };
-    let owner = if screen {
+    let owner = if place != Place::Root {
         format!("{pages}\n{owner}")
     } else {
         format!("{owner}\n{pages}")
     };
-    let shown = if screen { "Screen" } else { "App" };
+    let shown = match place {
+        Place::Root => "App",
+        _ => "Screen",
+    };
     let tail = match used {
         Use::Preview | Use::Previews | Use::Sizing => format!("preview \"Shown\":\n  {shown}()\n"),
         Use::Assert if kind.call == NOTHING.call => {
@@ -592,7 +726,9 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
         .collect();
     let root = Folder::app(&texts);
     let plain = |text: &str| {
-        text.replace("desk.focus", "heldfocus")
+        text.replace("desk.inner.", "")
+            .replace("inner.", "")
+            .replace("desk.focus", "heldfocus")
             .replace("desk.close", "heldclose")
             .replace("desk.load", "heldload")
             .replace("desk.", "")
@@ -600,6 +736,7 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
             .replace("order:pending", "waits")
     };
     let refused = |e: &contract::CompileError| {
+        assert_store_line(&texts, e);
         let of = e.file.as_ref().and_then(|f| f.file_name()?.to_str());
         let (_, text) = files
             .iter()
@@ -647,59 +784,56 @@ fn outcome(files: &[(&'static str, String)], used: Use) -> Result<String, String
     }
 }
 
-/// Every cell whose two forms differ, with the first difference.
-#[test]
-fn a_store_and_its_members_by_hand_are_one_program() {
+/// Every cell of `uses` whose two forms differ, with the first difference.
+fn compare(place: Place, uses: &[Use]) {
     let mut differ = Vec::new();
     let mut refused = Vec::new();
     let mut cells = 0;
     for kind in KINDS {
-        for &used in USES {
-            for screen in [false, true] {
-                // A guard reads the root alone, and what nobody owns stands in neither.
-                if screen && matches!(used, Use::Guard | Use::Unowned) {
-                    continue;
-                }
-                cells += 1;
-                let place = if screen { "screen" } else { "root" };
-                let cell = format!("{}, {used:?}, {place}", kind.name);
-                let [store, mut hand] =
-                    [false, true].map(|by_hand| outcome(&app(kind, used, screen, by_hand), used));
-                // A store that nobody owns leaves nothing in the plan. A component that nobody
-                // shows leaves the name of its read of the page.
-                if used == Use::Unowned && hand.is_ok() {
-                    hand = outcome(&app(&NOTHING, used, screen, true), used);
-                }
-                if let Err(hand) = &hand {
-                    refused.push(format!("{cell}: {hand}"));
-                }
-                if kind.bounded && matches!(used, Use::ReaderCall | Use::ReaderArm) {
-                    let refusal = "type-refinement-violated at `put(11)`".to_owned();
-                    if store != Err(refusal) {
-                        differ.push(format!("{cell}\n    store: {store:.200?}"));
-                    }
-                    continue;
-                }
-                let provided = matches!(used, Use::ReaderCall | Use::OwnerArm | Use::ReaderArm);
-                if let Some(members) = kind.unbounded.filter(|_| provided) {
-                    if hand != Err("type-refinement-unproved at `put`".to_owned()) {
-                        differ.push(format!("{cell}\n    hand: {hand:.200?}"));
-                    }
-                    hand = outcome(&app(&Kind { members, ..*kind }, used, screen, true), used);
-                }
-                let alike = kind.alike && used != Use::Owner && store.is_ok() && hand.is_ok();
-                if store == hand || alike {
-                    continue;
-                }
-                let (Ok(a) | Err(a), Ok(b) | Err(b)) = (&store, &hand);
-                let first = a.lines().zip(b.lines()).find(|(a, b)| a != b);
-                let (a, b) = first.unwrap_or(("(length)", ""));
-                differ.push(format!(
-                    "{cell}\n    store: {}\n    hand:  {}",
-                    a.trim(),
-                    b.trim()
-                ));
+        for &used in uses {
+            cells += 1;
+            let cell = format!("{}, {used:?}, {place:?}", kind.name);
+            let [store, mut hand] =
+                [false, true].map(|by_hand| outcome(&app(kind, used, place, by_hand), used));
+            // A store that nobody owns leaves nothing in the plan. A component that nobody
+            // shows leaves the name of its read of the page. Its state that is kept is refused,
+            // and a store could still have the root as its owner.
+            let placed = kind.kept
+                && hand
+                    .as_ref()
+                    .is_err_and(|e| e.starts_with("type-persist-child"));
+            if used == Use::Unowned && (hand.is_ok() || placed) {
+                hand = outcome(&app(&NOTHING, used, place, true), used);
             }
+            if let Err(hand) = &hand {
+                refused.push(format!("{cell}: {hand}"));
+            }
+            if kind.bounded && matches!(used, Use::ReaderCall | Use::ReaderArm) {
+                let refusal = "type-refinement-violated at `put(11)`".to_owned();
+                if store != Err(refusal) {
+                    differ.push(format!("{cell}\n    store: {store:.200?}"));
+                }
+                continue;
+            }
+            let provided = matches!(used, Use::ReaderCall | Use::OwnerArm | Use::ReaderArm);
+            if let Some(members) = kind.unbounded.filter(|_| provided) {
+                if hand != Err("type-refinement-unproved at `put`".to_owned()) {
+                    differ.push(format!("{cell}\n    hand: {hand:.200?}"));
+                }
+                hand = outcome(&app(&Kind { members, ..*kind }, used, place, true), used);
+            }
+            let alike = kind.alike && used != Use::Owner && store.is_ok() && hand.is_ok();
+            if store == hand || alike {
+                continue;
+            }
+            let (Ok(a) | Err(a), Ok(b) | Err(b)) = (&store, &hand);
+            let first = a.lines().zip(b.lines()).find(|(a, b)| a != b);
+            let (a, b) = first.unwrap_or(("(length)", ""));
+            differ.push(format!(
+                "{cell}\n    store: {}\n    hand:  {}",
+                a.trim(),
+                b.trim()
+            ));
         }
     }
     if std::env::var_os("STORES_TABLE").is_some() {
@@ -711,4 +845,31 @@ fn a_store_and_its_members_by_hand_are_one_program() {
         differ.len(),
         differ.join("\n")
     );
+}
+
+#[test]
+fn a_store_in_the_root_and_its_members_by_hand_are_one_program() {
+    compare(Place::Root, USES);
+}
+
+#[test]
+fn a_store_on_a_screen_and_its_members_by_hand_are_one_program() {
+    // A guard reads the root alone, and what nobody owns stands in neither.
+    let uses = (USES.iter().copied()).filter(|used| !matches!(used, Use::Guard | Use::Unowned));
+    compare(Place::Screen, &uses.collect::<Vec<_>>());
+}
+
+#[test]
+fn a_store_in_a_component_and_its_members_by_hand_are_one_program() {
+    compare(Place::Child, INSIDE);
+}
+
+#[test]
+fn a_store_under_an_if_and_its_members_by_hand_are_one_program() {
+    compare(Place::Arm, INSIDE);
+}
+
+#[test]
+fn a_store_in_a_row_and_its_members_by_hand_are_one_program() {
+    compare(Place::Row, INSIDE);
 }

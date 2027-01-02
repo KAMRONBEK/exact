@@ -748,6 +748,7 @@ impl Sites {
         } else {
             self.instances.push(Instance {
                 component: body.name.clone(),
+                number: 0,
                 parent: None,
                 call: body.span,
                 span: None,
@@ -760,6 +761,7 @@ impl Sites {
                     };
                     Some(Instance {
                         component: name.clone(),
+                        number: 0,
                         parent: Some(base),
                         call: *span,
                         span: capture.then_some(*span),

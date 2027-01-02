@@ -130,6 +130,7 @@ pub(crate) struct Sources {
     /// Each `var()` whose fallback the loader dropped (LLP 1153 D6): one
     /// warning says them.
     pub(crate) var_fallbacks: Vec<(Span, String)>,
+    pub(crate) store_lines: std::sync::Arc<crate::store_lines::StoreLines>,
 }
 
 /// One name a `use` brought: where it is written, and the declaration it
@@ -208,6 +209,7 @@ impl Sources {
         &self.paths[span.source_id as usize]
     }
     pub(crate) fn resolve(&self, mut error: CompileError) -> CompileError {
+        self.store_lines.add_to(&mut error);
         // An error or a related location that already names its file is in no source of this
         // graph, such as a TypeScript module.
         error
@@ -408,6 +410,7 @@ impl Loader<'_, '_> {
             Ok((mut file, mut scopes)) => {
                 contract_syntax::stores::lift(&mut file)
                     .map_err(|e| resolve(&self.sources, vec![e.into()]))?;
+                self.sources.store_lines = Arc::new(crate::store_lines::StoreLines::of(&file));
                 if let Some(tokens) = &self.vars {
                     let inputs = contract_lower::var_tokens::rewrite_inputs(&mut file, tokens);
                     if !inputs.refused.is_empty() {
@@ -887,6 +890,7 @@ impl<'a, 'b> Loader<'a, 'b> {
                 consulted: Vec::new(),
                 motion: Vec::new(),
                 var_fallbacks: Vec::new(),
+                store_lines: Default::default(),
             },
             active: vec![root_key.to_path_buf()],
             units: Vec::new(),

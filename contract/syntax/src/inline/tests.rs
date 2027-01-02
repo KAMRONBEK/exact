@@ -84,30 +84,35 @@ fn call_chain_interner_distinguishes_distinct_ancestries_and_matches_across_reor
     let instances = vec![
         super::Instance {
             component: "App".into(),
+            number: 0,
             parent: None,
             call: Span::point(1, 1),
             span: None,
         },
         super::Instance {
             component: "Outer".into(),
+            number: 1,
             parent: Some(0),
             call: s_a,
             span: None,
         },
         super::Instance {
             component: "Inner".into(),
+            number: 2,
             parent: Some(1),
             call: s_inner,
             span: None,
         },
         super::Instance {
             component: "Outer".into(),
+            number: 3,
             parent: Some(0),
             call: s_b,
             span: None,
         },
         super::Instance {
             component: "Inner".into(),
+            number: 4,
             parent: Some(3),
             call: s_inner,
             span: None,

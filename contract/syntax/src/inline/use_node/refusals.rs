@@ -130,11 +130,15 @@ pub(super) fn refuse_stores<'a>(
         let (alias, name) = (&injected.alias, c.declared_name());
         let store = ctx.file.store_name(&injected.store);
         let why = match found {
-            None => format!("no component above this use provides one. Write `store {alias} = {store}(…)` and `provide: {alias}` in the root or in the screen that should own it"),
+            None => format!("no component above this use provides one. Write `store {alias} = {store}(…)` and `provide: {alias}` in the component above it that should own it"),
             Some(None) => format!("the nearest `provide` of `{alias}` is a value, not a store. Rename one"),
             Some(Some(other)) => format!("the nearest `provide` of `{alias}` is a `{}`. Rename one of the two", ctx.file.store_name(other)),
         };
-        let message = format!("`{name}` injects `{alias}: {store}`, and {why}");
+        let asks = match &injected.via {
+            Some(via) => format!("owns the store `{via}`, which injects"),
+            None => "injects".to_owned(),
+        };
+        let message = format!("`{name}` {asks} `{alias}: {store}`, and {why}");
         ctx.refuse("syntax-store-inject", message, span);
         refused.push(alias.as_str());
     }

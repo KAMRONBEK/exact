@@ -36,6 +36,12 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
     };
     let member =
         |(name, span): &(String, crate::Span)| (names.get(name).unwrap_or(name).clone(), *span);
+    // A parameter stands for the resource that the `store` line passes, which `stores` has checked.
+    let refreshed = |(name, span): &(String, crate::Span)| {
+        let value = subst_expr(&Expr::Ident(name.clone(), *span), &mut subst());
+        let name = crate::stores::name_alone(&value).unwrap_or(name);
+        (name.to_owned(), *span)
+    };
     Component {
         states: store.states.iter().map(binding).collect(),
         derives: store.derives.iter().map(binding).collect(),
@@ -49,7 +55,7 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
             .map(|m| {
                 let mut m: MutationDecl = m.clone();
                 m.name = names[&m.name].clone();
-                m.refreshes = m.refreshes.iter().map(member).collect();
+                m.refreshes = m.refreshes.iter().map(refreshed).collect();
                 m.then = m.then.as_ref().map(member);
                 m.failed = m.failed.as_ref().map(member);
                 if let Some(owner) = m.keep.as_mut().and_then(|k| k.owner.as_mut()) {
@@ -64,6 +70,38 @@ pub(crate) fn instance(store: &Component, alias: &str, args: &BTreeMap<String, E
                 ..subst::subst_action(a, &mut subst(), &names)
             })
             .collect(),
+        persist: (store.persist.iter())
+            .map(|p| crate::ast::Persist {
+                name: names[&p.name].clone(),
+                ..p.clone()
+            })
+            .collect(),
+        tasks: (store.tasks.iter())
+            .map(|t| {
+                let (delay, action, span) = &t.timer;
+                let mut value = |e: &Expr| subst_expr(e, &mut subst());
+                crate::ast::Task {
+                    name: named(&t.name),
+                    gate: t.gate.as_ref().map(&mut value),
+                    key: t.key.as_ref().map(&mut value),
+                    timer: (value(delay), member(&(action.clone(), *span)).0, *span),
+                    ..t.clone()
+                }
+            })
+            .collect(),
+        // The lines of the stores that this one owns, whose members it has by now.
+        stores: crate::stores::Stores {
+            lifted: (store.stores.lifted.iter())
+                .map(|used| crate::stores::StoreUse {
+                    alias: named(&used.alias),
+                    args: (used.args.iter())
+                        .map(|arg| subst_expr(arg, &mut subst()))
+                        .collect(),
+                    ..used.clone()
+                })
+                .collect(),
+            ..Default::default()
+        },
         ..Component::default()
     }
 }
@@ -85,7 +123,21 @@ pub(crate) fn exprs(store: &Component) -> Vec<&Expr> {
     let kept = store.mutations.iter().filter_map(|m| m.keep.as_ref());
     exprs.extend(kept.filter_map(|k| k.owner.as_ref()));
     exprs.extend(store.actions.iter().flat_map(Action::exprs));
+    for t in &store.tasks {
+        exprs.extend(t.gate.iter().chain(&t.key).chain([&t.timer.0]));
+    }
+    exprs.extend(store.stores.lifted.iter().flat_map(|used| &used.args));
     exprs
+}
+
+impl Component {
+    /// Whether one of its members reads or assigns `name` at `span`.
+    pub fn names_at(&self, name: &str, span: crate::Span) -> bool {
+        let read = |e: &Expr| matches!(e, Expr::Ident(n, at) if n == name && *at == span);
+        let mut effects = self.actions.iter().flat_map(Action::effects);
+        exprs(self).into_iter().flat_map(Expr::walk).any(read)
+            || effects.any(|e| e.target == name && e.span == span)
+    }
 }
 
 /// Each place in `store` that reads one of its parameters, with the parameter's name. Once the
@@ -99,11 +151,16 @@ pub(crate) fn parameter_uses(store: &Component) -> Vec<(String, crate::Span)> {
     };
     let one = instance(store, "@", &store.props.iter().map(marked).collect());
     let read = exprs(&one).into_iter().flat_map(Expr::walk);
-    read.filter_map(|e| match e {
+    let read = read.filter_map(|e| match e {
         Expr::Ident(name, span) => Some((name.strip_prefix(MARK)?.to_owned(), *span)),
         _ => None,
-    })
-    .collect()
+    });
+    // `refreshes` is the one place that takes a parameter outside an expression. In a mutation of
+    // a store inside this one, the name there is a parameter of that store.
+    let own = store.mutations.iter().filter(|m| !m.name.contains('.'));
+    let refreshed = own.flat_map(|m| &m.refreshes);
+    let refreshed = refreshed.filter(|(name, _)| store.props.iter().any(|p| p.name == *name));
+    read.chain(refreshed.cloned()).collect()
 }
 
 /// A `match` on a resource or mutation of an injected store names the request that its owner

@@ -34,15 +34,76 @@ fn check_members(
         sink.push(TypeError::new(e.id, e.message, e.span));
     }
     let sink = if cycle { &mut again } else { sink };
-    // Every component that can own a store reads the router, so its members can.
+    // The root and a route's screen read the router, and either can own the store. Another owner is
+    // refused for its copy of the member (`vnext::check_children`).
     let screens = types.shapes.route_components.clone();
     let names = stores.iter().map(|c| c.name.clone());
     types.shapes.route_components.extend(names);
-    let checked = (called.components.iter())
-        .map(|c| (c.clone(), component::check_component(c, types, None, sink)))
-        .collect();
+    let mut checked: Vec<Option<(Component, ComponentTypes)>> = vec![None; stores.len()];
+    let mut wrong = BTreeSet::new();
+    // A store reads the types of those that it injects and has a copy of those that it owns. No
+    // store needs itself, so each pass finds one that is ready.
+    while let Some(at) = (0..stores.len()).find(|&at| {
+        let used = called.components[at].stores.uses();
+        checked[at].is_none()
+            && (stores.iter().zip(&checked))
+                .all(|(s, c)| c.is_some() || !used.clone().any(|name| name == s.name))
+    }) {
+        let mut c = called.components[at].clone();
+        let known = checked.iter().flatten();
+        inject_types(&mut c, known.map(|(c, ct)| (c, ct)), types);
+        // What is wrong in a store that it uses is reported there.
+        let mut caused = Sink::default();
+        let blamed = c.stores.uses().any(|name| wrong.contains(name));
+        let to = if blamed { &mut caused } else { &mut *sink };
+        let before = to.errors.len();
+        let ct = component::check_component(&c, types, None, to);
+        check_arguments(file, &c, &types.component_scope(&c, &ct), types, to);
+        let mut found = to.errors.split_off(before);
+        caused_by_arguments(file, std::iter::once(&c), &mut found);
+        to.errors.extend(found);
+        if blamed || to.errors.len() > before {
+            wrong.insert(c.name.clone());
+        }
+        checked[at] = Some((c, ct));
+    }
     types.shapes.route_components = screens;
-    checked
+    checked.into_iter().flatten().collect()
+}
+
+/// Give `c` the types of the members that it reads of the stores that it injects.
+fn inject_types<'a>(
+    c: &mut Component,
+    stores: impl Iterator<Item = (&'a Component, &'a ComponentTypes)> + Clone,
+    types: &Types,
+) {
+    for injected in &c.stores.injected {
+        let Some((store, ct)) = stores.clone().find(|(s, _)| s.name == injected.store) else {
+            continue;
+        };
+        let scope = types.component_scope(store, ct);
+        for read in &injected.reads {
+            let name = read.name(&injected.alias);
+            let Some(param) = c.injects.iter_mut().find(|p| p.name == name) else {
+                continue;
+            };
+            let span = injected.span;
+            let ty = if let Some(action) = action(store, read) {
+                let at = store.actions.iter().position(|a| a.name == action.name);
+                let params = at.and_then(|i| ct.actions.get(i)).into_iter().flatten();
+                // A parameter that the store leaves open takes any value.
+                let params = params.map(|ty| written(ty, span)).collect();
+                Some(TypeExpr::Action(params, span))
+            } else {
+                infer(&read.value("", span), &scope, &types.shapes)
+                    .ok()
+                    .and_then(|ty| written(&ty, span))
+            };
+            if let Some(ty) = ty {
+                param.ty = Some(ty);
+            }
+        }
+    }
 }
 
 /// A file that declares stores and no component, with a root that shows nothing: an editor can
@@ -59,7 +120,8 @@ pub fn beside_a_root(file: &File) -> Option<File> {
 
 /// Give each component the types of the members that it reads of an injected store.
 pub fn type_injects(file: &mut File) {
-    if file.components.iter().all(|c| c.stores.injected.is_empty()) {
+    let mut all = file.components.iter().chain(file.stores());
+    if all.all(|c| c.stores.injected.is_empty()) {
         return;
     }
     // [`check`] reports what is wrong with a declaration or a store, and checks each `t(…)`
@@ -72,47 +134,30 @@ pub fn type_injects(file: &mut File) {
         ..Types::default()
     };
     let stores = check_members(file, &mut types, &mut Sink::default());
-    for c in &mut file.components {
-        for injected in &c.stores.injected {
-            let Some((store, ct)) = stores.iter().find(|(s, _)| s.name == injected.store) else {
-                continue;
-            };
-            let scope = types.component_scope(store, ct);
-            for read in &injected.reads {
-                let name = read.name(&injected.alias);
-                let Some(param) = c.injects.iter_mut().find(|p| p.name == name) else {
-                    continue;
-                };
-                let span = injected.span;
-                let ty = if let Some(action) = action(store, read) {
-                    let at = store.actions.iter().position(|a| a.name == action.name);
-                    let params = at.and_then(|i| ct.actions.get(i)).into_iter().flatten();
-                    // A parameter that the store leaves open takes any value.
-                    let params = params.map(|ty| written(ty, span)).collect();
-                    Some(TypeExpr::Action(params, span))
-                } else {
-                    infer(&read.value("", span), &scope, &types.shapes)
-                        .ok()
-                        .and_then(|ty| written(&ty, span))
-                };
-                if let Some(ty) = ty {
-                    param.ty = Some(ty);
-                }
-            }
+    file.with_stores(|file| {
+        for c in &mut file.components {
+            inject_types(c, stores.iter().map(|(c, ct)| (c, ct)), &types);
         }
-    }
+    });
 }
 
-/// Check every member of every store, whether or not a component reads it, and return the types of
-/// `file.stores()`. [`crate::refinements`] checks each `where` with them.
+/// Check every member of every store, whether or not a component reads it, and return
+/// `file.stores()` with their calls expanded, and the types of each. [`crate::refinements`] checks
+/// each `where` with them, and `contract-analyze` the sends.
 pub(crate) fn check(
     file: &File,
     types: &mut Types,
     sink: &mut Sink,
-) -> Option<Vec<ComponentTypes>> {
+) -> Option<Vec<(Component, ComponentTypes)>> {
     let before = sink.errors.len();
     let stores = check_members(file, types, sink);
     for (store, ct) in &stores {
+        for p in &store.persist {
+            let slot = store.states.iter().position(|s| s.name == p.name);
+            if let Some(t) = slot.and_then(|i| ct.slots.get(i)) {
+                crate::persist::check_type(p, t, &types.shapes, sink);
+            }
+        }
         for (p, want) in store.props.iter().zip(&ct.props) {
             if let Some(default) = file.prop_default(&store.name, &p.name) {
                 sink.keep_unit(check_default(types, store, &p.name, want, default, false));
@@ -122,7 +167,7 @@ pub(crate) fn check(
     if sink.errors.len() > before {
         return None;
     }
-    for c in &file.components {
+    for c in file.components.iter().chain(file.stores()) {
         for injected in &c.stores.injected {
             let Some((store, ct)) = stores.iter().find(|(s, _)| s.name == injected.store) else {
                 continue;
@@ -150,10 +195,10 @@ pub(crate) fn check(
             }
         }
     }
-    (sink.errors.len() == before).then(|| stores.into_iter().map(|(_, ct)| ct).collect())
+    (sink.errors.len() == before).then_some(stores)
 }
 
-/// Check the arguments of `c`'s `store` lines against the parameters of each store.
+/// Check the arguments of the `store` lines that `c` wrote against the parameters of each store.
 pub(crate) fn check_arguments(
     file: &File,
     c: &Component,
@@ -161,7 +206,7 @@ pub(crate) fn check_arguments(
     types: &Types,
     sink: &mut Sink,
 ) {
-    for used in &c.stores.lifted {
+    for used in c.stores.written() {
         let Some(store) = file.stores().iter().find(|s| s.name == used.store) else {
             continue;
         };
@@ -188,12 +233,16 @@ pub(crate) fn check_arguments(
 
 /// Leave out the errors that an argument of the wrong type causes in the members of its store,
 /// which were checked without it, and where that store is provided.
-pub(crate) fn caused_by_arguments(file: &File, errors: &mut Vec<TypeError>) {
+pub(crate) fn caused_by_arguments<'a>(
+    file: &File,
+    owners: impl Iterator<Item = &'a Component> + Clone,
+    errors: &mut Vec<TypeError>,
+) {
     let refused: Vec<Span> = (errors.iter())
         .filter(|e| e.id == ARGUMENT)
         .map(|e| e.span)
         .collect();
-    let lines = file.components.iter().flat_map(|c| &c.stores.lifted);
+    let lines = owners.clone().flat_map(|c| &c.stores.lifted);
     let wrong: BTreeSet<&str> = lines
         .filter(|used| used.args.iter().any(|arg| refused.contains(&arg.span())))
         .map(|used| used.store.as_str())
@@ -202,7 +251,7 @@ pub(crate) fn caused_by_arguments(file: &File, errors: &mut Vec<TypeError>) {
         return;
     }
     let mut caused = BTreeSet::new();
-    for c in &file.components {
+    for c in owners {
         let is_wrong = |b: &&Binding| store_of(&b.expr).is_some_and(|s| wrong.contains(s));
         let aliases: Vec<_> = c.provider_bindings().filter(is_wrong).collect();
         let of_wrong = |b: &&Binding| {

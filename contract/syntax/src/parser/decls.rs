@@ -84,8 +84,7 @@ impl Parser<'_> {
             self.bump();
             loop {
                 let refreshed = self.ident()?;
-                self.not_of_a_store(&refreshed.0, "refreshes")?;
-                refreshes.push(refreshed);
+                refreshes.push(self.refreshed_resource(refreshed)?);
                 if !self.eat_punct(",") {
                     break;
                 }

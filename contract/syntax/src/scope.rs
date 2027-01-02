@@ -659,6 +659,9 @@ impl<'a> Rewriter<'a> {
             if let Some(close) = &m.closes {
                 self.source(&close.source, close.span);
             }
+            if self.stores.is_some() {
+                self.store_refreshes(&m.refreshes)?;
+            }
         }
         for a in &mut *actions {
             self.params(&mut a.params)?;

@@ -7,7 +7,7 @@
 //! repair.
 
 use crate::{Shapes, Sink, Ty, TypeError, Types};
-use contract_syntax::{Expanded, File, Owner};
+use contract_syntax::{Expanded, File, Owner, Persist};
 
 /// The first type inside `t` that a launch cannot keep, with the field that holds it.
 fn unkept<'a>(
@@ -56,6 +56,23 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
     let root = &file.components[0].name;
     for child in file.components.iter().skip(1) {
         for p in &child.persist {
+            if p.name.contains('.') {
+                let word = if p.restore { "restore" } else { "persist" };
+                sink.push(TypeError::new(
+                    "type-persist-child",
+                    file.misplaced(
+                        child,
+                        &p.name,
+                        format!(
+                            "`{}` says `{word}`, which only state of the root `{root}` can.",
+                            p.name
+                        ),
+                        "",
+                    ),
+                    p.span,
+                ));
+                continue;
+            }
             if p.restore {
                 sink.push(TypeError::new(
                     "type-persist-child",
@@ -91,31 +108,35 @@ pub(crate) fn check(file: &File, types: &Types, expanded: &Expanded, sink: &mut 
             .iter()
             .zip(&expanded.owners)
             .position(|(s, o)| s.name == p.name && *o == Owner::Root);
-        let Some(t) = slot.and_then(|i| ct.slots.get(i)) else {
-            continue;
-        };
-        if p.restore {
-            let scalar = match t {
-                Ty::Option(e) | Ty::List(e) | Ty::BoundedList(e, _) => e.as_ref(),
-                _ => t,
-            };
-            if !matches!(
-                scalar,
-                Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
-            ) {
-                sink.push(TypeError::new(
-                    "type-persist-type",
-                    format!(
-                        "Use `restore` on a scalar, optional scalar or list of scalars. \
-                         Keep `{}` as ordinary state.",
-                        p.name
-                    ),
-                    p.span,
-                ));
-            }
-        } else if let Some(message) = refusal(&p.name, t, &types.shapes) {
-            sink.push(TypeError::new("type-persist-type", message, p.span));
+        if let Some(t) = slot.and_then(|i| ct.slots.get(i)) {
+            check_type(p, t, &types.shapes, sink);
         }
+    }
+}
+
+/// Refuse the kept state `p` if a launch cannot keep its type `t`.
+pub(crate) fn check_type(p: &Persist, t: &Ty, shapes: &Shapes, sink: &mut Sink) {
+    if p.restore {
+        let scalar = match t {
+            Ty::Option(e) | Ty::List(e) | Ty::BoundedList(e, _) => e.as_ref(),
+            _ => t,
+        };
+        if !matches!(
+            scalar,
+            Ty::Number | Ty::String | Ty::Enum(_) | Ty::Id(..) | Ty::Bool
+        ) {
+            sink.push(TypeError::new(
+                "type-persist-type",
+                format!(
+                    "Use `restore` on a scalar, optional scalar or list of scalars. \
+                     Keep `{}` as ordinary state.",
+                    p.name
+                ),
+                p.span,
+            ));
+        }
+    } else if let Some(message) = refusal(&p.name, t, shapes) {
+        sink.push(TypeError::new("type-persist-type", message, p.span));
     }
 }
 

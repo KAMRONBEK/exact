@@ -120,6 +120,21 @@ impl Rewriter<'_> {
         }
     }
 
+    /// A mutation can refresh a store's resource: its owner asks again, as the store would.
+    pub(super) fn store_refreshes(&mut self, refreshes: &[(String, Span)]) -> R {
+        for (name, span) in refreshes {
+            let reads = self.stores.as_deref_mut().expect("the caller has stores");
+            if reads.collects() {
+                reads.record(name, None);
+            } else if let Some((alias, member)) = name.split_once('.') {
+                if let Some(reads) = self.store(alias) {
+                    reads.refreshed(alias, member, *span)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Refuse `bind=desk.draft`.
     pub(super) fn store_binding(&self, attrs: &[Attr]) -> R {
         if self.stores.is_none() {

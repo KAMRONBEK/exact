@@ -237,6 +237,7 @@ mod stepper;
 mod stores;
 mod stores_rules;
 mod stores_table;
+mod stores_within;
 mod style_declarations;
 mod style_hosts;
 mod style_snapshot;

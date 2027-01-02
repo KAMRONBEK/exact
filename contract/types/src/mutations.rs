@@ -336,7 +336,15 @@ pub(super) fn check_file(file: &contract_syntax::File, shapes: &Shapes) -> Resul
                 continue;
             };
             if !in_root {
-                return Err(bad("type-keep-root", "Move this kept mutation to the root component and pass its action to the child.", keep.span));
+                let message = match m.name.contains('.') {
+                    true => format!("`{}` is kept, which only a mutation of the root component can be.", m.name),
+                    false => "Move this kept mutation to the root component and pass its action to the child.".into(),
+                };
+                return Err(bad(
+                    "type-keep-root",
+                    &file.misplaced(c, &m.name, message, ""),
+                    keep.span,
+                ));
             }
             if let Some(close) = &m.closes {
                 let s = file.sources.iter().find(|s| s.name == close.source);

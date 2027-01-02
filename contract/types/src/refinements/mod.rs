@@ -479,7 +479,7 @@ impl<'a> Checker<'a, '_> {
             self.check_resource(r, &env, scope, c);
         }
 
-        for used in &c.stores.lifted {
+        for used in c.stores.written() {
             let store = self.file.stores().iter().find(|s| s.name == used.store);
             let params = store.into_iter().flat_map(|s| &s.props);
             for arg in &used.args {

@@ -548,6 +548,7 @@ pub(super) fn inline_compiled_use(
     ctx.use_parents.push(ctx.instance);
     ctx.instances.push(Instance {
         component: name.to_owned(),
+        number: 0,
         parent: Some(ctx.instance),
         call: span,
         span: ctx.capture_callers.then_some(span),

@@ -693,20 +693,24 @@ A `component` holds state, actions and a view. [Components and actions](#compone
 
 ```text
 store      = "store" NAME [ "(" param [ "=" expr ] { "," param [ "=" expr ] } [ "," ] ")" ] block( store-part ) ;
-store-part = state | derive | query | resource | mutation | action | "members" STRING NL ;
+store-part = state | derive | query | resource | mutation | action | task | inject | store-use | "members" STRING NL ;
 store-use  = "store" NAME "=" NAME "(" [ expr { "," expr } [ "," ] ] ")" NL ;
 ```
 
-A `store` holds the state, derived values, resources, mutations and actions of one feature. The root component or the screen of a route owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has a complete example of each.
+A `store` holds the state, derived values, resources, mutations, actions and tasks of one feature. A component owns an instance with a `store-use` line among its members, such as `store desk = NoteDesk(id)`. The instance lasts as long as the component. [Keep one feature in a store](contract.md#keep-one-feature-in-a-store) has complete examples.
 
-- The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it.
+- The arguments follow the order of the parameters, without names. They stay live: a change to one reaches the members that read it. A state keeps its value, because it reads an argument only when it starts.
 - `provide:` with `desk` alone on its line provides the store, and `inject:` with `desk: NoteDesk` takes the nearest `desk`. The compiler refuses a `desk` that is a value or another store, and an `inject:` that gives a store any other type (`syntax-store-inject`).
 - A component reads `desk.draft`, `pending(desk.saved)` and `match desk.note` as it would its own member, and calls `desk.save`. Anything that changes a member from outside the store is refused (`syntax-store-access`), also in the component that owns it.
-- The compiler checks every member, also one that no component reads.
-- A store has no `view`, `props`, `slot`, `provide` or `inject`. It also has no `task`, `sequence` or `store`, its state takes no `persist` or `restore`, and its actions have no `write` to a collection (`syntax-store-member`). Keep a task in the component that owns the store, and let it start an action there that calls the store's, because a task names an action of its own component. Pass a value that outlives a launch as an argument.
-- No other component can own a store, and nor can a row of a list. A screen that owns one is shown by its route or a preview, and by no other component (`syntax-store-place`).
+- The compiler checks every member, also one that no component reads. The options of a timer, such as `wait`, and a computed interval are checked once a component owns the store. A name that the store does not declare is refused, also where the owner has a member of that name.
+- Each member has the [place](#where-members-can-go) that its kind has without a store. An error in a store also names the `store` line of the component that owns it. Only the root and the screen of a route can own a store that reads the router.
+- A store has no `view`, `props`, `slot`, `provide` or `sequence`, and its actions have no `write` to a collection (`syntax-store-member`).
+- `inject:` in a store takes only other stores, from a component above the owner. An owner that has a store of the same name itself is refused (`syntax-store-inject`). Pass any other value as an argument.
+- A `store-use` line in a store gives it a store of its own, which no component reads. Stores that own or inject each other in a circle are refused (`syntax-store-cycle`), and so is a chain of more than 64 stores that each own or inject the next (`syntax-store-size`).
+- Each `store-use` line makes every member again, also those of the stores inside. A component or store can have at most 4,096 members of the stores that it owns, and the expressions of one instance at most 65,536 parts (`syntax-store-size`).
 - The alias shares one set of names with the other members of its component and with the file's `api` names, also where `inject:` takes the store. A store and a type of the app cannot have one name (`syntax-store-name`).
 - A `where` on a parameter holds for each argument. One on a state or on a parameter of an action holds in the store and in every call, also from a component that takes the store with `inject:`. It is checked in the store by itself, so a parameter that gives such a state its value needs a `where` too. An action whose parameter has a `where` can only be called, with all of its arguments. An event, a prop, `provide:` or the `then` of a mutation cannot take it, as in `input=desk.edit` or `pick = desk.edit("7")`. Write an action without the `where` that checks the value with `if` and then calls `desk.edit`.
+- A mutation of a store can refresh a parameter, as in `store Editor(note: string)` with `refreshes note`. Each `store-use` line then passes the name of a resource alone (`type-refreshes-not-resource`).
 - `store` is a word of the language only at the start of a declaration or a member, so an `api`, an action or a state can be named `store`.
 
 ### app
@@ -902,8 +906,9 @@ options  = [ "as" ( "shape" type-expr | "remote" "X3RS" ) ]
 mutation = "mutation" NAME [ "as" ( "shape" type-expr | "remote" "X3RS" ) ] [ "queue" | "parallel" ]
            [ "keep" keep-duration [ "for" expr ] ]
            [ "closes" SOURCE "within" keep-duration ]
-           [ "refreshes" NAME { "," NAME } ] [ "then" NAME ]
+           [ "refreshes" resource-name { "," resource-name } ] [ "then" NAME ]
            [ "on" "failed" "(" NAME ")" block( statement ) ] ;
+resource-name = NAME [ "." NAME ] ;
 keep-duration = WHOLE [ "ms" | "s" | "m" | "h" | "d" ] ;
 ```
 
@@ -973,7 +978,7 @@ component App:
 | `keep duration [for owner]` | Keeps a root mutation's request across interruptions. Use a positive duration of at most 30d. `owner` is a string or an option of a string, and is required in an app with sign-in. It combines with `queue`, `refreshes`, `then` and `on failed`, but excludes `parallel` and `key=`. Its source is declared HTTP, without picked files or streaming. Without `queue`, a send while an operation is open does nothing. |
 | `closes source within duration` | Names a declared HTTP write with no parameters, `{operation}` in its address or a header, and an option of the mutation's shape as its reply. It requires `keep`, and `within` must be longer. Omitting `closes` is allowed. |
 | `queue`, `parallel` | Sends a mutation's requests one after another, or all at once. Without either or `keep`, a new `send` replaces the one in flight, and `saved = none` cancels it. A reply to a cancelled send is dropped. |
-| `refreshes a, b` | Asks the named resources again after a reply or a failure. Name a local resource or one passed directly through props or injects. A single row passed to a child cannot refresh the list. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
+| `refreshes a, b` | Asks the named resources again after a reply or a failure. Name a local resource, one of a store such as `desk.note`, or one passed directly through props or injects. A single row passed to a child cannot refresh the list. Another component's resource with the same request [keeps its answer](contract.md#refresh-a-page-from-its-sheet). |
 | `then act` | Calls the action after a success. The action can take the answer, as in `action act(r: Saved)`. It gets the answer that ran it, also when `saved` has changed since. Several mutations with the same answer type can share one action. On a `parallel` mutation the action must take the answer, and `act(reply, id)` also receives the key of its send. |
 | `on failed(e):` | Runs once per accepted failure on a later turn. A retry leaves `e` unchanged. Here `saved = none` clears only that failure and leaves a newer send alone. |
 | `on failed(e, id):` | Also receives the key of the send that failed, on a `parallel` mutation whose sends have `key=`. |

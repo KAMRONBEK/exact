@@ -8,7 +8,7 @@ pub(in crate::inline) fn visit_inputs(
     root: &super::Component,
     owners: &[super::Owner],
     visits: &std::collections::BTreeMap<String, (super::Owner, String)>,
-    errors: &mut Vec<super::SyntaxError>,
+    refused: &mut super::super::Refused,
 ) -> Vec<(usize, usize, bool)> {
     use super::Owner;
     use std::collections::BTreeMap;
@@ -29,11 +29,11 @@ pub(in crate::inline) fn visit_inputs(
         .chain(root.derives.iter().map(|d| d.name.as_str()))
         .collect();
     let mut inputs = Vec::new();
-    let mut seen = errors.len();
+    let mut seen = refused.len();
     'request: for (resource, r) in root.resources.iter().enumerate() {
         // A second source follows the first one and has its gate, so one refusal stands for both.
-        let refused = errors.len() > std::mem::replace(&mut seen, errors.len());
-        if refused && r.name.contains("@else") {
+        let again = refused.len() > std::mem::replace(&mut seen, refused.len());
+        if again && r.name.contains("@else") {
             continue;
         }
         let Some((owner, entry)) = visits.get(&r.name) else {
@@ -62,7 +62,7 @@ pub(in crate::inline) fn visit_inputs(
             };
             let Some(&slot) = slots.get(name.as_str()) else {
                 if before.is_some() && settled.contains(name.as_str()) {
-                    errors.push(refuse("before its input state initializes"));
+                    refused.push((r.name.clone(), refuse("before its input state initializes")));
                     continue 'request;
                 }
                 if let Some((source, _)) = visits.get(&name) {
@@ -70,15 +70,16 @@ pub(in crate::inline) fn visit_inputs(
                     {
                         continue;
                     }
-                    errors.push(match source == owner {
+                    let error = match source == owner {
                         true if authored(&name) == authored(&r.name) => own(r, keyed),
                         true => later(r, &name, keyed),
                         false => refuse("unless it is an earlier resource of this visit"),
-                    });
+                    };
+                    refused.push((r.name.clone(), error));
                     continue 'request;
                 }
                 if name.contains('#') && name != *entry && !settled.contains(name.as_str()) {
-                    errors.push(refuse("outside its visit"));
+                    refused.push((r.name.clone(), refuse("outside its visit")));
                     continue 'request;
                 }
                 continue;
@@ -87,11 +88,11 @@ pub(in crate::inline) fn visit_inputs(
                 continue;
             }
             if owners[slot] != *owner || !matches!(owner, Owner::Arm { .. }) {
-                errors.push(refuse("from another owner"));
+                refused.push((r.name.clone(), refuse("from another owner")));
                 continue 'request;
             }
             if before.is_some_and(|i| slot >= i) {
-                errors.push(refuse("before it initializes"));
+                refused.push((r.name.clone(), refuse("before it initializes")));
                 continue 'request;
             }
             if required.insert(slot) {
@@ -179,11 +180,25 @@ fn own(r: &crate::ast::ResourceDecl, keyed: bool) -> super::SyntaxError {
 fn later(r: &crate::ast::ResourceDecl, read: &str, keyed: bool) -> super::SyntaxError {
     let resource = r.name.split('#').next().unwrap();
     let input = read.split('#').next().unwrap();
+    // Two members of one store change places there, and one of a store moves with its line.
+    let store = |name: &str| name.split_once('.').map(|(alias, _)| alias.to_owned());
+    let declared = match (store(input), store(resource)) {
+        (Some(a), Some(b)) if a == b => {
+            let own = |name: &str| name[a.len() + 1..].to_owned();
+            format!(
+                "in the store, declare `{}` above `{}`",
+                own(input),
+                own(resource)
+            )
+        }
+        (None, _) => format!("declare `{input}` above `{resource}`"),
+        (Some(alias), _) => format!("write the line of the store `{alias}` above `{resource}`"),
+    };
     super::SyntaxError {
         id: "syntax-child-request-state",
         message: format!(
             "{} resource `{resource}` reads `{input}`, which is declared below it. The requests of \
-             a {} run in the order of their declarations, so declare `{input}` above `{resource}`.",
+             a {} run in the order of their declarations, so {declared}.",
             kind(keyed),
             if keyed { "call" } else { "screen" }
         ),
@@ -191,10 +206,6 @@ fn later(r: &crate::ast::ResourceDecl, read: &str, keyed: bool) -> super::Syntax
     }
 }
 
-/// List of all active `Entry` visits currently on one of the routes `names`, which share an arm.
-/// When `file` declares settled route guards, returns `[]` while `@route_hold` is true
-/// so lifted visit-owned `resources.each` fire 0 protected requests during `Hold`
-/// (`LLP 1212.001` D2).
 pub(in crate::inline) fn route_visits_expr(
     file: &File,
     routes: &RoutesDecl,

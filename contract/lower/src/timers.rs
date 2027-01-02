@@ -31,6 +31,27 @@ pub fn timer_interval(t: &Task, ms: f64) -> Result<u32, Vec<LowerError>> {
     ))
 }
 
+/// The literal interval of a task, or the refusal of a schedule that no owner can change.
+fn schedule(t: &Task) -> Result<Option<u32>, Vec<LowerError>> {
+    match (t.kind, &t.timer.0) {
+        (TaskKind::Change, _) if t.key.is_none() || !t.options.is_empty() => Err(err_one(
+            "lower-change-task",
+            "`change(action)` requires `task NAME [when COND] key=EXPR` and takes no scheduling options",
+            t.span,
+        )),
+        (TaskKind::Every | TaskKind::After, Expr::Number(ms, _)) => {
+            timer_interval(t, *ms).map(Some)
+        }
+        _ => Ok(None),
+    }
+}
+
+/// The refused schedules in the stores that nobody owns, which are not lowered.
+pub fn unowned_schedules(file: &contract_syntax::File) -> Vec<LowerError> {
+    let tasks = file.unowned_stores().flat_map(|(_, store)| &store.tasks);
+    tasks.filter_map(|t| schedule(t).err()).flatten().collect()
+}
+
 impl Lowerer<'_> {
     /// Root tasks in declaration order, followed by one row per child use.
     pub(crate) fn timers(&mut self, scope: &Scope) -> Result<(), Vec<LowerError>> {
@@ -233,19 +254,12 @@ impl Lowerer<'_> {
         {
             let action = self.actions[self.action_names[t.timer.1.as_str()]];
             let mut computed = false;
+            let literal = schedule(t)?;
             let id = if t.kind == TaskKind::Change {
-                if t.key.is_none() || !t.options.is_empty() {
-                    return Err(err_one(
-                        "lower-change-task",
-                        "`change(action)` requires `task NAME [when COND] key=EXPR` and takes no scheduling options",
-                        t.span,
-                    ));
-                }
                 self.b.change_task(action)
             } else if t.kind == TaskKind::Frame {
                 self.b.frame_timer(action)
-            } else if let Expr::Number(ms, _) = &t.timer.0 {
-                let ms = timer_interval(t, *ms)?;
+            } else if let Some(ms) = literal {
                 self.b.timer(ms, action, t.kind == TaskKind::After)
             } else {
                 let delay = self.expr_code(&t.timer.0, scope, 0).map_err(|e| vec![e])?;

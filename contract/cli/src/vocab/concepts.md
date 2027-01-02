@@ -1129,11 +1129,12 @@ component Item
 - A plain `slot` keeps only the caller's providers. A slot cannot replace a provider or a
   different component's slot binding. Nested uses of the same group read the nearest group.
 
-## store: one feature's state, reads, sends and actions, for several components
+## store: one feature's state, reads, sends, actions and tasks, for several components
 names: stores, view-model, controller
 
-A `store` is written beside the components. The root or a route's screen owns one with
-`store desk = Desk(…)`: the root's lasts as long as the app, a screen's as long as the visit.
+A `store` is written beside the components. A component owns one with
+`store desk = Desk(…)`, and it lasts as long as that component: the root's as long as the app, a
+screen's as long as the visit, a row's as long as its key. A store can own or `inject:` another.
 `provide:` and `inject:` name it whole. Only its own actions change it, so `bind=desk.title` is
 refused.
 

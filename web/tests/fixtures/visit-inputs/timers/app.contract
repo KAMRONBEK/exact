@@ -1,0 +1,95 @@
+routes nav:
+  home "/" Home
+  watch "/watch" Watch
+
+store Kitchen:
+  state draft = "" persist
+  state place = "" restore
+  state beats = 0
+  action write(value: string):
+    draft = value
+  action move(value: string):
+    place = value
+  action beat:
+    beats = beats + 1
+
+store Clock:
+  inject:
+    kitchen: Kitchen
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+    kitchen.beat()
+  task clock mount:
+    every(50, tick)
+
+store Line(dish: string):
+  store clock = Clock()
+  state note = `new ${dish}`
+  derive ticks = clock.ticks
+  action write(value: string):
+    note = value
+
+component App:
+  store kitchen = Kitchen()
+  provide:
+    kitchen
+  view:
+    main:
+      text `${kitchen.beats}` testId="beats"
+      input value=kitchen.draft input=kitchen.write aria-label="Draft" testId="draft"
+      text kitchen.draft testId="kept-draft"
+      input value=kitchen.place input=kitchen.move aria-label="Place" testId="place"
+      text kitchen.place testId="kept-place"
+      outlet
+
+component Home:
+  state dishes = ["soup", "rice"]
+  state chosen = "tea"
+  action swap:
+    dishes = ["rice", "soup"]
+  action serve:
+    dishes = dishes.filter(d => d != "soup")
+  action clear:
+    dishes = []
+  action choose:
+    chosen = "juice"
+  view:
+    column:
+      link "Watch" href=path("watch") testId="watch"
+      button "Swap" press=swap testId="swap"
+      button "Serve" press=serve testId="serve"
+      button "Clear" press=clear testId="clear"
+      button "Choose" press=choose testId="choose"
+      for dish in dishes key=dish:
+        Row(dish=dish, name=dish)
+      Cup(dish=chosen, name="kept")
+      Cup(dish=chosen, name="fresh") key=chosen
+
+component Row:
+  props:
+    dish: string
+    name: string
+  store line = Line(dish)
+  view:
+    row testId=`row-${name}`:
+      input value=line.note input=line.write aria-label=dish testId=`note-${name}`
+      text line.note testId=`kept-${name}`
+      text `${line.ticks}` testId=`ticks-${name}`
+
+store Order(dish: string):
+  state note = `new ${dish}`
+  derive title = `${dish}: ${note}`
+
+component Cup:
+  props:
+    dish: string
+    name: string
+  store order = Order(dish)
+  view:
+    text order.title testId=`cup-${name}`
+
+component Watch:
+  store clock = Clock()
+  view:
+    text `${clock.ticks}` testId="seen"

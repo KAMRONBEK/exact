@@ -5464,28 +5464,84 @@ component Editor:
 == syntax-store-member
 store Counter():
   state count = 0
-  action tick:
-    count = count + 1
-  task clock when count < 10:
-    every(1s, tick)
+  provide:
+    count
 
 component App:
   store counter = Counter()
   view:
     text `${counter.count}`
 ---
-== syntax-store-place
-store Desk(id: string):
-  state draft = id
+== syntax-store-cycle
+store Cart():
+  store prices = Prices()
+  state dishes = 0
+
+store Prices():
+  store cart = Cart()
+  derive total = 10
 
 component App:
+  store cart = Cart()
   view:
-    Editor()
+    text `${cart.dishes}`
+---
+== syntax-store-size
+store S0():
+  state count = 0
 
-component Editor:
-  store desk = Desk("7")
+store S1():
+  store left = S0()
+  store right = S0()
+
+store S2():
+  store left = S1()
+  store right = S1()
+
+store S3():
+  store left = S2()
+  store right = S2()
+
+store S4():
+  store left = S3()
+  store right = S3()
+
+store S5():
+  store left = S4()
+  store right = S4()
+
+store S6():
+  store left = S5()
+  store right = S5()
+
+store S7():
+  store left = S6()
+  store right = S6()
+
+store S8():
+  store left = S7()
+  store right = S7()
+
+store S9():
+  store left = S8()
+  store right = S8()
+
+store S10():
+  store left = S9()
+  store right = S9()
+
+store S11():
+  store left = S10()
+  store right = S10()
+
+store S12():
+  store left = S11()
+  store right = S11()
+
+component App:
+  store top = S12()
   view:
-    text desk.draft
+    text "a"
 ---
 == syntax-store-unknown
 component App:

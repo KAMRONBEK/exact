@@ -45,10 +45,17 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
         if let Some(r) = host.filter(|_| !is_route_comp) {
             let root = file.components[0].declared_name();
             let child = c.declared_name();
-            sink.push(TypeError::new("type-child-resource", format!(
-                    "`{}` is the host's, one answer for the app, so only the root (`{root}`) may declare a resource of it; `{}` is a child. Declare `resource {} = {}(…)` in `{root}` and pass `{}` its value as a prop",
-                    r.source, child, r.name, r.source, child
-                ), r.span));
+            let source = &r.source;
+            let rule = format!("`{source}` is the host's, one answer for the app, so only the root (`{root}`) may declare a resource of it; `{child}` is a child.");
+            let by_hand = format!(
+                " Declare `resource {} = {source}(…)` in `{root}` and pass `{child}` its value as a prop",
+                r.name
+            );
+            sink.push(TypeError::new(
+                "type-child-resource",
+                file.misplaced(c, &r.name, rule, &by_hand),
+                r.span,
+            ));
         }
         if is_route_comp {
             for r in c
@@ -59,9 +66,14 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
                 if r.keep {
                     sink.push(TypeError::new(
                         "type-route-resource-keep",
-                        format!(
-                            "route resource `{}` is visit-owned and cannot declare `keep`",
-                            r.name
+                        file.misplaced(
+                            c,
+                            &r.name,
+                            format!(
+                                "route resource `{}` is visit-owned and cannot declare `keep`",
+                                r.name
+                            ),
+                            "",
                         ),
                         r.span,
                     ));
@@ -70,7 +82,24 @@ pub(crate) fn check_children(file: &File, types: &mut Types, sink: &mut Sink) {
         }
     }
     for c in file.components.iter().skip(1) {
+        let before = sink.errors.len();
         let ct = component::check_component(c, types, None, sink);
+        let router = types.shapes.route_slot.as_deref();
+        let router = router.filter(|_| !types.shapes.reads_router(&c.name));
+        for e in &mut sink.errors[before..] {
+            let message = std::mem::take(&mut e.message);
+            // The check of a store alone reads the router, because its owner may be able to.
+            if let Some(name) = router.filter(|name| c.names_at(name, e.span)) {
+                let of = c.declared_name();
+                let rule = format!("`{of}` cannot use the router `{name}`, which only the root component and the screens of `routes` can.");
+                let told = file.placed(c, e.span, rule.clone());
+                if told != rule {
+                    e.message = told;
+                    continue;
+                }
+            }
+            e.message = file.placed(c, e.span, message);
+        }
         types.components.push(ct);
     }
 }

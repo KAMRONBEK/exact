@@ -164,7 +164,7 @@ component Home:
     'status-seconded': variant('status-seconded', seconded),
     'status-script': script, 'status-message': variant('status-message', message),
   });
-  for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child', 'desk', 'shop']) folders[app] = join(fixtures, app);
+  for (const app of ['search', 'status', 'refresh', 'outlet', 'results', 'child', 'desk', 'shop', 'timers']) folders[app] = join(fixtures, app);
   browser = await suiteBrowser();
 }, 120000);
 
@@ -696,6 +696,77 @@ each('shop', '/', 'an edit does not touch what reads another member of the store
   await app.answer(2, 'soup');
   await app.text('total', 'soup');
   expect(await changed()).toEqual(['total']);
+});
+
+/** Waits until the timers beat again, and gives how often each of `ids` has run. */
+const beats = async (app, ...ids) => {
+  const read = async id => Number(await app.page.getByTestId(id).textContent());
+  const from = await read('beats');
+  await until(async () => await read('beats') > from);
+  return Promise.all(ids.map(read));
+};
+/** No timer runs: each one beats every 50 ms. */
+const rests = async app => {
+  const shown = app.page.getByTestId('beats');
+  await settle(app.page);
+  const before = await shown.textContent();
+  await Bun.sleep(250);
+  expect(await shown.textContent()).toBe(before);
+};
+
+each('timers', '/', 'a timer of a store ends with its visit', async app => {
+  await app.click('clear');
+  await rests(app);
+  await app.click('watch');
+  const [seen] = await beats(app, 'seen');
+  expect(seen).toBeGreaterThan(0);
+  await app.page.goBack();
+  await app.page.getByTestId('swap').waitFor();
+  await rests(app);
+});
+
+each('timers', '/', 'a store of a row follows its key and ends with the row', async app => {
+  const rows = () => app.page.locator('[data-testid^="row-"]')
+    .evaluateAll(all => all.map(row => row.dataset.testid));
+  await app.fill('note-soup', 'no salt');
+  expect(await rows()).toEqual(['row-soup', 'row-rice']);
+  const [before] = await beats(app, 'ticks-soup');
+  await app.click('swap');
+  await until(async () => (await rows())[0] === 'row-rice');
+  expect(await rows()).toEqual(['row-rice', 'row-soup']);
+  await app.text('kept-soup', 'no salt');
+  await app.text('kept-rice', 'new rice');
+  const [after] = await beats(app, 'ticks-soup');
+  expect(after).toBeGreaterThanOrEqual(before);
+  await app.click('serve');
+  await until(async () => (await rows()).length === 1);
+  await app.text('kept-rice', 'new rice');
+  // Only the row that stays counts for the root.
+  const count = () => app.page.evaluate(() => ['beats', 'ticks-rice']
+    .map(id => Number(document.querySelector(`[data-testid="${id}"]`).textContent)));
+  const [all, rice] = await count();
+  await beats(app);
+  await beats(app);
+  const [allLater, riceLater] = await count();
+  expect(allLater - all).toBe(riceLater - rice);
+  await app.click('clear');
+  await rests(app);
+});
+
+each('timers', '/', 'a store keeps its state when a parameter changes, and a key starts it anew', async app => {
+  await app.text('cup-kept', 'tea: new tea');
+  await app.click('choose');
+  await app.text('cup-kept', 'juice: new tea');
+  await app.text('cup-fresh', 'juice: new juice');
+});
+
+each('timers', '/', 'a store has its kept states after a reload', async app => {
+  await app.fill('draft', 'no salt');
+  await app.fill('place', 'window');
+  await app.text('kept-place', 'window');
+  await app.page.reload();
+  await app.text('kept-draft', 'no salt');
+  await app.text('kept-place', 'window');
 });
 
 test('a prerendered page starts as loading', () => {

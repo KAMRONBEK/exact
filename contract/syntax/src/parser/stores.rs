@@ -141,8 +141,9 @@ impl Parser<'_> {
     pub(super) fn store_section(&self, word: &str) -> Option<SyntaxError> {
         let instead = match word {
             "state" | "derive" | "query" | "resource" | "mutation" | "action" | "members"
+            | "task" | "inject" | "store"
             // Refused once the members of every file are together.
-            | "task" | "sequence" => return None,
+            | "sequence" => return None,
             "view" | "fragment" | "chrome" | "parts" => {
                 "Write a component that takes the store with `inject:`"
             }
@@ -152,9 +153,7 @@ impl Parser<'_> {
             "event" | "in-out" | "out" | "slot" | "bind" | "report" => {
                 "Write it in the component that reads the store"
             }
-            "inject" => "Pass the value as an argument where the store is made",
             "provide" => "Provide the store from the component that owns it",
-            "store" => "Write both `store` lines in the component that owns them",
             "collect" => "Write it in the root component",
             "tool" => {
                 "Write the tool in the root component, with an action there that calls the store's"
@@ -185,6 +184,17 @@ impl Parser<'_> {
             known,
             self.peek().span,
         ))
+    }
+
+    /// What `refreshes` names: a resource, or one of a store as `alias.member`.
+    pub(super) fn refreshed_resource(&mut self, name: (String, Span)) -> R<(String, Span)> {
+        if !self.at_punct(".") || !self.reads_store(&name.0) {
+            return Ok(name);
+        }
+        self.bump();
+        let (member, span) = self.ident()?;
+        self.store_called = true;
+        Ok((format!("{}.{member}", name.0), span))
     }
 
     /// The name that `alias.member(…)` calls, in an action.

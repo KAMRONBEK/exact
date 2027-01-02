@@ -304,3 +304,170 @@ component Editor:
     present(&mut engine);
     assert_text(&mut engine, "saved", "old left|new");
 }
+
+/// Each timer beats every 50 ms and counts in its own store and in the store of the root.
+/// `web/tests/visit-inputs-browser.test.mjs` runs the same app in a browser.
+const TIMERS: &str = r#"
+routes nav:
+  home "/" Home
+  watch "/watch" Watch
+
+store Kitchen:
+  state place = "" restore
+  state beats = 0
+  action move(value: string):
+    place = value
+  action beat:
+    beats = beats + 1
+
+store Clock:
+  inject:
+    kitchen: Kitchen
+  state ticks = 0
+  action tick:
+    ticks = ticks + 1
+    kitchen.beat()
+  task clock mount:
+    every(50, tick)
+
+store Line(dish: string):
+  store clock = Clock()
+  state note = `new ${dish}`
+  derive ticks = clock.ticks
+  action write(value: string):
+    note = value
+
+component App:
+  store kitchen = Kitchen()
+  provide:
+    kitchen
+  view:
+    main:
+      text `${kitchen.beats}` testId="beats"
+      input value=kitchen.place input=kitchen.move aria-label="Place" testId="place"
+      text kitchen.place testId="kept-place"
+      outlet
+
+component Home:
+  state dishes = ["soup", "rice"]
+  state chosen = "tea"
+  action swap:
+    dishes = ["rice", "soup"]
+  action serve:
+    dishes = dishes.filter(d => d != "soup")
+  action clear:
+    dishes = []
+  action choose:
+    chosen = "juice"
+  view:
+    column:
+      link "Watch" href=path("watch") testId="watch"
+      button "Swap" press=swap testId="swap"
+      button "Serve" press=serve testId="serve"
+      button "Clear" press=clear testId="clear"
+      button "Choose" press=choose testId="choose"
+      for dish in dishes key=dish:
+        Row(dish=dish, name=dish)
+      Cup(dish=chosen, name="kept")
+      Cup(dish=chosen, name="fresh") key=chosen
+
+component Row:
+  props:
+    dish: string
+    name: string
+  store line = Line(dish)
+  view:
+    row testId=`row-${name}`:
+      input value=line.note input=line.write aria-label=dish testId=`note-${name}`
+      text line.note testId=`kept-${name}`
+      text `${line.ticks}` testId=`ticks-${name}`
+
+store Order(dish: string):
+  state note = `new ${dish}`
+  derive title = `${dish}: ${note}`
+
+component Cup:
+  props:
+    dish: string
+    name: string
+  store order = Order(dish)
+  view:
+    text order.title testId=`cup-${name}`
+
+component Watch:
+  store clock = Clock()
+  view:
+    text `${clock.ticks}` testId="seen"
+"#;
+
+fn timers() -> CoreEngine {
+    let mut engine = visit_engine(TIMERS);
+    engine.open("/").unwrap();
+    present(&mut engine);
+    engine
+}
+
+/// Lets each timer beat twice.
+fn two_beats(engine: &mut CoreEngine) {
+    assert_eq!(
+        engine.post(Event::Clock { by_ms: Some(100.) }),
+        Verdict::Queued
+    );
+    assert_eq!(engine.run(), Verdict::Accepted);
+    present(engine);
+}
+
+#[test]
+fn a_timer_of_a_store_ends_with_its_visit() {
+    let mut engine = timers();
+    post(&mut engine, "clear", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "beats", "0");
+    post(&mut engine, "watch", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "seen", "2");
+    assert_text(&mut engine, "beats", "2");
+    back(&mut engine);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "beats", "2");
+    post(&mut engine, "watch", None);
+    assert_text(&mut engine, "seen", "0");
+}
+
+#[test]
+fn a_store_of_a_row_follows_its_key_and_ends_with_the_row() {
+    let mut engine = timers();
+    post(&mut engine, "note-soup", Some("no salt"));
+    two_beats(&mut engine);
+    post(&mut engine, "swap", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "ticks-soup", "4");
+    assert_text(&mut engine, "ticks-rice", "4");
+    assert_text(&mut engine, "beats", "8");
+    assert_text(&mut engine, "kept-soup", "no salt");
+    assert_text(&mut engine, "kept-rice", "new rice");
+    post(&mut engine, "serve", None);
+    two_beats(&mut engine);
+    assert_text(&mut engine, "ticks-rice", "6");
+    assert_text(&mut engine, "beats", "10");
+}
+
+#[test]
+fn a_store_keeps_its_state_when_a_parameter_changes_and_a_key_starts_it_anew() {
+    let mut engine = timers();
+    post(&mut engine, "choose", None);
+    assert_text(&mut engine, "cup-kept", "juice: new tea");
+    assert_text(&mut engine, "cup-fresh", "juice: new juice");
+}
+
+#[test]
+fn a_store_gets_its_restored_state_back() {
+    let mut engine = timers();
+    post(&mut engine, "place", Some("window"));
+    let saved = engine.export_nav_snapshot().unwrap();
+    let mut engine = timers();
+    assert_text(&mut engine, "kept-place", "");
+    engine.restore_nav_snapshot(&saved).unwrap();
+    present(&mut engine);
+    assert_text(&mut engine, "kept-place", "window");
+}

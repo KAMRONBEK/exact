@@ -177,7 +177,7 @@ pub mod termination;
 mod text_children;
 mod theme;
 mod timers;
-pub use timers::timer_interval;
+pub use timers::{timer_interval, unowned_schedules};
 mod tips;
 mod tools;
 pub use tools::SKIPPED as TOOL_SKIPS;
@@ -863,7 +863,7 @@ fn lower_body<'a>(
     }
     let has_account_partition = file.collections().iter().any(|c| c.partition.is_some());
     l.kept_mutations(root, &scope)?;
-    l.resource_args(root, &scope, &ex.owned, has_account_partition)?;
+    l.resource_args(root, &scope, ex, has_account_partition)?;
     // @ref LLP 1048.003 D6 — a declared placeholder is a row of its own,
     // after every authored row; its arguments read no state.
     for (i, r) in root.resources.iter().enumerate() {

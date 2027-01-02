@@ -3,7 +3,7 @@
 //! `for` key is.
 
 use super::{infer, Scope, Shapes, Sink, Ty, TypeError};
-use contract_syntax::{Component, Expanded, Expr, Owner};
+use contract_syntax::{Component, Expanded, Expr, File, Owner};
 use std::collections::BTreeSet;
 
 mod kept;
@@ -15,7 +15,7 @@ pub(crate) mod sequences;
 /// together, before that instance's requests are asked (LLP 1035.005.004
 /// D2). A use in a region of its own is another instance, which starts once
 /// the region shows it, and may read them.
-pub(crate) fn starts_from_request(components: &[Component], ex: &Expanded) -> Vec<TypeError> {
+pub(crate) fn starts_from_request(file: &File, ex: &Expanded) -> Vec<TypeError> {
     if ex.requests.is_empty() {
         return Vec::new();
     }
@@ -32,12 +32,14 @@ pub(crate) fn starts_from_request(components: &[Component], ex: &Expanded) -> Ve
                 ", set the state from an action that runs once the answer is there",
             ),
         };
-        TypeError::new("type-state-reads-request", format!(
+        let mut error = TypeError::new("type-state-reads-request", format!(
             "`state {}` in `{child}` starts from a prop that reads the {kind} `{}` of `{}`: with no `if`, `match` or `for` between the two, they start together, and a state's initializer runs once, before its instance's requests are asked, so it would see only {seen}. Read the prop in a `derive` or in the view{told}, or use `{child}` inside an `if` that waits for the answer",
             shown(state),
             shown(request),
             name(ex.requests[request].1),
-        ), span)
+        ), span);
+        error.message = file.with_line(child, state, error.message);
+        error
     };
     let mut refused: Vec<TypeError> = (root.states.iter())
         .zip(ex.owners.iter().zip(&ex.state_instances))
@@ -53,7 +55,7 @@ pub(crate) fn starts_from_request(components: &[Component], ex: &Expanded) -> Ve
         .collect();
     // A call that stays unexpanded lifts no state, so its arguments are checked here.
     let source = |n: &str| ex.requests.contains_key(n);
-    kept::Kept::new(components, &ex.unexpanded).walk(
+    kept::Kept::new(&file.components, &ex.unexpanded).walk(
         &root.view,
         Some(Owner::Instance),
         &mut Vec::new(),

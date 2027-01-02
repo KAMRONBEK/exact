@@ -26,13 +26,11 @@ pub(crate) fn refused(file: &File, uses: &BTreeMap<String, Span>) -> Vec<LowerEr
         } else {
             "Move"
         };
+        let (name, task) = (c.declared_name(), &c.tasks[0].name);
+        let rule = format!("`{name}` owns task `{task}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.");
         Some(LowerError {
             id: "syntax-child-request-place",
-            message: format!(
-                "`{}` owns task `{}`. This use cannot keep a component frame. {remedy} the task to the parent and pass the value as a prop.",
-                c.declared_name(),
-                c.tasks[0].name
-            ),
+            message: file.misplaced(c, task, rule, ""),
             span,
         })
     };

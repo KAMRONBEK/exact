@@ -115,6 +115,7 @@ mod route_pages;
 mod shape_schema;
 mod shortcuts;
 pub mod stack;
+mod store_lines;
 pub mod surfaces;
 pub use retained::{check_path_reusing, retention_build, Check, Kept, Retained, Stop};
 pub use shortcuts::shortcut_findings;
