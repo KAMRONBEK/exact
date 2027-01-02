@@ -1340,9 +1340,7 @@ pub(crate) fn attach_effect_hosts(
     if enabled(exact_core_plan::uses_text_selection) {
         attach_text_selection(hooks, plan, reloadable, sources);
     }
-    if !canvas {
-        attach_gradients(hooks, plan, reloadable, sources);
-    }
+    attach_gradients(hooks, plan, reloadable, sources);
     if reloadable || exact_core_link::plan_uses_border_patterns(plan) {
         sources.push(crate::root().join(BORDER_PATTERNS));
     }

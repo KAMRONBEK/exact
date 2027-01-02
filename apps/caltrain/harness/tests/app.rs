@@ -509,7 +509,7 @@ fn seeded_activity_bulletin_dismissal_retires_the_start_receipt() {
 }
 
 #[test]
-fn each_platform_has_its_web_deck() {
+fn each_platform_selects_its_deck_and_drawing_surfaces() {
     let app = caltrain::app_dir().join("app.contract");
     let targets = [
         ("web", false),
@@ -525,5 +525,16 @@ fn each_platform_has_its_web_deck() {
         };
         let card = plan.strings.iter().any(|text| text == "Embedded document");
         assert_eq!(card, drawn, "{target}");
+        let surfaces = plan
+            .surfaces
+            .iter()
+            .map(|s| plan.str(s.name))
+            .collect::<std::collections::BTreeSet<_>>();
+        let expected: std::collections::BTreeSet<_> = if target == "ios" {
+            ["map"].into()
+        } else {
+            ["glass", "map", "stack"].into()
+        };
+        assert_eq!(surfaces, expected, "{target}");
     }
 }

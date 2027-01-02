@@ -674,8 +674,14 @@ fn development_templates_link_the_native_effects_a_stamped_plan_can_use() {
         readers(&mixed, true, false, false),
         ["BorderPatterns.swift"]
     );
-    assert_eq!(readers(&plain, true, true, false), ["BorderPatterns.swift"]);
-    assert_eq!(readers(&plain, true, false, true), ["BorderPatterns.swift"]);
+    // A replacement plan can add a gradient or a border pattern to a Canvas product.
+    let replaceable = [
+        "NativeGradient.swift",
+        "UIKitGradient.swift",
+        "BorderPatterns.swift",
+    ];
+    assert_eq!(readers(&plain, true, true, false), replaceable);
+    assert_eq!(readers(&plain, true, false, true), replaceable);
     assert!(readers(&plain, true, false, false).is_empty());
     assert!(readers(&selectable, true, false, false).is_empty());
 }

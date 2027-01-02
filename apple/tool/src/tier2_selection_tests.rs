@@ -1097,7 +1097,7 @@ fn linear_background_selects_the_apple_paint_path() {
     assert!(style_refusals(&plan).is_empty());
     assert!(crate::selection::native_hints(&plan));
     assert!(crate::selection::emits_paint(&plan));
-    assert!(!crate::selection::style_refusals_for_product(&plan, false, true).is_empty());
+    assert!(crate::selection::style_refusals_for_product(&plan, false, true).is_empty());
 }
 
 #[test]

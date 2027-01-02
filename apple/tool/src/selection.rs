@@ -1004,8 +1004,7 @@ pub(crate) fn style_refusals_for_product(
                         && *promoted_here;
                     let (name, carried) = style(&b, conflicts);
                     if canvas
-                        && (id == StyleId::BackgroundImage as u32
-                            || id == StyleId::Rotate as u32
+                        && (id == StyleId::Rotate as u32
                             || id == StyleId::Transform as u32
                             || id == StyleId::LayoutTransition as u32
                             || (!gesture && id == StyleId::Scale as u32)

@@ -1,0 +1,28 @@
+use Departure, countdownText from "./departure.contract"
+
+component SkySurface:
+  props:
+    material: string
+    selectedId: string
+  slot
+  view:
+    canvas surface=glass(material, selectedId) width="100%" height="100%" testId="sky":
+      children
+
+component DepartureStack:
+  props:
+    board: Departure[]
+    focus: string?
+    open: bool
+    nowMs: number
+    select: action
+  view:
+    canvas surface=stack(board, focus, open, nowMs) width="100%" height=460 testId="deck":
+      for d in board key=d.id:
+        button press=select(d.id) aria-label=`Train ${d.train}` testId=`card-${d.id}` width="100%" text-align="start":
+          column border-radius=16 padding=16 gap=6 background-color="-exact-secondary-grouped-background" width="100%" box-sizing="border-box":
+            row gap=8 align-items="flex-end":
+              text countdownText(d.at, nowMs) font-size="1.875em" font-weight=800
+              text "min" font-size="0.8125em" color="-exact-secondary-label"
+            text `${formatTime(d.at, 0, "short")} · Train ${d.train} · ${d.service} to ${d.headsign}` font-size="0.8125em"
+              color="-exact-secondary-label"

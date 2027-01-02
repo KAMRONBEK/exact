@@ -502,27 +502,40 @@ fn only_layered_backgrounds_link_their_reader() {
             layered,
             "{image}"
         );
-        let mut sources = Vec::new();
-        let hooks = crate::build::swift_link::select_opt_in_hosts(
-            &plan,
-            dir.path(),
-            false,
-            false,
-            false,
-            &mut sources,
-            &own,
-        )
-        .unwrap();
-        let mut bridge = String::new();
-        hooks.link_background_layers(&mut bridge, &mut sources);
-        assert_eq!(bridge.contains("EXACT_BACKGROUND_LAYERS"), layered);
-        assert_eq!(
-            sources
-                .iter()
-                .any(|p| p.ends_with("gradient/BackgroundLayers.swift")),
-            layered,
-            "{image}"
-        );
+        for canvas in [false, true] {
+            assert!(
+                crate::selection::style_refusals_for_product(&plan, false, canvas).is_empty(),
+                "{image}, canvas={canvas}"
+            );
+            let mut sources = Vec::new();
+            let hooks = crate::build::swift_link::select_opt_in_hosts(
+                &plan,
+                dir.path(),
+                canvas,
+                false,
+                false,
+                &mut sources,
+                &own,
+            )
+            .unwrap();
+            let mut bridge = String::new();
+            hooks.link_background_layers(&mut bridge, &mut sources);
+            assert_eq!(bridge.contains("EXACT_BACKGROUND_LAYERS"), layered);
+            assert_eq!(
+                sources
+                    .iter()
+                    .any(|p| p.ends_with("gradient/BackgroundLayers.swift")),
+                layered,
+                "{image}"
+            );
+            assert_eq!(
+                sources
+                    .iter()
+                    .any(|p| p.ends_with("gradient/UIKitGradient.swift")),
+                image != "none",
+                "{image}, canvas={canvas}"
+            );
+        }
     }
 }
 
