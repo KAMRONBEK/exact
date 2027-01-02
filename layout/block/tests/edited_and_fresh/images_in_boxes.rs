@@ -106,3 +106,37 @@ fn an_image_with_a_ratio_and_a_scrollbar_has_one_width_in_every_layout() {
         assert_fresh(root, &[Edit::Style(4, lower)]);
     }
 }
+
+/// Square tiles around an image or a box that reads their height. The first layout, and one for a new
+/// gap, cost what they do around a box of a given height.
+#[test]
+fn a_grid_of_photos_costs_what_one_of_plain_boxes_does() {
+    let whole = LengthValue::Percent(1.);
+    let photo = || {
+        let mut photo = sized(whole, whole);
+        photo.leaf_sizing = LeafSizing::Replaced {
+            ratio_from_host: true,
+        };
+        Node(photo, loaded(4, 2), vec![])
+    };
+    let contents: [&dyn Fn() -> Node; 3] =
+        [&|| node(sized(px(20.), px(20.)), vec![]), &photo, &|| {
+            node(sized(LengthValue::Auto, LengthValue::Percent(0.5)), vec![])
+        }];
+    let photos = |gap| {
+        let mut photos = style(Display::Grid);
+        photos.grid.columns = vec![GridTrackSize::Fr(1.); 3];
+        photos.gap = [px(gap); 2];
+        photos
+    };
+    let work = contents.map(|content| {
+        let mut tile = style(Display::Block);
+        tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let tiles = (0..24).map(|_| node(tile.clone(), vec![content()]));
+        let root = block(vec![node(photos(0.), tiles.collect())]);
+        let edits = [2., 5., 2.].map(|gap| Edit::Style(1, photos(gap)));
+        let [work, _] = assert_fresh(root, &edits);
+        work
+    });
+    assert_eq!([&work[1], &work[2]], [&work[0]; 2]);
+}

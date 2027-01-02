@@ -332,3 +332,519 @@ fn a_higher_row_widens_the_columns_of_squares_with_texts() {
     boxes[0] = [0., 0., 1000., 260.];
     assert_boxes(node(holder, vec![between_insets]), &boxes);
 }
+
+/// A tile as wide as its column, around `kids`.
+fn tile_around(kids: Vec<Node>) -> Node {
+    node(fitting_tile(), kids)
+}
+
+fn given(width: f32, height: f32) -> Node {
+    node(sized(px(width), px(height)), vec![])
+}
+
+fn sized(width: LengthValue, height: LengthValue) -> BoxStyle {
+    BoxStyle {
+        size: [width, height],
+        ..style(Display::Block)
+    }
+}
+
+/// An image of 40 by 20 by nature, of these parts of the box around it.
+fn part(width: f32, height: f32) -> Node {
+    let size = [width, height].map(LengthValue::Percent);
+    let mut part = image(sized(size[0], size[1]));
+    // Only its source gives it a ratio.
+    part.0.aspect_ratio = None;
+    part
+}
+
+const SHARE: f32 = 6742. / 64.;
+
+/// Three columns hold `tile`, one with a box of 9 by 9, and an empty one. All are squares of `edge`.
+fn assert_tiles(tile: Node, edge: f32, inside: &[[f32; 4]]) {
+    let tiles = vec![tile, tile_around(vec![given(9., 9.)]), tile_around(vec![])];
+    let square = |i: f32| [i * (edge + 2.), 0., edge, edge];
+    let mut boxes = vec![[0., 0., 320., edge], square(0.)];
+    boxes.extend(inside);
+    boxes.extend([square(1.), [0., 0., 9., 9.], square(2.)]);
+    assert_boxes(node(grid(3, 2.), tiles), &boxes);
+}
+
+#[test]
+fn a_tile_of_automatic_width_is_as_wide_as_its_column() {
+    let high = SHARE / 2.;
+    assert_tiles(
+        tile_around(vec![given(48., 60.)]),
+        SHARE,
+        &[[0., 0., 48., 60.]],
+    );
+    let percents = vec![node(
+        sized(LengthValue::Auto, LengthValue::Percent(0.5)),
+        vec![],
+    )];
+    assert_tiles(tile_around(percents), SHARE, &[[0., 0., SHARE, high]]);
+    let mut margins = sized(px(20.), px(30.));
+    (margins.margin[0], margins.margin[2]) = (px(10.), px(10.));
+    let margins = vec![node(margins, vec![])];
+    assert_tiles(tile_around(margins), SHARE, &[[0., 10., 20., 30.]]);
+    // Its content is higher or wider than the share of the column.
+    let wide = tile_around(vec![given(20., 130.)]);
+    assert_tiles(wide, 130., &[[0., 0., 20., 130.]]);
+    let wide = tile_around(vec![given(150., 20.)]);
+    assert_tiles(wide, 150., &[[0., 0., 150., 20.]]);
+    // A minimum height of its own is the least: what is in the tile sticks out.
+    let mut low = fitting_tile();
+    low.min_size[1] = px(0.);
+    let low = node(low, vec![given(20., 130.)]);
+    assert_tiles(low, SHARE, &[[0., 0., 20., 130.]]);
+}
+
+/// An image of percentages gives its tile no least width, unless it has a minimum.
+#[test]
+fn an_image_fills_a_tile_of_automatic_width() {
+    let whole = [0., 0., SHARE, SHARE];
+    assert_tiles(tile_around(vec![part(1., 1.)]), SHARE, &[whole]);
+    for display in [FlexDirection::Row, FlexDirection::Column].map(flex) {
+        let mut tile = display;
+        tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        assert_tiles(node(tile, vec![part(1., 1.)]), SHARE, &[whole]);
+    }
+    let mut least = part(1., 1.);
+    least.0.min_size[0] = px(130.);
+    assert_tiles(tile_around(vec![least]), 130., &[[0., 0., 130., 130.]]);
+    let mut natural = part(1., 1.);
+    natural.0.size[1] = LengthValue::Auto;
+    let half = [0., 0., SHARE, SHARE / 2.];
+    assert_tiles(tile_around(vec![natural]), SHARE, &[half]);
+    let mut padded = fitting_tile();
+    (padded.padding, padded.box_sizing) = ([px(8.); 4], BoxSizing::BorderBox);
+    let inside = [8., 8., SHARE - 16., SHARE - 16.];
+    assert_tiles(node(padded, vec![part(1., 1.)]), SHARE, &[inside]);
+}
+
+/// A tile that its column does not stretch is as wide as its content.
+#[test]
+fn an_aligned_tile_is_as_wide_as_its_content() {
+    let mut around = grid(3, 2.);
+    around.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Start);
+    let tiles = vec![
+        tile_around(vec![given(48., 20.)]),
+        tile_around(vec![given(20., 20.)]),
+    ];
+    let boxes = [
+        [0., 0., 320., 48.],
+        [0., 0., 48., 48.],
+        [0., 0., 48., 20.],
+        [6869. / 64., 0., 48., 48.],
+        [0., 0., 20., 20.],
+    ];
+    assert_boxes(node(around, tiles), &boxes);
+    // Aligned in both axes, and around nothing too.
+    for (kids, edge) in [(vec![], 0.), (vec![given(48., 20.)], 48.)] {
+        let mut around = grid(2, 0.);
+        around.align_items = AlignItems::FlexStart;
+        around.grid_container.align_items = GridAlignment::Standard(AlignSelf::FlexStart);
+        around.grid_container.justify_items = GridAlignment::Standard(AlignSelf::Center);
+        let mut boxes = vec![[0., 0., 320., edge], [(160. - edge) / 2., 0., edge, edge]];
+        boxes.extend(kids.iter().map(|_| [0., 0., 48., 20.]));
+        assert_boxes(node(around, vec![tile_around(kids)]), &boxes);
+    }
+}
+
+/// What takes a width from the height of a tile widens its column, and the tile with it. Firefox
+/// leaves the columns as they are.
+#[test]
+fn a_width_that_follows_the_height_of_a_tile_widens_its_column() {
+    let whole = LengthValue::Percent(1.);
+    let ratio = |mut s: BoxStyle, width: f32| {
+        s.aspect_ratio = Some(AspectRatio::new(width, 1.));
+        s
+    };
+    let of_both = node(ratio(sized(whole, whole), 2.), vec![given(9., 9.)]);
+    let of_the_height = node(
+        ratio(sized(LengthValue::Auto, whole), 2.),
+        vec![given(9., 9.)],
+    );
+    let mut row = flex(FlexDirection::Row);
+    row.size = [whole; 2];
+    let in_a_row = node(row, vec![node(ratio(style(Display::Block), 3.), vec![])]);
+    let mut natural = part(1., 1.);
+    natural.0.size[0] = LengthValue::Auto;
+    let small = [0., 0., 9., 9.];
+    let kinds = [
+        (of_both, 200., vec![[0., 0., 200., 200.], small]),
+        (of_the_height, 200., vec![[0., 0., 400., 200.], small]),
+        (
+            in_a_row,
+            300.,
+            vec![[0., 0., 300., 300.], [0., 0., 900., 300.]],
+        ),
+        (natural, 200., vec![[0., 0., 400., 200.]]),
+    ];
+    for (kid, edge, inside) in kinds {
+        let mut around = grid(3, 0.);
+        around.size[0] = px(300.);
+        let tiles = vec![
+            tile_around(vec![kid]),
+            tile_around(vec![]),
+            tile_around(vec![]),
+        ];
+        let mut boxes = vec![[0., 0., 300., 100.], [0., 0., edge, edge]];
+        boxes.extend(inside);
+        boxes.extend([[edge, 0., 100., 100.], [edge + 100., 0., 100., 100.]]);
+        assert_boxes(node(around, tiles), &boxes);
+    }
+}
+
+/// The width of a box around an image of percentages is the natural one while no height is known,
+/// and follows from the height once a row or the box itself gives one.
+#[test]
+fn a_box_around_an_image_of_percentages_follows_a_known_height() {
+    let kinds = [
+        (None, None, 40., 20.),
+        (Some(50.), None, 100., 50.),
+        (None, Some(50.), 100., 50.),
+    ];
+    for (row_height, own_height, width, height) in kinds {
+        for nested in [false, true] {
+            let mut row = flex(FlexDirection::Row);
+            row.size[1] = row_height.map_or(LengthValue::Auto, px);
+            let mut around = style(Display::Block);
+            around.size[1] = own_height.map_or(LengthValue::Auto, px);
+            let mut boxes = vec![[0., 0., 320., height], [0., 0., width, height]];
+            let mut kids = vec![part(1., 1.)];
+            if nested {
+                // The block between has no height of its own, and so the image none to follow.
+                kids = vec![node(style(Display::Block), kids)];
+                boxes[1][2] = 40.;
+                boxes.push([0., 0., 40., 20.]);
+                boxes.push([0., 0., 40., 20.]);
+            } else {
+                boxes.push([0., 0., width, height]);
+            }
+            assert_boxes(node(row, vec![node(around, kids)]), &boxes);
+        }
+    }
+}
+
+/// So it is for a percentage in a `calc()`, here `calc(10% + 6px)`.
+#[test]
+fn a_box_around_an_image_of_a_calculated_height_follows_a_known_height() {
+    let [height, _] = calculations(&mut CalcTable::default());
+    let image = || {
+        let mut image = part(1., 1.);
+        image.0.size[1] = height;
+        image
+    };
+    // The height of the row, its own or that of a box beside, and the width and height of the image.
+    let kinds = [
+        (Some(50.), 0., 22., 11.),
+        (None, 0., 40., 8.),
+        (None, 60., 40., 12.),
+    ];
+    for (row_height, beside, w, h) in kinds {
+        let mut row = flex(FlexDirection::Row);
+        row.size[1] = row_height.map_or(LengthValue::Auto, px);
+        let items = vec![
+            node(style(Display::Block), vec![image()]),
+            given(30., beside),
+        ];
+        let height = row_height.unwrap_or(f32::max(beside, 20.));
+        let boxes = [
+            [0., 0., 320., height],
+            [0., 0., w, height],
+            [0., 0., w, h],
+            [w, 0., 30., beside],
+        ];
+        assert_boxes(node(row, items), &boxes);
+    }
+    let edge = SHARE;
+    assert_tiles(
+        tile_around(vec![image()]),
+        edge,
+        &[[0., 0., edge, 1058. / 64.]],
+    );
+}
+
+/// A box with a ratio as wide as its content: centred in a column, with `fit-content` in a block, and
+/// in an automatic column. What gives it a height gives it a width too. Firefox has no `stretch`, and
+/// in the grid it leaves the padding out of the ratio and the percentage out of the second column.
+#[test]
+fn a_height_of_a_fitted_box_gives_it_a_width() {
+    let percent = LengthValue::Percent(0.5);
+    let stretch = LengthValue::Keyword(SizeKeyword::Stretch);
+    type Edit = fn(&mut BoxStyle);
+    let padded: Edit = |s| (s.padding[0], s.padding[2]) = (px(10.), px(10.));
+    let inside: Edit = |s| {
+        (s.padding[0], s.padding[2]) = (px(10.), px(10.));
+        s.box_sizing = BoxSizing::BorderBox;
+    };
+    let sizes: [(LengthValue, Edit, [[f32; 2]; 3]); 9] = [
+        (LengthValue::Auto, |_| {}, [[48., 24.]; 3]),
+        (px(40.), |_| {}, [[80., 40.]; 3]),
+        (
+            LengthValue::Auto,
+            |s| s.min_size[1] = px(60.),
+            [[120., 60.]; 3],
+        ),
+        (
+            LengthValue::Auto,
+            |s| s.max_size[1] = px(30.),
+            [[48., 24.]; 3],
+        ),
+        (percent, |_| {}, [[100., 50.], [100., 50.], [48., 12.]]),
+        (LengthValue::Auto, padded, [[48., 44.]; 3]),
+        (
+            LengthValue::Auto,
+            inside,
+            [[80., 40.], [48., 40.], [80., 40.]],
+        ),
+        (stretch, |_| {}, [[200., 100.], [200., 100.], [48., 24.]]),
+        (
+            LengthValue::Auto,
+            |s| s.flex_grow = 1.,
+            [[200., 100.], [48., 24.], [48., 24.]],
+        ),
+    ];
+    for (height, edit, sizes) in sizes {
+        let fitted = |width| {
+            let mut s = sized(width, height);
+            s.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            edit(&mut s);
+            node(s, vec![given(48., 20.)])
+        };
+        let mut content = [0., 0., 48., 20.];
+        let automatic = fitted(LengthValue::Auto);
+        if automatic.0.padding[0] == px(10.) {
+            content[1] = 10.;
+        }
+        let whole = [0., 0., 320., 100.];
+        let [[w, h], [fit_w, fit_h], [grid_w, grid_h]] = sizes;
+        let mut column = flex(FlexDirection::Column);
+        (column.align_items, column.size[1]) = (AlignItems::Center, px(100.));
+        let boxes = [whole, [(320. - w) / 2., 0., w, h], content];
+        assert_boxes(node(column, vec![automatic]), &boxes);
+        let mut block = style(Display::Block);
+        block.size[1] = px(100.);
+        let fit = fitted(LengthValue::Keyword(SizeKeyword::FitContent));
+        let boxes = [whole, [0., 0., fit_w, fit_h], content];
+        assert_boxes(node(block, vec![fit]), &boxes);
+        let mut columns = style(Display::Grid);
+        columns.grid.columns = vec![GridTrackSize::Auto; 2];
+        columns.justify_content = JustifyContent::FlexStart;
+        let items = vec![fitted(LengthValue::Auto), given(30., 10.)];
+        let row = f32::max(grid_h, if height == percent { 24. } else { 0. });
+        let boxes = [
+            [0., 0., 320., row],
+            [0., 0., grid_w, grid_h],
+            content,
+            [grid_w, 0., 30., 10.],
+        ];
+        assert_boxes(node(columns, items), &boxes);
+    }
+}
+
+/// A box as wide as its content around a box with a ratio: `fit-content` in a block, an item of a row
+/// and an absolute box. Both are as wide as the height of the inner one makes it.
+#[test]
+fn a_height_of_a_box_with_a_ratio_widens_the_box_around_it() {
+    type Edit = fn(&mut BoxStyle);
+    let forms: [(Edit, [f32; 2], f32); 7] = [
+        (|_| {}, [48., 24.], 0.),
+        (|s| s.size[1] = px(40.), [80., 40.], 0.),
+        (|s| s.min_size[1] = px(60.), [120., 60.], 0.),
+        (|s| s.max_size[1] = px(30.), [48., 24.], 0.),
+        (|s| s.size[1] = LengthValue::Percent(0.5), [48., 24.], 0.),
+        (
+            |s| (s.padding[0], s.padding[2]) = (px(10.), px(10.)),
+            [48., 44.],
+            10.,
+        ),
+        (
+            |s| {
+                (s.padding[0], s.padding[2]) = (px(10.), px(10.));
+                s.box_sizing = BoxSizing::BorderBox;
+            },
+            [48., 40.],
+            10.,
+        ),
+    ];
+    for (edit, [w, h], y) in forms {
+        let mut inner = style(Display::Block);
+        inner.aspect_ratio = Some(AspectRatio::new(2., 1.));
+        edit(&mut inner);
+        let percent = inner.size[1].is_percentage();
+        let around = |s: BoxStyle| node(s, vec![node(inner.clone(), vec![given(48., 20.)])]);
+        let boxes = |x: f32| [[x, 0., w, h], [0., 0., w, h], [0., y, 48., 20.]];
+
+        let mut page = style(Display::Block);
+        page.size[1] = px(100.);
+        let whole = [0., 0., 320., 100.];
+        let fit = sized(
+            LengthValue::Keyword(SizeKeyword::FitContent),
+            LengthValue::Auto,
+        );
+        let [a, b, c] = boxes(0.);
+        assert_boxes(node(page.clone(), vec![around(fit)]), &[whole, a, b, c]);
+
+        let mut badge = style(Display::Block);
+        badge.position = Position::Absolute;
+        (badge.inset[0], badge.inset[1]) = (px(0.), px(0.));
+        page.position = Position::Relative;
+        let [a, b, c] = boxes(320. - w);
+        assert_boxes(node(page, vec![around(badge)]), &[whole, a, b, c]);
+
+        // The row stretches the item, which makes its height definite.
+        let [a, mut b, c] = boxes(0.);
+        if percent {
+            b[3] = h / 2.;
+        }
+        let items = vec![around(style(Display::Block)), given(30., 10.)];
+        let row = [[0., 0., 320., h], a, b, c, [w, 0., 30., 10.]];
+        assert_boxes(node(flex(FlexDirection::Row), items), &row);
+    }
+}
+
+/// The height of a row makes an item with a ratio 40px wide. Its content makes it wider.
+#[test]
+fn content_widens_an_item_that_a_row_gives_a_height() {
+    let content = [0., 0., 50., 20.];
+    let plain = (vec![given(50., 20.)], vec![content]);
+    let between = node(style(Display::Block), vec![given(50., 20.)]);
+    let nested = (vec![between], vec![content; 2]);
+    let mut inner = flex(FlexDirection::Row);
+    inner.size[0] = LengthValue::Percent(1.);
+    let inner = node(inner, vec![given(40., 20.), given(10., 64.)]);
+    let boxes = vec![[0., 0., 50., 64.], [0., 0., 40., 20.], [40., 0., 10., 64.]];
+    for (kids, inside) in [plain, nested, (vec![inner], boxes)] {
+        let mut row = flex(FlexDirection::Row);
+        row.size[1] = px(40.);
+        let mut item = style(Display::Block);
+        item.aspect_ratio = Some(AspectRatio::new(1., 1.));
+        let mut boxes = vec![[0., 0., 320., 40.], [0., 0., 50., 40.]];
+        boxes.extend(inside);
+        boxes.push([50., 0., 30., 10.]);
+        assert_boxes(node(row, vec![node(item, kids), given(30., 10.)]), &boxes);
+    }
+}
+
+/// Padding that the ratio takes in can be higher than the ratio makes the box. It widens the box
+/// around, in Chromium; in Firefox only the box itself.
+#[test]
+fn padding_higher_than_a_box_with_a_ratio_widens_the_box_around_it() {
+    let mut inner = style(Display::Block);
+    inner.aspect_ratio = Some(AspectRatio::new(2., 1.));
+    inner.box_sizing = BoxSizing::BorderBox;
+    (inner.padding[0], inner.padding[2]) = (px(60.), px(60.));
+    let inner = || node(inner.clone(), vec![given(48., 20.)]);
+    let widened = [[0., 0., 240., 140.], [0., 60., 48., 20.]];
+    let items = vec![node(style(Display::Block), vec![inner()]), given(30., 10.)];
+    let whole = [0., 0., 320., 140.];
+    assert_boxes(
+        node(flex(FlexDirection::Row), items),
+        &[
+            whole,
+            widened[0],
+            widened[0],
+            widened[1],
+            [240., 0., 30., 10.],
+        ],
+    );
+    let fit = sized(
+        LengthValue::Keyword(SizeKeyword::FitContent),
+        LengthValue::Auto,
+    );
+    assert_boxes(
+        node(style(Display::Block), vec![node(fit, vec![inner()])]),
+        &[whole, widened[0], widened[0], widened[1]],
+    );
+}
+
+/// The item of a row of a known height is as wide as the box with a ratio in it, which reads that
+/// height in its own. In Firefox `stretch` is unknown, and the item around the wide content at half of
+/// the height is 100px wide.
+#[test]
+fn a_box_with_a_ratio_reads_the_height_of_the_row_around_its_parent() {
+    let percent = LengthValue::Percent;
+    let stretch = LengthValue::Keyword(SizeKeyword::Stretch);
+    let auto = LengthValue::Auto;
+    // The height and its limits, and the size around 48 by 20px and around 150 by 10px.
+    let forms = [
+        ([auto, auto, auto], [[48., 24.], [150., 75.]]),
+        ([stretch, auto, auto], [[200., 100.]; 2]),
+        ([auto, stretch, auto], [[200., 100.]; 2]),
+        ([auto, auto, stretch], [[48., 24.], [150., 75.]]),
+        ([percent(0.5), auto, auto], [[100., 50.], [150., 50.]]),
+        ([auto, percent(0.5), auto], [[100., 50.], [150., 75.]]),
+        ([auto, auto, percent(0.1)], [[20., 10.]; 2]),
+    ];
+    for ([height, least, most], sizes) in forms {
+        for ([content_w, content_h], [w, h]) in [[48., 20.], [150., 10.]].into_iter().zip(sizes) {
+            let mut inner = sized(auto, height);
+            (inner.min_size[1], inner.max_size[1]) = (least, most);
+            inner.aspect_ratio = Some(AspectRatio::new(2., 1.));
+            let inner = node(inner, vec![given(content_w, content_h)]);
+            let mut row = flex(FlexDirection::Row);
+            row.size[1] = px(100.);
+            let items = vec![node(style(Display::Block), vec![inner]), given(30., 10.)];
+            assert_boxes(
+                node(row, items),
+                &[
+                    [0., 0., 320., 100.],
+                    [0., 0., w, 100.],
+                    [0., 0., w, h],
+                    [0., 0., content_w, content_h],
+                    [w, 0., 30., 10.],
+                ],
+            );
+        }
+    }
+}
+
+/// Tiles of automatic width cost what boxes of a given height cost around the same content.
+#[test]
+fn tiles_of_automatic_width_are_laid_out_once() {
+    let contents: [fn() -> Node; 2] = [|| given(20., 20.), || part(1., 1.)];
+    for content in contents {
+        for width in [320., 320.1] {
+            let work = |item: BoxStyle| {
+                let mut around = style(Display::Block);
+                around.size[0] = px(width);
+                let tiles = (0..24).map(|_| node(item.clone(), vec![content()]));
+                let page = node(around, vec![node(grid(3, 2.), tiles.collect())]);
+                solve_and_charge(&page, u32::MAX).1
+            };
+            let (tiles, boxes) = (work(fitting_tile()), work(of_height(105.)));
+            assert!(tiles <= boxes + 24, "{tiles} instead of {boxes}");
+        }
+    }
+}
+
+#[test]
+fn edits_and_resizes_of_tiles_with_content_give_a_fresh_layout() {
+    let contents: [fn() -> Node; 2] = [|| given(20., 20.), || part(1., 1.)];
+    for content in contents {
+        let page = || {
+            let tiles = (0..6).map(|_| tile_around(vec![content()]));
+            node(
+                style(Display::Block),
+                vec![node(grid(3, 2.), tiles.collect())],
+            )
+        };
+        for edited in [
+            sized(px(20.), px(130.)),
+            sized(px(150.), px(20.)),
+            of_height(9.),
+        ] {
+            if content().1 == Source::None {
+                assert_edit(page(), &[0, 1, 0], edited);
+            }
+        }
+        for edited in [tile(1., 1.), of_height(20.), tile(4., 3.)] {
+            assert_edit(page(), &[0, 1], edited);
+        }
+        for width in [200., 267., 390.] {
+            assert_edit(page(), &[], sized(px(width), LengthValue::Auto));
+        }
+    }
+}

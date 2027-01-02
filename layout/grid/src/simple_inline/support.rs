@@ -913,7 +913,8 @@ pub(super) fn is_square_tile(style: &BoxStyle) -> bool {
     matches!(style.display, Display::Block | Display::Flex)
         && style.aspect_ratio == Some(AspectRatio::new(1., 1.))
         && !style.leaf_sizing.is_replaced()
-        && style.size == [LengthValue::Percent(1.), LengthValue::Auto]
+        && (style.size[0] == LengthValue::Percent(1.) || style.size[0].is_auto())
+        && style.size[1].is_auto()
         && [style.min_size, style.max_size] == [[LengthValue::Auto; 2]; 2]
         && style.border == LayoutSides::default()
         && !style.has_gutter()
@@ -1032,7 +1033,8 @@ pub(super) fn can_reuse_prebuilt(
     final_sp: &ConstraintSpace,
     (nat_h, proof): (LayoutUnit, HeightProof),
 ) -> bool {
-    let independent = row_basis_independent(info.deps);
+    // Percentages in a tile are of the height that its ratio gives.
+    let independent = row_basis_independent(info.deps) || is_square_tile(info.style);
     probe_fixed_x == final_sp.fixed[0]
         && match final_sp.fixed[1] {
             None => independent,

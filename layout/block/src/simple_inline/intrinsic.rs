@@ -5,6 +5,15 @@ use super::super::geometry::*;
 use crate::no_std_prelude::*;
 use exact_layout::*;
 
+/// Whether the ratio of a box gives it a width from a height. Who asks for its width adds what the
+/// edges above and below give.
+#[cold]
+#[inline(never)]
+fn takes_width_by_ratio(s: &BoxStyle, inp: &IntrinsicInput) -> bool {
+    [s.size[1], s.min_size[1], s.max_size[1]] != [LengthValue::Auto; 3]
+        || inp.definite_block.is_some()
+}
+
 /// Like the other solvers' answers, one not over `enough` may hold more than the exact
 /// min-content width.
 #[inline(never)]
@@ -40,7 +49,7 @@ pub(super) fn try_answer_cold_block_intrinsic(
     if s.display != Display::Block
         || s.writing != Writing::default()
         || s.block.is_some()
-        || s.uses_ratio()
+        || s.uses_ratio() && takes_width_by_ratio(s, inp)
         || bounded && inp.max_content_only && s.enough_for_bounds() != LayoutUnit::MAX
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || info.has_text
@@ -144,6 +153,11 @@ pub(super) fn try_answer_cold_block_intrinsic(
                     let widest = match cs.size[0] {
                         LengthValue::Px(_) => cm.size[0]?,
                         _ => {
+                            // Only a box with a ratio is known to have no height here: a row does not
+                            // say how high it stretches one.
+                            if cs.size[1].is_percentage() && !s.uses_ratio() {
+                                return None;
+                            }
                             let src = tree.leaf_source(ch).flatten()?;
                             natural_image_width(cs, src.as_ref(), calc)? + cm.edges[0]
                         }

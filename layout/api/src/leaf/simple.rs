@@ -52,7 +52,8 @@ pub fn measure_open_image(
 }
 
 /// The content width of an image whose own width is a percentage without a basis: its natural
-/// width, or the width that its height gives.
+/// width, or the width that its height gives. A percentage of a height counts as `auto`: the caller
+/// knows that there is none around it.
 #[cold]
 #[inline(never)]
 pub fn natural_image_width(
@@ -61,7 +62,7 @@ pub fn natural_image_width(
     calc: &CalcTable,
 ) -> Option<U> {
     // A limit to the height would limit the width by the ratio.
-    if !is_image_of_given_width(style, source)
+    if !is_image_in_flow(style, source)
         || [style.min_size[1], style.max_size[1]] != [LengthValue::Auto; 2]
         || style.limits_width_by_ratio()
     {

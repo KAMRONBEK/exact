@@ -422,7 +422,7 @@ reason = "An item's grow factor is tested against zero, one and the sum of its l
 
 ["layout/grid/src/simple_inline/support.rs"]
 class = "distribution"
-reason = "A square tile is told by its ratio of 1 / 1 and its width of 100%."
+reason = "A square tile is told by its ratio of 1 / 1 and its width, which can be 100%."
 "is_square_tile" = "call 1, constant 3"
 
 ["layout/flex/src/layout/cold.rs"]
