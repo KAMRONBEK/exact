@@ -396,7 +396,7 @@ check(2, 2);
 
     let both = source.replace(
         "left=(i * 10 + tick)",
-        "left=(i * 10 + tick) translate=`${i - tick}px ${tick}px`",
+        "left=(i * 10 + tick / 10000000) translate=`${i - tick}px ${tick}px`",
     );
     let page = crate::expr_tests::build(&both).unwrap();
     component_dom::run(
@@ -407,7 +407,8 @@ const rows = root.firstElementChild.children[2];
 const style = rows.firstElementChild.style;
 Object.assign(style, {length: 2, translate: ''});
 buttons(root)[0].onclick(ev());
-assert.equal(style.left, '1px');
+// The number's exponent must survive the property write.
+assert.equal(style.left, '1e-7px');
 assert.equal(style.translate, '-1px 1px');
 "#,
     );

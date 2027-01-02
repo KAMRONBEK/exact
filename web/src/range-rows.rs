@@ -952,49 +952,76 @@ fn output(plan: &Plan, id: usize, rows: String) -> Output {
     }
 }
 
-// Updating a position through the style declaration avoids reparsing the whole
-// attribute. Keep the normal writer for other units and for stale properties.
-fn position_writer(plan: &Plan) -> Option<String> {
+// The range has a single template. Site::live emits its declarations in binding order.
+fn positions(plan: &Plan) -> Option<Vec<&'static str>> {
     if !passive_views(plan, 0) {
         return None;
     }
     let (_, _, node) = crate::list_window::single_row(plan, &plan.regions[0])?;
-    let mut pattern = String::new();
-    let mut writes = String::new();
-    let mut count = 0;
-    let mut support = "";
     let mut live: Vec<_> = crate::plan::bindings(plan, &node)
         .filter(|b| !exact_plan::bytecode::is_literal(plan, plan.code(b.expr)))
         .map(|b| b.id)
         .collect();
-    // Match the live declaration order in Site::live.
     live.sort_unstable();
+    let mut names = Vec::new();
     for bit in live {
         let id = StyleId::from_bit(bit.into())?;
-        let px = r"-?\d+(?:\.\d+)?px";
-        let value = match id {
-            StyleId::Left | StyleId::Right | StyleId::Top | StyleId::Bottom => px.into(),
-            StyleId::TranslatePercent | StyleId::TranslateZ if !plan.facts.motion.enabled() => {
-                continue
+        match id {
+            StyleId::Left
+            | StyleId::Right
+            | StyleId::Top
+            | StyleId::Bottom
+            | StyleId::Translate => {
+                names.push(crate::projection::styles::css_name(id));
             }
-            StyleId::Translate => {
-                support = "&&'translate' in node.style";
-                format!("{px} {px}")
-            }
+            StyleId::TranslatePercent | StyleId::TranslateZ if !plan.facts.motion.enabled() => {}
             _ => return None,
-        };
-        count += 1;
-        let name = crate::projection::styles::css_name(id);
-        pattern.push_str(&format!("{name}:({value});"));
-        writes.push_str(&format!("css.{name}=values[{count}];"));
+        }
     }
-    (count > 0).then(|| {
-        format!(
-            "if(name==='style'&&node._row&&node._row.attrs?.style!==value{support}){{\
-             const values=/^{pattern}$/.exec(value);\
-             if(values){{const css=node.style;{writes}if(css.length==={count})continue;}}}}"
-        )
-    })
+    (!names.is_empty()).then_some(names)
+}
+
+// Keep the checked values produced by numeric_css. A new node or one with
+// unexpected inline properties still needs the whole attribute, in order.
+pub(crate) fn position_values(plan: &Plan, live: &[String], census: &mut Census) -> Option<String> {
+    let names = positions(plan)?;
+    if names.len() != live.len() {
+        return None;
+    }
+    let mut fields = Vec::new();
+    let mut text = Vec::new();
+    for (name, css) in names.iter().zip(live) {
+        let js = css.strip_prefix(&format!("('{name}:'+"))?;
+        let raw = if *name == "translate" {
+            js.strip_suffix("+';')")?.to_owned()
+        } else {
+            format!("{}+'px'", js.strip_suffix("+'px;')")?)
+        };
+        fields.push(format!("{name}:{raw}"));
+        text.push(format!("'{name}:'+this.{name}+';'"));
+    }
+    let print = census
+        .view_functions
+        .declare("", &format!("return {}", text.join("+")));
+    Some(format!("{{{},toString:{print}}}", fields.join(",")))
+}
+
+fn position_writer(plan: &Plan) -> Option<String> {
+    let names = positions(plan)?;
+    let support = pick(names.contains(&"translate"), "&&'translate' in node.style");
+    let mut changes = Vec::new();
+    let mut writes = String::new();
+    for name in &names {
+        changes.push(format!("prev?.{name}!==value.{name}"));
+        writes.push_str(&format!("css.{name}=value.{name};"));
+    }
+    let count = names.len();
+    let changed = changes.join("||");
+    Some(format!(
+        "if(name==='style'&&typeof value==='object'&&node._row{support}){{\
+         const prev=node._row.attrs.style;if({changed}){{\
+         const css=node.style;{writes}if(css.length==={count})continue;}}}}"
+    ))
 }
 
 pub(crate) const OWN_ATTRIBUTES: &str =

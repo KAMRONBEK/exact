@@ -622,6 +622,19 @@ impl Sheet {
                 }
             }
         }
+        if !census.development
+            && styles.is_empty()
+            && pending.is_none()
+            && !live_styles.is_empty()
+            && plan.node(NodesId(id as u32)).arm.is_some()
+        {
+            if let Some(values) =
+                crate::resource::range_rows::position_values(plan, &live_styles, census)
+            {
+                attrs.push(attribute + &values);
+                return;
+            }
+        }
         styles.extend(live_styles);
         if pending.is_some() || !styles.is_empty() {
             attrs.push(attribute + &style_expression(styles, pending));
