@@ -127,6 +127,100 @@ test "a day before the first":
     only_the_wrong_lines_fail(MANIFEST, app, "", suite);
 }
 
+#[test]
+#[ignore = "launches a browser"]
+fn seeded_a_choice_comes_after_the_focus_handler() {
+    let app = r#"component App:
+  state day = "2026-01-02"
+  state hour = "09:00"
+  state at = "2026-01-02T09:00"
+  state level = 5
+  state shape = "line"
+  state shapes = ["line"]
+  state first = "2026-01-01"
+  state closed = false
+  state log = ""
+  action note:
+    log = log + "focus;"
+  action pick(value: string):
+    day = value
+    log = log + value + ";"
+  action wake(value: string):
+    hour = value
+    log = log + value + ";"
+  action meet(value: string):
+    at = value
+    log = log + value + ";"
+  action turn(value: number):
+    level = value
+    log = `${log}${value};`
+  action draw(value: string):
+    shape = value
+    log = log + value + ";"
+  action today:
+    day = "2026-03-03"
+  action later:
+    first = "2026-12-01"
+  action load:
+    shapes = ["box", "ring", "line"]
+  action close:
+    closed = true
+  view:
+    column:
+      input type="date" value=day change=pick focus=note aria-label="Day" testId="day"
+      input type="time" value=hour change=wake focus=note aria-label="Hour" testId="hour"
+      input type="datetime-local" value=at change=meet focus=note aria-label="At" testId="at"
+      input type="range" value=level min=0 max=10 input=turn focus=note aria-label="Level" testId="level"
+      input type="date" value=day change=pick focus=today aria-label="Today" testId="today"
+      input type="date" value=day min=first change=pick focus=later aria-label="Later" testId="later"
+      select value=shape change=draw focus=load aria-label="Shape" testId="shape":
+        for name in shapes key=name:
+          option name value=name
+      if !closed:
+        input type="date" value=day change=pick focus=close aria-label="Gone" testId="gone"
+      input type="date" value=day change=pick focus=close disabled=closed aria-label="Off" testId="off"
+      input type="date" value=day change=pick focus=close display=(closed ? "none" : "block") aria-label="Hidden" testId="hidden"
+      input type="date" value=day change=pick focus=close readonly=closed aria-label="Fixed" testId="fixed"
+"#;
+    let suite = r#"test "the handler changes another state":
+  type "day" "2026-10-10"
+  type "hour" "21:15"
+  type "at" "2026-10-10T10:10"
+  type "level" "8"
+  expect state log == "focus;2026-10-10;focus;21:15;focus;2026-10-10T10:10;focus;8;"
+test "the handler sets another value":
+  type "today" "2026-10-10"
+  expect state log == "2026-10-10;"
+test "the handler sets the chosen value":
+  type "today" "2026-03-03"
+  expect state log == ""
+  expect state day == "2026-03-03"
+test "the handler replaces the value shown before":
+  type "today" "2026-01-02"
+  expect state log == "2026-01-02;"
+test "the handler moves the first day":
+  type "later" "2026-10-10" // wrong: takes a value that it offers
+test "the handler loads the options":
+  type "shape" "ring"
+  expect state log == "ring;"
+test "the handler removes the field":
+  type "gone" "2026-10-10" // wrong: the target did not receive focus
+test "the handler disables the field":
+  type "off" "2026-10-10" // wrong: the target did not receive focus
+test "the handler hides the field":
+  type "hidden" "2026-10-10" // wrong: the target did not receive focus
+test "the handler makes the field read-only":
+  type "fixed" "2026-10-10" // wrong: the field is read-only
+"#;
+    check(
+        &[
+            ("app.json", MANIFEST.as_bytes()),
+            ("app.contract", app.as_bytes()),
+        ],
+        suite,
+    );
+}
+
 /// Each step that waited for the stream to end would take ten seconds and then fail.
 #[test]
 #[ignore = "launches a browser"]

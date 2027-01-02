@@ -128,24 +128,28 @@ function select(host,watch,target){
 // The browser draws the list of a `select` and the picker of a date outside the page, so the choice
 // is made in the page.
 // Returns why it cannot be made, or `false` for another element.
-function choose(host,watch,{target,text}){
-  const node=host.node(target);
+async function choose(host,watch,{target,text}){
+  const node=host.node(target),list=node.localName==='select';
+  if(!list&&!/^(date|time|datetime-local|range)$/.test(node.type))return false;
+  // The `focus` handler can change the value, its limits, the options or the control itself.
+  node.focus();
+  // The browser takes the focus from a control that is now disabled, hidden or inert as it renders.
+  await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+  if(document.activeElement!==node)return 'the target did not receive focus';
+  if(node.readOnly)return 'the field is read-only';
   const send=()=>['input','change'].forEach(type=>node.dispatchEvent(new Event(type,{bubbles:true})));
-  if(/^(date|time|datetime-local|range)$/.test(node.type)){
+  if(!list){
     const before=node.value;
     node.value=text;
     if(node.value!==text||node.validity.rangeUnderflow||node.validity.rangeOverflow){
       node.value=before;
       return 'a `'+node.type+'` input takes a value that it offers, written as `expect text` reads it';
     }
-    node.focus();
     if(before!==text)send();
     return;
   }
-  if(node.localName!=='select')return false;
   const at=[...node.options].findIndex(option=>option.value===text&&!option.matches(':disabled'));
   if(at<0)return 'a `select` takes the value of an enabled `option`';
-  node.focus();
   if(node.selectedIndex!==at){
     node.selectedIndex=at;
     send();
