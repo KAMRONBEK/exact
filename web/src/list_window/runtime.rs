@@ -182,6 +182,7 @@ pub(crate) fn runtime(
                 selection.patch_items && selection.literal_items,
             ),
             ("row-content", selection.row_content),
+            ("height-field", selection.height_field),
             ("pages", selection.pages),
             ("discovers", !development && selection.lazy),
             ("embed-presenter", selection.embedded_presenter),
@@ -257,7 +258,10 @@ pub(crate) fn runtime(
             ("window-kept", kept),
             ("across", selection.across),
             ("resize-pitch", selection.resize_pitch),
-            ("sized", selection.sections || selection.across),
+            (
+                "sized",
+                selection.sections || selection.across || selection.height_field,
+            ),
             ("reuses", kept || selection.across),
             // A measured end distinguishes retreat from forward travel. The rail's
             // gesture owner only reads whether scrolling is active.
