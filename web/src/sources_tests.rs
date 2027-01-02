@@ -684,3 +684,51 @@ component App:
     );
     crate::tests::run_js(&script);
 }
+
+#[test]
+fn scalar_record_fields_reuse_the_reader_and_fail_in_order() {
+    let page = crate::expr_tests::build(
+        r#"routes nav:
+  home "/"
+
+type Item = { id: number, title: string, rank: number = 3 }
+source load() -> Item[]:
+  url "https://messages.example/list"
+
+component App:
+  resource items = load() as shape Item[] else empty()
+  state saved = 0
+  action save(id: number):
+    saved = id
+  view:
+    column:
+      text saved.toString()
+      for item in items key=item.id:
+        button item.title press=save(item.id)
+"#,
+    )
+    .unwrap();
+    let fields =
+        &page[page.find("function scalar(").unwrap()..page.find("function snapshot(").unwrap()];
+    let (_, row) = page.split_once("decode:v=>").unwrap();
+    let (row, _) = row.split_once(",source:").unwrap();
+    let check = r#"
+const read=field;
+let count=0;
+field=(row,key,decode,...args)=>{
+  if(decode===scalar)count++;
+  return read(row,key,decode,...args);
+};
+const seen=[];
+const row={get id(){seen.push('id');return 7},get title(){seen.push('title');return 'a'}};
+const result=decode([row,{id:2,title:'b',rank:8}]);
+if(JSON.stringify(result)!=='[[7,"a",3],[2,"b",8]]'||seen.join()!=='id,title')throw Error('record order');
+if(count!==4)throw Error('expected four direct scalar reads, got '+count);
+for(const id of [Infinity,'7']){
+  let failure;
+  try{decode([row,{id,get title(){throw Error('late')}}])}catch(e){failure=e.message}
+  if(!failure?.includes('id')||!failure.includes('number')||failure.includes('late'))throw Error('wrong refusal '+failure);
+}
+"#;
+    crate::tests::run_js(&format!("{fields}\nconst decode=v=>{row};\n{check}"));
+}

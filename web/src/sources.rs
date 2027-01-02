@@ -289,13 +289,13 @@ fn decode_reply(
                         } else {
                             "v".into()
                         };
+                        let ty = plan.type_(f.ty);
+                        let plain = !page && ty.fields.is_empty() && default.is_none();
                         Ok(if app.is_some() {
-                            let ty = plan.type_(f.ty);
                             let optional = ty.kind == TypeKind::Option;
                             let kind = if default.is_some() { 2 } else { optional as u8 };
                             names.push(name);
                             kinds.push(kind.to_string());
-                            let plain = !page && ty.fields.is_empty() && default.is_none();
                             match form(ty.kind) {
                                 Form::Scalar(t) if plain => {
                                     scalar = if strict { ",$scalar" } else { ",scalar" };
@@ -307,7 +307,12 @@ fn decode_reply(
                             let optional = plan.type_(f.ty).kind == TypeKind::Option;
                             format!("[{name},{param}=>{decode},{}]", optional as u8)
                         } else if structured {
-                            format!("field({value},{name},{param}=>{decode})")
+                            match form(ty.kind) {
+                                Form::Scalar(t) if plain => {
+                                    format!("field({value},{name},scalar,'{t}')")
+                                }
+                                _ => format!("field({value},{name},{param}=>{decode})"),
+                            }
                         } else {
                             format!("[{name},{param}=>{decode}]")
                         })
