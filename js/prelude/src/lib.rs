@@ -4,6 +4,20 @@
 use exact_js_admit::{admit_source, GrantedCapabilities, ModuleOrigin};
 use exact_js_api::RuntimeFault;
 
+/// Ibex requests some imports before erasing TypeScript. Remove only imports
+/// known to be declarations so a standalone test needs no external tools.
+pub fn standalone_source(source: &str) -> Result<std::borrow::Cow<'_, str>, RuntimeFault> {
+    let imports =
+        exact_js_admit::contract_types::Imports::read(std::path::Path::new("app.ts"), source)
+            .for_runtime()
+            .map_err(RuntimeFault::runtime_error)?;
+    let mut source = std::borrow::Cow::Borrowed(source);
+    if !imports.is_empty() {
+        imports.erase(source.to_mut());
+    }
+    Ok(source)
+}
+
 /// Browser globals intentionally omitted on native runtimes (LLP 1198 D3; LLP 1172.005 E17).
 pub const FORBIDDEN_GLOBALS: [&str; 4] = ["window", "navigator", "document", "self"];
 

@@ -1,10 +1,57 @@
 //! Erases what only the type checker reads from the TypeScript of a page (LLP 1208 D1).
+use crate::control_emission::optional;
 use exact_js_ts_build::MapWriter;
-use oxc_ast::{ast::Expression, AstKind};
+use oxc_ast::{
+    ast::{ExportNamedDeclaration, ExportSpecifier, Expression, ModuleExportName},
+    AstKind,
+};
 use oxc_semantic::{AstNode, Semantic};
 use oxc_span::{GetSpan, Span};
+use std::collections::BTreeSet;
 
 const MARKS: &str = "abstract declare override private protected public readonly ? !";
+
+/// Add the values of an export list to `exports`. The edit leaves out the names that have only a
+/// type, which JavaScript does not know.
+pub(super) fn export_list(
+    semantic: &Semantic<'_>,
+    list: &ExportNamedDeclaration<'_>,
+    exports: &mut BTreeSet<String>,
+) -> Option<(Span, String)> {
+    if list.export_kind.is_type() {
+        return Some((list.span, String::new()));
+    }
+    let scope = semantic.scoping();
+    let is_value = |spec: &&ExportSpecifier<'_>| {
+        let ExportSpecifier { local, .. } = spec;
+        let symbol = match local {
+            ModuleExportName::IdentifierReference(name) => name
+                .reference_id
+                .get()
+                .and_then(|id| scope.get_reference(id).symbol_id()),
+            _ => None,
+        };
+        !spec.export_kind.is_type()
+            && symbol.is_none_or(|id| scope.symbol_flags(id).can_be_referenced_by_value())
+    };
+    let mut values = Vec::new();
+    for spec in list.specifiers.iter().filter(is_value) {
+        let (local, name) = (spec.local.name(), spec.exported.name());
+        exports.insert(name.as_str().to_owned());
+        values.push(if local == name {
+            local.to_string()
+        } else {
+            format!("{local} as {name}")
+        });
+    }
+    if values.len() == list.specifiers.len() {
+        return None;
+    }
+    let js = optional(!values.is_empty(), || {
+        format!("export {{{}}};", values.join(","))
+    });
+    Some((list.span, js))
+}
 
 pub(super) fn types(edits: &mut Vec<(Span, String)>, semantic: &Semantic<'_>, node: &AstNode<'_>) {
     let source = semantic.source_text();

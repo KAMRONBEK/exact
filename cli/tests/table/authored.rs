@@ -1150,3 +1150,76 @@ fn windows_links_the_reader_and_names_unserved_grants() {
             .any(|d| d.message.starts_with("Export `articles`")));
     }
 }
+
+#[test]
+fn contract_imports_use_current_signatures_and_explain_how_to_refresh_the_editor() {
+    let app = br#"component App:
+  resource reply = load() as shape string
+  view:
+    text reply testId="reply"
+"#;
+    let files: Files = &[
+        ("app.contract", app),
+        (
+            "app.json",
+            br#"{"name":"Reply","app":{"id":"dev.exact.reply","name":"Reply"}}"#,
+        ),
+        (
+            "app.test.contract",
+            b"test \"reply\":\n  clock settle\n  expect text \"reply\" == \"Ready\"\n",
+        ),
+        (
+            "app.ts",
+            br#"import { Result } from "./app.contract.d.ts";
+export function load(): Result<"load"> { return "Ready" }"#,
+        ),
+    ];
+    let scratch = super::Scratch::new(files);
+    let remedy = "contract types app.contract -o app.contract.d.ts";
+    let run = |command: &str, advice: bool| {
+        let args = command
+            .split_whitespace()
+            .map(String::from)
+            .collect::<Vec<_>>();
+        let out = exact_cli::run(&args, &scratch.0);
+        assert_eq!(out.exit_code, 0, "{command}: {:?}", out.findings);
+        assert_eq!(
+            out.findings.iter().any(|d| d.message.contains(remedy)),
+            advice,
+            "{command}: {:?}",
+            out.findings
+        );
+    };
+    run("check web", true);
+    run("test", true);
+    for strict in ["check web", "check macos", "test"] {
+        run(&format!("{strict} --strict"), false);
+    }
+    let declaration = scratch.0.join("app.contract.d.ts");
+    std::fs::write(&declaration, "stale").unwrap();
+    run("check ios", true);
+    assert_eq!(std::fs::read_to_string(&declaration).unwrap(), "stale");
+    let (_, types) =
+        contract::build_command::compile_for_types(&scratch.0.join("app.contract"), |_, _| {})
+            .unwrap();
+    std::fs::write(&declaration, types).unwrap();
+    run("check web", false);
+    if exact_js_ts_build::Tools::resolve().is_ok() {
+        std::fs::write(
+            scratch.0.join("app.ts"),
+            r#"import { Result } from "./app.contract";
+export function load(): Result<"load"> { return 1 }"#,
+        )
+        .unwrap();
+        std::fs::write(&declaration, "export type Result<K> = number;").unwrap();
+        let out = exact_cli::run(&["check".into(), "web".into()], &scratch.0);
+        assert_ne!(out.exit_code, 0);
+        for message in ["TS2322", remedy] {
+            assert!(
+                out.findings.iter().any(|d| d.message.contains(message)),
+                "{:?}",
+                out.findings
+            );
+        }
+    }
+}

@@ -147,6 +147,16 @@ A function can return its answer or a promise of it. Contract has no bytes type,
 
 With the TypeScript tools installed (see [Check your code](#check-your-code)), a build also checks each function's signature against the call. A call such as `greet(name)` cannot use an export that requires both `name` and `suffix`.
 
+You can reuse the types from `app.contract` instead of writing the return shapes twice. In the `words` folder, run `contract types app.contract -o app.contract.d.ts` to give your editor the declarations. Then import the types in `app.ts`.
+
+```ts
+import type { Result, Summary } from "./app.contract";
+```
+
+Use `Summary` as the return type of `summarize` and `Promise<Result<"checkTitle">>` as the return type of `checkTitle`. The import disappears when Exact compiles the script. An editor can also insert `import { Summary } from "./app.contract"` when you use `Summary` only as a type.
+
+Exact checks against the current Contract declarations. If you change a source signature, run the same command again to refresh the editor's copy. `exact check` warns when `app.ts` imports the types and the copy is missing or out of date. With `--strict` it does not, so use `contract types app.contract --check` in a script that must fail on an old copy.
+
 ## Return a failure
 
 A function fails by throwing, or by rejecting its promise. The failure's `code` is the error's own `code` property when that is a string of 1 to 64 printable ASCII characters without spaces, as `"E_EMPTY"` is above. Otherwise the code is `"error"`. A `code` that a getter returns does not count.

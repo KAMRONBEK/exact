@@ -522,6 +522,7 @@ impl Stager<'_> {
             let mut text = fs::read_to_string(&canonical)?;
             self.arena.reset();
             let refs = scan_module(&self.arena, &mut text, ty)?;
+            refs.prepare_declarations(rel, &mut text);
             self.write(rel, &dest, text.as_bytes())?;
             self.work.account(text.len());
             Some(refs)
@@ -1400,6 +1401,13 @@ fn scan_module(
 }
 
 impl ModuleRefs {
+    fn prepare_declarations(&self, file: &Path, text: &mut String) -> bool {
+        self.specifiers
+            .iter()
+            .any(|(id, _)| crate::contract_types::is_declaration(file, id))
+            && crate::contract_types::Imports::read(file, text).normalize(text)
+    }
+
     fn strip_maps(&self, text: &mut String) {
         // Erasing one comment marker preserves offsets and all other references.
         for &at in &self.map_markers {

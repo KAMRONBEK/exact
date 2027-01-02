@@ -65,6 +65,7 @@ impl Stager<'_> {
         let bytes = fs::read(&path)?;
         let stamp = stamp.filter(|stamp| settled().as_ref() == Some(stamp));
         let raw: [u8; 32] = Sha256::digest(&bytes).into();
+        let mut normalized = false;
         let (bytes, refs) = if let Some(ty) = ty {
             let mut text = String::from_utf8(bytes)
                 .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
@@ -86,11 +87,12 @@ impl Stager<'_> {
                 self.arena.reset();
                 scan_module(&self.arena, &mut text, ty)?
             };
+            normalized = refs.prepare_declarations(rel, &mut text);
             (text.into_bytes(), Some(refs))
         } else {
             (bytes, None)
         };
-        let cleaned = if refs.as_ref().is_some_and(|r| !r.map_markers.is_empty()) {
+        let cleaned = if normalized || refs.as_ref().is_some_and(|r| !r.map_markers.is_empty()) {
             Sha256::digest(&bytes).into()
         } else {
             raw

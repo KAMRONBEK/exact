@@ -1,4 +1,4 @@
-import type { Answer, Result, Sources } from './app.contract.d.ts';
+import type { Answer, Result, Sources } from './app.contract';
 import { overview, pages } from './content/index.ts';
 import nav from './content/nav.ts';
 import { search } from './constants/search.ts';

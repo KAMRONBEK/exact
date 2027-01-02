@@ -33,6 +33,13 @@ use crate::parse::CommandLine;
 pub(crate) fn test(request: &Request) -> exact_op::Outcome {
     let mut out = run_tests(request);
     check::shapes::explain_tests(request, &mut out.findings);
+    let path = request.cwd.join(request.target.as_deref().unwrap_or("."));
+    let app = if path.is_file() {
+        path.parent().unwrap_or(&request.cwd)
+    } else {
+        &path
+    };
+    check::declaration_notice(app, request.flag("strict"), &mut out);
     out
 }
 

@@ -34,7 +34,7 @@ use exact_js_admit::secrets;
 /// presence policy on a host that applies none.
 pub use exact_js_admit::secrets::{secret_store, unapplied_policy, Reservations};
 pub use exact_js_admit::{
-    app_grant_export, check_app_grants, GrantExport, GrantedCapabilities, CONVEX,
+    app_grant_export, check_app_grants, contract_types, GrantExport, GrantedCapabilities, CONVEX,
     CONVEX_NEEDS_ACTOR, CONVEX_NEEDS_MODULE,
 };
 use exact_native_cache::Cache;

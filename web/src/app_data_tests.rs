@@ -571,3 +571,88 @@ fn an_import_without_ts_resolves_a_file_or_a_directory_index_inside_the_app() {
     fs::write(app.join("lib.ts"), "export const v = 4").unwrap();
     assert_eq!(prepare("./lib").unwrap(), ["app.ts", "lib.ts"]);
 }
+
+#[test]
+fn contract_types_never_become_browser_modules() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().canonicalize().unwrap();
+    let (plan, sources) = contract::compile_path_source_mapped(
+        &root.join("app.contract"),
+        "component App:\n  resource reply = load() as shape string\n  view:\n    text reply\n",
+    )
+    .unwrap();
+    let prepare = |source: String| {
+        esm::prepare_with_direct(
+            &root,
+            &root.join("app.ts"),
+            source.into_bytes(),
+            &["load".into()],
+            None,
+            &plan,
+            &sources,
+            &mut |p| p.canonicalize(),
+            None,
+            None,
+            None,
+        )
+    };
+    for path in ["./app.contract", "./app.contract.d.ts"] {
+        for import in ["type {Result}", "{type Result}", "{Result as Answer}"] {
+            let name = if import.contains(" as ") {
+                "Answer"
+            } else {
+                "Result"
+            };
+            let source = format!("import {import} from '{path}'; export function load(): {name}<'load'> {{ return 'ready' }}");
+            let (inputs, module) = prepare(source).unwrap();
+            assert_eq!(inputs.into_keys().collect::<Vec<_>>(), ["app.ts"]);
+            let mut assets = std::collections::BTreeMap::new();
+            module.attach(&mut Plan::new(&plan), &mut assets);
+            assert_eq!(assets.len(), 1);
+            assert!(
+                !String::from_utf8_lossy(assets.values().next().unwrap()).contains("app.contract")
+            );
+        }
+        for import in ["{Result}", "{type Answer, Result}"] {
+            let source = format!(
+                "import {import} from '{path}'; export function load() {{ return Result }}"
+            );
+            let Err(Refused::App(message)) = prepare(source) else {
+                panic!("accepted a value from {path}");
+            };
+            assert!(message.contains("only types"), "{message}");
+        }
+        let load = "export function load() { return 'ready' }";
+        for (types, js) in [
+            (format!("import type {{Result}} from '{path}'; const Result = 'x'; export {{Result}};"), "export {Result}"),
+            (format!("import type {{Result as Error}} from '{path}'; export function fail() {{ throw new Error('x') }}"), "new Error"),
+            (format!("import type {{Result}} from '{path}'; export {{Result}};"), ""),
+            (format!("export type {{Result}} from '{path}';"), ""),
+            (format!("export {{type Result}} from '{path}';"), ""),
+            ("type Result = string; export {Result};".into(), ""),
+        ] {
+            let source = format!("{types} {load}");
+            let (_, module) = prepare(source).unwrap_or_else(|_| panic!("refused {types}"));
+            let mut assets = std::collections::BTreeMap::new();
+            module.attach(&mut Plan::new(&plan), &mut assets);
+            let built = String::from_utf8_lossy(assets.values().next().unwrap()).into_owned();
+            assert!(built.contains(js), "{built}");
+            assert_eq!(built.contains("Result"), js.contains("Result"), "{built}");
+            assert!(!built.contains("app.contract"), "{built}");
+        }
+        for value in ["export {Result} from", "export * from"] {
+            let Err(Refused::App(message)) = prepare(format!("{value} '{path}'; {load}")) else {
+                panic!("accepted `{value}` {path}");
+            };
+            assert!(message.contains("only types"), "{message}");
+        }
+    }
+    // A module that is loaded only for its types can pass their names on.
+    std::fs::write(
+        root.join("types.ts"),
+        "export {Result} from './app.contract';",
+    )
+    .unwrap();
+    prepare("import type {Result} from './types'; export function load(): Result<'load'> { return 'ready' }".into())
+        .unwrap();
+}

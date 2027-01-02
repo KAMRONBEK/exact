@@ -498,3 +498,35 @@ export async function read() { return path.sep + (await import(\"exact:fs\")); }
     assert!(named.message.contains("'exact:fs'"), "{named}");
     assert!(!named.message.contains("Could not resolve"), "{named}");
 }
+
+/// A helper that is loaded only for its types can pass on the names of Contract types.
+#[test]
+fn contract_types_are_refused_as_values_only_in_a_module_that_runs() {
+    if resolve_tools_or_skip("contract_types_are_refused").is_none() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let typed = "import type { Result } from './words';
+export function read(): Result<'read'> { return 'a'; }
+";
+    for words in [
+        "export { Result } from './app.contract.d.ts';",
+        "import { Result } from './app.contract'; export { Result };",
+    ] {
+        if let Err(error) = beside_words(dir.path(), typed, words) {
+            panic!("{words}: {error}");
+        }
+    }
+    let runs = "import { word } from './words';
+export function read() { return word(); }
+";
+    for taken in [
+        "export { Result } from './app.contract';",
+        "import { Result } from './app.contract'; export const other = String(Result);",
+    ] {
+        let words = format!("{taken} export function word() {{ return 'a'; }}");
+        let error = beside_words(dir.path(), runs, &words).err().expect(taken);
+        assert!(error.message.contains("provides only types"), "{error}");
+        assert!(error.message.contains("words.ts:1:"), "{error}");
+    }
+}

@@ -1047,11 +1047,18 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path();
     fs::write(app.join("package.json"), r#"{"name":"stage-cache-test"}"#).unwrap();
-    fs::write(
-        app.join("app.ts"),
-        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 2);\n",
-    )
-    .unwrap();
+    let write_entry = |n| {
+        let source = format!(
+            r#"import {{ Result }} from './app.contract.d.ts';
+import '@exact/clipboard';
+import {{ add }} from './math';
+import data from './data.json';
+export const run = (): Result<'run'> => add(data.a, {n});
+"#
+        );
+        fs::write(app.join("app.ts"), source).unwrap();
+    };
+    write_entry(2);
     fs::write(
         app.join("math.ts"),
         "export const add = (a: number, b: number) => a + b;\n//# sourceMappingURL=math.js.map\n",
@@ -1064,13 +1071,11 @@ fn stage_cache_reuses_unchanged_modules_and_digests_match_disk() {
     assert_eq!(cache.stats(), (0, 2));
     assert!(crate::local::enabled(first.path()));
     assert_eq!(first.digests, hash_tree(first.path()));
+    let entry = fs::read_to_string(first.path().join("app.ts")).unwrap();
+    assert!(entry.contains("app.contract") && !entry.contains(".d.ts"));
 
     // Editing only app.ts hits the scan cache for unchanged math.ts and updates app.ts digest.
-    fs::write(
-        app.join("app.ts"),
-        "import '@exact/clipboard';\nimport { add } from './math';\nimport data from './data.json';\nexport const run = () => add(data.a, 3);\n",
-    )
-    .unwrap();
+    write_entry(3);
     let second = snapshot::stage_cached(app, "app.ts", None, None, Some(&mut cache)).unwrap();
     assert_eq!(cache.stats(), (1, 3));
     assert_ne!(

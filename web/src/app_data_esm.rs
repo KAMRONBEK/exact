@@ -4,7 +4,7 @@ use crate::control_emission::{choose, optional, pick};
 use crate::diagnostic::{reject_if, Refused};
 use crate::events::Template;
 use crate::{plan::Plan, resource::quote, resource::sources};
-use exact_js_ts_build::{Factory, GrantExport, GrantedCapabilities, MapWriter};
+use exact_js_ts_build::{contract_types, Factory, GrantExport, GrantedCapabilities, MapWriter};
 use exact_plan::{ResourcesRow, TypeKind, TypesId};
 use oxc_ast::{ast, AstKind};
 use oxc_span::{GetSpan, SourceType, Span};
@@ -209,8 +209,9 @@ pub(crate) fn prepare_with_direct(
             Some(bytes) => bytes,
             None => read_module(&file, &name)?,
         };
-        let source =
-            std::str::from_utf8(&bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let mut text =
+            String::from_utf8(bytes).map_err(|_| format!("{name} must be valid UTF-8"))?;
+        let source = text.as_str();
         let parent = file.parent().expect("canonical app file");
         let allocator = oxc_allocator::Allocator::default();
         let parsed = oxc_parser::Parser::new(&allocator, source, SourceType::ts()).parse();
@@ -228,6 +229,11 @@ pub(crate) fn prepare_with_direct(
             .semantic;
         if modules.is_empty() && (map.imports_module_stream() || client.is_some()) {
             iterator_sources = admit::iterator_sources(&semantic, required_exports);
+        }
+        let file = Path::new(&name);
+        let mut declarations = contract_types::Imports::collect(file, &semantic);
+        if !type_only {
+            declarations = declarations.for_runtime()?;
         }
         // Linking consumes runtime imports. Only the checker needs the rest.
         let mut imports = parsed.module_record.requested_modules;
@@ -293,6 +299,7 @@ pub(crate) fn prepare_with_direct(
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
             let module = transpile_and_admit(
                 &semantic,
+                &declarations,
                 (grants, granted),
                 client.is_some(),
                 link,
@@ -319,11 +326,14 @@ pub(crate) fn prepare_with_direct(
                 _ => None,
             });
         for specifier in imports.keys().map(|s| s.as_str()).chain(inline) {
-            if specifier.starts_with("./") || specifier.starts_with("../") {
+            if !contract_types::is_declaration(file, specifier)
+                && (specifier.starts_with("./") || specifier.starts_with("../"))
+            {
                 types.insert(relative_module(root, parent, specifier, resolve)?);
             }
         }
-        inputs.insert(name, bytes);
+        declarations.normalize(&mut text);
+        inputs.insert(name, text.into_bytes());
     }
     let account = crate::admission::auth::declared(plan);
     let grouped = !local && !account && client.is_none() && required.len() > 1;
@@ -520,6 +530,7 @@ pub(crate) fn prepare_with_direct(
 
 fn transpile_and_admit(
     semantic: &oxc_semantic::Semantic<'_>,
+    declarations: &contract_types::Imports,
     (grants, granted): (GrantedCapabilities, Option<GrantExport>),
     // The module keeps its state, and has the names that the build binds to its host.
     client: bool,
@@ -557,7 +568,7 @@ fn transpile_and_admit(
     for stmt in &semantic.nodes().program().body {
         match stmt {
             ast::Statement::ImportDeclaration(import) => {
-                if import.import_kind.is_type() {
+                if import.import_kind.is_type() || declarations.erases(import.span) {
                     edits.push((import.span, String::new()));
                 } else {
                     if import.with_clause.is_some() || import.phase.is_some() {
@@ -591,7 +602,10 @@ fn transpile_and_admit(
                 }
             }
             ast::Statement::ExportAllDeclaration(_) | ast::Statement::ExportFromDeclaration(_) => {
-                return Err("app.ts re-exports are not admitted in static web ESM".into());
+                if !declarations.erases(stmt.span()) {
+                    return Err("app.ts re-exports are not admitted in static web ESM".into());
+                }
+                edits.push((stmt.span(), String::new()));
             }
             ast::Statement::ExportDefaultDeclaration(_) => {
                 return Err("app.ts must use named exports matching Contract resources".into());
@@ -633,30 +647,7 @@ fn transpile_and_admit(
                 }
             },
             ast::Statement::ExportNamedDeclaration(decl) => {
-                if decl.export_kind.is_type() {
-                    edits.push((decl.span, String::new()));
-                    continue;
-                }
-                let mixed = decl.specifiers.iter().any(|s| s.export_kind.is_type());
-                let mut values = Vec::new();
-                for spec in decl.specifiers.iter().filter(|s| !s.export_kind.is_type()) {
-                    let name = spec.exported.name();
-                    exports.insert(name.as_str().to_owned());
-                    if mixed {
-                        let local = spec.local.name();
-                        values.push(if local == name {
-                            local.to_string()
-                        } else {
-                            format!("{local} as {name}")
-                        });
-                    }
-                }
-                if mixed {
-                    let js = optional(!values.is_empty(), || {
-                        format!("export {{{}}};", values.join(","))
-                    });
-                    edits.push((decl.span, js));
-                }
+                edits.extend(erase::export_list(semantic, decl, &mut exports));
             }
             ast::Statement::TSTypeAliasDeclaration(_)
             | ast::Statement::TSInterfaceDeclaration(_)

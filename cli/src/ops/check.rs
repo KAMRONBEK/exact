@@ -258,8 +258,71 @@ pub fn run(request: &Request) -> Outcome {
     out
 }
 
+/// Editor declarations cover all platform arms. Compare them with the same
+/// output as `contract types`, since a single host can omit some signatures.
+pub(super) fn declaration_notice(root: &Path, strict: bool, out: &mut Outcome) {
+    if !root.join("app.ts").is_file() {
+        return;
+    }
+    let Ok(root) = root.canonicalize() else {
+        return;
+    };
+    let Ok(source) = admit::read_entry(&root) else {
+        return;
+    };
+    let entry = Path::new("app.ts");
+    match exact_js_ts_build::contract_types::Imports::read(entry, &source).for_runtime() {
+        Ok(imports) if imports.is_empty() => return,
+        Err(why) => {
+            // A host without the TypeScript tools may have skipped the compiler.
+            if out
+                .findings
+                .iter()
+                .any(|d| d.severity == exact_diag::Severity::Error)
+            {
+                return;
+            }
+            out.findings.push(Diagnostic::new(ids::CHECK_FINDING, why));
+            if out.result.get("ok").is_some() {
+                out.result["ok"] = json!(false);
+                out.result["errors"] = json!(1);
+                out.text.clear();
+            }
+            return;
+        }
+        // The build does not read the editor's copy, and `--strict` fails on a warning.
+        Ok(_) if strict => return,
+        _ => {}
+    }
+    let path = root.join("app.contract.d.ts");
+    let state = match path.symlink_metadata() {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing",
+        Ok(file) if file.is_file() => {
+            let Ok((_, current)) =
+                contract::build_command::compile_for_types(&root.join("app.contract"), |_, _| {})
+            else {
+                return;
+            };
+            if file.len() == current.len() as u64
+                && std::fs::read(path).is_ok_and(|b| b == current.as_bytes())
+            {
+                return;
+            }
+            "out of date"
+        }
+        _ => return,
+    };
+    out.findings.push(Diagnostic::new(ids::CHECK_WARNING, format!(
+        "app.contract.d.ts is {state}. Run `contract types app.contract -o app.contract.d.ts` in the app folder to update the types your editor uses."
+    )));
+}
+
 fn explain_shapes(request: &Request, target: &str, out: &mut Outcome) {
     let entry = request.cwd.join(target);
+    if entry.ends_with("app.contract") {
+        let app = entry.parent().unwrap_or(&request.cwd);
+        declaration_notice(app, request.flag("strict"), out);
+    }
     if shapes::explain(&request.cwd, &entry, request.host, &mut out.findings) {
         let error = |d: &&Diagnostic| d.severity == exact_diag::Severity::Error;
         out.result["errors"] = json!(out.findings.iter().filter(error).count());

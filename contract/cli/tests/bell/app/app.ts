@@ -1,4 +1,4 @@
-import type { Answer, Sources } from './app.contract.d.ts';
+import type { Answer, Sources } from './app.contract';
 import { quiet } from './src/quiet.ts';
 
 // The suite writes the id `exact new` gave the app.

@@ -132,7 +132,9 @@ fn run_with(
     }
 
     if once {
-        return run_once(request);
+        let mut out = run_once(request);
+        super::check::declaration_notice(&app, request.flag("strict"), &mut out);
+        return out;
     }
 
     let mut ios = IosRunner::new(app.clone());

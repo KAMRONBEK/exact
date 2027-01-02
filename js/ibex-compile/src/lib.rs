@@ -72,6 +72,8 @@ pub fn compile_app_entry(source: &str) -> Result<AppEntry, RuntimeFault> {
         return_module_namespace: true,
         ..CompileOptions::default()
     };
+    let source = exact_js_prelude::standalone_source(source)?;
+    let source = source.as_ref();
     let mut entry = Entry {
         source,
         dependency: None,
@@ -307,6 +309,15 @@ mod tests {
             compile_app_entry(source),
             Ok(AppEntry::Standalone(_))
         ));
+        for path in ["./app.contract", "./app.contract.d.ts"] {
+            for import in ["type {Result}", "{type Result}", "{Result}"] {
+                let source = format!("import {import} from '{path}'; export function load(): Result<'load'> {{ return 1 }}");
+                assert!(
+                    matches!(compile_app_entry(&source), Ok(AppEntry::Standalone(_))),
+                    "{source}"
+                );
+            }
+        }
         for source in ["import './data';", "export { load } from './data';"] {
             assert!(
                 matches!(compile_app_entry(source).unwrap(), AppEntry::NeedsBundle(id) if id == "./data")

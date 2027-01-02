@@ -112,7 +112,17 @@ pub(super) fn run_bundler(
     linked.restore()?;
     let out = out.map_err(|error| cannot_start(&tools.bundler, error))?;
     if !out.status.success() {
-        return Err(bundle_error(String::from_utf8_lossy(&out.stderr).trim()));
+        let mut why = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        // The stage leaves the declarations out, so only a module that runs asks for them.
+        let unresolved =
+            |line: &str| line.contains("Could not resolve") && line.contains("app.contract\"");
+        if why.lines().any(unresolved) {
+            why = format!(
+                "`app.contract` {}\n{why}",
+                crate::contract_types::ONLY_TYPES
+            );
+        }
+        return Err(bundle_error(why));
     }
     let mut meta = checked_metafile(stage, bun)?;
     linked.check(meta.inputs.keys())?;

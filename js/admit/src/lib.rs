@@ -6,6 +6,7 @@
 #![forbid(unsafe_code)]
 
 mod analysis;
+pub mod contract_types;
 mod grants;
 mod lex;
 mod locals;
