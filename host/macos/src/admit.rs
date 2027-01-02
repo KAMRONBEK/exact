@@ -341,6 +341,8 @@ pub(super) fn plan_refusals(
         }
         menus
     });
+    let manifest = crate::build::mapped_manifest(app_dir, map);
+    let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
     for (i, node) in plan.nodes.iter().enumerate() {
         let id = exact_plan::NodesId(i as u32);
         if let Some(step) = unkept_step(plan, &node).filter(|_| !inactive_site(plan, id)) {
@@ -362,6 +364,14 @@ pub(super) fn plan_refusals(
                 r.sites.insert(AdmissionSite::Node(id));
             }
         };
+        // Only a window that links a drawer admits a canvas into its scene.
+        if gpu == Ok(false) && node.node_type == NodeType::Canvas as u8 {
+            refuse(
+                "host.macos.undrawn-canvas".into(),
+                "macOS cannot show a `canvas` that nothing draws".into(),
+                "Give it a `surface` from a shader, a game or a Rust type under `surfaces` in app.json, or remove the canvas.",
+            );
+        }
         let active_style = |style| {
             node.bindings.iter().any(|id| {
                 let binding = plan.binding(id);
@@ -736,8 +746,6 @@ pub(super) fn plan_refusals(
         "Build a standalone Mac app to float a video above other apps.",
     )));
     out.extend(picture.map(|(key, message)| keyed(key, message)));
-    let manifest = crate::build::mapped_manifest(app_dir, map);
-    let gpu = manifest.as_ref().map(|m| draws_with_gpu(m, plan));
     if is_origin && exact_apple_stamp::classify::unlinked_template(plan).is_some() {
         out.push(keyed(
             "node.template",

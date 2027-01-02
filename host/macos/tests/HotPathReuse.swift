@@ -441,6 +441,62 @@ final class ReferenceDrawShadowView: NSView {
   shadows.retire(1)
 }
 
+/// A shadow larger than one bitmap can be keeps its memory small and its edge at the box sharp.
+@MainActor private func checkLargeShadows() {
+  for flip in [true, false] {
+    let host = SessionView(frame: NSRect(x: 0, y: 0, width: 80, height: 60))
+    host.wantsLayer = true
+    host.flip = flip
+    let box = SceneBoxView(nodeId: 1, frame: NSRect(x: 10, y: 10, width: 60, height: 40))
+    host.addSubview(box)
+    let (snap, shadows) = (Snapshot(), MacBoxShadowHost())
+    snap.shadows = [1]
+    snap.paints[1] = ExactScenePaint(
+      top_left_x: 12, top_left_y: 12, top_right_x: 12, top_right_y: 12)
+    for (name, wire) in [("hard", dimWire), ("soft", glowWire), ("moved", movedWire)] {
+      snap.wire = wire
+      shadows.sync(box, 1, snap, host)
+      let carrier = shadows.outerCarriers(for: 1)[0]
+      carrier.updateLayer()
+      let shape = carrier.layer!.sublayers![0]
+      precondition(
+        [shape, shape.mask ?? shape].allSatisfy { $0.contentsScale == 2 },
+        "\(name): a path drawn at the scale of points")
+      let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds)!
+      host.cacheDisplay(in: host.bounds, to: rep)
+      let scale = rep.pixelsWide / 80
+      let shown = renderedRGBA(host)
+      // The ink at a point of the box, in a cached picture and on screen. Only a flipped host
+      // renders from the bottom row up.
+      func ink(_ x: Int, _ y: Int) -> [CGFloat] {
+        let (x, y) = (x + 10, y + 10)
+        return [
+          rep.colorAt(x: x * scale, y: y * scale)!.alphaComponent,
+          CGFloat(shown[((flip ? 59 - y : y) * 80 + x) * 4 + 3]) / 255,
+        ]
+      }
+      // The shadow that moved down starts at the top edge of the box.
+      let above = ink(30, -3)
+      precondition(name != "moved" || above.allSatisfy { $0 < 0.3 }, "\(name) above: \(above)")
+      for (x, y) in [(30, -3), (0, 0), (59, 0), (-3, 30), (62, 30), (30, 42)]
+      where name != "moved" || y > 20 {
+        precondition(ink(x, y).allSatisfy { abs($0 - 0.5) < 0.03 }, "\(name): \(ink(x, y))")
+      }
+      for (x, y) in [(30, 1), (1, 20), (58, 20), (30, 38), (1, 38), (58, 38)] {
+        precondition(ink(x, y).allSatisfy { $0 == 0 }, "\(name) under the box: \(ink(x, y))")
+      }
+      func bytes(_ layer: CALayer) -> Int {
+        let image = layer.contents.map { $0 as! CGImage }
+        return (layer.sublayers ?? []).map(bytes).reduce(
+          (image?.bytesPerRow ?? 0) * (image?.height ?? 0), +)
+      }
+      let size = bytes(carrier.layer!)
+      precondition(size <= 32 << 20, "\(name): a shadow of \(size) bytes")
+    }
+    shadows.retire(1)
+  }
+}
+
 /// The picture that Core Animation shows, from the bottom row up.
 @MainActor private func renderedRGBA(_ view: NSView) -> [UInt8] {
   let (w, h) = (Int(view.bounds.width), Int(view.bounds.height))
@@ -545,6 +601,7 @@ final class ReferenceDrawShadowView: NSView {
   checkSoftInsets()
   checkUnevenCorners()
   checkInsetsInsideBorders()
+  checkLargeShadows()
   func pixels(_ x: CGFloat, _ y: CGFloat) -> Data {
     let image = MacOuterShadowView.Raster(
       color: 20, offset: CGSize(width: x, height: y), blur: 2, corner: 6, inset: 12, spread: 0,

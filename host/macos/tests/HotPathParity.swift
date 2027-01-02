@@ -214,6 +214,8 @@ final class SessionView: NSView {
 
   var flip = true
   override var isFlipped: Bool { flip }
+  struct RestingCursor { func wake() {} }
+  let restingCursor = RestingCursor()
   var session: UnsafeMutableRawPointer?
   var snapshot: Snapshot?
   var textMounts = MacTextMounts()

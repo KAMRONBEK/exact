@@ -693,6 +693,28 @@ fn slider_drops_input_when_no_step_is_available() {
 }
 
 #[test]
+fn a_slider_beyond_f32_keeps_finite_numbers() {
+    use exact_scene::{FormControl, SliderLimits};
+    let plan = contract::compile(
+        r#"component App:
+  view:
+    input type="range" min=-1e50 max=1e50 step=1e45 value=1e48 -exact-enabled-max=1e49 aria-label="Level" testId="level"
+"#,
+    )
+    .unwrap();
+    let (_, scene, ids) = mount(plan, &["level"]);
+    let row = scene.row::<FormControl>(ids[0]).unwrap().0;
+    let most = f32::MAX / 2.;
+    assert_eq!(
+        (row.min, row.max, row.value, row.step),
+        (-most, most, most, most)
+    );
+    assert!((row.max - row.min).is_finite());
+    let limits = scene.row::<SliderLimits>(ids[0]).unwrap().0;
+    assert_eq!((limits.min, limits.max), (-most, most));
+}
+
+#[test]
 fn slider_limits_reject_nonfinite_endpoints() {
     use exact_scene::{Side, SliderLimits};
     assert!(SliderLimits::new(1, f32::NAN, 5.).validate().is_err());

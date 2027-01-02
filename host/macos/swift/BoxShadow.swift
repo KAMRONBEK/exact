@@ -48,9 +48,7 @@ private final class MacOuterShadowView: SceneIdentifiedView {
 
     @MainActor func draw() -> CGImage? {
       let bounds = CGRect(origin: .zero, size: size)
-      let box = bounds.insetBy(dx: inset, dy: inset)
-      let rect = box.insetBy(dx: -spread, dy: -spread)
-      guard color & 255 != 0, !rect.isEmpty else { return nil }
+      guard color & 255 != 0, !box.insetBy(dx: -spread, dy: -spread).isEmpty else { return nil }
       return macDrawBitmap(size, scale, space) { ctx in
         ctx.translateBy(x: 0, y: CGFloat(ctx.height) / scale)
         ctx.scaleBy(x: 1, y: -1)
@@ -62,25 +60,79 @@ private final class MacOuterShadowView: SceneIdentifiedView {
         ctx.setShadow(
           offset: CGSize(width: dx + width, height: -dy),
           blur: blur * scale, color: packedCGColor(color))
-        // Spread changes the caster. The original border box still clips its shadow.
-        func path(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
-          let r = max(0, min(radius, min(rect.width, rect.height) / 2))
-          return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
-        }
         ctx.addRect(bounds)
-        ctx.addPath(uneven?.path(in: box) ?? path(box, corner))
+        ctx.addPath(boxPath)
         ctx.clip(using: .evenOdd)
         // Move the opaque fill off the bitmap so it cannot leak through the antialiased clip.
         ctx.translateBy(x: -width / scale, y: 0)
-        ctx.addPath(
-          uneven?.path(in: box, spread: spread)
-            ?? path(rect, corner > 0 ? corner + spread : 0))
+        ctx.addPath(caster)
         ctx.fillPath()
       }
+    }
+
+    private var box: CGRect { CGRect(origin: .zero, size: size).insetBy(dx: inset, dy: inset) }
+    private func rounded(_ rect: CGRect, _ radius: CGFloat) -> CGPath {
+      let r = max(0, min(radius, min(rect.width, rect.height) / 2))
+      return CGPath(roundedRect: rect, cornerWidth: r, cornerHeight: r, transform: nil)
+    }
+    @MainActor private var boxPath: CGPath { uneven?.path(in: box) ?? rounded(box, corner) }
+    // Spread changes the caster. The original border box still clips its shadow.
+    @MainActor private var caster: CGPath {
+      uneven?.path(in: box, spread: spread)
+        ?? rounded(box.insetBy(dx: -spread, dy: -spread), corner > 0 ? corner + spread : 0)
+    }
+
+    static let maxPixels: CGFloat = 16_777_216, maxSide: CGFloat = 16384
+    var isLarge: Bool {
+      let (w, h) = (size.width * scale, size.height * scale)
+      return w * h > Self.maxPixels || max(w, h) > Self.maxSide
+    }
+
+    /// Paint a shadow too large for one full-resolution bitmap. A hard shadow is a path. A soft
+    /// one is a bitmap of reduced scale, and a mask keeps its edge at the box sharp.
+    @MainActor func paint(_ layer: CAShapeLayer) {
+      let rect = box.insetBy(dx: -spread, dy: -spread)
+      (layer.path, layer.contents, layer.mask) = (nil, nil, nil)
+      layer.contentsScale = scale
+      guard color & 255 != 0, !rect.isEmpty else { return }
+      let dx = (offset.width * scale).rounded() / scale
+      let dy = (offset.height * scale).rounded() / scale
+      var shift = CGAffineTransform(translationX: dx, y: dy)
+      let caster = caster.copy(using: &shift)!
+      guard blur > 0 else {
+        layer.frame = CGRect(origin: .zero, size: size)
+        layer.path = caster.subtracting(boxPath)
+        layer.fillColor = packedCGColor(color)
+        return
+      }
+      let extent = rect.offsetBy(dx: dx, dy: dy).insetBy(dx: -2 * blur - 4, dy: -2 * blur - 4)
+      // A blur of 32 pixels is smooth when it is stretched, so a wider one needs no more.
+      let fit = min(
+        scale, 32 / blur, (Self.maxPixels / 4 / (extent.width * extent.height)).squareRoot(),
+        (Self.maxSide - 1) / max(extent.width, extent.height))
+      layer.frame = extent
+      layer.contents = macDrawBitmap(extent.size, fit, space) { ctx in
+        let width = CGFloat(ctx.width)
+        ctx.translateBy(x: 0, y: CGFloat(ctx.height) / fit)
+        ctx.scaleBy(x: 1, y: -1)
+        ctx.setShadow(
+          offset: CGSize(width: width, height: 0), blur: blur * fit, color: packedCGColor(color))
+        ctx.translateBy(x: -width / fit - extent.minX, y: -extent.minY)
+        ctx.addPath(caster)
+        ctx.fillPath()
+      }
+      let mask = MacBoxBorder.suppress(CAShapeLayer())
+      mask.contentsScale = scale
+      mask.frame = CGRect(origin: .zero, size: extent.size)
+      mask.bounds = extent
+      mask.path = CGPath(rect: extent, transform: nil).subtracting(boxPath)
+      layer.mask = mask
     }
   }
 
   weak var images: MacImageClockCache<Raster>?
+  private var large: CAShapeLayer?
+  private var painted: Raster?
   var raster: Raster? {
     didSet { if raster != oldValue { needsDisplay = true } }
   }
@@ -111,6 +163,16 @@ private final class MacOuterShadowView: SceneIdentifiedView {
     let (x, w) = slice(&size.width, key.offset.width)
     let (y, h) = slice(&size.height, key.offset.height)
     key.size = size
+    guard !key.isLarge else {
+      key.size = bounds.size
+      let shape = large ?? MacBoxBorder.suppress(CAShapeLayer())
+      if large == nil { layer.addSublayer(shape) }
+      if painted != key { key.paint(shape) }
+      (large, painted, layer.contents) = (shape, key, nil)
+      return
+    }
+    large?.removeFromSuperlayer()
+    (large, painted) = (nil, nil)
     layer.contentsScale = key.scale
     layer.contentsGravity = w < 1 || h < 1 ? .resize : .bottomLeft
     layer.contentsCenter = CGRect(x: x, y: y, width: w, height: h)

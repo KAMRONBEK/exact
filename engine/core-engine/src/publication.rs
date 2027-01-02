@@ -878,7 +878,7 @@ impl<const SELECT: u32> Sites<SELECT> {
                     #[cfg(exact_slider_limits)]
                     if kind == Kind::Range {
                         if let Some((low, high)) = crate::carried::slider_limits(&row.properties) {
-                            let [low, high] = [low, high].map(|limit| limit as f32);
+                            let [low, high] = [low, high].map(crate::carried::scene_number);
                             side(sides, exact_scene::SliderLimits::new(node, low, high));
                         }
                     }
