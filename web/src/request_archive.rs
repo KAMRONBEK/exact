@@ -185,7 +185,7 @@ impl Server {
             // Inactive for a standalone release.
             development, test_hooks, embedded_faces,
             // Recomputed from the plan and the view, or used only to emit browser code.
-            anchor_rows, early_input, early_presses, command_key,
+            anchor_rows, early_input, early_presses, command_key, window_slots,
             app_mutations, web_tools, id_declarations, id_lookups, svg_definitions, grouped_parts,
             argument_proofs, dialog_copies, part_rules, custom_properties, split_custom_writer,
             slider_css, materials, dialog_row_ids, dialog_row_handlers,

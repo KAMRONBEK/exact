@@ -828,6 +828,11 @@ pub(super) fn route_turn(
     );
     if plan.facts.route_options.slide {
         runtime.before("const saved=snapshot();", "slideFlush();")?;
+        for check in ["const entry=book.get(capability);", "pumping=true;"] {
+            if runtime.contains(check) {
+                runtime.before(check, crate::routes::slide::settle(plan))?;
+            }
+        }
     }
     let blur = plan.facts.route_blur.get();
     let paint = pick(blur, "function routePaint(){patch(r,prepared);}");

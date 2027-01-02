@@ -1292,6 +1292,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
         "if($appAborts.get(i)?.[0]===seq)$appAborts.delete(i);",
     );
     let wasm_aborted = pick(wasm, "||$ac.signal.aborted");
+    let flush = crate::routes::slide::settle(plan);
     // Rollback replaces the pending row. Mark its spent answer before the recovery snapshot.
     format!(
         "{stream}{fields}function $appMessage(e){{try{{return String(e?.message??e)}}catch{{return 'module failure'}}}}\
@@ -1330,7 +1331,7 @@ pub(crate) fn runtime(plan: &Plan) -> String {
            {release}\
              if(!prom&&({stale}hidden||resources[i]?.seq!==seq))continue;\
              {wasm_start}const settle=(ok,val)=>{{\
-               {wasm_done}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
+               {wasm_done}{flush}const cur=resources[i];if({stale}hidden||!cur||cur.seq!==seq)return;\
                const verdict=turn(()=>{{\
                  cur.pending=false;\
                  if(ok){{\

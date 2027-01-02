@@ -417,13 +417,7 @@ fn prepare_inner(
         let sheets = map.declared_modals().iter().cloned().chain(compact);
         plan.facts.route_options.sheets = sheets.collect();
     }
-    census.read_settings(manifest, &plan)?;
-    plan.facts.mounted_refs = census.mounted_refs;
-    census.web_auth = contract::web_auth(manifest).ok().flatten();
-    census.webpage_origin = manifest["app"]["origin"]
-        .as_str()
-        .or_else(|| manifest["app"]["webpageOrigin"].as_str())
-        .map(str::to_owned);
+    census.read_settings(manifest, &mut plan)?;
     if commands::selected(&plan).scheme {
         let id = manifest["app"]["id"]
             .as_str()

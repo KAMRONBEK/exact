@@ -905,6 +905,7 @@ pub(crate) fn wire(
             app,
             esm::page_streams(plan),
             crate::admission::auth::declared(plan),
+            crate::routes::slide::settle(plan),
         )?;
         if app {
             runtime.patch("/*misfit*/", misfit(plan))?;

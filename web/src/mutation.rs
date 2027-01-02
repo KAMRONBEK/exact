@@ -692,6 +692,13 @@ pub(crate) fn script(
         if transport.ranges {
             template.before("/*persist.commit*/", "seeRanges();")?;
         }
+        // A scroll or a focus change can still refuse the turn after the history stamp.
+        if crate::web_persist::fences(plan) {
+            template.before(
+                "/*persist.commit*/",
+                "if(routeFenceNext)routeFenceCommit();else ",
+            )?;
+        }
         let template = crate::web_persist::wire_commit(!persisted_slots.is_empty(), &template)?;
         let template = checkpoint(
             &template,
