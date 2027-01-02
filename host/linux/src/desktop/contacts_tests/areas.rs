@@ -26,12 +26,7 @@ async fn use_around() {
     let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
     assert!(open.parent().unwrap().activate());
     // The backdrop, the edge of the card and its content are one element.
-    hand.shows("Inside").await;
-    let words = labelled(hand.0.upcast_ref(), "Inside").unwrap();
-    // GTK shows the dialog before it lays it out.
-    while words.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    let words = placed(&hand, "Inside").await;
     let inside = native::aim::bounds(&words).unwrap();
     let [x, y] = [inside.x(), inside.y() + 5.];
     at(&hand, 0., [5., 5.], &["click", "1"]).await;
@@ -384,14 +379,14 @@ async fn use_taken() {
             at(&hand, 0., [x + 60., y], &[]).await;
             at(&hand, 0., [x + 130., y], &["mouseup", "1"]).await;
         }
-        assert_eq!(label.selection_bounds(), None, "{words}");
-        assert!(!scrolls || scrolled(&hand, [x, y]) > 0., "{words}");
         log += if scrolls {
             "cancel; "
         } else {
             "cancel; swiped; "
         };
         logs(&hand, &log).await;
+        assert_eq!(label.selection_bounds(), None, "{words}");
+        assert!(!scrolls || scrolled(&hand, [x, y]) > 0., "{words}");
     }
     hand.0.close();
 }
@@ -487,19 +482,13 @@ async fn use_replaced() {
         assert!(button.parent().unwrap().activate());
     };
     press("Open");
-    hand.shows("Select these words").await;
-    let words = labelled(hand.0.upcast_ref(), "Select these words").unwrap();
-    while words.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    let words = placed(&hand, "Select these words").await;
     let corner = native::aim::bounds(&words).unwrap();
     let place = |across| [corner.x() + across, corner.y() + 8.];
     at(&hand, 0., place(5.), &["mousedown", "1"]).await;
     at(&hand, 0., place(60.), &[]).await;
     let selected = || words.downcast_ref::<Label>().unwrap().selection_bounds();
-    while selected().is_none() {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    hand.eventually(|_| selected().is_some()).await;
     logs(&hand, "down; ").await;
     press("Further");
     hand.shows("Beside").await;
@@ -586,12 +575,8 @@ async fn use_ignored() {
     let hand = Hand::opened("Page").await;
     let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
     assert!(open.parent().unwrap().activate());
-    hand.shows("Close").await;
-    let close = labelled(hand.0.upcast_ref(), "Close").unwrap();
+    let close = placed(&hand, "Close").await;
     let close = close.ancestor(Button::static_type()).unwrap();
-    while close.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
     let corner = native::aim::bounds(&close).unwrap();
     // Neither the backdrop nor the edge of the card tells the dialog, and its button does.
     at(&hand, 0., [5., 5.], &["click", "1"]).await;

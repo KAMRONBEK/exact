@@ -140,12 +140,7 @@ async fn inks<const N: usize>(hand: &Hand, step: &str, words: [&str; N], want: [
             part(ink.blue())
         )
     };
-    for _ in 0..100 {
-        if words.map(ink) == want {
-            return;
-        }
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
+    until(|| words.map(ink) == want).await;
     assert_eq!(words.map(ink), want, "{step}");
 }
 
@@ -304,7 +299,7 @@ const REPAINTED: &str = r##"component App:
       column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right"):
         box width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") pointerdown=grip pointerup=free pointercancel=free
       column width=300 height=40 pointerdown=grip pointerup=free pointercancel=free:
-        column width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") gesture="photo-transform; tap(taps=2); simultaneous(0, 1)" transformrelease=place dblclick=act("twice")
+        column width=300 height=40 background-color=(held ? "#ff0000" : "#0000ff") gesture="photo-transform; tap(taps=2, gap=60); simultaneous(0, 1)" transformrelease=place dblclick=act("twice")
       box width=300 height=(held ? 20 : 10)
       column width=300 height=40 gesture="swipe(both, knee=40, commit=110)" swipeleft=act("left") swiperight=act("right") pointerdown=grip pointerup=free pointercancel=free
       text `Turns ${turns}`
@@ -370,12 +365,8 @@ async fn use_empty() {
     let hand = Hand::opened("Page").await;
     let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
     assert!(open.parent().unwrap().activate());
-    hand.shows("Close").await;
-    let close = labelled(hand.0.upcast_ref(), "Close").unwrap();
+    let close = placed(&hand, "Close").await;
     let close = close.ancestor(Button::static_type()).unwrap();
-    while close.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
     let corner = native::aim::bounds(&close).unwrap();
     // The boxes above the button, and the empty place beside it.
     for [x, y] in [[20., -90.], [20., -30.], [150., 20.]] {
@@ -418,6 +409,7 @@ const TEXTS: &str = r#"component App:
 async fn use_texts() {
     use gdk::EventType::{TouchBegin, TouchEnd, TouchUpdate};
     let hand = Hand::opened("Words in a row").await;
+    slow_clicks();
     let row = labelled(hand.0.upcast_ref(), "Words in a row").unwrap();
     let corner = native::aim::bounds(&row).unwrap();
     let row = row.downcast::<Label>().unwrap();
@@ -446,8 +438,6 @@ async fn use_texts() {
     let shifted = labelled(hand.0.upcast_ref(), "Shifted words").unwrap();
     let corner = native::aim::bounds(&shifted).unwrap();
     let shifted = shifted.downcast::<Label>().unwrap();
-    let settings = gtk4::Settings::default().unwrap();
-    settings.set_gtk_double_click_time(5000);
     at(&hand, 0., [corner.x() + 5., corner.y() + 16.], &[]).await;
     for _ in 0..2 {
         for (edge, moved) in [("mousedown", true), ("mouseup", false)] {
@@ -565,12 +555,8 @@ async fn use_passed() {
     logs(&hand, log).await;
     let open = labelled(hand.0.upcast_ref(), "Open").unwrap();
     assert!(open.parent().unwrap().activate());
-    hand.shows("Close").await;
-    let close = labelled(hand.0.upcast_ref(), "Close").unwrap();
+    let close = placed(&hand, "Close").await;
     let close = close.ancestor(Button::static_type()).unwrap();
-    while close.width() == 0 {
-        glib::timeout_future(std::time::Duration::from_millis(20)).await;
-    }
     let corner = native::aim::bounds(&close).unwrap();
     let over = |y| [corner.x() + 20., corner.y() + y];
     at(&hand, 0., over(-30.), &[]).await;
@@ -657,8 +643,8 @@ const MOVED: &str = r##"component App:
 
 async fn use_moved() {
     let hand = Hand::opened("Plain words").await;
+    slow_clicks();
     let settings = gtk4::Settings::default().unwrap();
-    settings.set_gtk_double_click_time(5000);
     // Each press at the same place moves what is under it, by more than the distance of a double click.
     assert!(settings.gtk_double_click_distance() < 8);
     let click = async |widget: &Widget| {
@@ -724,8 +710,7 @@ const DRAGGED: &str = r##"component App:
 
 async fn use_dragged() {
     let hand = Hand::opened("Plain words").await;
-    let settings = gtk4::Settings::default().unwrap();
-    settings.set_gtk_double_click_time(5000);
+    slow_clicks();
     // GTK joins the motions of one frame, so wait for each.
     let seen = Rc::new(Cell::new([0.; 2]));
     let motion = gtk4::EventControllerMotion::new();
