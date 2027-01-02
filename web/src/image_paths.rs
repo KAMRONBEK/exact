@@ -200,6 +200,7 @@ pub(crate) fn check(
     plan: &Plan,
     routed: bool,
     files: &BTreeMap<String, Vec<u8>>,
+    refused: &BTreeMap<String, String>,
     census: &mut Census,
 ) {
     // Snapshots contain a document map and no redirect rows.
@@ -230,6 +231,10 @@ pub(crate) fn check(
             .then(|| name.starts_with("exact-app-modules/") || name.starts_with("worlds/"))
     };
     for (url, site) in std::mem::take(&mut census.image_requests) {
+        // The error of the file itself says why the site lacks it.
+        if local_asset(&url).is_some_and(|(name, _)| refused.contains_key(name)) {
+            continue;
+        }
         let rooted = if url.starts_with('/') {
             url.clone()
         } else {

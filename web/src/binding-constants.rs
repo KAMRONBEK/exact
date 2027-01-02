@@ -275,7 +275,12 @@ fn changing_slots<'a>(plan: &'a Plan<'_>) -> &'a BTreeSet<u32> {
 pub(crate) fn fixed_slot(plan: &Plan, id: u32) -> bool {
     let slot = &plan.slots[id as usize];
     let shared = || crate::plan::scalar_literal(plan, slot.init).is_some();
-    (slot.owner.is_none() || shared()) && !slot.persist && !changing_slots(plan).contains(&id)
+    (slot.owner.is_none() || shared()) && only_starts(plan, id)
+}
+
+/// Whether a slot keeps the value it starts with for as long as it lives.
+pub(crate) fn only_starts(plan: &Plan, id: u32) -> bool {
+    !plan.slots[id as usize].persist && !changing_slots(plan).contains(&id)
 }
 
 /// The value of a condition that never changes. It may read a derived value, which the plan makes of

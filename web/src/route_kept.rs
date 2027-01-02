@@ -195,13 +195,17 @@ fn restore_bounds(plan: &Plan, slots: &[OwnSlot<'_>]) -> String {
         .iter()
         .enumerate()
         .filter_map(|(position, slot)| {
-            let ty = plan.slot(SlotsId(reached[slot.index])).ty;
+            let id = reached[slot.index];
+            let ty = plan.slot(SlotsId(id)).ty;
             let value = format!("row[{position}]");
             let guard = match plan.type_(ty).kind {
                 exact_plan::TypeKind::Number => Some(format!(
                     "typeof {value}!=='number'||!Number.isFinite({value})"
                 )),
                 exact_plan::TypeKind::Bool => Some(format!("typeof {value}!=='boolean'")),
+                // A style knows only these strings. A tab can restore one from an earlier release.
+                exact_plan::TypeKind::String => crate::expr::start_strings(plan, id)
+                    .map(|known| format!("!{known}.includes({value})")),
                 _ => None,
             };
             if let Some(bad) = guard {

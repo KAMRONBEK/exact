@@ -241,7 +241,7 @@ impl Server {
             shell_codec, cooperative_boot, cold_documents, shared_log, own_scripts,
             route_targets, route_selectors, region_template, defer_art, defer_route_links,
             boots, defer_cover, markup_only, request_placement, answered, pattern_cover,
-            emitted_live, local_turn, image_requests, refusals, refused, findings, native, fragment_mode, sites,
+            emitted_live, local_turn, image_requests, refusals, refused, refused_before, findings, native, fragment_mode, sites,
             selections, inspector, inspector_documents, styles, root_height, local_insets,
             sides, unreachable_destructive, mounted_shadows, literal_window, css_sheet_used,
             inline_ground, mode_css, ink_order, mode_children, edit_mode_css, edit_sheets,

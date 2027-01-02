@@ -1393,15 +1393,24 @@ pub(crate) fn view_inputs(
     });
 }
 
+/// Whether a slot can change after its owner mounts.
 // A static document settles its own route. Live navigation has a separate runtime.
 fn changing_slot(plan: &Plan, id: u32) -> bool {
-    plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)
+    plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::only_starts(plan, id)
 }
 
 pub(crate) fn reads_changing_state(plan: &Plan, code: Code) -> bool {
     access(plan, code, Opcode::LoadSlot)
         .into_iter()
         .any(|id| changing_slot(plan, id))
+}
+
+/// Whether `code` can give another value than the document's markup has. A state that nothing
+/// writes still starts again each time its owner mounts.
+pub(crate) fn outgrows_markup(plan: &Plan, code: Code) -> bool {
+    access(plan, code, Opcode::LoadSlot).into_iter().any(|id| {
+        plan.router != Some(exact_plan::SlotsId(id)) && !crate::bindings::fixed_slot(plan, id)
+    })
 }
 
 #[cfg(test)]

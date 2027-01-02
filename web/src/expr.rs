@@ -24,7 +24,7 @@ mod finite_eval;
 pub(crate) mod fns;
 use finite_eval::StyleType;
 pub(crate) use finite_eval::{
-    alternative_path, finite_lower as finite_style, StyleChoice, StyleFacts, Swatch,
+    alternative_path, finite_lower as finite_style, start_strings, StyleChoice, StyleFacts, Swatch,
 };
 #[path = "expr_lower.rs"]
 mod lowered;

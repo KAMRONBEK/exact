@@ -11,7 +11,7 @@ use comparisons::{mode_test, row_choices, ModeTest};
 mod constants;
 pub(crate) use constants::{
     constant_arm, constant_condition, evaluate, fixed_slot, fixed_style, fixed_value, initial,
-    keeps, lift_constant_arms, settled, ConstantScope,
+    keeps, lift_constant_arms, only_starts, settled, ConstantScope,
 };
 #[path = "binding-lengths.rs"]
 mod lengths;

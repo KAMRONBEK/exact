@@ -220,6 +220,8 @@ pub(crate) struct Collected {
     pub templates: BTreeMap<String, crate::projection::props::artwork::Symbol>,
     pub reads: usize,
     pub hashed: usize,
+    /// Why the site cannot have an image that a view names, by the name.
+    pub refused: BTreeMap<String, String>,
 }
 
 impl Collected {
@@ -1404,7 +1406,10 @@ pub(crate) fn collect(
         add(&mut result, &file)?;
     }
     for (name, _) in sources.iter().map(String::as_str).filter_map(local_asset) {
-        add(&mut result, name)?;
+        // Each image can be wrong by itself, and so can the pages that do not use it.
+        if let Err(why) = add(&mut result, name) {
+            result.refused.insert(name.to_owned(), why);
+        }
     }
     for sound in crate::commands::played_sounds(plan) {
         add(&mut result, plan.str(sound.src))?;

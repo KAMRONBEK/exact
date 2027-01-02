@@ -430,9 +430,9 @@ component App:
       text list.length.toString()
       svg viewBox="0 0 24 24":
         if {test}:
-          Dot(name="cart")
+          Dot(name=list.length.toString())
 component Dot(name: string):
-  state ink = name == "cart" ? "red" : "blue"
+  state ink = name
   view:
     circle r=8 fill=ink
 "#

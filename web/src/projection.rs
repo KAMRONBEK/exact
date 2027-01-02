@@ -548,21 +548,19 @@ pub(crate) fn project_plan<'p>(
             page.cold.launch = !page.request_head.sources.is_empty();
             page.initial_read = crate::routes::requests::initial_read(plan, runner, &set);
         }
-        if !context.census.emitted_live || context.census.refusals.is_empty() {
-            context.census.emitted_live = true;
-            if auth.is_none() {
-                let result =
-                    crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
-                let undeclared =
-                    matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
-                let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
-                if !undeclared || !sites.any(|site| site == "plan:resource") {
-                    context.census.take("plan:script", result, ());
-                }
+        context.census.emitted_live = true;
+        if auth.is_none() {
+            let result =
+                crate::activation_cache::ActivationCache::run(plan, &mut page, context.census);
+            let undeclared =
+                matches!(&result, Err(why) if why == crate::resource::sources::UNDECLARED);
+            let mut sites = context.census.refusals.keys().map(|(site, ..)| site);
+            if !undeclared || !sites.any(|site| site == "plan:resource") {
+                context.census.take("plan:script", result, ());
             }
         }
         page.root_height |= context.census.root_height;
-        if context.census.refusals.is_empty() && !page.activation.is_empty() {
+        if !context.census.refuses_document() && !page.activation.is_empty() {
             // Bind fixed route reads after the shared cache so each document gets its own visits.
             if plan.router.is_some()
                 && !crate::routes::activated(plan, context.census.development)
@@ -770,7 +768,7 @@ pub(crate) fn project_plan<'p>(
     if split {
         page.split_style = split::style_for(plan, context.census.embed.is_some());
     }
-    if context.census.refusals.is_empty() {
+    if !context.census.refuses_document() {
         context.ids.check(plan, runner, context.census);
     }
     Ok(page)
