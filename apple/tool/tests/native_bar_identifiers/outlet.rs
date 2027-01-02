@@ -104,6 +104,9 @@ final class Observe: XCTestCase {
       check("Detail", bar: true, end: 40, "from plain")
       back.tap()
       check("Home", bar: false, "back from detail")
+      settle(
+        { before.frame == home.0 && after.frame == home.1 && pinned.frame == home.2 },
+        "Back restores the opening frames: \(size)")
       app.terminate()
 
       app.launch()

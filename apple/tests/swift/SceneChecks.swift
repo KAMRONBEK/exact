@@ -46,6 +46,8 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
   func near(_ a: [CGFloat], _ b: [CGFloat]) -> Bool {
     a.count == b.count && zip(a, b).allSatisfy { abs($0 - $1) < 0.005 }
   }
+  // Only the first stack in scene order sets the inset for the surrounding content.
+  let outlet = expected.nodes.first { host.navigation[$0.node] != nil }?.node
   for node in expected.nodes {
     let id = node.node
     guard let view = host.views[id] else {
@@ -93,8 +95,10 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
       var frame = node.frame
       var offset = CGPoint.zero
       var at = expected.parent(id)
-      var entry = expected.entries.first { $0.node == id }
+      var beside = false
+      var entry = expected.entries.first { $0.node == id && id != 0 }
       while entry == nil && at >= 0, let parent = expected.node(at) {
+        if parent.node == outlet { beside = true }
         frame.origin.x += CGFloat(parent.x)
         frame.origin.y += CGFloat(parent.y)
         if let scroll = host.views[UInt32(at)] as? UIScrollView {
@@ -117,10 +121,14 @@ func sceneChecks(_ host: SessionView, _ expected: Snapshot) -> [String] {
       }
       if view is UILabel { frame.size.height = ceil(frame.height * scale) / scale }
       frame.origin = CGPoint(x: origin.x - offset.x, y: origin.y - offset.y)
-      if let entry = entry, let nav = host.navigation[entry.outlet] {
-        let bar = nav.navigationBar.convert(nav.navigationBar.bounds, to: host)
-        frame.origin.x += bar.minX
-        frame.origin.y += bar.maxY
+      // A hidden bar can retain its old frame. Read the visible controller's safe area.
+      if let entry, let page = host.navigation[entry.outlet]?.topViewController?.view {
+        let start = page.convert(page.safeAreaLayoutGuide.layoutFrame.origin, to: host)
+        frame.origin.x += start.x
+        frame.origin.y += start.y
+      } else if beside, let outlet, let page = host.navigation[outlet]?.topViewController?.view {
+        frame.origin.x += page.safeAreaInsets.left
+        frame.origin.y += page.safeAreaInsets.top
       }
       let actual = view.convert(view.bounds, to: host)
       if abs(actual.minX - frame.minX) > 0.01 || abs(actual.minY - frame.minY) > 0.01
