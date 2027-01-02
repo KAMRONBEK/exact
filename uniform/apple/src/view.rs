@@ -473,6 +473,42 @@ fn scroll_nodes(scene: &Snapshot) -> Vec<u32> {
     clippers.filter(scrolls).collect()
 }
 
+const HOST: exact_scene::Host = if cfg!(target_os = "macos") {
+    exact_scene::Host::Appkit
+} else {
+    exact_scene::Host::Uikit
+};
+
+/// Let the surrounding part paint many translated siblings in the scene's order.
+/// Keep the platform's layers for mixed content and interactive or named boxes.
+fn together(scene: &Snapshot, nodes: &[u32]) -> bool {
+    use exact_scene::{Authored, Kind, Label, Paint};
+    if nodes.len() < 100 || !scene.rows::<Gesture>().is_empty() {
+        return false;
+    }
+    let Some(parent) = scene.parent(nodes[0]) else {
+        return false;
+    };
+    let plain = |&node: &u32| {
+        scene.item(node).is_some_and(|i| {
+            i.children.is_empty()
+                && i.node.kind == Kind::Box as u32
+                && i.node.flags & (flag::FOCUSABLE | flag::PRESSABLE | flag::EDITABLE) == 0
+        }) && scene.row::<Paint>(node).is_some()
+            && scene.row::<Label>(node).is_none()
+            && scene.row::<Authored>(node).is_none()
+            && scene.row::<Effect>(node).is_none()
+    };
+    nodes.iter().all(|&node| {
+        scene.parent(node) == Some(parent)
+            && scene
+                .row::<Transform>(node)
+                .is_some_and(|(t, _)| scene.plain_leaf(node, HOST, [t.tx, t.ty]))
+    }) && scene
+        .item(parent)
+        .is_some_and(|p| p.children.iter().all(plain))
+}
+
 /// The nodes that [`View::apart`] gives.
 fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
     let moved = scene.rows::<Transform>().values().map(|(row, _)| row);
@@ -489,6 +525,7 @@ fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
             around.nth(row.target_depth as usize).filter(|_| moves)
         });
     let mut nodes: Vec<u32> = moved.map(|row| row.node).collect();
+    let transforms = nodes.len();
     nodes.extend(casters);
     nodes.extend(animated.map(|(row, _)| row.node));
     nodes.extend(dragged);
@@ -506,6 +543,10 @@ fn apart(scene: &Snapshot, casters: &[u32]) -> Vec<u32> {
             .values()
             .map(|(row, _)| row.node),
     );
+    // An animation, gesture, material or continuation still needs its own layer.
+    if transforms == nodes.len() && together(scene, &nodes) {
+        return Vec::new();
+    }
     nodes.sort_unstable();
     nodes.dedup();
     nodes
@@ -891,18 +932,12 @@ impl View {
         }
     }
 
-    /// When the host runs out of layers, the surrounding part can draw a plain
-    /// translated leaf. A box with its own layer or too far away reads as APART.
+    /// The surrounding part can draw a plain translated leaf. A box with
+    /// its own layer or too far away reads as APART.
     fn translate_leaf(&self, drawing: &mut exact_painted::Drawing) {
-        use exact_scene::Host;
-        let host = if cfg!(target_os = "macos") {
-            Host::Appkit
-        } else {
-            Host::Uikit
-        };
         let node = drawing.node;
         if let Some((row, _)) = self.scene.row::<Transform>(node)
-            && self.scene.plain_leaf(node, host, [row.tx, row.ty])
+            && self.scene.plain_leaf(node, HOST, [row.tx, row.ty])
         {
             drawing.rectangle.0 += row.tx;
             drawing.rectangle.1 += row.ty;

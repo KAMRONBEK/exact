@@ -465,10 +465,29 @@ fn a_view_opens_after_the_gpu_was_readied_and_without_that() {
     }
 }
 
+fn exit_on_second_box(scene: &mut exact_scene::Tables) {
+    use exact_scene::{Side, motion};
+    let exit = motion::WireAnim {
+        name: "leave".into(),
+        duration_ms: 200.,
+        delay_ms: 0.,
+        iterations: 1.,
+        infinite: false,
+        paused: false,
+        direction: 0,
+        fill_mode: 1,
+        easing: motion::WireEasing::Linear,
+        stops: vec![],
+    };
+    let row = KeyframeAnim::new(2, motion::anim_flag::HAS_EXIT, 0);
+    let wire = motion::encode_base64_wire(&[], &[exit]).unwrap();
+    KeyframeAnim::of_mut(&mut scene.sides).insert(2, (row, wire));
+}
+
 #[test]
 fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
     use exact_painted::APART;
-    use exact_scene::{Item, Node, Paint, Producer, Side, Tables, motion};
+    use exact_scene::{Item, Node, Paint, Producer, Side, Tables};
     let mut scene = Tables::default();
     scene.roots.push(1);
     for node in [1, 2] {
@@ -488,21 +507,7 @@ fn a_box_with_only_an_exit_is_drawn_in_its_part_alone() {
         ..Default::default()
     };
     Paint::of_mut(&mut scene.sides).insert(2, (paint, String::new()));
-    let exit = motion::WireAnim {
-        name: "leave".into(),
-        duration_ms: 200.,
-        delay_ms: 0.,
-        iterations: 1.,
-        infinite: false,
-        paused: false,
-        direction: 0,
-        fill_mode: 1,
-        easing: motion::WireEasing::Linear,
-        stops: vec![],
-    };
-    let row = KeyframeAnim::new(2, motion::anim_flag::HAS_EXIT, 0);
-    let wire = motion::encode_base64_wire(&[], &[exit]).unwrap();
-    KeyframeAnim::of_mut(&mut scene.sides).insert(2, (row, wire));
+    exit_on_second_box(&mut scene);
     let mut view = View::open(CALayer::new()).unwrap();
     let scene = Producer::new(1, 1).unwrap().next(scene).unwrap().unwrap();
     view.apply(&scene).unwrap();
@@ -790,4 +795,185 @@ fn a_translated_leaf_without_a_layer_moves_with_the_page() {
         .tx = 20.;
     view.apply(&producer.next(scene).unwrap().unwrap()).unwrap();
     check(&mut view, 25.);
+}
+
+fn translated_siblings() -> exact_scene::Tables {
+    use exact_scene::{Item, Kind, Node, Paint, Side, Tables};
+    let mut scene = Tables::default();
+    scene.roots.push(1);
+    for node in 1..=101 {
+        let children = if node == 1 {
+            (2..=101).collect()
+        } else {
+            vec![]
+        };
+        scene.items.push(Item {
+            node: Node::new(node, 1, Kind::Box as u32, 0, 0., 0., 8., 8.),
+            children,
+        });
+        if node > 1 {
+            let row = Transform {
+                node,
+                tx: 10.,
+                ty: 3.,
+                scale: 1.,
+                scale_y: 1.,
+                axis_z: 1.,
+                ..Default::default()
+            };
+            Transform::of_mut(&mut scene.sides).insert(node.into(), (row, String::new()));
+            let paint = Paint {
+                node,
+                background_light: 0x2233_44ff,
+                ..Default::default()
+            };
+            Paint::of_mut(&mut scene.sides).insert(node.into(), (paint, String::new()));
+        }
+    }
+    scene
+}
+
+#[test]
+fn a_dense_run_of_plain_leaves_shares_its_page() {
+    use exact_scene::{Producer, Side, Tables};
+    let scene = translated_siblings();
+    let snapshot = |table: Tables| {
+        let r = Producer::new(1, 1).unwrap().next(table).unwrap().unwrap();
+        let mut snapshot = Snapshot::default();
+        snapshot.apply(&r).unwrap();
+        snapshot
+    };
+    let parts = |table| apart(&snapshot(table), &[]);
+    assert!(parts(scene.clone()).is_empty());
+    let mut small = scene.clone();
+    Transform::of_mut(&mut small.sides).remove(&2);
+    assert_eq!(parts(small).len(), 99);
+    let mut animated = scene.clone();
+    exit_on_second_box(&mut animated);
+    assert_eq!(parts(animated).len(), 100);
+    let mut faded = scene.clone();
+    let effect = Effect {
+        node: 2,
+        opacity: 0.5,
+        interactive: 1,
+        disabled_styled: 0,
+    };
+    Effect::of_mut(&mut faded.sides).insert(2, (effect, String::new()));
+    assert_eq!(parts(faded).len(), 100);
+    let mut mixed_parent = scene.clone();
+    mixed_parent.items[0].children.pop();
+    mixed_parent.roots.push(101);
+    assert_eq!(parts(mixed_parent).len(), 100);
+    let mut interactive = scene.clone();
+    interactive.items[1].node.flags |= flag::PRESSABLE;
+    let interactive = snapshot(interactive);
+    assert_eq!(apart(&interactive, &[]).len(), 100);
+    assert_eq!(interactive.hit(4., 4., &|_| (0., 0.)), Some(2));
+    let mut mixed_siblings = scene.clone();
+    let mut button = mixed_siblings.items[1].clone();
+    button.node.node = 102;
+    button.node.flags = flag::PRESSABLE;
+    mixed_siblings.items.push(button);
+    mixed_siblings.items[0].children.push(102);
+    assert_eq!(parts(mixed_siblings).len(), 100);
+    let mut mixed = scene.clone();
+    Transform::of_mut(&mut mixed.sides)
+        .get_mut(&2)
+        .unwrap()
+        .0
+        .angle = 10.;
+    assert_eq!(parts(mixed).len(), 100);
+    let mut label = scene.clone();
+    exact_scene::Label::of_mut(&mut label.sides).insert(
+        2,
+        (
+            exact_scene::Label {
+                node: 2,
+                ..Default::default()
+            },
+            "Badge".into(),
+        ),
+    );
+    let label = snapshot(label);
+    assert_eq!(apart(&label, &[]).len(), 100);
+    assert_eq!(label.name(2).as_deref(), Some("Badge"));
+}
+
+#[test]
+fn changing_the_layer_count_preserves_overlap_and_clipping() {
+    use exact_scene::{Acknowledgement, Paint, PaintOrder, Producer, Side};
+    let mut scene = translated_siblings();
+    let clip = ClipRect {
+        node: 1,
+        x: 0.,
+        y: 0.,
+        width: 16.,
+        height: 8.,
+    };
+    ClipRect::of_mut(&mut scene.sides).insert(1, (clip, String::new()));
+    let order = PaintOrder {
+        node: 2,
+        rank: 1,
+        ..Default::default()
+    };
+    PaintOrder::of_mut(&mut scene.sides).insert(2, (order, String::new()));
+    let mut producer = Producer::new(1, 1).unwrap();
+    let mut view = View::open(CALayer::new()).unwrap();
+    let last = Transform::of_mut(&mut scene.sides).remove(&101).unwrap();
+    for (i, shared) in [false, true, true, false].into_iter().enumerate() {
+        if shared {
+            Transform::of_mut(&mut scene.sides).insert(101, last.clone());
+        } else {
+            Transform::of_mut(&mut scene.sides).remove(&101);
+        }
+        let x = 10. + i as f32;
+        Transform::of_mut(&mut scene.sides)
+            .get_mut(&2)
+            .unwrap()
+            .0
+            .tx = x;
+        let ink = 0xee00_0080 + (i as u32) * 256;
+        Paint::of_mut(&mut scene.sides)
+            .get_mut(&2)
+            .unwrap()
+            .0
+            .background_light = ink;
+        view.apply(&producer.next(scene.clone()).unwrap().unwrap())
+            .unwrap();
+        assert_eq!(view.apart().len(), if shared { 0 } else { 99 });
+        assert_eq!(view.scene.hit(12., 4., &|_| (0., 0.)), None);
+        // Give the top box its own layer only when requested by the renderer.
+        let layers = (!shared).then(|| [CALayer::new(), CALayer::new()]);
+        view.part(2, layers, !shared);
+        view.refresh(
+            PAGE,
+            Size {
+                width: 32,
+                height: 32,
+            },
+            1.,
+            Scheme::Light,
+            None,
+            &crate::display::srgb(),
+        );
+        let (read, _) = view.surfaces[&PAGE].read.as_ref().unwrap();
+        let top = read.display.last().unwrap();
+        assert_eq!(top.node, 2);
+        if shared {
+            assert_eq!(top.unread, None);
+            assert_eq!(top.rectangle, (x, 3., 8., 8.));
+            assert_eq!(top.paint.unwrap().background_light, ink);
+            assert_eq!(top.within, Some(1));
+            assert_eq!(read.clippers[0].clip, (0., 0., 16., 8.));
+        } else {
+            assert_eq!(top.unread, Some(APART));
+        }
+        producer
+            .acknowledge(&Acknowledgement {
+                session: 1,
+                generation: 1,
+                revision: i as u64 + 1,
+            })
+            .unwrap();
+    }
 }
