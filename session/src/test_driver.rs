@@ -754,7 +754,10 @@ fn run_case<T>(
             case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
+            // Closing an iterator can run app.ts. Keep only what the test steps wrote.
+            let console = std::mem::take(&mut faults.lock().console);
             close(previous)?;
+            faults.lock().console = console;
         }
         let started = app.start(dir.path(), mode, Some((case.clone(), setup)))?;
         let Started::New(session) = started else {

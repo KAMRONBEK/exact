@@ -2,7 +2,7 @@
 use super::script_http_tests::{outcome_on, HTTP};
 
 const APP: &str = r#"component App:
-  resource first = show("first") as shape string
+  resource first = watch() as shape string
   mutation reply as shape string
   mutation kept as shape number
   action start(kind: string):
@@ -30,12 +30,23 @@ function tally() {
   console.info("tally", ++calls);
   return calls;
 }
-export { show, tally };
+function watch() {
+  let opened = false;
+  return {
+    async next() {
+      if (opened) return new Promise(() => {});
+      opened = true;
+      return { value: show("first"), done: false };
+    },
+    async return() { console.log("closing"); return { done: true }; }
+  };
+}
+export { show, tally, watch };
 "#;
 
 fn outcome(host: Option<&str>, tests: &str) -> exact_op::Outcome {
     let manifest = r#"{"app":{"id":"dev.exact.log","name":"Log"},
-      "dataActor":{"scope":"session-reset","sources":["tally"]}}"#;
+      "dataActor":{"scope":"session-reset","sources":["tally","watch"]}}"#;
     outcome_on(
         host,
         HTTP,
