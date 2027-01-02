@@ -267,11 +267,21 @@ fn border(value: &str) -> Is {
 }
 
 /// Whether the written rows have a horizontal padding or border that is certainly
-/// more than nothing, in the order they are written: a later `padding-left=0`
-/// takes back an earlier `padding=24`. A side written with a value this does
-/// not read stays unknown, which is not certain.
+/// more than nothing. A side written with a value this does not read is not certain.
 fn inset_written(rows: AttrSlice<'_>) -> bool {
-    // Left padding, right padding, left border, right border.
+    sides(rows).contains(&Is::Some)
+}
+
+/// Whether the written rows may have a padding or border at the left and at the right: one of a
+/// size above zero, or of a value that only the build or the running app knows.
+pub(super) fn may_inset(rows: &[&Attr]) -> [bool; 2] {
+    let sides = sides(AttrSlice::Refs(rows));
+    [0, 1].map(|i| sides[i] != Is::Nothing || sides[i + 2] != Is::Nothing)
+}
+
+/// The left padding, right padding, left border and right border of the written rows, in the order
+/// they are written: a later `padding-left=0` takes back an earlier `padding=24`.
+fn sides(rows: AttrSlice<'_>) -> [Is; 4] {
     let mut sides = [Is::Nothing; 4];
     rows.for_each(|a| {
         if !a.written {
@@ -356,7 +366,7 @@ fn inset_written(rows: AttrSlice<'_>) -> bool {
             }
         }
     });
-    sides.contains(&Is::Some)
+    sides
 }
 
 /// `lower-width-padding` over the whole view.

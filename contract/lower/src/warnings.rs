@@ -46,6 +46,7 @@ mod required_header;
 pub(crate) mod roles;
 mod root_replace;
 mod routeless_header;
+mod row_inset;
 mod row_motion;
 mod rows;
 mod saved_size;
@@ -66,6 +67,7 @@ mod transform_drag;
 mod unheard_failure;
 mod unshown_app;
 pub use unshown_app::unshown_app;
+mod untranslated;
 pub(crate) mod visits;
 mod width;
 use required_header::Spot;
@@ -310,6 +312,13 @@ pub(crate) fn with_text_styles(
     first_page::check(checked, &repeats, &mut out);
     saved_size::check(checked, &mut out);
     row_motion::check(&root.view, &checked.file.styles, &repeats, &mut out);
+    if matches!(
+        cx.named_host,
+        Some("ios" | "macos" | "android" | "linux" | "windows")
+    ) {
+        row_inset::check(&root.view, &checked.file.styles, &calls, &repeats, &mut out);
+    }
+    untranslated::check(checked, &calls, &repeats, &mut out);
     unheard_failure::check(checked, &repeats, &mut out);
     out.extend(unshown_app(checked.file));
     byte_bound::check(checked, &repeats, &mut out);

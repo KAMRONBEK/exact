@@ -154,7 +154,7 @@ fn fills(body: &[Stmt], state: &str) -> bool {
 
 /// Whether an attribute can draw a background, border or shadow. A width, colour or
 /// radius alone draws none, as in CSS.
-fn paints(a: &Attr) -> bool {
+pub(super) fn paints(a: &Attr) -> bool {
     let border = a.name.starts_with("border")
         && !["-width", "-color", "-radius"]
             .iter()

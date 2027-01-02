@@ -9445,6 +9445,12 @@ component App:
 14:11 warning [lower-row-delete-button] if this button deletes the row, write `delete=<its press>` on the row and iOS, macOS and Android offer it as a swipe; the web, Linux and Windows refuse `delete` (`contract vocab list-rows`)
 ```
 
+### `lower-row-inset`
+
+```text
+a native app sets this row of a `list` in by 16 points at each side where the row's outermost element has no padding, and the web does not. Write the padding on this element, where `padding=0` makes the row as wide as the list, or write `listStyle="none"` on the list
+```
+
 ### `lower-row-lookup`
 
 ```contract
@@ -10143,6 +10149,12 @@ component App:
 ```text
 A password field gives no `TextRange`, because the range would lead back to the secret. Let the person edit the field.
 `TextRange` requires the web, iOS or macOS, where the editor checks and undoes the edit. On this host take the `InputEvent` and write the field's whole value.
+```
+
+### `lower-text-untranslated`
+
+```text
+these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t("key")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to
 ```
 
 ### `lower-theme-name`
