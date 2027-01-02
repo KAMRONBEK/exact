@@ -11,7 +11,7 @@ pub(crate) struct Effects {
     pub(super) computed: bool,
     pub(super) refuses: bool,
     pub(super) list_work: bool,
-    list_steps: bool,
+    pub(crate) list_steps: bool,
     pub arithmetic: bool,
     pub resource: bool,
     pub concat: bool,

@@ -203,6 +203,7 @@ fn only_content_sizing_joins_field_resizes() {
             "component App:\n  view:\n    textarea aria-label=\"Note\" {size}\n"
         ))
         .unwrap();
+        assert!(selection::native_hints(&plan), "{size}");
         let host = crate::build::native_session::Host::default()
             .field()
             .native_hints()

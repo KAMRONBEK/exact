@@ -28,12 +28,36 @@ pub fn phase_one(items: &Items, styles: &[TextStyle]) -> Flow {
         &mut Default::default(),
     ))
 }
+/// The first text item of a line segment, while it holds only spaces.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum FirstItem {
+    Ahead,
+    Inside,
+    Ended,
+    Past,
+}
+impl FirstItem {
+    pub(crate) fn end(&mut self) {
+        if *self == Self::Inside {
+            *self = Self::Ended;
+        }
+    }
+    pub(crate) fn read(&mut self, ch: char, forced: bool) {
+        *self = match self {
+            _ if forced => Self::Ahead,
+            Self::Ahead | Self::Inside if ch == ' ' => Self::Inside,
+            _ => Self::Past,
+        };
+    }
+}
+
 #[derive(Clone)]
 struct RawCell<'a> {
     source: core::ops::Range<usize>,
     ch: char,
     style: usize,
     kind: &'a ItemKind,
+    begins_text: bool,
 }
 
 // The collector cuts long text into adjacent items, and push_text gives tabs
@@ -98,8 +122,13 @@ pub(crate) async fn collapsed(
     let skipped = |k: &ItemKind| {
         places && k.place() || matches!(k, ItemKind::EmptyInline { .. } | ItemKind::BidiControl(_))
     };
+    let mut begins_text = false;
     for item in items.iter() {
         charge!(work);
+        if item.bytes.is_empty() && item.kind == ItemKind::Text {
+            begins_text = true;
+            continue;
+        }
         if item.bytes.is_empty() {
             if let ItemKind::InlineBoxStart {
                 node, paint_only, ..
@@ -152,29 +181,34 @@ pub(crate) async fn collapsed(
                 source,
                 kind: &item.kind,
                 style: item.style,
+                begins_text: core::mem::take(&mut begins_text),
             });
         }
     }
     let mut flow = Flow::with_capacity(items.text().len(), raw.len());
     flow.edges.reserve_exact(edges.len());
     let mut edges = edges.into_values().peekable();
+    let mut begins_text = false;
     let mut adjacent_space: Option<usize> = None;
     let mut last_prev: Option<char> = None;
     let wraps_at = |i: usize| wraps(wrapping_mode(&styles[i]));
     let mut leading = true;
+    // Where the spaces that begin a line segment stand: an edge, an empty box or a place
+    // ends their first text item.
+    let mut first_item = FirstItem::Ahead;
     let mut i = 0;
     loop {
         // Edges inside a collapsed run follow the first space kept from it.
         while let Some((_, mut edge)) = edges.next_if(|(at, _)| *at <= i) {
             charge!(work);
-            // Closing padding can wrap separately from a leading kept space.
-            // Give the edge a paint position inside its own box.
+            // Closing padding can wrap separately from a kept space in the first text item
+            // of a segment. Give the edge a paint position inside its own box.
             let closing = matches!(
                 edge.kind,
                 ItemKind::InlineBoxEnd { padding_end, border_end, margin_end, .. }
                     if padding_end + border_end + margin_end != exact_layout::LayoutUnit::ZERO
             );
-            if leading
+            if first_item != FirstItem::Past
                 && closing
                 && flow.cells.last().is_some_and(|c| c.ch() == ' ')
                 && styles[flow.style(flow.cells.len() - 1)].white_space == WhiteSpace::BreakSpaces
@@ -189,12 +223,15 @@ pub(crate) async fn collapsed(
             }
             edge.bytes = flow.text.len()..flow.text.len();
             flow.edges.push(edge);
+            first_item.end();
         }
         let Some(mut c) = raw.get(i).cloned() else {
             break;
         };
         charge!(work);
         let mode = styles[c.style].white_space;
+        begins_text |= c.begins_text;
+        let mut next_begins = false;
         i += 1;
         if c.ch == '\r' {
             if raw.get(i).is_some_and(|v| v.ch == '\n') {
@@ -217,6 +254,7 @@ pub(crate) async fn collapsed(
                         break;
                     }
                     segment |= matches!(v.ch, '\n' | '\r');
+                    next_begins |= v.begins_text;
                     c.source.end = v.source.end;
                     i += 1;
                 }
@@ -256,6 +294,11 @@ pub(crate) async fn collapsed(
             }
         }
         if emit {
+            if skipped(c.kind) {
+                first_item.end();
+            } else {
+                first_item.read(c.ch, matches!(c.kind, ItemKind::ForcedBreak));
+            }
             if matches!(c.kind, ItemKind::EmptyInline { .. }) && !c.source.is_empty() {
                 adjacent_space = Some(flow.cells.len());
             } else if !skipped(c.kind) {
@@ -266,7 +309,11 @@ pub(crate) async fn collapsed(
                 adjacent_space = (c.ch == ' ' && collapses(mode)).then_some(flow.cells.len());
             }
             flow.push_raw(c.ch, c.source, c.style, c.kind.clone(), leading);
+            if core::mem::take(&mut begins_text) {
+                flow.cells.last_mut().unwrap().begin_text();
+            }
         }
+        begins_text |= next_begins;
     }
     flow.finish_indices(work).await;
     flow

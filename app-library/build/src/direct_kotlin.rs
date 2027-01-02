@@ -244,8 +244,19 @@ pub(crate) fn detect_kotlin_stream_sources(sources_text: &str, export: &mut Expo
         return;
     }
     let clean = strip_kotlin_comments_and_strings(sources_text);
+    let bodies = crate::direct::type_bodies(&clean);
     for source_name in &export.sources {
-        let Some(params_raw) = find_method_params(&clean, "fun", source_name) else {
+        let own = bodies
+            .iter()
+            .filter(|(name, _, _)| Some(*name) == export.app_type.as_deref())
+            .find_map(|(_, _, body)| find_method_params(body, "fun", source_name));
+        if own.as_ref().is_some_and(|params| params.trim().is_empty()) {
+            export.stream_sources.insert(source_name.clone(), None);
+            continue;
+        }
+        let resolved = own.is_some();
+        let Some(params_raw) = own.or_else(|| find_method_params(&clean, "fun", source_name))
+        else {
             continue;
         };
         let params = split_top_level(&params_raw, ',');
@@ -260,14 +271,16 @@ pub(crate) fn detect_kotlin_stream_sources(sources_text: &str, export: &mut Expo
             .chars()
             .filter(|c| !c.is_whitespace())
             .collect();
-        if let Some(inner) = strip_generic(&compact, &["exact.app.Stream<", "Stream<"]) {
+        if resolved && matches!(compact.as_str(), "String" | "Boolean" | "Double") {
+            export.stream_sources.insert(source_name.clone(), None);
+        } else if let Some(inner) = strip_generic(&compact, &["exact.app.Stream<", "Stream<"]) {
             let is_bytes = matches!(inner.as_str(), "Bytes" | "exact.app.Bytes");
             export.stream_sources.insert(
                 source_name.clone(),
-                StreamSourceIr {
+                Some(StreamSourceIr {
                     mode: StreamMode::Latest,
                     is_bytes,
-                },
+                }),
             );
         } else if let Some(inner) =
             strip_generic(&compact, &["exact.app.EveryStream<", "EveryStream<"])
@@ -275,10 +288,10 @@ pub(crate) fn detect_kotlin_stream_sources(sources_text: &str, export: &mut Expo
             let is_bytes = matches!(inner.as_str(), "Bytes" | "exact.app.Bytes");
             export.stream_sources.insert(
                 source_name.clone(),
-                StreamSourceIr {
+                Some(StreamSourceIr {
                     mode: StreamMode::Every,
                     is_bytes,
-                },
+                }),
             );
         }
     }

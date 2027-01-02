@@ -640,6 +640,11 @@ pub(super) fn lower_ops(
                 Opcode::LoadSlot if plan.router.is_some_and(|r| r.0 == id) => {
                     Some(entry("nav".into(), false))
                 }
+                Opcode::LoadSlot if plan.str(plan.slots[id as usize].name) == "#made-key" => {
+                    let mut value = entry("localMadeKey()".into(), true);
+                    save(&mut value, &mut statements);
+                    Some(value)
+                }
                 Opcode::LoadSlot => {
                     let mut value = printer::load_slot(plan, scope, code, id, format_numbers)?;
                     let slot = &plan.slots[id as usize];
@@ -1131,6 +1136,11 @@ pub(super) fn lower_ops(
                         return Ok(None);
                     }
                     let slot = &plan.slots[id as usize];
+                    if plan.str(slot.name).starts_with("#point:") {
+                        let value = pop(&mut stack)?;
+                        statements.push_str(&crate::local_collection::point(plan, id, &value.js)?);
+                        return Ok(None);
+                    }
                     // A report's destination identifies the owner. It never receives a write.
                     if plan.str(slot.name).starts_with("@report:") {
                         let value = pop(&mut stack)?;

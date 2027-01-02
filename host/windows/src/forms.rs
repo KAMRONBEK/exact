@@ -68,6 +68,9 @@ pub struct Active {
     pub clip: Rect,
     /// What the frame draws over the field.
     pub covers: Vec<Rect>,
+    /// Where the last press was, in client pixels, if it was on this field. The editor repeats
+    /// that press once, for the caret.
+    pub pressed: Option<(i32, i32)>,
 }
 
 #[derive(Clone, PartialEq, Default)]
@@ -198,6 +201,8 @@ pub(crate) struct Forms {
     asked: Vec<Field>,
     revision: Option<(u64, u64)>,
     focus: Option<Editor>,
+    /// The field under the last press, and where that was in client pixels.
+    pressed: Option<(Field, (i32, i32))>,
     /// Whether the app has heard that this editor has the focus.
     heard: bool,
     /// The element that had the focus at the last call, with its generation.
@@ -210,6 +215,12 @@ pub(crate) struct Forms {
 }
 
 impl Forms {
+    /// Note the press at `at`, with the field that is under it in the shown frame.
+    pub fn press(&mut self, node: Option<u32>, at: (i32, i32)) {
+        let form = node.and_then(|node| self.fields.get(&node));
+        self.pressed = form.map(|form| (form.field, at));
+    }
+
     /// Follow the applied revision: who is mounted, what the app wrote and
     /// where the focus went. Call it before each frame is painted.
     pub fn follow<C: Sources>(&mut self, host: &mut Host<C>) -> Result<(), String> {
@@ -624,6 +635,7 @@ impl Forms {
             covers: covers.map_or_else(Vec::new, |c| {
                 c.above.iter().map(|&r| grid.rect(r)).collect()
             }),
+            pressed: (self.pressed.filter(|(field, _)| *field == form.field)).map(|(_, at)| at),
         })
     }
 }

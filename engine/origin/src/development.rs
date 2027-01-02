@@ -9,6 +9,28 @@ use super::*;
 use exact_style_api::StyleTrace;
 
 impl Collecting {
+    /// Read a committed root slot value by name.
+    pub fn slot(&self, name: &str) -> Option<&Value> {
+        self.engine.slot_by_name(name)
+    }
+
+    /// Read a committed root derive value by name.
+    pub fn derive(&self, name: &str) -> Option<&Value> {
+        self.engine.derive_by_name(name)
+    }
+
+    /// Read a settled scalar resource value by name.
+    pub fn resource(&self, name: &str) -> Option<&Value> {
+        self.engine.resource_by_name(name)
+    }
+
+    /// Format a sealed secret handle for `name` using this engine's account seal.
+    pub fn sealed_handle(&self, name: &str) -> Option<String> {
+        self.engine
+            .account_seal()
+            .map(|seal| format!("\u{1}{seal}{name}\u{1}"))
+    }
+
     /// The core engine this one runs, for read-only inspection; reading it moves nothing.
     pub fn engine(&self) -> &CoreEngine {
         &self.engine

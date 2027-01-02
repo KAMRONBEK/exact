@@ -223,3 +223,54 @@ fn style_expression_folds_only_json_strings() {
         );
     }
 }
+
+#[test]
+fn documents_resolve_a_detached_script_once_per_class_set() {
+    let mut sheet = Sheet {
+        enabled: true,
+        mark: "&\x1d".into(),
+        slot: "&\x1dS&\x1d".into(),
+        ..Default::default()
+    };
+    let css = "padding:8px;color:#223344";
+    let script = Arc::new(sheet.html_attr(css));
+    let mut files = BTreeMap::new();
+    let mut scripts = crate::route_documents::Modules::new();
+    for (file, rows) in [("a", 0), ("b", 9), ("c", 0), ("d", 9)] {
+        sheet.next_doc();
+        let mut html = format!("<style>{}</style>", sheet.slot);
+        for _ in 0..rows {
+            html.push_str(&sheet.html_attr(css));
+        }
+        files.insert(file.to_owned(), html.into_bytes());
+        scripts.insert(file.to_owned(), script.clone());
+    }
+    files.insert("plain".into(), b"<main></main>".to_vec());
+    scripts.insert("plain".into(), Arc::new("start()".into()));
+    let plain = files["plain"].as_ptr();
+    files.insert("script-only".into(), b"<main></main>".to_vec());
+    scripts.insert("script-only".into(), script);
+    sheet.finalize_files(
+        &files.keys().cloned().collect(),
+        &mut files,
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        &mut BTreeMap::new(),
+        Some(&mut scripts),
+    );
+    assert_eq!(scripts["a"].as_str(), format!(" style=\"{css}\""));
+    assert_eq!(scripts["b"].as_str(), " class=\"e0\"");
+    assert_eq!(files["plain"].as_ptr(), plain);
+    assert!(Arc::ptr_eq(&scripts["script-only"], &scripts["a"]));
+    let copies: BTreeSet<_> = ["a", "b", "c", "d"]
+        .map(|key| Arc::as_ptr(&scripts[key]))
+        .into_iter()
+        .collect();
+    assert_eq!(copies.len(), 2);
+    for file in ["a", "c"] {
+        assert_eq!(files[file], b"<style></style>");
+    }
+    for file in ["b", "d"] {
+        assert!(files[file].starts_with(format!("<style>.e0{{{css}}}</style>").as_bytes()));
+    }
+}

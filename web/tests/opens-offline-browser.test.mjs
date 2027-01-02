@@ -698,6 +698,12 @@ for (const engine of engines) test(`${engine} a file that comes in parts is kept
     await page.waitForFunction(() => navigator.serviceWorker.controller);
     kind = 'part';
     for (const range of ['bytes=0-', 'bytes=100-199']) expect((await part(page, url, range)).size).toBe(100);
+    if (engine === 'chromium') {
+      expect((await part(page, url, 'bytes=101-200')).size).toBe(100);
+      const retained = await context.serviceWorkers()[0].evaluate(() =>
+        [...partial.values()].flatMap(file => file.chunks).reduce((n, [, bytes]) => n + bytes.buffer.byteLength, 0));
+      expect(retained).toBe(201);
+    }
     kind = 'no-store';
     expect((await part(page, url, 'bytes=0-')).size).toBe(bytes.length);
     kind = 'whole';

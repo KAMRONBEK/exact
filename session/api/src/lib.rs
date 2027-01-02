@@ -160,6 +160,8 @@ pub enum Op {
         node: u32,
         by: [f64; 2],
     },
+    /// `Accepted` if a drag of this node moves a list row, `AppRefused` if it needs a host.
+    TestGrip(u32),
     /// Whether a person can ask for the menu of this node there, before and after the test has
     /// `scrolled` to the node.
     TestMenu {
@@ -498,6 +500,8 @@ pub enum Answer {
         node: u32,
         role: String,
     },
+    /// The finger moves an element with `pan`.
+    TestPans,
     /// The finger scrolls the node this far, along the axes that the node scrolls.
     TestScrollPort {
         horizontal: bool,

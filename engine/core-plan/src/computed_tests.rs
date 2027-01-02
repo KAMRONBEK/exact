@@ -217,3 +217,276 @@ fn a_computed_dash_list_reads_as_the_compiler_reads_a_literal_one() {
     }
     assert_eq!(solid, 12);
 }
+
+#[test]
+fn binding_values_follow_the_row_that_supplies_the_field() {
+    let source = r#"type Cell = { id: number, val: string }
+component App:
+  state other = "none"
+  view:
+    column:
+      for cell in [Cell(id=1, val="flex"), Cell(id=2, val="none")] key=cell.id:
+        view display=cell.val
+"#;
+    let values = |source: &str| {
+        let p = contract::compile(source).unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.written && b.is_style(exact_schema::StyleId::Display))
+            .unwrap();
+        let mut words = Vec::new();
+        binding_closed_values(&p, &b, |v| {
+            words.push(v);
+            Some(())
+        })?;
+        Some(words)
+    };
+    let p = contract::compile(source).unwrap();
+    boot(&p, 1, Constraints::new(20480, 40960)).unwrap();
+    assert_eq!(
+        values(source).unwrap(),
+        [Value::str("flex"), Value::str("none")]
+    );
+    assert_eq!(values(&source.replace("val=\"none\"", "val=other")), None);
+}
+
+#[test]
+fn optional_style_values_include_absence_and_every_enum_member() {
+    let source = r#"enum Mode = "visible" | "hidden"
+component App:
+  state mode: Mode? = some("visible")
+  action clear:
+    mode = none
+  view:
+    column:
+      button "Clear" press=clear
+      view visibility=mode
+"#;
+    let p = contract::compile(source).unwrap();
+    let b = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(exact_schema::StyleId::Visibility))
+        .unwrap();
+    let mut values = Vec::new();
+    binding_closed_values(&p, &b, |v| {
+        values.push(v);
+        Some(())
+    })
+    .unwrap();
+    assert!(values.contains(&Value::Option(None)));
+    assert!(values.contains(&Value::str("visible")));
+    assert!(values.contains(&Value::str("hidden")));
+    assert!(!closed_string_words(&p, &b, |_| {}));
+}
+
+#[test]
+fn decoded_roles_include_each_member_and_reject_open_strings() {
+    let source = r#"enum Kind = "button" | "link"
+type Cell = { kind: Kind }
+source load() -> Cell:
+  url "https://example.org/row"
+component App:
+  resource reply = load() as shape Cell
+  view:
+    view aria-label="Item" role=reply.kind
+"#;
+    let roles = |source: &str| {
+        let p = contract::compile(source).unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_prop(exact_schema::PropId::AccessibilityRole))
+            .unwrap();
+        let mut values = Vec::new();
+        closed_string_words(&p, &b, |v| values.push(v.to_owned())).then_some(values)
+    };
+    assert_eq!(roles(source).unwrap(), ["button", "link"]);
+    assert_eq!(roles(&source.replace("kind: Kind", "kind: string")), None);
+}
+
+#[test]
+fn optional_rotation_checks_the_initial_value_and_each_write() {
+    let source = r#"component App:
+  state angle: number? = some(10)
+  action clear:
+    angle = none
+  view:
+    column:
+      button "Clear" press=clear
+      view rotate=angle
+"#;
+    let check = |source: &str| {
+        let p = contract::compile(source).unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_style(exact_schema::StyleId::Rotate))
+            .unwrap();
+        let mut values = Vec::new();
+        binding_closed_values(&p, &b, |v| {
+            values.push(v);
+            Some(())
+        })?;
+        Some(values)
+    };
+    let values = check(source).unwrap();
+    assert!(check(&source.replace("some(10)", "some(-10)"))
+        .unwrap()
+        .contains(&Value::Number(-10.)));
+    assert!(values.contains(&Value::Number(10.)));
+    assert!(values.contains(&Value::Option(None)));
+    let dynamic = source
+        .replace("action clear:", "state n = 1\n  action clear:")
+        .replace("angle = none", "angle = some(n)");
+    assert!(check(&dynamic).is_none());
+}
+
+#[test]
+fn component_record_fields_and_enum_rows_supply_display_choices() {
+    for (source, expected) in [
+        (
+            r#"type Tile = { id: number, mode: string }
+component App:
+  view:
+    Card(tile=Tile(id=1, mode="none"))
+component Card(tile: Tile):
+  view:
+    view display=tile.mode
+"#,
+            &["none"][..],
+        ),
+        (
+            r#"enum Mode = "none" | "flex"
+type Tile = { id: number, mode: Mode }
+component App:
+  state tiles: Tile[] = [Tile(id=1, mode="none")]
+  view:
+    column:
+      for tile in tiles key=tile.id:
+        view display=tile.mode
+"#,
+            &["none", "flex"][..],
+        ),
+    ] {
+        let p = contract::compile(source).unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.written && b.is_style(exact_schema::StyleId::Display))
+            .unwrap();
+        let mut seen = Vec::new();
+        assert!(closed_string_words(&p, &b, |word| seen.push(word.to_owned())));
+        assert_eq!(seen, expected);
+    }
+}
+
+#[test]
+fn composed_animation_keeps_the_duration_alternatives() {
+    for duration in [r#"(on ? "100ms" : "200ms")"#, "duration"] {
+        let source = format!(
+            r#"enum Duration = "100ms" | "200ms"
+component App:
+  state on = true
+  state duration: Duration = "100ms"
+  view:
+    view animation-duration={duration}
+"#
+        );
+        let p = contract::compile(&source).unwrap();
+        let b = p
+            .bindings
+            .iter()
+            .find(|b| b.is_style(exact_schema::StyleId::Animation))
+            .unwrap();
+        let mut words = Vec::new();
+        assert!(closed_string_words(&p, &b, |s| words.push(s.to_owned())));
+        assert_eq!(words.len(), 2);
+        for ms in ["100ms", "200ms"] {
+            assert!(
+                words
+                    .iter()
+                    .any(|s| s.split_whitespace().nth(1) == Some(ms)),
+                "{words:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_projected_paint_keeps_its_runtime_reader_when_the_table_cannot_draw_it() {
+    let source = r#"type Cell = { id: number, name: string }
+component App:
+  view:
+    column:
+      for cell in [Cell(id=1, name="auto"), Cell(id=2, name="scroll()")] key=cell.id:
+        view animation-timeline=cell.name
+"#;
+    let p = contract::compile(source).unwrap();
+    let b = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(exact_schema::StyleId::AnimationTimeline))
+        .unwrap();
+    assert!(closed_string_words(&p, &b, |_| {}));
+    let unit = DYNAMIC.styles.unwrap();
+    assert!(unit
+        .prepare(&p, &b, true, None, DYNAMIC.style_column)
+        .is_some());
+}
+
+#[test]
+fn enum_members_do_not_make_late_component_state_available_at_boot() {
+    let p = contract::compile(
+        r#"enum Angle = "10deg" | "20deg"
+enum Duration = "100ms" | "200ms"
+component App:
+  view:
+    Card()
+component Card():
+  state angle: Angle? = some("10deg")
+  state duration: Duration = "100ms"
+  view:
+    view rotate=angle animation-duration=duration
+"#,
+    )
+    .unwrap();
+    assert!(p.slots.iter().all(|slot| slot.late));
+    for style in [
+        exact_schema::StyleId::Animation,
+        exact_schema::StyleId::Rotate,
+    ] {
+        let b = p.bindings.iter().find(|b| b.is_style(style)).unwrap();
+        assert!(
+            binding_closed_values(&p, &b, |_| Some(())).is_none(),
+            "{style:?}"
+        );
+    }
+}
+
+#[test]
+fn duration_guard_requires_selected_calls() {
+    let p = contract::compile(
+        r#"component App:
+  state items: string[] = ["fast"]
+  view:
+    view animation-duration=(items.includes("fast") ? "100ms" : "200ms")
+"#,
+    )
+    .unwrap();
+    let b = p
+        .bindings
+        .iter()
+        .find(|b| b.is_style(exact_schema::StyleId::Animation))
+        .unwrap();
+    assert!(crate::code::guarded_values::<0>(&p, &b, |_| Some(())).is_none());
+    let mut choices = Vec::new();
+    crate::code::guarded_values::<GUARD_CALLS>(&p, &b, |v| {
+        choices.push(v);
+        Some(())
+    })
+    .unwrap();
+    assert_eq!(choices.len(), 2);
+    assert_eq!(guard_calls(&p), GUARD_CALLS);
+}

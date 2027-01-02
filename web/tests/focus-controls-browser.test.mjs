@@ -41,6 +41,17 @@ for (const mode of modes) {
     expect(accepted.length).toBe(9);
   }, 120000);
 
+  // Linux and Windows press the same page.
+  test(`${mode} a control in a pressed box acts alone`, async () => {
+    const source = readFileSync('engine/core-engine/tests/contract/nested_press.contract', 'utf8');
+    await page(mode, source, async p => {
+      for (const [id, log] of [['share', 'Log share'], ['terms', 'Log share terms'], ['song', 'Log share terms card']]) {
+        await press(p, byTestId(id));
+        expect(await p.evaluate(`document.querySelector('${byTestId('log')}').textContent`)).toBe(log);
+      }
+    });
+  }, 30000);
+
   test(`${mode} blur has one native delivery and no work when nothing holds focus`, async () => {
     const frames = await page(mode, blurSource(), async p => {
       const frames = [];
@@ -1305,6 +1316,25 @@ for (const engine of ['chromium', 'firefox', 'webkit']) {
     });
     await walk(choiceKeys.treeAdjacent);
   }, [], {'app.ts': formats}, engine);
+}
+
+// The page and the keys of the Linux and Windows hosts.
+const desktop = name => readFileSync(join(import.meta.dir, '../../host/linux/tests/desktop', name), 'utf8');
+for (const engine of ['chromium', 'firefox', 'webkit']) {
+  published(`${engine} group keys pass over the items that are off`, 'items-' + engine, desktop('items.contract'), '/', async page => {
+    await page.getByRole('button', {name: 'Before'}).focus();
+    for (const [keys, label, text] of JSON.parse(desktop('items.json'))) {
+      const press = () => page.keyboard.press(keys.replace('shift', 'Shift'));
+      await press();
+      // A virtualized list whose options are all off keeps the focus itself, unless it is off too.
+      for (const name of keys === 'Tab' ? ['Closed', 'Paths'] : ['Paths', 'Closed']) {
+        if (await page.evaluate(name => document.activeElement.ariaLabel === name, name)) await press();
+      }
+      await page.waitForFunction(label => document.activeElement.textContent === label, label, {timeout: 5000})
+        .catch(async () => { throw Error(`${keys}: not ${label} but ${await page.evaluate(() => document.activeElement.outerHTML.slice(0, 200))}`); });
+      if (text) await page.getByText(text, {exact: true}).waitFor();
+    }
+  }, [], {}, engine);
 }
 
 const heldChoices = `component App:

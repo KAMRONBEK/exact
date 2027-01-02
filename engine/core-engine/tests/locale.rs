@@ -260,6 +260,33 @@ component App:
 }
 
 #[test]
+fn ordinal_rules_can_use_the_integer_part_of_the_absolute_value() {
+    let message = r#"{"rank":".input {$n :number select=ordinal} .match $n one {{one}} two {{two}} few {{few}} many {{many}} * {{other}}"}"#;
+    let cases = [
+        ("en", "other"),
+        ("af", "few"),
+        ("az", "one"),
+        ("bg", "two"),
+        ("blo", "few"),
+        ("ka", "many"),
+        ("mk", "two"),
+    ];
+    let source = r#"
+component App:
+  state place = -2.5
+  derive label = t("rank", n=place)
+  view:
+    text label
+"#;
+    let plan = compiled(&cases.map(|(tag, _)| (tag, message)), source);
+    for (tag, expected) in cases {
+        let session = open(&plan, 1, tag, tag);
+        let label = session.derive(DerivesId(0)).unwrap();
+        assert_eq!(label.as_str(), Some(expected), "{tag}");
+    }
+}
+
+#[test]
 fn a_message_can_choose_by_a_word() {
     let message = r#"{"hi":".match $role admin {{Administrator {name}}} true {{Yes}} 1 {{One}} * {{Member {name}}}"}"#;
     let source = r#"

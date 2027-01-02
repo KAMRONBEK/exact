@@ -56,3 +56,46 @@ fn stream_delivery_flags_follow_the_live_stream_kind() {
         assert!(!has(&core, "exact_no_lossless_changes"));
     }
 }
+
+#[test]
+fn stream_delivery_flags_follow_the_called_ios_method() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("app.rs"),
+        r#"use exact_app::{Error, Stream};
+#[derive(Default)]
+struct Rooms;
+impl Rooms {
+    async fn title(&self) -> Result<String, Error> { Ok("Room".into()) }
+    async fn caption(&self, out: Stream <String>) -> Result<(), Error> {
+        out.send("Ready".into()).await?;
+        Ok(())
+    }
+}
+exact_app::export!(Rooms: title, caption);
+"#,
+    )
+    .unwrap();
+    let target = ("rust-native", "aarch64-apple-ios", "session");
+    let mut core = Selected::of(&BuildAction::LinkOwn(Own::Core)).ios_plan(false, target, false);
+    core.app_code = true;
+    for (name, stream) in [("title", false), ("caption", true)] {
+        let plan = contract::compile(&format!(
+            "component App:\n  resource v = {name}() as shape string\n  view:\n    text v\n"
+        ))
+        .unwrap();
+        core.app_services = exact_library_build::services_for_plan(
+            dir.path(),
+            &serde_json::Value::Null,
+            &plan,
+            target.1,
+        )
+        .unwrap();
+        let args = core_archive_recipe("rust-core", &core, Some("links.rs")).unwrap();
+        assert_eq!(
+            args.iter().any(|a| a.contains("exact_app_streams")),
+            stream,
+            "{name}"
+        );
+    }
+}

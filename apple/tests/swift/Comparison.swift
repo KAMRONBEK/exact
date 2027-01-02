@@ -445,6 +445,24 @@ extension SessionView {
       ordering.formUnion(
         widen(Set(roots.filter { now.node($0) != nil }.flatMap(projectedSiblings))))
     }
+    // The page and the content beside it share the viewport inset. A retained view
+    // moves its descendants with it, so only the first views in each branch move.
+    var framed = geometry
+    if let outlet = viewportOutlet,
+      now.entries.contains(where: {
+        $0.outlet == outlet && $0.node != 0 && geometry.contains($0.node)
+      })
+    {
+      let pages = Set(now.entries.map(\.node))
+      var pending = children(whole, outlet).filter { !pages.contains($0) }
+      while let id = pending.popLast() {
+        if views[id] != nil {
+          framed.insert(id)
+        } else {
+          pending += children(whole, id)
+        }
+      }
+    }
     let retiered = Set(
       revision.raising.filter { id in
         old.flatMap { o in o.node(id).map(o.tier) } != now.node(id).map(now.tier)
@@ -452,7 +470,7 @@ extension SessionView {
     let allowed = [
       "updated": content, "created": Set(revision.nodes.map { $0.node }).union(retiered),
       "removed": before.subtracting(ids).union(Set(revision.nodes.map { $0.node })).union(retiered),
-      "framed": geometry, "parented": geometry.union(ordering), "gates": gates,
+      "framed": framed, "parented": geometry.union(ordering), "gates": gates,
     ]
     var counts: [String: Int] = [:]
     for kind in ["created", "removed", "parented", "framed", "gates", "updated"] {

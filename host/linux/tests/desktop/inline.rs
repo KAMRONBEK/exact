@@ -16,6 +16,7 @@ fn span(start: usize, end: usize) -> Span {
         hears: true,
         passes: false,
         crosses: false,
+        word: None,
         paint: Paint {
             background_light: 0xff,
             top: 1.,

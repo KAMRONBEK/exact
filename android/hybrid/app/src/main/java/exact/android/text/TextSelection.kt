@@ -392,7 +392,7 @@ internal class TextSelection(
             return PlatformLines(checkNotNull(node.cachedLayout))
         }
         if (INLINE_ATOMS) canvas.layAtoms(node, width)
-        return PlatformLines(canvas.primitives.linesOf(node, canvas.ink(), at))
+        return PlatformLines(canvas.primitives.linesOf(node, canvas.ink(), scene, at))
     }
 
     private fun ShownLines.gapAt(x: Float, y: Float): Int {

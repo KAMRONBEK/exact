@@ -93,7 +93,7 @@ internal inline fun ExactCanvasView.layRuns(
     if (laid != null && node.cachedLayoutWidthPx == wide && (!HOVER_LOOK || laid.showsInk(ink))) return null
     // The one-line drawing uses the text's own style.
     node.singleLineState = 2
-    return primitives.obtainLayout(node, width, ink) {
+    return primitives.obtainLayout(node, width, ink, scene, ink) {
         if (node.atomPaint(primitives.measurer, ink) != null) node.text else content(ink, wide)
     }
 }

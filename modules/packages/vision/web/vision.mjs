@@ -97,6 +97,10 @@ export function implementation(context) {
       const app = await context.sources();
       file = await app?.__exactStoredFile?.(image);
     }
+    // `pickFiles`, `takePhoto` and `readImage` return such addresses. A revoked one cannot be read.
+    if (!file && image.startsWith("blob:")) {
+      file = await fetch(image).then(r => r.blob()).catch(() => undefined);
+    }
     return file ?? fail("NotFoundError", "Choose a picture that still exists.");
   }
   function keep(blob, name, signal) {

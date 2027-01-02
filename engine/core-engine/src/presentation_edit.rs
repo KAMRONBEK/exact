@@ -34,12 +34,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let session = self.session.as_mut().ok_or("open the app before editing")?;
             let roots = &self.view.sites.roots;
             if literals {
-                let edit = exact_core_plan::presentation::literals::Edit::prepare_save::<SELECT>(
-                    self.plan.clone(),
-                    shared.clone(),
-                    links,
-                )?;
-                session.apply_presentation(edit, links, roots)?;
+                session.save_presentation(shared.clone(), links, roots)?;
             } else {
                 session.replace_design_plan(shared.clone(), links, roots)?;
             }

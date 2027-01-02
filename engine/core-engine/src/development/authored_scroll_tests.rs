@@ -1245,6 +1245,81 @@ fn interactive_save_repaints_conditional_text_without_changing_the_program() {
     check(&mut engine, "Top rated", "1 rating");
 }
 
+#[test]
+fn interactive_save_evaluates_each_label_in_its_component() {
+    let source = r#"routes nav:
+  home "/" Home
+
+component App:
+  view:
+    main navigationKey=top(nav).id.toString():
+      outlet
+
+component Home:
+  state draft = ""
+  state rows = [1, 2]
+  action next:
+    rows = [2, 3]
+  view:
+    column:
+      for x in rows key=x:
+        Badge(x=x)
+      text draft
+      input bind=draft aria-label="Draft" testId="draft"
+      button "Next" press=next testId="next"
+
+component Badge(x: number):
+  view:
+    text (x == 2 ? "Two" : "Other")
+"#;
+    let (_dir, mut engine) = open(source, true);
+    let draft = node(&mut engine, "draft");
+    run(
+        &mut engine,
+        Event::Text {
+            node: draft,
+            text: "Unsaved".into(),
+        },
+    );
+    let saved = source.replace("Two", "Second").replace("Other", "Rest");
+    let plan = contract::compile(&saved).unwrap().encode();
+    engine.replace_presentation(&plan).unwrap();
+    assert_eq!(
+        &engine.screen().unwrap()[..3],
+        ["Rest", "Second", "Unsaved"]
+    );
+    press(&mut engine, "next");
+    assert_eq!(
+        &engine.screen().unwrap()[..3],
+        ["Second", "Rest", "Unsaved"]
+    );
+    assert_eq!(node(&mut engine, "draft"), draft);
+}
+
+#[test]
+fn interactive_save_reads_the_mounted_window_and_its_sibling() {
+    let source = r#"component App:
+  view:
+    column:
+      list height=120 virtualized=true testId="list" estimated-item-height=40:
+        for i in range(100) key=i:
+          text (i == 99 ? "Last" : "Row") height=40
+      for i in [1, 2] key=i:
+        text (i == 2 ? "Second" : "First")
+"#;
+    let (_dir, mut engine) = open(source, true);
+    scroll(&mut engine, "list", ScrollMotion::End);
+    let offset = travelled(&mut engine, "list");
+    assert!(offset[1] > 0.);
+    let saved = source.replace("Last", "End").replace("Second", "Two");
+    let plan = contract::compile(&saved).unwrap().encode();
+    engine.replace_presentation(&plan).unwrap();
+    let screen = engine.screen().unwrap();
+    assert!(screen.iter().any(|s| s == "End"));
+    assert!(screen.iter().any(|s| s == "Two"));
+    assert_eq!(travelled(&mut engine, "list"), offset);
+}
+
 /// The programs are the same after this save, but the progress value has moved to the
 /// bytes of the other width.
 #[test]

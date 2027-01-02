@@ -403,6 +403,7 @@ extension SessionView {
       for row in revision.scroll_extents { scrollExtentDirty.insert(row.node) }
       for row in revision.clips { extentTriggers.insert(row.node) }
       if !extentTriggers.isEmpty { markScrollAncestors(extentTriggers) }
+      includeUnderlinedText(&set, moved: &placementOnly, snapshot)
       addGlyphTextTouched(&set, revision)
       addMacEditorKeepers(&set, revision)
       addVectorTouched(&set, revision, snapshot)
@@ -629,6 +630,14 @@ extension SessionView {
           placeDialog(view, id, snapshot, pane)
         }
         if let box = view as? SceneBoxView { applyAppBoxShadow(box, id, snapshot, self) }
+        updateAppScrollExtent(view, snapshot.scrollExtent(id), extentDirty: extentDirty)
+        continue
+      }
+      // At each scroll step of a key window AppKit goes through all of its views, hidden ones too,
+      // and a menu can have a row for each heading of a book.
+      if macosHasDialogs, snapshot.role(id) == .menu, isClosedAppDialog(self, id, snapshot) {
+        view.removeFromSuperview()
+        _ = placeMacView(view, CGRect(origin: .zero, size: node.frame.size), id, snapshot)
         updateAppScrollExtent(view, snapshot.scrollExtent(id), extentDirty: extentDirty)
         continue
       }
@@ -1462,6 +1471,8 @@ private func hasHoverLook<T>(_: T, _: UInt32) -> Bool { false }
 @inline(__always) private func updateSlotHeights<T>(_: T, _: Revision) {}
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func includeUnderlinedText<T>(_: inout T, moved _: inout T, _: Snapshot) {
+}
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 
 @inline(__always) private func moveMacGlass<T>(_: T, from: NSView, to: NSView) {}

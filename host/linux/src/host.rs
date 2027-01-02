@@ -217,6 +217,9 @@ pub enum Aimed {
     /// Open the picker of a control.
     #[cfg(feature = "commands")]
     Picker,
+    /// Tab goes on from a listbox or a tree without an item for it, or goes back.
+    #[cfg(all(target_os = "linux", feature = "desktop"))]
+    TabOn(bool),
 }
 
 #[cfg(any(

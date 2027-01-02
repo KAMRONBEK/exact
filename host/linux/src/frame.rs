@@ -51,7 +51,7 @@ impl Rect {
     }
 
     /// The smallest rectangle that holds both.
-    #[cfg(any(feature = "wayland-desktop", feature = "frames", feature = "places"))]
+    #[cfg(any(feature = "desktop", feature = "frames", feature = "places"))]
     pub fn span(self, other: Self) -> Self {
         let (x, y) = (self.x.min(other.x), self.y.min(other.y));
         let right = (self.x + self.w).max(other.x + other.w);

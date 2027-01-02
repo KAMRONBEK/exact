@@ -1063,3 +1063,27 @@ fn removing_a_baseline_reader_rechecks_nested_leaves_in_batches() {
     while job.rollback_txn(&mut Budget::new(1)).is_none() {}
     assert_eq!(job.state_text(), original);
 }
+
+#[cfg(debug_assertions)]
+#[test]
+fn a_commit_keeps_only_edits_that_can_witness_a_forgotten_question() {
+    let mut tree = SimpleTree::default();
+    let root = tree.insert(None, BoxStyle::default());
+    let child = tree.insert(Some(root), BoxStyle::default());
+    let solvers = SolverRegistry::new(|_, _| unreachable!("no layout"));
+    let mut job = LayoutReleases::default().into_job(1, 1, tree, solvers);
+    job.begin_txn();
+    job.state.edited.push(root);
+    while !job.commit_txn(&mut Budget::new(1)) {}
+    assert!(job.state.edited.is_empty());
+
+    job.begin_txn();
+    let first = job.state.arena.next_id();
+    job.state.forgotten.push((vec![child, root], first, 0));
+    job.state.edited.extend([child, root, child]);
+    job.state.forgotten.push((vec![root], first, 3));
+    job.state.edited.extend([root; 8]);
+    while !job.commit_txn(&mut Budget::new(1)) {}
+    assert_eq!(job.state.edited, [child, root]);
+    assert_eq!(job.state.forgotten[1].2, 1);
+}

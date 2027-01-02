@@ -2,9 +2,11 @@ import { expect, test } from 'bun:test';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import media from '../../modules/registry/declarations/media.json' with {type: 'json'};
 import photos from '../../modules/registry/declarations/photos.json' with {type: 'json'};
 import vision from '../../modules/registry/declarations/vision.json' with {type: 'json'};
 import { suiteBrowser } from '../../tools/browser/launch.mjs';
+import { staticPublication } from '../serve/static-publication.mjs';
 import { publishedPage, webPublisher, withBrowserApp } from './support/browser.mjs';
 
 /** Opens a page without a sign-in on `html`, with the file store and `exact:http` as modules. */
@@ -285,7 +287,11 @@ test('a resized photo is upright, private and within its limits', async () => {
         }
       };
       const crop = {x: 120, y: 0, width: 120, height: 160};
+      const address = URL.createObjectURL(photos.sideways);
+      const addressed = await resize(address);
+      URL.revokeObjectURL(address);
       return {
+        addressed,
         whole: await resize('sideways'),
         small: await resize('sideways', {maxSide: 160, maxBytes: 2500}),
         part: await resize('sideways', {crop}),
@@ -294,12 +300,13 @@ test('a resized photo is upright, private and within its limits', async () => {
           await resize('sideways', {maxBytes: 1}), await resize('sideways', {maxSide: 4097}),
           await resize('sideways', {quality: 1.1}), await resize('sideways', {maxBytes: 0}),
           await resize('sideways', {crop: {...crop, x: 121}}),
-          await resize('huge'), await resize('text'), await resize('absent'),
+          await resize('huge'), await resize('text'), await resize('absent'), await resize(address),
         ],
         files: temporary.size,
       };
     }, [...readFileSync('modules/packages/vision/tests/sideways.jpg')]);
-    const {whole, small, part, clear} = results;
+    const {whole, addressed, small, part, clear} = results;
+    expect(addressed).toEqual(whole);
     for (const copy of [whole, small, part, clear]) {
       expect(copy).toMatchObject({type: 'image/jpeg', honest: true, private: true});
     }
@@ -314,13 +321,66 @@ test('a resized photo is upright, private and within its limits', async () => {
     expect(clear).toMatchObject({w: 8, h: 8, corners: ['111', '111', '111', '111']});
     expect(results.failures).toEqual([
       'OperationError', 'invalidArgument', 'invalidArgument', 'invalidArgument', 'invalidArgument',
-      'InvalidStateError', 'InvalidStateError', 'NotFoundError',
+      'InvalidStateError', 'InvalidStateError', 'NotFoundError', 'NotFoundError',
     ]);
-    expect(results.files).toBe(4);
+    expect(results.files).toBe(5);
   });
 }, 30000);
 
-test.each(['picker', 'saved'])('the visitor upload sends only the selected upright pixels from %s', async source => {
+test('a page that lists its connections and pictures resizes a photo that it does not show', async () => {
+  await withBrowserApp('resize', async (app, browser) => {
+    const site = join(app, 'site'), listed = ['https://api.example'];
+    writeFileSync(join(app, 'app.json'), JSON.stringify({
+      app: {id: 'org.exact.fixture.resize', name: 'Resize'},
+      packages: [media.name, vision.name], grants: ['media.camera'],
+      host: {web: {csp: {'connect-src': listed, 'img-src': listed}}},
+    }));
+    writeFileSync(join(app, 'app.contract'), `use takePhoto from "${media.name}"
+use resizeImage, ResizedImage from "${vision.name}"
+
+component App:
+  mutation shot as shape string then reduce
+  mutation small as shape ResizedImage
+  action snap:
+    send shot = takePhoto()
+  action reduce:
+    send small = resizeImage(image=(shot ?? ""), maxSide=160)
+  view:
+    column:
+      button "Take photo" press=snap
+      text \`\${small?.width ?? 0}x\${small?.height ?? 0}\${failure(small)?.code ?? ""}\` testId="size"
+`);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--json']);
+    expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    writeFileSync(site + '.json', build.stdout);
+    const {found: {policy}} = await staticPublication(site)('/');
+    const page = await browser.newPage();
+    page.setDefaultTimeout(5000);
+    await page.route('https://app.test/**', route => {
+      const path = new URL(route.request().url()).pathname;
+      return route.fulfill({
+        path: join(site, path === '/' ? 'index.html' : path), headers: {'content-security-policy': policy},
+      });
+    });
+    await page.addInitScript(() => {
+      delete globalThis.ImageCapture;
+      MediaDevices.prototype.getUserMedia = async () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = 640;
+        canvas.height = 480;
+        const context = canvas.getContext('2d');
+        setInterval(() => context.fillRect(0, 0, 640, 480), 40);
+        return canvas.captureStream(25);
+      };
+    });
+    await page.goto('https://app.test/');
+    await page.getByText('Take photo').click();
+    const size = page.getByTestId('size').filter({hasNotText: /^0x0$/});
+    expect(await size.textContent()).toBe('160x120');
+  });
+}, 30000);
+
+test.each(['picker', 'saved', 'address'])('the visitor upload sends only the selected upright pixels from %s', async source => {
   await withBrowserApp('crop', async (app, browser) => {
     const site = join(app, 'site');
     writeFileSync(join(app, 'app.json'), JSON.stringify({
@@ -328,6 +388,8 @@ test.each(['picker', 'saved'])('the visitor upload sends only the selected uprig
       packages: [photos.name, vision.name],
       grants: ['fs.read app:/data/photo'],
       dataActor: source === 'saved' ? {scope: 'session-reset', sources: ['sendPhoto']} : undefined,
+      // A page that limits its connections still reads the files that a person picks.
+      host: source === 'address' ? {web: {csp: {'connect-src': ['https://api.example']}}} : undefined,
     }));
     writeFileSync(join(app, 'app.contract'), `use pickMedia, PhotoAsset from "${photos.name}"
 use cropImage, VisionBox from "${vision.name}"
@@ -364,7 +426,7 @@ export async function pickFiles(files: File[]) {
   const path = "app:/data/photo"
   await import.meta.storage.fs.writeFile(path, file)
   await import.meta.storage.fs.writeFile(path + "2", file)
-  return [{path, name: file.name, type: file.type, size: file.size}]
+  return [{path: ${source === 'address' ? 'URL.createObjectURL(file)' : 'path'}, name: file.name, type: file.type, size: file.size}]
 }
 export async function sendPhoto(path: string) {
   const response = await fetch("/visitor", {
@@ -372,16 +434,18 @@ export async function sendPhoto(path: string) {
   })
   return response.status
 }`);
-    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site]);
+    const build = Bun.spawnSync([webPublisher(process.env.EXACT_BIN), '--static-web', 'build', app, '--out', site, '--json']);
     expect(build.exitCode, build.stdout.toString() + build.stderr.toString()).toBe(0);
+    writeFileSync(site + '.json', build.stdout);
     const scripts = [...new Bun.Glob('**/*.{js,mjs}').scanSync(site)].map(name => readFileSync(join(site, name), 'utf8')).join('');
     expect([scripts.includes('cropImage'), scripts.includes('fits in maxBytes')]).toEqual([true, false]);
-    const received = [];
+    const received = [], {found: {policy}} = await staticPublication(site)('/');
+    const headers = policy ? {'content-security-policy': policy} : {};
     const server = Bun.serve({
       hostname: '127.0.0.1', port: 0,
       async fetch(request) {
         const path = new URL(request.url).pathname;
-        if (request.method === 'GET') return new Response(Bun.file(join(site, path === '/' ? 'index.html' : path)));
+        if (request.method === 'GET') return new Response(Bun.file(join(site, path === '/' ? 'index.html' : path)), {headers});
         received.push([request.method, path, request.headers.get('content-type'), await request.bytes()]);
         return new Response(null, {status: 201});
       },
@@ -391,7 +455,7 @@ export async function sendPhoto(path: string) {
       page.setDefaultTimeout(5000);
       await page.goto(server.url.href);
       const photo = 'modules/packages/vision/tests/corners.png';
-      if (source === 'saved') {
+      if (source !== 'picker') {
         await page.getByLabel('Save').setInputFiles(photo);
       } else {
         const chooser = page.waitForEvent('filechooser');

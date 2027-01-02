@@ -63,7 +63,7 @@ pub(super) struct Snapshot {
 
 #[derive(Debug, Default)]
 pub(super) struct CheckerWork {
-    pub(super) package_condition: Cell<Option<&'static str>>,
+    pub(super) package_target: Cell<crate::PackageTarget>,
     pub(super) env_reads: BTreeSet<String>,
     pub(super) storage: bool,
     pub(super) http: bool,

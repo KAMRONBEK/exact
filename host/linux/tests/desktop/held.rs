@@ -2,6 +2,7 @@
 use super::hover::Page;
 use super::*;
 use gtk4::StateFlags;
+use keydown::Answer;
 
 const PAGE: &str = r##"component App:
   state more = false
@@ -349,7 +350,11 @@ fn a_key_queued_while_a_field_becomes_secure_stays_private() {
                 .secure
         };
         assert!(!secure(&frames[0]) && secure(&frames[1]));
-        assert_eq!(answer.try_recv(), Ok(Some(false)), "GTK keeps the edit");
+        assert_eq!(
+            answer.try_recv(),
+            Ok(Some(Answer::Goes)),
+            "GTK keeps the edit"
+        );
         assert!(!frames.iter().any(|f| f.closes), "keyup heard the password");
     }
 }
@@ -401,8 +406,8 @@ fn a_key_belongs_to_the_mounted_visit_and_generation() {
     );
     assert!(visit.try_recv().is_err());
     assert!(generation.try_recv().is_err());
-    assert_eq!(cancel.try_recv(), Ok(Some(true)));
-    assert_eq!(allow.try_recv(), Ok(Some(false)));
+    assert_eq!(cancel.try_recv(), Ok(Some(Answer::Prevented)));
+    assert_eq!(allow.try_recv(), Ok(Some(Answer::Goes)));
     assert!(frames
         .last()
         .unwrap()
@@ -425,7 +430,7 @@ async fn key_answer(
     rx: &mpsc::Receiver<Action>,
     visit: u64,
     name: &str,
-) -> futures_channel::oneshot::Sender<bool> {
+) -> futures_channel::oneshot::Sender<Answer> {
     for _ in 0..250 {
         for action in rx.try_iter() {
             if let Action::Key(at, _, key, answer) = action {
@@ -493,10 +498,13 @@ fn a_replacement_retires_delayed_defaults_and_the_key_listener() {
         hand.focused("Before").await;
         events.borrow_mut().clear();
         hand.key("Tab").await;
-        key_answer(&rx, 2, "Tab").await.send(false).unwrap();
+        key_answer(&rx, 2, "Tab").await.send(Answer::Goes).unwrap();
         hand.focused("Mailbox").await;
         hand.key("j").await;
-        key_answer(&rx, 2, "j").await.send(true).unwrap();
+        key_answer(&rx, 2, "j")
+            .await
+            .send(Answer::Prevented)
+            .unwrap();
         hand.key("y").await;
         let reply = key_answer(&rx, 2, "y").await;
         use gdk::{EventType::*, Key};
@@ -507,7 +515,7 @@ fn a_replacement_retires_delayed_defaults_and_the_key_listener() {
         mount(&plain, 3);
         hand.click("1", "seed").await;
         hand.focused("seed").await;
-        let _ = reply.send(false);
+        let _ = reply.send(Answer::Goes);
         hand.key("End").await;
         hand.key("a").await;
         assert!(
@@ -614,11 +622,14 @@ fn tab_reaches_the_app_before_an_early_or_late_reader() {
             assert!(button.grab_focus());
             hand.focused("Before").await;
             hand.key("Tab").await;
-            key_answer(&rx, 1, "Tab").await.send(true).unwrap();
+            key_answer(&rx, 1, "Tab")
+                .await
+                .send(Answer::Prevented)
+                .unwrap();
             hand.key("Tab").await;
             let next = key_answer(&rx, 1, "Tab").await;
             hand.focused("Before").await;
-            next.send(false).unwrap();
+            next.send(Answer::Goes).unwrap();
             hand.focused("After").await;
             hand.0.destroy();
         }

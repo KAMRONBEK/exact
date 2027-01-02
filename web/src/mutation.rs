@@ -478,7 +478,7 @@ pub(crate) fn script(
     js.push(';');
     let preparation_failures = preparation_failures(plan);
     if crate::resource::sources::extended(plan) {
-        let mut helpers = crate::resource::sources::helpers(plan);
+        let mut helpers = crate::resource::sources::common_helpers(plan);
         if preparation_failures {
             helpers.patch(
                 "would have a line break');",
@@ -659,6 +659,14 @@ pub(crate) fn script(
             delivery,
             [bare, draft, preparation_failures, has_kept],
         );
+        if crate::local_collection::writable(plan).next().is_some() {
+            template.before(
+                "/*paths.turn-enter*/",
+                "const outerEdit=localEdit;try{localEdit=[];",
+            )?;
+            template.after("/*paths.turn-leave*/", "}finally{localEdit=outerEdit}")?;
+            template.before("/*persist.commit*/", "localCommit();")?;
+        }
         let cached_paths = paths.as_ref().is_some_and(|paths| paths.cache);
         template.patch(
             "/*paths.turn-enter*/",
@@ -1191,6 +1199,7 @@ pub(crate) fn script(
             stages::press_door(&mut windows, &row_hooks, retire)?;
         }
         crate::list_window::wire_recycling(&mut windows, plan, census, page.boot.rows)?;
+        crate::local_collection::windows(plan, &mut windows)?;
         js.push_str(&windows);
     }
     js = crate::leaf_updates::wire(plan, js)?;

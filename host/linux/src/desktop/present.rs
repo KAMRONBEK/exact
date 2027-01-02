@@ -162,6 +162,10 @@ impl WindowState {
         let replacements = focused
             .filter(|_| recover && !modal_changed)
             .and_then(|t| recovery::replacements(&old, t, &controls));
+        let on = frame.aim.iter().find_map(|(node, aim)| match aim {
+            crate::host::Aimed::TabOn(back) => Some((*node, *back)),
+            _ => None,
+        });
         let aim = native::aim::bind(frame.aim, &controls, frame.dialog.is_some(), &self.input);
         let mut pending: Option<scroll::NewRow> = None;
         let mut controls = controls.into_iter();
@@ -507,11 +511,19 @@ impl WindowState {
         // A new dialog gives the focus to its first control that can take it, or takes it itself.
         let first = stops.filter(|_| focus.is_none()).map(|stops| {
             let mut stops = stops.iter().filter_map(|target| {
-                let widget = &self.widgets.get(target)?.widget;
+                let own = self.widgets.get(target).map(|n| n.widget.clone());
+                let (at, shown, widget) = match own {
+                    Some(widget) => (*target, widget.clone(), widget),
+                    None => {
+                        let word = native::aim::shown_word(&self.widgets, *target)?;
+                        let text = word.parent()?;
+                        (native::target(&text)?, text, word)
+                    }
+                };
                 // `can-focus` does not tell of a label that is hidden.
                 let motion = self.motion.as_ref();
-                let hides = motion.is_some_and(|m| m.hides(*target, widget));
-                native::stop(widget).filter(|_| !hides)
+                let hides = motion.is_some_and(|m| m.hides(at, &shown));
+                native::stop(&widget).filter(|_| !hides)
             });
             stops.next()
         });
@@ -563,6 +575,9 @@ impl WindowState {
         self.groups
             .groups
             .settle_places(&self.window, left, closed, recover);
+        if let Some((group, back)) = on {
+            self.groups.groups.tab_on(&self.window, group, back);
+        }
         #[cfg(feature = "reader")]
         for (node, ask) in frame.asks {
             let mut shown = self.widgets.iter_mut();

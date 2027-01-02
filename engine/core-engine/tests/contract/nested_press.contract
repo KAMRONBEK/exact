@@ -1,0 +1,13 @@
+component App:
+  state log = "Log"
+  action add(name: string):
+    log = `${log} ${name}`
+  view:
+    column width=300 gap=8:
+      column role="button" aria-label="Card" testId="card" press=add("card"):
+        text "Song" testId="song"
+        button "Share" testId="share" press=add("share")
+        text:
+          text "Read the "
+          text "terms" role="link" testId="terms" press=add("terms")
+      text log testId="log"

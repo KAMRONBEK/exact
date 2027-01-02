@@ -1,8 +1,8 @@
 //! Trusted browser sources use the same staged inputs for TypeScript and the bundler.
 use crate::bindings::Bindings;
 use crate::{
-    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, Tools, ACTOR_GLOBALS,
-    TARGET_ECMASCRIPT_EDITION,
+    bundle_error, check, snapshot, BuildError, BuildMode, BuildRequest, PackageTarget, Tools,
+    ACTOR_GLOBALS, TARGET_ECMASCRIPT_EDITION,
 };
 use sha2::{Digest, Sha256};
 use std::cell::Cell;
@@ -19,6 +19,7 @@ pub(super) fn check_snapshot(
     direct: Option<&crate::direct::DirectSurface>,
     output: &crate::ToolOutput<'_>,
 ) -> Result<PathBuf, BuildError> {
+    snapshot.work.package_target.set(PackageTarget::Web);
     let stage = snapshot.path().canonicalize()?;
     let source = fs::read_to_string(snapshot::input(&stage, req.entry_file)?)?;
     crate::collected::write_contract_dts(&stage, req.contract_dts, direct)?;
@@ -53,6 +54,7 @@ impl AppBundleCache {
 
 #[derive(PartialEq)]
 struct BundleKey {
+    condition: Option<&'static str>,
     app: PathBuf,
     app_id: String,
     tools: Tools,
@@ -277,6 +279,7 @@ pub fn bundle_app_sources(
     let exports: Vec<_> = sources.chain(handlers.iter().copied()).collect();
     let pending = if let Some(cache) = cache {
         let key = BundleKey {
+            condition: PackageTarget::Web.condition(),
             app: app.to_owned(),
             app_id: app_id.to_owned(),
             tools: tools.clone(),
@@ -496,6 +499,7 @@ fn emit(
             bundler.arg(format!("--footer:js={footer}"));
         }
     }
+    PackageTarget::Web.configure(&mut bundler);
     if factory.is_none() {
         bundler.arg("--splitting");
     }

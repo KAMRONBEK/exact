@@ -1,5 +1,4 @@
-// Each host builds a single-language copy. Only the actor case can rely
-// on TypeScript state surviving between calls.
+// Only the actor case relies on TypeScript state surviving between calls.
 use std::{fs, path::Path};
 
 pub fn score(app: &Path, ext: &str, target: Option<&str>) {
@@ -38,7 +37,6 @@ pub fn query(app: &Path, ext: &str) {
     device(app, ext);
     let mut config: serde_json::Value = serde_json::from_str(include_str!("app.json")).unwrap();
     config.as_object_mut().unwrap().remove("dataActor");
-    config["rust"] = serde_json::json!({"module":{"package":"score-logic"}});
     config["packages"]
         .as_array_mut()
         .unwrap()
@@ -53,48 +51,23 @@ pub fn query(app: &Path, ext: &str) {
     fs::write(app.join("assets/score.wgsl"), include_str!("score.wgsl")).unwrap();
     fs::write(app.join("app.json"), config.to_string()).unwrap();
 
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .find(|dir| dir.join("logic/abi/Cargo.toml").is_file())
-        .unwrap();
-    for (folder, dependencies, source) in [
-        (
-            "logic",
-            format!(
-                "score-data = {{ path = \"../data\" }}\nexact-logic-abi = {{ path = {:?} }}",
-                root.join("logic/abi")
-            ),
-            "exact_logic_abi::export!(score_data::Score, score_data::Score);",
-        ),
-        (
-            "data",
-            format!(
-                "exact-data-seam = {{ path = {:?} }}",
-                root.join("data/seam")
-            ),
-            r#"use exact_data_seam::{DataError, DataSource, Value};
-pub struct Score;
-impl DataSource for Score {
-    fn query(&mut self, name: &str, args: &[Value]) -> Result<Value, DataError> {
-        assert_eq!(name, "nextScore");
-        Ok(Value::Number(41.0 + args[0].as_number().unwrap()))
+    fs::write(
+        app.join("app.rs"),
+        r#"use exact_app::Error;
+
+exact_app::export!(Score: nextScore);
+
+#[derive(Default)]
+struct Score;
+
+impl Score {
+    async fn next_score(&self, step: f64) -> Result<f64, Error> {
+        Ok(41.0 + step)
     }
-}"#,
-        ),
-    ] {
-        let dir = app.join(folder);
-        fs::create_dir_all(dir.join("src")).unwrap();
-        let library = if folder == "logic" {
-            "[lib]\ncrate-type = [\"cdylib\"]"
-        } else {
-            ""
-        };
-        let manifest = format!(
-            "[package]\nname = \"score-{folder}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n{library}\n[dependencies]\n{dependencies}\n"
-        );
-        fs::write(dir.join("Cargo.toml"), manifest).unwrap();
-        fs::write(dir.join("src/lib.rs"), source).unwrap();
-    }
+}
+"#,
+    )
+    .unwrap();
 }
 
 pub fn collection(app: &Path, ext: &str) {

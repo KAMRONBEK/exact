@@ -751,6 +751,9 @@ impl Census {
                         };
                         if let Some(name) = name {
                             d.actual = Some(format!("{kind} `{name}` ({site})"));
+                            if let Some(path) = crate::expr::alternative_path(plan, b.expr, &d.message) {
+                                d.actual = Some(format!("{kind} `{name}` → {path} ({site})"));
+                            }
                             if let Some(member) = d.message.strip_prefix("Invalid enum member ")
                                 .filter(|_| b.kind == exact_plan::BindingKind::Style || b.id == exact_kernel_style::PropId::BackgroundMaterial as u16)
                             {

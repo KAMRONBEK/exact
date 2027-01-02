@@ -322,11 +322,20 @@ impl<
 
     /// A press outside keeps its own target. A button that toggles the panel does so on release.
     #[cfg(feature = "status-item")]
-    pub(super) fn dismiss_outside_panel(&mut self, x: f32, y: f32, before: Option<u32>) {
+    pub(super) fn dismiss_outside_panel(
+        &mut self,
+        x: f32,
+        y: f32,
+        before: Option<u32>,
+        popovers: u64,
+    ) {
         let Some(depth) = self.last_automatic() else {
             return;
         };
         let open = self.menus.stack[depth].clone();
+        if open.command.is_some_and(|c| c.serial > popovers) {
+            return;
+        }
         let toggles = |node| self.toggles(&open, node);
         if panel(&self.companion, open.root.node).is_none() || self.pressed.is_some_and(toggles) {
             return;

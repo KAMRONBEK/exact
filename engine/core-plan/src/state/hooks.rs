@@ -115,6 +115,15 @@ pub trait ActionHook {
     fn commit_concluded(&mut self, refused: bool);
 }
 
+#[derive(Default)]
+struct SavedLabels {
+    refresh: LocalWrites<Value>,
+    pending: Option<RegionChange>,
+    // Erase the drop code too when this product omits windows.
+    windows: Option<Box<dyn core::any::Any>>,
+    refusal: Option<String>,
+}
+
 impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
     /// Open a modal dialog by `id` (for declarative `command="show-modal"` invoker buttons).
     pub fn open_modal(&mut self, id: &str) {
@@ -616,7 +625,7 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         };
         #[cfg(exact_date_metrics)]
         crate::check_date_limits(&self.plan, &plan)?;
-        self.republish(plan, links, roots, None)
+        self.republish::<false>(plan, links, roots, None)
     }
 
     /// Commit a checked literal edit on current mounts, including rows
@@ -630,10 +639,106 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         if !crate::PlanRef::ptr_eq(&edit.before, &self.plan) {
             return Err("Prepare this edit against the current release.".into());
         }
-        self.republish(edit.after, links, roots, Some(&edit.sites))
+        self.republish::<false>(edit.after, links, roots, Some(&edit.sites))
     }
 
-    fn republish(
+    /// Check a development save against the mounted plan. Only this path can
+    /// change the result strings of an otherwise unchanged text expression.
+    pub fn save_presentation(
+        &mut self,
+        plan: crate::PlanRef,
+        links: crate::Links,
+        roots: &[SlotId],
+    ) -> Result<(), String> {
+        let edit = crate::presentation::literals::Edit::prepare_save::<SELECT>(
+            self.plan.clone(),
+            plan,
+            links,
+        )?;
+        self.republish::<true>(edit.after, links, roots, Some(&edit.sites))
+    }
+
+    /// A label in a read-only row can lose its evaluation scope after mount.
+    /// Use normal placement so the row receipt and byte charge follow the edit.
+    fn replay_labels(
+        state: &State,
+        p: &Plan,
+        publish: &crate::Repeated<'_>,
+        turn: &mut Turn<'_>,
+        saved: &mut SavedLabels,
+    ) -> Result<Option<RegionChange>, rows::Failure> {
+        let region = state.region.as_ref().ok_or(CoreFault::InvalidPlan)?;
+        let source = region.program::<SELECT>();
+        let base = region.kept_links.map(|links| {
+            rows::Program::new::<SELECT>(state, links, source, region.positions, publish)
+        });
+        let changes = BTreeMap::new();
+        let mut image = Image::<DATA>::new(state, &changes);
+        image.project_fields = state.project_fields;
+        let writes = LocalWrites::new();
+        let changed = BTreeSet::new();
+        let mut outer = true;
+        let reader = if const { SELECT & crate::WINDOWS != 0 } {
+            WindowReader::new(Some(state))
+        } else {
+            None
+        };
+        let sites = match reader {
+            Some(WindowReader::Single(_, list, _)) => {
+                let change =
+                    list.replay_single(&base.expect("window link"), p, &mut image, turn, region)?;
+                return Ok(Some(change));
+            }
+            Some(WindowReader::Forest(windows)) => {
+                use exact_core_regions::template::Sole;
+                let kept = region.rows.as_ref().map(|(_, rows)| rows.as_ref());
+                let mut pending =
+                    windows.sites(base.expect("window link"), &changed, &saved.refresh, kept);
+                // Let the outer walk visit edited windows in order and collect
+                // the selection reads that will open a waiting tab on a later turn.
+                outer = !pending.prepare_turn(turn.table_work()).is_empty();
+                if outer {
+                    pending.begin();
+                }
+                Some(RefCell::new(pending))
+            }
+            None => None,
+        };
+        let mut change = None;
+        if outer {
+            image.siblings = region.has_sites().then(Box::default);
+            let program = base.map(|program| rows::Program {
+                hook: list::forest::row_hook::<SELECT>(sites.as_ref()),
+                ..program
+            });
+            let (next, _) = region.render_whole::<DATA, SELECT>(
+                p,
+                program.as_ref(),
+                &mut image,
+                &writes,
+                turn,
+                sites.as_ref(),
+                publish,
+            )?;
+            change = Some(next);
+        }
+        if let (true, Some(sites)) = (SELECT & crate::WINDOWS != 0, sites) {
+            let (next, _) = region.finish_windows::<DATA, SELECT>(
+                p,
+                base.expect("window link"),
+                &mut image,
+                &writes,
+                turn,
+                sites,
+                &mut change,
+                outer,
+            )?;
+            saved.windows = Some(Box::new(next));
+        }
+        Ok(change)
+    }
+
+    fn republish<const SAVE: bool>(
         &mut self,
         plan: crate::PlanRef,
         links: crate::Links,
@@ -674,6 +779,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         let theme = crate::theme::SessionTheme::of(&links, p);
         let datasets = core::cell::OnceCell::new();
         let mut labels = Vec::new();
+        // Keep the window changes and their drop code out of release edits.
+        let mut saved;
+        let mut save = if SAVE {
+            saved = SavedLabels::default();
+            Some(&mut saved)
+        } else {
+            None
+        };
         #[cfg(exact_positions)]
         let moving = self.state.as_ref().and_then(|s| s.moving_region());
         // Limit the reader to the walk so the turn can reclaim the old projection.
@@ -763,7 +876,16 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 } else if let (Some(field), Some(eval), Some(state)) =
                     (rule.field(b.written), run, self.state.as_ref())
                 {
-                    // Handler-free rows retain the result but have no item scope to run again.
+                    if let (true, Some(save), Field::Text, None) =
+                        (SAVE, save.as_deref_mut(), field, ctx)
+                    {
+                        let key = self.core.repeated_row(slot).and_then(|row| row.key(0));
+                        if let Some(exact_core::keyed::Scalar::Utf8(path)) = key {
+                            // An empty write revisits this occurrence without changing its state.
+                            save.refresh.entry(path.clone()).or_default();
+                            continue;
+                        }
+                    }
                     let cached = crate::regions::computed_field(b.id, field);
                     if let Some((_, value)) =
                         self.row_fields(slot).iter().rfind(|(f, _)| *f == cached)
@@ -903,6 +1025,20 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                             )?,
                         }
                     }
+                    if let (true, Some(labels)) =
+                        (SAVE, save.as_deref_mut().filter(|s| !s.refresh.is_empty()))
+                    {
+                        let state = self.state.as_ref().ok_or(CoreFault::InvalidPlan)?;
+                        labels.pending = Self::replay_labels(state, p, &publish_row, turn, labels)
+                            .map_err(|e| match e {
+                                rows::Failure::Fault(f) => f,
+                                rows::Failure::Trap(e) => {
+                                    labels.refusal = Some(e.message(p));
+                                    CoreFault::InvalidPlan
+                                }
+                            })?;
+                        return Ok(());
+                    }
                     #[cfg(exact_positions)]
                     if let Some((state, region, kept, _)) = moving {
                         let program = rows::Program::new::<SELECT>(
@@ -935,7 +1071,14 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
             })
             .map_err(|verdict| {
                 refused.get().map_or_else(
-                    || format!("replace_design_plan refused: {verdict:?}"),
+                    || {
+                        if let (true, Some(labels)) = (SAVE, save.as_deref_mut()) {
+                            if let Some(reason) = labels.refusal.take() {
+                                return reason;
+                            }
+                        }
+                        format!("replace_design_plan refused: {verdict:?}")
+                    },
                     |id| crate::style_refusal(p, id.0),
                 )
             })?;
@@ -973,6 +1116,23 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
                 state.dials = inks;
             }
             if let Some(region) = &mut state.region {
+                if let (true, Some(labels)) = (SAVE, save) {
+                    if const { SELECT & crate::WINDOWS != 0 } {
+                        if let Some(change) = labels.windows.take() {
+                            let payload = region
+                                .program
+                                .downcast_mut::<Payload>()
+                                .expect("window registry");
+                            change
+                                .downcast::<list::forest::Changes>()
+                                .expect("window changes")
+                                .install(&mut payload.windows);
+                        }
+                    }
+                    if let Some(change) = labels.pending.take() {
+                        region.install_region(change);
+                    }
+                }
                 #[cfg(exact_positions)]
                 if let Some(change) = replacement {
                     region.install_region(change);

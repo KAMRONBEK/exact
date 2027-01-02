@@ -1,6 +1,6 @@
 //! Step 5b wasm32 fixture exercising streaming HTTP replies (>16 MiB), slow-reader chunking,
-//! streaming request bodies, OPFS file upload/download, method-override write safety, background
-//! transfer refusal, and browser WebSockets through `exact_app`.
+//! streaming request bodies, OPFS file upload/download, method-override write safety, picked
+//! uploads, background download refusal, and browser WebSockets through `exact_app`.
 
 use exact_app::__private::{library, Answer, Answering, App, RawTable as Table, Value};
 use exact_app::{abi, files, http, socket, Error};
@@ -99,6 +99,12 @@ impl App for NetApp {
                         .send()
                         .await?;
                     panic!("crash after method-override write");
+                }
+                "uploadThenCrash" => {
+                    let url = str_arg(&args, 0)?;
+                    let path = str_arg(&args, 1)?;
+                    http::background_upload(url, path).start().await?;
+                    panic!("crash after upload");
                 }
                 "tryBgTransfer" => {
                     let url = str_arg(&args, 0)?;

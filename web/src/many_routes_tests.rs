@@ -400,3 +400,16 @@ component App:
         assert!(found[0].message.contains("\"missing\""), "{found:?}");
     }
 }
+
+#[test]
+fn checking_each_reply_reads_the_navigation_bindings_once() {
+    let raw = contract::compile(&site(3, true)).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let visits = &plan.facts.publication_work.shared_visits;
+    for _ in 0..3 {
+        let page = plan.selection();
+        assert!(!crate::routes::split::selected(&page));
+        assert!(!crate::route_window::has_link_window(&page));
+        assert_eq!(visits.get(), 2 * plan.bindings.len());
+    }
+}

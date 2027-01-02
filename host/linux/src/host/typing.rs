@@ -673,7 +673,7 @@ impl<
         }
         let field = |host: &Self| host.live_focus().filter(|&focus| host.editable(focus));
         let typed = field(self).is_some() && types_in_field(name, held);
-        let modifier = matches!(name, "Shift" | "Control" | "Alt" | "Meta");
+        let modifier = matches!(name, "Shift" | "Control" | "Alt" | "AltGraph" | "Meta");
         // Reordering checks the displayed frame before we request a focus repaint.
         let reveal = !modifier && !std::mem::replace(&mut self.ring, true);
         #[cfg(feature = "app-surfaces")]
@@ -775,7 +775,7 @@ impl<
         #[cfg_attr(not(feature = "focus-groups"), expect(unused_mut))]
         let mut nodes: Vec<u32> = self.stops(true).iter().map(|stop| stop.0).collect();
         #[cfg(feature = "focus-groups")]
-        let members = self.group_stops(&order, &mut nodes);
+        let [members, unmounted] = self.group_stops(&order, &mut nodes);
         let targets: super::focus::NodeSet = nodes.into_iter().collect();
         let mut stops = Vec::with_capacity(targets.len());
         let mut from = None;
@@ -803,16 +803,26 @@ impl<
         stops.sort_unstable();
         #[cfg(feature = "toggles")]
         self.radio_stops(&mut stops, back);
-        let next = match (from, back) {
-            (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
-            (Some(from), true) => stops
-                .iter()
-                .rfind(|stop| stop.0 < from || !stands && stop.0 == from)
-                .or(stops.last()),
-            (None, false) => stops.first(),
-            (None, true) => stops.last(),
+        let next = |stops: &[((i64, usize), u32)]| {
+            match (from, back) {
+                (Some(from), false) => stops.iter().find(|stop| stop.0 > from).or(stops.first()),
+                (Some(from), true) => stops
+                    .iter()
+                    .rfind(|stop| stop.0 < from || !stands && stop.0 == from)
+                    .or(stops.last()),
+                (None, false) => stops.first(),
+                (None, true) => stops.last(),
+            }
+            .map(|stop| stop.1)
         };
-        if let Some(&(_, next)) = next {
+        #[cfg(feature = "focus-groups")]
+        while let Some(owner) = next(&stops).filter(|next| unmounted.contains(next)) {
+            if self.enter_rows(owner) {
+                return;
+            }
+            stops.retain(|stop| stop.1 != owner);
+        }
+        if let Some(next) = next(&stops) {
             self.focus_by_key(next);
             #[cfg(feature = "pages")]
             self.focus_moved(if back {

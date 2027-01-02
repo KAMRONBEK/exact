@@ -427,6 +427,33 @@ export function createOpfsStore() {
     return dir;
   }
 
+  async function uploadFile(source, signal) {
+    if (source instanceof Blob) return source;
+    if (typeof source?.getFile === 'function') return source.getFile();
+    if (typeof source === 'string' && source.startsWith('blob:')) {
+      try {
+        const res = await fetch(source, { mode: 'same-origin', credentials: 'omit', signal });
+        if (!res.ok) throw new Error(res.statusText);
+        return await res.blob();
+      } catch (err) {
+        if (signal?.aborted) throw err;
+        throw Object.assign(new Error('The picked file is no longer available.'), { code: 'E_NOT_FOUND' });
+      }
+    }
+    const parts = splitPrivatePath(source);
+    if (!parts.length || /^(\/|[a-z][\w+.-]*:)/i.test(source)) {
+      throw Object.assign(new Error('Expected a relative private path or a picked file.'), { code: 'E_INVALID' });
+    }
+    if (!hasOpfs) {
+      const bytes = memFallback.get(parts.join('/'));
+      if (bytes) return bytes;
+      throw Object.assign(new Error(`file not found: ${source}`), { code: 'E_NOT_FOUND' });
+    }
+    const dir = await walkDir(parts.slice(0, -1), false);
+    const handle = await dir.getFileHandle(parts.at(-1));
+    return handle.getFile();
+  }
+
   return {
     async read(rel) {
       const parts = splitPrivatePath(rel);
@@ -508,39 +535,23 @@ export function createOpfsStore() {
       }
     },
 
-    async openReadBlob(rel, start = 0, length = null) {
-      const parts = splitPrivatePath(rel);
-      if (parts.length === 0) throw Object.assign(new Error('empty path'), { code: 'E_INVALID' });
-      const checkRange = (total) => {
-        if (start < 0 || start > total) {
-          throw Object.assign(
-            new Error(`upload start ${start} exceeds file length ${total}`),
-            { code: 'E_INVALID' },
-          );
-        }
-        const avail = total - start;
-        if (length != null && (length < 0 || length > avail)) {
-          throw Object.assign(
-            new Error(`upload length ${length} exceeds remaining bytes ${avail}`),
-            { code: 'E_INVALID' },
-          );
-        }
-        return length == null ? total : start + length;
-      };
-      if (!hasOpfs) {
-        const key = parts.join('/');
-        if (!memFallback.has(key)) {
-          throw Object.assign(new Error(`file not found: ${rel}`), { code: 'E_NOT_FOUND' });
-        }
-        const bytes = memFallback.get(key);
-        const end = checkRange(bytes.byteLength);
-        return bytes.subarray(start, end);
+    async openReadBlob(source, start = 0, length = null, signal) {
+      if (!Number.isSafeInteger(start) || (length != null && !Number.isSafeInteger(length))) {
+        throw Object.assign(new Error('upload offsets must be whole numbers'), { code: 'E_INVALID' });
       }
-      const dir = await walkDir(parts.slice(0, -1), false);
-      const fh = await dir.getFileHandle(parts[parts.length - 1], { create: false });
-      const file = await fh.getFile();
-      const end = checkRange(file.size);
-      return file.slice(start, end);
+      const file = await uploadFile(source, signal);
+      const size = file.size ?? file.byteLength;
+      if (start < 0 || start > size) {
+        throw Object.assign(new Error(`upload start ${start} exceeds file length ${size}`), { code: 'E_INVALID' });
+      }
+      if (length != null && (length < 0 || length > size - start)) {
+        throw Object.assign(
+          new Error(`upload length ${length} exceeds remaining bytes ${size - start}`),
+          { code: 'E_INVALID' },
+        );
+      }
+      const end = length == null ? size : start + length;
+      return file instanceof Uint8Array ? file.subarray(start, end) : file.slice(start, end);
     },
 
     async openWritable(rel) {

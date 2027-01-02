@@ -1235,3 +1235,39 @@ fn a_request_page_of_a_client_shell_has_the_guard_script_of_the_shell() {
     assert!(published("index.html").contains(&script), "{script}");
     assert!(!published("head/1.html").contains(&script));
 }
+
+#[test]
+fn local_collection_request() {
+    let temp = tempfile::tempdir().unwrap();
+    let source = format!(
+        "routes nav:\n  home \"/book\" render=build\n  detail \"/book/note/7\" render=build\n  entry \"/book/entry/:id\" render=request\n  notfound render=build\n\n{}",
+        include_str!("../../apps/notes/fixtures/local/app.contract")
+            .replace("component Notebook:", r#"source heading() -> Note:
+  url "https://feed.example/heading"
+
+component Notebook:
+  resource banner = heading() as shape Note else empty()"#)
+            .replace("      if failed(notes):", "      text banner.title\n      if failed(notes):")
+    );
+    let site = request_site(&temp, &source);
+    fs::write(
+        site.app.join("app.json"),
+        include_str!("../../apps/notes/fixtures/local/app.json"),
+    )
+    .unwrap();
+    let server = request::prepare(&site.app).unwrap();
+    let answer = request::render_interactive(&server, "/book/entry/7", LIMITS, |_| {
+        Ok(request::Upstream {
+            status: 200,
+            headers: vec![],
+            body: Cursor::new(br#"{"id":"title","title":"On this device","updatedAt":0}"#),
+        })
+    })
+    .unwrap();
+    assert_eq!(answer.status, 200, "{}", answer.html);
+    assert!(answer.html.contains("On this device"));
+    assert!(answer.html.contains("localBase=\"/book/\""));
+    if let Some(file) = std::env::var_os("EXACT_LOCAL_REQUEST") {
+        fs::write(file, answer.html).unwrap();
+    }
+}

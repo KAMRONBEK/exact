@@ -1080,3 +1080,64 @@ mod publication;
 mod regressions;
 #[path = "preflight/typescript.rs"]
 mod typescript;
+
+#[test]
+fn a_data_export_points_to_the_migration_once_and_spares_drawers() {
+    let app = App::new();
+    app.write(
+        "app.contract",
+        "component App:\n  view:\n    text \"Ready\"\n",
+    );
+    app.manifest(&json!({"app":{"id":"example.reader","name":"Reader"}}));
+    std::fs::create_dir_all(app.0.join("logic/src")).unwrap();
+    let entry = "logic/src/lib.rs";
+    let export = "exact_logic_abi :: export ! (reader::Reader, reader::Reader);";
+    let drawer = "exact_logic_abi::export_draw!(reader::Reader);";
+    app.write(entry, export);
+    contract::preflight(&app.0, None).unwrap();
+    std::fs::create_dir(app.0.join("data")).unwrap();
+    app.write("data/Cargo.toml", "[package]\nname = \"reader\"\n");
+    for code in [
+        format!("// {export}"),
+        "exact_app::export!(Reader: load);".to_owned(),
+        drawer.to_owned(),
+        format!("{export}\n{drawer}"),
+    ] {
+        app.write(entry, &code);
+        contract::preflight(&app.0, None).unwrap();
+    }
+    app.write(entry, &format!("// {drawer}\n{export}"));
+    let errors = contract::preflight(&app.0, None).unwrap_err();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let error = &errors[0];
+    assert_eq!(error.code, "manifest-data-crate");
+    assert_eq!(error.file, app.0.join(entry));
+    assert!(error.remedy.contains("app.rs") && error.remedy.contains("exact_app::export!"));
+    assert!(error
+        .remedy
+        .contains("https://exact.expo.dev/docs/learn/rust-data"));
+    app.manifest(&json!({
+        "app":{"id":"example.reader","name":"Reader"},
+        "web_drawers":{"map":{"wasm":"drawers/map.wasm","memory_pages":18}}
+    }));
+    contract::preflight(&app.0, None).unwrap();
+    app.manifest(&json!({
+        "app":{"id":"example.reader","name":"Reader"},
+        "host":{"linux":{"drawing":{"drawers":["chart"],"projector":"deck"}}}
+    }));
+    contract::preflight(&app.0, None).unwrap();
+    app.manifest(&json!({"app":{"id":"example.reader","name":"Reader"}}));
+    std::fs::create_dir(app.0.join("data/src")).unwrap();
+    std::fs::remove_file(app.0.join(entry)).unwrap();
+    for path in ["data/src/lib.rs", "module.rs"] {
+        app.write(path, export);
+        let errors = contract::preflight(&app.0, None).unwrap_err();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert_eq!(errors[0].file, app.0.join(path));
+        assert_eq!(errors[0].code, "manifest-data-crate");
+        std::fs::remove_file(app.0.join(path)).unwrap();
+    }
+    std::fs::remove_dir_all(app.0.join("logic")).unwrap();
+    app.write("app.rs", "exact_app::export!(Reader: load);");
+    contract::preflight(&app.0, None).unwrap();
+}

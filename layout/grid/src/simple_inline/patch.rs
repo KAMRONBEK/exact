@@ -2,8 +2,8 @@
 //! style shows that nothing else can change.
 use super::placer::{Cell, Placer};
 use super::support::{
-    can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share, init_simple_cols,
-    insert_or_reuse_childless, limits_read, own_minimum, positioned_item_offset,
+    can_reuse_prebuilt, check_auto_min_col, col_span_area_x, exceeds_share, fit_read, fit_width,
+    init_simple_cols, insert_or_reuse_childless, limits_read, own_minimum, positioned_item_offset,
     record_grid_child_obs, signed_h_margin, solve_childless_item,
 };
 use super::{is_flexible, publish_grid, ItemSolvers};
@@ -512,7 +512,7 @@ impl Patch<'_, '_> {
         let [before, after] = geometry.margin[1].map(Option::unwrap_or_default);
         let height = if has_kids {
             if geometry.fit_inline {
-                return None;
+                fit_width(self.ctx, (ch, cs), &mut geometry, cold, budget)?;
             }
             // The placed layout answers first. The cache can have lost it, as after a turn that was
             // rolled back, and an item laid out again for the same question would give the boxes in
@@ -558,9 +558,10 @@ impl Patch<'_, '_> {
         let mut geometry = ItemGeometry::new(parent, (cs, is_leaf), area, false, calc).ok()?;
         let slot = Some((self.pf, i));
         let fitted = geometry.fit_inline;
+        let mut fit = None;
         let (id, run, in_slot, child) = if has_kids {
             if fitted {
-                return None;
+                fit = Some(fit_width(self.ctx, (ch, cs), &mut geometry, cold, budget)?);
             }
             let space = geometry.space;
             let fits = prebuilt.take_if(|&mut (id, fixed_x, _)| {
@@ -596,7 +597,7 @@ impl Patch<'_, '_> {
         let ends = [0, self.kids.len() - 1];
         super::record_baselines(&mut self.baselines, i, ends, flow[1], height, lines);
         if let Some(serial) = self.prev_serial.filter(|_| !in_slot) {
-            let read = most.filter(|_| end - start == 1 && !fitted && (has_kids || is_leaf));
+            let read = most.filter(|_| end - start == 1 && (has_kids || is_leaf && !fitted));
             record_grid_child_obs(
                 self.ctx,
                 cold,
@@ -605,8 +606,11 @@ impl Patch<'_, '_> {
                 self.cols,
                 (start, end, follows_items),
                 (id, run),
-                (fitted, false),
-                read.and_then(|most| limits_read(most, cs, calc)),
+                (fitted, fit, false),
+                read.and_then(|most| match fit {
+                    Some(fit) => fit_read(fit, Some(most), cs, calc),
+                    None => limits_read(most, cs, calc),
+                }),
             );
         }
         let fragment = id;

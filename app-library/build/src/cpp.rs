@@ -119,9 +119,15 @@ fn cxx_compiler(
 /// Renders `exact_types.hpp` for `app.cpp` from `plans` without invoking `clang++`, used by build
 /// and cache-key calculation on Web and hostless tests.
 pub fn cpp_types_source(app: &Path, plans: &ContractPlans) -> Result<String, String> {
-    let cpp_path = app.join(Language::Cpp.file_name());
-    let text = fs::read_to_string(&cpp_path).map_err(|e| format!("{}: {e}", cpp_path.display()))?;
-    let decl = direct_cpp::parse_cpp_export_header(&text)?;
+    cpp_types_for(app, plans, "wasm32-unknown-unknown")
+}
+
+pub(crate) fn cpp_types_for(
+    app: &Path,
+    plans: &ContractPlans,
+    target: &str,
+) -> Result<String, String> {
+    let decl = direct_cpp::cpp_exports(app, target)?;
     let direct_surface = direct::inspect_lang(app, Language::Cpp)?;
     codegen_cpp::generate_cpp_types(plans, &decl, &direct_surface)
 }
@@ -193,7 +199,7 @@ impl Package<'_> {
         })?;
         let types_dir = out_dir.join("include");
         fs::create_dir_all(&types_dir).map_err(|e| format!("{}: {e}", types_dir.display()))?;
-        let header = cpp_types_source(self.app, plans)?;
+        let header = cpp_types_for(self.app, plans, self.target)?;
         write_changed(&types_dir.join("exact_types.hpp"), &header)?;
         let used = crate::codegen_packages::used_packages(self.app, Some(plans));
         let pkg_c = crate::codegen_packages::render_packages_c(&used)?;

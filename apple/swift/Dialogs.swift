@@ -638,13 +638,6 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     popover.sourceView = nil
     popover.sourceView = container
   }
-  func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
-    guard let host else { return false }
-    // UIKit dismisses before it invokes the alert action. Report that dismissal
-    // after the activation in the input queue, including when its commit aborts.
-    defer { close(.afterPostedTurn) }
-    return host.nativeInput(target, .activate)
-  }
   private func activeDialogIDs(in s: Snapshot) -> [UInt32] {
     #if NAVIGATION
       return s.all.filter { row($0) != nil && !s.inert($0) }
@@ -885,14 +878,14 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
     let ready =
       owner.viewIfLoaded?.window != nil && !owner.isBeingPresented && !owner.isBeingDismissed
       && owner.presentedViewController == nil && existing?.presentingViewController == nil
-    // Finish reporting the old mode even if UIKit can present the new one immediately.
-    if panel {
+    // Let the posted turn deliver close and toggle before another open of the same mount.
+    if panel || declaredDialog(id)?.reportsToggle == true {
       func sameMount(_ shown: NativeTarget) -> Bool {
         shown.target.node == id && shown.target.generation == presentedTarget.target.generation
       }
       if pendingPostedCloses.values.contains(where: { batch in
-        batch.contains { $0.popover == asSheet && sameMount($0.shown) }
-      }) || (!asSheet && deferredRetirements.contains { sameMount($0.1) }) {
+        batch.contains { sameMount($0.shown) }
+      }) || deferredRetirements.contains(where: { sameMount($0.1) }) {
         return queueShow()
       }
     }
@@ -992,6 +985,8 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       DialogHost.scheduleAlertActionDeduplication(alert)
     }
     if controller.presentingViewController != nil || controller.viewIfLoaded is Banner {
+      // An alert that only takes new actions was open all along.
+      let opens = panel || controller is UIAlertController && !replacing.contains(id)
       removePendingShow(id)
       if pending?.1 == id { pendingCascaded = nil }
       nextSeq += 1
@@ -1003,7 +998,7 @@ final class DialogHost: NSObject, UIPopoverPresentationControllerDelegate {
       }
       dialogMenuChanged(self)
       reportStack()
-      if panel { reportPopover(self, presentedTarget, open: true) }
+      if opens { reportPopover(self, presentedTarget, open: true) }
       if !fromQueue && !pendingShowOrder.isEmpty { retryPendingShows() }
     } else {
       cancelSheetLayout(host, controller)

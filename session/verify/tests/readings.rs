@@ -4,7 +4,7 @@
 use exact_core_engine::{Compiled, CoreEngine};
 use exact_engine_api::{Engine, Event};
 use exact_session_verify::api::{Evidence, Fact, Outcome};
-use exact_session_verify::{verify, Answers, Options};
+use exact_session_verify::{verify, Options};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -22,12 +22,8 @@ fn median(mut v: Vec<f64>) -> f64 {
 fn readings() {
     for name in ["hello", "notes", "web-fixture/routes", "caltrain"] {
         let app = tree().join("apps").join(name);
-        let answers: Option<Box<dyn Answers>> = (name == "caltrain").then(|| {
-            let mut adapter = exact_engine_carrier::Adapter(caltrain_data::Caltrain);
-            Box::new(move |s: &str, a: &[u8]| adapter.answer(s, a)) as Box<dyn Answers>
-        });
         let start = Instant::now();
-        let r = verify(&app, &Options::default(), exact_session::built_carrier(), answers);
+        let r = verify(&app, &Options::default(), exact_session::built_carrier(), None);
         let total = start.elapsed().as_secs_f64() * 1e3;
         let r = r.unwrap();
         let (Outcome::Held { evidence } | Outcome::False { evidence, .. }) =
@@ -216,11 +212,7 @@ fn scenes() {
     ];
     for name in apps {
         let app = tree().join(name);
-        let answers: Option<Box<dyn Answers>> = (name == "apps/caltrain").then(|| {
-            let mut adapter = exact_engine_carrier::Adapter(caltrain_data::Caltrain);
-            Box::new(move |s: &str, a: &[u8]| adapter.answer(s, a)) as Box<dyn Answers>
-        });
-        let r = match verify(&app, &Options::default(), exact_session::built_carrier(), answers) {
+        let r = match verify(&app, &Options::default(), exact_session::built_carrier(), None) {
             Ok(r) => r,
             Err(e) => {
                 println!("{name}: no receipt: {e:?}");

@@ -160,7 +160,7 @@ component Keys:
       text `Last key: ${last}`
 ```
 
-On the web, macOS, iOS, Android and Linux, a modifier key calls both actions too. Its name is `Alt` for Option, `Meta` for Command, `Shift` or `Control`. A label can therefore change before the pointer moves. This picker says what a click will do while a person holds Option:
+A modifier key calls both actions too. Its name is `Alt` for Option, `Meta` for Command, `Shift` or `Control`. A label can therefore change before the pointer moves. This picker says what a click will do while a person holds Option:
 
 ```contract
 component Picker:
@@ -183,7 +183,7 @@ component Picker:
           button (copying ? "Copy to deck" : "Move to deck") press=send
 ```
 
-No key event comes for a key that was down before, so take the first value from the press that opens the picker. If the app loses the focus while Option is down, macOS, iOS, Android and Linux call `keyup` at once, with no modifier key in the event. The label then says Move when the person returns.
+No key event comes for a key that was down before, so take the first value from the press that opens the picker. If the app loses the focus while Option is down, macOS, iOS, Android and Linux call `keyup` at once, with no modifier key in the event. The label then says Move when the person returns. The web and Windows call no `keyup` then, so the label stays until the next key.
 
 On Android, the `column` in this example hears no key. With `tabindex=0` it hears keys while it has the focus, which a tap, Tab or `focus("id")` gives it.
 
@@ -197,8 +197,8 @@ On Android, the `column` in this example hears no key. With `tabindex=0` it hear
 - On Linux, `preventDefault()` in `keycapture` or `keydown` stops the key's usual work, such as typing in a field, moving the focus or pressing a button. In `keyup` it has no effect. A password field, an open menu and text that an input method is composing send no key. Neither does an Escape that hides a hint, cancels a drag or leaves a full screen that the app asked for.
 - On Linux, a held key repeats `keydown` with `e.repeat`. If the focus moves, the first repeat that reaches the new element calls `keyup` at the old one before `keydown` at the new one. A new page never receives a release for a key pressed on the previous page. `keyup` names what the key types at that moment, so an `A` comes up as `a` if Shift came up first.
 - In a Linux app with a `canvas` drawer, only a focused field sends `keydown`, for a key pressed without Control, Alt or Meta. Put the action on the field itself, because `exact check linux` refuses it on another element. It also refuses `keyup` and `keycapture` there. `preventDefault()` does not keep the key from the field. In an app with `worlds`, `exact check linux` refuses all three.
-- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field without a `keycapture` on it or around it keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Windows sends no key for Shift, Control or Alt alone, for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
-- On Windows, `keycapture` runs before `keydown`, from the page or the open dialog in to the focused element. With a `keycapture` on a text field or around it, both actions hear every key before the field uses it, letters too, and `preventDefault()` in either keeps the key from the field. A password field sends neither of them such a key. Neither do a key that an input method takes, a chord that a button names in `aria-keyshortcuts`, and keys of the system such as Alt+F4 and the Windows key.
+- Windows sends `keydown` from the focused element out to the page, and to the page when nothing has the focus. A text field without a `keycapture` on it or around it keeps the keys that it uses, such as letters, Backspace, Left and Right, and Enter when it has `submit`. Its `keydown` hears the others, such as Up and Down in an `input`, and Escape. A slider and a `select` keep their keys too. After the action, the key does its usual work, unless the action calls `preventDefault()`: Tab moves the focus, Enter and Space press a button, the arrow keys scroll and Escape closes a dialog. Shift, Control, Alt or the Windows key alone calls the action too, also while a field has the focus, but not a password field. On a keyboard layout with AltGr, that key sends `Control` and then `AltGraph`. Windows sends no key for F10, or for a chord with Alt other than Alt with an arrow key. `code` is always empty. Use `stopPropagation()` to keep a key from reaching the page while allowing its usual work. An action that takes only the key's name and calls neither command keeps the key from the elements around it.
+- On Windows, `keycapture` runs before `keydown`, from the page or the open dialog in to the focused element. With a `keycapture` on a text field or around it, both actions hear every key before the field uses it, letters too, and `preventDefault()` in either keeps the key from the field. A password field sends neither of them such a key. Neither do a key that an input method takes, a chord that a button names in `aria-keyshortcuts`, and keys of the system such as Alt+F4 or a chord with the Windows key.
 - On Windows, each key whose `keydown` the page could hear also sends one `keyup`, to the element that heard the press and then to the elements around it, also when the focus moved or a dialog opened in between. So a letter typed in a field sends `keyup` only with a `keycapture` on the field or around it. Repeats after a move of the focus, a new page and the name of the key work as on Linux. As on the web, no `keyup` follows when the window loses the focus while the key is down. None follows either when the key comes up while a system menu is open. Do not leave something on screen that only `keyup` takes away.
 
 Use `keycapture` around a field to take keys that the field would otherwise type. Here a digit makes a choice, and the field gets the other keys. Type `b2` on Windows, Linux or the web: the field shows `b` and the page shows `Chose 2`.
@@ -1226,7 +1226,7 @@ component App:
       text last
 ```
 
-Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. A native pull-down menu (`role="menu"`) sends none. On both iOS and Android, a native alert (`role="alertdialog"`) uses `close`.
+Opening an open panel again or changing its size sends no event. On iOS a popover can appear as a sheet. Swiping it away still sends `open` to `closed`. Removing the panel from the page does not call its action. On iOS, a panel with `toggle` has no `role`, or one of `dialog`, `group`, `alert` and `status`. Alerts and menus send `toggle` too, as described below.
 
 On iOS, Android and Windows, a `dialog` with `popover` sends `toggle` in both presentations. Open the modal with `showModal` or a button with `commandfor="info-popover" command="show-modal"`. On the web, browsers that support `toggle` on dialogs also report modal changes. On macOS, only the popover sends `toggle`.
 
@@ -1254,6 +1254,37 @@ component App:
         button "Done" press=done
         button "Hide" popovertarget="info-popover" popovertargetaction="hide"
 ```
+
+On iOS and Android, add `popover` to a native alert (`role="alertdialog"`) to hear when it opens and closes. Open it with `showModal` and close it with `close`. The alert also reports a close when someone chooses an action, presses Back on Android or taps outside a list of choices. On Android a button that hides the alert with `popovertargetaction="hide"` or toggles it shut also triggers `toggle`.
+
+Changing the alert's actions leaves it open and sends no event. On iOS, close an alert with a text field before renaming, moving or removing an action. Native alerts on macOS send `close` but do not send `toggle`.
+
+This app shows whether the question is open.
+
+```contract
+component App:
+  state asking = false
+  state name = "Draft"
+  action ask:
+    showModal("question")
+  action remove:
+    name = "Deleted"
+  action changed(e: ToggleEvent):
+    asking = e.newState == "open"
+  view:
+    column padding=32 gap=12:
+      button "Delete" press=ask
+      text name
+      text (asking ? "Waiting for an answer" : "Ready")
+      dialog id="question" popover="auto" role="alertdialog" aria-label="Delete the draft?" toggle=changed:
+        text "You cannot get it back."
+        button "Delete draft" press=remove commandfor="question" command="close"
+        button "Cancel" commandfor="question" command="close"
+```
+
+On both phones, as on the web, the action's `press` runs first, then the alert's `close`, then `toggle`. If the action opens another alert, the phones report the first closing before the second opens. Chromium reports the second opening first. If one action calls `close` and `showModal` on the same alert, the phones report both changes. Chromium sends one `toggle` with `oldState` and `newState` both `"open"`.
+
+On the web, Android and iOS, put `toggle` on a popover with `role="menu"` to hear when it opens and closes. On iOS, open it only from page buttons, with `popovertarget` for a tap or `contextPopover` for a hold. For a menu in a navigation bar or toolbar, a submenu, or the menu of a row, link or tab, `exact check ios` refuses `toggle`. Change your state in the menu items' `press` actions instead.
 
 For content that can be taller than the panel, set a limit such as `max-height=320` on the popover. The panel then scrolls, and the page behind it keeps its layout. To cut the content off instead, add `overflow="hidden"`.
 

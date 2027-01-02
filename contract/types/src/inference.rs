@@ -4,7 +4,7 @@ use super::{
     ascribe, calls, checks, collections, enums, err, held, ids, lists, match_arms, optional_chain,
     records, routes, tagged_enums, Ref, Scope, Shapes, StatusRef, Ty, TypeError,
 };
-use contract_syntax::{BinOp, Expr, TemplatePart, UnOp};
+use contract_syntax::{BinOp, Expr, Span, TemplatePart, UnOp};
 
 /// Infer an expression's type in `scope`, refusing one no value of could
 /// cross every target ([`Shapes::bounded`]): `some`, `map` and the roster's
@@ -75,57 +75,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 *span,
             );
         }
-        Expr::Ident(name, span) => match scope.lookup(name) {
-            Some(_) if name.strip_prefix("@operation:").is_some_and(|target| !matches!(scope.lookup(target), Some((Ref::Mutation(_), _)))) => {
-                return err("type-operation-argument", "Name an unshadowed kept mutation in `operation(…)`.", *span);
-            }
-            Some(_) if shapes.collections.as_ref().is_some_and(|c| c.reads.contains(span)) => {
-                return err(
-                    "type-collection-window",
-                    format!("rename the value shadowing `{name}` to read that collection in one windowed list"),
-                    *span,
-                );
-            }
-            Some((_, t)) => t.clone(),
-            None => {
-                if let Some(target) = name.strip_prefix("@operation:") {
-                    return err("type-operation-argument", format!("`{target}` is not a kept mutation. Add `keep` to its mutation or remove `operation({target})`."), *span);
-                }
-                if let Some((ty, _)) = shapes.data(name) {
-                    return Ok(ty.clone());
-                }
-                if let Some(collections) = &shapes.collections {
-                    if let Some(decl) = collections.collection(name, *span) {
-                        if collections.reads.contains(span) {
-                            return Ok(Ty::List(Box::new(Ty::Record(decl.shape.clone()))));
-                        }
-                        return Err(collections::window_error(name, *span));
-                    }
-                    if let Some(StatusRef::Write(_)) = collections.status(name, *span) {
-                        return err(
-                            "type-write-result-value",
-                            format!("read `{name}` with `pending({name})`, `failed({name})` or `failure({name})`"),
-                            *span,
-                        );
-                    }
-                }
-                let hint = if scope.probing {
-                    String::new()
-                } else if name.contains('-') {
-                    " (a name may contain hyphens, as in CSS, so subtraction between two names needs spaces: `a - b`)".to_owned()
-                } else {
-                    scope
-                        .suggest(name)
-                        .map(|guess| format!("; did you mean `{guess}`?"))
-                        .unwrap_or_default()
-                };
-                return crate::err_dependent(name == "?",
-                    "type-unknown-name",
-                    format!("unknown name `{name}`{hint}"),
-                    *span,
-                );
-            }
-        },
+        Expr::Ident(name, span) => return infer_name(name, *span, scope, shapes),
         Expr::Member(obj, field, span) => {
             if let Some(site) = shapes.write_id_site(e) {
                 if scope.write_id(site).is_some() {
@@ -141,35 +91,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             if obj.in_optional_chain() {
                 return optional_chain::field(&t, field, *span, scope, shapes);
             }
-            match &t {
-                Ty::Record(shape) => match shapes.field(shape, field) {
-                    Some((_, ft)) => ft.clone(),
-                    None => {
-                        let mut e = shapes.unknown_field(shape, field, *span, scope);
-                        if shape == "Params" && shapes.routes.is_some() {
-                            e.message.extend(routes::query_param_hint(obj, field));
-                        }
-                        return Err(e);
-                    }
-                },
-                Ty::Option(inner) => return Err(checks::option_field_error(&t, inner, field, shapes, *span)),
-                other => {
-                    // `xs.length`, `xs.map`: the web's properties and methods.
-                    let fix = match field.as_str() {
-                        "length" | "map" | "filter" | "join" | "includes" | "startsWith"
-                        | "endsWith" | "concat" | "slice" | "indexOf" | "split" | "count"
-                        | "size" => {
-                            format!(": {}", contract_syntax::idioms::method_fix(field))
-                        }
-                        _ => String::new(),
-                    };
-                    return crate::err_for_type(other,
-                        "type-not-a-record",
-                        format!("`{other}` has no fields{fix}"),
-                        *span,
-                    )
-                }
-            }
+            return infer_field(&t, (obj, field), *span, scope, shapes);
         }
         Expr::Call(name, args, span) => return calls::infer_call(name, args, *span, scope, shapes),
         Expr::RecordUpdate { base, fields, span } => {
@@ -204,94 +126,7 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
             } else {
                 (infer(a, scope, shapes)?, infer(b, scope, shapes)?)
             };
-            if matches!(op, BinOp::Eq | BinOp::Ne) {
-                held::compared(&ta, &tb, *span)?;
-            }
-            // An operand still `?` (a derive not yet settled in the fixpoint)
-            // defers the whole expression; the fixpoint retries it.
-            if ta == Ty::Unknown || tb == Ty::Unknown {
-                return Ok(match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Ty::Unknown,
-                    _ => Ty::Bool,
-                });
-            }
-            match op {
-                BinOp::Add => match (&ta, &tb) {
-                    (Ty::Number, Ty::Number) => Ty::Number,
-                    (a, b) if a.is_string() && b.is_string() => Ty::String,
-                    // @ref LLP 1116.016 D5 — `"Total: " + n` is a template.
-                    (a, b)
-                        if (a.is_string() && matches!(b, Ty::Number | Ty::Bool))
-                            || (b.is_string() && matches!(a, Ty::Number | Ty::Bool)) =>
-                    {
-                        return err(
-                            "type-operand",
-                            format!("`+` joins two strings, given `{ta}` and `{tb}`: write a template, `` `Total: ${{n}}` `` for `\"Total: \" + n`"),
-                            *span,
-                        )
-                    }
-                    _ => {
-                        if let Some(e) = ids::refuse_op("`+`", &ta, &tb, *span) {
-                            return Err(e);
-                        }
-                        return err(
-                            "type-operand",
-                            format!(
-                                "`+` needs two numbers or two strings, given `{ta}` and `{tb}`"
-                            ),
-                            *span,
-                        )
-                    }
-                },
-                BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
-                    if let Some(e) = ids::refuse_op("arithmetic", &ta, &tb, *span) {
-                        return Err(e);
-                    }
-                    if ta != Ty::Number || tb != Ty::Number {
-                        return err(
-                            "type-operand",
-                            format!("arithmetic needs numbers, given `{ta}` and `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Number
-                }
-                // Two strings compare as JavaScript's `IsLessThan` does: in
-                // UTF-16 code-unit order (LLP 1088 D1).
-                BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
-                    if let Some(e) = ids::refuse_op("ordering", &ta, &tb, *span) {
-                        return Err(e);
-                    }
-                    if !(ta == Ty::Number && tb == Ty::Number || ta.is_string() && tb.is_string()) {
-                        return err(
-                            "type-operand",
-                            format!(
-                                "comparison needs two numbers or two strings, given `{ta}` and `{tb}`"
-                            ),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-                BinOp::Eq | BinOp::Ne => {
-                    ids::check_eq(&ta, &tb, a.span(), b.span(), *span, shapes)?;
-                    if !ids::can_unify_symmetric(&ta, &tb) {
-                        return Err(checks::option_compare_error(&ta, &tb, *span));
-                    }
-                    Ty::Bool
-                }
-                BinOp::And | BinOp::Or => {
-                    if ta != Ty::Bool || tb != Ty::Bool {
-                        let sign = if *op == BinOp::And { "&&" } else { "||" };
-                        return err(
-                            "type-operand",
-                            format!("`{sign}` needs bools, given `{ta}` and `{tb}`"),
-                            *span,
-                        );
-                    }
-                    Ty::Bool
-                }
-            }
+            return infer_operation(*op, (a, &ta), (b, &tb), *span, shapes);
         }
         Expr::Ternary(..) | Expr::Match { .. } => {
             let (ta, tb) = arms(e, scope, shapes, infer)?;
@@ -341,6 +176,213 @@ fn infer_unbounded(e: &Expr, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeE
                 "an arrow function is only the callback of `map`, `filter` or `sortBy`: `xs.map((item, index) => …)`, `sortBy(xs, item => key)`",
                 *span,
             )
+        }
+    })
+}
+
+/// The type of a name. It is apart from [`infer_unbounded`], which takes this much less stack for
+/// each level of an expression; so are the two functions below.
+fn infer_name(name: &str, span: Span, scope: &Scope, shapes: &Shapes) -> Result<Ty, TypeError> {
+    Ok(match scope.lookup(name) {
+        Some(_)
+            if name.strip_prefix("@operation:").is_some_and(|target| {
+                !matches!(scope.lookup(target), Some((Ref::Mutation(_), _)))
+            }) =>
+        {
+            return err(
+                "type-operation-argument",
+                "Name an unshadowed kept mutation in `operation(…)`.",
+                span,
+            );
+        }
+        Some(_)
+            if shapes
+                .collections
+                .as_ref()
+                .is_some_and(|c| c.reads.contains(&span)) =>
+        {
+            return err(
+                    "type-collection-window",
+                    format!("rename the value shadowing `{name}` to read that collection in one windowed list"),
+                    span,
+                );
+        }
+        Some((_, t)) => t.clone(),
+        None => {
+            if let Some(target) = name.strip_prefix("@operation:") {
+                return err("type-operation-argument", format!("`{target}` is not a kept mutation. Add `keep` to its mutation or remove `operation({target})`."), span);
+            }
+            if let Some((ty, _)) = shapes.data(name) {
+                return Ok(ty.clone());
+            }
+            if let Some(collections) = &shapes.collections {
+                if let Some(decl) = collections.collection(name, span) {
+                    if collections.reads.contains(&span) {
+                        return Ok(Ty::List(Box::new(Ty::Record(decl.shape.clone()))));
+                    }
+                    return Err(collections::window_error(name, span));
+                }
+                if let Some(StatusRef::Write(_)) = collections.status(name, span) {
+                    return err(
+                            "type-write-result-value",
+                            format!("read `{name}` with `pending({name})`, `failed({name})` or `failure({name})`"),
+                            span,
+                        );
+                }
+            }
+            let hint = if scope.probing {
+                String::new()
+            } else if name.contains('-') {
+                " (a name may contain hyphens, as in CSS, so subtraction between two names needs spaces: `a - b`)".to_owned()
+            } else {
+                scope
+                    .suggest(name)
+                    .map(|guess| format!("; did you mean `{guess}`?"))
+                    .unwrap_or_default()
+            };
+            return crate::err_dependent(
+                name == "?",
+                "type-unknown-name",
+                format!("unknown name `{name}`{hint}"),
+                span,
+            );
+        }
+    })
+}
+
+/// The type of the field `field` of `obj`, which has the type `t`.
+fn infer_field(
+    t: &Ty,
+    (obj, field): (&Expr, &str),
+    span: Span,
+    scope: &Scope,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
+    Ok(match t {
+        Ty::Record(shape) => match shapes.field(shape, field) {
+            Some((_, ft)) => ft.clone(),
+            None => {
+                let mut e = shapes.unknown_field(shape, field, span, scope);
+                if shape == "Params" && shapes.routes.is_some() {
+                    e.message.extend(routes::query_param_hint(obj, field));
+                }
+                return Err(e);
+            }
+        },
+        Ty::Option(inner) => return Err(checks::option_field_error(t, inner, field, shapes, span)),
+        other => {
+            // `xs.length`, `xs.map`: the web's properties and methods.
+            let fix = match field {
+                "length" | "map" | "filter" | "join" | "includes" | "startsWith" | "endsWith"
+                | "concat" | "slice" | "indexOf" | "split" | "count" | "size" => {
+                    format!(": {}", contract_syntax::idioms::method_fix(field))
+                }
+                _ => String::new(),
+            };
+            return crate::err_for_type(
+                other,
+                "type-not-a-record",
+                format!("`{other}` has no fields{fix}"),
+                span,
+            );
+        }
+    })
+}
+
+/// The type of `a op b`, whose operands have the types `ta` and `tb`.
+fn infer_operation(
+    op: BinOp,
+    (a, ta): (&Expr, &Ty),
+    (b, tb): (&Expr, &Ty),
+    span: Span,
+    shapes: &Shapes,
+) -> Result<Ty, TypeError> {
+    if matches!(op, BinOp::Eq | BinOp::Ne) {
+        held::compared(ta, tb, span)?;
+    }
+    // An operand still `?` (a derive not yet settled in the fixpoint)
+    // defers the whole expression; the fixpoint retries it.
+    if *ta == Ty::Unknown || *tb == Ty::Unknown {
+        return Ok(match op {
+            BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => Ty::Unknown,
+            _ => Ty::Bool,
+        });
+    }
+    Ok(match op {
+        BinOp::Add => match (ta, tb) {
+            (Ty::Number, Ty::Number) => Ty::Number,
+            (a, b) if a.is_string() && b.is_string() => Ty::String,
+            // @ref LLP 1116.016 D5 — `"Total: " + n` is a template.
+            (a, b)
+                if (a.is_string() && matches!(b, Ty::Number | Ty::Bool))
+                    || (b.is_string() && matches!(a, Ty::Number | Ty::Bool)) =>
+            {
+                return err(
+                    "type-operand",
+                    format!("`+` joins two strings, given `{ta}` and `{tb}`: write a template, `` `Total: ${{n}}` `` for `\"Total: \" + n`"),
+                    span,
+                )
+            }
+            _ => {
+                if let Some(e) = ids::refuse_op("`+`", ta, tb, span) {
+                    return Err(e);
+                }
+                return err(
+                    "type-operand",
+                    format!(
+                        "`+` needs two numbers or two strings, given `{ta}` and `{tb}`"
+                    ),
+                    span,
+                )
+            }
+        },
+        BinOp::Sub | BinOp::Mul | BinOp::Div | BinOp::Rem => {
+            if let Some(e) = ids::refuse_op("arithmetic", ta, tb, span) {
+                return Err(e);
+            }
+            if *ta != Ty::Number || *tb != Ty::Number {
+                return err(
+                    "type-operand",
+                    format!("arithmetic needs numbers, given `{ta}` and `{tb}`"),
+                    span,
+                );
+            }
+            Ty::Number
+        }
+        // Two strings compare as JavaScript's `IsLessThan` does: in
+        // UTF-16 code-unit order (LLP 1088 D1).
+        BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge => {
+            if let Some(e) = ids::refuse_op("ordering", ta, tb, span) {
+                return Err(e);
+            }
+            if !(*ta == Ty::Number && *tb == Ty::Number || ta.is_string() && tb.is_string()) {
+                return err(
+                    "type-operand",
+                    format!(
+                        "comparison needs two numbers or two strings, given `{ta}` and `{tb}`"
+                    ),
+                    span,
+                );
+            }
+            Ty::Bool
+        }
+        BinOp::Eq | BinOp::Ne => {
+            ids::check_eq(ta, tb, a.span(), b.span(), span, shapes)?;
+            if !ids::can_unify_symmetric(ta, tb) {
+                return Err(checks::option_compare_error(ta, tb, span));
+            }
+            Ty::Bool
+        }
+        BinOp::And | BinOp::Or => {
+            if *ta != Ty::Bool || *tb != Ty::Bool {
+                let sign = if op == BinOp::And { "&&" } else { "||" };
+                return err(
+                    "type-operand",
+                    format!("`{sign}` needs bools, given `{ta}` and `{tb}`"),
+                    span,
+                );
+            }
+            Ty::Bool
         }
     })
 }

@@ -214,6 +214,8 @@ impl WindowState {
 pub(super) struct KeptStore {
     #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
     pub(super) window_defaults: Vec<(exact_plan::SlotsId, exact_plan::Value)>,
+    #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
+    pub(super) local_header_seal: bool,
     /// The account that [`crate::CoreEngine::set_window_account`] named.
     #[cfg(all(exact_restoration_state, not(exact_core_no_std)))]
     pub(super) window_account: Option<String>,

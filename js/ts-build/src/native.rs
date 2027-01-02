@@ -16,6 +16,10 @@ impl Publication<'_> {
         matches!(self, Self::Actor(_) | Self::Stateless)
     }
 
+    pub(super) fn retry_target(self) -> Option<PackageTarget> {
+        self.confined().then_some(PackageTarget::NativeBrowser)
+    }
+
     pub(super) fn actor(self) -> bool {
         matches!(self, Self::Actor(_) | Self::SharedActor)
     }
@@ -203,6 +207,10 @@ fn key(
     h.update(serde_json::to_vec(&(
         env,
         publication,
+        PackageTarget::Native.condition(),
+        publication
+            .retry_target()
+            .and_then(PackageTarget::condition),
         kept.map(|reserved| (&reserved.auth, &reserved.headers)),
         direct.map(direct::DirectSurface::cache_fingerprint),
         req.entry_file,

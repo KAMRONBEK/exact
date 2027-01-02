@@ -1339,7 +1339,7 @@ fn repairs() -> impl Iterator<Item = (&'static str, &'static str)> {
         ("list.keep-mounted", "Omit `keep-mounted` on this host. For a bounded collection, use a keyed loop in a `scroll` to keep every row mounted."),
         ("list.window-policy", "Use `scroll-start=\"start\"`, or `\"end\"` on iOS, Linux and Windows or in standalone macOS and Android apps, and omit `scroll-restoration` and `estimated-item-width`. `scrollFollowEnd` controls later updates separately."),
         ("list.edge-without-window", "Attach reachend to a virtualized list"),
-        ("list.estimate", "Give the row estimate a positive number. A vertical list also accepts a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
+        ("list.estimate", "Give the row estimate a positive number. Set `estimated-item-height` to a literal such as `40` or a derive without inputs. On a horizontal list, `estimated-item-width` can depend on state or use `fit(3)` for three equal cards on native hosts"),
         ("list.estimate-precision", "Give the estimate in 1/64-point steps within the signed layout range"),
         ("list.initial-count", "Use a literal initial row count from 1 through 64"),
         ("list.reach-margin", "Use one or two nonnegative px or percent lengths"),

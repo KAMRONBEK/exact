@@ -323,7 +323,9 @@ impl Loader<'_, '_> {
         if let Err(all) = authored.and_then(|()| self.load_inputs()) {
             return Err(resolve(&self.sources, all));
         }
-        self.check_collection_count(self.units.iter())?;
+        if self.cx.page_target.as_deref() != Some("web") {
+            self.check_collection_count(self.units.iter())?;
+        }
         // Each component's `param.` names, as their tokens (LLP 1121 D15),
         // before anything reads a row.
         let mut params_refused: Vec<CompileError> = Vec::new();

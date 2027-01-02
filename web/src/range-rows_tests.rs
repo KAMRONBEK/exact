@@ -379,13 +379,25 @@ Object.defineProperties(first.style, {
   length: {value: 1, writable: true},
 });
 const [move, resize] = buttons(root);
+const look = first.getAttribute('class');
+first.setAttribute('class', 'stale');
+let walks = 0;
+Object.defineProperty(first, 'firstElementChild', {get() {
+  walks++;
+  return this.children[0] || null;
+}});
 move.onclick(ev());
 check(2, 1);
+assert.equal(first.getAttribute('class'), look);
+assert.equal(walks, 0);
 assert.deepEqual(writes, ['1px']);
+const extra = document.createElement('span');
+first.insertBefore(extra, null);
 first.style.length = 2;
 first.setAttribute('style', 'color:red;left:33px;');
 move.onclick(ev());
 check(2, 2);
+assert.equal(first.children.length, 0);
 assert.doesNotMatch(first.getAttribute('style'), /color/);
 resize.onclick(ev());
 check(3, 2);
@@ -396,7 +408,7 @@ check(2, 2);
 
     let both = source.replace(
         "left=(i * 10 + tick)",
-        "left=(i * 10 + tick) translate=`${i - tick}px ${tick}px`",
+        "left=(i * 10 + tick / 10000000) translate=`${i - tick}px ${tick}px`",
     );
     let page = crate::expr_tests::build(&both).unwrap();
     component_dom::run(
@@ -407,7 +419,8 @@ const rows = root.firstElementChild.children[2];
 const style = rows.firstElementChild.style;
 Object.assign(style, {length: 2, translate: ''});
 buttons(root)[0].onclick(ev());
-assert.equal(style.left, '1px');
+// The number's exponent must survive the property write.
+assert.equal(style.left, '1e-7px');
 assert.equal(style.translate, '-1px 1px');
 "#,
     );

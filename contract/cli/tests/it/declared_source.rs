@@ -773,3 +773,12 @@ component Home:
         assert_eq!(with, without);
     }
 }
+
+/// The name is the one of the call, `desk.orders`.
+#[test]
+fn an_endpoint_that_the_api_does_not_declare_is_named_as_it_is_called() {
+    let src = "type Row = { id: string }\napi desk:\n  url \"https://example.test\"\n  source rows() -> Row[40]:\n    get \"/rows\"\ncomponent App:\n  resource list = desk.orders()\n  view:\n    text \"x\"\n";
+    let error = contract::compile(src).unwrap_err();
+    assert!(error.message.contains("`desk.orders`"), "{error:?}");
+    assert!(!error.message.contains("__"), "{error:?}");
+}

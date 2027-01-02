@@ -15,14 +15,9 @@ fn reader_answers_next_and_wakes_from_its_thread() -> Result<()> {
     }
     let folder = tempfile::tempdir().unwrap();
     let root = folder.path();
-    let sdk = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .ancestors()
-        .nth(3)
-        .unwrap();
     let id = format!("test.exact.reader{}", std::process::id());
     let manifest = serde_json::json!({
-        "app":{"id":id,"name":"Reader"},
-        "rust":{"module":{"package":"reader-logic"}}
+        "app":{"id":id,"name":"Reader"}
     });
     fs::write(root.join("app.json"), manifest.to_string()).unwrap();
     fs::write(
@@ -39,46 +34,30 @@ fn reader_answers_next_and_wakes_from_its_thread() -> Result<()> {
 "#,
     )
     .unwrap();
-    for (name, dependency, path, more) in [
-        ("data", "exact-data-seam", "data/seam", ""),
-        (
-            "logic",
-            "exact-logic-abi",
-            "logic/abi",
-            "reader-data={path='../data'}\n[lib]\ncrate-type=['cdylib']",
-        ),
-    ] {
-        fs::create_dir_all(root.join(name).join("src")).unwrap();
-        let cargo = format!("[package]\nname='reader-{name}'\nversion='0.1.0'\nedition='2021'\n[dependencies]\n{dependency}={{path={:?}}}\n{more}", sdk.join(path));
-        fs::write(root.join(name).join("Cargo.toml"), cargo).unwrap();
-    }
     fs::write(
-        root.join("logic/src/lib.rs"),
-        "exact_logic_abi::export!(reader_data::Reader,reader_data::Reader::default());",
-    )
-    .unwrap();
-    fs::write(
-        root.join("data/src/lib.rs"),
-        r#"
-use exact_data_seam::{DataError, DataSource, Native, Value};
+        root.join("app.rs"),
+        r#"use std::cell::Cell;
+
+exact_app::export!(Reader: article);
+
 #[derive(Default)]
-pub struct Reader(Native, usize);
-impl DataSource for Reader {
-    fn native(&self) -> Option<Native> { Some(self.0.clone()) }
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        assert_eq!(source, "article");
-        self.1 += 1;
-        if self.1 == 2 {
-            let wake = self.0.waker();
+struct Reader(Cell<usize>);
+
+impl Reader {
+    async fn article(&self, page: f64) -> Result<String, exact_app::Error> {
+        let calls = self.0.get() + 1;
+        self.0.set(calls);
+        if calls == 2 {
+            let wake = exact_app::refresher();
             std::thread::spawn(move || {
                 let signal = std::env::current_exe().unwrap().with_file_name("wake");
                 while !signal.exists() {
                     std::thread::sleep(std::time::Duration::from_millis(10));
                 }
-                wake.wake();
+                wake.refresh("article");
             });
         }
-        Ok(Value::str(&format!("article {} call {}", args[0].as_number().unwrap(), self.1)))
+        Ok(format!("article {page} call {calls}"))
     }
 }
 "#,

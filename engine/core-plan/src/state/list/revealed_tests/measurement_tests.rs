@@ -1401,3 +1401,32 @@ fn the_first_page_is_measured_at_the_width_of_the_first_report() {
     settle(&mut s, id, 0.);
     assert_eq!(height(&s, 3), Some(80.));
 }
+
+#[test]
+fn saving_only_window_labels_skips_the_outer_render() {
+    let source = r#"component App:
+  view:
+    column:
+      if true:
+        text "Outside"
+      list height=120 virtualized=true testId="list" estimated-item-height=40:
+        for i in range(100) key=i:
+          text (i == 2 ? "Two" : "Row") height=40 testId=`row-${i}`
+"#;
+    let mut s = boot(source);
+    let region = s.state.as_mut().unwrap().region.as_mut().unwrap();
+    assert!(region.windows().is_some() && region.rows.is_none());
+    let (outer, rows) = region.windows().unwrap().charges();
+    region.render = |_, _, _, _, _, _| panic!("rendered the unchanged outer region");
+    let slot = s.target("row-2").unwrap();
+    let saved = contract::compile(&source.replace("Two", "Second")).unwrap();
+    s.save_presentation(
+        crate::PlanRef::new(saved),
+        crate::DYNAMIC,
+        &[SlotId::initial(0)],
+    )
+    .unwrap();
+    assert_eq!(s.reader().get(slot).unwrap().text, "Second");
+    assert_eq!(s.core.repeated_row(slot).unwrap().label_bytes().unwrap(), 6);
+    assert_eq!(s.windows().unwrap().charges(), (outer, rows + 3));
+}

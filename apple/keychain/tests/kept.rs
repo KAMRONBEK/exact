@@ -96,6 +96,10 @@ fn a_write_after_another_writer_changes_nothing() {
     assert_eq!(other.write(name, None, Some("newer")), Ok(true));
     assert_eq!(store.write(name, Some(Some(KEY)), Some("stale")), Ok(false));
     assert_eq!(store.write(name, Some(Some(KEY)), None), Ok(false));
+    assert_eq!(
+        other.headers().unwrap().read(name),
+        Ok(Some("newer".into()))
+    );
     assert_eq!(store.read(name), Ok(Some("newer".into())));
     assert_eq!(store.write(name, Some(Some("newer")), None), Ok(true));
     assert_eq!(store.read(name), Ok(None));

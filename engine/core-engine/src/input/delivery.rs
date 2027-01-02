@@ -85,7 +85,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         self.finish_input(id, kind, None, result, writes)
     }
 
-    /// A Windows press follows the original chain of buttons up to the open dialog.
+    /// A Windows press runs the action of the innermost element that has one, up to the open
+    /// dialog. As on the web, the elements around that one do not hear it.
     #[cfg(all(
         exact_dynamic_host,
         not(any(exact_core_no_std, target_os = "android", target_os = "ios"))
@@ -98,20 +99,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     ) -> Verdict {
         let session = self.session.as_ref().expect("mounted target");
         let reader = session.reader();
-        let modals = session.open_modals().map(<[String]>::to_vec);
-        let modal = modals
-            .as_ref()
-            .and_then(|ids| self.named_dialog(ids.last()?));
-        let first = session.handler(id, EventKind::Press).map(|_| id);
-        let mut parents = Vec::new();
+        let modals = session.open_modals();
+        let modal = modals.and_then(|ids| self.named_dialog(ids.last()?));
+        let mut hears = None;
         reader.ancestor(id, |slot| {
-            if slot != id
-                && session.handler(slot, EventKind::Press).is_some()
-                && self.takes_event(&reader, slot)
-            {
-                parents.push(slot);
+            let acts = session.handler(slot, EventKind::Press).is_some();
+            if acts && (slot == id || self.takes_event(&reader, slot)) {
+                hears = Some(slot);
             }
-            Some(slot) == modal
+            hears.is_some() || Some(slot) == modal
         });
         self.session
             .as_mut()
@@ -121,17 +117,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::MousePress { release, .. } => Some(release),
             _ => None,
         };
-        for (at, slot) in first.into_iter().chain(parents).enumerate() {
-            if at > 0 && !self.event_goes_on(Some(id), slot, modals.as_deref()) {
-                break;
-            }
+        if let Some(slot) = hears {
             let verdict = self.deliver_press(slot, id, release, writes);
             if verdict != Verdict::Accepted {
                 return verdict;
             }
         }
         // A display runs its own defaults after draining the press commands.
-        if first.is_none()
+        if hears != Some(id)
             && !self.admitted.links().windows_display()
             && self
                 .session

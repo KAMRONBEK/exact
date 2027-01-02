@@ -103,6 +103,16 @@ pub fn variant_name(value: &str) -> String {
     }
 }
 
+/// [`variant_name`] of `value` among the `values` of its string enum. Of values that share a
+/// name, the one spelled as the name keeps it, and each other one takes one more `_`.
+pub fn variant_in(value: &str, values: &[String]) -> String {
+    let name = variant_name(value);
+    let mut alike: Vec<_> = values.iter().filter(|v| variant_name(v) == name).collect();
+    alike.sort_by_key(|v| **v != name);
+    let place = alike.iter().position(|v| *v == value).unwrap_or(0);
+    name + &"_".repeat(place)
+}
+
 /// Refuses two fields on `shape` that map to the same Rust field identifier.
 pub fn check_fields<'a>(shape: &str, names: impl Iterator<Item = &'a str>) -> Result<(), String> {
     let mut mapped = BTreeMap::new();

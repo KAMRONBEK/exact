@@ -12,7 +12,7 @@ fn app(dir: &Path) {
     );
     file(
         "app/logic/src/lib.rs",
-        "exact_logic_abi::export!(app_data::Feeds, app_data::Feeds);",
+        "exact_logic_abi::export!(app_data::Feeds, app_data::Feeds); exact_logic_abi::export_draw!(app_data::Feeds);",
     );
     file("app/data/src/lib.rs", "");
     file(
@@ -26,7 +26,7 @@ fn app(dir: &Path) {
     file("app/data/Cargo.toml", PLAIN);
 }
 
-const PLAIN: &str = "[package]\nname = \"app-data\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n";
+const PLAIN: &str = "[package]\nname = \"app-data\"\nedition = \"2021\"\n[dependencies]\nexact-data-seam = { path = \"../../sdk/data/seam\" }\n";
 
 fn file(dir: &Path, path: &str, text: &str) {
     let path = dir.join(path);
@@ -40,6 +40,10 @@ fn seeded_only_a_data_crate_with_inputs_of_its_own_brings_a_lock() {
     let root = dir.path().join("app");
     app(dir.path());
     let file = |path: &str, text: &str| file(dir.path(), path, text);
+    file(
+        "app/logic/src/lib.rs",
+        "exact_logic_abi::export!(app_data::Feeds, app_data::Feeds);",
+    );
     let read = || {
         let input = selection(&root, "app-logic")?;
         Ok::<_, String>((input.supply, lock(&input)?))
@@ -59,7 +63,7 @@ fn seeded_only_a_data_crate_with_inputs_of_its_own_brings_a_lock() {
         inherited.clone(),
         format!("{inherited}curve.workspace = true\n"),
         format!("{PLAIN}[dev-dependencies]\ncurve = \"1\"\n"),
-        PLAIN.replace("[dependencies]", "edition.workspace = true\n[dependencies]"),
+        PLAIN.replace("edition = \"2021\"", "edition.workspace = true"),
         format!("{PLAIN}[lints]\nworkspace = true\n"),
         format!("{PLAIN}[patch.crates-io]\ncurve = {{ path = \"curve\" }}\n"),
     ] {
@@ -93,7 +97,7 @@ fn seeded_only_a_data_crate_with_inputs_of_its_own_brings_a_lock() {
         let edition = format!("edition = \"{edition}\"\n[dependencies]");
         file(
             "app/data/Cargo.toml",
-            &PLAIN.replace("[dependencies]", &edition),
+            &PLAIN.replace("edition = \"2021\"\n[dependencies]", &edition),
         );
         assert_eq!(read().unwrap().0, supply, "{drawing} {edition}");
     }

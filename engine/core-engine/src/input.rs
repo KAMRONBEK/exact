@@ -578,6 +578,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             #[cfg(exact_engine_development)]
             Event::Pan { node, by } => self.authored_pan(*node, *by, writes),
             #[cfg(exact_engine_development)]
+            Event::Drag { node, by } => self.authored_drag(*node, *by, writes),
+            #[cfg(exact_engine_development)]
+            Event::Drop { grip, onto } => self.authored_drop(*grip, *onto, writes),
+            #[cfg(exact_engine_development)]
             Event::Touch(touch) => self.authored_touch(*touch, writes),
             #[cfg(exact_engine_development)]
             Event::Capture(reply) => self.authored_capture(reply, writes),
@@ -593,6 +597,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             Event::Key { .. }
             | Event::Reveal { .. }
             | Event::Pan { .. }
+            | Event::Drag { .. }
+            | Event::Drop { .. }
             | Event::Touch(_)
             | Event::Capture(_)
             | Event::View(_)

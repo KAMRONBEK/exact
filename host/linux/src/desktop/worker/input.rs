@@ -113,6 +113,9 @@ pub(in crate::desktop) struct Jump {
     pub completion: std::sync::Arc<std::sync::OnceLock<Option<Target>>>,
 }
 
+/// Hears whether another item than the focused one gets the focus.
+pub(in crate::desktop) type Found = Option<futures_channel::oneshot::Sender<bool>>;
+
 /// Send the arrow keys of [`Action::Spin`], each with its release.
 pub(super) fn spin(host: &mut impl Backend, target: Target, to: f64) -> Result<(), String> {
     let focus = Some((target.node, target.generation));
@@ -244,7 +247,7 @@ pub(in crate::desktop) enum Action {
         u64,
         Option<(u32, u32)>,
         keydown::Stroke,
-        futures_channel::oneshot::Sender<bool>,
+        futures_channel::oneshot::Sender<keydown::Answer>,
     ),
     KeyUp(keydown::Stroke),
     /// The window lost focus with these locks on.
@@ -264,7 +267,10 @@ pub(in crate::desktop) enum Action {
         u32,
         Vec<exact_core_engine::Stop>,
         exact_core_engine::Reach,
+        Found,
     ),
+    /// Tab, or Shift+Tab, enters this listbox or tree, whose mounted rows have no item for it.
+    Enter(Target, bool),
     /// Assistive technology asks for this value of the app's own spinbutton.
     Spin(Target, f64),
     Click(Target, exact_engine_api::MouseRelease),
@@ -291,12 +297,7 @@ pub(in crate::desktop) enum Action {
     /// Show the hint of a button, or none.
     Hint(Option<Target>),
     /// The focused row and a key or typed prefix for the whole list.
-    Choice(
-        Target,
-        String,
-        bool,
-        Option<futures_channel::oneshot::Sender<(u32, u32)>>,
-    ),
+    Choice(Target, String, bool, Found),
     #[cfg(feature = "commands")]
     Files(Box<forms::files::Request>),
     #[cfg(feature = "commands")]

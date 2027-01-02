@@ -1,7 +1,13 @@
 //! Where a route may stand on the page, and which of its elements scrolls.
 
 use super::*;
+use crate::components_admit_sites::{holding, may_scroll};
+use contract_syntax::Component;
+use std::collections::BTreeSet;
 use std::rc::Rc;
+
+/// The rows of a style by its name.
+type Styles<'a> = dyn Fn(&str) -> Option<&'a [Attr]> + 'a;
 
 /// Where an element sits relative to a navigation root (LLP 1038 D6, LLP
 /// 1075.003 §3.7). Every host finds a root's routes among its own children
@@ -43,6 +49,64 @@ pub(crate) fn split_placeholder(attrs: &[Attr]) -> Option<&Attr> {
 }
 
 impl NavPlace {
+    pub(crate) fn grouped_list(tag: &str, attrs: &[Attr]) -> bool {
+        matches!(
+            crate::grouped::style(tag, attrs),
+            Ok(Some("inset-grouped" | "grouped"))
+        )
+    }
+
+    /// Every arm must agree on the first scroller's depth and kind. A different depth
+    /// can put a sibling first in the route's breadth-first search. Never assume which
+    /// arm survives substitution, even when the condition reads a derive.
+    pub(crate) fn stable_scroller(body: &[Node]) -> bool {
+        fn first(nodes: &[Node], in_choice: bool) -> Result<Option<(usize, bool)>, ()> {
+            let mut best = None;
+            for node in nodes {
+                let found = match node {
+                    Node::Element {
+                        tag,
+                        attrs,
+                        children,
+                        ..
+                    } => match scrolls_y(tag, attrs) {
+                        None => return Err(()),
+                        Some(true) => Some((0, NavPlace::grouped_list(tag, attrs))),
+                        Some(false) => first(children, in_choice)?.map(|(d, g)| (d + 1, g)),
+                    },
+                    Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. } => {
+                        let mut arms = node.child_lists();
+                        let common = first(arms.next().unwrap_or_default(), true)?;
+                        for arm in arms {
+                            if first(arm, true)? != common {
+                                return Err(());
+                            }
+                        }
+                        common
+                    }
+                    // Unconditional calls and fills are checked separately. Inside
+                    // a choice they can put an unknown scroller ahead of the rest.
+                    Node::Use { .. } | Node::Children { .. } if in_choice => return Err(()),
+                    _ => {
+                        for children in node.child_lists() {
+                            if first(children, in_choice)?.is_some() && in_choice {
+                                return Err(());
+                            }
+                        }
+                        None
+                    }
+                };
+                if let Some((depth, _)) = found {
+                    if best.is_none_or(|(d, _)| depth < d) {
+                        best = found;
+                    }
+                }
+            }
+            Ok(best)
+        }
+        first(body, false).is_ok()
+    }
+
     fn is_root(&self, first_root: bool, attrs: &[Attr]) -> bool {
         first_root
             && matches!(self, NavPlace::Outside)
@@ -92,12 +156,13 @@ impl NavPlace {
         tag: &str,
         attrs: &[Attr],
         children: &[Node],
+        components: (&[Component], &Styles<'_>),
         span: Span,
     ) -> Option<Vec<Attr>> {
         let has = |name: &str| attrs.iter().any(|a| a.name == name);
         if !self.is_route(attrs)
             || has("background-color")
-            || !scrolls_a_grouped_list(tag, attrs, children)
+            || !scrolls_a_grouped_list(tag, attrs, children, components)
         {
             return None;
         }
@@ -737,11 +802,30 @@ fn still_on_y(tag: &str, attrs: &[Attr]) -> bool {
 /// name or id, a class or a computed row on a box that may scroll): the
 /// platform's default is then not supplied, as a doubt is never the author's
 /// loss.
-fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool {
-    type El<'a> = (&'a str, &'a [Attr], &'a [Node]);
-    // The elements `nodes` hold, through `if`, `for` and `match` but not
-    // through an element, in order.
-    fn level<'a>(nodes: &'a [Node], out: &mut Vec<El<'a>>) {
+fn scrolls_a_grouped_list<'n, 's: 'n>(
+    tag: &'n str,
+    attrs: &'n [Attr],
+    children: &'n [Node],
+    (components, style): (&'n [Component], &'n Styles<'s>),
+) -> bool {
+    /// What a shared body draws at its `children`, and what its caller draws at its own.
+    struct Fill<'a>(&'a [Node], Supplied<'a>);
+    type Supplied<'a> = Option<Rc<Fill<'a>>>;
+    type El<'a> = (&'a str, &'a [Attr], &'a [Node], Supplied<'a>);
+    struct Calls<'a, 's> {
+        components: &'a [Component],
+        /// Those that hold a scroller.
+        scrolling: BTreeSet<&'a str>,
+        style: &'a Styles<'s>,
+    }
+    // The elements `nodes` hold, through `if`, `for`, `match` and shared calls but not
+    // through an element, in order. A call without a scroller cannot be the one that scrolls.
+    fn level<'a>(
+        nodes: &'a [Node],
+        supplied: &Supplied<'a>,
+        calls: &Calls<'a, '_>,
+        out: &mut Vec<El<'a>>,
+    ) {
         for node in nodes {
             match node {
                 Node::Element {
@@ -749,22 +833,43 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
                     attrs,
                     children,
                     ..
-                } => out.push((tag, attrs, children)),
-                Node::Use { .. } => {}
+                } => out.push((tag, attrs, children, supplied.clone())),
+                Node::Use { name, children, .. } => {
+                    let holds = |name: &String| calls.scrolling.contains(name.as_str());
+                    let called = calls.components.iter().find(|c| c.name == *name);
+                    let scrolls = holds(name)
+                        || Node::walk(children).any(|n| match n {
+                            Node::Use { name, .. } => holds(name),
+                            Node::Children { .. } => true,
+                            n => may_scroll(n, calls.style),
+                        });
+                    if let Some(c) = called.filter(|_| scrolls) {
+                        let fill = Some(Rc::new(Fill(children, supplied.clone())));
+                        level(&c.view, &fill, calls, out);
+                    }
+                }
+                Node::Children { .. } => {
+                    if let Some(fill) = supplied {
+                        level(fill.0, &fill.1, calls, out);
+                    }
+                }
                 node => {
                     for list in node.child_lists() {
-                        level(list, out);
+                        level(list, supplied, calls, out);
                     }
                 }
             }
         }
     }
-    let grouped = |(tag, attrs, _): &El| {
-        matches!(
-            crate::grouped::style(tag, attrs),
-            Ok(Some("inset-grouped" | "grouped"))
-        )
+    let scrolling = holding(components, |c| {
+        Node::walk(&c.view).any(|n| may_scroll(n, style))
+    });
+    let calls = Calls {
+        components,
+        scrolling,
+        style,
     };
+    let grouped = |(tag, attrs, ..): &El| NavPlace::grouped_list(tag, attrs);
     let named = attrs.iter().rev().find(|a| a.name == "navigationScroll");
     let named = match named.map(|a| &a.value) {
         None => None,
@@ -776,10 +881,10 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
         // Every element of the route: the carriers of the id must all be
         // grouped lists, and a computed id may name another.
         let (mut carriers, mut all, mut stack) = (Vec::new(), Vec::new(), Vec::new());
-        level(children, &mut stack);
+        level(children, &None, &calls, &mut stack);
         while let Some(el) = stack.pop() {
+            level(el.2, &el.3, &calls, &mut stack);
             all.push(el);
-            level(el.2, &mut stack);
         }
         for el in all {
             match el.1.iter().rev().find(|a| a.name == "id").map(|a| &a.value) {
@@ -791,7 +896,7 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
         return !carriers.is_empty() && carriers.iter().all(grouped);
     }
     // The route itself comes first, as the hosts' search starts at it.
-    let mut row: Vec<El> = vec![(tag, attrs, children)];
+    let mut row: Vec<El> = vec![(tag, attrs, children, None)];
     for _ in 0..8 {
         for el in &row {
             match scrolls_y(el.0, el.1) {
@@ -802,7 +907,7 @@ fn scrolls_a_grouped_list(tag: &str, attrs: &[Attr], children: &[Node]) -> bool 
         }
         let mut next = Vec::new();
         for el in &row {
-            level(el.2, &mut next);
+            level(el.2, &el.3, &calls, &mut next);
         }
         if next.is_empty() {
             break;

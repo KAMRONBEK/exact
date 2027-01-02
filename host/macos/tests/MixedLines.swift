@@ -25,19 +25,19 @@ func macMarkdownRuns(_: SessionView, _: Snapshot, _: UInt32, _: String, _: inout
 { [] }
 func snapshotTextStyleExtra(_ row: ExactSceneTextStyle) -> ExactSceneTextStyle { row }
 struct MacUpdateFonts {
-  func textFont(
+  mutating func textFont(
     _: SessionView, _ scene: Snapshot, _ id: UInt32, _: ExactSceneTextStyle?,
     _: ExactSceneTextStyle?
-  ) -> NSFont { scene.runs[Int(id) - 1].font }
+  ) -> NSFont { id == 0 ? NSFont.systemFont(ofSize: 48) : scene.runs[Int(id) - 1].font }
 }
 extension Snapshot {
   func children(_ id: UInt32) -> [UInt32] { id == 0 ? runs.indices.map { UInt32($0 + 1) } : [] }
   func displayNone(_: UInt32) -> Bool { false }
   func role(_: UInt32) -> Role { .text }
-  func parent(_: UInt32) -> Int64 { 0 }
+  func parent(_ id: UInt32) -> Int64 { id == 0 ? -1 : 0 }
   func text(_ id: UInt32) -> String { runs[Int(id) - 1].text }
   func row(_ id: UInt32, _: SceneTable) -> ExactSceneTextStyle? {
-    ExactSceneTextStyle(decoration: raw?.pointee.node == id ? 3 : 0)
+    ExactSceneTextStyle(decoration: exact_snapshot_text_line_ink(raw, id) != nil ? 3 : 0)
   }
   func row(_: UInt32, _: SceneTable) -> ExactSceneTextColour? { nil }
   func textInk(_: UInt32) -> (UInt32, UInt32)? { nil }

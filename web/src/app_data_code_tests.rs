@@ -1476,5 +1476,7 @@ mod bake_tests;
 mod direct_tests;
 #[path = "app_data_code_languages_tests.rs"]
 mod languages;
+#[path = "app_data_code_start_tests.rs"]
+mod start_tests;
 #[path = "app_data_typed_tests.rs"]
 mod typed_tests;

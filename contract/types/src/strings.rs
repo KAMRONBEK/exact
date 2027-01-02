@@ -156,6 +156,7 @@ pub(crate) fn check_call(
             selector,
             number,
             arms,
+            ..
         })) = message
         else {
             continue;

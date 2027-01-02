@@ -221,6 +221,8 @@ fn check_scale(scale: f64) -> Result<(), String> {
 impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     CoreDrawing<DATA, EDITS, ROUTES, SELECT>
 {
+    pub const FENCED_SENDS: bool = CoreEngine::<DATA, EDITS, ROUTES, SELECT>::FENCED_SENDS;
+
     /// Check the complete candidate without disturbing the current frame or its work.
     pub fn prepare_presentation(
         &self,

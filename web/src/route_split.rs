@@ -349,7 +349,10 @@ if(was)[node,cursor]=routeSheetMove(was,node,cursor);",
 }
 
 fn has_declaration(plan: &Plan) -> bool {
-    crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
+    *plan.facts.view.split_declaration.get_or_init(|| {
+        plan.count_shared_visits(plan.bindings.len());
+        crate::plan::has_prop(plan.bindings.iter(), PropId::NavigationSplit)
+    })
 }
 
 pub(crate) fn unwitnessed(

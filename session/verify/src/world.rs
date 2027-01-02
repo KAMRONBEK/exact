@@ -3,7 +3,7 @@
 use crate::key;
 use exact_engine_api::{Call, CallFailure, CallFailureKind, CapabilityInfo, Engine, Reply, Work};
 use exact_engine_carrier::{Asked, Carrier, Given, Heard, Need, Nothing, SourceHost};
-use exact_session::{Carries, Issued, ModuleWorker};
+use exact_session::{test_driver::VERIFY_CALL_TIMEOUT, Carries, Issued, ModuleWorker};
 use std::collections::{BTreeMap, BTreeSet};
 use std::process::Command;
 use std::sync::mpsc;
@@ -42,7 +42,7 @@ impl<F: FnMut(&str, &[u8]) -> Reply> Answers for F {
     }
 }
 
-/// The app's TypeScript. Only a mutation's call may send a request.
+/// A script or compiled library answering the walk’s calls.
 pub struct Module(pub ModuleWorker);
 
 impl Answers for Module {
@@ -63,9 +63,6 @@ pub struct Process {
     heard: mpsc::Receiver<Heard>,
     key: u64,
 }
-
-/// The longest a call is waited for.
-const CALL: Duration = Duration::from_secs(30);
 
 impl Process {
     pub fn start(command: Command) -> Result<Process, String> {
@@ -97,12 +94,14 @@ impl Answers for Process {
             return failed(why);
         }
         loop {
-            match self.heard.recv_timeout(CALL) {
+            match self.heard.recv_timeout(VERIFY_CALL_TIMEOUT) {
                 Ok(Heard::Answered(a)) if a.key == key => return a.reply,
                 Ok(Heard::Answered(_) | Heard::Woke) => continue,
                 Ok(Heard::Needs(_, need)) => drop(self.carrier.give(empty(need))),
                 Ok(Heard::Ended(e) | Heard::WriteFailed(e)) => return failed(e),
-                Err(_) => return failed(format!("no answer within {} s", CALL.as_secs())),
+                Err(_) => {
+                    return failed(format!("no answer within {} s", VERIFY_CALL_TIMEOUT.as_secs()))
+                }
             }
         }
     }

@@ -109,6 +109,12 @@ fn split_page() -> String {
     )
 }
 
+fn views(server: &DevServer, revision: &str) -> Option<serde_json::Value> {
+    let (status, _, body) = request(server, "GET", &format!("/__exact_dev/views?{revision}"), "");
+    assert_eq!(status, 200, "{body}");
+    serde_json::from_str(&body).unwrap()
+}
+
 /// A page keeps its state through a save of a view that it has not loaded (LLP 1243.001 D6).
 #[test]
 fn a_saved_view_reaches_the_open_pages_without_a_reload() {
@@ -124,14 +130,9 @@ fn a_saved_view_reaches_the_open_pages_without_a_reload() {
     let save = |text: &str| fs::write(app.join("app.contract"), text).unwrap();
     save(&source);
     let mut server = DevServer::bind(app.clone(), Some(0), false, false).unwrap();
-    let ask = |server: &DevServer, revision: &str| {
-        let (status, _, body) =
-            request(server, "GET", &format!("/__exact_dev/views?{revision}"), "");
-        (status == 200).then(|| serde_json::from_str::<serde_json::Value>(&body).unwrap())
-    };
     let first = server.rebuild();
     assert!(first.passed, "{}", first.summary);
-    let shown = ask(&server, &first.revision).unwrap();
+    let shown = views(&server, &first.revision).unwrap();
 
     // Text, and an element that renumbers every later view.
     let edited = source.replace("Page 3 row 1 ", "Page 3 edited ");
@@ -142,7 +143,7 @@ fn a_saved_view_reaches_the_open_pages_without_a_reload() {
     for text in [&edited, &added] {
         save(text);
         let next = server.refresh();
-        let answer = ask(&server, &first.revision).expect("the page takes the view");
+        let answer = views(&server, &first.revision).expect("the page takes the view");
         assert_eq!(answer["revision"], next.revision.as_str());
         assert_ne!(answer["paths"]["page3"], shown["paths"]["page3"]);
         assert_eq!(answer["paths"]["page2"], shown["paths"]["page2"]);
@@ -160,20 +161,20 @@ fn a_saved_view_reaches_the_open_pages_without_a_reload() {
     assert_eq!(server.refresh().revision, started);
     save(&edited);
     server.refresh();
-    assert!(ask(&server, &started).is_some());
+    assert!(views(&server, &started).is_some());
 
     save(&added.replace("Total ", "Sum "));
     let shared = server.refresh();
-    assert_eq!(ask(&server, &first.revision), None);
+    assert_eq!(views(&server, &first.revision), None);
     let forced = server.rebuild();
-    assert_eq!(ask(&server, &shared.revision), None);
+    assert_eq!(views(&server, &shared.revision), None);
 
     save("component App:");
     assert!(!server.refresh().passed);
-    assert_eq!(ask(&server, &forced.revision), None);
+    assert_eq!(views(&server, &forced.revision), None);
     save(&source);
     assert!(server.refresh().passed);
-    assert_eq!(ask(&server, &forced.revision), None);
+    assert_eq!(views(&server, &forced.revision), None);
 }
 
 #[test]
@@ -217,15 +218,11 @@ component Counter:
     let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
-    let updates = format!("/__exact_dev/views?{}", first.revision);
-    let original: serde_json::Value =
-        serde_json::from_str(&request(&server, "GET", &updates, "").2).unwrap();
+    let original = views(&server, &first.revision).unwrap();
     save("    count\n", "");
     let moved = server.refresh();
     assert!(moved.passed, "{}", moved.summary);
-    let (status, _, body) = request(&server, "GET", &updates, "");
-    assert_eq!(status, 200, "{body}");
-    let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let answer = views(&server, &first.revision).unwrap();
     assert_eq!(answer["revision"], moved.revision);
     // A page that has yet to see the save can still ask for the old positions.
     for (revision, line) in [(original, 13), (answer, 14)] {
@@ -239,7 +236,7 @@ component Counter:
     save("    count = count + 1\n", "");
     let changed = server.refresh();
     assert!(changed.passed, "{}", changed.summary);
-    assert_eq!(request(&server, "GET", &updates, "").0, 404);
+    assert_eq!(views(&server, &first.revision), None);
 }
 
 #[test]
@@ -280,11 +277,8 @@ component Details:
     let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
-    let updates = format!("/__exact_dev/views?{}", first.revision);
     let positions = |server: &DevServer| {
-        let (status, _, body) = request(server, "GET", &updates, "");
-        assert_eq!(status, 200, "{body}");
-        let answer: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let answer = views(server, &first.revision).unwrap();
         let path = answer["paths"]["$sites"].as_str().unwrap();
         assert!(request(server, "GET", "/orders", "").2.contains(path));
         path.to_owned()
@@ -349,9 +343,8 @@ fn check_policy_change(split: bool) {
     let mut server = DevServer::bind(root.clone(), Some(0), false, false).unwrap();
     let first = server.refresh();
     assert!(first.passed, "{}", first.summary);
-    let updates = format!("/__exact_dev/views?{}", first.revision);
-    let paths = request(&server, "GET", &updates, "").2;
-    assert_eq!(paths.contains("page3"), split);
+    let answer = views(&server, &first.revision).unwrap();
+    assert_eq!(answer["paths"].get("page3").is_some(), split);
     let edit = if split {
         source.replace("Page 3 row 1 ", "Page 3 edited ")
     } else {
@@ -361,7 +354,7 @@ fn check_policy_change(split: bool) {
     let saved = server.refresh();
     assert!(saved.passed, "{}", saved.summary);
     assert_ne!(saved.revision, first.revision);
-    assert_eq!(request(&server, "GET", &updates, "").0, 200);
+    assert!(views(&server, &first.revision).is_some());
 
     manifest("https://two.example");
     let changed = server.refresh();
@@ -369,7 +362,7 @@ fn check_policy_change(split: bool) {
     assert_ne!(changed.revision, saved.revision);
     let (_, headers, _) = request(&server, "GET", "/", "");
     assert!(headers.contains("https://two.example"), "{headers}");
-    assert_eq!(request(&server, "GET", &updates, "").0, 404);
+    assert_eq!(views(&server, &first.revision), None);
 }
 
 #[test]

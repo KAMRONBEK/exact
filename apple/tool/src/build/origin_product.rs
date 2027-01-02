@@ -11,6 +11,14 @@ pub(super) const TEXT: &str = "exact_tier2_text";
 pub(super) const UNIFORM: &str = "exact-apple-session/uniform-text";
 
 impl OriginArchive {
+    pub(super) fn request_feature(self) -> &'static str {
+        if self.header_secrets {
+            "header-secrets"
+        } else {
+            "requests"
+        }
+    }
+
     pub(super) fn colour_suffix(self) -> String {
         selected([
             (self.code.theme_modes, "-theme-modes"),
@@ -221,6 +229,7 @@ pub(super) fn target_directory(
             plan.app_module_views,
             plan.account_windows,
             plan.origin_requests,
+            selected.header_secrets,
             plan.uniform,
         ];
         let set = format!("{flags:?}{choices:?}{}", selected.code);
@@ -275,7 +284,7 @@ pub fn build_target_origin_archive_with_options(
             args.extend(strings(&["--features", "app-modules"]));
         }
         if plan.origin_requests {
-            args.extend(strings(&["--features", "requests"]));
+            args.extend(strings(&["--features", selected.request_feature()]));
         }
         if plan.clipboard_writer {
             args.extend(strings(&[

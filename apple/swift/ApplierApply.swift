@@ -492,6 +492,7 @@ extension SessionView {
     where r.table != SceneTable.node.rawValue && r.table != SceneTable.entry.rawValue {
       touched.insert(UInt32(truncatingIfNeeded: r.key))
     }
+    if !whole { includeUnderlinedText(&touched, snapshot) }
     #if SCROLL || NOTES || CAPTURED_CLOCK
       let stableTree = !navChanged && !rootsChanged && movedChildren.isEmpty
       translated.subtract(touched)
@@ -1134,6 +1135,7 @@ private func withLanguages<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 ) {}
 
 @inline(__always) private func withImageArrivals<T>(_ nodes: [UInt32], _: T) -> [UInt32] { nodes }
+@inline(__always) private func includeUnderlinedText<T>(_: inout T, _: Snapshot) {}
 @inline(__always) private func withLineInks<T>(_ nodes: T, _: some SceneRevision) -> T { nodes }
 @inline(__always) private func withPlatformPaint<T>(_ nodes: T, _: some SceneRevision) -> T {
   nodes

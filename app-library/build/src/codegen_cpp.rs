@@ -1109,6 +1109,20 @@ fn source_ret_type(s: &SourceIr) -> String {
 fn source_call(s: &SourceIr, arg: impl Fn(usize) -> String) -> String {
     let method = cpp_ident(&s.name);
     let args: String = (0..s.params.len()).map(|idx| arg(idx) + ", ").collect();
+    if let Some(stream) = s.stream {
+        let sender = match stream.mode {
+            crate::ir::StreamMode::Latest => "Stream",
+            crate::ir::StreamMode::Every => "EveryStream",
+        };
+        let sample = if stream.is_bytes {
+            "exact::Bytes".into()
+        } else {
+            source_ret_type(s)
+        };
+        return format!(
+            "[&](exact::{sender}<{sample}> out) {{ return app->{method}({args}std::move(out)); }}"
+        );
+    }
     let call = format!("app->{method}({args}std::forward<decltype(out)>(out)...)");
     format!("[&](auto &&...out) -> decltype({call}) {{ return {call}; }}")
 }

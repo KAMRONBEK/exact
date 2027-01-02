@@ -133,7 +133,7 @@ func exact_snapshot_text_stroke(
   _: UnsafePointer<ExactTextLineInk>?, _: UInt32
 ) -> UnsafePointer<ExactTextStroke>? { nil }
 struct ExactTextLineInk {
-  let node: UInt32 = 1
+  var node: UInt32 = 1
   var lines: UInt32 = 3
   var underline_offset: Float = 0
   var underline_light: UInt32 = 0x00ff_00ff
@@ -153,7 +153,8 @@ func exact_revision_text_line_inks(
 func exact_snapshot_text_line_ink(
   _ raw: UnsafePointer<ExactTextLineInk>?, _ node: UInt32
 ) -> UnsafePointer<ExactTextLineInk>? {
-  raw?.pointee.node == node ? raw : nil
+  if let raw, raw.pointee.lines & 8 != 0, node == 0 { return raw.advanced(by: 1) }
+  return raw?.pointee.node == node ? raw : nil
 }
 struct TextLanguage: Hashable {}
 extension SceneTextView {

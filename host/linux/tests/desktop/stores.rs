@@ -204,3 +204,23 @@ fn seeded_another_store_uses_the_same_document_worker() {
     std::fs::write(root.join("store.rs"), "different").unwrap();
     assert!(resolve(root, &plan, &selected, &table).is_err());
 }
+
+#[gtk4::test]
+#[ignore = "requires a GTK display"]
+fn the_path_bar_of_the_library_dialog_outlives_it() {
+    use gtk4::prelude::*;
+    let kept = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let bar = kept.clone();
+    gtk4::glib::idle_add_local_once(move || {
+        let dialogs = Window::list_toplevels();
+        let found = dialogs
+            .iter()
+            .find_map(|dialog| Some((dialog, path_bar::find(dialog, "GtkPathBar")?)));
+        let (dialog, found) = found.expect("GTK shows its own dialog");
+        bar.replace(Some(found.downgrade()));
+        dialog.downcast_ref::<Window>().unwrap().close();
+    });
+    assert_eq!(select_folder(), Ok(None));
+    let kept = kept.take().unwrap();
+    assert!(kept.upgrade().is_some(), "the path bar has gone");
+}

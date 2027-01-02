@@ -55,7 +55,7 @@ const PLACED: &str = r#"column width="50%" position="relative" testId="half":
   text "one""#;
 
 /// The boxes, texts and text colours of the page from the top, without the numbers of its nodes.
-fn shown(scene: &Snapshot) -> Vec<String> {
+pub(super) fn shown(scene: &Snapshot) -> Vec<String> {
     let mut nodes = scene.tables().roots;
     nodes.reverse();
     let mut shown = Vec::new();
@@ -77,7 +77,7 @@ fn shown(scene: &Snapshot) -> Vec<String> {
 
 /// Compare every scene row except the numbers assigned to nodes and plan declarations.
 /// Two copies of a row have distinct sites where two mounts share one.
-fn rows(scene: &Snapshot) -> Vec<String> {
+pub(super) fn rows(scene: &Snapshot) -> Vec<String> {
     let numbers = |line: &str| {
         let line = line.trim_end_matches([',', '(', ' ', ':']);
         line.parse::<u32>().is_ok()
@@ -100,7 +100,7 @@ fn inset(scene: &Snapshot, engine: &mut exact_core_engine::CoreEngine, id: &str)
 }
 
 /// The page with one body for the calls, and with a copy at each.
-fn both_forms(source: &str) -> [Plan; 2] {
+pub(super) fn both_forms(source: &str) -> [Plan; 2] {
     [
         contract::ComponentTier::Frames,
         contract::ComponentTier::Inline,
@@ -109,7 +109,7 @@ fn both_forms(source: &str) -> [Plan; 2] {
 }
 
 /// What each host refuses in a page.
-fn missing(plan: &Plan) -> Vec<BTreeSet<String>> {
+pub(super) fn missing(plan: &Plan) -> Vec<BTreeSet<String>> {
     let hosts = [
         (StyleColumn::Ios, AdmissionHost::UIKit),
         (StyleColumn::Web, AdmissionHost::AppKit),

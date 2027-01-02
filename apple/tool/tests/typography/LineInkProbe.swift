@@ -14,6 +14,8 @@ extension SessionView {
   }
 }
 
+func platformPair(_: SessionView, _: Snapshot, _: UInt32, _: Bool) -> (UInt32, UInt32)? { nil }
+
 extension Snapshot {
   var raw: Snapshot { self }
 }
@@ -60,7 +62,9 @@ func exact_snapshot_text_line_ink(_ scene: Snapshot, _ id: UInt32) -> LineRow? {
   guard let pair = scene.lines[id] else { return nil }
   return LineRow(
     pointee: ExactTextLineInk(
-      node: id, lines: scene.offsets[id] == nil ? 3 : 7, underline_offset: scene.offsets[id] ?? 0,
+      node: id,
+      lines: (scene.parents[id] == 9 || id == 60 ? 9 : 3) | (scene.offsets[id] == nil ? 0 : 4),
+      underline_offset: scene.offsets[id] ?? 0,
       underline_light: pair.underline.light, underline_dark: pair.underline.dark,
       through_light: pair.strike.light, through_dark: pair.strike.dark))
 }
@@ -230,7 +234,7 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
     scene.nodesMap[8] = ExactSceneNode(node: 8)
     let reader = SelectableParagraph(frame: sample.bounds, textContainer: nil)
 
-    func offsetPixels(selectable: Bool = false, night: Bool = false)
+    func offsetPixels(selectable: Bool = false, blue: Bool = false, label: UILabel? = nil)
       -> (letters: [Range<Int>], tops: [Int], columns: IndexSet)
     {
       let ctx = CGContext(
@@ -246,7 +250,7 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
         reader.layoutIfNeeded()
         reader.layer.render(in: ctx)
       } else {
-        sample.drawText(in: sample.bounds)
+        (label ?? sample).drawText(in: sample.bounds)
       }
       UIGraphicsPopContext()
       let bytes = ctx.data!.assumingMemoryBound(to: UInt8.self)
@@ -254,7 +258,7 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
       var rows = IndexSet()
       var columns = IndexSet()
       for i in 0..<14000 where bytes[4 * i + 3] > 100 {
-        if bytes[4 * i + (night ? 2 : 1)] > 90 {
+        if bytes[4 * i + (blue ? 2 : 1)] > 90 && bytes[4 * i + (blue ? 1 : 2)] < 50 {
           rows.insert(i / 140)
           columns.insert(i % 140)
         } else {
@@ -264,6 +268,46 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
       return (ink.rangeView.filter { $0.count > 10 }, rows.rangeView.map(\.lowerBound), columns)
     }
 
+    let blue = ExactSceneTextColour(light: 0x0000_ffff, dark: 0x0000_ffff)
+    scene.lines[8] = (blue, red)
+    scene.parents[8] = 9
+    scene.subtrees[9] = [8]
+    scene.lines[9] = (adaptive, red)
+    scene.styles[9] = ExactSceneTextStyle(size: 48, decoration: 1)
+    var changed: Set<UInt32> = [9]
+    includeUnderlinedText(&changed, scene)
+    precondition(changed.contains(8), "the outer line refreshes its text")
+    scene.offsets[8] = 10
+    for (kind, distance) in [(SceneKind.box, Float(4)), (.box, 2), (.button, 4)] {
+      scene.nodesMap[9] = ExactSceneNode(node: 9, kind: kind.rawValue)
+      scene.offsets[9] = distance
+      host.applyTypography(sample, 8, text: "H H H")
+      for selectable in [false, true] {
+        if selectable { reader.display(sample.attributedText!) }
+        let outer = offsetPixels(selectable: selectable).tops
+        let inner = offsetPixels(selectable: selectable, blue: true).tops
+        precondition(
+          outer.count == 1 && inner.count == 1 && inner[0] - outer[0] == 10 - Int(distance),
+          "nested underlines at green \(outer), blue \(inner)")
+      }
+    }
+    scene.styles[8] = ExactSceneTextStyle(size: 30)
+    scene.lines[8] = nil
+    host.applyTypography(sample, 8, text: "H H H")
+    precondition(offsetPixels().tops.isEmpty, "an absolute child has no line")
+    scene.styles[8] = ExactSceneTextStyle(size: 30, decoration: 1)
+    scene.lines[8] = (adaptive, red)
+    scene.parents[8] = nil
+    scene.subtrees[9] = nil
+    scene.styles[10] = ExactSceneTextStyle(size: 30, decoration: 1)
+    scene.styles[60] = ExactSceneTextStyle(size: 16, decoration: 1)
+    scene.lines[10] = (adaptive, red)
+    scene.lines[60] = (red, red)
+    scene.offsets[10] = 4
+    scene.offsets[60] = 10
+    host.applyTypography(paragraph, 10, text: "Read ")
+    let linkColumns = offsetPixels(label: paragraph).columns
+    precondition((linkColumns.first ?? 0) > 40 && linkColumns.count > 20, "link \(linkColumns)")
     let wrapped = "H H H H H H H H"
     for words in ["H H H", wrapped, "inner", "reader", "שלום"] {
       for distance: Float in [0, 4, 3, -3] {
@@ -350,6 +394,27 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
     reader.display(selected)
     precondition(offsetPixels(selectable: true).tops.count == 1)
     scene.offsets[2] = nil
+    scene.parents[2] = 9
+    scene.offsets[9] = nil
+    scene.styles[9] = ExactSceneTextStyle(size: 96, decoration: 1)
+    for own in [false, true] {
+      scene.lines[2] = own ? (blue, red) : nil
+      scene.styles[2] = ExactSceneTextStyle(size: 20, decoration: 1)
+      host.applyTypography(sample, 2, text: "H H H")
+      var base = textDecoration(1)
+      base[.foregroundColor] = UIColor.black
+      markLineInk(&base, host, 2)
+      reader.display(selectableMarkdown(host, 2, "H H H", base)!)
+      for selectable in [false, true] {
+        let outer = offsetPixels(selectable: selectable).tops
+        let inner = offsetPixels(selectable: selectable, blue: true).tops
+        precondition(
+          outer.count == 1 && inner.count == (own ? 1 : 0),
+          "Markdown without offsets, selectable \(selectable), green \(outer), blue \(inner)")
+      }
+    }
+    scene.parents[2] = nil
+    scene.styles[2] = ExactSceneTextStyle(decoration: 3)
 
     scene.insets[8] = ExactSceneFieldInsets(top: 0, right: 30, bottom: 0, left: 20)
     sample.font = UIFont(name: "ArialMT", size: 30)!
@@ -366,8 +431,8 @@ struct ExactSceneText { var selectable: UInt32 = 1 }
         view.updateTraitsIfNeeded()
       }
       light.performAsCurrent {
-        precondition(!offsetPixels(night: true).columns.isEmpty, "dark label")
-        precondition(!offsetPixels(selectable: true, night: true).columns.isEmpty, "dark reader")
+        precondition(!offsetPixels(blue: true).columns.isEmpty, "dark label")
+        precondition(!offsetPixels(selectable: true, blue: true).columns.isEmpty, "dark reader")
       }
     }
     let sale = PlainTypographyLabel(frame: CGRect(x: 0, y: 0, width: 100, height: 20))

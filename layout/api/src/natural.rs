@@ -195,7 +195,9 @@ fn reads_percent_within(
     // content. Neither changes where the box around it keeps its size. Widths are left out: to
     // count one as read costs at most a second layout.
     let ends = axis == 1 && !col_flex && matches!(node_s.display, Display::Block | Display::Flex);
-    let sole_grower = || children.iter().filter(|&&c| grows(tree, c)).count() == 1;
+    // A `contents` box can hold another that grows.
+    let may_grow = |c| grows(tree, c) || tree.style(c).display == Display::Contents;
+    let sole_grower = || children.iter().filter(|&&c| may_grow(c)).count() == 1;
     for &ch in children {
         // Without a reader in the summary, only the basis of a column's item can read a height.
         // It is then counted as a width.
@@ -214,6 +216,10 @@ fn reads_percent_within(
             || matches!(cs.position, Position::Absolute | Position::Fixed)
         {
             continue;
+        }
+        // Its children are `node`'s own, and the search would not look at them as such.
+        if cs.display == Display::Contents {
+            return true;
         }
         let basis = col_flex && (cs.flex_basis.reads_basis(calc) || cs.flex_basis.is_stretch());
         let fills = basis && keeps_height && fills_column(cs, calc) && sole_grower();

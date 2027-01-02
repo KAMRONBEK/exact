@@ -6,6 +6,10 @@ import UIKit
   modal != nil
 }
 
+extension ExactSceneDialog {
+  var reportsToggle: Bool { commanded == 2 }
+}
+
 extension DialogHost {
   func declaredDialog(_ id: UInt32) -> ExactSceneDialog? {
     let dialog: ExactSceneDialog? = host?.snapshot?.row(id, .dialog)
@@ -191,6 +195,14 @@ extension DialogHost {
     alert.addAction(action)
     installDefault(part, action, on: alert)
     return true
+  }
+
+  func deliverAlert(_ target: NativeTarget, then close: @escaping (AlertClose) -> Void) -> Bool {
+    guard let host else { return false }
+    // UIKit dismisses before it invokes the alert action. Report that dismissal
+    // after the activation in the input queue, including when its commit aborts.
+    defer { close(.afterPostedTurn) }
+    return host.nativeInput(target, .activate)
   }
 
   /// UIKit leaves out the row of a title or message that is `nil`.

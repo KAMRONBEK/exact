@@ -117,13 +117,17 @@ pub(super) fn post(client: &Client, step: &Step, event: Event, wait: bool) -> Re
             "No pending captureScreenshot matches {id:?} and {path:?} with clip {clip:?}. Check the element id, its capture handler, the path and the clip."
         )),
         (Step::Emit { .. }, Answer::Verdict(verdict)) => Err(emit::refusal(client, verdict)?),
-        // Only a refused commit ties a recorded cause to this input.
-        (_, Answer::Verdict(Verdict::CommitRefused)) => Err(match refusal_cause(client)? {
-            Some(cause) => format!("{} ({cause})", refused()),
-            None => refused(),
-        }),
+        (_, Answer::Verdict(Verdict::CommitRefused)) => Err(with_cause(client, refused())?),
         _ => Err(refused()),
     }
+}
+
+/// A refused commit ties a recorded cause to its input. No other verdict does.
+pub(super) fn with_cause(client: &Client, refused: String) -> Result<String, String> {
+    Ok(match refusal_cause(client)? {
+        Some(cause) => format!("{refused} ({cause})"),
+        None => refused,
+    })
 }
 
 /// Why the last turn's commit was refused.

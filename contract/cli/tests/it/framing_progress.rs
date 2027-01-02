@@ -304,35 +304,45 @@ fn a_stopped_compile_keeps_the_records_before_it() {
 }
 
 /// The refusal needs neither the copies past the look ahead nor the checks after it. An error
-/// found before the limit is still reported.
+/// found before the limit is still reported, and a request in the children changes nothing.
 #[test]
 fn a_page_far_past_the_copy_limit_is_refused_after_one_expansion() {
-    let leaf = "text(\"secret words\")";
-    let pad = "  ".repeat(3 + 14);
-    let wide = format!("column:\n{}", format!("{pad}  {leaf}\n").repeat(8));
-    let source = page(14).replace(leaf, wide.trim_end()).replacen(
-        "    column:\n",
-        "    column:\n      Missing()\n",
-        1,
-    );
-    let refused = check(&source, Some("progress"));
-    assert!(!refused.status.success());
-    let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
-    let errors = answer["diagnostics"].as_array().unwrap();
-    let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
-    assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
-    let line = source.lines().position(|l| l == format!("{pad}column:"));
-    assert_eq!(errors[1]["line"], line.unwrap() + 1);
-    let message = errors[1]["message"].as_str().unwrap();
-    assert!(message.contains("several places: `Wrap`."), "{message}");
+    for child in ["text \"child\"", "Ask()"] {
+        let leaf = "text(\"secret words\")";
+        let pad = "  ".repeat(3 + 14);
+        let wide = format!(
+            "column:\n{pad}  {child}\n{}",
+            format!("{pad}  {leaf}\n").repeat(8)
+        );
+        let source = page(14).replace(leaf, wide.trim_end()).replacen(
+            "    column:\n",
+            "    column:\n      Missing()\n",
+            1,
+        ) + "type Name = { name: string }
+component Ask:
+  resource page = load() as shape Name
+  view:
+    text page.name
+";
+        let refused = check(&source, Some("progress"));
+        assert!(!refused.status.success());
+        let answer: Value = serde_json::from_slice(&refused.stdout).unwrap();
+        let errors = answer["diagnostics"].as_array().unwrap();
+        let ids: Vec<_> = errors.iter().map(|e| e["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["syntax-unknown-component", "syntax-inline-copies"]);
+        let line = source.lines().position(|l| l == format!("{pad}column:"));
+        assert_eq!(errors[1]["line"], line.unwrap() + 1);
+        let message = errors[1]["message"].as_str().unwrap();
+        assert!(message.contains("several places: `Wrap`."), "{message}");
 
-    let (records, _) = split(&refused);
-    let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
-    let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
-    assert_eq!(ended.count(), 1, "{records:?}");
-    assert!(expansions
-        .iter()
-        .all(|r| r["sites"].as_u64() <= Some(8_192)));
+        let (records, _) = split(&refused);
+        let expansions: Vec<&Value> = records.iter().filter(|r| r["sites"].is_u64()).collect();
+        let ended = expansions.iter().filter(|r| !r["expanded"].is_null());
+        assert_eq!(ended.count(), 1, "{records:?}");
+        assert!(expansions
+            .iter()
+            .all(|r| r["sites"].as_u64() <= Some(8_192)));
+    }
 }
 
 /// An app that passes through every phase of the compiler. Its arm for another platform makes a
@@ -1065,11 +1075,36 @@ component Switch:
   state on = true
   view:
     text (on ? "on" : "off")
+component Asks:
+  resource badge = load() as shape Badge
+  view:
+    text badge.name
+component Sends:
+  mutation saved as shape Badge
+  action save:
+    send saved = load()
+  view:
+    text (pending(saved) ? "Saving" : "Save")
+component Ticks:
+  state n = 0
+  action add:
+    n = n + 1
+  task count mount:
+    every(1000, add)
+  view:
+    text n.toString()
+component Named:
+  derive target = localId("label")
+  view:
+    text "Label" id=target
+type Badge = {
+  name: string,
+}
 "#
 }
 
 /// A component in the children costs what its view costs written there, in a wrapper that forwards
-/// them too.
+/// them too. So does one that asks, sends, runs a task or names an element.
 #[test]
 fn settled_layouts_expand_a_component_in_their_children_once() {
     let first = |call: &str, label: &str| {
@@ -1091,6 +1126,10 @@ fn settled_layouts_expand_a_component_in_their_children_once() {
             "Label()",
             r#"Title(of="Label")"#,
             "Switch()",
+            "Asks()",
+            "Sends()",
+            "Ticks()",
+            "Named()",
         ] {
             assert_eq!(first(call, label), [797, 479], "{call} {label}");
         }
@@ -1144,9 +1183,10 @@ fn checking_a_settled_layout_agrees_with_publication() {
                     "Label()".into(),
                     format!(r#"Title(of="{text} {i}")"#),
                     "Switch()".into(),
+                    ["Sends()", "Named()"][next(2)].into(),
                     "Tabs(variant=\"full\", compact=false):\n            Label()".into(),
                 ];
-                source = source.replace(&format!(r#"text "{text} {i}""#), &label[next(5)]);
+                source = source.replace(&format!(r#"text "{text} {i}""#), &label[next(6)]);
             }
         }
         source += &buttons("", "")[buttons("", "").find("component Label").unwrap()..];

@@ -22,7 +22,7 @@ const cases = [
   '', 'Plain text', 'Two paragraphs\n\nSecond paragraph',
   '```\n<x-row-seed> & </script>\n```', '/*control.window-children*/', '__proto__',
 ];
-let work, browser, baker, serial = 0;
+let work, browser, serial = 0;
 
 beforeAll(async () => {
   work = mkdtempSync(join(tmpdir(), 'exact-row-markup-'));
@@ -44,35 +44,14 @@ function build(source, mode, data, liveMarkdown = false) {
   const app = join(work, `case-${serial++}`);
   mkdirSync(app);
   writeFileSync(join(app, 'app.contract'), source);
-  writeFileSync(join(app, 'app.json'), manifest);
-  let env = process.env;
-  if (data?.appRs !== undefined) {
-    writeFileSync(join(app, 'app.rs'), data.appRs);
-  } else if (data) {
-    const appJson = JSON.parse(manifest);
-    if (liveMarkdown) appJson.web_live_markdown = true;
-    appJson.rust = {module: {package: 'row-reader-data'}};
-    writeFileSync(join(app, 'app.json'), JSON.stringify(appJson));
-    mkdirSync(join(app, 'rust/src'), {recursive: true});
-    writeFileSync(join(app, 'rust/Cargo.toml'), `[package]
-name = "row-reader-data"
-version = "0.1.0"
-edition = "2021"
-[lib]
-crate-type = ["cdylib"]
-[dependencies]
-exact-logic-abi = {path = ${JSON.stringify(join(root, 'logic/abi'))}}
-exact-data-seam = {path = ${JSON.stringify(join(root, 'data/seam'))}}
-[workspace]
-`);
-    writeFileSync(join(app, 'rust/src/lib.rs'), data);
-    baker ??= process.env.EXACT_WEB_BAKE ?? tool(root, 'exact-web-bake');
-    env = {...env, EXACT_WEB_BAKE: baker};
-  }
+  const config = JSON.parse(manifest);
+  if (liveMarkdown) config.web_live_markdown = true;
+  writeFileSync(join(app, 'app.json'), JSON.stringify(config));
+  if (data) writeFileSync(join(app, 'app.rs'), data);
   const out = join(app, 'site');
   const result = Bun.spawnSync([cli, '--static-web', 'build', app, '--out', out, '--json',
     ...(mode === 'development' ? ['--dev'] : [])], {
-    cwd: root, env,
+    cwd: root,
   });
   return {out, result};
 }
@@ -154,35 +133,36 @@ const extraSecret = 'UNREAD_ROW_EXTRA_A101';
 const answerSecret = 'UNREAD_ANSWER_C30F';
 const title = 'Baked title';
 function answer(rows) {
-  return `use exact_data_seam::{DataError, DataSource, Value};
+  return `use exact_app::Error;
+use exact_types::{Block, Document};
+
+exact_app::export!(Reader: document);
+
+#[derive(Default)]
 struct Reader;
-impl DataSource for Reader {
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        match source {
-            "document" => answer(args, &[&["title", "blocks", "secret"], &["secret", "id", "source", "extra"]], || {
-                Value::record(vec![Value::str("${title}"), Value::list(vec![${rows.map((text, id) => `Value::record(vec![Value::str("${rowSecret}"), Value::Number(${id}.0), Value::str(${JSON.stringify(text)}), Value::str("${extraSecret}")])`).join(',')}]), Value::str("${answerSecret}")])
-            }),
-            other => Err(DataError::UnknownSource(other.into())),
-        }
+
+impl Reader {
+    async fn document(&self) -> Result<Document, Error> {
+        let rows = [${rows.map(text => JSON.stringify(text)).join(',')}];
+        Ok(Document {
+            title: "${title}".into(),
+            blocks: rows.into_iter().enumerate().map(|(id, text)| Block {
+                id: id as f64,
+                source: text.into(),
+                secret: "${rowSecret}".into(),
+                extra: "${extraSecret}".into(),
+            }).collect(),
+            secret: "${answerSecret}".into(),
+        })
     }
 }
-fn answer(args: &[Value], orders: &[&[&str]], get: impl FnOnce() -> Value) -> Result<Value, DataError> {
-    if !args.is_empty() {
-        return Err(DataError::BadArguments("expected no arguments".into()));
-    }
-    let orders = orders.iter().map(|fields| {
-        Value::list(fields.iter().copied().map(Value::str).collect())
-    }).collect();
-    Ok(Value::record(vec![Value::list(orders), get()]))
-}
-exact_logic_abi::export!(Reader, Reader, stateless);
 `;
 }
 function fixture(rows, {constant = false, live = false, count = 0, scroller = false,
   routed = false, tabs = false, titleReader = false, hasReader = true, viewport = false} = {}) {
   const ports = scroller ? 'scroll height=288' : 'column';
   const indent = routed ? '        ' : '      ';
-  const routes = !routed ? '' : tabs
+  const routes = !routed ? 'routes nav:\n  home "/" render=build\n' : tabs
     ? 'routes nav:\n  tab home "/" render=build:\n    detail "/detail" render=request\n  tab extra "/extra" render=build\n  notfound render=build\n'
     : 'routes nav:\n  home "/" render=build\n  detail "/detail" render=request\n  notfound render=build\n';
   return routes + shape + (viewport ? 'type Window = { width: number }\n' : '')
@@ -522,7 +502,7 @@ test('ordinary release emits the constant reader document with zero requests or 
 
 test('Duo Lab’s own document and its constant equivalent publish the same reader', async () => {
   const app = join(root, 'apps/duo-lab');
-  const data = {appRs: readFileSync(join(app, 'app.rs'), 'utf8')};
+  const data = readFileSync(join(app, 'app.rs'), 'utf8');
   const authored = readFileSync(join(app, 'app.contract'), 'utf8');
   const row = exactlyOne(authored.split('\n').filter(line =>
     line.trimStart().startsWith('text block.text markup="markdown"')), 'Duo Lab document row').trimStart();

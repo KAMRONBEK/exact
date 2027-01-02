@@ -78,22 +78,42 @@ fn classify(plan: &Plan) -> BTreeMap<usize, Part> {
         .filter(|b| is_prop(b, PropId::Id))
         .all(|b| crate::plan::literal_string(plan, b.expr).is_some_and(|s| !s.starts_with(HEADER)));
     let parent = |n: &NodesRow| crate::mode::parent(plan, n).map(|p| p.0 as usize);
+    // The places of `children` in a shared body have lists with one style and role.
+    let mut index = Default::default();
+    let mounts: exact_core_plan::Mounts<'_> = exact_core_plan::Mounts::new(plan, &mut index);
     let mut cards = BTreeMap::new();
     for (i, section) in plan.nodes.iter().enumerate() {
-        let Some(list) = parent(&section).filter(|&p| props::has_prop(plan, p, PropId::ListStyle))
-        else {
-            continue;
-        };
-        if props::has_prop(plan, list, PropId::Virtualized)
-            && crate::mode::style(plan, &section, StyleId::MarginTop)
-                .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none())
+        let own = parent(&section);
+        let supplied = if own.is_none() && section.arm.is_some() && !plan.component_slots.is_empty()
         {
-            parts.entry(i).or_default().auto_top = true;
+            mounts.ancestors_until(None, section.arm, None, |_, _, _| true)
+        } else {
+            Vec::new()
+        };
+        // Each arm has its own list, but the supplied card and its rows occur only once.
+        let mut grouped = false;
+        for list in own
+            .into_iter()
+            .chain(supplied.into_iter().map(|p| p.0 as usize))
+        {
+            if !props::has_prop(plan, list, PropId::ListStyle) {
+                continue;
+            }
+            if props::has_prop(plan, list, PropId::Virtualized)
+                && crate::mode::style(plan, &section, StyleId::MarginTop)
+                    .is_some_and(|b| crate::plan::scalar_literal(plan, b.expr).is_none())
+            {
+                parts.entry(i).or_default().auto_top = true;
+            }
+            match direct(plan, list, PropId::AccessibilityRole) {
+                Some("list") => parts.entry(list).or_default().role = Some("group"),
+                None => parts.entry(list).or_default().computed = true,
+                _ => continue,
+            }
+            grouped = true;
         }
-        match direct(plan, list, PropId::AccessibilityRole) {
-            Some("list") => parts.entry(list).or_default().role = Some("group"),
-            None => parts.entry(list).or_default().computed = true,
-            _ => continue,
+        if !grouped {
+            continue;
         }
         for &site in plan.children(Some(NodesId(i as u32)), section.arm).0 {
             if direct(plan, site, PropId::SemanticTag).is_none() {
@@ -207,6 +227,23 @@ fn header_id(plan: &Plan, id: usize) -> String {
     direct(plan, id, PropId::Id).map_or_else(|| format!("{HEADER}{id}"), str::to_owned)
 }
 
+/// Whether each call of a shared component mounts this header again. The compiler copies the
+/// calls where a header of a shared body is in a loop or has an `id` of its author.
+pub(crate) fn by_call(plan: &Plan, site: usize) -> bool {
+    let arm = plan.node(NodesId(site as u32)).arm;
+    (plan.arm_path(arm).last())
+        .is_some_and(|(outer, _)| plan.component_defs.iter().any(|def| def.arm == outer))
+}
+
+fn live_id(plan: &Plan, from: usize, id: usize) -> String {
+    let name = header_id(plan, id);
+    if by_call(plan, id) {
+        let name = crate::resource::quote(&format!("{name}@"));
+        return format!("{name}+encodeURIComponent(k)");
+    }
+    idref::instance_id(plan, from, id, &name)
+}
+
 impl Part {
     pub(crate) fn html(
         mut self,
@@ -246,7 +283,7 @@ impl Part {
         }
         if let Some((attr, id)) = self.label {
             let mut name = header_id(plan, id);
-            if idref::repeated_site(plan, id) {
+            if idref::repeated_site(plan, id) || by_call(plan, id) {
                 let header = if id == site {
                     node
                 } else {
@@ -273,7 +310,7 @@ impl Part {
             attrs.push("'data-auto-top':''".into());
         }
         if let Some((attr, id)) = self.label {
-            let value = idref::instance_id(plan, site, id, &header_id(plan, id));
+            let value = live_id(plan, site, id);
             attrs.push(format!("'{attr}':{value}"));
         }
     }
@@ -315,7 +352,7 @@ impl Part {
             let body = body.lines().map(str::trim).collect::<String>();
             format!("({body})({row})")
         } else if let Some(id) = self.optional_header {
-            let name = idref::instance_id(plan, site, id, &header_id(plan, id));
+            let name = live_id(plan, site, id);
             format!("(s=>{{const a=s.children,i=a[0].tag==='header'?1:0,c=a[i];\
                 a[i]={{...c,attrs:{{...c.attrs,'aria-labelledby':i?{name}:null}}}};return s}})({row})")
         } else if self.role == Some("list") && may_be_empty(plan, site) {

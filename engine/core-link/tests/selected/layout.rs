@@ -70,6 +70,29 @@ fn grid_insets_and_native_tables_are_selected_by_use() {
 }
 
 #[test]
+fn a_plain_parent_underline_links_the_line_flags_in_a_fixed_product() {
+    for (style, selected) in [("", false), (r#" text-decoration="underline""#, true)] {
+        let plan = contract::compile(&format!(
+            r#"component App:
+  view:
+    column{style} font-size=48:
+      text "Sale" font-size=20 text-decoration="underline"
+"#
+        ))
+        .unwrap();
+        let marker = exact_plan::code_links::DECORATION_INK;
+        for links in [
+            exact_core_link::emit_android(&plan),
+            exact_core_link::emit_uikit(&plan, false, false, true, true),
+            exact_core_link::emit_appkit(&plan, false, false, true, true),
+        ] {
+            assert_eq!(links.unwrap().contains(marker), selected, "{style}");
+        }
+        assert_eq!(exact_core_link::archive_code(&plan).links(marker), selected);
+    }
+}
+
+#[test]
 fn only_measurement_typography_selects_the_layout_payload() {
     for (property, attaches) in [
         ("", false),

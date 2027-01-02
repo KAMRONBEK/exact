@@ -1255,7 +1255,8 @@ fn prepare_use<'a>(
         Rc::new(Fill {
             unknown,
             local_ids,
-            draws: (!local_ids && ctx.repeats_fill(name)).then(Default::default),
+            draws: (ctx.repeats_fill(name) && (!local_ids || ctx.shares_work()))
+                .then(Default::default),
             expanded: Default::default(),
             nodes: default_nodes,
             named,

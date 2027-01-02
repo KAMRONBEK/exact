@@ -1,8 +1,16 @@
 // Step 5b web tests: streaming >16 MiB fetch replies, streaming uploads, OPFS file transfers,
-// method-override write safety & grant checks (Known Fault #2), background transfer refusal,
+// method-override write safety & grant checks (Known Fault #2), upload transfers,
 // and browser WebSocket round-trip & browser-limit refusals.
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
+import {
+  TRANSFER_START_UPLOAD,
+  TRANSFER_CANCEL,
+  TRANSFER_STATUS,
+  TRANSFER_FORGET,
+  TRANSFER_LIST,
+} from '../abi.mjs';
+import { createOpfsStore } from '../services.mjs';
 import { LibraryFailure, createWebNetService, start } from '../carrier.mjs';
 import {
   ROOT,
@@ -162,6 +170,27 @@ describe('Step 5b web streaming HTTP, OPFS files, method-override safety, and We
     }
   });
 
+  test('file uploads read only a granted handle, a live object URL or a private path', async () => {
+    const files = createOpfsStore();
+    const file = new File(['abcdef'], 'part.txt');
+    const url = URL.createObjectURL(file);
+    try {
+      for (const source of [file, {getFile: async () => file}, url]) {
+        expect(await (await files.openReadBlob(source, 1, 3)).text()).toBe('bcd');
+        expect(await (await files.openReadBlob(source, 4)).text()).toBe('ef');
+        expect(await (await files.openReadBlob(source, 6, 0)).text()).toBe('');
+        await expect(files.openReadBlob(source, 1, 6)).rejects.toThrow('remaining bytes');
+        await expect(files.openReadBlob(source, 0.5)).rejects.toThrow('whole number');
+      }
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+    await expect(files.openReadBlob(url)).rejects.toThrow('picked file');
+    for (const path of ['/etc/hosts', '../other', 'file:///other', 'https://denied.invalid/']) {
+      await expect(files.openReadBlob(path)).rejects.toThrow('private');
+    }
+  });
+
   test('Known Fault #2: GET with X-HTTP-Method-Override enforces method grants and counts as a write', async () => {
     const hitsBefore = serverHits;
     const readOnly = start(
@@ -209,7 +238,51 @@ describe('Step 5b web streaming HTTP, OPFS files, method-override safety, and We
     }
   });
 
-  test('refuses background HTTP transfers cleanly on the web', async () => {
+  test('a trap after a transfer can leave an upload on the server', async () => {
+    const carrier = start(mod, createWebNetService({ allowHttp: url => url.origin === baseUrl }));
+    const file = URL.createObjectURL(new File(['bytes'], 'clip'));
+    try {
+      const args = encodeArgs([text(`${baseUrl}/echo-upload`), text(file)]);
+      await expect(carrier.ask('uploadThenCrash', args)).rejects.toMatchObject({ unknown: true });
+    } finally {
+      URL.revokeObjectURL(file);
+      carrier.close();
+    }
+  });
+
+  test('only an admitted transfer can open a file and cancellation ends its read', async () => {
+    const replies = new Map();
+    const reads = [];
+    const net = createWebNetService({ allowHttp: url => url.origin === baseUrl })({
+      giveService(token, kind, reply) { replies.set(token.request, reply); },
+    }, {
+      openReadBlob(path, start, length, signal) {
+        reads.push(path);
+        return new Promise((_, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+        });
+      },
+    });
+    const op = async (request, action, url = baseUrl) => {
+      await net.transfer({ opening: 1, request }, {
+        action, transferId: 'clip', extra: ['PUT', url, [], 'clip.bin'],
+      });
+      return replies.get(request);
+    };
+    expect((await op(1, TRANSFER_START_UPLOAD, 'https://denied.invalid')).code).toBe('E_DENIED');
+    const pending = op(2, TRANSFER_START_UPLOAD);
+    expect((await op(3, TRANSFER_START_UPLOAD)).code).toBe('E_ALREADY_RUNNING');
+    expect((await op(4, TRANSFER_FORGET)).value).toBe(false);
+    expect((await op(5, TRANSFER_LIST)).value[0][4]).toBe('running');
+    expect((await op(6, TRANSFER_CANCEL)).value).toBe(true);
+    expect((await pending).code).toBe('E_CANCELLED');
+    expect((await op(7, TRANSFER_STATUS)).value.some[4]).toBe('cancelled');
+    expect((await op(8, TRANSFER_FORGET)).value).toBe(true);
+    expect((await op(9, TRANSFER_STATUS)).value).toBeNull();
+    expect(reads).toEqual(['clip.bin']);
+  });
+
+  test('refuses background HTTP downloads on the web', async () => {
     const carrier = start(
       mod,
       createWebNetService({

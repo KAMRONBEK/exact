@@ -560,7 +560,7 @@ component App:
 }
 
 #[test]
-fn verify_distinguishes_a_missing_data_crate_from_a_carrier_launch_failure() {
+fn verify_distinguishes_missing_app_code_from_a_carrier_launch_failure() {
     let dir = replay::Dir(replay::fresh().unwrap());
     std::fs::write(
         dir.0.join("app.contract"),
@@ -580,10 +580,9 @@ component App:
     let verify = |carrier| crate::verify(&dir.0, &Options::default(), carrier, None);
     let refused = verify(exact_session::built_carrier());
     let Err(crate::Refusal::NoApp(message)) = refused else {
-        panic!("expected an app refusal for the missing data crate, got {refused:?}");
+        panic!("expected an app refusal for the missing app code, got {refused:?}");
     };
-    let manifest = dir.0.join("data").join("Cargo.toml");
-    assert!(message.contains(manifest.to_string_lossy().as_ref()), "{message}");
+    assert!(message.contains("in app.rs beside app.contract"), "{message}");
 
     let refused = verify(std::sync::Arc::new(|app| {
         let missing = app.join("missing-carrier");

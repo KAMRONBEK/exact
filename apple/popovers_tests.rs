@@ -561,7 +561,7 @@ fn fixed_menus_share_the_scans_for_ids_and_openers() {
     let accepted = collect_menu_nodes(
         &mounts,
         |_, _| false,
-        &mut BTreeSet::new(),
+        &mut MenuFacts::default(),
         || visits.set(visits.get() + 1),
     );
     assert_eq!(accepted.len(), menus * 3);

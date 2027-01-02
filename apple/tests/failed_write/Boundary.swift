@@ -16,6 +16,10 @@ final class LentBytes {
   }
 }
 final class CarrierCall {
+  var kept = false
+  var destination = ""
+  var reader: UnsafeMutableRawPointer?
+  var headers: [(LentBytes, LentBytes)] = []
   var preparing: (() -> Void)?
   var released: (() -> Void)?
   deinit { released?() }
@@ -29,6 +33,7 @@ final class CarrierCall {
   }
 }
 final class CarrierAnswer {
+  var message = ""
   let kind: UInt32
   let status: UInt16
   init(kind: UInt32 = 0, status: UInt16 = 0) {
@@ -75,13 +80,13 @@ func exact_carrier_method(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int
 func exact_carrier_request_body(_ raw: UnsafeRawPointer, _ n: UnsafeMutablePointer<Int>)
   -> UnsafePointer<UInt8>?
 { call(raw).body.lend(n) }
-func exact_carrier_header_count(_ raw: UnsafeRawPointer) -> Int { 0 }
+func exact_carrier_header_count(_ raw: UnsafeRawPointer) -> Int { call(raw).headers.count }
 func exact_carrier_header_name(
   _ raw: UnsafeRawPointer, _ index: Int, _ n: UnsafeMutablePointer<Int>
-) -> UnsafePointer<UInt8>? { nil }
+) -> UnsafePointer<UInt8>? { call(raw).headers[index].0.lend(n) }
 func exact_carrier_header_value(
   _ raw: UnsafeRawPointer, _ index: Int, _ n: UnsafeMutablePointer<Int>
-) -> UnsafePointer<UInt8>? { nil }
+) -> UnsafePointer<UInt8>? { call(raw).headers[index].1.lend(n) }
 func exact_carrier_body_ceiling() -> Int { 1_048_576 }
 func exact_carrier_release(_ raw: UnsafeMutableRawPointer) {
   Unmanaged<CarrierCall>.fromOpaque(raw).release()
@@ -98,7 +103,9 @@ func exact_carrier_debug_free(_ raw: UnsafeMutablePointer<UInt8>, _ n: Int) { ra
 func exact_carrier_failure(_ message: UnsafePointer<CChar>, _ kind: UInt32)
   -> UnsafeMutableRawPointer?
 {
-  Unmanaged.passRetained(CarrierAnswer(kind: kind)).toOpaque()
+  let answer = CarrierAnswer(kind: kind)
+  answer.message = String(cString: message)
+  return Unmanaged.passRetained(answer).toOpaque()
 }
 func exact_carrier_response(_ status: UInt16) -> UnsafeMutableRawPointer? {
   Unmanaged.passRetained(CarrierAnswer(status: status)).toOpaque()

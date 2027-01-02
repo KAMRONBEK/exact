@@ -198,6 +198,77 @@ pub fn key_code(key: usize, l: isize) -> u16 {
     }
 }
 
+/// The name of a modifier key that is pressed alone, and the modifiers as the page reads them.
+///
+/// Windows sends AltGr as Control and then the right Alt, and its Control comes up first. Its
+/// characters come without either, so while the right Alt is down (`right_alt`) the page reads no
+/// modifier key with them. `graph` answers whether the keyboard's layout has an AltGr. Without one,
+/// the key is an Alt beside a held Control.
+#[cfg(feature = "forms")]
+pub fn modifier_key(
+    key: usize,
+    l: isize,
+    held: Held,
+    right_alt: bool,
+    graph: impl FnOnce() -> bool,
+) -> Option<(&'static str, Held)> {
+    let name = match key {
+        0x10 => "Shift",
+        0x11 => "Control",
+        0x12 => "Alt",
+        0x5b | 0x5c => "Meta",
+        _ => return None,
+    };
+    let right = key == 0x12 && l >> 24 & 1 != 0;
+    let control = held.control || key == 0x11;
+    if !((right || right_alt) && control && graph()) {
+        return Some((name, held));
+    }
+    let held = Held {
+        control: false,
+        alt: false,
+        ..held
+    };
+    Some((if right { "AltGraph" } else { name }, held))
+}
+
+/// The keys that the window wakes the app for.
+#[cfg(all(windows, feature = "forms"))]
+#[derive(Clone, Copy, Default)]
+pub(crate) struct Keys {
+    /// The app has an action for a key, so it hears a modifier alone.
+    modifiers: bool,
+    /// The app has a `keyup` action.
+    pub releases: bool,
+}
+
+#[cfg(all(windows, feature = "forms"))]
+impl Keys {
+    pub fn of(plan: &Plan) -> Self {
+        use exact_plan::EventKind::{Key, Keycapture, Keyup};
+        let has = |events: &[_]| plan.handlers.iter().any(|h| events.contains(&h.event));
+        Self {
+            modifiers: has(&[Key, Keycapture, Keyup]),
+            releases: has(&[Keyup]),
+        }
+    }
+}
+
+#[cfg(all(windows, feature = "forms"))]
+impl Targets {
+    /// [`modifier_key`] in an app that listens for keys. No other app is woken for one.
+    pub(crate) fn modifier(
+        &self,
+        key: usize,
+        l: isize,
+        held: Held,
+    ) -> Option<(&'static str, Held)> {
+        let heard = self.keys.modifiers;
+        let (right_alt, graph) = (crate::win32::keys::right_alt, crate::win32::keys::has_graph);
+        heard.then(|| modifier_key(key, l, held, right_alt(), graph))?
+    }
+}
+
 #[cfg(feature = "forms")]
 impl Message {
     /// Say which physical key was pressed, so that its release finds the element that heard it.

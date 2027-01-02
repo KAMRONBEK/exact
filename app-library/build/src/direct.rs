@@ -15,8 +15,8 @@ pub struct ExportDecl {
     pub app_type: Option<String>,
     pub sources: Vec<String>,
     pub direct: Vec<String>,
-    /// Exported Rust source methods whose trailing parameter is `Stream<T>` / `EveryStream<T>`.
-    pub stream_sources: BTreeMap<String, crate::ir::StreamSourceIr>,
+    /// A complete signature gives a sender or a single answer. Missing keys are unknown.
+    pub stream_sources: BTreeMap<String, Option<crate::ir::StreamSourceIr>>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -31,6 +31,14 @@ pub struct AppDirectSurface {
 }
 
 pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
+    rust_exports(text, None, &crate::host_target())
+}
+
+pub(crate) fn rust_exports(
+    text: &str,
+    app: Option<&Path>,
+    target: &str,
+) -> Result<ExportDecl, String> {
     const EXPORT: &str = "exact_app::export!(";
     const HELP: &str = "app.rs names its sources in a line that starts with exact_app::export!, such as exact_app::export!(Notes: notes, addNote);";
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -80,7 +88,8 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
         );
     }
     crate::rust_naming::check_source_methods(sources.iter().map(String::as_str))?;
-    let stream_sources = detect_rust_stream_sources(text, app_type.as_deref(), &sources);
+    let stream_sources =
+        crate::rust_streams::detect(text, app_type.as_deref(), &sources, app, target);
     Ok(ExportDecl {
         app_type,
         sources,
@@ -89,57 +98,7 @@ pub(crate) fn parse_export_header(text: &str) -> Result<ExportDecl, String> {
     })
 }
 
-/// Inspects `app.rs` inherent `impl` methods matching exported sources to detect trailing
-/// `Stream<T>` / `EveryStream<T>` parameters without requiring extra export macro syntax.
-fn detect_rust_stream_sources(
-    text: &str,
-    app_type: Option<&str>,
-    sources: &[String],
-) -> BTreeMap<String, crate::ir::StreamSourceIr> {
-    let mut found = BTreeMap::new();
-    let Some(app_ty) = app_type else { return found };
-    let Ok(file) = syn::parse_file(text) else {
-        return found;
-    };
-    let want_ident = app_ty.rsplit("::").next().unwrap_or(app_ty).trim();
-    let method_to_source: BTreeMap<String, &str> = sources
-        .iter()
-        .map(|s| (crate::rust_naming::field_name(s), s.as_str()))
-        .collect();
-    for item in &file.items {
-        let syn::Item::Impl(imp) = item else { continue };
-        if imp.trait_.is_some() {
-            continue;
-        }
-        let syn::Type::Path(tp) = imp.self_ty.as_ref() else {
-            continue;
-        };
-        let Some(seg) = tp.path.segments.last() else {
-            continue;
-        };
-        if seg.ident != want_ident {
-            continue;
-        }
-        for impl_item in &imp.items {
-            let syn::ImplItem::Fn(func) = impl_item else {
-                continue;
-            };
-            let fn_name = func.sig.ident.to_string();
-            let Some(&source_name) = method_to_source.get(&fn_name) else {
-                continue;
-            };
-            let Some(syn::FnArg::Typed(last_arg)) = func.sig.inputs.last() else {
-                continue;
-            };
-            if let Some(info) = classify_stream_param_type(&last_arg.ty) {
-                found.insert(source_name.to_owned(), info);
-            }
-        }
-    }
-    found
-}
-
-fn classify_stream_param_type(ty: &syn::Type) -> Option<crate::ir::StreamSourceIr> {
+pub(crate) fn classify_stream_param_type(ty: &syn::Type) -> Option<crate::ir::StreamSourceIr> {
     let syn::Type::Path(tp) = ty else { return None };
     let seg = tp.path.segments.last()?;
     let ident = seg.ident.to_string();
@@ -356,8 +315,14 @@ fn collect_contract_shapes(
         return Ok(Vec::new());
     }
     let text = fs::read_to_string(&canon).map_err(|e| format!("{}: {e}", canon.display()))?;
-    let file =
-        contract_syntax::parse(&text).map_err(|e| format!("{}: {}", canon.display(), e.message))?;
+    let refused = |e: &contract_syntax::SyntaxError| format!("{}: {}", canon.display(), e.message);
+    let mut file = contract_syntax::parse_source_partial_raw(&text, 0)
+        .map_err(|partial| partial.errors.first().map(refused).unwrap_or_default())?;
+    // These can name a source or a style of another file, which this one does not know.
+    file.components.clear();
+    file.styles.clear();
+    file.routes = None;
+    contract_syntax::normalize_merged(&mut file).map_err(|e| refused(&e))?;
     let mut shapes = file.shapes;
     let mut seen: BTreeSet<String> = shapes.iter().map(|s| s.name.clone()).collect();
     let parent = canon.parent().unwrap_or(root);
@@ -899,6 +864,88 @@ fn rows_row_ident(args: &syn::PathArguments) -> Option<String> {
 
 pub(crate) fn inspect_for_build(app: &Path, rs_text: &str) -> Result<AppDirectSurface, String> {
     inspect_sources_with_shapes(&contract_shapes(app)?, rs_text)
+}
+
+/// Top-level type declarations in comment- and string-free C++ or Swift.
+/// Keep the braces so method lookup can distinguish members from local functions.
+pub(crate) fn type_bodies(clean: &str) -> Vec<(&str, &str, &str)> {
+    let mut bodies = Vec::new();
+    let mut depth = 0usize;
+    let (mut start, mut open) = (0, 0);
+    for (i, c) in clean.match_indices(['{', '}', ';']) {
+        match c {
+            "{" => {
+                if depth == 0 {
+                    open = i;
+                }
+                depth += 1;
+            }
+            "}" if depth > 0 => {
+                depth -= 1;
+                if depth == 0 {
+                    let header = &clean[start..open];
+                    start = i + 1;
+                    let header = if let Some((_, args)) = header.rsplit_once("template") {
+                        args.split_once('>').map_or(header, |(_, tail)| tail)
+                    } else {
+                        header
+                    };
+                    let mut words = header
+                        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+                        .filter(|s| !s.is_empty());
+                    let Some(kind) = words.find(|w| {
+                        matches!(*w, "class" | "struct" | "extension" | "actor" | "namespace")
+                    }) else {
+                        continue;
+                    };
+                    if kind == "namespace" {
+                        let namespace = words.next().unwrap_or("");
+                        for (owner, base, body) in type_bodies(&clean[open + 1..i]) {
+                            if namespace.is_empty()
+                                || clean.contains(&format!("using {namespace}::{owner};"))
+                                || clean.contains(&format!("using namespace {namespace};"))
+                            {
+                                bodies.push((owner, base, body));
+                            }
+                        }
+                    } else if let Some(name) = words.next() {
+                        let after_name = &header
+                            [name.as_ptr() as usize - header.as_ptr() as usize + name.len()..];
+                        let base = if kind == "extension" {
+                            ""
+                        } else {
+                            base_type(after_name)
+                        };
+                        bodies.push((name, base, &clean[open..=i]));
+                    }
+                }
+            }
+            ";" if depth == 0 => start = i + 1,
+            _ => {}
+        }
+    }
+    bodies
+}
+
+// A generic constraint can contain a colon before the inheritance list.
+fn base_type(header: &str) -> &str {
+    let mut angles = 0usize;
+    for (at, ch) in header.char_indices() {
+        match ch {
+            '<' => angles += 1,
+            '>' => angles = angles.saturating_sub(1),
+            ':' if angles == 0 => {
+                return header[at + 1..]
+                    .split(['<', ','])
+                    .next()
+                    .and_then(|base| base.split_whitespace().last())
+                    .and_then(|base| base.rsplit('.').next())
+                    .unwrap_or("");
+            }
+            _ => {}
+        }
+    }
+    ""
 }
 
 #[cfg(test)]

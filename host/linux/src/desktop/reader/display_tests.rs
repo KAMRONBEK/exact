@@ -938,10 +938,21 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
             let last = opened.borrow().last().cloned().unwrap();
             assert_eq!(last, format!("https://example.invalid/{address}"));
         };
+        // A page moves the focus after the key has reached it.
+        let reaches = async |address: &str| {
+            let page = if address.starts_with('a') { a } else { b };
+            until(address, || page.view().has_focus()).await;
+            let active = match address.ends_with('1') {
+                true => "Number(document.activeElement.textContent == 'One')",
+                false => "Number(document.activeElement.textContent == 'Two')",
+            };
+            settles(page, active).await;
+            opens(address).await;
+        };
         before.grab_focus();
         for address in ["a/1", "a/2", "b/1", "b/2"] {
             key("Tab").await;
-            opens(address).await;
+            reaches(address).await;
         }
         key("Tab").await;
         until("the list after a document", || list.has_focus()).await;
@@ -958,10 +969,26 @@ fn seeded_the_keyboard_opens_the_links_of_a_document_without_scripts() {
         until("the list before it", || list.has_focus()).await;
         for address in ["b/2", "b/1", "a/2", "a/1"] {
             key("shift+Tab").await;
-            opens(address).await;
+            reaches(address).await;
         }
         key("shift+Tab").await;
         until("the start of the documents", || before.has_focus()).await;
+        // A page can get another key before it has answered a Tab that leaves it.
+        for address in ["a/1", "a/2", "b/1"] {
+            key("Tab").await;
+            reaches(address).await;
+        }
+        input(&window, None, &["key", "--delay", "0", "shift+Tab", "F8"]).await;
+        reaches("a/2").await;
+        // WebKit also moves the focus while Alt is down.
+        key("Tab").await;
+        reaches("b/1").await;
+        key("alt+shift+Tab").await;
+        reaches("a/2").await;
+        key("shift+Tab").await;
+        reaches("a/1").await;
+        key("shift+Tab").await;
+        until("the start again", || before.has_focus()).await;
         // A press on another page moves the focus there. The last Tab stays behind.
         key("Tab").await;
         until("the first document", || a.view().has_focus()).await;

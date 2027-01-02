@@ -1,5 +1,4 @@
-//! A Rust data source that keeps a file (LLP 1172.005 E20). This test binary is the app's carrier:
-//! re-run with `EXACT_TEST_FILES` set, its test `carrier` serves.
+//! App-private files belong to one test. The process carrier also enforces path grants.
 mod support;
 
 use exact_data_seam::{storage, Answer, DataError, DataSource, Outcome, Store, Value};
@@ -8,8 +7,26 @@ use std::sync::Arc;
 
 const NOTE: &str = "app:/data/note.txt";
 
-/// Answers with the note, then replaces it with the argument if there is one.
-struct Notes(Option<String>);
+const RUST: &str = r#"use exact_app::{files::private, Error};
+
+exact_app::export!(Notes: note);
+
+#[derive(Default)]
+struct Notes;
+
+impl Notes {
+    async fn note(&self, next: String) -> Result<String, Error> {
+        let previous = private::read_string("note.txt").await?;
+        if !next.is_empty() {
+            private::write("note.txt", next.as_bytes()).await?;
+        }
+        Ok(previous.unwrap_or_else(|| "none".into()))
+    }
+}
+"#;
+
+// Only the process carrier checks fs.read on app:/data paths.
+struct Notes;
 
 impl DataSource for Notes {
     fn query(&mut self, source: &str, _: &[Value]) -> Result<Value, DataError> {
@@ -17,38 +34,28 @@ impl DataSource for Notes {
     }
 
     fn answer(&mut self, _: &mut Store, _: &str, _: &[Value]) -> Result<Answer, DataError> {
-        self.0 = None;
-        let read = storage::request("fs.readFile", &[("path", NOTE)]);
-        Ok(Answer::Later(read))
+        Ok(Answer::Later(storage::request(
+            "fs.readFile",
+            &[("path", NOTE)],
+        )))
     }
 
     fn parse(
         &mut self,
         _: &mut Store,
         _: &str,
-        args: &[Value],
+        _: &[Value],
         outcome: Outcome,
     ) -> Result<Answer, DataError> {
-        if let Some(note) = &self.0 {
-            storage::response(outcome)?;
-            return Ok(Value::str(note).into());
-        }
-        let note = storage::file(outcome)?.unwrap_or_else(|| b"none".to_vec());
-        let note = String::from_utf8(note).unwrap();
-        let new = args[0].as_str().unwrap();
-        if new.is_empty() {
-            return Ok(Value::str(&note).into());
-        }
-        self.0 = Some(note);
-        let write = storage::request("fs.writeFile", &[("path", NOTE), ("text", new)]);
-        Ok(Answer::Later(write))
+        storage::file(outcome)?;
+        Ok(Value::str("read").into())
     }
 }
 
 #[test]
 fn carrier() {
     if std::env::var_os("EXACT_TEST_FILES").is_some() {
-        exact_engine_carrier::serve(Notes(None));
+        exact_engine_carrier::serve(Notes);
         std::process::exit(0);
     }
 }
@@ -73,7 +80,7 @@ const APP: &str = r#"component App:
           text "loading" testId="note"
 "#;
 
-fn passes(name: &str, grants: &str, steps: &str) {
+fn passes(name: &str, grants: Option<&str>, steps: &str) {
     let scratch = support::Scratch::new(name);
     let app = &scratch.0;
     let write = |name: &str, text: &str| {
@@ -86,19 +93,29 @@ fn passes(name: &str, grants: &str, steps: &str) {
         "app.json",
         r#"{"name":"Notes","app":{"id":"com.example.notes","name":"Notes"}}"#,
     );
-    write("data/Cargo.toml", "[package]\nname = \"notes\"\n");
-    write(
-        "data/src/lib.rs",
-        &format!("impl DataSource for Notes {{\n    fn grants(&self) -> &str {{\n        \"{grants}\"\n    }}\n}}\n"),
-    );
-    let carrying: exact_session::Carrying = Arc::new(|_| {
-        Ok(Box::new(|| {
-            let mut command = std::process::Command::new(std::env::current_exe().unwrap());
-            command.args(["carrier", "--exact", "--test-threads=1"]);
-            command.env("EXACT_TEST_FILES", "1");
-            command
-        }))
-    });
+    let carrying: exact_session::Carrying = if let Some(grants) = grants {
+        write("data/Cargo.toml", "[package]\nname = \"notes\"\n");
+        let source = format!(
+            r#"impl DataSource for Notes {{
+    fn grants(&self) -> &str {{
+        "{grants}"
+    }}
+}}
+"#
+        );
+        write("data/src/lib.rs", &source);
+        Arc::new(|_| {
+            Ok(Box::new(|| {
+                let mut command = std::process::Command::new(std::env::current_exe().unwrap());
+                command.args(["carrier", "--exact", "--test-threads=1"]);
+                command.env("EXACT_TEST_FILES", "1");
+                command
+            }))
+        })
+    } else {
+        write("app.rs", RUST);
+        exact_session::built_carrier()
+    };
     let source = format!("test \"the note\":\n{steps}");
     let tests = parse(app, &source, CompileMode::Authored).unwrap();
     let mode = CompileMode::Authored;
@@ -114,7 +131,7 @@ fn passes(name: &str, grants: &str, steps: &str) {
 fn a_query_answers_after_the_file_it_reads_and_writes() {
     passes(
         "files",
-        r"fs.read app:/data\nfs.write app:/data",
+        None,
         r#"  clock settle
   expect text "note" == "none"
   tap "keep"
@@ -128,7 +145,7 @@ fn a_query_answers_after_the_file_it_reads_and_writes() {
     // Each test starts with folders of its own.
     passes(
         "no-files",
-        "fs.read app:/data",
+        None,
         "  clock settle\n  expect text \"note\" == \"none\"\n",
     );
 }
@@ -137,7 +154,7 @@ fn a_query_answers_after_the_file_it_reads_and_writes() {
 fn a_file_outside_the_grants_fails_the_query_by_name() {
     passes(
         "ungranted-file",
-        "fs.write app:/data",
+        Some("fs.write app:/data"),
         "  clock settle\n  expect text \"note\" == \"note: fs.read app:/data/note.txt is not granted\"\n",
     );
 }

@@ -391,7 +391,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         #[cfg(exact_app_library)]
         for (capability, reply) in self.libraries.answers() {
             let verdict = door.deliver(&capability, reply);
-            if verdict == Verdict::ReplyRefused {
+            if verdict == Verdict::StaleGeneration {
                 self.stale += 1;
             }
         }
@@ -618,6 +618,7 @@ impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Shows> AccountO
         #[cfg(exact_app_library)]
         {
             self.libraries.follow(scope);
+            self.libraries.retain(|cap| door.module_admitted(cap));
             self.libraries.take(&mut calls, &mut self.requests);
         }
         #[cfg(feature = "app-sources")]

@@ -26,6 +26,7 @@ pub fn rank(id: &str, message: &str) -> u8 {
         | "lower-screen-by-state"
         | "lower-nested-button"
         | "lower-idle-button"
+        | "lower-decoration-unseen"
         | "lower-round-button-label"
         | "lower-dialog-role"
         | "lower-level-without-heading"

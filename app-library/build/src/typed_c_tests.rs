@@ -67,6 +67,11 @@ component App:
         values: vec!["featured".into(), "price-asc".into()],
         default: Some("featured".into()),
     });
+    plans.string_enums.push(crate::StringEnumDecl {
+        name: "Kind".into(),
+        values: ["", "Opened", "Empty"].map(String::from).into(),
+        default: None,
+    });
     plans.tagged_enums.push(crate::TaggedEnumDecl {
         name: "Draft".into(),
         variants: vec![

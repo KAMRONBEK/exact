@@ -263,6 +263,8 @@ pub(super) struct Native {
     /// None until the control first says whether it is expanded.
     expanded_state: Option<bool>,
     described: bool,
+    /// `aria-disabled`, here or on an element around it.
+    pub off: bool,
     /// What the player shows of its `visibility` hides it.
     pub unseen: bool,
     /// Whether the app hides it from a screen reader, from the first time that it does.
@@ -602,17 +604,16 @@ mod rows;
 mod selection;
 mod sets;
 mod spin;
+mod words;
 pub(super) mod yields;
 pub(super) use acting::{button, front};
 use content::replace_entry;
 pub(super) use content::{draw_input, mark_paint, replace_text};
 use crossing::watch_hover;
 pub(super) use fields::named;
-#[cfg(feature = "commands")]
-pub(super) use fields::target;
 #[cfg(feature = "context-menus")]
 pub(super) use fields::{around, name_around, node};
-pub(super) use fields::{editor, focused_node, keep_language, name_node, Editors};
+pub(super) use fields::{editor, focused_node, keep_language, name_node, target, Editors};
 use fields::{field_hints, field_state, FieldEdit};
 pub(super) use hollow::{concealed, hollow, hollowed, hollows, take_name};
 pub(super) use pressable::{marker, plain_caption, solid};
@@ -624,6 +625,9 @@ pub(super) use roles::structures;
 use roles::{role, standalone_image};
 pub(super) use rows::{plain as plain_row, Mounts};
 use selection::selection_keys;
+#[cfg(test)]
+pub(super) use words::word;
+pub(super) use words::{place_word, Word};
 pub(super) mod history;
 
 /// Whether the uniform renderer draws what this control shows.
@@ -1014,19 +1018,7 @@ impl Native {
         }
         if takes_focus(c) {
             mounts.focus_ring(&widget);
-            let click = gtk4::GestureClick::new();
-            click.set_propagation_phase(gtk4::PropagationPhase::Capture);
-            click.connect_pressed(|click, _, x, y| {
-                let Some(group) = click.widget() else { return };
-                let hit = group.pick(x, y, gtk4::PickFlags::DEFAULT);
-                // A selectable label reports focusable even when it cannot take focus.
-                let mut path = std::iter::successors(hit, WidgetExt::parent);
-                let owner = path.find(|w| w.can_focus() && w.is_focusable());
-                if owner.as_ref() == Some(&group) && group.gets_focus_on_click() {
-                    group.grab_focus();
-                }
-            });
-            widget.add_controller(click);
+            pressed::take_focus_on_click(&widget);
         }
         fields::name_node(&widget, target);
         if let Some(role) = role(c).filter(|_| fresh) {
@@ -1072,6 +1064,7 @@ impl Native {
             pressed_state: false,
             expanded_state: None,
             described: false,
+            off: false,
             unseen: false,
             unread: None,
             widget_facts: None,
@@ -1324,7 +1317,6 @@ impl Native {
         let selected = c.state & state::SELECTED != 0;
         let checked = c.state & state::CHECKED != 0;
         let pressed = c.state & state::PRESSED != 0;
-        let tri = |yes| if yes { Tri::True } else { Tri::False };
         if c.state & (state::EXPANDED | state::COLLAPSED) != 0 {
             if self.expanded_state.replace(true).is_none() && front.is::<Button>() {
                 disclosure::press_once(front);
@@ -1334,31 +1326,18 @@ impl Native {
             w.reset_state(gtk4::AccessibleState::Expanded);
             self.expanded_state = Some(false);
         }
-        match c.role {
-            Role::Tab | Role::Treeitem | Role::Option => {
-                w.update_state(&[State::Selected(Some(selected))])
-            }
-            Role::Row | Role::Gridcell if selected => {
-                w.update_state(&[State::Selected(Some(true))])
-            }
-            Role::Row | Role::Gridcell => w.reset_state(gtk4::AccessibleState::Selected),
-            Role::Radio | Role::Menuitemradio | Role::Menuitemcheckbox => {
-                w.update_state(&[State::Checked(tri(checked))])
-            }
-            Role::Checkbox | Role::Switch if roles::toggles(c) => {
-                w.update_state(&[State::Checked(tri(checked))])
-            }
-            _ if c.meta.toggle || pressed => {
-                self.pressed_state = true;
-                w.update_state(&[State::Pressed(tri(pressed))]);
-            }
-            _ if self.pressed_state => {
-                // An unpressed toggle still has a state. An ordinary button has none.
-                w.reset_state(gtk4::AccessibleState::Pressed);
-                self.pressed_state = false;
-            }
-            _ => {}
+        // GTK writes this state itself when the widget turns on or off.
+        let off = c.state & state::ARIADISABLED != 0;
+        if off || self.off {
+            spoken.update_state(&[State::Disabled(off || !c.enabled)]);
         }
+        self.off = off;
+        let role = match c.role {
+            // GTK's own widget says whether it is on.
+            Role::Checkbox | Role::Switch if !roles::toggles(c) => Role::None,
+            role => role,
+        };
+        roles::say_on(w, role, c.state, c.meta.toggle, &mut self.pressed_state);
         class(
             "suggested-action",
             selected || checked || pressed || prominent,

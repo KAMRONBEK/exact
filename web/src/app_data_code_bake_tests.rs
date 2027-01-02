@@ -124,7 +124,7 @@ impl ClockApp {
     write_app(
         &clock_app,
         SIMPLE_MANIFEST,
-        build_contract,
+        &build_contract.replace("component App", "  notfound render=build\ncomponent App"),
         Some(clock_rs),
         None,
     );
@@ -139,6 +139,10 @@ impl ClockApp {
     assert!(
         msg.contains("system clock") && msg.contains("SystemTime"),
         "expected clock refusal: {msg}"
+    );
+    assert!(
+        msg.contains("`/`, `notfound`. Write `render=client`"),
+        "{msg}"
     );
 
     // 5. render=build source that keeps state across calls is refused.

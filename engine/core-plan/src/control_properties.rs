@@ -20,6 +20,23 @@ pub fn text_size_limit(plan: &Plan) -> bool {
         .any(|b| b.is_style(vocab::StyleId::MaxTextSize))
 }
 
+/// A line that a parent draws can differ from its children's even without an explicit
+/// colour or offset. A leaf's plain underline stays with the font.
+pub fn underlines_children(plan: &Plan) -> bool {
+    plan.nodes
+        .iter()
+        .filter_map(|node| node.parent)
+        .chain(sites::mount_parents(plan))
+        .any(|id| {
+            node_bindings(plan, &plan.node(id)).any(|b| {
+                b.is_style(vocab::StyleId::TextDecorationLine)
+                    && any_word(plan, &b, |word| {
+                        word.split_ascii_whitespace().any(|s| s == "underline")
+                    })
+            })
+        })
+}
+
 /// Whether the label needs its own outline or decoration ink.
 pub fn decoration_ink(plan: &Plan) -> bool {
     use vocab::StyleId::{
@@ -30,7 +47,7 @@ pub fn decoration_ink(plan: &Plan) -> bool {
             b.style_id(),
             Some(TextDecorationColor | TextUnderlineOffset | TextStrokeWidth | TextStrokeColor)
         )
-    })
+    }) || underlines_children(plan)
 }
 
 /// Whether a slider limits selection independently of its track.

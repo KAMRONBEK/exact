@@ -455,8 +455,8 @@
         "closed-dialog-reachable"
       ],
       "infrastructure": false,
-      "find": "      #if ALERTS\n        return dialogues.row(id)?.commanded == 1\n      #else\n",
-      "replace": "      #if ALERTS\n        return dialogues.row(id)?.commanded == 1 && !seeded(\"closed-dialog-reachable\")\n      #else\n"
+      "find": "      #if ALERTS\n        return dialogues.row(id) != nil\n      #else\n",
+      "replace": "      #if ALERTS\n        return dialogues.row(id) != nil && !seeded(\"closed-dialog-reachable\")\n      #else\n"
     },
     {
       "file": "../accessibility/Accessibility.swift",

@@ -103,8 +103,8 @@ final class ControlMenuButton: UIButton {
     objc_getAssociatedObject(view, key) as? ControlMenuButton
   }
 
-  private weak var control: UIControl?
-  private weak var host: SessionView?
+  weak var control: UIControl?
+  weak var host: SessionView?
 
   override func contextMenuInteraction(
     _ interaction: UIContextMenuInteraction, configurationForMenuAtLocation location: CGPoint

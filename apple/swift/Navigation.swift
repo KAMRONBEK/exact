@@ -145,9 +145,9 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
       let nav =
         entry.column > 0 ? splitColumnNav(entry.outlet, entry.column) : navigation[entry.outlet]
       let page = controllers[entry.visit] ?? nav?.topViewController
-      // A freshly covered entry has no bounds until UIKit presents it.
-      let front = page?.navigationController?.topViewController?.viewIfLoaded
-      let guide = page?.view.bounds.isEmpty == true ? front ?? page?.view : page?.view
+      // A covered page keeps its previous safe area until UIKit shows it again.
+      let stack = page?.navigationController ?? (entry.modal_group == 0 ? nav : nil)
+      let guide = stack?.topViewController?.viewIfLoaded ?? page?.view
       return guide?.safeAreaLayoutGuide.layoutFrame ?? bounds
     #endif
   }
@@ -945,7 +945,7 @@ extension SessionView: UINavigationControllerDelegate, UISheetPresentationContro
         #if DEVELOPMENT && OBSERVATION
           if countCoverWork { operationWork["placed-outlets", default: 0] += 1 }
         #endif
-        var chrome = nav.navigationBar.frame.maxY + bottom
+        var chrome = (nav.isNavigationBarHidden ? 0 : nav.navigationBar.frame.maxY) + bottom
         #if VIEWPORT
           func readCover() -> Bool {
             #if DEVELOPMENT && OBSERVATION

@@ -728,19 +728,47 @@ fn uses_keychain_access_group(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
+const DIRS: [&str; 4] = [
+    "files::dirs(",
+    "Files.dirs(",
+    "EXACT_FILE_DIRS",
+    "files.dirs(",
+];
+
 fn uses_shared_app_group_dir(code: &[CodeText]) -> bool {
     code.iter().any(|code| {
-        let reads_dirs = [
-            "files::dirs(",
-            "Files.dirs(",
-            "EXACT_FILE_DIRS",
-            "files.dirs(",
-        ]
-        .iter()
-        .any(|name| has_code_pattern(&code.text, name));
-        let shared = code.text.contains(".shared") || code.text.contains("EXACT_FILE_DIRS_SHARED");
-        reads_dirs && shared
+        code.text.contains("EXACT_FILE_DIRS_SHARED")
+            || (code.text.match_indices(".shared"))
+                .any(|(at, field)| reads_shared_dir(&code.text, at, at + field.len()))
     })
+}
+
+/// Whether the field `shared` between `at` and `end` is one of the answer of `dirs()`, and not of
+/// a value of the app's own: it follows the call, a name that the call is assigned to, or `dirs`.
+fn reads_shared_dir(text: &str, at: usize, end: usize) -> bool {
+    if text[end..].starts_with(|c: char| c == '_' || c.is_alphanumeric()) {
+        return false;
+    }
+    let calls = |text: &str| DIRS.iter().any(|call| has_code_pattern(text, call));
+    let before = text[..at].trim_end();
+    if before
+        .rsplit([';', '{', '}', '='])
+        .next()
+        .is_some_and(calls)
+    {
+        return true;
+    }
+    let name = before
+        .trim_end_matches(['?', '!'])
+        .rsplit(|c: char| c != '_' && !c.is_alphanumeric())
+        .next()
+        .unwrap_or("");
+    let assigned = |part: &str| {
+        let sides: Vec<_> = part.split('=').collect();
+        let names = |side: &str| has_code_pattern(side.lines().last().unwrap_or(""), name);
+        (sides.windows(2)).any(|pair| names(pair[0]) && calls(pair[1]))
+    };
+    name.to_ascii_lowercase().ends_with("dirs") || text.split([';', '{', '}']).any(assigned)
 }
 
 fn has_background_grant(manifest: &serde_json::Value) -> bool {
@@ -771,25 +799,133 @@ fn has_non_empty_string(manifest: &serde_json::Value, pointer: &str) -> bool {
 /// Returns all `false` when no compiled app code exists or when it uses no host services (P9).
 pub fn services_need(app: &Path, manifest: &serde_json::Value) -> ServicesNeed {
     let code = compiled_code(app);
+    service_flags(app, manifest, &code, uses_streams_code(&code))
+}
+
+/// Only methods in the host dispatch plan open typed streams. Callback libraries
+/// open streams explicitly, so their own service calls still select the adapter.
+pub fn services_for_plan(
+    app: &Path,
+    manifest: &serde_json::Value,
+    plan: &exact_plan::Plan,
+    target: &str,
+) -> Result<ServicesNeed, String> {
+    let code = crate::code_text::compiled_code_for(app, target);
+    let (typed, fallback) = delivery(app, plan, target, &code)?;
+    let streams = typed.is_some()
+        || fallback
+        || code.iter().any(|file| {
+            matches!(
+                file.language,
+                Language::C | Language::Zig | Language::Laser | Language::Blood
+            ) && uses_streams_code(std::slice::from_ref(file))
+        });
+    Ok(service_flags(app, manifest, &code, streams))
+}
+
+/// Name the first typed stream the target dispatches. A callback source can
+/// choose to open a stream at run time, so its signature cannot answer this.
+pub fn active_stream<'a>(
+    app: &Path,
+    plan: &'a exact_plan::Plan,
+    target: &str,
+) -> Result<Option<&'a str>, String> {
+    Ok(delivery(
+        app,
+        plan,
+        target,
+        &crate::code_text::compiled_code_for(app, target),
+    )?
+    .0)
+}
+
+// Only a named sender justifies refusing an account collection. When lookup
+// fails, keep frame delivery for any stream operation in the library.
+fn delivery<'a>(
+    app: &Path,
+    plan: &'a exact_plan::Plan,
+    target: &str,
+    code: &[CodeText],
+) -> Result<(Option<&'a str>, bool), String> {
+    let mut fallback = false;
+    for (lang, path) in crate::detect_all(app)? {
+        let read =
+            || std::fs::read_to_string(&path).map_err(|e| format!("{}: {e}", path.display()));
+        let decl = match lang {
+            Language::Rust => crate::direct::rust_exports(&read()?, Some(app), target)?,
+            Language::Swift => crate::swift::swift_exports(app, target)?.0,
+            Language::Kotlin => crate::kotlin::kotlin_exports(app, target)?.0,
+            Language::Cpp => crate::direct_cpp::cpp_exports(app, target)?,
+            _ => continue,
+        };
+        for row in plan.app_sources() {
+            let name = plan.str(row.name);
+            if !decl.sources.iter().any(|s| s == name) {
+                continue;
+            }
+            match decl.stream_sources.get(name) {
+                Some(Some(_)) => return Ok((Some(name), true)),
+                Some(None) => continue,
+                None => {}
+            }
+            let method = match lang {
+                Language::Cpp => crate::codegen_cpp::cpp_ident(name),
+                Language::Rust => crate::rust_naming::field_name(name),
+                _ => name.to_owned(),
+            };
+            for file in code.iter().filter(|f| f.language == lang) {
+                fallback |= uses_streams_code(std::slice::from_ref(file));
+                for (i, _) in file.text.match_indices(&method) {
+                    if i > 0 && is_ident_byte(file.text.as_bytes()[i - 1]) {
+                        continue;
+                    }
+                    let Some(args) = file.text[i + method.len()..].trim_start().strip_prefix('(')
+                    else {
+                        continue;
+                    };
+                    let Some((args, _)) = args.split_once(')') else {
+                        continue;
+                    };
+                    if args
+                        .split(|c: char| !c.is_alphanumeric() && c != '_')
+                        .any(|word| matches!(word, "Stream" | "EveryStream"))
+                    {
+                        return Ok((Some(name), true));
+                    }
+                    // A C++ abbreviated template can accept the sender without naming it.
+                    fallback |= lang == Language::Cpp && has_code_pattern(args, "auto");
+                }
+            }
+        }
+    }
+    Ok((None, fallback))
+}
+
+fn service_flags(
+    app: &Path,
+    manifest: &serde_json::Value,
+    code: &[CodeText],
+    streams: bool,
+) -> ServicesNeed {
     if code.is_empty() {
         return ServicesNeed::default();
     }
     let background =
-        uses_background_api(&code) || exports_manifest_background_handler(app, manifest);
-    let packages = uses_packages_code(&code)
+        uses_background_api(code) || exports_manifest_background_handler(app, manifest);
+    let packages = uses_packages_code(code)
         || !crate::codegen_packages::scan_compiled_package_refs(app).is_empty();
     ServicesNeed {
-        timers: uses_timers_code(&code),
-        life: uses_life_code(&code),
-        secrets: uses_secrets_code(&code),
-        files: uses_files_code(&code),
+        timers: uses_timers_code(code),
+        life: uses_life_code(code),
+        secrets: uses_secrets_code(code),
+        files: uses_files_code(code),
         background,
         packages,
-        platform: uses_platform_code(&code),
-        streams: uses_streams_code(&code),
-        refresh: uses_refresh_code(&code),
-        sockets: uses_sockets_code(&code),
-        transfers: uses_background_transfer_code(&code),
+        platform: uses_platform_code(code),
+        streams,
+        refresh: uses_refresh_code(code),
+        sockets: uses_sockets_code(code),
+        transfers: uses_background_transfer_code(code),
     }
 }
 

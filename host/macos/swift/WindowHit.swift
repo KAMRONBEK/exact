@@ -38,6 +38,24 @@ extension NSView {
   }
 }
 
+/// Keeps the cursor as it is until a scroll under it ends or the pointer moves. AppKit would look for
+/// it at each step, in all views of the window.
+@MainActor final class MacRestingCursor {
+  private weak var window: NSWindow?
+  var rests: Bool { window != nil }
+
+  func rest(in next: NSWindow) {
+    guard !rests, next.areCursorRectsEnabled else { return }
+    next.disableCursorRects()
+    window = next
+  }
+
+  func wake() {
+    window?.enableCursorRects()
+    window = nil
+  }
+}
+
 @inline(__always) private func sidebarHitRoot<T>(_: T, _: NSPoint) -> NSView? { nil }
 
 extension SessionView {

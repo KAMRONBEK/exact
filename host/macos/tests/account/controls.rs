@@ -369,7 +369,7 @@ fn an_account_library_with_a_stream_has_no_window_worker() {
             "  resource label = title() as shape string\n  resource wall",
         )
         .replace(r#"text "Alerts""#, "text label");
-    fs::write(&entry, source).unwrap();
+    fs::write(&entry, &source).unwrap();
     fs::write(
         dir.join("app.cpp"),
         r#"#include "exact_types.hpp"
@@ -386,7 +386,8 @@ EXACT_EXPORT(Rooms, title, ticks);
     let presented = compile_presented_app(dir, None, true).unwrap();
     let mut config = MacosAppConfig::load(dir).unwrap();
     let manifest = contract::Manifest::read(dir).unwrap();
-    let selected = select_session(&presented, &mut config, true, dir, &manifest.json);
+    let selected = select_session(&presented, &mut config, true, dir, &manifest.json).unwrap();
+    assert!(!selected.archive_plan.app_services.streams);
     assert!(selected.account.is_some() && selected.archive_plan.app_code);
     assert!(!emit_links(&selected).0.contains("calls_pump_frame("));
     let sources = host_sources(&selected, dir, false);
@@ -394,6 +395,20 @@ EXACT_EXPORT(Rooms, title, ticks);
         .iter()
         .any(|p| p.ends_with("StreamFramePacer.swift")));
     assert!(!sources.iter().any(|p| p.ends_with("LibraryServices.swift")));
+
+    fs::write(
+        &entry,
+        source
+            .replace("title() as shape string", "ticks() as shape number")
+            .replace("text label", "text `${label}`"),
+    )
+    .unwrap();
+    let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
+    let why = crate::admit::admit_collection(&compiled).unwrap_err();
+    assert!(
+        why.contains("ticks") && why.contains("Return one value"),
+        "{why}"
+    );
 }
 
 #[test]

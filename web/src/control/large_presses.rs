@@ -31,7 +31,13 @@ pub(crate) struct Presses {
 }
 
 pub(crate) fn presses<'a>(plan: &'a Plan) -> &'a Presses {
-    plan.facts.early_presses.get_or_init(|| sort(plan))
+    // Selected arms change both the buttons and the arguments passed to them.
+    // A subset of timers can change which state is safe to read.
+    if plan.facts.route_arms.is_none() && plan.timers.is_whole() {
+        plan.facts.view.whole_presses.get_or_init(|| sort(plan))
+    } else {
+        plan.facts.early_presses.get_or_init(|| sort(plan))
+    }
 }
 
 /// What the presses of every page depend on, whatever its route shows.
@@ -58,6 +64,10 @@ impl Surroundings {
 }
 
 fn sort(plan: &Plan) -> Presses {
+    #[cfg(test)]
+    if plan.facts.route_arms.is_none() && plan.timers.is_whole() {
+        crate::census::record_visit(&plan.facts.publication_work.press_sorts);
+    }
     use EventKind::Press;
     let own;
     let Surroundings {

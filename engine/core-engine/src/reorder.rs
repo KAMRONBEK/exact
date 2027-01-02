@@ -294,7 +294,7 @@ fn naming_heading(
     (matches.next().is_none() && role == Some(exact_scene::Role::Heading as u32)).then_some(target)
 }
 
-fn named(row: &TextNode, id: &str) -> bool {
+pub(super) fn named(row: &TextNode, id: &str) -> bool {
     row.properties
         .string(StringProperty::Id)
         .is_some_and(|s| s == id)
@@ -384,13 +384,48 @@ fn tiles<'a>(
         .collect()
 }
 
+/// The list that the handle at `slot` moves a row of, if the handle is enabled.
+fn handle(reader: &ReaderProjection, slot: SlotId) -> Option<String> {
+    let row = reader.get(slot)?;
+    let list = carried_str(&row.properties, PropId::ReorderFor)?;
+    let enabled = row.properties.flag(PropId::AccessibilityDisabled as u16) != Some(true);
+    (enabled && slot_live(reader, slot)).then(|| list.into())
+}
+
+/// The enabled handle that holds `slot`, and the `id` of its list.
+#[cfg(exact_engine_development)]
+pub(super) fn enabled_grip(reader: &ReaderProjection, slot: SlotId) -> Option<(SlotId, String)> {
+    let grip = reader.ancestor(slot, |at| handle(reader, at).is_some())?;
+    Some((grip, handle(reader, grip)?))
+}
+
+/// The rows of the list `id` that can move, in order, each with its key.
+#[cfg(exact_engine_development)]
+pub(super) fn rows(
+    core: &exact_core_plan::paint::Reader<'_>,
+    reader: &ReaderProjection,
+    list: SlotId,
+    declaration: u32,
+    id: &str,
+) -> Option<Vec<(SlotId, String)>> {
+    let owned = |(row, key): (SlotId, &str)| (row, key.into());
+    if TILE_REORDER && core.tile_reorder(declaration) {
+        return Some(tiles(core, reader, list)?.into_iter().map(owned).collect());
+    }
+    if SECTION_REORDER && core.section_reorder(declaration) {
+        let rows = section_rows(core, reader, list, id)?;
+        return Some(rows.iter().map(|row| owned((row.row, row.key))).collect());
+    }
+    let keyed = |row| {
+        let key = carried_str(&reader.get(row)?.properties, PropId::ListItemKey)?;
+        Some((row, key.strip_prefix("s:")?.into()))
+    };
+    Some(children(reader, list).filter_map(keyed).collect())
+}
+
 /// Whether an enabled handle of the list `id` is at `row` or inside it.
 fn has_handle(reader: &ReaderProjection, row: SlotId, id: &str) -> bool {
-    let handle = reader.get(row).is_some_and(|r| {
-        carried_str(&r.properties, PropId::ReorderFor).as_deref() == Some(id)
-            && r.properties.flag(PropId::AccessibilityDisabled as u16) != Some(true)
-    });
-    handle && slot_live(reader, row)
+    handle(reader, row).as_deref() == Some(id)
         || children(reader, row).any(|child| has_handle(reader, child, id))
 }
 

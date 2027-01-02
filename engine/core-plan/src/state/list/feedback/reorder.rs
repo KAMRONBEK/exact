@@ -56,6 +56,13 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         None
     }
 
+    /// The identity of the row after this one in a windowed list, mounted or not.
+    #[cfg(not(exact_core_product))]
+    pub fn list_row_after(&self, id: SlotId, item: &str) -> Option<String> {
+        let index = self.list(id)?.index.borrow();
+        Some(index.key(index.position(item)? + 1)?.to_owned())
+    }
+
     /// Hold the scroll position when the next edit moves these rows, as the drop showed it.
     pub fn list_remember_reorder_drop(&mut self, id: SlotId, rows: BTreeSet<String>) {
         if const { SELECT & crate::WINDOWS == 0 } {

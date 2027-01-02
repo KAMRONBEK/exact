@@ -436,54 +436,29 @@ fn collect_rust_modules(
     let Some(dir) = file.parent() else {
         return Ok(());
     };
-    let is_root_file = file
-        .file_name()
-        .and_then(|n| n.to_str())
-        .is_some_and(|n| n == "app.rs" || n == "mod.rs");
-    let stem = file.file_stem().and_then(|s| s.to_str()).unwrap_or("");
-    let sub_dir = if is_root_file {
-        dir.to_path_buf()
-    } else {
-        dir.join(stem)
-    };
-    for item in parsed.items {
-        let syn::Item::Mod(m) = item else {
-            continue;
-        };
-        if m.content.is_some() {
-            continue;
-        }
-        let explicit = m.attrs.iter().find_map(|attr| {
-            if !attr.path().is_ident("path") {
-                return None;
-            }
-            let syn::Meta::NameValue(nv) = &attr.meta else {
-                return None;
-            };
-            let syn::Expr::Lit(syn::ExprLit {
-                lit: syn::Lit::Str(s),
-                ..
-            }) = &nv.value
-            else {
-                return None;
-            };
-            Some(s.value())
-        });
-        let name = m.ident.to_string();
-        let candidate = if let Some(rel) = explicit {
-            let p = dir.join(&rel);
-            p.is_file().then_some(p)
-        } else {
-            [
-                sub_dir.join(format!("{name}.rs")),
-                sub_dir.join(&name).join("mod.rs"),
-            ]
-            .into_iter()
-            .find(|p| p.is_file())
-        };
-        if let Some(child) = candidate {
-            let canon = child.canonicalize().unwrap_or(child);
-            collect_rust_modules(app_root, &canon, out)?;
+    collect_children(
+        &parsed.items,
+        &crate::rust_streams::module_dir(file),
+        dir,
+        app_root,
+        out,
+    )
+}
+
+fn collect_children(
+    items: &[syn::Item],
+    dir: &Path,
+    paths: &Path,
+    app_root: &Path,
+    out: &mut BTreeMap<String, Vec<u8>>,
+) -> Result<(), String> {
+    for item in items {
+        let syn::Item::Mod(m) = item else { continue };
+        if let Some((_, children)) = &m.content {
+            let inner = dir.join(m.ident.to_string());
+            collect_children(children, &inner, &inner, app_root, out)?;
+        } else if let Some(child) = crate::rust_streams::module_path(m, dir, paths) {
+            collect_rust_modules(app_root, &child, out)?;
         }
     }
     Ok(())

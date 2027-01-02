@@ -44,6 +44,8 @@ pub(crate) struct Reading<'l> {
     pub(crate) cx: &'l LowerCx,
     pub(crate) result: &'l Result<(Plan, Option<Sites>), Vec<LowerError>>,
     pub(crate) text_styles: &'l TextStyles,
+    /// The list steps of the plan in `result`.
+    pub(crate) estimates: crate::termination::Estimates,
     /// Whether the caller takes warnings.
     pub(crate) warns: bool,
     /// The app's files, if they are checked.
@@ -79,7 +81,7 @@ impl Reading<'_> {
             let shared = checked.expanded.shared_calls();
             extra.extend(crate::var_tokens::fallback_warnings(fallbacks, shared));
             warnings = warnings::with_text_styles(cx, checked, self.text_styles, extra);
-            crate::termination::append_warnings(result, checked, &mut warnings);
+            crate::termination::append_warnings(result, checked, &self.estimates, &mut warnings);
         }
         Findings {
             assets,

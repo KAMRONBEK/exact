@@ -610,3 +610,43 @@ component Sample(fg: string):
     assert_eq!(colors, ["#123", "#456"]);
     assert!(js.is_empty(), "{js}");
 }
+
+#[test]
+fn a_shared_style_keeps_the_known_result_of_a_long_test() {
+    let sum = (0..40)
+        .map(|i| format!("n * {i}"))
+        .collect::<Vec<_>>()
+        .join(" + ");
+    let source = format!(
+        "component App:\n  view:\n    column:\n      Tab(n=1)\n      Tab(n=2)\ncomponent Tab(n: number):\n  derive big = ({sum} > 9) ? false : false\n  view:\n    view width=(big ? 120 : (big ? 120 : 80))\n"
+    );
+    let compiled = contract::compile_at_tier(&source, contract::ComponentTier::Frames).unwrap();
+    let plan = Plan::new(&compiled);
+    let width = plan.bindings.iter().last().unwrap().expr;
+    let scope = Scope::in_body(&plan, Some(plan.component_defs[0].arm)).typed_choices();
+    for probe in [false, true] {
+        let mut scope = scope.clone();
+        scope.shares_fns = !probe;
+        scope.validate_only = probe;
+        let mut found = Vec::new();
+        let (js, _) = crate::expr::finite(&plan, width, &scope, &mut |value| {
+            found.push(value.clone());
+            Ok(String::new())
+        })
+        .unwrap();
+        assert_eq!(found, [Value::Number(80.)], "{js}");
+    }
+}
+
+#[test]
+fn a_style_can_exhaust_its_budget_across_two_direct_reads() {
+    let source = "component App:\n  state n = 1\n  derive a = n > 0\n  derive b = n < 2\n  view:\n    view width=(a && b ? 120 : 80)\n";
+    let plan = contract::compile(source).unwrap();
+    let plan = Plan::new(&plan);
+    let width = plan.bindings.iter().last().unwrap().expr;
+    let message = crate::expr::finite_eval::name_derives(&plan, [0, 1], EXHAUSTED.into());
+    assert_eq!(
+        crate::expr::alternative_path(&plan, width, &message).as_deref(),
+        Some("`a` with `b`")
+    );
+}

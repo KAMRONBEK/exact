@@ -490,6 +490,9 @@ impl Editor {
         {
             return Ok(true);
         }
+        if down && !composing && self.answer.get().is_none() {
+            self.modifier(port, control, msg, sample)?;
+        }
         let at = control.store().caret_offset();
         if !chord && control.key(&window, &key)? {
             // An arrow can leave the part of a tall field that the page shows.
@@ -522,6 +525,34 @@ impl Editor {
         }
         port.post_field(message)?;
         Ok(true)
+    }
+
+    /// Tell the page of a modifier key pressed alone. The editor and its text service get it too. A
+    /// password field tells the page of no key that it uses, and Shift types its capitals.
+    unsafe fn modifier(
+        &self,
+        port: &Port,
+        control: &Control,
+        msg: &super::MSG,
+        held: crate::Held,
+    ) -> Result<()> {
+        let Some((name, held)) = port.targets.modifier(msg.wParam, msg.lParam, held) else {
+            return Ok(());
+        };
+        if control.is_private() {
+            return Ok(());
+        }
+        control.finish_input(&Window { port, editor: self })?;
+        let repeat = msg.lParam & (1 << 30) != 0;
+        #[cfg_attr(not(feature = "copy-text"), allow(unused_mut))]
+        let mut message = (port.targets)
+            .field_key(control.id, name, held, repeat)
+            .with_key(crate::key_code(msg.wParam, msg.lParam));
+        #[cfg(feature = "copy-text")]
+        if !repeat {
+            message.press = Some(port.targets.copies.lock().unwrap().interval());
+        }
+        port.post_field(message)
     }
 
     /// The message for a key that the editor leaves to the page, which may have heard it already.
@@ -763,9 +794,13 @@ impl Editor {
         if ours && GetFocus() != open.control.hwnd {
             let _ = SetFocus(Some(open.control.hwnd));
         }
-        let click = self.click.get();
-        if let Some(at) = click.filter(|&at| open.active.borrow().takes(at)) {
+        // A field can also have the focus for another reason, and be at that place later.
+        let pressed = open.active.borrow().pressed;
+        let click = pressed.filter(|_| self.click.get() == pressed);
+        if click.is_some() {
             self.click.take();
+        }
+        if let Some(at) = click.filter(|&at| open.active.borrow().takes(at)) {
             #[cfg(feature = "pointers")]
             self.repeats.set(true);
             open.press(at);

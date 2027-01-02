@@ -1311,12 +1311,16 @@ impl TreeNode {
     }
 }
 
-/// A style with its two overflow axes computed together. One already so stays shared.
+/// A style with its two overflow axes computed together, and no `position` on a `display: contents`
+/// box: there is no box to place (CSS Display 3 §2.5). One already so stays shared.
 fn computed(style: impl Into<alloc::rc::Rc<BoxStyle>>) -> alloc::rc::Rc<BoxStyle> {
     let mut style: alloc::rc::Rc<BoxStyle> = style.into();
     let overflow = Overflow::computed_pair(style.overflow);
     if overflow != style.overflow {
         alloc::rc::Rc::make_mut(&mut style).overflow = overflow;
+    }
+    if style.display == Display::Contents && style.position != Position::Static {
+        alloc::rc::Rc::make_mut(&mut style).position = Position::Static;
     }
     style
 }

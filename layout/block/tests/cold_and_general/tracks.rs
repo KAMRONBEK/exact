@@ -1007,3 +1007,72 @@ fn a_row_that_fits_a_percentage_does_not_stretch() {
     let boxes = [&around[..], &[[0., 0., 40., 80.]]].concat();
     assert_boxes(page(vec![fit()], vec![tall]), &boxes);
 }
+
+/// An item that is aligned in its column is as wide as its content, as the buttons in a header are.
+/// Its content is at least as wide as its longest word, in a narrower column too.
+#[test]
+fn an_aligned_grid_item_with_children_fits_its_content_on_the_fast_path() {
+    use implicit_column::{assert_cold_with_flex, box_of};
+    let share = GridTrackSize::MinMax(Box::new((
+        GridTrackSize::Length(px(0.)),
+        GridTrackSize::Fr(1.),
+    )));
+    let header = |width, left: BoxStyle, kids: Vec<Node>, height: Option<f32>| {
+        let mut grid = style(Display::Grid);
+        grid.size[0] = px(width);
+        grid.grid.columns = vec![share.clone(), share.clone()].into();
+        if let Some(height) = height {
+            grid.grid.rows = vec![GridTrackSize::Length(px(height))].into();
+        }
+        let mut buttons = justify(style(Display::Flex), AlignSelf::End);
+        buttons.gap[0] = px(8.);
+        let buttons = node(buttons, vec![box_of(24., 24.), box_of(24., 24.)]);
+        node(grid, vec![node(left, kids), buttons])
+    };
+    for display in [Display::Block, Display::Flex, Display::Grid] {
+        for height in [None, Some(40.)] {
+            let row = height.unwrap_or(24.);
+            let left = justify(style(display), AlignSelf::Center);
+            let root = header(320., left, vec![box_of(30., 10.)], height);
+            assert_cold_with_flex(&root);
+            let boxes = [
+                [0., 0., 320., row],
+                [65., 0., 30., row],
+                [0., 0., 30., 10.],
+                [264., 0., 56., row],
+                [0., 0., 24., 24.],
+                [32., 0., 24., 24.],
+            ];
+            assert_boxes(root, &boxes);
+        }
+    }
+    for (width, x, fitted, height) in [(320., 0., 160., 32.), (60., -10., 40., 80.)] {
+        let left = justify(style(Display::Block), AlignSelf::End);
+        let root = header(width, left, vec![text(style(Display::Block))], None);
+        assert_cold_with_flex(&root);
+        let boxes = [
+            [0., 0., width, height],
+            [x, 0., fitted, height],
+            [0., 0., fitted, height],
+            [width - 56., 0., 56., height],
+            [0., 0., 24., 24.],
+            [32., 0., 24., 24.],
+        ];
+        assert_boxes(root, &boxes);
+    }
+}
+
+/// A minimum or a padding with a percentage in it is smaller here than the same one without a basis.
+#[test]
+fn an_aligned_grid_item_resolves_its_percentages_in_its_column() {
+    let less = calculations(&mut CalcTable::default())[1];
+    let item = |edit: fn(&mut BoxStyle, LengthValue)| {
+        let mut item = justify(style(Display::Block), AlignSelf::Start);
+        edit(&mut item, less);
+        let item = node(item, vec![implicit_column::box_of(10., 10.)]);
+        node(columns(Display::Grid, &[160., 160.]), vec![item])
+    };
+    let boxes = |x, width| [[0., 0., 320., 10.], [0., 0., width, 10.], [x, 0., 10., 10.]];
+    assert_boxes(item(|s, less| s.min_size[0] = less), &boxes(0., 14.));
+    assert_boxes(item(|s, less| s.padding[3] = less), &boxes(14., 24.));
+}

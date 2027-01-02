@@ -2790,8 +2790,8 @@ name = "HTTP/1.1 full-duplex on native hosts"
 reason = "Native hosts support full-duplex request and response streaming on HTTP/2 and HTTP/1.1 servers that answer while reading; HTTP/1.1 streaming uploads with unknown length use chunked transfer encoding."
 
 [[capability.limit]]
-name = "OPFS paths on the web"
-reason = "File uploads and downloads on the web read and write OPFS private files directly rather than native filesystem paths."
+name = "Browser file access"
+reason = "Downloads write private OPFS files. Uploads read relative OPFS paths, picked files or live blob URLs."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose streaming request bodies or direct file HTTP transfers." }
@@ -2903,8 +2903,8 @@ name = "Background uploads are at-least-once"
 reason = "If the process or device stops after the server received a background upload and before the host records the reply, the system daemon or journal may send the upload again; attach an Idempotency-Key header to make background uploads safe to retry."
 
 [[capability.limit]]
-name = "Refused on the web"
-reason = "Browsers terminate page fetch transfers when a tab closes; background transfers are refused on the web."
+name = "Page lifetime on the web"
+reason = "Upload transfers wait for the reply and keep records only for the page session. The browser can stop fetch when the tab closes. Background downloads require a native host."
 
 [capability.cells.ts]
 hostless = { status = "gap", date = "2026-12-30", reason = "Ordinary app.ts does not expose background HTTP transfers." }
@@ -2922,7 +2922,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2932,7 +2932,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2942,7 +2942,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2952,7 +2952,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2962,7 +2962,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "refused", sentence = "Laser S ccbb448 requires a POSIX Python environment (`fcntl`, `os.fork`) and cannot compile on Windows; remove app.lsr or use app.rs, app.c, app.cpp, app.zig, app.blood, or app.ts on Windows." }
 
@@ -2972,7 +2972,7 @@ macos = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_
 ios = { status = "works", tests = ["apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "refused", sentence = "Blood 0.0.28 does not support Android targets; remove app.blood or use app.rs, app.c, app.cpp, app.zig, app.lsr, or app.kt on Android." }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2982,7 +2982,7 @@ macos = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.
 ios = { status = "works", tests = ["app-library/swift/fixture/tests/swift_5bc.rs::swift_5b_websocket_http_stream_upload_file_and_transfer", "apple/src/library_http_tests.rs::live_url_session_streaming_backpressure_full_duplex_files_and_background_transfers"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["android/tool/src/app_code.rs::swift_android_all_suite_apps_and_mixed_c_build", "android/hybrid/tests/swift_phone_check_emulator.rs::swift_standalone_release_phone_check_and_net_rules_on_android_emulator"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_swift_builds_stages_runtime_and_runs_sources_tables_direct", "host/linux/src/library_http/tests.rs::live_desktop_streaming_uploads_files_and_background_transfers"] }
 
@@ -2992,7 +2992,7 @@ macos = { status = "works", tests = ["app-library/build/src/kotlin_native_tests.
 ios = { status = "works", tests = ["apple/tool/tests/kotlin_phone_check_simulator.rs::kotlin_standalone_release_phone_check_on_ios_simulator", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 watchos = { status = "works", tests = ["apple/tool/src/build/watch_services_tests.rs::watch_suite"] }
 android = { status = "works", tests = ["app-library/kotlin/fixture/tests/kotlin_5bc.rs::kotlin_5b_websocket_http_stream_upload_file_and_transfer", "android/hybrid/tests/jvm/library_http.rs::library_http_pool_verifies_reuse_redirects_writes_and_timeouts"] }
-web = { status = "refused", sentence = "A web page cannot continue an HTTP transfer after the tab closes; stream the transfer while the page is open or run it on a native host." }
+web = { status = "works", tests = ["web/tests/rust-upload-browser.test.mjs::compiled HTTP obeys cache policy, upload redirects and origin grants"] }
 linux = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 windows = { status = "works", tests = ["app-library/build/tests/desktop_swift_kotlin.rs::desktop_kotlin_builds_and_runs_sources_tables_direct", "app-library/kotlin/fixture/tests/kotlin_native_net_rules.rs::kotlin_native_follows_all_12_net_rules"] }
 

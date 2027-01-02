@@ -525,3 +525,51 @@ fn descending_text_uses_exact_bytes_and_keeps_primary_ties_ascending() {
         assert_eq!(visible(&window), [row("z", "a\0z"), second]);
     }
 }
+
+/// The two browser writers in web/tests/local-store.test.mjs have disjoint keys.
+/// Any interleaving must give this same ordered run.
+#[test]
+fn browser_writer_schedule() {
+    let dirs = Directories::default();
+    let collections = [ordered(&[Projection {
+        field: 9,
+        descending: true,
+    }])];
+    let catalog = Descriptor {
+        sources: &[],
+        collections: &collections,
+    };
+    let mut port =
+        Engine::new_origin_selected(&catalog, store(&dirs), APP, NAME, ProjectedOrigin::LINKS)
+            .unwrap();
+    let mut head = OriginPort::open(&mut port, APP, NAME).unwrap();
+    let mut seed = 1218u32;
+    let mut draw = || {
+        seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+        seed as usize
+    };
+    let mut model = std::collections::BTreeMap::new();
+    for _ in 0..500 {
+        let tab = draw() >> 31;
+        let id = 2 * (draw() % 48) + tab;
+        let stamp = draw() % 19;
+        let point = if stamp == 0 {
+            model.remove(&id);
+            Write::Remove(key(&format!("{id:05}")))
+        } else {
+            model.insert(id, stamp);
+            Write::Put(note(id, stamp))
+        };
+        head = committed(port.edit(input(head.seq + 1, head, vec![point])));
+    }
+    let mut rows: Vec<_> = model.into_iter().collect();
+    rows.sort_by_key(|&(id, stamp)| (std::cmp::Reverse(stamp), id));
+    let expected: Vec<_> = rows
+        .into_iter()
+        .map(|(id, stamp)| note(id, stamp))
+        .collect();
+    assert_eq!(
+        visible(&port.read(&Cut::Low, false, 128).unwrap()),
+        expected
+    );
+}

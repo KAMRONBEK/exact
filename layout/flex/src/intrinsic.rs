@@ -700,13 +700,17 @@ fn bounded_item_widths(
     ])
 }
 
-/// Whether the ratio of an item can count for its content width. That of an item without children or
-/// a size does not in a row without a height, where its width is that of its text and edges, unless
-/// the edges above and below it make it wider.
+/// Whether the ratio of an item can count for its content width in a way that only the general solver
+/// knows. That of an image seldom does. That of an item without children or a size does not in a row
+/// without a height, where its width is that of its text and edges, unless the edges above and below
+/// it make it wider.
 #[cold]
 #[inline(never)]
 fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool {
     let [row, s] = [container, item].map(|node| tree.style(node));
+    if s.leaf_sizing.is_replaced() {
+        return s.has_odd_ratio();
+    }
     let in_row = !row.flex_direction.is_column();
     // Beside another basis than its own width, the ratio's minimum counts.
     if !s.uses_ratio() && (!in_row || s.flex_basis.is_auto()) {
@@ -715,7 +719,6 @@ fn reads_ratio(tree: &dyn LayoutTree, container: NodeKey, item: NodeKey) -> bool
     let info = tree.node_info(item);
     let only_edges = info.children.is_empty()
         && !info.has_leaf
-        && !s.leaf_sizing.is_replaced()
         && s.size == [LengthValue::Auto; 2]
         && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
         && (s.flex_basis.is_auto() || s.flex_basis.is_percentage())
@@ -1004,7 +1007,12 @@ fn simple_flex_intrinsic(
                         resolve_border_axis(cs.size[1], basis, cs.box_sizing, edges, calc)?;
                     let known = [None, height.map(|height| height - edges)];
                     let [width, _] = measure_image(cs, src.as_ref(), known, [cedges, edges])?;
-                    MinMaxSizes::fixed(clamp_c(width + cedges))
+                    let border = clamp_c(width + cedges);
+                    // The ratio takes a natural width that a limit changes back from its height.
+                    if height.is_none() && border != width + cedges && cs.uses_ratio() {
+                        return None;
+                    }
+                    MinMaxSizes::fixed(border)
                 } else {
                     let (src, memos) = (src.as_ref(), &mut *cold.leaf_memos);
                     // A column is as narrow as its widest minimum: a text no wider than those

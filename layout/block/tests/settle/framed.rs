@@ -152,3 +152,12 @@ fn a_root_left_to_the_general_solver_has_nothing_that_waits() {
     }
     assert_edit_holds(&mut job, root, inner[0], 220);
 }
+
+#[test]
+fn a_later_handoff_preserves_the_first_rows_run() {
+    let (mut job, root, inner) = columns(&[1., 0.25]);
+    turn(&mut job, root, 120);
+    assert_eq!(width_of(&job, inner[0]), px(60));
+    assert_eq!(width_of(&job, inner[1]), px(15));
+    assert_edit_holds(&mut job, root, inner[0], 120);
+}

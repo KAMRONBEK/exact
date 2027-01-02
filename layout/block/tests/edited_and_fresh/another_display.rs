@@ -19,7 +19,8 @@ fn scene(panel: BoxStyle) -> Node {
 /// both ask for it in the same words.
 #[test]
 fn a_box_with_another_display_and_position_has_the_width_of_its_new_content() {
-    let kinds = [Display::Block, Display::Flex, Display::Grid, Display::None];
+    use Display::{Block, Contents, Flex, Grid, None};
+    let kinds = [Block, Flex, Grid, Contents, None];
     let panels: Vec<_> = (kinds.iter())
         .flat_map(|&display| {
             [Position::Static, Position::Absolute].map(|position| BoxStyle {

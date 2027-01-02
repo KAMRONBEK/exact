@@ -595,7 +595,7 @@ impl List {
             } else {
                 [false; 2]
             },
-            section_space: crate::lists::cells::section_spacing(program.program, parent),
+            section_space: crate::lists::cells::section_spacing(program.program, site.region),
             site,
             options,
             #[cfg(all(target_os = "ios", exact_list_selection))]

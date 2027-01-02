@@ -71,6 +71,7 @@ mod served_tests;
 mod set_places_tests;
 mod settle;
 mod styled;
+pub use styled::header_origins;
 
 /// Adapt a plain [`Platform`] text measurer to [`StyledPlatform`] for [`CoreEngine`].
 pub struct PlainPlatform(pub Box<dyn Platform>);
@@ -598,28 +599,6 @@ impl Collecting {
                 }
             })
         })
-    }
-
-    /// Read a committed root slot value by name.
-    pub fn slot(&self, name: &str) -> Option<&Value> {
-        self.engine.slot_by_name(name)
-    }
-
-    /// Read a committed root derive value by name.
-    pub fn derive(&self, name: &str) -> Option<&Value> {
-        self.engine.derive_by_name(name)
-    }
-
-    /// Read a settled scalar resource value by name.
-    pub fn resource(&self, name: &str) -> Option<&Value> {
-        self.engine.resource_by_name(name)
-    }
-
-    /// Format a sealed secret handle for `name` using this engine's account seal.
-    pub fn sealed_handle(&self, name: &str) -> Option<String> {
-        self.engine
-            .account_seal()
-            .map(|seal| format!("\u{1}{seal}{name}\u{1}"))
     }
 
     /// Return the next armed timer deadline `(at_ms, tolerance_ms)` if any.
@@ -1340,6 +1319,20 @@ impl Engine for Collecting {
 
     fn take_work(&mut self) -> Vec<Work<Capability>> {
         let work = self.engine.take_work().into_iter();
+        // The handle stays the same when the Keychain value changes. Neither
+        // a cached answer nor an in-flight GET may stand in for another lookup.
+        #[cfg(any(test, feature = "local-headers"))]
+        let work = work.map(|mut work| {
+            if work.cacheable
+                && work
+                    .headers
+                    .iter()
+                    .any(|(_, value)| value.contains('\u{1}'))
+            {
+                work.cacheable = false;
+            }
+            work
+        });
         work.map(wrap_work(|cap, _| Capability::Engine(cap)))
             .chain(
                 self.take_source_work()

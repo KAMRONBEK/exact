@@ -126,9 +126,9 @@ than the beta still needs that reason answered.
   (`app.rs`, `app.c`, `app.swift`, `app.kt`): `exact dev` rebuilds the library and restarts the app
   process at the same screen state, and `exact test` loads the native library directly. In-process
   native `dylib` patching is not built. Whole-instance save-carrying reload for Rust games remains
-  on the game track (`LLP 1183.009`, `LLP 1229`). The legacy `rust.module.package` data-crate seam
-  stays only where Canvas 2D drawing (`export_draw!`), Linux and Windows desktop live queries, or
-  secret/file-range queries not yet in `app-library/tables/capabilities.toml` still require it.
+  on the game track (`LLP 1183.009`, `LLP 1229`). The data-crate protocol remains for Canvas 2D
+  drawers, resident iOS calls and tests of process isolation, grant checks and file uploads.
+  Standalone data crates migrate to `app.rs` (LLP 1279.000 D8).
 
 ## Authoring and verification
 

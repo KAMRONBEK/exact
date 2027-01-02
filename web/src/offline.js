@@ -88,8 +88,21 @@ function collect(answer, file) {
       if (done) return stream.close();
       const start = at, end = at += value.length;
       stream.enqueue(value);
-      if (all.spans.some(([from, to]) => from <= start && end <= to)) return;
-      all.chunks.push([start, value]);
+      // A seek can overlap several earlier reads. Copy just the gaps so a
+      // one-byte extension does not keep the entire response buffer alive.
+      let next = start;
+      function save(until) {
+        const whole = next === start && until === end && value.buffer.byteLength === value.length;
+        all.chunks.push([next, whole ? value : value.slice(next - start, until - start)]);
+      }
+      for (const [left, right] of all.spans) {
+        if (left <= start && end <= right) return;
+        if (left >= end) break;
+        if (left > next) save(left);
+        next = Math.max(next, right);
+        if (next >= end) break;
+      }
+      if (next < end) save(end);
       all.spans = [...all.spans, [start, end]].sort(([a], [b]) => a - b).reduce((spans, [from, to]) => {
         const last = spans.at(-1);
         if (last?.[1] >= from) last[1] = Math.max(last[1], to);
@@ -98,12 +111,7 @@ function collect(answer, file) {
       }, []);
       if (all.spans[0][0] || all.spans[0][1] < all.size) return;
       partial.delete(file);
-      let filled = 0;
-      const bytes = all.chunks.sort(([a], [b]) => a - b).map(([start, value]) => {
-        const rest = value.subarray(Math.max(0, filled - start));
-        filled = Math.max(filled, start + value.length);
-        return rest;
-      });
+      const bytes = all.chunks.sort(([a], [b]) => a - b).map(([, value]) => value);
       const headers = new Headers(answer.headers);
       headers.delete('content-range');
       headers.set('content-length', size);

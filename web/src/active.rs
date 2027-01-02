@@ -1158,7 +1158,9 @@ pub(crate) fn handler_roots(plan: &Plan, include: impl Fn(EventKind) -> bool) ->
 pub(crate) fn writable<'a>(plan: &'a Plan) -> &'a BTreeSet<u32> {
     plan.facts.writable.get_or_init(|| {
         let actions = action_roots(plan, |_, arm| plan.baked_path(arm));
-        stores(plan, actions, false)
+        let mut result = stores(plan, actions, false);
+        result.extend(crate::local_collection::writable(plan));
+        result
     })
 }
 

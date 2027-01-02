@@ -70,6 +70,7 @@ mod focus;
 mod font_pieces;
 mod list_hint;
 mod list_window;
+mod local_collection;
 mod uniform;
 #[doc(hidden)]
 pub use exact_session_host::edit_timing;
@@ -559,12 +560,13 @@ fn prepare_inner(
     if decodes
         || plan.has_pictures()
         || modules::pastes_pictures(&plan)
+        || modules::resizes_pictures(&plan)
         || modules::shows_picked(&plan)
     {
         collected.head_sources.pictures();
     }
-    if commands::selected(&plan).model_send {
-        // A file that the page made has a `blob:` URL.
+    if commands::selected(&plan).model_send || modules::reads_pictures(&plan) {
+        // The page reads files that it made or a person gave it by their `blob:` URLs.
         collected.head_sources.connect(&["blob:".into()]);
     }
     world::link_host_records(&mut plan, standalone && snapshot.is_none());

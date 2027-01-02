@@ -1197,9 +1197,7 @@ fn reply_callbacks(
     Ok(callbacks)
 }
 
-/// Emit `const sources=[...],resources=[...],mutations=[...` tables, applying
-/// sibling-mutation hoisting on eligible cold `tx_split` documents.
-/// Returns `true` if any resource uses reply sources.
+/// Emit the request tables and report whether a resource uses reply sources.
 pub(crate) fn emit_source_tables(
     plan: &Plan,
     development: bool,
@@ -1210,6 +1208,8 @@ pub(crate) fn emit_source_tables(
     direct: bool,
 ) -> Result<bool, String> {
     let route = hoist_mutations_eligible(plan, development).then(|| route_requests(plan));
+    let selected = route.as_ref().map(|r| &r.mutations);
+    js.push_str(&crate::resource::sources::readers(plan, selected));
     let mut reply_source = false;
     let mut sources_js = String::from("const sources=[");
     for (index, f) in plan.fetches.iter().enumerate() {
@@ -1273,10 +1273,7 @@ pub(crate) fn emit_source_tables(
             let slot = reached
                 .binary_search(&row.slot.0)
                 .map_err(|_| "mutation slot")?;
-            if route
-                .as_ref()
-                .is_some_and(|r| !r.mutations.contains(&mutation_id))
-            {
+            if selected.is_some_and(|ids| !ids.contains(&mutation_id)) {
                 mutation_rows.push(format!(
                     "{{get value(){{return s{slot}}},set value(v){{s{slot}=v}},pending:false,failure:null,active:[],then:null,due:Infinity}}"
                 ));

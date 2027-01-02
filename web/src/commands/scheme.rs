@@ -10,15 +10,13 @@ pub(crate) struct SchemeCookie {
     pub path: Option<String>,
 }
 
-pub(crate) fn scheme_path(plan: &Plan) -> Result<Option<String>, String> {
+pub(crate) fn route_prefix(plan: &Plan) -> Option<String> {
     let mut patterns = plan
         .routes
         .iter()
         .filter(|row| !row.notfound)
         .map(|row| plan.str(row.pattern).split('/').skip(1));
-    let Some(first) = patterns.next() else {
-        return Ok(None);
-    };
+    let first = patterns.next()?;
     let mut prefix = first
         .take_while(|segment| !segment.is_empty() && !segment.starts_with(':'))
         .collect::<Vec<_>>();
@@ -31,7 +29,13 @@ pub(crate) fn scheme_path(plan: &Plan) -> Result<Option<String>, String> {
             .count();
         prefix.truncate(shared);
     }
-    let path = exact_route::canonical(&format!("/{}", prefix.join("/")));
+    Some(exact_route::canonical(&format!("/{}", prefix.join("/"))))
+}
+
+pub(crate) fn scheme_path(plan: &Plan) -> Result<Option<String>, String> {
+    let Some(path) = route_prefix(plan) else {
+        return Ok(None);
+    };
     if path.contains(';') {
         return Err("setScheme needs an app base path without a cookie attribute delimiter".into());
     }

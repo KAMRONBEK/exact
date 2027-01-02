@@ -3,20 +3,16 @@ use crate::{child::Journal, urls::Projection};
 use exact_core_engine::{Compiled, CoreEngine};
 use std::time::Instant;
 
-#[path = "../tests/apps/call-data/src/lib.rs"]
-mod call_data;
-
 #[test]
 #[ignore = "hourly: seeds the app-call restore probe"]
 fn hourly_seeded_retired_app_call_landing_is_reported() {
-    let app = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps/call-stale");
-    let mut data = exact_engine_carrier::Adapter(call_data::Data);
-    let answer = move |source: &str, args: &[u8]| data.answer(source, args);
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/apps/call-stale");
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    exact_session::copy_app(&fixture, app).unwrap();
     let options =
         Options { depth: 1, seed: Some(Seed::ResultRedirectsRetiredCall), ..Options::default() };
-    let receipt =
-        crate::verify(&app, &options, exact_session::built_carrier(), Some(Box::new(answer)))
-            .unwrap();
+    let receipt = crate::verify(app, &options, exact_session::built_carrier(), None).unwrap();
     let claim = serde_json::to_value(receipt.claim(Fact::SingleResults)).unwrap();
     assert_eq!(claim["verdict"], "unknown", "{claim}");
     let detail = claim["detail"].as_str().unwrap();

@@ -236,25 +236,13 @@ pub(crate) fn render_kotlin_generated(
     plans: &ContractPlans,
     is_jvm: bool,
 ) -> Result<(String, String, ir::AppIr), String> {
-    let kt_path = app.join(Language::Kotlin.file_name());
-    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
-    let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
     let shapes = direct::contract_shapes(app)?;
     let target = if is_jvm {
         "aarch64-linux-android"
     } else {
         "wasm32-unknown-unknown"
     };
-    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
-    let sources = collect_kotlin_sources(app, &kt_path, &cfg)?;
-    let mut combined = text;
-    for extra in sources.iter().skip(1) {
-        if let Ok(s) = fs::read_to_string(extra) {
-            combined.push('\n');
-            combined.push_str(&s);
-        }
-    }
-    direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
+    let (decl, combined) = kotlin_exports(app, target)?;
     let direct_surface = direct_kotlin::inspect_kotlin_direct(&combined, &decl, &shapes)?;
     let app_ir = ir::build(plans, &decl, &direct_surface)?;
     let types_src = codegen_kotlin::render_kotlin_types(&app_ir, is_jvm);
@@ -1429,4 +1417,24 @@ impl Drop for KotlinDevCompiler {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+pub(crate) fn kotlin_exports(
+    app: &Path,
+    target: &str,
+) -> Result<(direct::ExportDecl, String), String> {
+    let kt_path = app.join(Language::Kotlin.file_name());
+    let text = fs::read_to_string(&kt_path).map_err(|e| format!("{}: {e}", kt_path.display()))?;
+    let mut decl = direct_kotlin::parse_kotlin_export_header(&text)?;
+    let cfg = kotlin_maven::load_kotlin_config(app, target)?;
+    let sources = collect_kotlin_sources(app, &kt_path, &cfg)?;
+    let mut combined = text;
+    for extra in sources.iter().skip(1) {
+        if let Ok(s) = fs::read_to_string(extra) {
+            combined.push('\n');
+            combined.push_str(&s);
+        }
+    }
+    direct_kotlin::detect_kotlin_stream_sources(&combined, &mut decl);
+    Ok((decl, combined))
 }

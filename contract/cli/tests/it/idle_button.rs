@@ -61,3 +61,15 @@ fn a_grip_that_moves_its_row_is_not_named() {
         assert_eq!(idle, warned, "{grip}");
     }
 }
+
+#[test]
+fn a_command_without_its_target_is_named_inside_the_dialog_too() {
+    let dialog = |close: &str| {
+        format!("button \"Ask\" commandfor=\"ask\" command=\"show-modal\"\ndialog id=\"ask\" aria-label=\"Remove?\":\n  button \"Cancel\" {close}")
+    };
+    assert_eq!(named(&dialog("command=\"close\"")), 1);
+    assert_eq!(named(&dialog("press=go command=\"close\"")), 1);
+    assert_eq!(named(&dialog("commandfor=\"ask\" command=\"close\"")), 0);
+    let (_, warnings) = contract::compile_warned(&app(&dialog("command=\"close\"")));
+    assert!(warnings[0].message.contains("Add `commandfor`"));
+}

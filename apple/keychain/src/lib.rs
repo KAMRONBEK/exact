@@ -19,7 +19,7 @@ mod unlocks;
 #[cfg(all(target_vendor = "apple", feature = "native-services"))]
 pub use enclave::SecureEnclaveKeyStore;
 pub use guard::{Accessible, Guard, Protection, Unlock};
-pub use kept::{kept_service, KeptStore};
+pub use kept::{kept_service, HeaderReader, KeptStore};
 #[cfg(unix)]
 pub use lease::keep_readable_with;
 pub use lease::{

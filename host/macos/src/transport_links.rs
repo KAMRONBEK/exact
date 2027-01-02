@@ -11,6 +11,17 @@ pub(super) fn emit_transport_and_clock_links(
         header.push_str(&declarations);
         swift.push_str(&aliases);
     }
+    if selected.archive_plan.origin_requests && !selected.header_origins.is_empty() {
+        header.push_str("bool exact_origin_kept_write(void *, const void *);\n");
+        header.push_str("const uint8_t *exact_origin_header_seal(void *, size_t *);\n");
+        header.push_str("void *exact_header_open(const char *);\nconst uint8_t *exact_header_read(void *, const char *, size_t *);\nvoid exact_header_close(void *);\n");
+        swift.push_str(include_str!("../../../apple/transport/HeaderSecrets.swift"));
+        swift.push_str("\nfunc headerOrigins() -> [(String, String)] { [\n");
+        for (name, origin) in &selected.header_origins {
+            swift.push_str(&format!("  ({name:?}, {origin:?}),\n"));
+        }
+        swift.push_str("] }\n");
+    }
     let worker = |call| optional(selected.worker_engine, call);
     let pictures = optional(selected.source_pictures, "linkSourcePictures(host, th)");
     let attach = worker("WorkerSessionHost.attach(to: host, session: session)");

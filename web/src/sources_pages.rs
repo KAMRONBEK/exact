@@ -98,6 +98,7 @@ pub(crate) fn row(plan: &Plan, page: &exact_plan::ResourcePagesRow) -> Checked<S
         true,
         super::app_reply(plan, row),
         super::Marks::of(plan, plan.str(row.source)),
+        false,
     )?;
     let decode = format!("pageDecoder((v,charge,text)=>{decode})");
     Ok(format!(

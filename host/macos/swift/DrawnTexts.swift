@@ -9,7 +9,7 @@ import AppKit
 /// to assistive technology is offered again with the views.
 private let plainTables: UInt64 = [
   SceneTable.text, .label, .authored, .font, .site, .paint, .paintorder, .textcolour, .cliprect,
-  .heading, .textstyle, .glyphlines, .lineargradient, .borderpattern, .fieldinsets,
+  .heading, .textstyle, .glyphlines, .lineargradient, .borderpattern, .fieldinsets, .textselection,
 ].reduce(0) { $0 | macTableBit($1) }
 
 /// The bit of a table in a node's mask. The last bit stands for every table from 63 on, so none of them

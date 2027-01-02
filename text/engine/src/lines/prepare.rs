@@ -275,6 +275,20 @@ impl Prepared {
         let cluster_starts = crate::grapheme::GraphemeBounds::for_flow(&flow, work).await;
         let mut itemization =
             itemize::itemize_steps(&flow, styles, &merged, &cluster_starts, shaper, work).await?;
+        // The closing edge of a kept space stands beside it in either direction.
+        let edges: &[Item] = if flow.has_paint_positions && !merged.levels.is_empty() {
+            &flow.edges
+        } else {
+            &[]
+        };
+        for edge in edges {
+            charge!(work);
+            let i = flow.index(edge.bytes.start).saturating_sub(1);
+            if flow.cells[i].is_closing_edge() {
+                merged.levels[i] = merged.levels[i - 1];
+                merged.original[i] = merged.original[i - 1];
+            }
+        }
         // Emergency wrapping can emit a break at every grapheme. Reserve
         // once so one more keystroke cannot double the restart table.
         let emerg_cap = (!scheduled
@@ -584,6 +598,7 @@ impl Prepared {
         let mut trim_end_identity = true;
         let mut all_at_base = resolved_default_base <= 1;
         let mut follows_space = false;
+        let mut place_follows_space = false;
         // In plain ASCII text the prefix is the sum of the glyphs' advances.
         let sums = inline_trims
             && flow.is_ascii()
@@ -677,7 +692,9 @@ impl Prepared {
             if !inline_trims {
                 let trailing = whitespace::phase_two(styles[c_style].white_space);
                 let space = matches!(c.ch(), ' ' | '\t');
-                let after_space = follows_space && (c.is_empty_inline() || c.is_forced_break());
+                let after_space = follows_space && (c.is_empty_inline() || c.is_forced_break())
+                    || place_follows_space && c.is_forced_break();
+                place_follows_space = c.is_place() && (follows_space || place_follows_space);
                 let after_place =
                     trim_end[i] != 0 && flow.cells[trim_end[i] as usize - 1].is_place();
                 let starts_hanging = space

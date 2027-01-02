@@ -717,18 +717,64 @@ fn is_const_derive(plan: &Plan, id: usize) -> bool {
     is_const
 }
 
-/// Say in the refusal which derives hold the alternatives that used up the budget.
+fn derive_name(plan: &Plan, id: u32) -> String {
+    // The compiler adds `#n` to the name in a copy of a component.
+    let name = plan.str(plan.derives[id as usize].name);
+    let name = name.split('#').next().unwrap();
+    let name = name.strip_prefix("@argument:").unwrap_or(name);
+    format!("`{name}`")
+}
+
+fn reads<'a>(plan: &'a Plan<'_>, code: Code) -> impl Iterator<Item = u32> + 'a {
+    instructions(plan.code(code))
+        .flatten()
+        .filter(|op| op.op == Opcode::LoadDerive)
+        .map(|op| op.args[0] as u32)
+}
+
+/// Find a shortest chain of reads, visiting a shared body at most once.
+pub(crate) fn alternative_path(plan: &Plan, code: Code, message: &str) -> Option<String> {
+    let suffix = alternatives::EXHAUSTED.strip_prefix("this expression")?;
+    let target = message.strip_suffix(suffix)?;
+    // Only name_reads combines names, and all of them are direct reads.
+    if target.contains(" with ") {
+        return Some(target.to_owned());
+    }
+    let mut parents = HashMap::new();
+    let mut queue = std::collections::VecDeque::from([(code, None)]);
+    while let Some((body, parent)) = queue.pop_front() {
+        for id in reads(plan, body) {
+            if parents.contains_key(&id) {
+                continue;
+            }
+            parents.insert(id, parent);
+            if derive_name(plan, id) == target {
+                let mut path = vec![target.to_owned()];
+                let mut next = parent;
+                while let Some(from) = next {
+                    path.push(derive_name(plan, from));
+                    next = parents[&from];
+                }
+                path.reverse();
+                if path.len() > 3 {
+                    path.truncate(2);
+                    path.push(format!("… → {target}"));
+                }
+                return Some(path.join(" → "));
+            }
+            queue.push_back((plan.derives[id as usize].body, Some(id)));
+        }
+    }
+    None
+}
+
 pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why: String) -> String {
     if why != alternatives::EXHAUSTED {
         return why;
     }
     let mut names = Vec::new();
     for id in ids {
-        // The compiler adds `#n` to the name in a copy of a component.
-        let name = plan.str(plan.derives[id as usize].name);
-        let name = name.split('#').next().unwrap();
-        let name = name.strip_prefix("@argument:").unwrap_or(name);
-        let name = format!("`{name}`");
+        let name = derive_name(plan, id);
         if !names.contains(&name) {
             names.push(name);
         }
@@ -740,9 +786,7 @@ pub(super) fn name_derives(plan: &Plan, ids: impl IntoIterator<Item = u32>, why:
 }
 
 fn name_reads(plan: &Plan, code: Code, why: String) -> String {
-    let reads = instructions(plan.code(code)).flatten();
-    let reads = reads.filter(|op| op.op == Opcode::LoadDerive);
-    name_derives(plan, reads.map(|op| op.args[0] as u32), why)
+    name_derives(plan, reads(plan, code), why)
 }
 
 /// The scalar that a constant derive always has. Its body can repeat a long chain of others.
@@ -801,19 +845,62 @@ fn evidence(
     scope: &Scope,
     traps: &mut bool,
 ) -> Checked<Entry> {
-    let scope = scope.owner(plan, owner)?;
-    let key = (id, scope.shift());
-    let cache = scope.unfolded.as_ref();
-    if let Some(known) = cache.and_then(|c| c.borrow().get(&key).cloned()) {
-        return Ok(known);
+    let mut scope = scope.owner(plan, owner)?;
+    let Some(cache) = &scope.unfolded else {
+        return lower_checked(
+            plan,
+            plan.derives[id as usize].body,
+            &scope,
+            None,
+            traps,
+            None,
+        )
+        .map_err(|why| name_derives(plan, [id], why));
+    };
+    let root = (id, scope.shift());
+    if let Some(value) = cache.borrow().get(&root) {
+        return Ok(value.clone());
     }
-    let body = plan.derives[id as usize].body;
-    let value = lower_checked(plan, body, &scope, None, traps, None)
-        .map_err(|why| name_derives(plan, [id], why))?;
-    if let Some(cache) = cache {
-        cache.borrow_mut().insert(key, value.clone());
+    // Unwrap asks for the alternatives of its operand during lowering.
+    // Resolve those reads first, leaving ordinary condition reads lazy.
+    let mut pending = vec![(root, false)];
+    while let Some((key @ (id, shift), ready)) = pending.pop() {
+        if cache.borrow().contains_key(&key) {
+            continue;
+        }
+        scope.shift = shift;
+        let body = plan.derives[id as usize].body;
+        if !ready && scope.component_def.is_none() && scope.string_choices {
+            let start = pending.len();
+            let ops = crate::plan::decode(plan, body).map_err(|e| format!("{e:?}"))?;
+            for window in ops.windows(3) {
+                if window[0].op != Opcode::LoadDerive
+                    || window[1].op != Opcode::JumpIfNone
+                    || window[2].op != Opcode::Unwrap
+                {
+                    continue;
+                }
+                let next = window[0].args[0] as u32;
+                let d = &plan.derives[next as usize];
+                if !capture_thunk(plan, d) && !is_const_derive(plan, next as usize) {
+                    let child = (next, shift + scope.owner_offset(plan, d.owner)?);
+                    if !cache.borrow().contains_key(&child) {
+                        pending.push((child, false));
+                    }
+                }
+            }
+            if pending.len() != start {
+                pending.push((key, true));
+                pending[start..].reverse();
+                continue;
+            }
+        }
+        let value = lower_checked(plan, body, &scope, None, traps, None)
+            .map_err(|why| name_derives(plan, [id], why))?;
+        cache.borrow_mut().insert(key, value);
     }
-    Ok(value)
+    let result = cache.borrow()[&root].clone();
+    Ok(result)
 }
 
 /// A style can share the outer test, but each arm still supplies its own CSS.
@@ -857,44 +944,87 @@ pub(crate) fn finite_lower(
         cx: &mut VisitCx<'_, '_>,
         map: &mut impl FnMut(&Value) -> Checked<String>,
     ) -> Checked<String> {
-        let numeric = value.style_type != Some(StyleType::Text) || value.template.is_some();
-        if let Some((condition, yes, no)) = value.choice.as_deref() {
-            // Only the first choice can enclose the whole declaration.
-            let outer = cx.choice.take();
-            let cond_key = condition.key();
-            if let Some(taken) = condition.taken {
-                let chosen = visit(if taken { yes } else { no }, dimension, path, cx, map)?;
-                cx.scope
-                    .spend(condition.printed_len() + printed_len(&chosen))?;
-                return Ok(condition.select(&chosen, &chosen));
-            }
-            if dimension {
-                if let Some(&test) = path.get(cond_key) {
-                    return visit(if test { yes } else { no }, dimension, path, cx, map);
+        // A value arm can be another derive. Keep pending joins off the
+        // call stack, including the path facts that apply to each arm.
+        let mut joins = Vec::new();
+        let mut outer = None;
+        let mut current = Cow::Borrowed(value);
+        'descend: loop {
+            if let Some(pair) = current.choice.clone() {
+                let (condition, yes, no) = &*pair;
+                if joins.is_empty() {
+                    outer = cx.choice.take();
                 }
-                path.insert(cond_key.into(), true);
+                if let Some(taken) = condition.taken {
+                    current = Cow::Owned(if taken { yes } else { no }.clone());
+                } else {
+                    if dimension {
+                        if let Some(&taken) = path.get(condition.key()) {
+                            current = Cow::Owned(if taken { yes } else { no }.clone());
+                            continue;
+                        }
+                        path.insert(condition.key().into(), true);
+                    }
+                    current = Cow::Owned(yes.clone());
+                }
+                joins.push((pair, None::<String>));
+                continue;
             }
-            let yes = visit(yes, dimension, path, cx, map)?;
-            if dimension {
-                path.insert(cond_key.into(), false);
+            if let Some((id, owner)) = current.lazy_derive.filter(|_| {
+                current.value.is_none() && !matches!(current.style_type, Some(StyleType::Enum(_)))
+            }) {
+                let mut body = evidence(cx.plan, id, owner, cx.scope, cx.traps)?;
+                body.option = current.option;
+                current = Cow::Owned(body);
+                continue;
             }
-            let no = visit(no, dimension, path, cx, map)?;
-            if dimension {
-                path.remove(cond_key);
+            let mut result = leaf(&current, dimension, path, cx, map)?;
+            while let Some((pair, first)) = joins.pop() {
+                let (condition, _, no) = &*pair;
+                if condition.taken.is_some() {
+                    cx.scope
+                        .spend(condition.printed_len() + printed_len(&result))?;
+                    result = condition.select(&result, &result);
+                    continue;
+                }
+                let Some(yes) = first else {
+                    if dimension {
+                        path.insert(condition.key().into(), false);
+                    }
+                    current = Cow::Owned(no.clone());
+                    joins.push((pair, Some(result)));
+                    continue 'descend;
+                };
+                if dimension {
+                    path.remove(condition.key());
+                }
+                let no = result;
+                cx.scope
+                    .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
+                result = condition.select(&yes, &no);
+                if joins.is_empty() && condition.subject.is_none() {
+                    if let Some(slot) = outer.take() {
+                        *slot = Some(Box::new(StyleChoice {
+                            test: condition.js.clone(),
+                            yes,
+                            no,
+                        }));
+                    }
+                }
             }
-            // A cached derive can still double the result at each join.
-            cx.scope
-                .spend(condition.printed_len() + printed_len(&yes) + printed_len(&no))?;
-            let js = condition.select(&yes, &no);
-            if let Some(outer) = outer.filter(|_| condition.subject.is_none()) {
-                *outer = Some(Box::new(StyleChoice {
-                    test: condition.js.clone(),
-                    yes,
-                    no,
-                }));
-            }
-            Ok(js)
-        } else if let Some(value) = &value.value {
+            return Ok(result);
+        }
+    }
+
+    fn leaf(
+        value: &Entry,
+        dimension: bool,
+        path: &mut BTreeMap<String, bool>,
+        cx: &mut VisitCx<'_, '_>,
+        map: &mut impl FnMut(&Value) -> Checked<String>,
+    ) -> Checked<String> {
+        let numeric = value.style_type != Some(StyleType::Text) || value.template.is_some();
+        if let Some(value) = &value.value {
             map(value)
         } else if let Some(StyleType::Enum(ty)) = value.style_type {
             // The type keeps every member, even those that only an external answer can supply.
@@ -938,10 +1068,6 @@ pub(crate) fn finite_lower(
                 "(v=>{{{absent}{arms}throw Error('expected an enum member')}})({})",
                 value.js
             ))
-        } else if let Some((id, owner)) = value.lazy_derive {
-            let mut unfolded = evidence(cx.plan, id, owner, cx.scope, cx.traps)?;
-            unfolded.option = value.option;
-            visit(&unfolded, dimension, path, cx, map)
         } else if let Some(slot) = value.slot.filter(|_| cx.scope.validate_only) {
             // No CSS is emitted, so a mutable slot needs only a check of its possible strings.
             let names = crate::option_color::literals(cx.plan, slot)
@@ -1109,14 +1235,19 @@ pub(super) fn lazy_derive_entry(
     option: bool,
 ) -> Checked<Option<Entry>> {
     if !scope.lazy_conditions
-        || !plan.facts.derive_cache.get()
-        || scope.component_def.is_some()
+        || scope.component_def.is_none() && !plan.facts.derive_cache.get()
         || capture_thunk(plan, &plan.derives[id as usize])
     {
         return Ok(None);
     }
     if (scope.string_choices || scope.finite_items) && is_const_derive(plan, id as usize) {
-        return Ok(constant_scalar(plan, id));
+        let value = constant_scalar(plan, id);
+        let kind = plan.type_(plan.derives[id as usize].ty).kind;
+        // A number, string or boolean without a value traps, so its reader calls it.
+        if value.is_some() || !matches!(kind, TypeKind::Bool | TypeKind::Number | TypeKind::String)
+        {
+            return Ok(value);
+        }
     }
     let d = &plan.derives[id as usize];
     // A direct Boolean alias retains the condition identity of its source.
@@ -1129,6 +1260,23 @@ pub(super) fn lazy_derive_entry(
         )
     {
         return Ok(None);
+    }
+    if scope.component_def.is_some() {
+        let Some(mut call) = super::component_derives::call(plan, id, scope, traps)? else {
+            return Ok(None);
+        };
+        if scope.string_choices {
+            // The call is the same condition as its body written out.
+            let body = evidence(plan, id, d.owner, scope, traps)?;
+            call.condition_key = Some(body.condition_identity().to_owned());
+            call.condition_taken = body.condition_taken.or_else(|| body.literal_bool());
+            call.negates = body.negates.map(|mut positive| {
+                positive.js = format!("!{}", call.js);
+                positive
+            });
+        }
+        call.lazy_derive = Some((id, d.owner));
+        return Ok(Some(call));
     }
     let js = crate::derive::call(plan, id, scope)?;
     *traps |= crate::derive::read_may_refuse(plan, id)

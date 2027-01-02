@@ -10,6 +10,70 @@
   reader.drawsBackground = false
   host.addSubview(reader)
   defer { reader.removeFromSuperview() }
+  // At 2× the tops of the two lines are twelve pixels apart.
+  let nested = [
+    ExactTextLineInk(lines: 13, underline_offset: 10, underline_light: 0x0000_ffff),
+    ExactTextLineInk(node: 0, lines: 5, underline_offset: 4),
+  ]
+  nested.withUnsafeBufferPointer { rows in
+    scene.raw = rows.baseAddress
+    defer { scene.raw = nil }
+    label.configure(
+      text: "H H H", font: font, lightInk: 255, darkInk: 255, hasInk: true,
+      alignment: .natural, decoration: 3, spacing: 0, lineHeight: 54, clamp: 0,
+      ellipsis: false, whitespace: 0, lineInk: readLineInk(host, scene, 1))
+    label.updateLayer()
+    let data = pixels(label, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
+    func check(_ data: Data, width: Int) {
+      func band(_ channel: Int) -> Set<Int> {
+        Set(
+          stride(from: 0, to: data.count, by: 4).compactMap { i in
+            data[i + channel] > 100 && data[i + 1 - channel] < 50 ? i / (4 * width) : nil
+          })
+      }
+      let outer = band(1)
+      let inner = band(0)
+      precondition(
+        !outer.isEmpty && !inner.isEmpty, "nested underlines: green \(outer), blue \(inner)")
+      precondition(
+        inner.min()! - outer.min()! == 12 && outer.count > inner.count,
+        "green \(outer), blue \(inner)")
+    }
+    check(data, width: 2 * Int(label.bounds.width))
+
+    let wire = makeWire("H H H", font: font)
+    let ctx = fullBitmap(label.bounds, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
+    ctx.translateBy(x: 0, y: CGFloat(ctx.height))
+    ctx.scaleBy(x: 2, y: -2)
+    var run = ExglWire.Ink(bytes: 0..<5, light: 255, dark: 255, decorations: ExglWire.decoUnderline)
+    run.lines = readLineInk(host, scene, 1)
+    ExglWire.draw(
+      ExglWire.decodeWire(wire)!.lines, in: ctx, origin: .zero, height: label.bounds.height,
+      font: { _, _ in UnsafeRawPointer(Unmanaged.passUnretained(font).toOpaque()) },
+      ink: NSColor.black.cgColor, inks: [run], dark: false, color: packedCGColor)
+    check(Data(bytes: ctx.data!, count: ctx.bytesPerRow * ctx.height), width: ctx.width)
+  }
+  let uncoloured = [nested[0], ExactTextLineInk(node: 0, lines: 4, underline_offset: 4)]
+  uncoloured.withUnsafeBufferPointer { rows in
+    scene.raw = rows.baseAddress
+    defer { scene.raw = nil }
+    label.configure(
+      text: "H H H", font: font, lightInk: 255, darkInk: 255, hasInk: true,
+      alignment: .natural, decoration: 3, spacing: 0, lineHeight: 54, clamp: 0,
+      ellipsis: false, whitespace: 0, lineInk: readLineInk(host, scene, 1))
+    for name in [NSAppearance.Name.aqua, .darkAqua, .vibrantLight, .vibrantDark] {
+      let appearance = NSAppearance(named: name)!
+      label.appearance = appearance
+      appearance.performAsCurrentDrawingAppearance { label.updateLayer() }
+      let data = pixels(label, scale: 2, space: CGColorSpace(name: CGColorSpace.sRGB)!)
+      let baseline = label.textLines(label.label!, label.readerText(label.label!)).1[0].y
+      let index = 4 * (Int(label.bounds.width * 2) * (Int(2 * baseline) + 9) + 8)
+      let alpha = UInt8((macLabelInk(appearance).alpha * 255).rounded())
+      precondition(
+        data[index + 3] == alpha, "\(name) underline alpha \(data[index + 3]), label \(alpha)")
+    }
+    label.appearance = NSAppearance(named: .aqua)
+  }
   var initial: Int?
   for distance: Float in [0, 4, 3, -3] {
     withUnsafePointer(to: ExactTextLineInk(lines: 7, underline_offset: distance)) { row in
@@ -169,7 +233,7 @@
   ]
   var metrics = DecorationMetrics()
   readOffset(&metrics, ExactTextLineInk(lines: 5, underline_offset: -12))
-  markOffset(metrics, &attrs)
+  markOffset(metrics, &attrs) { _, _ in NSColor.green }
   reader.textStorage!.setAttributedString(
     NSAttributedString(string: "H \u{1F534} H", attributes: attrs))
   if let layout = reader.textLayoutManager { layout.ensureLayout(for: layout.documentRange) }

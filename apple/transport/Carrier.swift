@@ -52,6 +52,10 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   let queue: DispatchQueue
   private let wire = DispatchQueue(label: "Exact URLSession")
   private let admission = NSLock()
+  #if MAC_HEADER_SECRETS
+    private var headerSeal = ""
+    private var issued: [Int: [Data]] = [:]
+  #endif
   private var live: Set<UInt64> = []
   let turn = DispatchSpecificKey<Bool>()
   private var client: URLSession!, observer: CFRunLoopObserver?
@@ -392,6 +396,9 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     #if CARRIER_CHECK || DEVELOPMENT
       let before = didPump.map { _ in (released.count, Date().timeIntervalSince1970) }
     #endif
+    #if MAC_HEADER_SECRETS
+      headerSeal = carrierText { exact_origin_header_seal(engine, $0) }
+    #endif
     exact_carrier_poll(
       engine, Unmanaged.passUnretained(self).toOpaque(),
       { ctx, request, limit in
@@ -419,6 +426,11 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
   }
   private func start(_ raw: UnsafeMutableRawPointer, _ limit: UInt32) {
     let ticket = exact_carrier_ticket(raw)
+    #if MAC_HEADER_SECRETS
+      let seal = headerSeal
+    #else
+      let seal = ""
+    #endif
     _ = admission.withLock { live.insert(ticket) }
     #if CARRIER_CHECK || DEVELOPMENT
       var debugCount = 0
@@ -451,7 +463,7 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
           saving[ticket] = kept
         }
       #endif
-      let sent = send(raw, limit, ticket: ticket, overrideOrigin: overrideOrigin)
+      let sent = send(raw, limit, ticket: ticket, overrideOrigin: overrideOrigin, seal: seal)
       #if KEPT_PICTURES
         if !sent { saving[ticket] = nil }
       #endif
@@ -488,7 +500,8 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     if limit > 30_000 { request.timeoutInterval = Double(limit) / 1000 }
   }
   private func send(
-    _ raw: UnsafeMutableRawPointer, _ limit: UInt32, ticket: UInt64, overrideOrigin: String
+    _ raw: UnsafeMutableRawPointer, _ limit: UInt32, ticket: UInt64, overrideOrigin: String,
+    seal: String
   ) -> Bool {
     var address = carrierText { exact_carrier_url(raw, $0) }
     #if CARRIER_CHECK || DEVELOPMENT
@@ -570,6 +583,24 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
         }
       }
     #endif
+    #if MAC_HEADER_SECRETS
+      guard admission.withLock({ live.contains(ticket) }) else {
+        exact_carrier_release(raw)
+        return false
+      }
+      var secrets = HeaderSecrets(seal: seal)
+      defer { if let reader = secrets.reader { exact_header_close(reader) } }
+      if let reason = secrets.fill(&hdrs, at: url) {
+        postReply { [self] in
+          defer { exact_carrier_release(raw) }
+          guard !closed, retire(ticket) else { return }
+          let kept = exact_origin_kept_write(engine!, raw)
+          finish(raw, nil, Data(), reason, kept ? 4 : 1)
+          changed?()
+        }
+        return false
+      }
+    #endif
     var request = URLRequest(url: url)
     Self.allow(limit, &request)
     request.httpMethod = method
@@ -603,6 +634,11 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
       exact_carrier_release(raw)
       return false
     }
+    #if MAC_HEADER_SECRETS
+      if !secrets.values.isEmpty {
+        issued[task.taskIdentifier] = secrets.values.values.map { Data($0.utf8) }
+      }
+    #endif
     tasks[ticket] = task
     requests[task.taskIdentifier] = Pending(raw: raw, picture: store)
     bodies[task.taskIdentifier] = Data()
@@ -681,8 +717,29 @@ public final class URLCarrier: NSObject, URLSessionDataDelegate, @unchecked Send
     tasks.removeValue(forKey: ticket)
     let body = bodies.removeValue(forKey: id) ?? Data()
     let response = responses.removeValue(forKey: id)
+    #if MAC_HEADER_SECRETS
+      var credentialed = false
+      if let secrets = issued.removeValue(forKey: id) {
+        let fields = (response?.allHeaderFields ?? [:]).flatMap { key, value in
+          [Data(String(describing: key).utf8), Data(String(describing: value).utf8)]
+        }
+        if secrets.contains(where: { secret in
+          body.range(of: secret) != nil
+            || fields.contains(where: { field in field.range(of: secret) != nil })
+        }) || HeaderSecrets.echoes(secrets, in: body) {
+          refusals[id] = "the reply contains a kept secret"
+        }
+        credentialed = true
+      }
+    #endif
     let refusal = refusals.removeValue(forKey: id)
-    let message = refusal ?? error?.localizedDescription
+    #if MAC_HEADER_SECRETS
+      let message =
+        refusal
+        ?? error.map { credentialed ? "the credentialed request failed" : $0.localizedDescription }
+    #else
+      let message = refusal ?? error?.localizedDescription
+    #endif
     let kind: UInt32 =
       refusal != nil ? 1 : (error as? URLError)?.code == .timedOut ? 2 : unsent ? 4 : 0
     let answer: Data?

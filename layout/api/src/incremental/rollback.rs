@@ -71,6 +71,8 @@ impl LayoutJob {
                     .is_some_and(|table| table.retire_saved())
                 {
                     if self.drain_turn_releases() {
+                        #[cfg(debug_assertions)]
+                        self.compact_edit_notes();
                         self.clear_txn();
                         return true;
                     }
@@ -79,6 +81,33 @@ impl LayoutJob {
             }
         }
         false
+    }
+
+    // The assertion checks whether a box was edited since a question was
+    // forgotten. Its last edit answers that for every question. A rollback
+    // still needs the previous edit, so compact only after a commit.
+    #[cfg(debug_assertions)]
+    fn compact_edit_notes(&mut self) {
+        let state = &mut self.state;
+        if state.forgotten.is_empty() {
+            state.edited.clear();
+            return;
+        }
+        if state.edited.len() <= 2 * self.tree.most_boxes() {
+            return;
+        }
+        let mut last = alloc::collections::BTreeMap::new();
+        for (index, &node) in state.edited.iter().enumerate() {
+            if self.tree.contains(node) {
+                last.insert(node, index);
+            }
+        }
+        let mut kept = last.into_values().collect::<alloc::vec::Vec<_>>();
+        kept.sort_unstable();
+        for (_, _, start) in &mut state.forgotten {
+            *start = kept.partition_point(|index| index < start);
+        }
+        state.edited = kept.into_iter().map(|index| state.edited[index]).collect();
     }
 
     fn drain_turn_releases(&mut self) -> bool {

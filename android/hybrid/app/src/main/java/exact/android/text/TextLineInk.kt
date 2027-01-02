@@ -24,7 +24,13 @@ internal data class LineInks(
     val underline: Int, val through: Int, val offset: Float = Float.NaN, val again: Boolean = false,
     val around: List<OuterLine> = emptyList(), val apart: Boolean = false,
 ) {
-    fun underlineInk(letters: Int) = if (underline == 0 && !offset.isNaN()) letters else underline
+    // A run without a line of its own draws the nearest owner's line just once, with that owner's font.
+    val inherited get() = around.isNotEmpty() && !again
+    fun underlineInk(letters: Int) = when {
+        inherited -> 0
+        underline == 0 && !offset.isNaN() -> letters
+        else -> underline
+    }
 }
 
 /** The underline of a text around a run. Its [top] is that far below the baseline, in pixels. */
@@ -36,7 +42,7 @@ open class LineInkNode : LanguageNode() {
 
 /** The lines that the paint of the letters draws, as in bits 2 and 3 of the text's flags. */
 internal val LineInks?.plain: Int
-    get() = this?.let { (if (it.underlineInk(1) == 0) 1 else 0) or (if (it.through == 0) 2 else 0) } ?: 3
+    get() = this?.let { (if (!it.inherited && it.underlineInk(1) == 0) 1 else 0) or (if (it.through == 0) 2 else 0) } ?: 3
 
 /** Where the underline begins below the baseline, in pixels, when the font puts it at [font]. */
 internal fun LineInks?.underlineAt(font: Float, density: Float): Float =
@@ -59,7 +65,9 @@ private val SceneNode.underlined get() = textFlags and 4 != 0 || lineInks?.under
 internal inline fun SceneState.lineInksOf(
     run: SceneNode, ink: Int, density: Float, font: (SceneNode) -> Pair<Float, Float>,
 ): LineInks? {
-    var text = outerLineOf(lineOwner(run)) ?: return run.lineInks
+    if (!run.underlined) return run.lineInks
+    val owner = lineOwner(run)
+    var text = if (owner === run) outerLineOf(owner) ?: return run.lineInks else owner
     val around = ArrayDeque<OuterLine>()
     while (true) {
         val inks = text.lineInks
@@ -73,7 +81,7 @@ internal inline fun SceneState.lineInksOf(
 
 /** The underlined text that holds [text]. */
 private fun SceneState.underlinedAround(text: SceneNode): SceneNode? =
-    nodes[text.parentId]?.takeIf { it.kind == KIND_TEXT && it.underlined }
+    nodes[text.parentId]?.takeIf { it.underlined }
 
 /** The text whose underline [text] shows as its own. */
 internal fun SceneState.lineOwner(text: SceneNode): SceneNode {
@@ -88,7 +96,7 @@ internal fun SceneState.outerLineOf(owner: SceneNode): SceneNode? =
 
 /** The colour of the letters of [text]. */
 internal fun SceneState.letters(text: SceneNode, ink: Int): Int =
-    generateSequence(text) { nodes[it.parentId] }.takeWhile { it.kind == KIND_TEXT }.find { it.hasTextColor }?.textColor ?: ink
+    generateSequence(text) { nodes[it.parentId] }.find { it.hasTextColor }?.textColor ?: ink
 
 /**
  * Two colours cannot be on one paint, so each line is drawn alone, in a pass that hides the letters.
@@ -113,6 +121,7 @@ private class LineInkSpan(
     }
 
     override fun updateDrawState(paint: TextPaint) {
+        if (inks?.inherited == true) paint.isUnderlineText = false
         if (pass == Pass.ALL) return
         if (pass != Pass.BACKGROUNDS) paint.bgColor = 0
         if (pass == Pass.LETTERS) return
@@ -140,9 +149,13 @@ internal fun SpannableStringBuilder.inkLines(inks: LineInks?, start: Int, backgr
 }
 
 /** The text of a label, marked with the colours of its lines. The runs of a paragraph have marks of their own. */
-internal fun SceneNode.inked(text: CharSequence, density: Float): CharSequence =
-    if (lineInks == null || children.isNotEmpty()) text
-    else SpannableStringBuilder.valueOf(text).also { it.inkLines(lineInks, 0, 0, density) }
+internal fun CanvasPrimitives.inked(
+    text: CharSequence, scene: SceneState?, node: SceneNode, ink: Int,
+): CharSequence {
+    if (node.children.isNotEmpty()) return text
+    val lines = linesFor(scene, node, ink) ?: return text
+    return SpannableStringBuilder.valueOf(text).also { it.inkLines(lines, 0, 0, density) }
+}
 
 /** Whether a laid out text has more than the marks of [inked], which leave its lines as they are. */
 internal val CharSequence.styled: Boolean
@@ -184,7 +197,41 @@ internal fun SceneState.runLineInks(
     return inks.takeIf { it.values.any { ink -> ink != null } }
 }
 
-/** Draw the underlines of the texts around a straight piece of text, which go below everything else of it. */
+/** Drop the layouts and recordings that show the lines around [box], after one of them changed or [box] moved. */
+internal fun SceneState.invalidateUnderlines(box: SceneNode) {
+    if (!box.underlined) return
+    box.renderDirty = true
+    box.cachedLayout = null
+    val pending = ArrayDeque<SceneNode>()
+    pending.add(box)
+    var remaining = nodes.size
+    while (pending.isNotEmpty() && remaining-- > 0) {
+        for (child in pending.removeLast().children) {
+            val node = nodes[child] ?: continue
+            if (!node.underlined || node.lineInks?.apart == true) continue
+            node.renderDirty = true
+            node.cachedLayout = null
+            if (node.children.isNotEmpty()) pending.add(node)
+        }
+    }
+}
+
+internal fun CanvasPrimitives.linesFor(scene: SceneState?, node: SceneNode, ink: Int): LineInks? =
+    scene?.lineInksOf(node, ink, density) {
+        val paint = measurer.drawPaintFor(it, ink)
+        paint.underlinePosition to paint.underlineThickness()
+    } ?: node.lineInks
+
+internal fun LineInks?.forCaption(button: SceneNode): LineInks? {
+    if (this == null || !button.isDisabled) return this
+    return copy(
+        underline = button.captionTint(underline),
+        through = button.captionTint(through),
+        around = around.map { it.copy(ink = button.captionTint(it.ink)) },
+    )
+}
+
+/** Draw the underlines of the boxes around a straight piece of text. */
 internal fun Canvas.drawOuterLines(inks: LineInks?, left: Float, right: Float, baseline: Float, paint: Paint) {
     for (line in inks?.around ?: return) drawLine(line.ink, left, baseline + line.top, right, line.thickness, paint)
 }
@@ -210,11 +257,16 @@ internal fun Canvas.drawLine(color: Int, left: Float, top: Float, right: Float, 
 
 /** Draw the coloured lines of a text on one line, where the platform draws those in the colour of the letters. */
 internal inline fun Canvas.drawInkedLine(
-    node: SceneNode, x: Float, baseline: Float, width: Float, paint: Paint, density: Float, draw: () -> Unit,
-) = drawInkedLines(
-    node.lineInks, x, x + width, baseline + node.lineInks.underlineAt(paint.underlinePosition, density),
-    baseline + paint.strikeThruPosition,
-    paint.underlineThickness(), paint, draw,
-)
+    inks: LineInks?, x: Float, baseline: Float, width: Float, paint: Paint, density: Float, draw: () -> Unit,
+) {
+    drawOuterLines(inks, x, x + width, baseline, paint)
+    val restore = inks?.inherited == true && paint.isUnderlineText
+    if (restore) paint.isUnderlineText = false
+    drawInkedLines(
+        inks, x, x + width, baseline + inks.underlineAt(paint.underlinePosition, density),
+        baseline + paint.strikeThruPosition, paint.underlineThickness(), paint, draw,
+    )
+    if (restore) paint.isUnderlineText = true
+}
 
 internal fun Paint.underlineThickness() = max(1f, underlineThickness)

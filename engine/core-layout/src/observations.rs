@@ -892,7 +892,7 @@ impl CoreLayoutDriver {
             let Some(meta) = self.nodes.find(&slot_key(id)) else {
                 break None;
             };
-            if id != slot && matches!(meta.interior.as_deref(), Some(LayoutInterior::Scroll(_))) {
+            if id != slot && meta.kind.is_scroll() {
                 if cache.cache_ancestors {
                     cache.ancestors.insert(id, None);
                 }

@@ -67,6 +67,15 @@ impl<
         (open && !self.inert(node)).then_some(node)
     }
 
+    /// The field that is itself under a point of the shown frame, and not only its label.
+    #[cfg(feature = "native-fields")]
+    pub fn field_at(&self, x: f32, y: f32) -> Option<u32> {
+        let node = self.hit(x, y).filter(|&node| self.editable(node))?;
+        let mut controls = self.presented.as_ref()?.controls.iter();
+        let (x, y) = (x.floor() as i32, y.floor() as i32);
+        (controls.any(|c| c.node == node && c.covers(x, y))).then_some(node)
+    }
+
     /// Where the shown frame puts a field's text, in layout units.
     pub fn field_box(&self, node: u32) -> Option<(Rect, Rect)> {
         let shown = self.presented.as_ref()?;

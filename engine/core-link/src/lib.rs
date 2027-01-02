@@ -508,7 +508,11 @@ fn link_product<const EMIT: bool>(
     if any || has("style.content_transition") {
         out.push_str(exact_plan::code_links::NUMERALS);
     }
-    if any || has("style.text_decoration_color") || has("style.text_underline_offset") {
+    if any
+        || has("style.text_decoration_color")
+        || has("style.text_underline_offset")
+        || exact_core_plan::underlines_children(p)
+    {
         out.push_str(exact_plan::code_links::DECORATION_INK);
     }
     if reach == Reach::Development || exact_core_plan::text_language(p) {

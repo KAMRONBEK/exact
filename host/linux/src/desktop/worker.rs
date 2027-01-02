@@ -19,7 +19,9 @@ pub(super) use frame::schedule_stream_frame;
 pub(super) use frame::Frame;
 pub(super) use input::End;
 use input::Visits;
-pub(super) use input::{watch_parent, Action, Around, Interactions, Jump, Port, Receipt, Target};
+pub(super) use input::{
+    watch_parent, Action, Around, Found, Interactions, Jump, Port, Receipt, Target,
+};
 #[cfg(test)]
 use project::reserve_list;
 use project::{project, stops, Pictures};
@@ -1305,7 +1307,11 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                     }
                     continue;
                 }
-                Action::Scroll(t, _) | Action::Hover(t, ..) | Action::Reach(t, ..) if live(*t) => {}
+                Action::Scroll(t, _)
+                | Action::Hover(t, ..)
+                | Action::Reach(t, ..)
+                | Action::Enter(t, _)
+                    if live(*t) => {}
                 Action::Hover(t, None, _) if ends(*t) => {}
                 #[cfg(feature = "context-menus")]
                 Action::Context(t, ..) if live(*t) => {}
@@ -1347,7 +1353,7 @@ pub(super) fn drive<const MOTION: bool, B: Backend>(
                         // The field can become secure while GTK waits for a frame.
                         Some((id, _)) if companion.node(*id).is_some_and(|m| m.secure) => {
                             if let Action::Key(.., answer) = action {
-                                let _ = answer.send(false);
+                                let _ = answer.send(keydown::Answer::Goes);
                             }
                             continue;
                         }

@@ -36,6 +36,15 @@ pub(crate) fn item_role(group: Role) -> Option<Role> {
     }
 }
 
+/// Whether `aria-disabled` takes the element from the keys, here or on an element around it.
+pub(crate) fn turned_off(scene: &Snapshot, node: u32) -> bool {
+    let mut around = std::iter::successors(Some(node), |&id| scene.parent(id));
+    around.any(|id| {
+        let row = scene.row::<Authored>(id);
+        row.is_some_and(|(row, _)| row.state & state::ARIADISABLED != 0)
+    })
+}
+
 /// A mounted element: its node and generation.
 type At = (u32, u32);
 
@@ -105,7 +114,7 @@ impl Choices {
         let mut reached = false;
         // Where the items outside the virtualized list stand until the walk has passed it.
         let mut outside = RowPlace::Before;
-        let mut stack = vec![(owner, false, None)];
+        let mut stack = vec![(owner, turned_off(scene, owner), None)];
         while let Some((node, around, held)) = stack.pop() {
             let Some(item) = scene.item(node) else {
                 continue;
@@ -154,6 +163,17 @@ impl Choices {
             rtl,
         };
         reached.then_some(Self { keys, items, rows })
+    }
+
+    /// Whether rows that are not mounted can have items.
+    pub fn more(&self) -> bool {
+        self.rows.is_some()
+    }
+
+    /// The mounted items, with those that the keys pass over.
+    #[cfg(feature = "focus-groups")]
+    pub fn nodes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.items.iter().map(|item| item.at.0)
     }
 
     /// The items that the keys pass over.
@@ -421,7 +441,7 @@ pub(crate) struct Group<T> {
     pub cells: Vec<FocusCell>,
     last: Option<u32>,
     pub stops: Vec<T>,
-    /// The members that `aria-hidden` keeps from the keys and from Tab.
+    /// The members that `aria-hidden` or `aria-disabled` keeps from the keys and from Tab.
     pub hidden: Vec<T>,
     /// The first selected grid cell, option or tree item, or checked radio.
     selected: Option<usize>,

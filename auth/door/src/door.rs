@@ -842,7 +842,7 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         ))
     }
 
-    #[cfg(feature = "account-modules")]
+    /// Whether the login and requesting window still accept this call.
     pub fn module_admitted(&mut self, cap: &DoorCapability) -> bool {
         self.is_live(cap) && self.admitted(cap)
     }
@@ -886,9 +886,8 @@ impl<'a, B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: Windows>
         if self.contended {
             return Vec::new();
         }
-        let generation = self.generation();
         let mut calls = std::mem::take(&mut self.calls);
-        calls.retain(|call| call.capability.generation == generation);
+        calls.retain(|call| self.module_admitted(&call.capability));
         calls
     }
 

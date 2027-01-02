@@ -515,14 +515,49 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
+If a long chain of `derive` declarations in a child hits `syntax-derive-depth`, compute the chain in the root component and pass the result as a prop. This also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
+
+```contract
+component App:
+  state shop = false
+  derive preferred = shop ? some(120) : none
+  derive tabWidth = (preferred ?? 0) > 160 ? some(160) : preferred
+  action toggle:
+    shop = !shop
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(size=tabWidth ?? 80)
+
+component Tab(size: number):
+  view:
+    view width=size height=10
+```
+
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
+
+A component can't share its body if its view starts with an `if` that calls another component in an arm. When it is part of a form that has state, each wrapper around that form is copied too. Put the `if` in an element:
+
+```text
+component FormField(kind: string):
+  view:
+    column:
+      if kind == "date":
+        DateField()
+      else:
+        TextField()
+```
+
+Ten wrappers that each draw their `children` in two branches around such a form then need 40 nodes in the plan instead of 5,129. `contract check app.contract --progress` shows the number as `nodes` on the line with `"ended":"lower"`.
 
 The type check and those passes still copy `children` into each place in cases such as these:
 
 - The places can show at the same time, as two `children` in one `column` do.
 - A `for` stands between the place and the `if` or `match`.
-- `children` contains a component with a `resource` or a `task`, or calls `localId`.
+- The root runs a `resource` or a `task` from `children`, and a `match` chooses between the places. Some `if` conditions also require separate copies, as described below.
 - The app declares a `collection`.
+
+The passes that choose which components share a body also copy `children` that contain a `resource`, a `mutation` or a `task`, or that call `localId`.
 
 On a page with more than 8,192 elements and regions, the type check also reads calls of one component once when their arguments are equal. If the calls pass `children`, these must come from the same lines of the source and read equal values. To get that for a control that you repeat, write its `children` in a component:
 
@@ -662,13 +697,16 @@ On a large site, you can start fixing errors while the check runs. In a terminal
 ```sh
 exact check web --progress 2> progress.txt
 grep -E '"finding"|"web_recheck"' progress.txt
+grep '"web_views"' progress.txt
 ```
+
+The first pair of `web_views` lines measures the release projection. If it passes, the check also tries the development build. Compare `views` and `ms` on the ending lines. For memory, compare `rss_mib` at entry and exit. If `peak_rss_mib` is already high at entry, look earlier in the log for the first phase that reached that peak.
 
 Each `finding` gives the error ID and message. Look for `file` and `line` when the error has a source location. A page error also names the first `page` that reported it. A width the publisher cannot compute can appear before it checks any page. The `exact dev web` command above writes the same records when you set `EXACT_FRAMING_CENSUS=progress`.
 
 These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
 
-In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. Compare `peak_rss_mib` on the two `web_views` lines: the second is higher only if publishing needs more than the check did. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. The publisher counts the bytes of the documents at this step. A script shared by several routes can still be waiting to be split into modules, outside those documents. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 
@@ -798,7 +836,40 @@ component Label(name: string):
     text name
 ```
 
-A component that loads data, runs a `task` or calls `localId` is still expanded in every arm. So is a label that contains another such wrapper when one arm is a link or a button and the other is a box, because the inner wrapper follows different rules in each.
+The label can also load data, send a `mutation`, run a `task` or call `localId`. The type check expands this badge once for both arms, and the app still makes a request for the arm that shows:
+
+```contract
+type Inbox = {
+  unread: number,
+}
+source inbox(name: string) -> Inbox:
+  url "https://example.com/inbox/{name}"
+
+component App:
+  view:
+    column:
+      Frame(compact=true):
+        Badge(name="home")
+
+component Frame(compact: bool):
+  slot
+  view:
+    if compact:
+      row gap=4:
+        children
+    else:
+      column gap=12:
+        children
+
+component Badge(name: string):
+  resource inbox = inbox(name) as shape Inbox
+  view:
+    text `${inbox.unread} unread`
+```
+
+When the root runs a `resource` or a `task` for a child, it needs to know which arm is showing. The type check can share the child if the `if` conditions around both places read the same names and call no functions. The later place must also repeat each `==` or `!=` comparison between names at the first place. A `match` requires a separate check in each arm. These restrictions do not apply to a task that runs in its own component instance, such as a timer in a keyed row.
+
+A label that contains another such wrapper is expanded once for the arms with a box and once for those with a link or a button, because the inner wrapper follows different rules in each.
 
 When each arm of an `if` draws the unnamed slot once with `children`, look for `branches` on the line with `fills`. It lists the branches that still make the most copies. Each entry names the wrapper, points to its `if` and counts its `callers`. A call inside a repeated fill counts once at each place the fill appears, even when those places share nodes. The `settled` count tells you how many calls supply values that decide the condition. The `kept` count tells you how many can show either arm as the app runs or still needed a copy for each arm in this pass. A call can count in both groups. A branch with zero `kept` drops out of the list. If callers already know which control they need, two components with one `children` each can save those copies. Keep the branch when the control needs to change at runtime.
 

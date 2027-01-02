@@ -337,19 +337,40 @@ fn pinned_rows_keep_native_views() {
 
 #[test]
 fn a_stream_frame_pump_belongs_to_its_worker() {
-    let plan = contract::compile("component App:\n  view:\n    text \"Room\"\n").unwrap();
-    for (account_view, local_collection, pump) in [
-        (false, false, "exact_mac_calls_pump_frame"),
-        (false, true, "exact_origin_app_calls_pump_frame"),
-        (true, false, ""),
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(
+        app.path().join("app.cpp"),
+        r#"struct Rooms {
+    exact::Task<std::string> title() { co_return "Room"; }
+    exact::Task<void> caption(exact::Stream<std::string> out) { co_await out.send("Room"); }
+};
+EXACT_EXPORT(Rooms, title, caption);
+"#,
+    )
+    .unwrap();
+    for (account_view, local_collection, method, pump) in [
+        (false, false, "caption", "exact_mac_calls_pump_frame"),
+        (false, true, "caption", "exact_origin_app_calls_pump_frame"),
+        (false, true, "title", ""),
+        (true, false, "caption", ""),
     ] {
+        let plan = contract::compile(&format!(
+            "component App:\n  resource v = {method}() as shape string\n  view:\n    text v\n"
+        ))
+        .unwrap();
         let mut hooks = SwiftHooks {
             account_view,
             local_collection,
             app_code: true,
             ..Default::default()
         };
-        hooks.app_services.streams = true;
+        hooks.app_services = exact_library_build::services_for_plan(
+            app.path(),
+            &serde_json::Value::Null,
+            &plan,
+            "aarch64-apple-darwin",
+        )
+        .unwrap();
         let mut sources = Vec::new();
         let mut header = String::new();
         hooks.attach_optional_bridges(
@@ -363,9 +384,9 @@ fn a_stream_frame_pump_belongs_to_its_worker() {
         let pacer = sources
             .iter()
             .any(|path| path.ends_with("StreamFramePacer.swift"));
-        assert_eq!(pacer, !account_view);
-        assert_eq!(header.contains("calls_pump_frame("), !account_view);
-        if !account_view {
+        assert_eq!(pacer, !pump.is_empty());
+        assert_eq!(header.contains("calls_pump_frame("), !pump.is_empty());
+        if !pump.is_empty() {
             assert!(header.contains(&format!("bool {pump}(")));
         }
     }

@@ -598,6 +598,7 @@ pub(super) fn compile_loaded_once(
                     ..e.into()
                 }));
             }
+            own.extend(crate::decorations::unseen(&file, &sources, &app_root));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
             // A workspace's policy bounds what its compiler reads.
@@ -669,7 +670,9 @@ pub(super) fn compile_loaded_once(
     // Check hosts without a partition before publishing the plan.
     let finish_without_account = |plan: &mut Plan| {
         if let Some(host) = host {
-            manifest::auth::check_unsealed_headers(host, &file, &sources, manifest, plan)?;
+            manifest::auth::check_unsealed_headers(
+                host, &app_root, &file, &sources, manifest, plan,
+            )?;
         }
         finish(plan, false)
     };

@@ -97,10 +97,10 @@ fn describe(model: &Model, c: &Control) -> Option<Node> {
             false => accesskit::Orientation::Horizontal,
         });
     }
-    if !c.enabled {
+    let has = |bit| c.state & bit != 0;
+    if !c.enabled || has(state::ARIADISABLED) {
         node.set_disabled();
     }
-    let has = |bit| c.state & bit != 0;
     let selects = [Role::Tab, Role::TreeItem, Role::ListBoxOption];
     if selects.contains(&node.role()) || has(state::SELECTED) {
         node.set_selected(has(state::SELECTED));

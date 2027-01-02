@@ -7,7 +7,7 @@
                                      one that plays a sound, reads a baked asset and goes on after a restart
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
-`exact` is the CLI beside presenters that have the `script-http`, `queries` and `surfaces` features. The surfaces
+`exact` is the CLI beside presenters that have the `script-http`, `app-code` and `surfaces` features. The surfaces
 draw with the Vulkan device of the machine, and their builds need `spirv-val` of SPIRV-Tools 2025.1. The screen has
 at least 1100 by 900 pixels.
 """
@@ -120,22 +120,16 @@ component Pane:
       button `Close ${id}` press=close min-height=30
       canvas inputmode="text" surface=terminal(name=`shell ${id}`, work=work) message=said error=said width="100%" flex-grow=1 min-height=0 aria-label=`Shell ${id}`
 """
-QUERY = """
-use exact_data_seam::{DataError, DataSource, Value};
-pub struct Panes;
-impl DataSource for Panes {
-    fn query(&mut self, source: &str, args: &[Value]) -> Result<Value, DataError> {
-        match (source, args) {
-            ("report", [Value::Number(count)]) => Ok(Value::str(&format!("Rust counts {count}"))),
-            _ => Err(DataError::UnknownSource(source.into())),
-        }
+QUERY = """exact_app::export!(Panes: report);
+
+#[derive(Default)]
+struct Panes;
+
+impl Panes {
+    async fn report(&self, count: f64) -> Result<String, exact_app::Error> {
+        Ok(format!("Rust counts {count}"))
     }
 }
-"""
-CRATE = """[package]
-name = "panes-NAME"
-version = "0.1.0"
-edition = "2021"
 """
 SCRIPT = """import { fetch } from "exact:http"
 export const grants = "net.fetch https://example.invalid"
@@ -579,39 +573,14 @@ def panes(cli):
     """Four terminals beside a live Rust query. Each keeps its own lines, size and rest."""
     with tempfile.TemporaryDirectory() as folder:
         folder = Path(folder)
-        for part in ("logic/src", "data/src"):
-            (folder / part).mkdir(parents=True)
         (folder / "app.contract").write_text(PANES)
         (folder / "app.json").write_text(json.dumps({
             "app": {"id": "org.exact3.panes", "name": "Panes"}, "host": {"linux": {}},
-            "surfaces": {"terminal": "terminal_view::Terminal"},
-            "rust": {"module": {"package": "panes-logic"}}}))
-        (folder / "Cargo.toml").write_text(f"""[workspace]
-exclude = ["logic", "data"]
-[package]
-name = "panes"
-version = "0.1.0"
-edition = "2024"
-[lib]
-path = "lib.rs"
-[dependencies]
+            "surfaces": {"terminal": "terminal_view::Terminal"}}))
+        (folder / "Cargo.toml").write_text(f"""[dependencies]
 terminal-view = {{ path = "{ROOT}/apps/surface-terminal" }}
 """)
-        (folder / "lib.rs").write_text("")
-        (folder / "logic/Cargo.toml").write_text(CRATE.replace("NAME", "logic") + f"""
-[lib]
-crate-type = ["cdylib"]
-[dependencies]
-panes-data = {{ path = "../data" }}
-exact-logic-abi = {{ path = "{ROOT}/logic/abi" }}
-""")
-        (folder / "logic/src/lib.rs").write_text(
-            "exact_logic_abi::export!(panes_data::Panes, panes_data::Panes);\n")
-        (folder / "data/Cargo.toml").write_text(CRATE.replace("NAME", "data") + f"""
-[dependencies]
-exact-data-seam = {{ path = "{ROOT}/data/seam" }}
-""")
-        (folder / "data/src/lib.rs").write_text(QUERY)
+        (folder / "app.rs").write_text(QUERY)
         with Shown(built(cli, folder), "Panes", (1080, 860)) as shown:
             drive_panes(shown)
     print("Panes passed")

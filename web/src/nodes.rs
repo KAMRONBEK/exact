@@ -498,11 +498,15 @@ pub(crate) fn unread_control(plan: &crate::plan::Plan, site: usize, node: &Nodes
 
 pub(crate) fn scoped_ids(plan: &crate::plan::Plan) -> bool {
     plan.view_nodes().any(|(site, n)| {
+        let names = crate::grouped::part(plan, site).label == Some(("id", site));
+        if names && crate::grouped::by_call(plan, site) {
+            return true;
+        }
         plan.repeated(n.arm)
             && (matches!(
                 super::props::literal(plan, site, PropId::AlertPart).as_deref(),
                 Some("title" | "message")
-            ) || crate::grouped::part(plan, site).label == Some(("id", site))
+            ) || names
                 || super::props::has_prop(plan, site, PropId::Id)
                     && super::props::idref::repeated_id(plan, site).is_some())
     })

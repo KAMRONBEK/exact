@@ -450,7 +450,7 @@ pub(super) fn project<const MOTION: bool>(
             {
                 in_port = true;
                 if meta.sticky {
-                    if let Some(&(owner, _, _, _)) = groups.get(&id) {
+                    if let Some(&(owner, _, _, _, _)) = groups.get(&id) {
                         let parent = scene.parent(node).and_then(|p| scene.item(p)).unwrap();
                         let travel = (parent.node.height - item.node.y - item.node.height).max(0.);
                         sticky = Some(scroll::Sticky { owner, top, travel });
@@ -666,7 +666,7 @@ pub(super) fn project<const MOTION: bool>(
                     &mut parts,
                     motion.is_some(),
                 );
-                if scene.row::<exact_scene::Label>(node).is_none() {
+                if scene.label(node).is_none() {
                     name = if parts.spaces.is_empty() {
                         scene
                             .row::<Text>(node)
@@ -903,6 +903,12 @@ pub(super) fn project<const MOTION: bool>(
         let mut parent = None;
         let mut inside = Within::Page;
         let mut hidden = authored.state & state::HIDDEN != 0;
+        // `aria-disabled` holds for the controls in the element too.
+        let mut off = authored.state & state::ARIADISABLED;
+        let states = |id| {
+            let row = scene.row::<Authored>(id);
+            row.map_or(0, |(row, _)| row.state)
+        };
         if let Some(icon) = &graphic {
             if name.is_empty() {
                 name = icon.label().to_owned();
@@ -918,19 +924,18 @@ pub(super) fn project<const MOTION: bool>(
         let mut offset = dialog.as_ref().filter(|_| !root).map(|d| d.rect);
         if lifted {
             // What hides its authored parent hides it too.
-            let mut around = std::iter::successors(ancestor, |&id| scene.parent(id));
-            hidden |= around.any(|id| {
-                scene
-                    .row::<Authored>(id)
-                    .is_some_and(|(row, _)| row.state & state::HIDDEN != 0)
-            });
+            let around = std::iter::successors(ancestor, |&id| scene.parent(id));
+            let around = around.fold(0, |all, id| all | states(id));
+            hidden |= around & state::HIDDEN != 0;
+            off |= around & state::ARIADISABLED;
             ancestor = above(node).filter(|_| !pane_root);
         }
         let mut above_card = false;
         while let Some(id) = ancestor {
             above_card |= Some(id) == card;
-            if let Some(&(owner, origin, concealed, within)) = groups.get(&id) {
+            if let Some(&(owner, origin, concealed, disabled, within)) = groups.get(&id) {
                 hidden |= concealed;
+                off |= disabled;
                 if !above_card {
                     inside = within;
                     parent = Some(owner);
@@ -938,9 +943,8 @@ pub(super) fn project<const MOTION: bool>(
                 }
                 break;
             }
-            hidden |= scene
-                .row::<Authored>(id)
-                .is_some_and(|(row, _)| row.state & state::HIDDEN != 0);
+            hidden |= states(id) & state::HIDDEN != 0;
+            off |= states(id) & state::ARIADISABLED;
             if Some(id) == pane {
                 break;
             }
@@ -952,7 +956,7 @@ pub(super) fn project<const MOTION: bool>(
                 Kind::Box if meta.has_press && inside == Within::Page => Within::Box,
                 _ => inside,
             };
-            groups.insert(node, (target, rect, hidden, within));
+            groups.insert(node, (target, rect, hidden, off, within));
             if kind == Kind::Pressable {
                 buttons.insert(node, rect);
             }
@@ -962,10 +966,18 @@ pub(super) fn project<const MOTION: bool>(
                 rect.h += amount;
             }
         }
-        // The text of a button cannot be selected and has no links, so a press on it reaches the
-        // button. In a box with a press, a text with links keeps them.
+        if let Some(inner) = inner.as_mut().filter(|_| hidden) {
+            let words = inner.parts.spans.iter_mut();
+            let words = words.filter_map(|span| span.word.as_mut());
+            words.for_each(|word| word.hide());
+        }
+        // The text of a button cannot be selected and has no links and no words with a press, so a
+        // press on it reaches the button. In a box with a press, a text with any keeps them.
         if kind == Kind::Text {
-            let links = inner.as_ref().is_some_and(|i| !i.parts.links.is_empty());
+            let parts = inner.as_ref().map(|inner| &inner.parts);
+            let links = parts.is_some_and(|p| {
+                !p.links.is_empty() || p.spans.iter().any(|span| span.word.is_some())
+            });
             let own = links || meta.has_press || meta.href.is_some();
             if inside == Within::Button || inside == Within::Box && !own {
                 in_button = inside == Within::Button && !meta.pointer_ignored;
@@ -973,7 +985,10 @@ pub(super) fn project<const MOTION: bool>(
                 meta.has_press = false;
                 if let Some(inner) = &mut inner {
                     inner.parts.links.clear();
+                    inner.parts.drop_words();
                 }
+            } else if let Some(inner) = inner.as_mut().filter(|_| inside == Within::Box) {
+                inner.parts.in_press = true;
             }
         }
         if let Some(origin) = offset {
@@ -1144,7 +1159,7 @@ pub(super) fn project<const MOTION: bool>(
                 && companion.names_actions(host.engine, node),
             apart: apart && meta.href.is_some(),
             multiline,
-            state: authored.state,
+            state: authored.state | off,
             value: authored.value,
             enabled,
             group,

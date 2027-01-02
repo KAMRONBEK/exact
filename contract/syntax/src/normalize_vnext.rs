@@ -993,11 +993,13 @@ fn infer_shapes(resources: &mut [ResourceDecl], vnext: &VNextSyntax) -> Result<(
             } else if r.source == "exactAccount" {
                 r.shape = TypeExpr::Named("ExactAccount".into(), span);
             } else {
+                // `api.source` is parsed to one name with `__`.
+                let source = r.source.replacen("__", ".", 1);
                 return Err(SyntaxError {
                     id: "syntax-expected",
                     message: format!(
-                        "resource `{}` calls external source `{}` without `as shape T`: add `as shape <Type>` or declare `source {}` in this file",
-                        r.name, r.source, r.source
+                        "resource `{}` calls external source `{source}` without `as shape T`: add `as shape <Type>` or declare the source",
+                        r.name
                     ),
                     span: r.span,
                 });

@@ -44,6 +44,7 @@ pub fn check_collected_with_direct(
     let dir = tempfile::tempdir()?;
     let stage = dir.path().canonicalize()?;
     let mut work = CheckerWork::default();
+    work.package_target.set(crate::PackageTarget::Web);
     for (name, bytes) in modules {
         let path = Path::new(name);
         if path.extension().is_none_or(|ext| ext != "ts")

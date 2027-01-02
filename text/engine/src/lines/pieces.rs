@@ -230,6 +230,19 @@ impl Pieces {
         piece.next_visual = if after { 0 } else { visual + 1 };
     }
 
+    pub(super) fn ends_with(&self, index: usize, cell: usize) -> bool {
+        let piece = self.piece(index);
+        piece.has_content && piece.last == cell
+    }
+
+    /// A removed space or a newline does not part the content on either side of it.
+    pub(super) fn skip(&mut self, index: usize, visual: usize) {
+        let piece = self.piece_mut(index);
+        if piece.next_visual == visual {
+            piece.next_visual += 1;
+        }
+    }
+
     pub(super) fn descendant(&self, index: usize) -> Leaf {
         Leaf::Box(index, self.piece(index).fragments.len())
     }

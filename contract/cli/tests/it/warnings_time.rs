@@ -114,6 +114,22 @@ fn a_launch_relative_time_in_a_persisted_state_is_named() {
 }
 
 #[test]
+fn a_wall_clock_time_with_an_offset_is_not_named() {
+    let day = |time: &str| {
+        format!("type Clock = {{\n  epochAtZero: number,\n  utcOffset: number,\n}}\ncomponent App:\n  resource clock = exactTime() as shape Clock\n  state at = 0\n  state won = -1 persist\n  derive day = floor(({time}) / 86400000)\n  action tick:\n    at = performanceNow()\n  action win:\n    won = day\n  view:\n    column:\n      button \"Tick\" press=tick\n      button \"Win\" press=win\n")
+    };
+    for time in [
+        "clock.epochAtZero + clock.utcOffset * 60000 + at",
+        "clock.utcOffset * 60000 + clock.epochAtZero + at",
+        "clock.epochAtZero - 1000 + at",
+    ] {
+        assert_eq!(warned(&day(time)), [], "{time}");
+    }
+    let launch = day("clock.utcOffset * 60000 + at");
+    assert_eq!(warned(&launch), [(PERSISTED.to_string(), 8)]);
+}
+
+#[test]
 fn a_banked_duration_with_a_reset_is_not_named() {
     // A stopwatch with a Reset banks what was banked plus a reading less
     // its start: a span, kept across Stop and Start, however it is grouped.

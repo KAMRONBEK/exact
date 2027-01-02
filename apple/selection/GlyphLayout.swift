@@ -114,6 +114,11 @@ struct PlainLineInk: Equatable {
 }
 private func initialLineInk<T>(_: T.Type) -> PlainLineInk { .init() }
 
+@inline(__always) private func drawGlyphUnderlines<T>(
+  _: T?, _: CGContext, _: CTFont, _: [CGGlyph], _: [CGPoint], _: Range<Int>, _: CGFloat,
+  _: CGFloat, _: Bool, _: CGColor, _: (UInt32) -> CGColor
+) -> Bool { false }
+
 extension ExglWire {
   /// The colours of a part of the text, by its UTF-8 range. A run in the wire has only the light one.
   struct Ink: Equatable {
@@ -201,7 +206,11 @@ extension ExglWire {
             ctx.fill(
               CGRect(x: left, y: y - thickness * 0.5, width: right - left, height: thickness))
           }
-          if decorations & decoUnderline != 0 {
+          if decorations & decoUnderline != 0,
+            !drawGlyphUnderlines(
+              part.ink?.lines, ctx, face, run.glyphs, positions, part.glyphs, baseline,
+              right - left, dark, foreground, color)
+          {
             rule(baseline - max(1.8, size * 0.12), strike: false)
           }
           if decorations & decoLineThrough != 0 { rule(baseline + size * 0.30, strike: true) }

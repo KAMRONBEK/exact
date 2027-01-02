@@ -1,4 +1,4 @@
-build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli -p exact-web-bake --bin exact --bin exact-web-bake"
+build_prepare = "bun install --frozen-lockfile && CARGO_INCREMENTAL=0 cargo build --locked -p exact-cli --bin exact"
 check = "bun test --timeout 120000 web/tests/row-markup-browser.test.mjs"
 builds = "Preparation supplies the publisher used for each generated reader."
 exclusive = ["browser", "build-directory"]

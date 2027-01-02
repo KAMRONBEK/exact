@@ -16,9 +16,13 @@ mod app_replies;
 pub(crate) use app_replies::{app_fields, app_records, app_reply, decode_app, sends_app};
 #[path = "sources_failures.rs"]
 mod failure_reads;
+#[path = "sources_shared.rs"]
+mod shared;
 #[path = "sources_skipped.rs"]
 mod skipped;
 pub(crate) use failure_reads::{engine_words, failures, has_messages, misfit, Failures};
+use shared::Reply;
+pub(crate) use shared::{helpers, path as limit_path, readers, Reader};
 pub(crate) use skipped::Marks;
 #[path = "sources_pages.rs"]
 mod pages;
@@ -128,7 +132,7 @@ pub(crate) fn has_record(plan: &Plan) -> bool {
         || plan.mutations.iter().any(|m| holds_record(plan, m.ty))
 }
 pub(crate) fn decode(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -> Checked<String> {
-    decode_reply(plan, ty, value, path, false, None, Marks::Strict)
+    decode_reply(plan, ty, value, path, false, None, Marks::Strict, false)
 }
 
 /// Decode a declared source's reply.
@@ -139,7 +143,7 @@ pub(crate) fn decode_answer(
     path: Option<&str>,
 ) -> Checked<String> {
     let marks = Marks::of(plan, plan.str(row.source));
-    decode_reply(plan, row.ty, value, path, false, None, marks)
+    decode_reply(plan, row.ty, value, path, false, None, marks, true)
 }
 fn decode_reply(
     plan: &Plan,
@@ -149,236 +153,16 @@ fn decode_reply(
     page: bool,
     app: Option<&str>,
     marks: Marks<'_>,
+    shares: bool,
 ) -> Checked<String> {
-    struct Reply<'a> {
-        strict: bool,
-        marks: bool,
-        page: bool,
-        app: Option<&'a str>,
-        tables: std::collections::BTreeMap<String, usize>,
-        readers: std::collections::BTreeMap<u32, (usize, String)>,
-    }
-    fn at(
-        plan: &Plan,
-        ty: TypesId,
-        value: &str,
-        path: Option<&str>,
-        depth: usize,
-        repeated: bool,
-        mark: Option<String>,
-        reply: &mut Reply<'_>,
-    ) -> Checked<String> {
-        reject_if(depth > 64, "a shape nests deeper than 64")?;
-        let Reply {
-            strict,
-            marks,
-            page,
-            app,
-            ..
-        } = *reply;
-        let row = plan.type_(ty);
-        // Every nested list reader takes v. A list bound can put the field path
-        // in its error message, and a deeper use must check the nesting limit.
-        let share =
-            repeated && app.is_some() && !page && path.is_none() && row.kind == TypeKind::Record;
-        if share {
-            if let Some((_, reader)) = reply
-                .readers
-                .get(&ty.0)
-                .filter(|(checked, _)| depth <= *checked)
-            {
-                return Ok(reader.clone());
-            }
-        }
-        let many = repeated || row.kind == TypeKind::List;
-        let mut child = |ty, v: &str, path: Option<&str>, mark| {
-            at(plan, ty, v, path, depth + 1, many, mark, reply)
-        };
-        let decoded = match form(row.kind) {
-            Form::Scalar("string") if !row.fields.is_empty() => {
-                let words = crate::resource::comma(
-                    row.fields
-                        .iter()
-                        .map(|id| quote(plan.str(plan.field(id).name))),
-                );
-                format!("(v=>{{if(![{words}].includes(v))throw Error('expected an enum member');return v}})({value})")
-            }
-            Form::Scalar(t) => {
-                let scalar = if strict {
-                    "$scalar"
-                } else {
-                    plan.facts.scalar_decoder.set(true);
-                    "scalar"
-                };
-                format!("{scalar}({value},'{t}')")
-            }
-            Form::Option => {
-                let elem = row.elem.ok_or("option element")?;
-                if plan.type_(elem).kind == TypeKind::Option {
-                    return Err("resource nested option needs a tagged representation".into());
-                }
-                format!("({value}==null?null:{})", child(elem, value, path, mark)?)
-            }
-            Form::List => {
-                let items = path.map(|path| format!("{path}[]"));
-                let item = child(row.elem.ok_or("list element")?, "v", items.as_deref(), None)?;
-                if page {
-                    let bound = plan
-                        .list_maximum(ty)
-                        .map(|max| format!(",{max},{}", quote(path.unwrap_or("reply"))))
-                        .unwrap_or_default();
-                    match mark {
-                        None => format!("pageList($array({value}),v=>{item},charge{bound})"),
-                        Some(name) => format!(
-                            "$skip(pageList($array({value}),v=>v,charge{bound}),v=>{item},{})",
-                            quote(&name)
-                        ),
-                    }
-                } else {
-                    let array = if strict {
-                        "$array"
-                    } else {
-                        plan.facts.array_decoder.set(true);
-                        "array"
-                    };
-                    let list =
-                        crate::list_maximum::limit(plan, ty, &format!("{array}({value})"), path);
-                    match mark {
-                        None if marks && app.is_some() => format!("$items({list},v=>{item})"),
-                        None => format!("{list}.map(v=>{item})"),
-                        Some(name) => format!("$skip({list},v=>{item},{})", quote(&name)),
-                    }
-                }
-            }
-            Form::Record => {
-                let structured =
-                    transactional(plan) || plan.facts.development || crate::routes::enabled(plan);
-                if app.is_none() && !strict && row.fields.is_empty() {
-                    return Ok(if structured {
-                        const EMPTY: &str = "(value=>{if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return []})";
-                        format!("{}({value})", engine_words(plan, EMPTY.into()))
-                    } else {
-                        format!("record({value},[])")
-                    });
-                }
-                let input = value;
-                let has_defaults =
-                    app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
-                let value = if has_defaults { "v" } else { input };
-                let mut defaults = String::new();
-                // Keep app record metadata in columns. A scalar needs just its type name,
-                // so a list can read each row without making a closure per scalar field.
-                let mut names = Vec::new();
-                let mut kinds = Vec::new();
-                let mut scalar = "";
-                let fields = row
-                    .fields
-                    .iter()
-                    .map(|id| {
-                        let f = &plan.fields[id.0 as usize];
-                        let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
-                        let name = quote(plan.str(f.name));
-                        let mark = (marks && plan.skips_field(id))
-                            .then(|| format!("{}.{}", plan.str(row.name), plan.str(f.name)));
-                        let decode = child(f.ty, "v", field.as_deref(), mark)?;
-                        let default = plan.default_for(id);
-                        let param = if let Some(row) = default {
-                            let literal = plan.default_value(row).ok_or("invalid field default")?;
-                            defaults.push_str(&format!("[{name}]:undefined,"));
-                            format!("(v={})", self::value(&literal)?)
-                        } else {
-                            "v".into()
-                        };
-                        let ty = plan.type_(f.ty);
-                        let plain = !page && ty.fields.is_empty() && default.is_none();
-                        Ok(if app.is_some() {
-                            let optional = ty.kind == TypeKind::Option;
-                            let kind = if default.is_some() { 2 } else { optional as u8 };
-                            names.push(name);
-                            kinds.push(kind.to_string());
-                            match form(ty.kind) {
-                                Form::Scalar(t) if plain => {
-                                    scalar = if strict { ",$scalar" } else { ",scalar" };
-                                    quote(t)
-                                }
-                                _ => format!("{param}=>{decode}"),
-                            }
-                        } else if strict {
-                            let optional = plan.type_(f.ty).kind == TypeKind::Option;
-                            format!("[{name},{param}=>{decode},{}]", optional as u8)
-                        } else if structured {
-                            match form(ty.kind) {
-                                Form::Scalar(t) if plain => {
-                                    format!("field({value},{name},scalar,'{t}')")
-                                }
-                                _ => format!("field({value},{name},{param}=>{decode})"),
-                            }
-                        } else {
-                            format!("[{name},{param}=>{decode}]")
-                        })
-                    })
-                    .collect::<Checked<Vec<_>>>()?
-                    .join(",");
-                // Share field decoders within an answer to keep the page budget and mutation
-                // source in scope. A list limit can put its field path in the decoder, so
-                // use the emitted fields as the key.
-                let mut table = |fields: String| {
-                    if repeated && (app.is_some() || strict) {
-                        let next = reply.tables.len();
-                        let index = reply.tables.entry(fields).or_insert(next);
-                        format!("$f{index}")
-                    } else {
-                        format!("[{fields}]")
-                    }
-                };
-                let fields = table(fields);
-                let record = if let Some(app) = app {
-                    let names = table(names.join(","));
-                    let kinds = table(kinds.join(","));
-                    format!("$fields({value},{names},{app},{fields},{kinds}{scalar})")
-                } else if strict {
-                    format!("$record({value},{fields})")
-                } else if structured {
-                    fields
-                } else {
-                    format!("record({value},{fields})")
-                };
-                let record = if page {
-                    format!("(charge({}),{record})", row.fields.len)
-                } else {
-                    record
-                };
-                if !has_defaults {
-                    record
-                } else {
-                    // Forward reads to the reply as each field is decoded. An omitted
-                    // field passes undefined to the default parameter above.
-                    let names = crate::resource::comma(
-                        row.fields
-                            .iter()
-                            .map(|id| quote(plan.str(plan.field(id).name))),
-                    );
-                    format!("((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})")
-                }
-            }
-            Form::Refused(why) => return Err(why.into()),
-        };
-        if share {
-            reply.readers.insert(ty.0, (depth, decoded.clone()));
-        }
-        Ok(if page && row.kind == TypeKind::String {
-            format!("text({decoded})")
-        } else {
-            decoded
-        })
-    }
+    let strict = extended(plan);
     let mut reply = Reply {
-        strict: extended(plan),
+        strict,
         marks: matches!(marks, Marks::Of(_)),
         page,
         app,
-        tables: Default::default(),
-        readers: Default::default(),
+        shares: shares && strict && app.is_none(),
+        ..Reply::default()
     };
     let path = (!plan.list_maxima.is_empty()).then_some(path).flatten();
     let decoded = at(
@@ -391,17 +175,233 @@ fn decode_reply(
         marks.answer(plan),
         &mut reply,
     )?;
-    let decoded = if reply.tables.is_empty() {
-        decoded
-    } else {
-        let mut tables = vec![String::new(); reply.tables.len()];
-        for (fields, index) in reply.tables {
-            tables[index] = format!("$f{index}=[{fields}]");
-        }
-        format!("{{const {};return {decoded}}}", tables.join(","))
+    let skips = reply.reader.skips;
+    let tables = reply.declared();
+    let decoded = match tables.is_empty() {
+        true => decoded,
+        false => format!("{{{tables}return {decoded}}}"),
     };
-    Ok(if decoded.contains("$skip(") {
+    Ok(if skips {
         format!("$told(()=>{decoded})")
+    } else {
+        decoded
+    })
+}
+
+fn at(
+    plan: &Plan,
+    ty: TypesId,
+    value: &str,
+    path: Option<&str>,
+    depth: usize,
+    repeated: bool,
+    mark: Option<String>,
+    reply: &mut Reply<'_>,
+) -> Checked<String> {
+    reject_if(depth > 64, "a shape nests deeper than 64")?;
+    let Reply {
+        strict,
+        marks,
+        page,
+        app,
+        ..
+    } = *reply;
+    let row = plan.type_(ty);
+    // Every nested list reader takes v. A list bound can put the field path
+    // in its error message, and a deeper use must check the nesting limit.
+    let share =
+        repeated && app.is_some() && !page && path.is_none() && row.kind == TypeKind::Record;
+    if share {
+        if let Some((_, reader)) = reply
+            .readers
+            .get(&ty.0)
+            .filter(|(checked, _)| depth <= *checked)
+        {
+            return Ok(reader.clone());
+        }
+    }
+    if let Some(read) = shared::call(plan, ty, value, path, depth, repeated, reply) {
+        return Ok(read);
+    }
+    reply.reader.visit(plan, ty, depth, mark.is_some());
+    let many = repeated || row.kind == TypeKind::List;
+    let mut child =
+        |ty, v: &str, path: Option<&str>, mark| at(plan, ty, v, path, depth + 1, many, mark, reply);
+    let decoded = match form(row.kind) {
+        Form::Scalar("string") if !row.fields.is_empty() => {
+            let words = crate::resource::comma(
+                row.fields
+                    .iter()
+                    .map(|id| quote(plan.str(plan.field(id).name))),
+            );
+            format!(
+                "(v=>{{if(![{words}].includes(v))throw Error('expected an enum member');return v}})({value})"
+            )
+        }
+        Form::Scalar(t) => {
+            let scalar = if strict {
+                "$scalar"
+            } else {
+                plan.facts.scalar_decoder.set(true);
+                "scalar"
+            };
+            format!("{scalar}({value},'{t}')")
+        }
+        Form::Option => {
+            let elem = row.elem.ok_or("option element")?;
+            if plan.type_(elem).kind == TypeKind::Option {
+                return Err("resource nested option needs a tagged representation".into());
+            }
+            format!("({value}==null?null:{})", child(elem, value, path, mark)?)
+        }
+        Form::List => {
+            let items = path.map(|path| format!("{path}[]"));
+            let item = child(row.elem.ok_or("list element")?, "v", items.as_deref(), None)?;
+            if page {
+                let bound = plan
+                    .list_maximum(ty)
+                    .map(|max| format!(",{max},{}", quote(path.unwrap_or("reply"))))
+                    .unwrap_or_default();
+                match mark {
+                    None => format!("pageList($array({value}),v=>{item},charge{bound})"),
+                    Some(name) => format!(
+                        "$skip(pageList($array({value}),v=>v,charge{bound}),v=>{item},{})",
+                        quote(&name)
+                    ),
+                }
+            } else {
+                let array = if strict {
+                    "$array"
+                } else {
+                    plan.facts.array_decoder.set(true);
+                    "array"
+                };
+                let list = crate::list_maximum::limit(plan, ty, &format!("{array}({value})"), path);
+                match mark {
+                    None if marks && app.is_some() => format!("$items({list},v=>{item})"),
+                    None => format!("{list}.map(v=>{item})"),
+                    Some(name) => format!("$skip({list},v=>{item},{})", quote(&name)),
+                }
+            }
+        }
+        Form::Record => {
+            let structured =
+                transactional(plan) || plan.facts.development || crate::routes::enabled(plan);
+            if app.is_none() && !strict && row.fields.is_empty() {
+                return Ok(if structured {
+                    const EMPTY: &str = "(value=>{if(!value||typeof value!=='object'||Array.isArray(value))throw Error('expected an object, got '+(Array.isArray(value)?'an array':value===null?'null':typeof value));return []})";
+                    format!("{}({value})", engine_words(plan, EMPTY.into()))
+                } else {
+                    format!("record({value},[])")
+                });
+            }
+            let input = value;
+            let has_defaults =
+                app.is_none() && row.fields.iter().any(|id| plan.default_for(id).is_some());
+            let value = if has_defaults { "v" } else { input };
+            let mut defaults = String::new();
+            // Keep app record metadata in columns. A scalar needs just its type name,
+            // so a list can read each row without making a closure per scalar field.
+            let mut names = Vec::new();
+            let mut kinds = Vec::new();
+            let mut scalar = "";
+            let fields = row
+                .fields
+                .iter()
+                .map(|id| {
+                    let f = &plan.fields[id.0 as usize];
+                    let field = path.map(|path| format!("{path}.{}", plan.str(f.name)));
+                    let name = quote(plan.str(f.name));
+                    let mark = (marks && plan.skips_field(id))
+                        .then(|| format!("{}.{}", plan.str(row.name), plan.str(f.name)));
+                    let decode = child(f.ty, "v", field.as_deref(), mark)?;
+                    let default = plan.default_for(id);
+                    let param = if let Some(row) = default {
+                        let literal = plan.default_value(row).ok_or("invalid field default")?;
+                        defaults.push_str(&format!("[{name}]:undefined,"));
+                        format!("(v={})", self::value(&literal)?)
+                    } else {
+                        "v".into()
+                    };
+                    let ty = plan.type_(f.ty);
+                    let plain = !page && ty.fields.is_empty() && default.is_none();
+                    Ok(if app.is_some() {
+                        let optional = ty.kind == TypeKind::Option;
+                        let kind = if default.is_some() { 2 } else { optional as u8 };
+                        names.push(name);
+                        kinds.push(kind.to_string());
+                        match form(ty.kind) {
+                            Form::Scalar(t) if plain => {
+                                scalar = if strict { ",$scalar" } else { ",scalar" };
+                                quote(t)
+                            }
+                            _ => format!("{param}=>{decode}"),
+                        }
+                    } else if strict {
+                        let optional = ty.kind == TypeKind::Option;
+                        format!("[{name},{param}=>{decode},{}]", optional as u8)
+                    } else if structured {
+                        match form(ty.kind) {
+                            Form::Scalar(t) if plain => {
+                                format!("field({value},{name},scalar,'{t}')")
+                            }
+                            _ => format!("field({value},{name},{param}=>{decode})"),
+                        }
+                    } else {
+                        format!("[{name},{param}=>{decode}]")
+                    })
+                })
+                .collect::<Checked<Vec<_>>>()?
+                .join(",");
+            // Share field decoders within an answer to keep the page budget and mutation
+            // source in scope. A list limit can put its field path in the decoder, so
+            // use the emitted fields as the key.
+            let mut table = |fields: String| {
+                let fields = format!("[{fields}]");
+                match repeated && (app.is_some() || strict) {
+                    true => reply.table(fields),
+                    false => fields,
+                }
+            };
+            let fields = table(fields);
+            let record = if let Some(app) = app {
+                let names = table(names.join(","));
+                let kinds = table(kinds.join(","));
+                format!("$fields({value},{names},{app},{fields},{kinds}{scalar})")
+            } else if strict {
+                format!("$record({value},{fields})")
+            } else if structured {
+                fields
+            } else {
+                format!("record({value},{fields})")
+            };
+            let record = if page {
+                format!("(charge({}),{record})", row.fields.len)
+            } else {
+                record
+            };
+            if !has_defaults {
+                record
+            } else {
+                // Forward reads to the reply as each field is decoded. An omitted
+                // field passes undefined to the default parameter above.
+                let names = crate::resource::comma(
+                    row.fields
+                        .iter()
+                        .map(|id| quote(plan.str(plan.field(id).name))),
+                );
+                format!(
+                    "((o,v)=>{{if(o&&typeof o==='object'&&!Array.isArray(o)){{for(const n of [{names}])if(Object.hasOwn(o,n))Object.defineProperty(v,n,{{get:()=>o[n]}})}}else v=o;return {record}}})({input},{{{defaults}}})"
+                )
+            }
+        }
+        Form::Refused(why) => return Err(why.into()),
+    };
+    if share {
+        reply.readers.insert(ty.0, (depth, decoded.clone()));
+    }
+    Ok(if page && row.kind == TypeKind::String {
+        format!("text({decoded})")
     } else {
         decoded
     })
@@ -418,7 +418,7 @@ const HELPERS: &str = "function $kind(v){return v===null?'null':Array.isArray(v)
 const RECORD: &str = "function $record(v,fields){if(!v||typeof v!=='object'||Array.isArray(v))throw Error('expected an object, got '+$kind(v));return fields.map(([n,f,o])=>{if(!Object.hasOwn(v,n)){if(o)return null;throw Error('field `'+n+'` is missing')}try{return f(v[n])}catch(e){throw Error('field `'+n+'`: '+e.message)}})}";
 const POINTER: &str = "function $pointer(v,p){for(const t of p.slice(1).split('/')){const k=t.replaceAll('~1','/').replaceAll('~0','~');if(v===null||typeof v!=='object'||!Object.hasOwn(v,k)||(Array.isArray(v)&&! /^(0|[1-9][0-9]*)$/.test(k)))throw Error('the reply has nothing at `'+p+'`');v=v[k]}return v}";
 
-pub(crate) fn helpers(plan: &Plan) -> String {
+pub(crate) fn common_helpers(plan: &Plan) -> String {
     let pointer = pick(has_pointers(plan) || plan.has_kept_mutations(), POINTER);
     let requests = crate::resource::optional(request_helpers(plan), || request_helpers_js(plan));
     let record = pick(has_record(plan), RECORD);
@@ -1418,6 +1418,7 @@ pub(crate) fn scalar_row(
             false,
             None,
             Marks::of(plan, plan.str(row.source)),
+            true,
         )?,
         quote(exact_plan::authored_source(plan.str(row.source))),
         quote(plan.fetch_place(&plan.fetches[source]))
@@ -1486,6 +1487,7 @@ pub(crate) fn keyed_row(plan: &Plan, row: &exact_plan::ResourcesRow) -> Checked<
             false,
             app_reply(plan, row),
             Marks::of(plan, plan.str(row.source)),
+            true,
         )?,
         quote(exact_plan::authored_source(plan.str(row.source)))
     ))

@@ -338,20 +338,29 @@ fn is_button(plan: &Plan, node: &NodesRow) -> bool {
             .is_some_and(|b| all_closed_words(plan, &b, |s| s == "button"))
 }
 
+/// What UIKit does with some of the accepted menus.
+#[derive(Default)]
+struct MenuFacts {
+    /// A named anchor places the menu.
+    anchored: BTreeSet<NodesId>,
+    /// A `UIButton` in the page opens the menu. Only its delegate hears the menu open and close.
+    reporting: BTreeSet<NodesId>,
+}
+
 /// Buttons and links open menus of actions and submenus, and several can share a menu.
 /// A repeated route can have several live instances, each with the same local menu id.
 fn menu_nodes(
     mounts: &Mounts<'_>,
     inactive_site: fn(&Plan, NodesId) -> bool,
-    page_anchors: &mut BTreeSet<NodesId>,
+    facts: &mut MenuFacts,
 ) -> BTreeSet<NodesId> {
-    collect_menu_nodes(mounts, inactive_site, page_anchors, || {})
+    collect_menu_nodes(mounts, inactive_site, facts, || {})
 }
 
 fn collect_menu_nodes(
     mounts: &Mounts<'_>,
     inactive_site: fn(&Plan, NodesId) -> bool,
-    page_anchors: &mut BTreeSet<NodesId>,
+    facts: &mut MenuFacts,
     visit: impl Fn() + Copy,
 ) -> BTreeSet<NodesId> {
     use exact_plan::{EventKind, Opcode};
@@ -888,6 +897,7 @@ fn collect_menu_nodes(
         rows.filter(|b| b.is_prop(NavigationBack))
             .collect::<Vec<_>>()
     });
+    let mut submenus = BTreeSet::<NodesId>::new();
     'menus: for (at, node) in plan.nodes.iter().enumerate() {
         let root = NodesId(at as u32);
         if !menu(root) || inactive_site(plan, root) {
@@ -921,8 +931,15 @@ fn collect_menu_nodes(
                     .iter()
                     .all(|&id| has(id, Popovertarget) && !in_bar(id))
             {
-                page_anchors.insert(root);
+                facts.anchored.insert(root);
             }
+            if openers
+                .iter()
+                .all(|&id| !in_bar(id) && !contextual(id) && !tab(id))
+            {
+                facts.reporting.insert(root);
+            }
+            submenus.extend(items.iter().filter(|&&id| id != root && menu(id)));
             accepted.extend(openers);
             accepted.extend(items);
             continue;
@@ -1073,10 +1090,12 @@ fn collect_menu_nodes(
             })
             .collect::<Vec<_>>();
         if !openers.is_empty() {
+            submenus.extend(items.iter().filter(|&&id| id != root && menu(id)));
             accepted.extend(openers);
             accepted.extend(items);
         }
     }
+    facts.reporting.retain(|id| !submenus.contains(id));
     accepted
 }
 
@@ -1086,7 +1105,7 @@ pub fn anchored<'p>(
     inactive_site: fn(&Plan, NodesId) -> bool,
 ) -> impl Fn(NodesId) -> bool + 'p {
     let plan = mounts.plan();
-    let menus = LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut BTreeSet::new()));
+    let menus = LazyCell::new(move || menu_nodes(mounts, inactive_site, &mut MenuFacts::default()));
     let panels = LazyCell::new(move || panel_nodes(plan));
     move |site| {
         exact_core_plan::native_tables::uikit_panel_box(&plan.node(site))
@@ -1137,9 +1156,14 @@ pub struct Admission {
     pub refused: Vec<NodesId>,
     pub invalid_command: bool,
     pub invalid_previews: Vec<NodesId>,
+    /// Menus with a `toggle` handler whose close UIKit does not tell.
+    pub silent_menus: Vec<NodesId>,
 }
 
 pub const PREVIEW_MESSAGE: &str = "Only routed links can open a menu with contextPreview=true.";
+pub const TOGGLE_MESSAGE: &str =
+    "UIKit does not tell when this menu closes, so its `toggle` cannot run.";
+pub const TOGGLE_GUIDANCE: &str = "Open the menu only with buttons in the page, through popovertarget, or through contextPopover on a button that is no tab. For a menu in a navigation bar or toolbar, a submenu, or the menu of a row, a link or a tab, remove `toggle` and change your state in the `press` of its items.";
 pub const PREVIEW_GUIDANCE: &str = "Mark one read-only button directly inside the menu. Give it a press action and no target. Move other actions into ordinary menu rows.";
 
 impl Admission {
@@ -1147,7 +1171,10 @@ impl Admission {
         if !self.invalid_previews.is_empty() {
             return Some(format!("{PREVIEW_MESSAGE} {PREVIEW_GUIDANCE}"));
         }
-        (!self.refused.is_empty() || self.invalid_command).then(|| format!("{MESSAGE}. {GUIDANCE}"))
+        if !self.refused.is_empty() || self.invalid_command {
+            return Some(format!("{MESSAGE}. {GUIDANCE}"));
+        }
+        (!self.silent_menus.is_empty()).then(|| format!("{TOGGLE_MESSAGE} {TOGGLE_GUIDANCE}"))
     }
 }
 
@@ -1168,16 +1195,18 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
             ..Admission::default()
         };
     }
+    let mut facts = MenuFacts::default();
     let menus = menu_nodes(
         &Mounts::new(plan, &mut Default::default()),
         inactive_site,
-        &mut BTreeSet::new(),
+        &mut facts,
     );
     let panels = panel_nodes(plan);
     let invalid_command = panels.is_none();
     let panels = panels.unwrap_or_default();
     let mut refused = Vec::new();
     let mut invalid_previews = Vec::new();
+    let mut silent_menus = Vec::new();
     let mut alert_popover_targets = None;
     for (idx, node) in plan.nodes.iter().enumerate() {
         let id = NodesId(idx as u32);
@@ -1202,6 +1231,13 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
             continue;
         }
         if !unsupported_command && menus.contains(&id) {
+            let hears = |h| plan.handler(h).event == exact_plan::EventKind::Toggle;
+            if prop(Popover).is_some()
+                && node.handlers.iter().any(hears)
+                && !facts.reporting.contains(&id)
+            {
+                silent_menus.push(id);
+            }
             continue;
         }
         let root = uikit_refuses_popover_root(
@@ -1232,6 +1268,7 @@ pub fn inspect(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) -> Admiss
         refused,
         invalid_command,
         invalid_previews,
+        silent_menus,
     }
 }
 
@@ -1240,9 +1277,9 @@ pub fn page_menu_anchor(plan: &Plan, inactive_site: fn(&Plan, NodesId) -> bool) 
     return_if!(!uses_any_prop(plan, &[PropId::PositionAnchor]) => false);
     let mut built = Default::default();
     let mounts = Mounts::new(plan, &mut built);
-    let mut anchors = BTreeSet::new();
-    menu_nodes(&mounts, inactive_site, &mut anchors);
-    !anchors.is_empty()
+    let mut facts = MenuFacts::default();
+    menu_nodes(&mounts, inactive_site, &mut facts);
+    !facts.anchored.is_empty()
 }
 
 /// UIKit chooses the side of a menu and only honors anchors on page buttons.
@@ -1254,8 +1291,8 @@ pub fn unread_menu_bindings(
     return_if!(!uses_any_prop(plan, &[Popover]) => Vec::new());
     let mut built = Default::default();
     let mounts = Mounts::new(plan, &mut built);
-    let mut page_anchors = BTreeSet::new();
-    let menus = menu_nodes(&mounts, inactive_site, &mut page_anchors);
+    let mut facts = MenuFacts::default();
+    let menus = menu_nodes(&mounts, inactive_site, &mut facts);
     let mut unread = Vec::new();
     for id in menus {
         let node = plan.node(id);
@@ -1263,7 +1300,7 @@ pub fn unread_menu_bindings(
             for binding in node.bindings.iter() {
                 let b = plan.binding(binding);
                 if b.is_style(exact_schema::StyleId::PositionArea)
-                    || b.is_prop(PositionAnchor) && !page_anchors.contains(&id)
+                    || b.is_prop(PositionAnchor) && !facts.anchored.contains(&id)
                 {
                     unread.push((id, binding));
                 }

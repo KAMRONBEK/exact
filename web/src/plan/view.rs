@@ -63,6 +63,9 @@ pub(crate) struct ViewIndex {
     /// The sites of each `BoxScript`, by its attribute.
     pub(super) box_sites: Mutex<BTreeMap<&'static str, Arc<[u32]>>>,
     pub(crate) commands: SharedCommands,
+    pub(crate) whole_presses: OnceLock<crate::control::large_presses::Presses>,
+    pub(crate) split_declaration: OnceLock<bool>,
+    pub(crate) link_window: OnceLock<bool>,
     pub(crate) press_surroundings: OnceLock<crate::control::large_presses::Surroundings>,
     pub(crate) recorded_buttons: OnceLock<Vec<usize>>,
     pub(crate) fixed_ancestors: OnceLock<BTreeSet<NodesId>>,

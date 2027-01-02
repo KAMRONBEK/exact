@@ -172,6 +172,8 @@ struct Model {
     /// The member of each toolbar and grid that had the focus last, by node and generation.
     stops: HashMap<(u32, u32), (u32, u32)>,
     typed: crate::focus_group::Typed,
+    /// The groups where the last Tab has found no item.
+    empty: Vec<Target>,
     /// How often the controls were searched for groups.
     #[cfg(test)]
     scans: std::cell::Cell<usize>,
@@ -254,6 +256,7 @@ impl Model {
             suspended: None,
             stops: HashMap::new(),
             typed: Default::default(),
+            empty: Vec::new(),
             #[cfg(test)]
             scans: Default::default(),
             drafts: HashMap::new(),

@@ -851,6 +851,8 @@ impl<
                 // `open_pickers` hands it to GTK.
                 #[cfg(feature = "commands")]
                 Aimed::Picker => {}
+                #[cfg(all(target_os = "linux", feature = "desktop"))]
+                Aimed::TabOn(_) => {}
                 #[cfg(feature = "list-seek")]
                 Aimed::ScrollWithin(_) => {}
             }

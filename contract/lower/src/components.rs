@@ -1081,6 +1081,11 @@ impl<'a> Lowerer<'a> {
                 let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
                 components_slots::places(component, &self.file.components, &style)
             };
+            let sheet = components_slots::sheet(&places, self.cx.shortcut_platform);
+            let sections = sheet
+                .map(|list| self.sections_in(list, children))
+                .transpose()?;
+            let children = sections.as_deref().unwrap_or(children);
             if places.iter().any(|place| place.window) {
                 self.check_window_rows(children, span)?;
                 self.check_supplied_keys(children, scope)?;
@@ -1089,7 +1094,11 @@ impl<'a> Lowerer<'a> {
             let swiped = self.swiped_rows(children, in_list, || {
                 !places.is_empty() && places.iter().all(|place| place.cards)
             });
-            let outer_rows = std::mem::replace(&mut self.row_depth, u8::from(in_list));
+            let depth = match sections {
+                Some(_) => crate::nodes::GROUPED,
+                None => u8::from(in_list),
+            };
+            let outer_rows = std::mem::replace(&mut self.row_depth, depth);
             self.fills.push((fill_arm, (parent, arm)));
             let rows = self.rows_of_children(name, args)?;
             self.inherited_styles.push(rows);

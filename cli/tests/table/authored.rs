@@ -909,6 +909,8 @@ fn seeded_linux_drawing_uses_the_declared_roles_without_compiling_them() {
             .position(|(p, _)| *p == "logic/src/lib.rs")
             .unwrap();
         let mut missing = files.clone();
+        missing[original].1 =
+            b"exact_logic_abi::export!(sample_data::Queries,sample_data::Queries);";
         files[original].1 = logic;
         let (out, dir) = run(command, &files);
         assert_eq!(out.exit_code, 0, "{:?}", out.findings);

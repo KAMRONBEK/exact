@@ -207,10 +207,9 @@ fn seeded_canvases_beside_a_collection_live_apart_from_its_rows() {
 }
 
 /// Two windows of a launch share the save of a game.
-#[test]
+#[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn a_canvas_waits_for_the_one_that_left_another_window() {
-    gtk4::init().unwrap();
     let closing = Closing::default();
     let [first, second] = [(); 2].map(|()| {
         let mut app = App::default();

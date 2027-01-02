@@ -201,6 +201,17 @@ fn keys_reach_the_rows_that_are_not_mounted() {
     );
 }
 
+/// The keys pass over an item with `aria-disabled` or `visibility: hidden`, and Tab enters a list
+/// whose mounted rows are all disabled.
+#[test]
+fn keys_pass_over_the_items_that_are_off() {
+    run_steps(
+        include_str!("../../../linux/tests/desktop/items.contract"),
+        include_str!("../../../linux/tests/desktop/items.json"),
+        |_, _, _| {},
+    );
+}
+
 #[test]
 fn an_app_hears_or_supplies_the_keys_of_a_group() {
     let mut display = open(
@@ -357,6 +368,36 @@ fn a_toolbar_behind_a_dialog_keeps_its_tab_stop() {
             ("Enter", "Inside 1"),
             ("Escape", "Ask"),
             ("shift+Tab", "Italic"),
+        ],
+    );
+}
+
+/// The list asks the engine for its first item, which must not count while a dialog covers it.
+#[test]
+fn tab_stays_in_a_dialog_over_a_list_whose_mounted_rows_are_off() {
+    let mut display = open(
+        r#"component App:
+  action ask:
+    showModal("card")
+  view:
+    column:
+      button "Ask" press=ask
+      list role="listbox" virtualized=true height=96 estimated-item-height=24:
+        for n in range(200) key=n:
+          button `Town ${n}` role="option" height=24 disabled=(n < 60)
+      dialog id="card" aria-label="Card" width=200:
+        button "First"
+        button "Last"
+"#,
+    );
+    walk(
+        &mut display,
+        &[
+            ("Tab", "Ask"),
+            ("Enter", "First"),
+            ("Tab", "Last"),
+            ("Tab", "First"),
+            ("shift+Tab", "Last"),
         ],
     );
 }

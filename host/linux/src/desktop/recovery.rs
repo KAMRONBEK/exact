@@ -11,7 +11,12 @@ pub(super) fn allowed(
     aim: &[(u32, crate::host::Aimed)],
     controls: &[Control],
 ) -> bool {
-    let takes = |node: u32| controls.iter().any(|c| c.target.node == node && c.enabled);
+    let takes = |node: u32| {
+        controls.iter().any(|c| match c.target.node == node {
+            true => c.enabled,
+            false => inline::word(c, node).is_some_and(|(_, word)| word.takes_focus()),
+        })
+    };
     active
         && !aim
             .iter()
@@ -65,8 +70,13 @@ pub(super) fn selected(c: &Control) -> bool {
     c.state & mask != 0
 }
 
+/// Whether the keys of a group pass over the control.
+pub(super) fn passed(c: &Control) -> bool {
+    !c.enabled || c.hidden || c.state & exact_scene::state::ARIADISABLED != 0
+}
+
 fn eligible(c: &Control) -> bool {
-    c.enabled && !c.hidden && member(c.kind, c.presses_itself())
+    !passed(c) && member(c.kind, c.presses_itself())
 }
 
 /// The items of listboxes and trees that their keys pass over.
@@ -125,7 +135,7 @@ pub(super) fn read(
                 if boundary(native.written) || !widget.is_sensitive() {
                     continue;
                 }
-                hidden |= native.hidden();
+                hidden |= native.hidden() || native.off;
                 place = place.child(
                     target.node,
                     native.written,
@@ -208,7 +218,7 @@ pub(super) fn read_direct(controls: &[Control], owner: &Control) -> Group {
         });
         let takes = member(c.kind, c.presses_itself());
         if group.accepts(c.written, c.kind, c.presses_itself(), takes) {
-            group.add(place, c.target.node, c.target, c.hidden);
+            group.add(place, c.target.node, c.target, passed(c));
         }
         places.insert(c.target, (place, c.content_left(x)));
     }

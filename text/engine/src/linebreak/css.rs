@@ -5,7 +5,7 @@ use crate::no_std_prelude::*;
 use crate::{
     grapheme,
     items::{Flow, Item, ItemKind},
-    whitespace::{wrapping_mode, wraps},
+    whitespace::{wrapping_mode, wraps, FirstItem},
 };
 use exact_layout::{
     Lang, LineBreak, OverflowWrap, Segmentation, Shaper, TextStyle, WhiteSpace, WordBreak,
@@ -164,6 +164,9 @@ async fn restore_breaks(
     let mut extra = extra.iter().copied().peekable();
     let mut visited = 0;
     let (mut follows_text, mut decorated) = (false, false);
+    // Where the last leading space ends. A space beyond an edge or a left-out cell
+    // belongs to a later text item.
+    let mut space_end = None;
     for mut b in found {
         charge!(work);
         let at = visible.index(b.byte);
@@ -173,11 +176,14 @@ async fn restore_breaks(
         {
             charge!(work);
             if cell.is_forced_break() {
-                (follows_text, decorated) = (false, false);
+                (follows_text, decorated, space_end) = (false, false, None);
             } else if cell.ch() != ' ' {
                 follows_text = true;
-            } else if break_spaces && !follows_text && !decorated {
-                decorated = flow.opening_decorations_at(byte).any(|edge| edge);
+            } else if break_spaces && !follows_text {
+                follows_text =
+                    space_end.is_some_and(|end| end < byte || flow.edges_at(end).next().is_some());
+                decorated |= flow.opening_decorations_at(byte).any(|edge| edge);
+                space_end = Some(byte + 1);
             }
         }
         visited = at;
@@ -331,12 +337,18 @@ async fn project_break_input(
     // stand on different lines when the preceding word overflows.
     let mut place = None;
     let mut outer = None;
-    let mut leading = true;
+    let mut first_item = FirstItem::Ahead;
     for (ci, cell) in flow.cells.iter().enumerate() {
         charge!(work);
         #[cfg(test)]
         {
             input.cells_visited += 1;
+        }
+        let in_first_item = first_item != FirstItem::Past;
+        if in_first_item
+            && (cell.is_outside_line_breaking() || flow.edges_at(cell.byte()).next().is_some())
+        {
+            first_item.end();
         }
         if !cell.is_outside_line_breaking() {
             let resume = outer.take();
@@ -347,8 +359,10 @@ async fn project_break_input(
                 let after_space = space(previous)
                     && (space(cell) || forced)
                     && match wrapping_mode(left) {
+                        // The line wraps before a newline only if the newline's own text wraps.
                         WhiteSpace::Normal | WhiteSpace::PreLine => {
                             !crate::whitespace::collapses(right.white_space)
+                                && (!forced || wraps(wrapping_mode(right)))
                         }
                         WhiteSpace::PreWrap => true,
                         WhiteSpace::BreakSpaces => forced,
@@ -367,6 +381,14 @@ async fn project_break_input(
                 {
                     input.extra.push((byte, BreakKind::Emergency));
                 }
+                // A tab can leave the places after a kept space on the preceding line.
+                if cell.is_tab()
+                    && previous.ch() == ' '
+                    && mode == WhiteSpace::BreakSpaces
+                    && !in_first_item
+                {
+                    input.extra.push((cell.byte(), BreakKind::Soft));
+                }
                 if after_space && resume != Some(byte) {
                     input.extra.push((byte, BreakKind::Soft));
                 }
@@ -383,12 +405,10 @@ async fn project_break_input(
                     input.extra.push((cell.byte(), BreakKind::Soft));
                 }
             }
-            if cell.ch() != ' ' {
-                leading = cell.is_forced_break();
-            }
+            first_item.read(cell.ch(), cell.is_forced_break());
             input.visible.push_copied_cell(flow, ci);
             input.original.push(cell.byte());
-        } else if leading
+        } else if in_first_item
             && ci > 0
             && cell.is_empty_inline()
             && flow.cells[ci - 1].ch() == ' '

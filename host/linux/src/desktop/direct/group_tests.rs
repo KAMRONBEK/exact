@@ -41,9 +41,6 @@ fn keys_move_in_groups_on_wayland() {
     let side = update.nodes.iter().find(|(_, n)| n.label() == Some("Side"));
     let upright = Some(accesskit::Orientation::Vertical);
     assert_eq!(side.unwrap().1.orientation(), upright);
-    let mut links = update.nodes.iter();
-    let link = links.find(|(_, n)| n.label() == Some("Left page"));
-    assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
     window.host.focus(window.find("Before"));
     for (at, &(name, words)) in crate::desktop::groups::KEYS.iter().enumerate() {
         let name = if words == "Thick" { "Right" } else { name };
@@ -53,6 +50,12 @@ fn keys_move_in_groups_on_wayland() {
         }
         let focused = window.host.focused;
         assert_eq!(focused, window.find(words), "{name} to {words}, step {at}");
+        // The tree holds what is in view, which the keys scroll to.
+        if words == "Left page" {
+            let tree = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+            let link = tree.nodes.iter().find(|(_, n)| n.label() == Some(words));
+            assert_eq!(link.unwrap().1.role(), accesskit::Role::Link);
+        }
     }
 }
 
@@ -139,6 +142,77 @@ fn keys_reach_the_rows_that_are_not_mounted_on_wayland() {
         window.host.settle();
         let placed = window.host.placement(target).unwrap();
         assert_eq!(placed.clip, placed.rect, "{step:?} is out of view");
+    }
+}
+
+#[test]
+fn keys_pass_over_the_items_that_are_off_on_wayland() {
+    use crate::desktop::groups::choices;
+    // This presenter leaves `visibility`, `inert` and `fieldset` to GTK.
+    let later = r#"visibility=(off == "Plum" ? "hidden" : "visible")"#;
+    let source = choices::ITEMS
+        .replace(r#"visibility="hidden""#, "aria-disabled=true")
+        .replace(later, r#"aria-disabled=(off == "Plum")"#)
+        .replace("column inert=true", "column aria-disabled=true")
+        .replace("fieldset disabled=true", "column aria-disabled=true");
+    let mut window = Window::open(&source, 1);
+    window.host.window_focus(true);
+    window.host.focus(window.find("Before"));
+    for step in &choices::item_steps() {
+        for key in choices::keys(step) {
+            window.key(key);
+        }
+        let shows = |window: &Window, text: &str| {
+            let mut controls = window.host.frame.controls.iter();
+            controls.any(|c| c.title == text)
+        };
+        let waits = |window: &Window| {
+            let found = window.find(&step[1]);
+            found.is_none() || window.host.focused != found
+        };
+        while step.get(2).is_some_and(|text| !shows(&window, text)) || waits(&window) {
+            window.next();
+        }
+    }
+}
+
+#[test]
+fn tab_finds_an_item_that_turns_on_after_it_found_none_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::LATER, 1);
+    window.host.window_focus(true);
+    window.key("Tab");
+    window.next();
+    window.host.hover(20., 20.);
+    while !window.host.frame.controls.iter().any(|c| c.title == "Open") {
+        window.next();
+    }
+    window.key("Tab");
+    while window.find("Town 60").is_none() || window.host.focused != window.find("Town 60") {
+        window.next();
+    }
+}
+
+#[test]
+fn aria_disabled_reaches_a_reader_and_does_not_stop_a_press_on_wayland() {
+    let mut window = Window::open(crate::desktop::groups::OFF, 1);
+    let mut shown = access::Shown::default();
+    let update = shown.tree(&window.host, &HashMap::new(), HashMap::new());
+    let off = |name| {
+        let mut nodes = update.nodes.iter();
+        let node = nodes.find(|(_, n)| n.label() == Some(name)).unwrap();
+        node.1.is_disabled()
+    };
+    assert_eq!(["Pear", "Plum", "Fig"].map(off), [true, true, false]);
+    for name in ["Pear", "Plum"] {
+        let Some(Hit::Control(target)) = window.find(name) else {
+            panic!("{name}")
+        };
+        let rect = window.host.placement(target).unwrap().rect;
+        window.click((rect.x + 5) as f32, (rect.y + 5) as f32);
+        let took = format!("Took {name}");
+        while !window.host.frame.controls.iter().any(|c| c.title == took) {
+            window.next();
+        }
     }
 }
 

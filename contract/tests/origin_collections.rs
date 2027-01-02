@@ -104,6 +104,13 @@ fn origin_entry_points_refuse_at_declaration() {
     let advised = contract::compile_path_advised(path, false, Profile::Terminal);
     assert!(advised.compiled.1.is_empty(), "{:?}", advised.compiled.1);
     assert!(advised.clocks.is_empty(), "{:?}", advised.clocks);
+    for development in [false, true] {
+        let (plan, _) = contract::compile_path_mapped_with_omissions(path, development).unwrap();
+        assert!(plan
+            .slots
+            .iter()
+            .any(|s| plan.str(s.name).starts_with("#window:notes:")));
+    }
     let mut cases = Vec::from([
         ("compile", one(contract::compile(SOURCE))),
         ("compile_warned", one(contract::compile_warned(SOURCE).0)),
@@ -144,14 +151,6 @@ fn origin_entry_points_refuse_at_declaration() {
         (
             "compile_path_all_with_warnings",
             many(contract::compile_path_all_with_warnings(path, true).0),
-        ),
-        (
-            "compile_path_mapped_with_omissions release",
-            many(contract::compile_path_mapped_with_omissions(path, false)),
-        ),
-        (
-            "compile_path_mapped_with_omissions development",
-            many(contract::compile_path_mapped_with_omissions(path, true)),
         ),
         (
             "SourceMap::compile_path_capturing",

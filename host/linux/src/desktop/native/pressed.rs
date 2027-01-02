@@ -4,7 +4,7 @@
 use super::*;
 
 /// The name that GTK gives the click of a button. Screen readers look for it.
-const CLICK: &str = "click";
+pub(super) const CLICK: &str = "click";
 
 /// Whether a box can stay the widget of a control that has a press or has none.
 pub(super) fn fits(w: &Widget, c: &Control) -> bool {
@@ -22,10 +22,16 @@ pub(in crate::desktop) fn takes_focus(c: &Control) -> bool {
 }
 
 #[derive(Default)]
-struct Press(std::cell::OnceCell<Box<dyn Fn()>>);
+pub(super) struct Press(std::cell::OnceCell<Box<dyn Fn()>>);
 
 impl Press {
-    fn run(&self, widget: &Widget) {
+    pub fn sends(&self, target: Target, input: &Sender<Action>) {
+        let input = input.clone();
+        let send = move || drop(input.send(Action::Press(target)));
+        let _ = self.0.set(Box::new(send));
+    }
+
+    pub fn run(&self, widget: &Widget) {
         if let Some(press) = self
             .0
             .get()
@@ -143,12 +149,8 @@ pub(super) fn mark(w: &Widget) -> Option<&active::Mark> {
 macro_rules! mount {
     ($box:ty, $c:expr, $tx:expr) => {{
         let made: $box = glib::Object::new();
-        let (target, input) = ($c.target, $tx.clone());
-        let send = move || {
-            let _ = input.send(Action::Press(target));
-        };
         let press: &Press = made.imp().as_ref();
-        let _ = press.0.set(Box::new(send));
+        press.sends($c.target, $tx);
         made.upcast()
     }};
 }
@@ -164,7 +166,7 @@ pub(super) fn text(
     label.set_accessible_role(Ar::Presentation);
     let paragraph: inline::Paragraph = mount!(PressedText, c, tx);
     let widget = paragraph.reading(label, motion).upcast();
-    listen(&widget, c, tx);
+    listen_as(&widget, c, tx);
     widget
 }
 
@@ -175,16 +177,45 @@ pub(super) fn new(c: &Control, tx: &Sender<Action>) -> Widget {
         (true, false) => mount!(RowPressed, c, tx),
         (true, true) => mount!(FadingRowPressed, c, tx),
     };
-    listen(&widget, c, tx);
+    listen_as(&widget, c, tx);
     widget
 }
 
-fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
+/// The keys that press a control.
+pub(super) struct Keys {
+    /// Space presses it too. Enter always does.
+    space: bool,
+}
+
+impl Keys {
+    pub fn of(role: Role) -> Self {
+        Self {
+            space: role != Role::Link,
+        }
+    }
+}
+
+fn listen_as(widget: &Widget, c: &Control, tx: &Sender<Action>) {
+    let keys = stops(c).then(|| Keys::of(c.role));
+    listen(widget, c.target, aim::hears_mouse(c), keys, tx);
+    #[cfg(feature = "commands")]
+    if c.apart {
+        middle(widget, c.target, tx);
+    }
+}
+
+/// Send the presses of the pointer and the `keys`. An action can take the `mouse`.
+pub(super) fn listen(
+    widget: &Widget,
+    target: Target,
+    mouse: bool,
+    keys: Option<Keys>,
+    tx: &Sender<Action>,
+) {
     let gesture = gtk4::GestureClick::new();
     let clicks = Rc::<aim::Clicks>::default();
-    let target = c.target;
     clicks.follow(&gesture);
-    let (input, mouse) = (tx.clone(), aim::hears_mouse(c));
+    let input = tx.clone();
     gesture.connect_released(move |gesture, _, x, y| {
         let widget = gesture.widget().filter(|w| w.contains(x, y));
         let Some(widget) = widget.filter(|w| !concealed(w)) else {
@@ -197,13 +228,26 @@ fn listen(widget: &Widget, c: &Control, tx: &Sender<Action>) {
         let _ = input.send(action);
     });
     widget.add_controller(gesture);
-    #[cfg(feature = "commands")]
-    if c.apart {
-        middle(widget, target, tx);
+    if let Some(keys) = keys {
+        press_by_key(widget, keys.space);
     }
-    if stops(c) {
-        press_by_key(widget, c.role != Role::Link);
-    }
+}
+
+/// Give the focus to a control that is clicked itself, and not at a control in it.
+pub(super) fn take_focus_on_click(widget: &Widget) {
+    let click = gtk4::GestureClick::new();
+    click.set_propagation_phase(gtk4::PropagationPhase::Capture);
+    click.connect_pressed(|click, _, x, y| {
+        let Some(group) = click.widget() else { return };
+        let hit = group.pick(x, y, gtk4::PickFlags::DEFAULT);
+        // A selectable label reports focusable even when it cannot take focus.
+        let mut path = std::iter::successors(hit, WidgetExt::parent);
+        let owner = path.find(|w| w.can_focus() && w.is_focusable());
+        if owner.as_ref() == Some(&group) && group.gets_focus_on_click() {
+            group.grab_focus();
+        }
+    });
+    widget.add_controller(click);
 }
 
 /// Hear a middle click on a link, which asks for its page in a new window.

@@ -498,7 +498,31 @@ On Linux and Windows, it blocks input and reports the covered controls as disabl
 
 ## Send the token with a request
 
-With a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
+With a device-local Mac collection, a declared HTTP source can send an app-managed token without an account partition. Set `app.id`, [sign for Keychain access](platforms/macos.md#keep-a-secret-on-the-mac) and declare the grant in `app.ts`.
+
+```ts
+export const grants = "secret.keep chat.session"
+```
+
+Use a name your native sign-in provider already stores in the data protection Keychain as a generic password under service `<bundle identifier>/exact.secrets` and account `chat.session`. A header reserves the name, so `exact:secrets` cannot read or write it. Choose a different name from `auth.secret`.
+
+```text
+source profile() -> string:
+  url "https://chat.example.com/me"
+  header "Authorization" "Bearer {secret:chat.session}"
+```
+
+In the component, use `resource name = profile() as shape string else empty()`. A mutation can call a source with the same header.
+
+If the component’s action sends a kept mutation to that source, or the mutation names it in `closes`, declare the owner with `keep 5m for some(userId)`, where `userId` is the signed-in user’s stable string ID. If the ID can be absent, use `keep 5m for currentUserId` with an optional string.
+
+If the token is missing, unavailable or not usable in a header, nothing is sent and the write stays queued. Each retry waits for the same owner and reads the token again, until the time after `keep` has passed.
+
+To catch accidental echoes from the server, the host rejects replies, including errors, that repeat the token in a header, the raw body or a decoded JSON string.
+
+Use a fixed HTTPS origin and a non-streaming source. The carrier refuses redirects. Requests with these headers bypass the HTTP response cache. Ship a new Mac executable to add a secret name or change its permitted origin. Local iOS collections have no HTTP carrier.
+
+With an account partition and a single client, a source adds the access token to a request with a `{secret:<name>}` placeholder in a header:
 
 ```text
 type Profile = {

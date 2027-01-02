@@ -20,6 +20,7 @@ impl Module {
 
 #[derive(PartialEq)]
 struct Key {
+    condition: Option<&'static str>,
     app: PathBuf,
     maps: bool,
     tools: Tools,
@@ -74,7 +75,7 @@ pub fn bundle(
         observe(&path);
     }
     let mut snapshot = staged?;
-    snapshot.work.package_condition.set(Some("browser"));
+    snapshot.work.package_target.set(PackageTarget::Web);
     let stage = snapshot.path();
     // The linker and the checker must agree even if a file changed between the two reads.
     for (name, bytes) in inputs {
@@ -107,6 +108,7 @@ pub fn bundle(
         }
     }
     let key = Key {
+        condition: snapshot.work.package_target.get().condition(),
         app: req.app_dir.to_owned(),
         maps: maps.is_some(),
         tools: tools.clone(),

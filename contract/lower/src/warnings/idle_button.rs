@@ -2,7 +2,7 @@
 //!
 //! A button acts by a handler, by the id of what it opens, or through an element around it that
 //! hears the press. In a dialog, a menu or a popover, a button without an action is the one that
-//! only closes it.
+//! only closes it. A `command` acts on the element of `commandfor` alone, wherever the button is.
 
 use super::{has, literal};
 use crate::repeats::Once;
@@ -28,8 +28,16 @@ const ACTS: [&str; 13] = [
     "transformDragFor",
 ];
 
-pub(super) fn check(nodes: &[Node], once: &mut Once, out: &mut Vec<LowerError>) {
-    if !once.first(nodes, || ()) {
+const IDLE: &str = "a press on this `button` does nothing. Give it `press=` with an action, or `commandfor` or `popovertarget` with the `id` of what it opens. To go to a route, write `link` with `href`. For words that nobody presses, write `text`. While it cannot act, write `disabled=true`";
+const UNAIMED: &str = "the `command` of this `button` does nothing without `commandfor`, also in the `dialog` or popover that it is for. Add `commandfor` with the `id` of that element, as in `commandfor=\"sheet\" command=\"close\"`";
+
+pub(super) fn check(nodes: &[Node], once: &mut Once<bool>, out: &mut Vec<LowerError>) {
+    below(nodes, false, once, out);
+}
+
+/// `carried` says that an element around `nodes` can act for the buttons in it.
+fn below(nodes: &[Node], carried: bool, once: &mut Once<bool>, out: &mut Vec<LowerError>) {
+    if !once.first(nodes, || carried) {
         return;
     }
     for node in nodes {
@@ -40,21 +48,25 @@ pub(super) fn check(nodes: &[Node], once: &mut Once, out: &mut Vec<LowerError>) 
             ..
         } = node
         else {
-            node.child_lists().for_each(|list| check(list, once, out));
+            (node.child_lists()).for_each(|list| below(list, carried, once, out));
             continue;
         };
+        let message = if tag != "button" {
+            None
+        } else if has(attrs, "command") && !has(attrs, "commandfor") {
+            Some(UNAIMED)
+        } else {
+            (!carried && !acts(attrs)).then_some(IDLE)
+        };
         // Once for its source. The repair of another warning can also take the button away.
-        let named = |out: &[LowerError]| out.iter().any(|w| w.span == node.span());
-        if tag == "button" && !acts(attrs) && !named(out) {
+        if let Some(message) = message.filter(|_| out.iter().all(|w| w.span != node.span())) {
             out.push(LowerError {
                 id: "lower-idle-button",
-                message: "a press on this `button` does nothing. Give it `press=` with an action, or `commandfor` or `popovertarget` with the `id` of what it opens. To go to a route, write `link` with `href`. For words that nobody presses, write `text`. While it cannot act, write `disabled=true`".into(),
+                message: message.into(),
                 span: node.span(),
             });
         }
-        if !carries(tag, attrs) {
-            check(children, once, out);
-        }
+        below(children, carried || carries(tag, attrs), once, out);
     }
 }
 

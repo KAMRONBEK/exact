@@ -2716,7 +2716,7 @@
           "u32",
           [
             0,
-            1
+            2
           ]
         ],
         [
@@ -2749,6 +2749,7 @@
         ]
       ],
       "rules": {
+        "commanded": "0 inline, 1 presented by a command, 2 presented by a command with a popover toggle handler on UIKit.",
         "backdrop_flags": "Bit 0 selects the light and dark RGBA colours. Bit 1 asks for the lightest system blur behind the colour.",
         "side": "Preferred popover side, 0 automatic, 1 above, 2 below, 3 left, 4 right. Other dialogs use 0.",
         "has_detents": "Only a sheet with explicit heights sets this bit. Its string holds the space-separated heights. Otherwise the string holds the title.",

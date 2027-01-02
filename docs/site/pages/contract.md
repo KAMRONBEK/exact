@@ -1230,7 +1230,7 @@ component Panel(title: string):
         children
 ```
 
-A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. A grouped list can also share when it is the whole view, supplies its own sections of text rows and sits outside a route.
+A build for any platform holds the body of `Panel` once for both uses. On native hosts, a row with `delete=` can share when every place that draws it treats it as a platform cell, or every place treats it as a card, and no use of the component has a part of a popover in its content. On the web, give the row a visible Delete button. A component whose whole view is a `list` holding only `children` can share one body for calls with sections and another for calls with ordinary rows. The rules for a grouped list are below.
 
 A use gets a copy of its own when its content has a `list virtualized=true` or a component that has state and is copied itself. The keyed rows of a virtualized list are an exception, described below. A component directly in a `list` is copied unless the list has `listStyle="none"`. A native build also copies a component that has `children` in two places, if they are rows with the platform's look in only one of them, or if they are in different elements of the same `list`. If one of the places scrolls, it copies a use whose content has an element with a `position`, unless both places are directly in a `list` or a `scroll` and both or neither have a fixed height.
 
@@ -1290,14 +1290,49 @@ component Feed(title: string):
         children
 ```
 
-Each virtualized list needs `listStyle="none"` and an `estimated-item-height`. Put `children` inside the list. The same [fixed views](#long-lists) can go beside `children` as beside a loop, in one arm or both. A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. A use gets a copy of its own in these cases:
+Give each virtualized list an `estimated-item-height`. For a grouped style, put only `children` inside the list and supply one `for` of `section`s at each call. For rows you draw yourself, use `listStyle="none"`. With that style, [fixed views](#long-lists) can go beside `children` in one arm or both.
+
+A list with a `class`, `display`, `scroll-snap-type`, `keep-mounted`, `bind`, `refresh` or a reorder handler is copied for each use, even with `display="block"`. Each use supplies one `for`, whose rows are a box, a text, an image, a link or a button. The compiler also copies the list in the following cases.
 
 - The row has a `position`, an offset, a `transform`, a `max-height`, or a `height` in percent.
 - The row has a computed `height`, and also a margin or a `min-height`, or the list has a border.
 
 A component with local state can be the row itself or appear just once inside the loop. The compiler expands the row so the list can measure it. The feeds still share their body unless the row owns a `mutation`, in which case each call gets a copy.
 
-One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
+A component can also share a grouped list around `children` or with sections of its own.
+
+- For sections of its own, use `if` with conditions that read only the component's state. A `match`, a control or another component in a section gives each call a copy.
+- Text, `press`, `href` and `testId` in those sections can read props. Give other attributes literal strings, numbers or booleans. A computed style or `none` gives each call a copy, even on a row of text.
+- For a list around `children`, leave off `compact`, `class`, `role` and `cardInset`.
+- On the web, a list around `children` is copied when a supplied header has an `id`, when the call is inside a `for` (also `for e in stack(nav)`) or another shared component, or when the component draws `children` more than once.
+- On the web, a virtualized list shares only if the sections of every call have the same labels: all or none with a `header`, and all or none with a `footer`. A condition in a label, or a `class` or margin on a label or section, also gives each call a copy.
+- On the web, a list with sections of its own is copied when a header has an `id` or is inside a `for`.
+- A sidebar gets a copy.
+- The first scroller sets the background of a route. In a route with a grouped list, a component with a list, a `scroll` or a box that scrolls gets a copy unless the compiler can tell that every branch puts the same kind of scroller first.
+
+On the web, a list with sections of its own is shared where that makes the page smaller: in an app with routes when the sections hold more than text rows, and in a page without routes when they hold only text rows.
+
+A component that is itself a row of a platform-styled list is copied for each place that you write it. To keep one copy for many rows, write it once inside a `for` over the data:
+
+```contract
+type Person = { name: string, role: string }
+
+component App:
+  state people = [Person(name="Ada", role="Design"), Person(name="Lin", role="Sales")]
+  view:
+    list height=300 listStyle="inset-grouped":
+      section:
+        for person in people key=person.name:
+          PersonRow(person=person)
+
+component PersonRow(person: Person):
+  view:
+    row:
+      text person.name
+      text person.role color="-exact-secondary-label"
+```
+
+One `if` can choose between two virtualized lists that each draw `children`. For example, set `scrollFollowEnd=true` on the list for a chat and leave it off the list for an inbox. Switching arms starts fresh rows with their initial state. To share the body, give both lists the same `listStyle`, `estimated-item-height`, borders, padding, gaps, `scroll-start` and `scroll-restoration`. Otherwise each call keeps a copy. An `if` at the root needs four calls to share the component.
 
 If both lists can appear at once, each call keeps a copy. Build with `EXACT_FRAMING_CENSUS=1` to see the reason: `virtual-lists-differ` or `virtual-list-children-in-multiple-places`. A component that passes `children` through another component to the list can report `virtual-list-forwarded-children`.
 
@@ -3005,13 +3040,15 @@ Put one flat JSON object per locale in `strings/<locale>.json` next to `app.cont
 
 ```json strings/en.json
 {
-  "greeting": "Hello, {name}"
+  "greeting": "Hello, {name}",
+  "system": "Use system language"
 }
 ```
 
 ```json strings/de.json
 {
-  "greeting": "Hallo, {name}"
+  "greeting": "Hallo, {name}",
+  "system": "Systemsprache verwenden"
 }
 ```
 
@@ -3029,7 +3066,7 @@ The iOS and macOS builds [declare the languages of the tables](../../@main/contr
 
 Call `setLocale("de")` in an action to choose German. A native app keeps the choice [where it keeps persisted state](data.md#save-a-small-value) and draws its first frame in German at the next launch. On Linux and Windows, `exact check` asks for an `app.id` first. Where the app cannot save persisted state, such as on iOS and macOS without an `app.id`, the choice lasts for the session. Call `setLocale("")` to follow the current system language again. Live labels, localized dates, times, numbers and `exactTime().resolvedLocale` change together, in every window of the app. The layout direction and the texts that the system draws, such as its share sheet, stay in the system language. On iOS, macOS, Android and a GNOME desktop, a 12- or 24-hour choice that `exactTime().formatLocale` names still applies after you switch languages. Text saved in a state initializer keeps its original language.
 
-If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`). If the tables have texts in two languages or more, it warns about words written in the view itself (`lower-text-untranslated`). Give an element whose words are the same in every language, such as a name, the `lang` they are in.
+If no table matches or the chosen table lacks a key, Exact uses the base text. The base is `en` unless `app.json` names another with `"strings": { "base": "de" }`. The compiler checks each `t` call against the base table. It rejects translations that add an unknown key (`strings-unknown-key`) or placeholder (`strings-placeholder`). If the tables have texts in two languages or more, it warns about words written in the view itself (`lower-text-untranslated`). Give an element whose words are the same in every language, such as a name, the `lang` they are in. The same warning stands at `routes` when the app shows no screen for `notfound`, because it then gets one with English words.
 
 A standalone web app with one script and several languages loads the selected language from `exact-texts/<locale>.json` before drawing if its base keys and messages total at least 4,096 bytes. Smaller base tables stay in the script. In `exact dev web` and on [pages rendered with answers](../../@main/web/REFERENCE.md#request-rendering), even a small base table has its own file. The selected file includes the base text for any missing key. The page keeps the file, so switching back asks for nothing. The labels, dates, numbers, `exactTime().resolvedLocale` and the document’s `lang` change together when the page accepts the table. If any table reads right to left, `dir` follows the selected table. Use `t` in the view. A root state initializer cannot read the browser locale at startup.
 
@@ -3077,8 +3114,8 @@ component App:
   view:
     column:
       text(t("greeting", name="Exact"))
-      button("Deutsch", press=german)
-      button("Use system language", press=system)
+      button("Deutsch", lang="de", press=german)
+      button(t("system"), press=system)
 ```
 
 Native apps package every language for offline use. In this example, a launch in English checks the English messages. The first press of Deutsch checks the German messages, and switching back reuses the English check. If a German message is missing at a German launch, the first lookup that needs English checks it too. The build still checks all languages.
@@ -3229,5 +3266,15 @@ component App:
 The app shows “2 cards due”, then “1 card due” and “0 cards due”. Japanese has one form for every number, so its entry is a plain text.
 
 Before each text in `{{…}}` stands the number it is for: one of [CLDR’s plural categories](https://cldr.unicode.org/index/cldr-spec/plural-rules) (`zero`, `one`, `two`, `few`, `many`, `other`) or a whole number such as `0`. `*` is required and stands for every other number. The language of the table decides which category a number has: in Russian, 21 is `one`. Exact looks for the whole number first. You can also put each form on a line of its own with `\n`.
+
+For a place in an order, such as 1st, 2nd and 3rd, write `:number select=ordinal`. The categories are then those that the language has for places. This is an entry of `strings/en.json`:
+
+```json
+{
+  "rank": ".input {$place :number select=ordinal} .match $place one {{{place}st}} two {{{place}nd}} few {{{place}rd}} * {{{place}th}}"
+}
+```
+
+`t("rank", place=22)` gives “22nd”, and 11 gives “11th”. Many languages have one form for every place, so their entry is a plain text, as `{place}.` is in German.
 
 Without `.input` a message chooses by the printed value: `.match $role admin {{Administrator}} * {{Member}}`.

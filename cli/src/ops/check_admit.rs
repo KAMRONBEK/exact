@@ -167,8 +167,9 @@ pub(super) fn app_module(
         return Some(Diagnostic::new(ids::CHECK_WARNING, message).actual(e.code()));
     }
     let release = request.flags.get("release") == Some(&true);
-    if ctx.host == "android" && exact_android_tool::app_code::sources(root).is_err() {
-        // `app_code::check_android` already reports the malformed export line.
+    let sources = exact_core_plan::app_sources(ctx.plan);
+    if exact_library_build::check_all_sources(root, &sources).is_err() {
+        // The check of the compiled code reports which file answers what.
         return None;
     }
     let message = if ctx.host == "android" {

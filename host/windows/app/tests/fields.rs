@@ -1377,3 +1377,45 @@ fn markdown_commands_use_the_same_source_ranges_as_linux() {
         );
     }
 }
+
+/// The window repeats a press in the editor that it opens for it, and no other press.
+#[test]
+fn a_field_knows_the_press_that_was_on_it() {
+    let mut window = Window::open(
+        r#"component App:
+  state low = false
+  action ask:
+    focus("name")
+  action drop(key: string):
+    low = !low
+  action back(key: string):
+    focus("name")
+  view:
+    column width=300:
+      box height=(low ? 32 : 0)
+      input id="name" testId="name" keydown=drop aria-label="Name" width=200 height=32
+      button "Ask" testId="ask" press=ask height=32
+      input testId="other" keydown=back aria-label="Other" width=200 height=32
+"#,
+    );
+    let at = window.place("name");
+    window.click("name");
+    assert_eq!(window.active().pressed, Some(at));
+    // The button gives the field the focus, and the field then moves to where the button was.
+    let at = window.place("ask");
+    window.click("ask");
+    assert_eq!(window.active().pressed, None);
+    window.key("ArrowDown");
+    window.send(Input::Expose);
+    assert!(window.active().outer.contains(at.0, at.1));
+    assert_eq!(window.active().pressed, None);
+    // The editor has a press of its own there already, which it must not repeat.
+    window.send(Input::FieldDown(at.0, at.1, Held::default()));
+    assert_eq!(window.active().pressed, None);
+    // The other field had the press. Its key gives this one the focus.
+    window.click("other");
+    assert!(window.active().pressed.is_some());
+    window.key("ArrowDown");
+    assert_eq!(window.active().face.field.node, window.node("name"));
+    assert_eq!(window.active().pressed, None);
+}

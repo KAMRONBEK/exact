@@ -125,6 +125,15 @@ pub(in crate::desktop) fn wait_for_focus(window: &Window) {
     composition::wait_for_editor_frame(window);
 }
 
+/// Whether a screen reader hears that the widget is unavailable, or not if `off` is false.
+pub fn says_off(widget: &Widget, off: bool) -> bool {
+    let widget = widget.upcast_ref::<gtk4::Accessible>().as_ptr();
+    let disabled = gtk4::ffi::GTK_ACCESSIBLE_STATE_DISABLED;
+    // SAFETY: the widget lives, and this state takes a boolean. GTK returns what differs.
+    unsafe { gtk4::ffi::gtk_test_accessible_check_state(widget, disabled, i32::from(off)) }
+        .is_null()
+}
+
 #[gtk4::test]
 #[ignore = "requires a GTK display"]
 fn seeded_desktop_roles_keep_native_control_semantics() {
@@ -219,6 +228,11 @@ fn seeded_desktop_roles_reuse_clears_stale_semantics() {
     item.state = 0;
     native.apply(item, 0, &mut Default::default());
     assert!(!gtk4::test_accessible_has_state(&native.widget, expanded));
+    for off in [false, true, false] {
+        item.state = if off { state::ARIADISABLED } else { 0 };
+        native.apply(item, 0, &mut Default::default());
+        assert!(says_off(&native.widget, off), "aria-disabled={off}");
+    }
 }
 
 #[gtk4::test]

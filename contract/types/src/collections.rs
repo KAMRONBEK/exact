@@ -134,6 +134,11 @@ pub(super) fn unheld_fields(file: &File, shapes: &Shapes) -> Vec<TypeError> {
                     ), field.span));
                 continue;
             }
+            if file.browser_collections()
+                && matches!(ty, Ty::Option(inner) if matches!(inner.as_ref(), Ty::Bool|Ty::Number|Ty::String))
+            {
+                continue;
+            }
             if matches!(
                 ty,
                 Ty::String | Ty::Number | Ty::Bool | Ty::Enum(_) | Ty::Id(..)
@@ -154,7 +159,31 @@ pub(super) fn declare(file: &File, shapes: &Shapes) -> Result<Option<Box<Collect
     if file.collections().is_empty() && writes.peek().is_none() {
         return Ok(None);
     }
-    if let Some((error, _)) = collection_count_error(file.collections().iter()) {
+    if file.browser_collections() {
+        let mut names = BTreeSet::new();
+        for d in file.collections() {
+            if d.partition.is_some() || d.served.is_some() {
+                return err(
+                    "lower-collection-port",
+                    format!(
+                        "this target cannot open the origin collection `{}` with an account or source. On the web use local collections without a partition or source.",
+                        d.name
+                    ),
+                    d.span,
+                );
+            }
+            if !names.insert(&d.name) {
+                return err(
+                    "type-collection-count",
+                    format!(
+                        "Give each local collection a separate name. Rename `{}`.",
+                        d.name
+                    ),
+                    d.span,
+                );
+            }
+        }
+    } else if let Some((error, _)) = collection_count_error(file.collections().iter()) {
         return Err(error);
     }
     let mut checked = Collections {
@@ -423,6 +452,7 @@ pub(super) fn check_placements(
         nodes: &'a [Node],
         repeat: Repeat<'a>,
         collections: &Collections,
+        target: &str,
         expanded: &Expanded,
         file: &File,
     ) -> Result<Option<Placement<'a>>, TypeError> {
@@ -433,7 +463,7 @@ pub(super) fn check_placements(
                     tag,
                     list: Expr::Ident(name, at),
                     ..
-                } if collections.reads.contains(at) => Some(Placement {
+                } if name == target && collections.reads.contains(at) => Some(Placement {
                     name,
                     read: *at,
                     instance: expanded.region_instances[tag],
@@ -480,7 +510,9 @@ pub(super) fn check_placements(
                 } else {
                     second_repeat
                 };
-                if let Some(found) = branch(list, child_repeat, collections, expanded, file)? {
+                if let Some(found) =
+                    branch(list, child_repeat, collections, target, expanded, file)?
+                {
                     child_results.push(found);
                 }
             }
@@ -513,14 +545,17 @@ pub(super) fn check_placements(
         Ok(seen)
     }
 
-    branch(
-        &expanded.root.view,
-        Repeat::None,
-        collections,
-        expanded,
-        file,
-    )
-    .map(|_| ())
+    for decl in &collections.declarations {
+        branch(
+            &expanded.root.view,
+            Repeat::None,
+            collections,
+            &decl.name,
+            expanded,
+            file,
+        )?;
+    }
+    Ok(())
 }
 
 fn filling_slot(file: &File, child: Span) -> Option<&str> {

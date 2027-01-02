@@ -375,7 +375,7 @@ impl Request {
     }
 
     /// Uploads the entire file at `path` directly from storage without copying bytes through the
-    /// library. On the web, `path` names an OPFS private file.
+    /// library. On the web, pass a relative OPFS path or a picked file's `blob:` URL.
     pub fn body_file(mut self, path: impl AsRef<Path>) -> Self {
         self.body = RequestBody::File {
             path: path.as_ref().to_string_lossy().into_owned(),
@@ -763,7 +763,8 @@ impl TransferBuilder {
         self
     }
 
-    /// Starts and persists the background transfer with the host daemon.
+    /// Starts the transfer with the host daemon. On the web, an upload waits for the
+    /// reply and keeps its record in the page session. Background downloads need a native host.
     pub async fn start(self) -> Result<TransferInfo, Error> {
         let headers = self
             .headers

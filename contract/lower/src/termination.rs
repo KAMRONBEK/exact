@@ -25,7 +25,7 @@ mod origin;
 mod tests;
 mod values;
 mod warnings;
-pub(crate) use warnings::append as append_warnings;
+pub(crate) use warnings::{append as append_warnings, Estimates};
 pub use warnings::{
     grouped, plan_warnings, plan_warnings_mapped, Cause, Finding, Stop, OUTLET_VISITS,
 };

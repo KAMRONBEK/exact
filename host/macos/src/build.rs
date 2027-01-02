@@ -631,10 +631,11 @@ fn select_session(
     release: bool,
     dir: &Path,
     manifest: &serde_json::Value,
-) -> SelectedPlan {
+) -> Result<SelectedPlan, String> {
     let services = config
         .app_code
-        .then(|| app_code::services_need(dir, manifest))
+        .then(|| app_code::services_for_plan(dir, manifest, &app.plan, macos_target_triple()))
+        .transpose()?
         .unwrap_or_default();
     // The display callback and refresh handler both enter Session directly.
     // A list worker owns a different session type on its engine thread.
@@ -643,7 +644,7 @@ fn select_session(
     }
     let mut selected = app.select(config, release);
     selected.archive_plan.app_services = services;
-    selected
+    Ok(selected)
 }
 
 pub(crate) fn finish_session(selected: &mut SelectedPlan, worlds: bool, updates: bool) {
@@ -747,7 +748,7 @@ fn build_compiled(
         options.release,
         app_dir,
         &manifest.json,
-    );
+    )?;
     let live = queries.is_some();
     if live {
         reject_if!(use_pack => BuildError::Admission(exact_apple_tool::build::queries::MAC_STANDALONE.into()));

@@ -1,13 +1,14 @@
 //! App calls in the session (LLP 1172.005 E20), on Caltrain: what the state journals and
 //! lists, which engine a session builds, and the seeds each check refuses. Here the
-//! carrier is Caltrain's crate through the adapter on a thread of its own; the process
+//! session runs Caltrain’s app.rs on a thread of its own. The process
 //! carrier runs in `tests/calls_cli.rs`.
 use crate::api::{Answer, Called, Op};
 use crate::state::State;
 use crate::test_driver::CompileMode::Development;
 use exact_core_engine::CoreEngine;
+use exact_engine_api::Reply;
 use exact_engine_api::{Answered, Event, Question, Verdict};
-use exact_engine_carrier::Adapter;
+use exact_plan::Value;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 use std::sync::Arc;
@@ -45,6 +46,16 @@ fn caltrain(seed: Option<Seed>) -> State<CoreEngine> {
     state
 }
 
+fn answers() -> impl FnMut(&str, &[u8]) -> Reply {
+    let mut app = caltrain::app_evaluator(&caltrain::compile().unwrap()).unwrap();
+    move |source, bytes| {
+        let Value::List(args) = Value::from_bytes(bytes).unwrap() else {
+            panic!("{source} arguments were not a list");
+        };
+        Reply::Called(Ok(app.evaluate(source, &args).unwrap().to_bytes()))
+    }
+}
+
 /// Answer what the state asks, on another thread, until it asks nothing: how many it asked.
 fn answer(state: &mut State<CoreEngine>) -> usize {
     let mut asked = 0;
@@ -56,15 +67,16 @@ fn answer(state: &mut State<CoreEngine>) -> usize {
         asked += calls.len();
         let replies = std::thread::scope(|s| {
             let carrier = s.spawn(|| {
-                let mut adapter = Adapter(caltrain_data::Caltrain);
-                let mut answer = |c: &crate::state::Asked| adapter.answer(&c.source, &c.args);
+                let mut answer = answers();
                 calls
                     .iter()
                     .map(|c| {
                         (
                             c.epoch,
                             c.ticket,
-                            c.saved.clone().unwrap_or_else(|| answer(c)),
+                            c.saved
+                                .clone()
+                                .unwrap_or_else(|| answer(&c.source, &c.args)),
                         )
                     })
                     .collect::<Vec<_>>()
@@ -220,13 +232,13 @@ fn late_and_equal(seed: Option<Seed>) -> Checked {
     ensure!(asked.len() == 3, "three searches: {}", asked.len());
     let (first, third) = (&asked[0], &asked[2]);
     let turns = state.turns();
-    let late = Adapter(caltrain_data::Caltrain).answer(&first.source, &first.args);
+    let late = answers()(&first.source, &first.args);
     let delivered = state.called(first.epoch, first.ticket, late);
     ensure!(
         !delivered && state.turns() == turns,
         "a late answer was delivered"
     );
-    let reply = Adapter(caltrain_data::Caltrain).answer(&third.source, &third.args);
+    let reply = answers()(&third.source, &third.args);
     ensure!(
         state.called(third.epoch, third.ticket, reply),
         "the current answer"
@@ -373,7 +385,7 @@ fn unanswered_names_its_source(tag: &str, calls: fn(&CoreEngine, &Path) -> bool)
     let location = listed.iter().find(|c| c.source == "defaultLocation");
     let settled = location.map_or("", |c| c.settled.as_str());
     let named = settled.starts_with("failed: defaultLocation: ");
-    let fixed = settled.contains("a Cargo package at `data/`");
+    let fixed = settled.contains("exact_app::export!");
     ensure!(named && fixed, "defaultLocation settled {settled:?}");
     Ok(())
 }
@@ -442,8 +454,8 @@ fn a_restored_outstanding_call_keeps_its_original_dispatch() {
     let first = parked.next().expect("the first call");
     state.handle(Op::Reopen(checkpoint)).unwrap();
     let dispatched = state.take_asked();
-    let mut carrier = Adapter(caltrain_data::Caltrain);
-    let reply = carrier.answer(&first.source, &first.args);
+    let mut carrier = answers();
+    let reply = carrier(&first.source, &first.args);
     let landed = state.called(first.epoch, first.ticket, reply);
     assert!(
         landed && dispatched.is_empty(),
@@ -452,7 +464,7 @@ fn a_restored_outstanding_call_keeps_its_original_dispatch() {
         dispatched.len()
     );
     for call in parked {
-        let reply = carrier.answer(&call.source, &call.args);
+        let reply = carrier(&call.source, &call.args);
         state.called(call.epoch, call.ticket, reply);
     }
     answer(&mut state);
@@ -467,7 +479,7 @@ fn a_restored_call_uses_the_reply_already_received_from_its_carrier() {
     state.handle(Op::Open("/".into())).unwrap();
     let checkpoint = state.checkpoint();
     let first = state.take_asked().remove(0);
-    let reply = Adapter(caltrain_data::Caltrain).answer(&first.source, &first.args);
+    let reply = answers()(&first.source, &first.args);
     assert!(state.called(first.epoch, first.ticket, reply.clone()));
     state.handle(Op::Reopen(checkpoint.clone())).unwrap();
     assert_eq!(state.checkpoint(), checkpoint);
@@ -569,8 +581,8 @@ fn a_cancelled_carrier_return_leaves_the_journal_and_can_settle_a_restored_relea
     assert_ne!(first.args, other.args);
     let before = state.checkpoint();
     let turns = state.turns();
-    let mut carrier = Adapter(caltrain_data::Caltrain);
-    let reply = carrier.answer(&first.source, &first.args);
+    let mut carrier = answers();
+    let reply = carrier(&first.source, &first.args);
     assert!(!state.called(first.epoch, first.ticket, reply.clone()));
     assert_eq!(state.checkpoint(), before);
     assert_eq!(state.turns(), turns);
@@ -589,7 +601,7 @@ fn a_cancelled_carrier_return_leaves_the_journal_and_can_settle_a_restored_relea
     assert!(!state.called(
         other.epoch,
         other.ticket,
-        carrier.answer(&other.source, &other.args)
+        carrier(&other.source, &other.args)
     ));
 }
 
@@ -626,7 +638,7 @@ fn burst_holds_a_ready_carrier_answer_until_the_data_wait() {
     state.handle(Op::Open("/".into())).unwrap();
     let call = state.take_asked().pop().unwrap();
     state.handle(Op::TestBurst).unwrap();
-    let reply = Adapter(caltrain_data::Caltrain).answer(&call.source, &call.args);
+    let reply = answers()(&call.source, &call.args);
     let before = state.turns();
     assert!(!state.called(call.epoch, call.ticket, reply));
     assert_eq!(state.turns(), before);

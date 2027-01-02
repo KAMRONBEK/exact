@@ -58,7 +58,7 @@ fn id(window: &Window) -> std::ffi::c_ulong {
 }
 
 /// What xdotool prints, also as an error.
-async fn xdotool(args: &[&str]) -> String {
+pub(in crate::desktop) async fn xdotool(args: &[&str]) -> String {
     use std::process::{Command, Stdio};
     let mut run = Command::new("xdotool");
     run.args(args).stdout(Stdio::piped()).stderr(Stdio::piped());

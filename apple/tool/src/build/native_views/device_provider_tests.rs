@@ -973,6 +973,15 @@ fn gallery_saves_only_a_readable_image_after_authorization() {
     run_installed("gallery", include_str!("../../../tests/GalleryTest.swift"));
 }
 
+#[cfg(target_os = "macos")]
+#[test]
+fn image_cache_removes_only_the_kept_pictures() {
+    run_installed(
+        "image-cache",
+        include_str!("../../../tests/ImageCacheTest.swift"),
+    );
+}
+
 #[test]
 fn gallery_requires_add_access_on_both_mobile_hosts() {
     let dir = tempfile::tempdir().unwrap();

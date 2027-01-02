@@ -269,3 +269,99 @@ fn macos_failed_writes() {
 fn ios_failed_writes() {
     run(true);
 }
+
+#[test]
+fn local_header_secrets() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let stage = tempfile::tempdir().unwrap();
+    let dir = stage.path();
+    let source = fs::read_to_string(root.join("transport/HeaderSecrets.swift")).unwrap();
+    let fixture = source
+        .replace(
+            "Bundle.main.bundleIdentifier",
+            r#"Optional("example.rooms")"#,
+        )
+        .replace(
+            "exact_header_open(app)",
+            "exact_header_open(app, testReader)",
+        )
+        .replace(
+            "let seal: String",
+            "let seal: String\n  let testReader: UnsafeMutableRawPointer?",
+        );
+
+    let carrier = fs::read_to_string(root.join("transport/Carrier.swift"))
+        .unwrap()
+        .replace(
+            "HeaderSecrets(seal: seal)",
+            "HeaderSecrets(seal: seal, testReader: call(raw).reader)",
+        )
+        .replace(
+            "var request = URLRequest(url: url)",
+            "var request = URLRequest(url: URL(string: call(raw).destination)!)",
+        );
+    for (seed, from, to) in [
+        ("baseline", "", ""),
+        ("seal", "guard parts[j].hasPrefix(seal)", "guard true"),
+        ("name", "guard key == name,", "guard"),
+        ("redirect", "if seed == \"redirect\" {", "if true {"),
+        (
+            "echo",
+            "if secrets.contains(where:",
+            "if false && secrets.contains(where:",
+        ),
+        (
+            "lease",
+            "    var request = URLRequest(url: URL(string: call(raw).destination)!)",
+            "    if let reader = secrets.reader { exact_header_close(reader); secrets.reader = nil }\n    var request = URLRequest(url: URL(string: call(raw).destination)!)",
+        ),
+    ] {
+        let file = dir.join("Carrier.swift");
+        if !from.is_empty() {
+            assert_eq!(
+                carrier.matches(from).count() + fixture.matches(from).count(),
+                1
+            );
+        }
+        fs::write(
+            dir.join("HeaderSecrets.swift"),
+            fixture.replacen(from, to, 1),
+        )
+        .unwrap();
+        fs::write(&file, carrier.replacen(from, to, 1)).unwrap();
+        let program = dir.join("headers");
+        let built = Command::new("xcrun")
+            .args([
+                "swiftc",
+                "-D",
+                "CARRIER_CHECK",
+                "-D",
+                "CARRIER_DATA_ONLY",
+                "-D",
+                "MAC_HEADER_SECRETS",
+            ])
+            .arg(file)
+            .arg(dir.join("HeaderSecrets.swift"))
+            .arg(root.join("transport/RequestProof.swift"))
+            .args(
+                ["Boundary", "Server", "Headers"]
+                    .map(|name| root.join(format!("tests/failed_write/{name}.swift"))),
+            )
+            .arg("-o")
+            .arg(&program)
+            .output()
+            .unwrap();
+        assert!(
+            built.status.success(),
+            "{}",
+            String::from_utf8_lossy(&built.stderr)
+        );
+        let output = Command::new(program).output().unwrap();
+        if seed == "baseline" {
+            assert!(output.status.success(), "{output:?}");
+        } else {
+            assert_eq!(output.status.code(), Some(1), "{output:?}");
+            assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), seed);
+        }
+    }
+}

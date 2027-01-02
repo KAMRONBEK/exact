@@ -1339,3 +1339,9 @@ fn camera_waits_for_close_and_keeps_review_until_retake() {
 fn gallery_publishes_only_complete_images() {
     provider::run("gallery", "Gallery");
 }
+
+#[test]
+#[ignore = "compiles the installed image cache provider and runs it on a folder of files"]
+fn image_cache_removes_only_the_kept_pictures() {
+    provider::run("image-cache", "ImageCache");
+}

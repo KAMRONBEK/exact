@@ -1,0 +1,74 @@
+// Each start changes the alert once from the page, a second after it opened.
+component App:
+  state log = "Log"
+  state due = ""
+  state renamed = false
+  state more = false
+  state openings = 0
+  action note(what: string):
+    log = `${log} ${what}`
+  action changed(name: string, e: ToggleEvent):
+    log = `${log} ${name}:${e.oldState}>${e.newState}`
+    if name == "ask" && e.newState == "open":
+      openings = openings + 1
+  action start(change: string):
+    log = "Log"
+    openings = 0
+    renamed = false
+    more = false
+    due = change
+    showModal("ask")
+  action saved(change: string):
+    log = "Log"
+    renamed = false
+    more = change == "remove"
+    due = change
+    showModal("saved")
+  action apply:
+    if due == "add" || due == "remove":
+      more = due == "add"
+    if due == "finish":
+      close("saved")
+    if due == "rename":
+      renamed = true
+    if due == "close":
+      close("ask")
+    if due == "again":
+      close("ask")
+      showModal("ask")
+    due = ""
+  action clear:
+    log = "Log"
+  action next:
+    note("next")
+    showModal("saved")
+  task change when due != "" key=due:
+    after(1s, apply)
+  view:
+    column width="100%" height="100%" box-sizing="border-box" padding=44 gap=6:
+      button "Ask" press=start("") testId="Ask"
+      button "Ask and rename" press=start("rename") testId="Ask and rename"
+      button "Ask and close" press=start("close") testId="Ask and close"
+      button "Ask again" press=start("again") testId="Ask again"
+      button "Add action" press=saved("add")
+      button "Remove action" press=saved("remove")
+      button "Rename action" press=saved("rename")
+      button "Finish" press=saved("finish")
+      button "Clear" press=clear testId="Clear"
+      button "Sort" popovertarget="sort" background-color="-exact-fill" border-radius=8 testId="Sort"
+      button "Hold" press=clear contextPopover="held" testId="Hold"
+      text log font-size=12 testId="log"
+      dialog id="ask" popover="auto" role="alertdialog" closedby="any" aria-label="Save the note?" toggle=changed("ask") cancel=note("cancel") close=note("close"):
+        button (openings == 2 ? "Save again" : renamed ? "Save a copy" : "Save") press=note("save") commandfor="ask" command="close"
+        button "Save and go on" press=next commandfor="ask" command="close"
+        button "Not yet" commandfor="ask" command="close"
+      dialog id="saved" popover="auto" role="alertdialog" aria-label="Saved" toggle=changed("saved") close=note("done"):
+        text (more ? "Two choices" : "The note is saved.")
+        button (renamed ? "Done" : "OK") commandfor="saved" command="close"
+        if more:
+          button "Share" press=note("share") commandfor="saved" command="close"
+      column id="sort" popover="auto" role="menu" toggle=changed("sort"):
+        button "Name" press=note("name") popovertarget="sort" popovertargetaction="hide"
+        button "Review" press=note("review") commandfor="saved" command="show-modal"
+      column id="held" popover="auto" role="menu" toggle=changed("held"):
+        button "Later" press=note("later") popovertarget="held" popovertargetaction="hide"

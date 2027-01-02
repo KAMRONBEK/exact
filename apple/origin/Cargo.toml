@@ -20,6 +20,10 @@ notebook-write-stamps = ["projected-order"]
 timer = []
 # The build selects this for a Mac app whose plan sends HTTP requests.
 requests = ["dep:exact-loader"]
+header-secrets = ["requests", "dep:exact-apple-keychain", "exact-engine-origin/local-headers"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+exact-apple-keychain = { path = "../keychain", optional = true }
 
 [dependencies]
 exact-origin-home = { path = "../../engine/origin-home", optional = true }
@@ -43,6 +47,7 @@ exact-scene = { path = "../../scene" }
 libc = "0.2"
 
 [dev-dependencies]
+exact-core-engine = { path = "../../engine/core-engine" }
 contract = { path = "../../contract/cli" }
 exact-js-ibex-compile = { path = "../../js/ibex-compile" }
 tempfile = "3"

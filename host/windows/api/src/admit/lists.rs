@@ -35,6 +35,7 @@ pub(super) const PROPS: &[PropId] = {
         AccessibilityExpanded,
         AccessibilityPressed,
         AccessibilityBusy,
+        AccessibilityDisabled,
         AccessibilityControls,
         AccessibilityDescribedBy,
         Interestfor,

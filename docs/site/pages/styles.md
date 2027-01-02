@@ -840,7 +840,7 @@ On the web, Android and Linux it changes at once unless the element has a [`tran
 The table describes the default renderer and leaves out Windows:
 
 - **With either renderer,** Windows draws `:disabled`, `:checked` and `:destructive`. It refuses `:has(:active)`, and `#name:` in `:active`.
-- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them, and refuses `:active`.
+- **With the default renderer,** Windows accepts `:hover` and `:focus-visible` without drawing them. In `:active` it draws `opacity` and `scale`, and a `transition` eases both. It refuses the other rows of `:active`, also `background-color`.
 - **With the [uniform renderer](platforms/windows.md#before-you-ship),** Windows draws `background-color`, `color`, `border-color`, `opacity` and `scale` in `:hover` and `:focus-visible`, also under `#name:`. In `:active` it draws `background-color`, `opacity` and `scale`, and refuses the other rows. A `transition` eases the background, the opacity and the scale.
 
 To highlight a whole row while either button is held, put `:has(:active)` on the row. Use `appearance="none"` so the buttons let the background show through. They keep their own actions and accessibility labels.
@@ -1126,19 +1126,19 @@ component Price:
 
 An inner `text` stands on the line of the `text` around it, in that line's colour. The caption of a `button` stands on the underline of the button in the same way.
 
-An inner `text` with an underline of its own shows both lines, each with its own colour and offset. Its own line is on top. Give the two different offsets, or one covers the other:
+If a `column`, a `button` or another `text` underlines the words inside it, an inner `text` can add a second line. Each underline keeps the colour, font size and offset of the element that declares it. Give them different offsets so the inner line leaves the outer one visible.
 
 ```contract
 component Reply:
   view:
-    column padding=16:
-      text font-size=20 line-height=2 text-decoration="underline #245c46" text-underline-offset="4px":
+    column padding=16 font-size=20 text-decoration="underline #245c46" text-underline-offset="4px":
+      text line-height=2:
         text "Please read "
         text "the last point" text-decoration="underline #c0392b" text-underline-offset="9px"
         text " again."
 ```
 
-iOS and macOS draw only the inner line there. Android draws both where one `text` holds the other, and only the inner one where the outer line belongs to a `column`, a `button` or another box. In an Android app where no line has a colour or an offset, an inner underline under letters of another size also shows alone.
+In this example the green line runs under the whole sentence. The red line starts under “the” and ends under “point”. On native hosts, nested strikes still show only the innermost strike.
 
 A box with `position="absolute"` or `position="fixed"` shows its own underline and none of the boxes around it.
 

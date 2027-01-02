@@ -30,6 +30,10 @@ fn seeded_a_status_item_is_accepted_with_its_menu_alone() {
             assert!(message.contains(reason), "{action}: {message}");
         }
     }
+    // As in HTML, the letter case of the action does not count.
+    let hide = PAGE.replace("action=\"hide\"", "action=\"Hide\"");
+    assert_ne!(hide, PAGE);
+    assert_eq!(admit(&plan(&hide), &app).unwrap(), Runner::Standard);
     for (from, to, reason) in [
         ("\"status\" aria", "\"file\" aria", "only for a button with"),
         ("-exact-menu=\"status\" ", "", "only for a button with"),

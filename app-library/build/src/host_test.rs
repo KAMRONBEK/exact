@@ -2,9 +2,8 @@
 //! using the same shared work folder as `exact check` (LLP 1279.000 D6).
 
 use crate::{
-    blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, direct, fingerprint,
-    host_target, kotlin, laser, lock_work, swift, zig, ContractPlans, CrateType, Host, Language,
-    Package,
+    blood, c, cargo_toml, check_work_dir, code_config, codegen, cpp, fingerprint, host_target,
+    kotlin, laser, lock_work, swift, zig, ContractPlans, CrateType, Host, Language, Package,
 };
 use std::{
     fs,
@@ -59,11 +58,7 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.rs requires compiled Contract plans for exact_types.".to_owned()
                 })?;
-                let rs_text = fs::read_to_string(&source_canon)
-                    .map_err(|e| format!("{}: {e}", source_canon.display()))?;
-                let decl = direct::parse_export_header(&rs_text)?;
-                let direct_surface = direct::inspect_for_build(&app_canon, &rs_text)?;
-                Some(codegen::render_types_crate(plans, &decl, &direct_surface)?)
+                Some(codegen::types_source_for(&app_canon, plans, &target)?)
             }
             Language::C => {
                 let plans = plans.ok_or_else(|| {
@@ -75,7 +70,7 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.cpp requires compiled Contract plans for exact_types.hpp.".to_owned()
                 })?;
-                Some(cpp::cpp_types_source(&app_canon, plans)?)
+                Some(cpp::cpp_types_for(&app_canon, plans, &target)?)
             }
             Language::Zig => {
                 let plans = plans.ok_or_else(|| {
@@ -99,7 +94,7 @@ pub fn build_host_libraries(
                 let plans = plans.ok_or_else(|| {
                     "app.swift requires compiled Contract plans for ExactTypes.".to_owned()
                 })?;
-                Some(swift::swift_types_source(&app_canon, plans)?)
+                Some(swift::swift_types_for(&app_canon, plans, &target)?)
             }
             Language::Kotlin => {
                 let plans = plans.ok_or_else(|| {

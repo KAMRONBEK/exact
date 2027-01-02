@@ -230,3 +230,60 @@ component App:
         assert_eq!(paint.translate, Some([if design { 1. } else { 7. }, 0.]));
     }
 }
+
+#[test]
+fn saving_a_row_updates_its_text_and_byte_charge_together() {
+    let source = r#"component App:
+  state ok = true
+  action toggle:
+    ok = !ok
+  view:
+    column:
+      for x in [2] key=x:
+        text (ok ? "2" : x.toString())
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let rows = installed_rows(&s).0;
+    let slot = rows.kept[0].slots[0];
+    let bytes = rows.bytes;
+    let saved = contract::compile(&source.replace("\"2\"", "\"Second\"")).unwrap();
+    s.save_presentation(
+        crate::PlanRef::new(saved),
+        crate::DYNAMIC,
+        &[SlotId::initial(0)],
+    )
+    .unwrap();
+    assert_eq!(s.reader().get(slot).unwrap().text, "Second");
+    assert_eq!(s.core.repeated_row(slot).unwrap().label_bytes().unwrap(), 6);
+    assert_eq!(installed_rows(&s).0.bytes, bytes + 5);
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(s.reader().get(slot).unwrap().text, "2");
+    assert_eq!(installed_rows(&s).0.bytes, bytes);
+}
+
+#[test]
+fn saving_an_unset_row_label_keeps_it_unset_until_its_guard_changes() {
+    let source = r#"component App:
+  state n = -1
+  action restore:
+    n = 0
+  view:
+    column:
+      for x in [1] key=x:
+        text (n == 0 ? "Two" : `${range(n).length}`)
+"#;
+    let plan = contract::compile(source).unwrap();
+    let mut s = crate::boot(&plan, 1, Default::default()).unwrap();
+    let slot = installed_rows(&s).0.kept[0].slots[0];
+    let saved = contract::compile(&source.replace("Two", "Second")).unwrap();
+    s.save_presentation(
+        crate::PlanRef::new(saved),
+        crate::DYNAMIC,
+        &[SlotId::initial(0)],
+    )
+    .unwrap();
+    assert_eq!(s.reader().get(slot).unwrap().text, "");
+    s.action(ActionsId(0), &[]).unwrap();
+    assert_eq!(s.reader().get(slot).unwrap().text, "Second");
+}

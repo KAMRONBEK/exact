@@ -145,6 +145,7 @@ fn hourly_app_sources_are_validated_and_unmatched_calls_use_the_carrier() {
 #[test]
 fn a_coded_call_matches_a_thrown_error_in_test_and_verify() {
     let app = Copy::of("tests/apps/call-shown", "coded-call");
+    std::fs::remove_file(app.0.join("app.rs")).unwrap();
     fs::write(
         app.0.join("app.contract"),
         r#"component App:

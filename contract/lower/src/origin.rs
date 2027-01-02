@@ -34,6 +34,22 @@ impl Origin<'_> {
         }))
     }
 
+    pub(super) fn check_windows(&self) -> Result<(), LowerError> {
+        for o in self.state.all() {
+            if o.pitch.is_none() || o.region.is_none() {
+                return err(
+                    "lower-collection-window",
+                    format!(
+                        "Place one direct repeat over collection `{}` under a virtualized list with literal estimated-item-height.",
+                        o.decl.name
+                    ),
+                    o.decl.span,
+                );
+            }
+        }
+        Ok(())
+    }
+
     pub(super) fn encode(
         &mut self,
         mut plan: Plan,
@@ -48,6 +64,9 @@ impl Origin<'_> {
 }
 
 pub(super) struct OriginState {
+    browser: bool,
+    window: Option<SlotsId>,
+    others: Vec<OriginState>,
     decl: CollectionDecl,
     paging: Option<Paging>,
     writes: HashMap<Span, CollectionWrite>,
@@ -71,23 +90,43 @@ pub(super) struct OriginState {
 
 impl OriginState {
     fn new(file: &File) -> Result<Option<Self>, LowerError> {
-        if let Some((error, _)) = contract_types::collection_count_error(file.collections().iter())
-        {
-            return Err(LowerError {
-                id: error.id,
-                message: error.message,
-                span: error.span,
-            });
+        if !file.browser_collections() {
+            if let Some((error, _)) =
+                contract_types::collection_count_error(file.collections().iter())
+            {
+                return Err(LowerError {
+                    id: error.id,
+                    message: error.message,
+                    span: error.span,
+                });
+            }
         }
         let Some(decl) = file.collections().first() else {
             return Ok(None);
         };
-        Ok(Some(Self {
+        let mut first = Self::one(file, decl);
+        first.others = file.collections()[1..]
+            .iter()
+            .map(|d| Self::one(file, d))
+            .collect();
+        Ok(Some(first))
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Self> {
+        std::iter::once(self).chain(&self.others)
+    }
+
+    fn one(file: &File, decl: &CollectionDecl) -> Self {
+        Self {
+            browser: file.browser_collections(),
+            window: None,
+            others: vec![],
             decl: decl.clone(),
             paging: None,
             writes: file
                 .names
                 .collection_writes()
+                .filter(|(_, w)| w.target == decl.name)
                 .map(|(at, write)| (*at, write.clone()))
                 .collect(),
             reads: file.names.collection_reads().iter().copied().collect(),
@@ -104,7 +143,7 @@ impl OriginState {
             work: work::Work::default(),
             #[cfg(test)]
             rescan_seed: false,
-        }))
+        }
     }
 
     pub(super) fn serves(&self, source: &str) -> bool {
@@ -186,6 +225,7 @@ impl OriginState {
 
     fn is_window(&self, list: &Expr) -> bool {
         self.reads.contains(&list.span())
+            && matches!(list, Expr::Ident(name,_) if name==&self.decl.name)
     }
 
     pub(super) fn set_action(&mut self, action: ActionsId) {
@@ -193,10 +233,13 @@ impl OriginState {
     }
 
     pub(super) fn has_write(&self, at: Span) -> bool {
-        self.writes.contains_key(&at)
+        self.all().any(|o| o.writes.contains_key(&at))
     }
 
     pub(super) fn list_pitch(&mut self, attrs: &[Attr], children: &[Node]) {
+        for o in &mut self.others {
+            o.list_pitch(attrs, children);
+        }
         if let [Node::Each { list, .. }] = children {
             if self.is_window(list) {
                 self.pitch = attrs
@@ -209,6 +252,9 @@ impl OriginState {
     }
 
     pub(super) fn set_region(&mut self, list: &Expr, region: RegionsId) {
+        for o in &mut self.others {
+            o.set_region(list, region);
+        }
         if self.is_window(list) {
             self.region = Some(region);
             #[cfg(test)]
@@ -349,7 +395,19 @@ impl Lowerer<'_> {
         let Some(origin) = self.origin.take() else {
             return Ok(());
         };
+        if !origin.others.is_empty() {
+            let writes = origin
+                .all()
+                .flat_map(|o| o.writes.iter().map(|(&at, w)| (at, w.clone())))
+                .collect();
+            for action in &self.root.actions {
+                write_bound(&action.body, &writes, 0, None, &mut |_, _| {})?;
+            }
+        }
         self.prepare_origin(origin)?;
+        for other in &mut origin.others {
+            self.prepare_origin(other)?;
+        }
         self.origin = Some(origin);
         Ok(())
     }
@@ -433,6 +491,19 @@ impl Lowerer<'_> {
             let failure = status("failure", &name, failure_ty, none);
             origin.outcomes.insert(at, (pending, failure));
         }
+        if origin.browser {
+            let d = &origin.decl;
+            let ty = self.b.list(shape);
+            let init = self.b.constant(&Value::list(vec![]));
+            origin.window = Some(self.b.slot(
+                &format!(
+                    "#window:{}:{}:{}:{}:{}:{}:{}",
+                    d.name, d.key, d.order, d.descending, pending.0, current.0, failure.0
+                ),
+                ty,
+                init,
+            ));
+        }
         Ok(())
     }
 
@@ -442,10 +513,18 @@ impl Lowerer<'_> {
         scope: &Scope,
         locals: u16,
     ) -> Result<(Code, Ty), LowerError> {
-        if let Some(origin) = self.origin.as_ref().filter(|origin| origin.is_window(list)) {
+        if let Some(origin) = self
+            .origin
+            .as_ref()
+            .and_then(|o| o.all().find(|o| o.is_window(list)))
+        {
             let ty = Ty::List(Box::new(Ty::Record(origin.decl.shape.clone())));
             let mut empty = Asm::new();
-            empty.list(0);
+            if let Some(slot) = origin.window {
+                empty.load_slot(slot);
+            } else {
+                empty.list(0);
+            }
             return Ok((self.b.code(empty), ty));
         }
         self.sharing_general(|l| l.typed_code(list, scope, locals))
@@ -466,8 +545,9 @@ impl Lowerer<'_> {
             return None;
         };
         let slot = match scope.status_ref(target, *at, &self.types.shapes)? {
-            StatusRef::Collection(_) => {
-                let (pending, current, failure) = origin.statuses?;
+            StatusRef::Collection(span) => {
+                let (pending, current, failure) =
+                    origin.all().find(|o| o.decl.span == span)?.statuses?;
                 match name {
                     "pending" => pending,
                     "current" => current,
@@ -475,7 +555,7 @@ impl Lowerer<'_> {
                 }
             }
             StatusRef::Write(at) => {
-                let &(pending, failure) = origin.outcomes.get(&at)?;
+                let &(pending, failure) = origin.all().find_map(|o| o.outcomes.get(&at))?;
                 if name == "pending" {
                     pending
                 } else {
@@ -512,6 +592,7 @@ impl Lowerer<'_> {
             .origin
             .as_ref()
             .expect("the write selected its collection");
+        let origin = origin.all().find(|o| o.writes.contains_key(&at)).unwrap();
         let write = &origin.writes[&at];
         let binding = origin.outcomes.get(&at).copied();
         let action = origin.action;
@@ -521,7 +602,14 @@ impl Lowerer<'_> {
             CollectionOp::Remove => Operation::Remove,
             CollectionOp::Set => Operation::Set,
         };
-        let argument = match operation {
+        let window = origin.window;
+        let mut separate = Asm::new();
+        let body = if window.is_some() {
+            &mut *asm
+        } else {
+            &mut separate
+        };
+        let ty = match operation {
             Operation::Add | Operation::Put => {
                 let (shape, _, draft) =
                     origin.types.expect("the collection shape is lowered first");
@@ -532,11 +620,32 @@ impl Lowerer<'_> {
                 } else {
                     shape
                 };
-                self.origin_record(&args[0], &declaration, ty, without_key, scope, locals)?
+                self.origin_record(body, &args[0], &declaration, ty, without_key, scope, locals)?;
+                ty
             }
-            Operation::Set => self.origin_set(args, scope, locals)?,
-            Operation::Remove => self.expr_code(&args[0], scope, locals)?,
+            Operation::Set => self.origin_set(body, at, args, scope, locals)?,
+            Operation::Remove => {
+                expr::compile(self, body, &args[0], scope, &mut locals.clone())?;
+                self.ty_id(&Ty::String)?
+            }
         };
+        if let Some(window) = window {
+            let status =
+                binding.map_or_else(|| ":".to_owned(), |(p, f)| format!("{}:{}", p.0, f.0));
+            let name = format!("#point:{}:{operation:?}:{status}", window.0);
+            let init = self.b.constant(&Value::Option(None));
+            let opt = self.b.option(ty);
+            let slot = self.b.slot(&name, opt, init);
+            asm.simple(Opcode::Some).store_slot(slot);
+            if bind_id {
+                let string = self.ty_id(&Ty::String)?;
+                let init = self.b.constant(&Value::str(""));
+                asm.load_slot(self.b.slot("#made-key", string, init))
+                    .bind_local();
+            }
+            return Ok(());
+        }
+        let argument = self.b.code(separate);
         let statement_offset = asm.position();
         asm.simple(if binding.is_some() {
             Opcode::None
@@ -569,13 +678,14 @@ impl Lowerer<'_> {
 
     fn origin_record(
         &mut self,
+        asm: &mut Asm,
         expr: &Expr,
         decl: &CollectionDecl,
         ty: TypesId,
         without_key: bool,
         scope: &Scope,
         mut locals: u16,
-    ) -> Result<Code, LowerError> {
+    ) -> Result<(), LowerError> {
         let Expr::Call(_, args, _) = expr else {
             return err(
                 "lower-collection-argument",
@@ -591,7 +701,6 @@ impl Lowerer<'_> {
             })
             .collect();
         let fields = self.types.shapes.map[&decl.shape].clone();
-        let mut asm = Asm::new();
         for (name, field_ty) in fields
             .iter()
             .filter(|(name, _)| !without_key || name != &decl.key)
@@ -607,11 +716,11 @@ impl Lowerer<'_> {
                     expr.span(),
                 );
             };
-            let have = expr::compile(self, &mut asm, arg, scope, &mut locals)?;
-            crate::tagged_enums::coerce_id(&mut asm, &have, field_ty);
+            let have = expr::compile(self, asm, arg, scope, &mut locals)?;
+            crate::tagged_enums::coerce_id(asm, &have, field_ty);
         }
         asm.record(ty);
-        Ok(self.b.code(asm))
+        Ok(())
     }
 }
 
@@ -622,14 +731,18 @@ impl Lowerer<'_> {
     // first builds the row itself.
     fn origin_set(
         &mut self,
+        asm: &mut Asm,
+        at: Span,
         args: &[Expr],
         scope: &Scope,
         mut locals: u16,
-    ) -> Result<Code, LowerError> {
-        let origin = self
-            .origin
-            .as_mut()
-            .expect("the write selected its collection");
+    ) -> Result<TypesId, LowerError> {
+        let root = self.origin.as_mut().unwrap();
+        let index = root.others.iter().position(|o| o.writes.contains_key(&at));
+        let origin = match index {
+            Some(i) => &mut root.others[i],
+            None => root,
+        };
         let (shape, key, _) = origin.types.expect("the collection shape is lowered first");
         let start = self.b.plan().type_(shape).fields.start;
         let key = (key.0 - start) as usize;
@@ -684,10 +797,9 @@ impl Lowerer<'_> {
             .position(|(n, ..)| *n as usize == key)
             .unwrap();
         let base = locals;
-        let mut asm = Asm::new();
         for (at, (_, value, ty)) in values.iter().enumerate() {
-            let have = expr::compile(self, &mut asm, value, scope, &mut locals)?;
-            crate::tagged_enums::coerce_id(&mut asm, &have, ty);
+            let have = expr::compile(self, asm, value, scope, &mut locals)?;
+            crate::tagged_enums::coerce_id(asm, &have, ty);
             if at < ahead {
                 asm.bind_local();
                 crate::next_local(&mut locals, value.span())?;
@@ -707,7 +819,11 @@ impl Lowerer<'_> {
                 .map(|(n, ..)| *n)
                 .filter(|&n| n as usize != key),
         );
-        let origin = self.origin.as_mut().unwrap();
+        let root = self.origin.as_mut().unwrap();
+        let origin = match index {
+            Some(i) => &mut root.others[i],
+            None => root,
+        };
         let ty = if numbers.iter().copied().eq(0..fields.len() as u32) {
             shape
         } else if let Some(ty) = origin.drafts.get(&numbers) {
@@ -730,7 +846,7 @@ impl Lowerer<'_> {
             ty
         };
         asm.record(ty);
-        Ok(self.b.code(asm))
+        Ok(ty)
     }
 }
 

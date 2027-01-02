@@ -67,6 +67,7 @@ mod forms;
 mod reminders;
 #[cfg(feature = "facts")]
 pub use facts::run_facts;
+mod clicks;
 #[cfg(all(test, feature = "origin"))]
 mod close_tests;
 mod gesture;
@@ -91,6 +92,8 @@ mod motion;
 mod native;
 #[cfg(feature = "commands")]
 mod pads;
+#[cfg(any(feature = "commands", feature = "documents"))]
+mod path_bar;
 mod photo;
 #[cfg(feature = "popover-commands")]
 mod popover_commands;

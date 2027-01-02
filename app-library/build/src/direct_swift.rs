@@ -117,19 +117,46 @@ pub(crate) fn detect_swift_stream_sources(
     text: &str,
     app_type: Option<&str>,
     sources: &[String],
-) -> std::collections::BTreeMap<String, crate::ir::StreamSourceIr> {
+) -> std::collections::BTreeMap<String, Option<crate::ir::StreamSourceIr>> {
     let mut found = std::collections::BTreeMap::new();
-    if app_type.is_none() || sources.is_empty() {
+    let Some(app_type) = app_type else {
+        return found;
+    };
+    if sources.is_empty() {
         return found;
     }
     let clean = strip_swift_comments_and_strings(text);
+    let bodies = crate::direct::type_bodies(&clean);
+    let mut lineage = Vec::new();
+    let mut owner = app_type;
+    while !owner.is_empty() && !lineage.contains(&owner) {
+        lineage.push(owner);
+        owner = bodies
+            .iter()
+            .find(|(name, base, _)| *name == owner && !base.is_empty())
+            .map_or("", |(_, base, _)| *base);
+    }
     for source_name in sources {
-        if let Some(params_raw) = find_method_params(&clean, "func", source_name) {
+        let params = lineage.iter().find_map(|owner| {
+            bodies
+                .iter()
+                .filter(|(name, _, _)| name == owner)
+                .find_map(|(_, _, body)| find_method_params(body, "func", source_name))
+        });
+        if params.as_ref().is_some_and(|p| p.trim().is_empty()) {
+            found.insert(source_name.clone(), None);
+            continue;
+        }
+        let resolved = params.is_some();
+        if let Some(params_raw) = params.or_else(|| find_method_params(&clean, "func", source_name))
+        {
             let params = split_top_level(&params_raw, ',');
             if let Some(last) = params.last().map(|s| s.trim()).filter(|s| !s.is_empty()) {
                 if let Some((_, ty_part)) = last.split_once(':') {
                     if let Some(info) = classify_swift_stream_param(ty_part) {
-                        found.insert(source_name.clone(), info);
+                        found.insert(source_name.clone(), Some(info));
+                    } else if resolved && matches!(ty_part.trim(), "String" | "Bool" | "Double") {
+                        found.insert(source_name.clone(), None);
                     }
                 }
             }

@@ -91,7 +91,31 @@ pub fn kept_service(app_id: &str) -> String {
     format!("{app_id}/{SERVICE}")
 }
 
+/// A clear and the handoff to the network use the same lease. Release it as
+/// soon as the task starts, before waiting for the server.
+pub struct HeaderReader<S> {
+    store: KeptStore<S>,
+    lease: Lease,
+}
+
+impl<S: SecOps> HeaderReader<S> {
+    pub fn read(&self, name: &str) -> Result<Option<String>, String> {
+        check_name(name)?;
+        if self.store.protection(name).is_some() {
+            return Err(presence_required());
+        }
+        self.lease.held(&self.store.lease)?;
+        let item = self.store.item(&self.store.service, name);
+        self.store.read_in(&self.store.ops, item, refusal)
+    }
+}
+
 impl<S: SecOps> KeptStore<S> {
+    pub fn headers(self) -> Result<HeaderReader<S>, String> {
+        let lease = self.hold()?;
+        Ok(HeaderReader { store: self, lease })
+    }
+
     /// The store for `app_id` over `ops`, leased in the app's one support directory,
     /// `Library/Application Support/<app_id>` under `HOME` (the app's container on iOS).
     pub fn for_app(ops: S, app_id: &str) -> Result<Self, String> {

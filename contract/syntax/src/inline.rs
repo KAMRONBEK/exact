@@ -633,6 +633,7 @@ fn expand_once<'a>(
         visit_tasks: Vec::new(),
         task_frames: BTreeMap::new(),
         owned: Vec::new(),
+        held_work: Vec::new(),
         instance_mutations: BTreeSet::new(),
         requests: BTreeMap::new(),
         visits: BTreeMap::new(),
@@ -674,6 +675,7 @@ fn expand_once<'a>(
         wrapper_parent: vnext::WrapperParent::Other,
         reach: std::cell::OnceCell::new(),
         errors: routes::restoration_errors(file),
+        refused: 0,
         missing_injects: HashMap::new(),
         instances: vec![Instance {
             component: source.name.clone(),
@@ -880,6 +882,9 @@ struct Ctx<'a> {
     task_frames: BTreeMap<String, crate::Span>,
     /// The component-owned resources among `extra_resources`.
     owned: Vec<OwnedRow>,
+    /// What a fill of this expansion declares or names for one place alone, once for each later
+    /// place that holds it ([`repeats::work`]).
+    held_work: Vec<repeats::work::Lifted>,
     /// `Expanded::requests`.
     instance_mutations: BTreeSet<String>,
     requests: BTreeMap<String, (Owner, u32)>,
@@ -948,6 +953,8 @@ struct Ctx<'a> {
     missing_injects: HashMap<(crate::Span, &'a str), (usize, BTreeSet<usize>)>,
     /// Uses that could not be expanded, in the order met.
     errors: Vec<SyntaxError>,
+    /// How often [`Self::refuse`] was called, also for an error that `errors` has already.
+    refused: usize,
 }
 
 /// The outlet arm and the component that contains it. A subsection at the
@@ -1052,6 +1059,7 @@ impl<'a> Ctx<'a> {
     }
 
     fn refuse(&mut self, id: &'static str, message: impl Into<String>, span: crate::Span) {
+        self.refused += 1;
         // A fill inlined at two `children` nodes meets its errors twice.
         if self.errors.iter().any(|e| e.id == id && e.span == span) {
             return;
