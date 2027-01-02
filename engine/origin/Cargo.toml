@@ -10,6 +10,7 @@ description = "The core engine over a plan with an origin collection (LLP 1172.0
 
 [features]
 default = []
+local-headers = ["dep:exact-core-link"]
 app-modules = ["exact-core-engine/app-modules"]
 context-input = ["exact-core-engine/context-input"]
 motion-results = ["exact-core-engine/motion-results"]
@@ -21,6 +22,7 @@ development = ["app-modules", "exact-core-engine/development"]
 state-schema = ["development", "exact-core-engine/state-schema"]
 
 [dependencies]
+exact-core-link = { path = "../core-link", optional = true }
 exact-engine-api = { path = "../api" }
 exact-image-api = { path = "../api/images" }
 exact-collection-door = { path = "../api/collections" }

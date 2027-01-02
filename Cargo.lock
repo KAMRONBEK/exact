@@ -1892,6 +1892,7 @@ name = "exact-apple-origin"
 version = "0.1.0"
 dependencies = [
  "contract",
+ "exact-apple-keychain",
  "exact-apple-session",
  "exact-apple-shown",
  "exact-collection-door",

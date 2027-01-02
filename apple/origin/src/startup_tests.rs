@@ -151,7 +151,7 @@ type Start = fn(
 ) -> Result<Starting<Boot>, StartRefused>;
 
 #[cfg(not(feature = "startup-probe"))]
-fn started_with(
+pub(crate) fn started_with(
     start: Start,
     envelope: &[u8],
     registry: fn() -> OriginRegistry,
@@ -594,7 +594,7 @@ fn clock_app(source: &str) -> tempfile::TempDir {
     dir
 }
 
-fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
+pub(crate) fn clock_engine(app: &contract::CompiledCollection) -> Collecting {
     struct Measure;
     impl exact_engine_api::Platform for Measure {
         fn measure(&self, _: &str, size: f32, _: f32) -> Metrics {
@@ -1101,4 +1101,48 @@ fn a_mac_update_must_open_the_installed_collection_before_it_can_run() {
     assert!(check(&changed.envelope).unwrap_err().contains("layout"));
     let reordered = clock_fixture(CLOCK_FIXTURE);
     assert!(check(&reordered.envelope).is_err());
+}
+
+#[test]
+fn public_requests_cannot_gain_a_secret_header_in_an_update() {
+    for usage in [
+        r#"  method "POST"
+component App:
+  mutation sent as shape string
+  action submit:
+    send sent = profile()"#,
+        "component App:\n  resource me = profile() as shape string else empty()",
+    ] {
+        let source = CLOCK_FIXTURE
+            .replace("  resource wall = exactTime() as shape Clock\n", "")
+            .replace("order (updatedAt desc)", "order (id)")
+            .replace(
+                "component App:",
+                &format!(
+                    r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "X-Token" "Public"
+{usage}"#
+                ),
+            );
+        let installed = clock_fixture(&source);
+        assert_eq!(
+            installed.plan.plan().resources.is_empty(),
+            usage.contains("mutation")
+        );
+        let candidate = clock_fixture(&source.replace("Public", "Bearer {secret:chat.session}"));
+        let mut links = OriginRegistry::core();
+        links.select_lists();
+        links.select_requests();
+        let check = |bytes| {
+            accepts_update(
+                Product::for_plan(&installed.plan, links),
+                &installed.envelope,
+                bytes,
+            )
+        };
+        check(&installed.envelope).unwrap();
+        let reason = check(&candidate.envelope).unwrap_err();
+        assert!(reason.contains("new secret header"), "{reason}");
+    }
 }

@@ -25,7 +25,7 @@ fn a_write_behind_another_holder_of_the_lease_is_refused() {
     let open = || KeptStore::in_directory(Unreached, "com.exact.vault", dir.path()).unwrap();
     let mut store = open();
     store.wait = Duration::from_millis(5);
-    let held = open().hold().unwrap();
+    let held = open().headers().unwrap();
     for (seen, value) in [(None, Some("new")), (Some(None), Some("new")), (None, None)] {
         let refused = store.write("totp.entries", seen, value);
         assert!(

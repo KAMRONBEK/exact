@@ -669,7 +669,9 @@ pub(super) fn compile_loaded_once(
     // Check hosts without a partition before publishing the plan.
     let finish_without_account = |plan: &mut Plan| {
         if let Some(host) = host {
-            manifest::auth::check_unsealed_headers(host, &file, &sources, manifest, plan)?;
+            manifest::auth::check_unsealed_headers(
+                host, &app_root, &file, &sources, manifest, plan,
+            )?;
         }
         finish(plan, false)
     };

@@ -71,6 +71,7 @@ paths = [
     "apple/streams",
     "apple/tool/src/build/sounds.rs",
     "apple/transform/PanDirections.swift",
+    "apple/transport/HeaderSecrets.swift",
     "apple/transport/KeptProtection.swift",
     "apple/clipboard/ClipboardCommands.swift",
     "apple/controls/FieldGraphemes.swift",

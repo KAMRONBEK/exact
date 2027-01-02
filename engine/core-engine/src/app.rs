@@ -1013,6 +1013,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         current == 0 || current == saved
     }
 
+    /// A local collection seals HTTP headers without opening an account partition.
+    #[cfg(not(exact_core_product))]
+    pub fn use_local_header_seal(&mut self) {
+        #[cfg(exact_restoration_state)]
+        if self.plan.has_restoration_state() {
+            self.kept
+                .get_or_insert_with(Default::default)
+                .local_header_seal = true;
+        }
+    }
+
     /// What a window record must match besides its epoch. `None` while no account is known.
     #[cfg(exact_restoration_state)]
     fn window_scope(&self) -> Result<Option<String>, String> {
@@ -1028,7 +1039,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         });
         if let Some(key) = account {
             exact_plan_observe::quote_json(key, &mut scope);
-        } else if session.account_seal().is_some()
+        } else if (session.account_seal().is_some()
+            && !self
+                .kept
+                .as_ref()
+                .is_some_and(|store| store.local_header_seal))
             || (self.plan.sources.iter())
                 .any(|r| exact_plan::is_account_source(self.plan.str(r.name)))
         {

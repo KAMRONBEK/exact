@@ -3,6 +3,23 @@ use super::*;
 use exact_core_engine::HostInputs;
 use exact_core_plan::{Links, StyleColumn};
 
+/// The secret names and HTTPS origins compiled into the local transport.
+pub fn header_origins(plan: &Plan) -> Vec<(String, String)> {
+    let mut pairs = Vec::new();
+    for row in &plan.fetches {
+        for (_, value) in plan.fetch_parts(row.headers) {
+            for rest in value.split("{secret:").skip(1) {
+                if let Some((name, _)) = rest.split_once('}') {
+                    pairs.push((name.into(), plan.str(row.origin).to_owned()));
+                }
+            }
+        }
+    }
+    pairs.sort_unstable();
+    pairs.dedup();
+    pairs
+}
+
 impl Collecting {
     /// Open a collection envelope with the host's styled measurer and explicit Core links.
     #[inline(always)]
@@ -61,6 +78,18 @@ impl Collecting {
                 platform,
                 column: StyleColumn::Web,
             };
+            // The local Mac carrier needs sealed handles even for a write-only plan.
+            // It keeps the local clipboard adapter alongside the sealed request reader.
+            #[cfg(any(test, feature = "local-headers"))]
+            if opened.account_partition().is_none()
+                && !exact_core_plan::secret_header_names(&plan).is_empty()
+            {
+                let links = exact_core_link::development(&plan, host.column, true)
+                    .with_clipboard_writer(exact_core_plan::clipboard_writer_required(&plan));
+                let mut engine = CoreEngine::selected(plan, session, host, links)?;
+                engine.use_local_header_seal();
+                return Ok(engine);
+            }
             CoreEngine::new_origin(plan, session, host, opened.needs_account_classification())
         };
         #[allow(unused_mut)]

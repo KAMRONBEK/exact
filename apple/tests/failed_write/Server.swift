@@ -85,8 +85,10 @@ final class LocalServer: @unchecked Sendable {
     stopListening()
     precondition(ended.wait(timeout: .now() + 15) == .success, "server did not stop")
   }
-  static func reply(_ peer: Int32, status: Int = 200, headers: String = "") {
-    let bytes = Array("HTTP/1.1 \(status) Reply\r\nContent-Length: 0\r\n\(headers)\r\n".utf8)
+  static func reply(_ peer: Int32, status: Int = 200, headers: String = "", body: String = "") {
+    let bytes = Array(
+      "HTTP/1.1 \(status) Reply\r\nContent-Length: \(body.utf8.count)\r\n\(headers)\r\n\(body)".utf8
+    )
     precondition(write(peer, bytes, bytes.count) == bytes.count)
   }
   static func reset(_ peer: Int32) {

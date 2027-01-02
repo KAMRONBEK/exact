@@ -10,6 +10,7 @@ use exact_core_plan::{
     enclosing_row, handles, node_bindings, presentation, AdmissionHost, BindingKey, ComponentCache,
     Mounts, StyleOptOuts,
 };
+pub use exact_engine_origin::header_origins;
 use exact_engine_origin::ClockEntries;
 use exact_plan::bytecode::instructions_of;
 use exact_plan::collection::{Admission, CollectionPlan};

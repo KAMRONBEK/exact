@@ -140,3 +140,115 @@ fn a_link_only_a_write_argument_needs_refuses_the_styled_selected_origin_engine(
         .require_supported()
         .is_ok());
 }
+
+#[test]
+fn a_mutation_without_resources_still_seals_its_header() {
+    let source = NOTES
+        .replace("      input value", "      button \"Copy\" press=copy\n      input value")
+        .replace(
+            "component Notes:",
+            r#"source submit() -> string:
+  url "https://chat.example.com/rooms"
+  method "POST"
+  header "Authorization" "Bearer {secret:chat.session}"
+component Notes:
+  mutation sent as shape string"#,
+        )
+        .replace(
+            "    write notes.add(Note(title=draft))",
+            "    send sent = submit()",
+        )
+        .replace(
+            "  view:",
+            "  action copy:\n    copyText(\"Copied\")\n  action save:\n    write notes.add(Note(title=draft))\n  view:",
+        );
+    let (_dir, app) = compiled_from(&source);
+    assert!(app.plan.plan().resources.is_empty());
+    let mut engine = Collecting::new(
+        &app.envelope,
+        7,
+        Box::new(Plain),
+        DEFAULT_VIEWPORT,
+        origin(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    present(&mut engine);
+    serve(&mut engine, &mut port(&app));
+    typed(&mut engine, "room");
+    let handle = engine.sealed_handle("chat.session").unwrap();
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    assert!(work[0]
+        .headers
+        .iter()
+        .any(|(_, value)| value == &format!("Bearer {handle}")));
+}
+#[test]
+fn a_sealed_resource_bypasses_the_shared_response_cache() {
+    let source = NOTES.replace(
+        "component Notes:",
+        r#"source profile() -> string:
+  url "https://chat.example.com/me"
+  header "Authorization" "Bearer {secret:chat.session}"
+component Notes:
+  resource me = profile() as shape string else empty()"#,
+    );
+    let (_dir, app) = compiled_from(&source);
+    let mut engine = Collecting::new(
+        &app.envelope,
+        7,
+        Box::new(Plain),
+        DEFAULT_VIEWPORT,
+        origin(),
+    )
+    .unwrap();
+    engine.open("/").unwrap();
+    present(&mut engine);
+    let work = engine.take_work();
+    assert_eq!(work.len(), 1);
+    assert!(!work[0].cacheable);
+}
+
+#[test]
+fn header_sealing_preserves_the_local_window_record() {
+    let mut saved = None;
+    for header in [
+        "",
+        r#"  header "Authorization" "Bearer {secret:chat.session}""#,
+    ] {
+        let source = NOTES
+            .replace(
+                "component Notes:",
+                &format!(
+                    r#"source profile() -> string:
+  url "https://chat.example.com/me"
+{header}
+component Notes:
+  resource me = profile() as shape string else empty()"#
+                ),
+            )
+            .replace("state draft = \"\"", "state draft = \"\" restore");
+        let (_dir, app) = compiled_from(&source);
+        let open = || {
+            let mut engine = Collecting::new(
+                &app.envelope,
+                7,
+                Box::new(Plain),
+                DEFAULT_VIEWPORT,
+                origin(),
+            )
+            .unwrap();
+            engine.open("/").unwrap();
+            present(&mut engine);
+            engine
+        };
+        let mut first = open();
+        first.type_from_host("draft", "room".into()).unwrap();
+        let record = first.engine.window_record().expect("local window");
+        assert_eq!(saved.get_or_insert(record.clone()), &record);
+        let mut again = open();
+        again.engine.restore_window_record(&record).unwrap();
+        assert_eq!(again.slot("draft"), Some(&Value::str("room")));
+    }
+}
