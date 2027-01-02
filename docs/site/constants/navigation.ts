@@ -129,6 +129,7 @@ export const sections: NavSection[] = [
           'ask-for-access': 'Declare a capability, approve its grant, request permission from a foreground action and record a route on iOS.',
           'open-a-link-in-the-app': 'Give a custom URL scheme a route in app.json, and read the original link when that route opens.',
           'rebuild-after-a-native-edit': 'See which Swift, Kotlin and provider edits can reuse the built host, and which changes need a fresh build.',
+          'clear-the-pictures-kept-on-disk': 'Install the image-cache module on iOS or Android, and show how much space a button freed.',
           'check-an-update': 'List the packages a later update may select, and compare an updated app with the native release it must run on.',
         },
       },

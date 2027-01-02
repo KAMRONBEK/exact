@@ -191,6 +191,7 @@ key a sentence in `apple.permissions` explaining how the app uses the data.
 | [`gamepad`](https://exact.expo.dev/docs/learn/interactions#press-a-button-with-a-game-controller) | Standalone iOS, macOS, web | None | None |
 | [`global-pointer`](#record-clicks-in-other-apps) | Standalone macOS, Windows | `device.global-pointer` | None |
 | [`global-shortcuts`](https://exact.expo.dev/docs/platforms/windows#hear-a-shortcut-in-any-program) | Windows | `device.global-shortcuts` | None |
+| [`image-cache`](#clear-the-pictures-kept-on-disk) | iOS, Android | None | None |
 | [`live-text`](#select-text-in-a-photo) | iOS 16+, macOS 13+ | None for app files | None |
 | [`maps`](#draw-routes-and-areas-on-the-web) | web | None | None |
 | [`microphone`](#hear-the-microphone) | Standalone iOS, macOS, Android, web | `media.microphone` | `NSMicrophoneUsageDescription` |
@@ -2784,6 +2785,35 @@ exists it never overwrites it. Test upgrading a copy, writing another
 queue item and reopening the app. Verify that both items and the saved
 photo survive before retiring the old files. A reinstall that removes
 the old sandbox needs an export or backup.
+
+## Clear the pictures kept on disk
+
+On iOS and Android, Exact saves pictures on disk for the next launch.
+To offer a button that clears the picture cache for all accounts, run
+`exact module install image-cache`:
+
+```text
+use clearImageCache from "local/image-cache"
+component App:
+  mutation freed as shape number
+  action clear:
+    send freed = clearImageCache()
+  view:
+    column:
+      button "Clear image cache" press=clear
+      match freed:
+        Ok(bytes):
+          text `Freed ${(bytes / 1000000).toFixed(1)} MB`
+        _:
+          box
+```
+
+The answer is the size of the removed files in bytes. Clearing the cache
+leaves pictures on the screen and downloads in progress alone. Android also
+keeps the list of picture addresses it checks at launch. The web has no
+such call, because a page cannot clear the browser's cache. In an app that also
+builds for the web, put the button in a component that only phones show, under
+`if page.platform == "ios":` and `"android"`.
 
 ## Edit documents in place on Android
 

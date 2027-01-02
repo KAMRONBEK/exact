@@ -97,6 +97,11 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
             ("ios/Provider.swift".into(), include_str!("install/gallery/Provider.swift").into()),
             ("android/Gallery.kt".into(), include_str!("install/gallery/Gallery.kt").into()),
         ],
+        "image-cache" => vec![
+            ("module.contract".into(), include_str!("install/image-cache/module.contract").into()),
+            ("ios/Provider.swift".into(), include_str!("install/image-cache/Provider.swift").into()),
+            ("android/ImageCache.kt".into(), include_str!("install/image-cache/ImageCache.kt").into()),
+        ],
         "scenes" => vec![
             ("module.contract".into(), include_str!("install/scenes/module.contract").into()),
             ("ios/Provider.swift".into(), include_str!("install/scenes/Provider.swift").into()),
@@ -373,7 +378,7 @@ pub fn files(name: &str) -> Result<Vec<(String, String)>, String> {
         ],
         _ => {
             return Err(
-                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, face-tracking, files, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, kv-storage, live-text, login-item, maps, microphone, midi, process, process-speech, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
+                "Choose alarms, audio, camera, contacts, desktop-accessibility, desktop-window, documents, face-tracking, files, fit-actions, gallery, gamepad, global-pointer, global-shortcuts, group-storage, image-cache, kv-storage, live-text, login-item, maps, microphone, midi, process, process-speech, reading-editor, reading-text, reminders, scanner, scenes, screen-capture, screenshots, shortcut-holds, speech, speech-synthesis, storage, system-audio, watch-pulse, watch-workout, window-capture or window-resize."
                     .into(),
             )
         }
