@@ -515,6 +515,25 @@ It checks the whole case before opening a browser. If any step is unsupported, s
 
 ### A build is slow or runs out of memory
 
+If a long chain of `derive` declarations in a child hits `syntax-derive-depth`, compute the chain in the root component and pass the result as a prop. This also works when a web style reports too many alternatives for a chain of optional values. Apply the fallback once, where the child needs a number.
+
+```contract
+component App:
+  state shop = false
+  derive preferred = shop ? some(120) : none
+  derive tabWidth = (preferred ?? 0) > 160 ? some(160) : preferred
+  action toggle:
+    shop = !shop
+  view:
+    column:
+      button "Toggle" press=toggle
+      Tab(size=tabWidth ?? 80)
+
+component Tab(size: number):
+  view:
+    view width=size height=10
+```
+
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
 
 A component can't share its body if its view starts with an `if` that calls another component in an arm. When it is part of a form that has state, each wrapper around that form is copied too. Put the `if` in an element:

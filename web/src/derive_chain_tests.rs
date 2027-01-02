@@ -182,7 +182,7 @@ fn conditions(routed: bool, links: usize) -> String {
     let twice = |before| format!("{before} + {before}");
     let changing = chain(links, "cur == \"shop\" ? 1 : 0", twice);
     let constant = chain_of("c", links, "1", twice);
-    // Both keep their first value. A debug build has no stack for 200 optional values.
+    // Both keep their first value. The small-stack test covers longer optional chains.
     let compared = chain_of("e", links, "cur == \"shop\"", |before| {
         format!("({before} == {before}) == {before}")
     });
@@ -565,4 +565,32 @@ fn too_many_alternatives_name_the_value_that_has_them() {
         .nth(line - 1)
         .unwrap()
         .contains("background-color=box"));
+}
+
+#[test]
+fn optional_width_on_a_small_stack() {
+    let links = chain(300, "on ? some(120) : none", |p| {
+        format!("({p} ?? 0) > ({p} ?? 1) ? none : {p}")
+    });
+    let source = format!(
+        r#"component App:
+  state on = false
+  action flip:
+    on = !on
+{links}  view:
+    column:
+      button "Flip" press=flip
+      view width=(d300 ?? 80) height=10
+"#
+    );
+    std::thread::Builder::new()
+        .stack_size(2 << 20)
+        .spawn(move || {
+            let html = build(&source).unwrap();
+            assert!(html.contains("width:80px;") && html.contains("width:120px;"));
+            assert!(html.len() < 100_000);
+        })
+        .unwrap()
+        .join()
+        .unwrap();
 }
