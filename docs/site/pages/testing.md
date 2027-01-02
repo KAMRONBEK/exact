@@ -1288,7 +1288,7 @@ Console of "Add one raises the count" in app.test.contract:
   [log] adding {"count":2}
 ```
 
-`console.info`, `console.warn` and `console.error` work too. A report shows at most the newest 64 KiB of a test. In place of a line that holds part of a [secret](typescript.md#keep-a-secret) the test stored or the app tried to write, it names the secret. A test that passes shows no console. Neither does one that runs in a browser or on a device.
+`console.info`, `console.warn` and `console.error` work too. A report shows at most the newest 64 KiB of a test. In place of a line that holds part of a [secret](typescript.md#keep-a-secret) the test stored or the app tried to write, it names the secret. It finds a secret that is split over lines or written in a URL, but not one that `app.ts` encoded in another way, a value shorter than 8 characters or a short piece of a longer one. A test that passes shows no console. Neither does one that runs in a browser or on a device.
 
 If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 

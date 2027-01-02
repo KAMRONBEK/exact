@@ -2,10 +2,10 @@
 //! own empty store, which a reload keeps (LLP 1172.009.000 D6).
 use crate::test_faults::SUBJECT;
 use contract::SecretNames;
-use exact_service_secrets::disclosure::Disclosure;
+use exact_service_secrets::disclosure::{forms, Disclosure, MIN_FOUND_CHARS};
 use std::{
     cell::OnceCell,
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, HashMap},
     path::PathBuf,
 };
 
@@ -19,6 +19,28 @@ pub(crate) struct Secrets {
     known: BTreeSet<(String, String)>,
     /// Whether somebody is signed in to an app that names no `auth.secret`.
     unnamed: bool,
+}
+
+/// The bytes in a row of a longer secret string that are found without the rest of it.
+const PART: usize = 16;
+
+/// `text` without what quoting it, splitting it or writing it in a form body can add.
+fn bare(text: &str) -> String {
+    let added =
+        |c: char| c.is_whitespace() || c.is_control() || matches!(c, '\\' | '"' | ',' | '+');
+    text.chars().filter(|c| !added(*c)).collect()
+}
+
+/// `text` with each `%` and two hexadecimal digits as the byte they stand for.
+fn percent_decoded(text: &str) -> String {
+    let (bytes, mut out, mut at) = (text.as_bytes(), Vec::new(), 0);
+    while let Some(&byte) = bytes.get(at) {
+        let digit = |at: usize| (*bytes.get(at)? as char).to_digit(16);
+        let escaped = digit(at + 1).zip(digit(at + 2)).filter(|_| byte == b'%');
+        out.push(escaped.map_or(byte, |(high, low)| (high * 16 + low) as u8));
+        at += if escaped.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 /// Why a request was not signed.
@@ -46,9 +68,46 @@ impl Secrets {
         self.known.insert((name.into(), value.into()));
     }
 
-    /// `lines` without those that hold part of a secret of this test, under the same rules as
-    /// the check of a call's own outcome.
-    pub fn withhold<'a>(&self, lines: impl IntoIterator<Item = &'a String>) -> Vec<String> {
+    /// The secret that each line holds part of when all lines are read as one text. This finds
+    /// a secret split over arguments or lines, and one in a URL.
+    fn split(&self, lines: &[&String]) -> Vec<Option<&str>> {
+        let mut parts: BTreeMap<usize, HashMap<Vec<u8>, &str>> = BTreeMap::new();
+        for (name, value) in &self.known {
+            for form in forms(value).iter().map(|form| bare(form)) {
+                if form.len() < MIN_FOUND_CHARS {
+                    continue;
+                }
+                let size = form.len().min(PART);
+                let same_size = parts.entry(size).or_default();
+                for part in form.as_bytes().windows(size) {
+                    same_size.insert(part.to_vec(), name);
+                }
+            }
+        }
+        let mut held = vec![None; lines.len()];
+        for read in [str::to_owned, percent_decoded] {
+            let (mut text, mut from) = (Vec::new(), Vec::new());
+            for (index, line) in lines.iter().enumerate() {
+                let said = line
+                    .split_once("] ")
+                    .map_or(line.as_str(), |(_, said)| said);
+                text.extend(bare(&read(said)).into_bytes());
+                from.resize(text.len(), index);
+            }
+            for (&size, parts) in &parts {
+                for (at, part) in text.windows(size).enumerate() {
+                    if let Some(name) = parts.get(part) {
+                        held[from[at]..=from[at + size - 1]].fill(Some(*name));
+                    }
+                }
+            }
+        }
+        held
+    }
+
+    /// `lines` without those that hold part of a secret of this test: under the same rules as
+    /// the check of a call's own outcome, and as [`Secrets::split`] finds it.
+    pub fn withhold(&self, lines: &[&String]) -> Vec<String> {
         // One check for each value, because a check forgets the oldest values of a name.
         let known = self.known.iter().map(|(name, value)| {
             let check = Disclosure::default();
@@ -56,18 +115,19 @@ impl Secrets {
             (name, check)
         });
         let known: Vec<_> = known.collect();
-        let shown = |line: &String| {
+        let shown = |(line, split): (&&String, Option<&str>)| {
             let mut known = known.iter();
-            match known.find(|(_, check)| check.refuse_failure(line).is_some()) {
-                Some((name, _)) => {
+            let whole = known.find(|(_, check)| check.refuse_failure(line).is_some());
+            match whole.map(|(name, _)| name.as_str()).or(split) {
+                Some(name) => {
                     format!(
                         "[left out: a console line that holds part of the kept secret `{name}`]"
                     )
                 }
-                None => line.clone(),
+                None => (*line).clone(),
             }
         };
-        lines.into_iter().map(shown).collect()
+        lines.iter().zip(self.split(lines)).map(shown).collect()
     }
 
     pub fn seed(&mut self, name: &str, value: &str) {
@@ -192,4 +252,40 @@ fn a_write_after_another_writer_changed_the_item_changes_nothing() {
     assert!(secrets.write("k", Some(Some("[1]")), None));
     assert!(secrets.write("k", None, Some("[3]")));
     assert_eq!(secrets.read("k").as_deref(), Some("[3]"));
+}
+
+#[test]
+fn a_secret_is_found_in_pieces_and_in_a_url() {
+    let mut secrets = Secrets::default();
+    secrets.hide("token", r#"{"token":"ab/cd+ef=gh\nij"}"#);
+    secrets.hide("seed", "0123456789abcdefghijklmnopqrstuvwxyz");
+    let token = "[left out: a console line that holds part of the kept secret `token`]";
+    let seed = "[left out: a console line that holds part of the kept secret `seed`]";
+    for (lines, expected) in [
+        // Two arguments, two lines, and a list of pieces over three lines.
+        (vec!["[log] ab/cd +ef=gh\nij"], vec![token]),
+        (
+            vec!["[log] first", "[log] x ab/cd+", "[warn] ef=gh", "[log] ij"],
+            vec!["[log] first", token, token, token],
+        ),
+        (vec![r#"[log] ["ab/c","d+ef=","gh\nij"]"#], vec![token]),
+        // JSON in JSON, a URL and a form body.
+        (vec![r#"[log] "{\"t\":\"ab/cd+ef=gh\\nij\"}""#], vec![token]),
+        (vec!["[log] /?t=ab%2Fcd%2bef%3Dgh%0Aij"], vec![token]),
+        (vec!["[log] t=ab%2Fcd%2Bef%3Dgh%0Aij&u=1+2"], vec![token]),
+        // A long piece without the rest, and a short one.
+        (vec!["[log] 456789abcdefghijkl..."], vec![seed]),
+        (
+            vec!["[log] 456789abcdef...", "[log] 50%"],
+            vec!["[log] 456789abcdef...", "[log] 50%"],
+        ),
+        (
+            vec!["[log] ab/cd", "[log] then ef=gh"],
+            vec!["[log] ab/cd", "[log] then ef=gh"],
+        ),
+    ] {
+        let lines: Vec<_> = lines.into_iter().map(String::from).collect();
+        let shown = secrets.withhold(&lines.iter().collect::<Vec<_>>());
+        assert_eq!(shown, expected, "{lines:?}");
+    }
 }
