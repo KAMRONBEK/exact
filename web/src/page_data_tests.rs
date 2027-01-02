@@ -251,3 +251,39 @@ fn a_refusal_names_the_line_of_the_resource() {
         );
     }
 }
+
+#[test]
+fn documents_that_read_the_same_view_select_its_data_once() {
+    let source = site(POSTS, LATEST, ROWS).replace(
+        "component App:",
+        "  news \"/news\" render=build\ncomponent App:",
+    );
+    let (_temp, mut request) = fixture(&source);
+    request.development = false;
+    let mut census = crate::census::Census::default();
+    let site = crate::prepare_recorded(&request, &mut census).unwrap();
+    assert_eq!(census.publication_work.data_plans.get(), 2);
+    for file in ["index.html", "about/index.html", "news/index.html"] {
+        let page = String::from_utf8_lossy(&site.files[file]);
+        assert_eq!(page.contains("api.example/posts"), file == "index.html");
+    }
+}
+
+#[test]
+fn documents_with_unique_views_build_plans_only_as_needed() {
+    let raw = contract::compile(&site(POSTS, LATEST, ROWS)).unwrap();
+    let plan = crate::plan::Plan::new(&raw);
+    let docs = [
+        ("/".into(), "index.html".into()),
+        ("/about".into(), "about/index.html".into()),
+    ];
+    let selected = super::Selected::new(&plan, &docs, docs.len());
+    let plans = &plan.facts.publication_work.data_plans;
+    assert_eq!(plans.get(), 0);
+    for (index, (url, _)) in docs.iter().enumerate() {
+        let route = plan.route_pattern(url).unwrap();
+        let data = selected.single(&plan, route).unwrap();
+        assert_eq!(plans.get(), index + 1);
+        assert_eq!(data.raw.resources.len(), usize::from(url == "/"));
+    }
+}

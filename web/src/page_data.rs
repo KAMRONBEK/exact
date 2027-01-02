@@ -11,6 +11,8 @@ use exact_plan::{
     BindingKind, Code, Opcode, Operand,
 };
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::rc::Rc;
+use std::sync::Arc;
 
 /// The rows that the code of one page can reach, by their index in the app's plan.
 #[derive(Default)]
@@ -44,9 +46,20 @@ pub(crate) fn reached_resource_sources(
         .collect()
 }
 
-/// The plan of each route, and the sources that it requests. A route without a document has
-/// none.
-pub(crate) struct Selected(Vec<Option<(exact_plan::Plan, BTreeSet<String>)>>);
+type Arms = BTreeMap<u32, usize>;
+
+pub(crate) struct Selected(Vec<Option<Selection>>);
+
+enum Selection {
+    Once(Arms),
+    Shared(Rc<Data>),
+}
+
+pub(crate) struct Data {
+    raw: exact_plan::Plan,
+    sources: BTreeSet<String>,
+    view: Arc<crate::plan::ViewIndex>,
+}
 
 /// How one page is published.
 pub(crate) struct Page<'a> {
@@ -67,12 +80,6 @@ pub(crate) fn enabled(plan: &Plan, shared: &crate::route_documents::Shared<'_>) 
 
 impl Selected {
     pub(crate) fn new(plan: &Plan, documents: &[(String, String)], total: usize) -> Self {
-        let select = |arms: &Option<BTreeMap<u32, usize>>| {
-            let mut view = plan.selection();
-            view.facts.route_arms = Some(arms.clone()?).into();
-            let reads = Reads::of(&view);
-            Some((reads.keep(&view), reads.sources))
-        };
         // A worker or a retry can see only some documents. Its selections must not populate
         // the cache that the final accounting reads for the whole site.
         let subset;
@@ -82,7 +89,41 @@ impl Selected {
         } else {
             regions::route_selections(plan, documents)
         };
-        Self(routes.iter().map(select).collect())
+        // A selection can serve several route names or several URLs of one route.
+        // Keep a plan only when another document will use it.
+        let mut counts = HashMap::new();
+        for (url, _) in documents {
+            let route = plan
+                .route_pattern(url)
+                .or_else(|| plan.route_index().fallback());
+            if let Some(arms) = route.and_then(|id| routes[id].as_ref()) {
+                *counts.entry(arms).or_insert(0) += 1;
+            }
+        }
+        let mut shared = HashMap::new();
+        let mut select = |arms: &Arms| {
+            if counts[arms] == 1 {
+                Selection::Once(arms.clone())
+            } else {
+                let data = shared
+                    .entry(arms.clone())
+                    .or_insert_with(|| Rc::new(Data::new(plan, arms)));
+                Selection::Shared(data.clone())
+            }
+        };
+        Self(
+            routes
+                .iter()
+                .map(|arms| arms.as_ref().map(&mut select))
+                .collect(),
+        )
+    }
+
+    pub(crate) fn single(&self, plan: &Plan, route: usize) -> Option<Data> {
+        match self.0[route].as_ref()? {
+            Selection::Once(arms) => Some(Data::new(plan, arms)),
+            Selection::Shared(_) => None,
+        }
     }
 
     pub(crate) fn pages<'a>(
@@ -90,22 +131,47 @@ impl Selected {
         app: &Plan<'a>,
         shared: &crate::route_documents::Shared<'_>,
         census: &crate::census::Census,
-    ) -> Vec<Option<Page<'a>>> {
-        let page = |(raw, sources): &'a (exact_plan::Plan, BTreeSet<String>)| {
-            let plan = reading(app, raw, sources);
-            Page {
-                live: shared.runtime.page_live(&plan, false),
-                turn_candidate: shared.runtime.turn_candidate(&plan),
-                single_session: crate::tx_opt::release_single_session(
-                    &plan,
-                    shared.options,
-                    census,
-                    false,
-                ),
-                plan,
-            }
-        };
-        self.0.iter().map(|own| own.as_ref().map(page)).collect()
+    ) -> Vec<Option<Box<Page<'a>>>> {
+        self.0
+            .iter()
+            .map(|selection| match selection {
+                Some(Selection::Shared(data)) => Some(Box::new(data.page(app, shared, census))),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+impl Data {
+    fn new(plan: &Plan, arms: &Arms) -> Self {
+        let mut view = plan.selection();
+        view.facts.route_arms = Some(arms.clone()).into();
+        let reads = Reads::of(&view);
+        Self {
+            raw: reads.keep(&view),
+            sources: reads.sources,
+            view: plan.facts.view.of_page(),
+        }
+    }
+
+    pub(crate) fn page<'a>(
+        &'a self,
+        app: &Plan<'a>,
+        shared: &crate::route_documents::Shared<'_>,
+        census: &crate::census::Census,
+    ) -> Page<'a> {
+        let plan = reading(app, self);
+        Page {
+            live: shared.runtime.page_live(&plan, false),
+            turn_candidate: shared.runtime.turn_candidate(&plan),
+            single_session: crate::tx_opt::release_single_session(
+                &plan,
+                shared.options,
+                census,
+                false,
+            ),
+            plan,
+        }
     }
 }
 
@@ -203,6 +269,8 @@ impl Reads {
     /// another row belongs to another page. It becomes a constant, so that no scan of the whole
     /// plan follows it.
     fn keep(&self, plan: &Plan) -> exact_plan::Plan {
+        #[cfg(test)]
+        crate::census::record_visit(&plan.facts.publication_work.data_plans);
         let mut page = exact_plan::Plan::clone(plan);
         let mut asm = exact_plan::asm::Asm::new();
         asm.bool(false).simple(Opcode::Return);
@@ -336,9 +404,10 @@ impl Reads {
 }
 
 /// The same app over a page's own rows. What a scan of the app's rows found is found again.
-fn reading<'a>(app: &Plan<'a>, raw: &'a exact_plan::Plan, sources: &BTreeSet<String>) -> Plan<'a> {
+fn reading<'a>(app: &Plan<'a>, data: &'a Data) -> Plan<'a> {
+    let Data { raw, sources, view } = data;
     let mut facts = app.facts.worker()();
-    facts.view = app.facts.view.of_page();
+    facts.view = view.clone();
     let mut plan = Plan::with_facts(raw, facts);
     plan.event_fields = app.event_fields;
     plan.expansions = app.expansions;

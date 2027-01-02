@@ -346,9 +346,10 @@ fn project_each(
     let whole_local_actions = has_local_actions(whole, shared.base_live);
     let selected = page_data::enabled(whole, shared)
         .then(|| page_data::Selected::new(whole, docs, shared.routes.len()));
-    let pages = (selected.iter())
-        .flat_map(|selected| selected.pages(whole, shared, census))
-        .collect::<Vec<_>>();
+    let pages = selected
+        .as_ref()
+        .map(|selected| selected.pages(whole, shared, census))
+        .unwrap_or_default();
     // The different scripts in `Out::modules`.
     let mut modules: Vec<Arc<String>> = Vec::new();
     let mut last_reader: Option<(Arc<String>, Arc<String>)> = None;
@@ -386,7 +387,11 @@ fn project_each(
         let route = whole
             .route_pattern(url)
             .or_else(|| whole.route_index().fallback());
-        let own = route.and_then(|route| pages.get(route)?.as_ref());
+        let single = route.and_then(|route| selected.as_ref()?.single(whole, route));
+        let page = single.as_ref().map(|data| data.page(whole, shared, census));
+        let own = page
+            .as_ref()
+            .or_else(|| route.and_then(|route| pages.get(route)?.as_deref()));
         let plan = own.map_or(whole, |own| &own.plan);
         let live = own.map_or(shared.base_live, |own| own.live);
         let turn_candidate = own.map_or(shared.turn_candidate, |own| own.turn_candidate);
@@ -840,11 +845,11 @@ fn project_each(
             }
         }
         page.boot.widget_press = out.tabs_by_document.get(file).is_some_and(|s| s.press);
-        // Such scripts hold no class that the publication still has to name.
+        // Resolve shared scripts alongside the documents that choose their classes.
         let module = (!drops
             && page.activation_module
-            && census.shell_codec.is_some()
-            && shared.routes.len() > 1)
+            && shared.routes.len() > 1
+            && (census.shell_codec.is_some() || !shared.client_shell))
             .then(|| std::mem::take(&mut page.activation));
         let mut paint_tail = String::new();
         let html = if drops {
@@ -898,7 +903,9 @@ fn project_each(
         };
         let inline = page.activation.len();
         if let Some(module) = module {
-            let same = modules.iter().find(|known| **known == module);
+            let same = modules
+                .iter()
+                .find(|known| Arc::ptr_eq(known, &module) || **known == module);
             let module = same.cloned().unwrap_or_else(|| {
                 modules.push(module.clone());
                 module
@@ -1147,6 +1154,7 @@ pub(crate) fn project_again(
                 &mut out.region_scripts,
                 &mut out.activations,
                 &mut census.boots,
+                census.shell_codec.is_none().then_some(&mut out.modules),
             );
             if agree(&out.files, &out.activations, &out.modules) == logged {
                 forget_scripts(&out.files, activations, modules);
@@ -1334,6 +1342,7 @@ impl Out {
             &mut self.region_scripts,
             &mut self.activations,
             &mut census.boots,
+            census.shell_codec.is_none().then_some(&mut self.modules),
         );
     }
 

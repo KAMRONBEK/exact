@@ -698,6 +698,27 @@ fn local_routes(shell: bool, rows: usize) -> tempfile::TempDir {
 }
 
 #[test]
+fn documents_sort_the_same_presses_and_wrap_the_same_script_once() {
+    let app = local_routes(false, 20);
+    let options = crate::tests::options(app.path(), &app.path().join("site"));
+    let mut census = Census::default();
+    std::rc::Rc::get_mut(&mut census.publication_work)
+        .unwrap()
+        .available_threads = Some(1);
+    let prepared = crate::prepare_recorded(&options, &mut census).unwrap();
+    let work = &census.publication_work;
+    assert_eq!(
+        prepared
+            .files
+            .keys()
+            .filter(|file| file.ends_with(".html") && *file != "404.html")
+            .count(),
+        8
+    );
+    assert_eq!((work.press_sorts.get(), work.route_modules.get()), (1, 1));
+}
+
+#[test]
 fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
     let app = local_routes(false, 20);
     let (cold, modules) = cold_home(app.path().to_str().unwrap(), Default::default());
@@ -714,7 +735,7 @@ fn local_state_routes_leave_other_screens_out_of_the_cold_load() {
 #[test]
 fn shared_calls_keep_their_receiver_and_live_writes() {
     let start = "export default function(r){let n=0;function read(){return [this,n,r]}n++;return {read,value:read()}}";
-    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
@@ -725,7 +746,7 @@ fn shared_calls_keep_their_receiver_and_live_writes() {
 #[test]
 fn a_table_moves_after_the_constants_it_names() {
     let start = "export default function(r){const read=v=>v;const key=Symbol(),rows=[{decode:read,at:[read]}];return rows}";
-    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let (library, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();
@@ -761,7 +782,7 @@ fn a_table_moves_after_the_constants_it_names() {
 #[test]
 fn moved_functions_leave_no_empty_lines() {
     let start = "export default function(r){const n=one(r)\n\n\nfunction one(v){return v}\n\nfunction two(v){return v}\n// Kept.\nreturn two(n)}";
-    let modules = BTreeMap::from([("home", start.into()), ("item", start.into())]);
+    let modules = BTreeMap::from([("home", start.to_owned()), ("item", start.to_owned())]);
     let (_, routes) = super::super::data_library::share(&modules, &[], true, None)
         .unwrap()
         .unwrap();

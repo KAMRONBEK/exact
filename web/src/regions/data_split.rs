@@ -721,6 +721,8 @@ fn activation_body<'a>(
 
 fn route_module(body: &str, _census: &Census) -> String {
     #[cfg(test)]
+    crate::census::record_visit(&_census.publication_work.route_modules);
+    #[cfg(test)]
     if _census.publication_work.evaluate_in_data_module {
         return format!("export default function(r){{{body}eval('0');}}");
     }
@@ -804,7 +806,7 @@ pub(crate) fn split(
 ) -> Result<crate::native_route::SplitOutcome, String> {
     let mut outcome = crate::native_route::SplitOutcome::default();
     let fallback = plan.route_index().fallback();
-    let mut routes: BTreeMap<&str, (Option<String>, bool)> = BTreeMap::new();
+    let mut routes: BTreeMap<&str, (Option<Arc<String>>, bool)> = BTreeMap::new();
     let mut placed = Vec::new();
     let shell = census.shell_codec.is_some();
     // The documents of a shell share a start, unless only one of them sends a request at once.
@@ -812,7 +814,7 @@ pub(crate) fn split(
         .map(|i| format!("{START}{i}"))
         .collect();
     let mut starts = BTreeMap::new();
-    let mut read: Vec<(&Arc<String>, &str)> = Vec::new();
+    let mut read = BTreeMap::new();
     for (url, file) in documents {
         let Some(range) = activations.get(file) else {
             continue;
@@ -823,30 +825,36 @@ pub(crate) fn split(
             .ok_or_else(|| format!("{file} serves no route"))?;
         let route = plan.str(plan.routes[index].name);
         let script = outside.get(file);
-        let known = script.and_then(|script| read.iter().find(|(s, _)| Arc::ptr_eq(s, script)));
-        if let Some((_, key)) = known {
-            starts.insert(file.as_str(), *key);
-            placed.push((file.clone(), index, range.clone()));
-            continue;
-        }
-        let html = files.get(file).ok_or("Missing data split document")?;
-        let module = route_module(activation_body(html, range.clone(), script, file)?, census);
-        let key = if shell {
-            let mut known = routes.iter();
-            let same = known.find(|(_, row)| row.0.as_ref() == Some(&module));
-            let key = same.map_or(names[routes.len()].as_str(), |(key, _)| *key);
-            starts.insert(file.as_str(), key);
-            read.extend(script.map(|script| (script, key)));
-            key
+        let address = script.map(Arc::as_ptr);
+        let (module, key) = if let Some((module, key)) = address.and_then(|id| read.get(&id)) {
+            (Arc::clone(module), if shell { *key } else { route })
         } else {
-            route
+            let html = files.get(file).ok_or("Missing data split document")?;
+            let body = activation_body(html, range.clone(), script, file)?;
+            let module = Arc::new(route_module(body, census));
+            let key = if shell {
+                let same = routes
+                    .iter()
+                    .find(|(_, row)| row.0.as_ref() == Some(&module));
+                same.map_or(names[routes.len()].as_str(), |(key, _)| *key)
+            } else {
+                route
+            };
+            if let Some(id) = address {
+                read.insert(id, (module.clone(), key));
+            }
+            (module, key)
         };
+        if shell {
+            starts.insert(file.as_str(), key);
+        }
         let (shared, agrees) = routes.entry(key).or_insert((None, true));
         *agrees &= shared.as_ref().is_none_or(|first| *first == module);
         shared.get_or_insert(module);
         placed.push((file.clone(), index, range.clone()));
     }
-    let mut modules: BTreeMap<&str, String> = routes
+    drop(read);
+    let modules: BTreeMap<_, _> = routes
         .into_iter()
         .filter_map(|(route, (module, agrees))| Some((route, module.filter(|_| agrees)?)))
         .collect();
@@ -869,9 +877,8 @@ pub(crate) fn split(
         }
     }
     census.kept_split = kept;
-    let library = match shared {
-        Some((library, rest)) => {
-            modules = rest;
+    let (library, mut modules) = match shared {
+        Some((library, mut modules)) => {
             let mut library = split.unwrap_or(library);
             if !views.is_empty() {
                 share_start(&mut library, &mut modules)?;
@@ -880,9 +887,15 @@ pub(crate) fn split(
             if census.publication_work.duplicate_data_runtime {
                 modules.values_mut().for_each(|m| m.push_str(&library));
             }
-            Some(library)
+            (Some(library), modules)
         }
-        None => None,
+        None => (
+            None,
+            modules
+                .into_iter()
+                .map(|(name, module)| (name, Arc::unwrap_or_clone(module)))
+                .collect(),
+        ),
     };
     let moved = !views.is_empty();
     let guarded = shell && !plan.route_guards.is_empty();

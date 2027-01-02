@@ -460,7 +460,7 @@ pub(super) fn read_among(source: &str, around: &[&Statement]) -> Result<Activati
 /// derives of a table move as well, each in a statement of its own. The caller checks that the
 /// library parses.
 pub(super) fn share<'a>(
-    modules: &BTreeMap<&'a str, String>,
+    modules: &BTreeMap<&'a str, impl std::borrow::Borrow<String>>,
     reserved: &[&str],
     tables: bool,
     mut kept: Option<&mut Kept>,
@@ -473,7 +473,11 @@ pub(super) fn share<'a>(
     // the work follows the code and not the code of each route.
     let mut alike = BTreeMap::new();
     for (route, module) in modules {
-        if let Some((first, _)) = read_all.iter().find(|(_, a)| a.source == *module) {
+        let module: &String = module.borrow();
+        if let Some((first, _)) = read_all
+            .iter()
+            .find(|(first, a)| std::ptr::eq(modules[first].borrow(), module) || a.source == *module)
+        {
             alike.insert(*route, *first);
             continue;
         }
