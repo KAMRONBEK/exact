@@ -166,24 +166,23 @@ impl Prepared {
             ("", "")
         };
         let compact_pure_ltr = !editable && flow.space_or_hyphen_shapes.is_empty();
-        let mut all_non_bn_ascii = compact_pure_ltr
+        let mut uniform_ltr = compact_pure_ltr
             && open0.is_empty()
             && seed.is_none()
             && style0.unicode_bidi != UnicodeBidi::Plaintext
-            && default_base == 0
-            && flow.is_ascii();
-        if all_non_bn_ascii {
+            && default_base == 0;
+        if uniform_ltr && flow.is_ascii() {
             for chunk in flow.text.as_bytes().chunks(256) {
                 charge_chunk!(work, chunk.len());
                 if !chunk.iter().all(|&b| bidi::is_non_bn_ascii(b)) {
-                    all_non_bn_ascii = false;
+                    uniform_ltr = false;
                     break;
                 }
             }
         }
         let mut start = 0;
         let mut parts = Vec::new();
-        if !all_non_bn_ascii {
+        if !uniform_ltr || !flow.is_ascii() {
             if flow.is_ascii() {
                 for (n, chunk) in flow.text.as_bytes().chunks(256).enumerate() {
                     charge_chunk!(work, chunk.len());
@@ -196,6 +195,8 @@ impl Prepared {
             } else {
                 for (i, ch) in flow.text.char_indices() {
                     charge!(work);
+                    // Check the whole flow here to avoid a separate direction buffer for each line.
+                    uniform_ltr = uniform_ltr && bidi::is_pure_ltr(ch);
                     let brk = if ch.is_ascii() {
                         matches!(ch, '\n' | '\r' | '\x0B' | '\x0C' | '\x1C'..='\x1E')
                     } else {
@@ -213,7 +214,7 @@ impl Prepared {
         }
         // Whether every character so far has the base of the first: `bases` has one for each.
         let mut one_base = true;
-        let (mut merged, mut bases) = if all_non_bn_ascii {
+        let (mut merged, mut bases) = if uniform_ltr {
             (bidi::Paragraph::empty(0), Vec::new())
         } else if parts.len() == 1 && open0.is_empty() {
             let part = &flow.text[..parts[0]];
@@ -735,10 +736,13 @@ impl Prepared {
             }
         }
         let mut trim_start = Vec::new();
-        if !inline_trims {
-            if trim_end_identity {
-                trim_end = Vec::new();
-            }
+        if trim_end_identity {
+            trim_end = Vec::new();
+        }
+        // Without places or collapsing spaces every leading trim maps to itself.
+        if !inline_trims
+            && (flow.has_place || styles.len() != 1 || whitespace::collapses(style0.white_space))
+        {
             trim_start = crate::work::filled(work, 0u32, cells + 1).await;
             trim_start[cells] = cells as u32;
             let mut trim_start_identity = true;

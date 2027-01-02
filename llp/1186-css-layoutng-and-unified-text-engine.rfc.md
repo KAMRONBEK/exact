@@ -909,6 +909,8 @@ When a soft wrap is available on either side of a position, keep an empty inline
 
 For min-content, distinguish leading spaces from spaces after a word. Carry that distinction at the position so a long run of spaces needs no backward scan. A `pre` word holds the edges up to the next wrapping space. In 10 px Ahem, `XX ` in a `pre` span, a position and 7 px of closing padding before a `break-spaces` space contribute 37 px. Hanging spaces before the position stay outside the minimum even with an undecorated empty inline after it.
 
+When one style preserves spaces throughout the flow and no out-of-flow box marks a place, every line retains its starting position. Omit the table of leading trims in that case.
+
 A leading kept space can also wrap before its own closing edge. The edge has a paint position inside its box and takes no character from the source. A following negative margin can bring the edge back inside the line.
 
 When a newline starts a run that preserves spaces, max-content includes the space left by collapsing the preceding run. For example, `XX ` under `normal` followed by a `pre-wrap` newline measures 30 px in 10 px Ahem. With a `pre-line` newline it measures 20 px. Both give a 20 px minimum. A space inside a `nowrap` run contributes to the minimum when a hanging space follows it. The first available break is after the hanging space.
@@ -959,6 +961,10 @@ breaking can still depend on earlier text.
 ### 5.3 Bidi and itemization (E7)
 
 Split the flow at hard breaks before resolving paragraph direction.
+When the base is fixed at zero and every character keeps level zero,
+the hard breaks need no separate direction buffers. Check the same
+classes as the single-paragraph resolver while finding the breaks.
+Keep the full path for editable text that needs restart checkpoints.
 In a uniformly left-to-right paragraph, a separator or nonspacing mark
 can keep level zero. Boundary neutrals retain their source positions
 but have no level under X9. The other characters still form one run.

@@ -370,3 +370,60 @@ fn uniform_shaping_flags_need_no_heap_storage() {
     assert!(cached.safe_at(64));
     assert!(!cached.safe_at(65));
 }
+
+#[test]
+fn pre_wrap_prepares_many_ltr_lines_without_bidi_buffers_per_line() {
+    let styles = [TextStyle {
+        white_space: WhiteSpace::PreWrap,
+        ..Default::default()
+    }];
+    let settings = Settings {
+        width: LayoutUnit::from_f64(92., Rounding::Trunc).unwrap(),
+        ..Default::default()
+    };
+    let mut shaper = DeterministicShaper::default();
+    let prepare = |suffix: &str, shaper: &mut DeterministicShaper| {
+        let items = Items::plain(&("Draft (12) \n".repeat(64) + suffix));
+        let (p, allocations, _, _) =
+            measure(|| Prepared::new(&items, &styles, settings.clone(), shaper).unwrap());
+        (items, p, allocations)
+    };
+    let ascii = prepare("...", &mut shaper).2;
+    for suffix in [
+        "…",
+        "東京",
+        "👋🏽",
+        "e\u{301}",
+        "א",
+        "a\u{200d}b",
+        "\u{2067}a\u{2069}",
+    ] {
+        let (items, p, allocations) = prepare(suffix, &mut shaper);
+        let full = Prepared::new_editable(&items, &styles, settings.clone(), &mut shaper).unwrap();
+        assert_eq!(p.layout(&mut shaper, None), full.layout(&mut shaper, None));
+        if suffix == "…" {
+            assert!(
+                allocations < ascii + 64,
+                "{allocations} allocations, {ascii} for ASCII"
+            );
+        }
+    }
+}
+
+#[test]
+fn pre_wrap_skips_the_leading_trim_table_when_spaces_are_preserved() {
+    let text = "x".repeat(2048);
+    let items = Items::plain(&text);
+    let cost = |white_space| {
+        let style = TextStyle {
+            white_space,
+            ..Default::default()
+        };
+        let mut shaper = DeterministicShaper::default();
+        let (_, _, bytes, _) =
+            measure(|| Prepared::new(&items, &[style], Settings::default(), &mut shaper).unwrap());
+        bytes
+    };
+    let table = (text.len() + 1) * std::mem::size_of::<u32>();
+    assert!(cost(WhiteSpace::PreWrap) + table <= cost(WhiteSpace::PreLine));
+}
