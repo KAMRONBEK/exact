@@ -290,6 +290,18 @@ pub enum Event {
         node: Node,
         by: [f64; 2],
     },
+    /// Move an element with `pan` in an authored test, and lift the finger.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Drag {
+        node: Node,
+        by: [f64; 2],
+    },
+    /// Move the row of a grip to the place of the row that holds `onto`, in an authored test.
+    #[cfg(not(any(exact_core_no_std, exact_core_product)))]
+    Drop {
+        grip: Node,
+        onto: Node,
+    },
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]
     Touch(Touch),
     #[cfg(not(any(exact_core_no_std, exact_core_product)))]

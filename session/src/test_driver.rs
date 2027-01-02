@@ -581,6 +581,17 @@ pub(crate) fn host_requirement_at(
                 during,
                 ..
             } if path.is_empty() && during.is_empty() => return None,
+            // A grip that moves its row to another needs no point on either.
+            Step::Drag {
+                to: Some((_, None)),
+                from: None,
+                release: None,
+                into: None,
+                mouse: false,
+                path,
+                during,
+                ..
+            } if path.is_empty() && during.is_empty() => return None,
             Step::Drag { .. } => "a drag",
             _ => return None,
         };

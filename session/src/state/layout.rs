@@ -130,6 +130,37 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
         let engine = self.engine.read_engine();
         let horizontal = engine.test_scroll_horizontal(node)?;
         let by = engine.test_scroll_by(node, by)?;
+        let path = match self.finger_path(node)? {
+            Ok(path) => path,
+            Err(blocked) => return Some(blocked),
+        };
+        let engine = self.engine.read_engine();
+        let port = path.iter().position(|&at| at == node)?;
+        let answered = path
+            .iter()
+            .enumerate()
+            .any(|(i, &at)| engine.test_answers_drag(at, by, port.cmp(&i)));
+        (!answered).then_some(Answer::TestScrollPort { horizontal, by })
+    }
+
+    /// The drag pans this element, unless another node under the finger can take it or hears it.
+    pub(super) fn pan_drag(&mut self, node: u32, by: [f64; 2]) -> Option<Answer> {
+        let path = match self.finger_path(node)? {
+            Ok(path) => path,
+            Err(blocked) => return Some(blocked),
+        };
+        let engine = self.engine.read_engine();
+        let own = path.iter().position(|&at| at == node)?;
+        let taken = path.iter().enumerate().any(|(i, &at)| {
+            i != own && engine.test_answers_drag(at, by, own.cmp(&i))
+                || i < own && engine.test_stops_pan(at)
+        });
+        (!taken).then_some(Answer::TestPans)
+    }
+
+    /// The nodes that a finger in the middle of this one touches, from the front one to the root,
+    /// or what lies over it there. `None` if the middle is cut off.
+    fn finger_path(&mut self, node: u32) -> Option<Result<Vec<u32>, Answer>> {
         let (scene, scrolled) = self.scrolled_scene().ok()?;
         let engine = self.engine.read_engine();
         let frame = |at| scrolled_frame(&scene, &scrolled, at);
@@ -152,17 +183,13 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 && engine.test_takes_finger(at)
         })?;
         let path: Vec<_> = up(touched).collect();
-        let Some(port) = path.iter().position(|&at| at == node) else {
-            return Some(Answer::TestScrollBlocked {
+        if !path.contains(&node) {
+            return Some(Err(Answer::TestScrollBlocked {
                 node: touched,
                 role: scene.role(touched)?.name().into(),
-            });
-        };
-        let answered = path
-            .iter()
-            .enumerate()
-            .any(|(i, &at)| engine.test_answers_drag(at, by, port.cmp(&i)));
-        (!answered).then_some(Answer::TestScrollPort { horizontal, by })
+            }));
+        }
+        Some(Ok(path))
     }
 }
 

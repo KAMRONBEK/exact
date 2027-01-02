@@ -669,6 +669,7 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
             }
             Op::TestBurst
             | Op::TestPointerMount { .. }
+            | Op::TestGrip(_)
             | Op::TestMenu { .. }
             | Op::TestDismissBrowser
                 if self.require_test().is_err() =>
@@ -683,13 +684,25 @@ impl<E: Carries + crate::Resolved + crate::Provenance> State<E> {
                 return self.hold_replies(op);
             }
             Op::TestPointerMount { node, by } => {
-                return Ok(match self.engine.read_engine().pointer_mount(node) {
+                let engine = self.engine.read_engine();
+                return Ok(match engine.pointer_mount(node) {
+                    Ok(None) if engine.test_pans(node, by) => self
+                        .pan_drag(node, by)
+                        .unwrap_or(Answer::TestPointerMount(None)),
                     Ok(None) => self
                         .scroll_drag(node, by)
                         .unwrap_or(Answer::TestPointerMount(None)),
                     Ok(mount) => Answer::TestPointerMount(mount),
                     Err(verdict) => Answer::Verdict(verdict),
                 });
+            }
+            Op::TestGrip(node) => {
+                return Ok(Answer::Verdict(
+                    match self.engine.read_engine().test_in_grip(node) {
+                        true => Verdict::Accepted,
+                        false => Verdict::AppRefused,
+                    },
+                ));
             }
             Op::TestMenu { node, at, scrolled } => {
                 return Ok(Answer::TestMenu(self.menu_reach(node, at, scrolled)));
