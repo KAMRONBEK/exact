@@ -41,6 +41,10 @@ extension ExactMacAppDelegate {
       precondition(
         host.bounds == document && sheet.sheetParent === window && host.routeSheets.front === sheet)
     }
+    until("rounded opening height") { pane.bounds.height == 285 && !host.routeSheets.probePending }
+    press("grow")
+    until("rounded fitted height") { pane.bounds.height == 501 && !host.routeSheets.probePending }
+    press("grow")
     fit(240, top: 0, bottom: 0)
     func presenterWidth(_ width: CGFloat, expected: CGFloat, page: NSView = form) {
       window.setContentSize(CGSize(width: width, height: window.contentView!.frame.height))

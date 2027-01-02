@@ -15,7 +15,7 @@ struct MacRouteHeight {
   @MainActor mutating func open(_ route: UInt32, _ height: CGFloat, _ parent: NSWindow) -> CGFloat {
     guard let detent = routeDetent(route) else { return height }
     let value = detent.resolve(content: height, available: limit(parent))
-    let initial = PixelGrid(scale: parent.backingScaleFactor).snap(value)
+    let initial = value.rounded(.up)
     request = (detent, initial)
     return initial
   }
@@ -38,7 +38,7 @@ struct MacRouteHeight {
     let value = detent.resolve(
       content: CGFloat(node.height), available: limit(parent),
       clearance: origin.y + max(0, bottom))
-    let next = PixelGrid(scale: sheet.backingScaleFactor).snap(value)
+    let next = value.rounded(.up)
     guard next != last else { return }
     request = (detent, next)
     size.height = next

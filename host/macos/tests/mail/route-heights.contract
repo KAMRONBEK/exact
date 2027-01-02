@@ -5,7 +5,7 @@ routes nav:
       options "/form/options" modal sizing="form" detents="50%,large"
 component App:
   state rows = range(80)
-  state tall = false
+  state bodyHeight = 284.25
   state covered = false
   state shifted = false
   state edge = false
@@ -21,7 +21,7 @@ component App:
   action open:
     nav = push(nav, "/form")
   action resize:
-    tall = !tall
+    bodyHeight = bodyHeight == 284.25 ? 500.5 : (bodyHeight == 240 ? 288 : 240)
   action detail:
     nav = push(nav, "/form/detail")
   action options:
@@ -41,7 +41,7 @@ component App:
                   text `Message ${i}`
         if e.name == "form":
           column navigationKey=`${e.id}` position="absolute" left=0 top=0 margin-top=(shifted ? 22 : 0) width="100%" -exact-safe-area-ignore=(edge ? "container bottom" : "none") testId="form":
-            column height=(tall ? 288 : 240):
+            column height=bodyHeight:
               button press=resize testId="grow":
                 text "Change height"
               button press=cover testId="cover":
