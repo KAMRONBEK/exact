@@ -418,6 +418,9 @@ impl<T: LayoutTree> Asking<'_, T> {
     ) -> Option<FrameAnswer> {
         let node = q.node;
         let stack = core::mem::take(&mut work.stack);
+        // A nested cold pass resets its own list of completed runs.
+        #[cfg(debug_assertions)]
+        let ended = core::mem::take(&mut work.cold_obs.ended);
         let records = core::mem::take(&mut work.cold_obs.records);
         let bookmarks = core::mem::take(&mut work.cold_obs.bookmarks);
         let kept = core::mem::take(&mut work.cold_obs.kept);
@@ -483,6 +486,10 @@ impl<T: LayoutTree> Asking<'_, T> {
         }
         let sink = &mut work.cold_obs;
         sink.pass_serial = core::mem::replace(&mut self.state.pass_serial, base);
+        #[cfg(debug_assertions)]
+        {
+            sink.ended = ended;
+        }
         (sink.records, sink.bookmarks, sink.kept) = (records, bookmarks, kept);
         (sink.measured, sink.any_measured) = (measured, any_measured);
         if let Some(FrameAnswer::Layout(id)) = answer.filter(|_| noted) {

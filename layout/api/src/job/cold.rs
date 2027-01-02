@@ -179,7 +179,7 @@ pub(crate) struct ColdObsSink {
     pub(crate) drained_leaf_questions: u32,
     /// The runs that ended, by which a pass checks its records.
     #[cfg(debug_assertions)]
-    ended: Vec<u64>,
+    pub(super) ended: Vec<u64>,
 }
 
 impl ColdObsSink {
@@ -193,9 +193,9 @@ impl ColdObsSink {
         self.hands_over = false;
         self.pass_serial = pass_serial;
         self.last_serial = 0;
-        // The numbers after `pass_serial` are given again.
+        // The check accepts earlier runs by serial. This pass can reuse later numbers.
         #[cfg(debug_assertions)]
-        self.ended.retain(|&run| run <= pass_serial);
+        self.ended.clear();
     }
 
     #[inline]
@@ -1428,4 +1428,13 @@ fn assert_same_boxes(
         );
         assert_same_boxes((arena, child), (fresh, other));
     }
+}
+
+#[cfg(all(test, debug_assertions))]
+#[test]
+fn a_new_pass_checks_only_its_own_runs() {
+    let mut sink = ColdObsSink::default();
+    sink.ended.extend([1, 2]);
+    sink.reset(1);
+    assert!(sink.ended.is_empty());
 }
