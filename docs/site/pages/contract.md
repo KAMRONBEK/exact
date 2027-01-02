@@ -654,7 +654,7 @@ For a scrolling list above a footer, set `display="grid" grid-template-rows="min
 - `for x in xs key=k` repeats its block for each item. The key names each item, so a row keeps its own state when the list changes order. An `empty:` block after the loop shows when the list has no items.
 - `let` in a view names a value for the lines after it in the same block. A component there can take it as a prop and read it in its requests, its tasks and the actions that its replies run, as in `let total = price * count` before `Order(total=total)`.
 - `match` shows the block for one case.
-- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. A component with a `resource` of its own [needs a row instead](#start-a-component-again-for-each-record).
+- A component under `if` or `match` keeps its `state` while its arm stays shown, even when its props change to another item. To start it again for each item, give the call a key: `Card(id=selected) key=selected`. The [note editor](#start-a-component-again-for-each-record) uses one key for its draft, read and hint timer.
 
 ```contract
 type Task = {
@@ -1681,17 +1681,18 @@ The mark applies to an answer from HTTP or from `app.ts`. Data files, tool input
 
 A request that follows a form field, such as a search, can live in the root together with the field's `state`. Pass the state and the answer to the form as props.
 
-A component can also ask with its own state in three places:
+A component can also ask with its own state in these places:
 
+- In a [keyed call](#start-a-component-again-for-each-record) at a fixed place or under `if` or view `match` arms. A read can follow a local field with or without a timer.
 - On a [route's screen](#routes-and-overlays). Declare the resource you read first (`syntax-child-request-state`). Each visit reads its own placeholder until the first answer arrives. If `item` starts with `else empty(id="loading")`, use `resource detail = details(item.id) when item.id != "loading" as shape string` to wait for an ID. Choose a placeholder that cannot be a real ID. The request can also [wait for the status of `item`](#read-a-resource), as in `when !pending(item) && !failed(item)`.
 - At a fixed place outside every route's screen. No `for`, `if` or `match` surrounds the component, and neither the component nor one around it has a `key=`. One tab panel can surround it, but not a panel inside another panel. In a tab panel, the request does not wait for its tab to be selected and continues while another tab is selected.
 - Under an `if` or view `match` arm (outside optional `match` arms, route screens, `for` rows, tab panels and `key=` uses) when the component also owns a task, because the task keeps its state at the root.
 
-A component in a `for` row, or under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
+A component in a `for` row, or an unkeyed child under an `if` or view `match` arm without a task of its own, cannot ask with its own state (`syntax-child-request-place`, `syntax-child-request-state`).
 
 #### Start a component again for each record
 
-A component that shows one record at a time keeps its `state` when the record changes, so a draft for the first note would still be there for the second. The call of a component that owns a `resource` cannot have a `key=`. Give it a keyed row of its own, outside any `if`. An empty list shows nothing.
+Give the editor a key so that switching notes clears the unsent reply, starts a new read and restarts the hint timer. Write `key=` after the call. There is no need for a one-item loop.
 
 ```contract
 type Note = { title: string }
@@ -1707,17 +1708,32 @@ component App:
     column(gap=8):
       button("First", press=select("1"))
       button("Second", press=select("2"))
-      for id in (selected == "" ? [] : [selected]) key=id:
-        NoteCard(id=id)
+      button("Close", press=select(""))
+      if selected != "":
+        Editor(id=selected) key=selected
 
-component NoteCard(id: string):
+component Editor(id: string):
   resource note = loadNote(id)
   state reply = ""
+  state showHint = false
+  task hint mount:
+    after(3000, reveal)
+  action reveal:
+    showHint = true
   view:
     column:
-      text(note.title)
+      if current(note):
+        text(note.title)
+      if failed(note):
+        text("Couldn’t load note")
       input(bind=reply, aria-label="Reply")
+      if showHint:
+        text("You can reply later")
 ```
+
+Press **First** again to keep the draft, read and original deadline. Press **Second** and then **First**, or close and reopen the editor, to start fresh. A late answer or failure from the previous editor cannot change the new one. Removing the hint and its task leaves the draft and read on the same key.
+
+An accepted save can finish after the editor closes. Its result and handlers belong to the editor that sent it. Put the mutation in the parent if its handler must run after dismissal.
 
 A task that waits until the person stops typing can live in the root, at such a fixed place, or under such an `if` or view `match` arm. It can also live [on a screen with local state](#pause-while-a-page-is-covered).
 
@@ -2745,7 +2761,7 @@ component Note:
       text(draft == saved ? "Saved" : "Not saved yet", role="status")
 ```
 
-A keyed child owns its state and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change`, without scheduling options. It cannot also own a mutation or a data resource. If the compiler refuses the component frame, keep the task in the parent with `key=selected` and put the display inside `for id in [selected] key=id:`.
+A [keyed child](#start-a-component-again-for-each-record) owns its state, reads, mutation results and timers until its key changes or it leaves the view. A child with local state can use `after`, `every`, `every(frame)` or `change` without scheduling options.
 
 A keyed `for` row can call a timed child directly in a `column` or a virtualized list, if the child declares a `state`. Without one, the compiler refuses the call (`syntax-child-request-place`), so add a state even if nothing reads it. For a non-virtualized list, set `listStyle="none"` and call the child directly in the loop. If that list also has `reorderdrop`, wrap the call in a `column`, `row` or `view` with a fixed `width` and `height`.
 

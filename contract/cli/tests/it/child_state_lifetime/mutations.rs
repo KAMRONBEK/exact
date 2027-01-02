@@ -333,13 +333,25 @@ fn detached_writes_still_use_the_declarations_budget() {
 }
 
 #[test]
-fn a_keyed_editor_cannot_silently_drop_a_frame_timer() {
+fn a_keyed_editor_keeps_its_timer_and_detaches_its_save() {
     let source = ROWS
         .replace("      for id in (both ? [\"one\", \"two\"] : [\"one\"]) key=id:\n        Editor(id=id)", "      Editor(id=\"one\") key=both")
-        .replace("  state note", "  task bell mount:\n    after(100, done)\n  state note");
-    let err = contract::compile(&source).unwrap_err();
-    assert_eq!(err.id, "syntax-child-request-place", "{err}");
-    assert!(err.message.contains("bell"));
+        .replace("component App:", "source load(id: string) -> string:\n  url \"https://notes.example/{id}\"\ncomponent App:")
+        .replace("  state note", "  resource preview = load(id)\n  task bell mount:\n    after(100, done)\n  state note");
+    let mut r = boot(&source);
+    let preview = r.take_requests()[0].ticket;
+    press(&mut r, "one").unwrap();
+    let save = r.take_requests()[0].ticket;
+    r.advance(50.).unwrap();
+    r.act("toggle", vec![]).unwrap();
+    assert!(!r.holds(preview));
+    assert_eq!(r.take_requests().len(), 1);
+    assert!(r.holds(save));
+    respond(&mut r, save, 500, "");
+    r.advance(100.).unwrap();
+    assert_eq!(text(&r, "status-one"), "false|false||");
+    r.advance(150.).unwrap();
+    assert_eq!(text(&r, "status-one"), "false|false||one");
 }
 
 const QUEUED: &str = include_str!("queued-editor.contract");

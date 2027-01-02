@@ -360,17 +360,24 @@ fn a_keyed_task_needs_one_supported_frame() {
     let live = boot(contract::compile(&rows).unwrap()).unwrap();
     assert_eq!(live.timer_due_ms(), Some(3000.));
     let unsupported = KEYED_CARD.replace("3000, reveal", "3000, reveal, wait=idle");
-    assert_eq!(
-        contract::compile(&unsupported).unwrap_err().id,
-        "lower-component-key"
+    let error = contract::compile(&unsupported).unwrap_err();
+    assert_eq!(error.id, "syntax-child-request-place");
+    assert!(error
+        .message
+        .contains("remove `wait=` from all tasks in `Card`"));
+    let stateless = "component App:\n  state id = 1\n  action next:\n    id = id + 1\n  view:\n    column:\n      Card(done=next) key=id\ncomponent Card(done: action):\n  task later mount:\n    after(3000, done)\n  view:\n    text \"card\"\n";
+    let error = contract::compile(stateless).unwrap_err();
+    assert!(
+        error.message.contains("declare a `state` in `Card`"),
+        "{error}"
     );
     let request = KEYED_CARD.replace(
         "  state revealed",
         "  resource items = items() as shape string[]\n  state revealed",
     );
-    let err = contract::compile(&request).unwrap_err();
-    assert_eq!(err.id, "syntax-child-request-place");
-    assert!(err.message.contains("a `key=`"), "{err}");
+    let plan = contract::compile(&request).unwrap();
+    assert_eq!(plan.timers.len(), 2);
+    assert_eq!(plan.resources.len(), 1);
 }
 
 #[test]

@@ -1,5 +1,5 @@
-//! A request uses the visit's committed slots overlaid with this turn's edits.
-//! A new visit has no rendered arm yet. Its inputs use the same initializers
+//! A request uses its mount's committed slots overlaid with this turn's edits.
+//! A new mount has no rendered arm yet. Its inputs use the same initializers
 //! and enclosing entry as the arm, in declaration order.
 use super::*;
 use exact_core_eval::routes::visit_id;
@@ -73,18 +73,24 @@ pub(crate) fn frame<'a>(
     // A field edit already carries its visit. Avoid scanning the mounted
     // scene on each keystroke.
     #[cfg(exact_list_selection)]
-    let opened = (edits.iter().flat_map(|e| e.opened))
-        .filter_map(|c| Some((visit_around(plan, inputs, c)?, c.clone())));
+    let opened = (edits.iter().flat_map(|e| e.opened)).cloned();
     #[cfg(not(exact_list_selection))]
     let opened = core::iter::empty();
-    let owners = edits
+    let mut mounted = edits
         .filter(|e| e.only.is_none())
         .and_then(|e| e.state.region.as_ref())
         .into_iter()
         .flat_map(|r| r.live.owners(inputs[0].slot.0))
-        .filter_map(|c| Some((visit_around(plan, inputs, &c)?, c)))
-        .chain(opened)
-        .collect();
+        .chain(opened);
+    let owners = if plan.keyed_input_region(plan.slot(inputs[0].slot)).is_some() {
+        Owners::Call(mounted.next())
+    } else {
+        Owners::Visits(
+            mounted
+                .filter_map(|c| Some((visit_id(entry_around(plan, inputs, &c)?)?, c)))
+                .collect(),
+        )
+    };
     Box::new(Frame {
         plan,
         inputs,
@@ -147,16 +153,26 @@ fn walk(plan: &Plan, inputs: &[VisitInputsRow]) -> Option<u32> {
     }
 }
 
-/// The visit that this place is in.
-fn visit_around(plan: &Plan, inputs: &[VisitInputsRow], place: &Context<Value>) -> Option<u64> {
-    visit_id(place.item(place.cut(Some(walk(plan, inputs)?))?)?.0)
+fn entry_around<'a>(
+    plan: &Plan,
+    inputs: &[VisitInputsRow],
+    place: &'a Context<Value>,
+) -> Option<&'a Value> {
+    Some(place.item(place.cut(Some(walk(plan, inputs)?))?)?.0)
+}
+
+// A keyed call has at most one mounted frame. Its item is the actual
+// string, number or Boolean key, so a replacement cannot read the old draft.
+enum Owners {
+    Call(Option<Context<Value>>),
+    Visits(BTreeMap<u64, Context<Value>>),
 }
 
 struct Frame<'a> {
     plan: &'a Plan,
     inputs: &'a [VisitInputsRow],
     root: &'a mut dyn Scope,
-    owners: BTreeMap<u64, Context<Value>>,
+    owners: Owners,
     edits: Option<Edits<'a>>,
     bodies: &'a Bodies,
     run: crate::RunLink,
@@ -167,16 +183,26 @@ struct Frame<'a> {
 impl Scope for Frame<'_> {
     fn enter_visit(&mut self, entry: &Value) -> Result<bool, Trap> {
         let missing = Trap::Malformed { pc: 0 };
-        let id = visit_id(entry).ok_or_else(|| missing.clone())?;
-        let owner = if let Some(context) = self.edits.and_then(|e| e.only) {
-            let edited =
-                visit_around(self.plan, self.inputs, context).ok_or_else(|| missing.clone())?;
-            if edited != id {
-                return Ok(false);
+        let only = self.edits.and_then(|e| e.only);
+        let owner = match &self.owners {
+            Owners::Call(call) => only.or(call.as_ref()).filter(|c| {
+                entry_around(self.plan, self.inputs, c)
+                    .is_some_and(|key| exact_core_eval::equivalent(key, entry))
+            }),
+            Owners::Visits(visits) => {
+                let id = visit_id(entry).ok_or_else(|| missing.clone())?;
+                if let Some(context) = only {
+                    let edited = entry_around(self.plan, self.inputs, context)
+                        .and_then(visit_id)
+                        .ok_or_else(|| missing.clone())?;
+                    if edited != id {
+                        return Ok(false);
+                    }
+                    Some(context)
+                } else {
+                    visits.get(&id)
+                }
             }
-            Some(context)
-        } else {
-            self.owners.get(&id)
         };
         self.entry = entry.clone();
         self.values.clear();

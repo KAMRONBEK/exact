@@ -2,6 +2,7 @@
 
 use super::*;
 use exact_core_plan::{BindingKey, SuggestionKind};
+use exact_plan::RegionKind;
 
 /// The targets that have a feature, and their names in a message.
 type Hosts = (&'static [&'static str], &'static str);
@@ -330,7 +331,13 @@ pub(crate) const APPLE_ONLY: &[AppleOnly] = &[
     // For a child on the page, only the source map identifies its placement.
     AppleOnly {
         hosts: APP_HOSTS,
-        used: |plan| plan.component_def_timers.iter().any(|row| plan.visit_timers(row.def)),
+        used: |plan| {
+            plan.router.is_some() && plan.component_uses.iter().any(|call| {
+                // A keyed call has its timers in the row itself, a screen in an arm of its visit.
+                let screen = |arm| plan.region(plan.arm(arm).region).kind != RegionKind::Each;
+                plan.visit_timers(call.def) && call.arm.is_some_and(screen)
+            })
+        },
         site: |sites| sites.page_task,
         message: "cannot run a task in a component on a route screen. Move the task and the state that it uses to the root component, `provide` them there and take them with `inject` (`contract vocab task`)",
     },

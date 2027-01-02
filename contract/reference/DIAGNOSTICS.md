@@ -7358,13 +7358,10 @@ component App:
     column:
       Card() key=1
 component Card:
-  state shown = false
-  action show:
-    shown = true
-  task hint mount:
-    after(3000, show, wait=idle)
+  state note = "Long text"
   view:
-    text (shown ? "Hint" : "Hidden")
+    scroll:
+      text note
 ```
 
 ```text

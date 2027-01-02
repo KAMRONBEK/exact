@@ -1,0 +1,33 @@
+type Note = { title: string }
+
+source loadNote(id: string) -> Note:
+  url "https://notes.example/{id}"
+
+component App:
+  state selected = ""
+  state label = "first"
+  action select(id: string):
+    selected = id
+  action rename:
+    label = "second"
+  view:
+    column:
+      button "A" press=select("A") testId="a"
+      button "B" press=select("B") testId="b"
+      button "Close" press=select("") testId="close"
+      button "Rename" press=rename testId="rename"
+      if selected != "":
+        Editor(id=selected, label=label) key=selected
+
+component Editor(id: string, label: string):
+  resource note = loadNote(id)
+  state reply = ""
+  state hint = ""
+  task later mount:
+    after(3000, reveal)
+  action reveal:
+    hint = label
+  view:
+    column:
+      input bind=reply aria-label="Reply" testId="reply"
+      text `${reply}|${hint}|${current(note) ? note.title : "-"}|${failed(note)}` testId="status"

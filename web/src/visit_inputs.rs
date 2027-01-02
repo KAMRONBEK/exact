@@ -1,4 +1,4 @@
-//! The state of its own visit that a route's request reads (LLP 1212 D2).
+//! A request reads the state of its keyed call or route visit (LLP 1191 S4b, LLP 1212 D2).
 use crate::{control_emission::optional, expr::Scope, plan::Plan};
 use exact_plan::{ArmsId, Code, Opcode, RegionKind};
 use std::collections::{BTreeMap, BTreeSet};
@@ -16,12 +16,16 @@ pub(crate) fn runtime(plan: &Plan, kept: bool, ordinary: bool) -> Result<String,
         .map(|a| plan.arg(a).expr)
         .collect();
     let mut initial = String::new();
+    let mut calls = String::new();
     let slots: BTreeSet<_> = plan.visit_inputs.iter().map(|input| input.slot.0).collect();
     for id in slots {
         let index = crate::resource::slots(plan)
             .binary_search(&id)
             .map_err(|_| "a route's request reads state that its page does not hold")?;
         let slot = &plan.slots[id as usize];
+        if let Some(region) = plan.keyed_input_region(slot) {
+            calls.push_str(&format!("{index}:{},", region.0));
+        }
         let value = if plan.delayed_slot(id as usize) {
             reads.push(slot.init);
             let value = lower(plan, slot.init, slot.owner)?;
@@ -46,13 +50,21 @@ pub(crate) fn runtime(plan: &Plan, kept: bool, ordinary: bool) -> Result<String,
             .map(|(id, body)| format!("{id}:items=>{body},"));
         format!("const visitDerives={{{}}};", rows.collect::<String>())
     });
+    // A component key supplies the whole path. Before the view commits the
+    // replacement, only the previous key has a local in this slot.
+    let regions = optional(!calls.is_empty(), || {
+        format!("const callRegions={{{calls}}};")
+    });
+    let keyed = optional(!calls.is_empty(), || {
+        "if(!Array.isArray(visit)){const path=[[callRegions[slot],JSON.stringify(visit)+':0']],local=routeLocals.get(JSON.stringify([slot,path]));return local?local.value:visitInitial[slot]([,visit]);}".into()
+    });
     let kept = optional(kept, || {
         "const row=keptRows[visit[0]],at=routeOwn[slot];if(row&&at in row)return row[at];".into()
     });
     let ordinary = optional(ordinary, || {
         "for(const [key,local] of routeLocals)if(key.startsWith('['+slot+',')&&parseInt(JSON.parse(key)[1].at(-1)[1])===visit[0])return local.value;".into()
     });
-    Ok(format!("{derives}const visitInitial={{{initial}}};function visitSlot(slot,visit){{{kept}{ordinary}return visitInitial[slot]([,visit]);}}"))
+    Ok(format!("{derives}{regions}const visitInitial={{{initial}}};function visitSlot(slot,visit){{{keyed}{kept}{ordinary}return visitInitial[slot]([,visit]);}}"))
 }
 
 /// The page's owner is the route's arm in the visit's row, or a guard's condition in that arm.

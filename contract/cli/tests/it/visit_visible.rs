@@ -485,3 +485,35 @@ fn the_timer_remedy_distinguishes_a_visit_mount_from_a_child_frame() {
         }
     }
 }
+
+#[test]
+fn a_keyed_call_outside_the_routes_runs_its_task_on_every_host() {
+    let source = r#"source loadNote(id: string) -> string:
+  url "https://notes.example/{id}"
+
+component App:
+  state selected = "A"
+  view:
+    column:
+      Card(id=selected) key=selected
+
+component Card(id: string):
+  resource note = loadNote(id)
+  state shown = false
+  action show:
+    shown = true
+  task later mount:
+    after(3000, show)
+  view:
+    text `${note}${shown}`
+"#;
+    let nested = source
+        .replace("\n  state shown = false\n  action show:\n    shown = true\n  task later mount:\n    after(3000, show)", "")
+        .replace(
+            "    text `${note}${shown}`\n",
+            "    column:\n      text note\n      if note != \"\":\n        Hint()\n\ncomponent Hint:\n  state shown = false\n  action show:\n    shown = true\n  task later mount:\n    after(3000, show)\n  view:\n    text `${shown}`\n",
+        );
+    for source in [source, &nested] {
+        assert_eq!(refusals(source, "tvos"), [vec![], vec![]], "{source}");
+    }
+}

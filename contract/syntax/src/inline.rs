@@ -122,7 +122,7 @@ pub struct Expanded {
     pub framed_tasks: Vec<crate::ast::Task>,
     /// Framed task callback invocations with their captured arguments and owner scope.
     pub framed_task_calls: Vec<(String, Vec<Expr>, Owner)>,
-    /// Each route call's arm, instance and range in `framed_tasks`.
+    /// Each expanded screen or keyed call's arm, instance and range in `framed_tasks`.
     pub visit_tasks: Vec<(Owner, u32, std::ops::Range<usize>)>,
     /// Inlined calls whose tasks must be retained on a definition before lowering.
     pub task_frames: BTreeMap<String, crate::Span>,
@@ -715,6 +715,20 @@ fn expand_once<'a>(
     let early = owned::early_states(&root, &owners, &ctx.owned, &mut ctx.errors);
     for action in &root.actions {
         routes::shared_refreshes(&action.body, &root.resources, &ctx.visits, &mut ctx.errors);
+    }
+    // A keyed call can read slots of its own arm just as a screen can.
+    // Only route visits participate in `refresh all` above.
+    for r in &root.resources {
+        if let Some(each) = r
+            .each
+            .as_ref()
+            .filter(|e| e.item.starts_with(Node::USE_BINDER))
+        {
+            if let Some(&(owner, _)) = ctx.requests.get(&r.name) {
+                ctx.visits
+                    .insert(r.name.clone(), (owner, each.item.clone()));
+            }
+        }
     }
     let visit_inputs = routes::visit_inputs(&root, &owners, &ctx.visits, &mut ctx.errors);
     let errors = ctx.errors;

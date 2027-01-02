@@ -59,7 +59,7 @@ fn span_bit(span: Span, words: usize) -> (usize, u64) {
 }
 
 pub(super) struct Sharing<'a> {
-    pub(super) mutation_arms: BTreeSet<u32>,
+    pub(super) request_arms: BTreeSet<u32>,
     thunks: &'a [Thunk],
     by_inst_span: HashMap<(u32, Span), Vec<usize>, FnvBuildHasher>,
     thunk_spans: Vec<u64>,
@@ -119,7 +119,14 @@ impl<'a> Sharing<'a> {
         let max_bucket = by_inst_span.values().map(Vec::len).max().unwrap_or(0);
         Self {
             svg_fold: SvgFold::default(),
-            mutation_arms: BTreeSet::new(),
+            request_arms: ex
+                .requests
+                .values()
+                .filter_map(|(owner, _)| match owner {
+                    Owner::Arm { tag, .. } => Some(*tag),
+                    _ => None,
+                })
+                .collect(),
             thunks,
             by_inst_span,
             thunk_spans,

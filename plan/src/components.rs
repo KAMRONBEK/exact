@@ -133,10 +133,17 @@ impl Plan {
         move |node| self.declaration_parent(node, |id| by_arm.get(id.0 as usize).copied().flatten())
     }
 
-    /// The private slot that gives the tasks of a screen a mount of their own.
+    /// A keyed call owns its input slots directly in the row. A route
+    /// screen owns them in an arm inside the row for its visit.
+    pub fn keyed_input_region(&self, slot: &super::SlotsRow) -> Option<RegionsId> {
+        self.owner_region(slot)
+            .filter(|&id| self.region(id).kind == super::RegionKind::Each)
+    }
+
+    /// The private slot that gives an expanded call's tasks a mount of their own.
     pub const VISIT_TIMER_SLOT: &str = "#timer";
 
-    /// Whether a definition only runs the tasks of the screen that uses it.
+    /// Whether a definition only runs the tasks of the arm that uses it.
     pub fn visit_timers(&self, def: ComponentDefsId) -> bool {
         self.def_frame(def).is_some_and(|frame| {
             let mut slots = frame.slots.iter();
@@ -682,9 +689,10 @@ impl Plan {
             }
         }
         for (i, input) in self.visit_inputs.iter().enumerate() {
-            let owner = self.slot(input.slot).owner;
+            let slot = self.slot(input.slot);
+            let owner = slot.owner;
             let previous = i.checked_sub(1).map(|j| &self.visit_inputs[j]);
-            if self.router.is_none()
+            if (self.router.is_none() && self.keyed_input_region(slot).is_none())
                 || self.resource(input.resource).each.len != 2
                 || owner.is_none()
                 || previous.is_some_and(|p| {
