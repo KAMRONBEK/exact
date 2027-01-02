@@ -224,7 +224,8 @@
 # The queue adds 167 bytes to the route script.
 # A page whose leaving elements can hold a draft removes them after the last write (+187 bytes).
 # Ordered viewport rows skip sibling placement (+1 byte).
-"member-shared-window-release" = [294, 638, 15389] # The script checks arguments in bytecode order and settles cancelled edits.
+# A return settles the fields of the top screen from its own state (+41 bytes).
+"member-shared-window-release" = [294, 638, 15430] # The script checks arguments in bytecode order and settles cancelled edits.
 # A row that moves stays in the page, with its frame, popover and scroll position (+18 bytes).
 # Ordered viewport rows skip sibling placement (+21 bytes).
 "member-window-release" = [294, 267, 13812] # The script checks arguments in bytecode order and settles cancelled edits.

@@ -305,13 +305,22 @@ fn single_line_writer_follows_managed_controls() {
         let source = format!("component App\n{actions}  view\n    column\n      {fields}\n");
         let plan = contract::compile(&source).unwrap();
         let plan = Plan::new(&plan);
-        let hooks = Hooks::for_plan(&plan, &plan, false, false);
+        let mut hooks = Hooks::for_plan(&plan, &plan, false, false);
         assert_eq!(hooks.single_line(), single, "{fields}");
         assert_eq!(
             hooks.activation().unwrap().contains("function textSync("),
             direct,
             "{fields}"
         );
+        if direct {
+            hooks.routed = true;
+            hooks.keeps_visits = true;
+            assert!(hooks
+                .bootstrap(false, false)
+                .unwrap()
+                .contains("restoreVisitFields"));
+            assert!(!hooks.activation().unwrap().contains("textSync("));
+        }
     }
 }
 

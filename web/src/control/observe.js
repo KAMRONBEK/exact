@@ -25,6 +25,7 @@ addEventListener('input',e=>{
 },true);
 const observeDocument=e=>{
   if(e.target!==document&&e.type!=='pagehide')return;
+  /*control.return*/
   if(r._log)r._sample?.();
   else if(e.type==='pagehide'){
     const fields=[...r.querySelectorAll('/*control.targets*/')].filter(n=>n._control&&!n._replay);

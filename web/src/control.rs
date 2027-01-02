@@ -452,6 +452,9 @@ pub(crate) struct Hooks {
     pub(crate) adopt_discrete: bool,
     pub(crate) startup_restore: bool,
     pub(crate) persisted_text: bool,
+    /// The history entry keeps the state of the screens (`routes::InstanceSlots::keeps`).
+    pub(crate) keeps_visits: bool,
+    several: bool,
     pub(crate) cold_ime: bool,
     pub(crate) continuation: bool,
     pub(crate) presses: bool,
@@ -592,6 +595,7 @@ impl Hooks {
         let any_prop = |prop| (0..plan.nodes.len()).any(|site| props::has_prop(plan, site, prop));
         let mut hooks = Self {
             upgrades: plan.facts.replies.upgrades(),
+            several: crate::events::chooses_several(plan),
             fonts: plan.facts.replies.fonts,
             selected: crate::projection::nodes::controlled(plan),
             input_detail: plan.handlers.iter().any(|h| {
@@ -1257,7 +1261,7 @@ impl Hooks {
         }
     }
 
-    pub(crate) fn restores_at_startup(&self) -> bool {
+    pub(crate) fn has_field_readers(&self) -> bool {
         self.input || self.change
     }
 

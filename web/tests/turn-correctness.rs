@@ -1006,7 +1006,8 @@ fn covered_members_fixture_publishes() {
         // The queue for early presses and edits (§9) is part of each release limit.
         for (name, source, release, dev) in [
             ("member-shared", shared, 14068, 21321),
-            ("member-shared-window", &shared_window, 16384, 23390),
+            // A return settles the fields of the top screen from its own state: +41 release.
+            ("member-shared-window", &shared_window, 16425, 23390),
             ("member-shared-scroller", &shared_scroller, 15274, 22303), // Task placement adds 12 Brotli bytes.
             // Only the held field listens for its release: +5 development.
             ("member-shared-equal", &shared_equal, 14035, 21327),
