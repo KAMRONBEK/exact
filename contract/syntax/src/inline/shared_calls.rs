@@ -164,10 +164,11 @@ pub struct Shared {
     nodes: Vec<(u32, u32)>,
     /// The same for declarations.
     declarations: Vec<(u32, u32)>,
-    /// The spans that stand for others, each with these.
-    spans: BTreeMap<Span, BTreeSet<Span>>,
+    /// The spans that stand for others, each with these. One that stands for itself is in a fill
+    /// that other places hold.
+    pub(super) spans: BTreeMap<Span, BTreeSet<Span>>,
     /// The regions whose arms own a state that an earlier instance declares for this one.
-    regions: BTreeSet<u32>,
+    pub(super) regions: BTreeSet<u32>,
 }
 
 impl Shared {
@@ -203,6 +204,31 @@ impl Shared {
         let lines: Vec<_> = message.split("line ").skip(1).filter_map(number).collect();
         let stands = move |at: &&Span| **at == span || lines.contains(&at.line);
         self.spans.keys().filter(stands).copied()
+    }
+
+    /// Whether places share requests, tasks or private IDs, whose spans stand for themselves.
+    pub fn works(&self) -> bool {
+        self.work().next().is_some()
+    }
+
+    fn work(&self) -> impl Iterator<Item = Span> + '_ {
+        let spans = self.spans.iter();
+        spans.filter_map(|(at, others)| others.contains(at).then_some(*at))
+    }
+
+    /// Where to keep calls apart ([`keep_calls_apart`]) for what was `found`, each a span and a
+    /// message. A place whose work is `refused` can hide that another one's is too.
+    pub fn apart<'a>(
+        &self,
+        found: impl Iterator<Item = (Span, &'a str)>,
+        refused: bool,
+    ) -> BTreeSet<Span> {
+        let at = found.flat_map(|(span, message)| self.standing(span, message));
+        let mut at = self.alike(at.collect());
+        if refused {
+            at.extend(self.work());
+        }
+        at
     }
 }
 
@@ -603,7 +629,9 @@ impl<'a> Ctx<'a> {
         // A fill of its children can hold the nodes of a draw before it. An equal call has a draw
         // of its own there.
         let drawn = self.end_draw(nodes);
-        if let Some(drawn) = drawn.filter(|drawn| drawn.times.len() == drawn.instances.len()) {
+        if let Some(drawn) =
+            drawn.filter(|drawn| drawn.times.len() == drawn.instances.len() && drawn.work.is_none())
+        {
             self.calls.keep(hash, call, drawn);
         }
     }

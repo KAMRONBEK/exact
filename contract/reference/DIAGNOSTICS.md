@@ -11661,6 +11661,12 @@ Set `…` for `…` to a nonempty string.
 Set packages["…"]["…"]["…"] to ….
 ```
 
+### `manifest-data-crate`
+
+```text
+Move the data crate's queries to async methods in app.rs beside app.contract. Replace exact_logic_abi::export! with exact_app::export!(App: sourceName). See https://exact.expo.dev/docs/learn/rust-data
+```
+
 ### `manifest-duplicate`
 
 ```text

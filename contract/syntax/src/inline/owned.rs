@@ -533,9 +533,11 @@ impl Ctx<'_> {
         );
     }
 
-    /// How many requests, mutations and tasks are lifted so far.
+    /// How many requests, mutations and tasks are lifted so far, also for places that hold those
+    /// of another.
     pub(super) fn lifted_work(&self) -> usize {
-        self.owned.len() + self.visits.len() + self.extra_mutations.len() + self.extra_tasks.len()
+        let lifted = self.owned.len() + self.visits.len() + self.extra_mutations.len();
+        lifted + self.extra_tasks.len() + self.held_work.len()
     }
 
     pub(super) fn too_many_sites(&self) -> bool {

@@ -38,6 +38,25 @@ component Lists(a: bool)
     else
       for row in [3] key=row
         children
+component Three(n: number)
+  slot
+  state open = true
+  view
+    if n == 1
+      row
+        children
+    elif open
+      column
+        children
+component Calls(name: string)
+  slot
+  view
+    if name.startsWith(\"a\")
+      row
+        children
+    else
+      column
+        children
 component Count
   state n = 0
   action add
@@ -57,6 +76,22 @@ component Work
     every(1000, add)
   view
     text `${n}`
+component Save
+  mutation saved as shape Page
+  action go
+    send saved = save()
+  view
+    button press=go
+      text \"Save\"
+component Edit
+  derive target = localId(\"name\")
+  action go
+    focus(target)
+  view
+    column
+      button press=go
+        text \"Edit\"
+      input id=target
 ";
 
 fn page(view: &str) -> String {
@@ -72,7 +107,7 @@ fn expand(source: &str) -> [(Expanded, Vec<SyntaxError>); 2] {
 /// The nodes as written, without the numbers that tell expansions apart.
 fn written(expanded: &Expanded) -> String {
     let mut text = format!("{:?}", expanded.root.view);
-    for number in ["#", "instance: ", "tag: "] {
+    for number in ["#", "instance: ", "tag: ", ":s"] {
         let mut parts = text.split(number);
         let first = parts.next().unwrap().to_owned();
         text = parts.fold(first, |text, part| {
@@ -143,14 +178,94 @@ fn a_place_that_differs_for_the_fill_expands_it() {
         "      Mixed(rows=[\"a\"])\n        Count()\n",
         "      Twice()\n        Count()\n",
         "      Lists(a=true)\n        Count()\n",
-        "      Two(a=wide)\n        Ask()\n",
-        "      Two(a=wide)\n        Work()\n",
+        // The gate of the second request or task would read more, or call something.
+        "      Three(n=1)\n        Ask()\n",
+        "      Three(n=1)\n        Work()\n",
+        "      Calls(name=\"a\")\n        Ask()\n",
     ] {
         let [(copies, before), (shared, after)] = expand(&page(view));
         assert_eq!(before, after, "{view}");
         assert!(!shared.repeats, "{view}");
         assert_eq!(copies.root.view, shared.root.view, "{view}");
         assert_eq!(copies.instances.len(), shared.instances.len(), "{view}");
+    }
+}
+
+/// The checks read one request, mutation, task or ID for both arms. Lowering gives each its own.
+#[test]
+fn places_that_repeat_a_fill_share_its_work() {
+    let work = |ex: &Expanded| {
+        let root = &ex.root;
+        root.resources.len() + root.mutations.len() + root.tasks.len()
+    };
+    for (child, works) in [("Ask", 1), ("Save", 1), ("Work", 1), ("Edit", 0)] {
+        for nested in [false, true] {
+            let view = if nested {
+                format!("      Two(a=wide)\n        Two(a=!wide)\n          {child}()\n")
+            } else {
+                format!("      Two(a=wide)\n        {child}()\n")
+            };
+            let source = page(&view);
+            let [(copies, errors), (shared, none)] = expand(&source);
+            assert!(errors.is_empty() && none.is_empty(), "{errors:?} {none:?}");
+            assert_eq!(written(&copies), written(&shared), "{view}");
+            let places = if nested { 4 } else { 2 };
+            assert_eq!((work(&copies), work(&shared)), (works * places, works));
+            assert!(shared.shared_calls().works(), "{view}");
+
+            // A finding about one of them needs each.
+            let mut file = crate::parse(&source).unwrap();
+            let at = shared.shared_calls().apart(std::iter::empty(), true);
+            super::keep_calls_apart(&mut file, at);
+            let (apart, _) = expand_checked_selective(&file, true, &BTreeSet::new(), true);
+            assert!(!apart.shared_calls().works(), "{view}");
+            assert_eq!(apart.root.view, copies.root.view, "{view}");
+
+            // A selection and a source search pair each place with its own work.
+            let (sources, _) = super::expand_hygienic(
+                &file,
+                (false, super::Expansion::Full(super::Places::Sources)),
+            );
+            assert_eq!(work(&sources), works * places, "{view}");
+        }
+    }
+}
+
+#[test]
+fn a_warning_on_an_argument_of_shared_work_separates_its_places() {
+    let source = page("      Two(a=wide)\n        Load(id=42)\n        Work()\n")
+        + r#"component Load(id: number)
+  resource item = load(id) as shape Page
+  mutation sent as shape Page
+  action save
+    send sent = save(Page(name="title"))
+  view
+    button press=save
+      text item.name
+"#;
+    let file = crate::parse(&source).unwrap();
+    let (shared, errors) = expand_checked_selective(&file, true, &BTreeSet::new(), true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let root = &shared.root;
+    let written = file.components.last().unwrap();
+    let field = root.actions[0]
+        .exprs()
+        .flat_map(crate::Expr::walk)
+        .find(|e| matches!(e, crate::Expr::NamedArg(..)))
+        .unwrap();
+    // Launch identity names the written argument. A stale answer names the substituted read.
+    for span in [
+        written.resources[0].args[0].span(),
+        root.resources[0].args[0].span(),
+        field.span(),
+        root.tasks[0].timer.0.span(),
+    ] {
+        let at = shared.shared_calls().apart([(span, "")].into_iter(), false);
+        assert!(!at.is_empty(), "{span:?}");
+        let mut file = file.clone();
+        super::keep_calls_apart(&mut file, at);
+        let (apart, _) = expand_checked_selective(&file, true, &BTreeSet::new(), true);
+        assert_eq!(apart.root.resources.len(), 2, "{span:?}");
     }
 }
 
@@ -420,8 +535,8 @@ fn a_fill_in_a_box_and_a_description_list_checks_the_second_parent() {
     }
 }
 
-/// The arms of an `elif` nest. The outermost `if` owns what the first arm declares and is around
-/// the others, so this holds in a row too. It does not if the first place is deeper.
+/// The arms of an `elif` nest. In a row, the region that separates two places owns what the fill
+/// declares, also if the first place is deeper. It is around both and tells their rows apart.
 #[test]
 fn a_deeper_arm_reads_the_nodes_of_the_first() {
     let pick = "component Pick(n: number)
@@ -459,7 +574,7 @@ component Plain
         (alone, "Pick", 1),
         (rows, "Pick", 1),
         (alone, "Deep", 1),
-        (rows, "Deep", 2),
+        (rows, "Deep", 1),
     ] {
         for n in ["1", "(wide ? 1 : 0)"] {
             for label in ["Plain", "Count"] {
@@ -473,12 +588,21 @@ component Plain
                 assert_eq!(labels.len(), held, "{source}");
                 let places: usize = labels.iter().map(|&(at, _)| shared.times(at)).sum();
                 assert_eq!(places, 3, "{source}");
+                if label == "Count" && view.starts_with("      for") {
+                    let between = crate::Node::walk(&shared.root.view).find_map(|n| match n {
+                        crate::Node::When { tag, .. } => Some(*tag),
+                        _ => None,
+                    });
+                    let owning = shared.owning_regions();
+                    assert!(owning.contains(&between.unwrap()), "{owning:?} {source}");
+                }
             }
         }
     }
 }
 
 /// A box admits what a button refuses, so a wrapper in the children depends on which is around it.
+/// Each kind has one draw, in whatever order the arms have them.
 #[test]
 fn only_children_with_a_wrapper_depend_on_the_element_around_them() {
     let card = "component Card(a: bool)
@@ -490,18 +614,69 @@ fn only_children_with_a_wrapper_depend_on_the_element_around_them() {
     else
       row
         children
+component Turns(a: bool)
+  slot
+  view
+    if a
+      if a
+        button
+          children
+      else
+        row
+          children
+    else
+      if a
+        button
+          children
+      else
+        row
+          children
 component Plain
   view
     text \"plain\"
 ";
-    for (label, held) in [("Plain()\n", 1), ("Two(a=true)\n          Plain()\n", 2)] {
-        let source = page(&format!("      Card(a=wide)\n        {label}")) + card;
+    for (call, label, held) in [
+        ("Card", "Plain()\n", 1),
+        ("Card", "Two(a=true)\n          Plain()\n", 2),
+        ("Turns", "Two(a=true)\n          Plain()\n", 2),
+    ] {
+        let source = page(&format!("      {call}(a=wide)\n        {label}")) + card;
         let [(copies, errors), (shared, none)] = expand(&source);
         assert!(errors.is_empty() && none.is_empty(), "{errors:?} {none:?}");
         assert_eq!(written(&copies), written(&shared), "{source}");
         let labels = shared.instances.iter().filter(|i| i.component == "Plain");
         assert_eq!(labels.count(), held, "{source}");
     }
+}
+
+#[test]
+fn a_draw_that_exceeds_the_depth_limit_leaves_the_first_owner_alone() {
+    let mut view = String::from("      for x in [1, 2] key=x\n        Deep(a=wide)\n");
+    // Five sites above the fill in the first arm and six in the second. Count adds two.
+    for depth in 0..249 {
+        view += &format!("{}row\n", "  ".repeat(5 + depth));
+    }
+    view += &format!("{}Count()\n", "  ".repeat(254));
+    let source = page(&view)
+        + "component Deep(a: bool)
+  slot
+  view
+    if a
+      if a
+        row
+          children
+    else
+      row
+        row
+          row
+            children
+";
+    let [(copies, before), (shared, after)] = expand(&source);
+    assert_eq!(before.len(), 1, "{before:?}");
+    assert_eq!(before[0].id, "syntax-inline-depth");
+    assert_eq!(after, before);
+    assert_eq!(shared.owners, copies.owners);
+    assert_eq!(shared.owning_regions(), copies.owning_regions());
 }
 
 /// The first place fits the view of `Plain` two sites longer than the last one does, which then

@@ -128,6 +128,162 @@ fn the_view_check_reads_a_shared_list_again_under_a_different_binding() {
     assert_eq!(ids, ["type-condition"]);
 }
 
+/// Check `source` with the places of a fill sharing its work and with each apart. Both find `ids`.
+fn refused_as_apart(source: &str, ids: &[&str]) {
+    let file = contract_syntax::parse(source).unwrap();
+    let apart = super::check_all(&file, true, |_| false, None).map(|_| ());
+    let shared = super::check_all_with_holes(&file, true, |_| false, None).0;
+    assert_eq!(
+        shared
+            .as_ref()
+            .is_ok_and(|c| c.expanded.shared_calls().works()),
+        ids.is_empty(),
+        "{source}"
+    );
+    let shared = shared.map(|_| ());
+    let shown = |r: &Result<(), Vec<super::TypeError>>| {
+        let errors = r.as_ref().err().into_iter().flatten();
+        errors
+            .map(|e| (e.id, e.span, e.message.clone()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(shown(&shared), shown(&apart), "{source}");
+    let found: Vec<_> = shown(&apart).into_iter().map(|(id, ..)| id).collect();
+    assert_eq!(found, ids, "{source}");
+}
+
+/// The checks read the request of the first arm for both. An error that only the second arm has,
+/// or that each has in words of its own, is the one of a view with each arm apart.
+#[test]
+fn a_request_in_two_arms_is_refused_as_with_each_arm_apart() {
+    let page = |arm: &str, other: &str, asks: &str| {
+        format!(
+            r#"type Page = {{ name: string }}
+component App(wide: bool):
+  state on = true
+  view:
+    column:
+      if on:
+        Frame(wide=wide):
+          Ask(n=1)
+component Frame(wide: bool):
+  slot
+  state open = true
+  view:
+    if {arm}:
+      row:
+        children
+    elif {other}:
+      column:
+        children
+component Ask(n: number):
+  resource page = load(n){asks} as shape Page
+  view:
+    text page.name
+"#
+        )
+    };
+    for (arm, other, asks, ids) in [
+        ("wide", "!wide", "", &[][..]),
+        (
+            "wide",
+            "open",
+            "",
+            &["syntax-child-request-state", "type-unknown-name"],
+        ),
+        (
+            "open",
+            "wide",
+            "",
+            &["syntax-child-request-state", "type-unknown-name"],
+        ),
+        (
+            "wide",
+            "!wide",
+            " when n",
+            &["type-when-not-bool", "type-operand"],
+        ),
+    ] {
+        let source = page(arm, other, asks);
+        refused_as_apart(&source, ids);
+    }
+}
+
+#[test]
+fn a_root_request_or_task_cannot_follow_a_fill_into_an_optional_match() {
+    let page = r#"component App(wide: bool, pick: number?):
+  view:
+    column:
+      Frame(wide=wide, pick=pick):
+        Child()
+component Frame(wide: bool, pick: number?):
+  slot
+  view:
+    if wide:
+      row:
+        children
+    else:
+      match pick:
+        some(n):
+          column:
+            text n.toString()
+            children
+        none:
+          text "None"
+component Child:
+"#;
+    for child in [
+        "  resource label = load() as shape string\n  view:\n    text label\n",
+        "  state n = 0\n  action tick:\n    n = n + 1\n  task timer mount:\n    every(1000, tick)\n  view:\n    text n.toString()\n",
+    ] {
+        refused_as_apart(&format!("{page}{child}"), &["syntax-child-request-place"]);
+    }
+}
+
+/// The second arm repeats the refusal of the first, which is listed once. The third arm has one of
+/// its own, so it cannot read the nodes of the second.
+#[test]
+fn a_task_refused_twice_is_still_checked_in_a_third_arm() {
+    let source = r#"component App(pick: number?, wide: bool):
+  state count = 0
+  action tick:
+    count = count + 1
+  view:
+    column:
+      if count > 0:
+        Frame(pick=pick, wide=wide):
+          Late(n=count, go=tick)
+component Frame(pick: number?, wide: bool):
+  slot
+  state open = true
+  view:
+    if open:
+      match pick:
+        some(n):
+          text n.toString()
+          if wide:
+            row:
+              children
+          else:
+            column:
+              children
+        none:
+          text "None"
+    else:
+      column:
+        children
+component Late(n: number, go: action()):
+  task soon when n > 1 key=n:
+    after(300, go)
+  view:
+    text "Late"
+"#;
+    refused_as_apart(
+        source,
+        &["syntax-child-request-place", "syntax-child-request-state"],
+    );
+}
+
 /// One label inside `settled` calls of `Frame`, which each settle a choice among four arms, inside
 /// `live` calls of `Pick`, which choose between two arms as the page runs.
 fn settled_frames(live: usize, settled: usize) -> String {

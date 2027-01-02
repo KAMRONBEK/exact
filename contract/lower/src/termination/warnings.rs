@@ -3,6 +3,7 @@ use crate::{LowerError, Sites};
 use contract_syntax::Span;
 use contract_types::Checked;
 use exact_plan::{bytecode, Code, DerivesId, Opcode, Plan, RegionKind, Stdlib, StrId, TypeKind};
+use std::cell::{OnceCell, RefCell};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 const INCOMPLETE_REMEDY: &str = " This is a fault in the analysis, not in the app. Report this diagnostic with its source location.";
@@ -66,24 +67,35 @@ fn cause(plan: &Plan, input: Input, remedies: super::Remedies, rows: Option<u64>
 /// Format diagnostics for an admitted plan that has no source map.
 pub fn plan_warnings(plan: &Plan) -> Vec<LowerError> {
     let mut warnings = Vec::new();
-    append_for(plan, None, None, &mut warnings);
+    append_for(plan, None, None, &Estimates::default(), &mut warnings);
     warnings
 }
 
 /// Place list-step diagnostics on the source of the admitted plan.
 pub fn plan_warnings_mapped(plan: &Plan, mapped: &Sites) -> Vec<LowerError> {
     let mut warnings = Vec::new();
-    append_for(plan, None, Some(mapped), &mut warnings);
+    append_for(
+        plan,
+        None,
+        Some(mapped),
+        &Estimates::default(),
+        &mut warnings,
+    );
     warnings
 }
+
+/// The list steps of one plan, which are estimated once for all the views they are named from.
+#[derive(Default)]
+pub(crate) struct Estimates(pub(super) OnceCell<(Vec<SiteBound>, RefCell<Visits>)>);
 
 pub(crate) fn append(
     result: &Result<(Plan, Option<Sites>), Vec<LowerError>>,
     checked: &Checked<'_>,
+    estimates: &Estimates,
     warnings: &mut Vec<LowerError>,
 ) {
     if let Ok((plan, mapped)) = result {
-        append_for(plan, Some(checked), mapped.as_ref(), warnings);
+        append_for(plan, Some(checked), mapped.as_ref(), estimates, warnings);
     }
 }
 
@@ -91,16 +103,20 @@ fn append_for(
     plan: &Plan,
     checked: Option<&Checked<'_>>,
     mapped: Option<&Sites>,
+    estimates: &Estimates,
     warnings: &mut Vec<LowerError>,
 ) {
-    let (estimates, mut visits) = Pass::new(plan).run();
+    let (estimates, visits) = estimates.0.get_or_init(|| {
+        let (estimates, visits) = Pass::new(plan).run();
+        (estimates, RefCell::new(visits))
+    });
     format_for(
         plan,
         (checked, mapped),
-        estimates,
+        estimates.clone(),
         false,
         |_, finding| warnings.push(finding.error),
-        &mut visits,
+        &mut visits.borrow_mut(),
         #[cfg(test)]
         super::tests::Seed::None,
     );

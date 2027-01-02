@@ -259,3 +259,52 @@ component Desk:
 "#;
     assert_eq!(stale(source), []);
 }
+
+/// `children` stand in two arms, and only the first is under a test of the answer. The checks
+/// read a view that can share nodes among arms if a component such as `Panel` keeps its body.
+#[test]
+fn a_request_in_an_arm_without_the_test_is_named() {
+    let found = ["!wide", "got + want == \"ab\""].map(|other| {
+        let panels: String = (0..8).map(|i| format!("Panel(a=\"p{i}\")\n")).collect();
+        let source = notes(
+            "state wide = true\naction turn:\n  wide = !wide",
+            &format!(
+                "button \"Turn\" press=turn\n{panels}Frame(got=note.id, want=openId, wide=wide):\n  Owner(id=note.owner)"
+            ),
+        ) + &format!(
+            r#"component Frame(got: string, want: string, wide: bool):
+  slot
+  view:
+    if wide:
+      if got == want:
+        row:
+          children
+    elif {other}:
+      column:
+        children
+component Owner(id: string):
+  resource name = person(id)
+  view:
+    text name
+component Panel(a: string):
+  state open = false
+  action flip:
+    open = !open
+  view:
+    column:
+      button press=flip:
+        text a
+      if open:
+        text "one"
+        text "two"
+        text a
+      text "three"
+      text "four"
+"#
+        );
+        let found = stale(&source).into_iter();
+        let asks = found.filter(|(_, message)| message.contains("`name` is then asked"));
+        asks.count()
+    });
+    assert_eq!(found, [1, 1]);
+}

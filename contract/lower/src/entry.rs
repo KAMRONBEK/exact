@@ -894,6 +894,7 @@ fn lower_expanded<'a>(
         cx: &cx,
         result: &result,
         text_styles: &text_styles,
+        estimates: Default::default(),
         warns: warned.is_some(),
         assets,
         callers: capture != CaptureSites::Verification,

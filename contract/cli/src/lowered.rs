@@ -919,8 +919,7 @@ fn compile_file_as_shared<'a>(
         related.chain([(e.span, &*e.message)])
     });
     let warnings = lower_warnings.iter().map(|e| (e.span, &*e.message));
-    let at = (errors.chain(warnings)).flat_map(|(span, text)| shared.standing(span, text));
-    let at = shared.alike(at.collect());
+    let at = shared.apart(errors.chain(warnings), result.is_err());
     if !at.is_empty() {
         let mut error = CompileError::from(contract_lower::LowerError {
             id: CALLS_APART,

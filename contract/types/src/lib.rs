@@ -1312,10 +1312,8 @@ fn check_with_sites(
     contract_syntax::hygiene(&mut expanded, file);
     phase.end(|| expanded.counts());
     expanded.own_layouts();
-    let shared = expanded.shared_calls();
-    let errors = sink.errors.iter();
-    let at = errors.flat_map(|e| shared.standing(e.span, &e.message));
-    let at = shared.alike(at.collect());
+    let found = sink.errors.iter().map(|e| (e.span, &*e.message));
+    let at = (expanded.shared_calls()).apart(found, !sink.errors.is_empty());
     if !at.is_empty() {
         let mut apart = file.clone();
         contract_syntax::inline::keep_calls_apart(&mut apart, at);

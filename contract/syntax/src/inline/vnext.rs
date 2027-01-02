@@ -480,8 +480,7 @@ pub(super) fn inline_fill(
         return;
     }
     if let Some(draws) = &fill.draws {
-        let drawn = draws.borrow().get(&slot_name.map(str::to_owned)).cloned();
-        if drawn.is_some_and(|drawn| ctx.repeat(&drawn, out)) {
+        if ctx.repeat(draws, &slot_name.map(str::to_owned), out) {
             return;
         }
         ctx.begin_draw();
@@ -510,6 +509,8 @@ pub(super) fn inline_fill(
     let nodes = if fill.local_ids {
         copy = nodes.clone();
         local_ids::qualify_fill(&mut copy, ctx.instances.len(), &ctx.slot_keys);
+        ctx.held_work
+            .extend(nodes.first().map(|n| (n.span(), false)));
         &copy
     } else {
         nodes
@@ -525,9 +526,7 @@ pub(super) fn inline_fill(
     }
     if let Some(draws) = &fill.draws {
         if let Some(drawn) = ctx.end_draw(&body) {
-            draws
-                .borrow_mut()
-                .insert(slot_name.map(str::to_owned), drawn);
+            Ctx::keep_draw(draws, slot_name.map(str::to_owned), drawn);
         }
     }
     out.extend(body);
