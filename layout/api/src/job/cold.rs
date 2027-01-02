@@ -686,10 +686,15 @@ impl<'a> ColdContext<'a> {
             && (self.state.patched_live.contains_key(&node) || self.state.holds_patched(node))
     }
 
-    /// Whether the general solver can go on from the rows that `node` saved, in `space`.
+    /// Whether the general solver can go on from the rows that `node` saved, in `space`, and has
+    /// enough of them for that to be cheaper.
     #[inline]
-    pub fn has_rows(&self, node: NodeKey, space: &ConstraintSpace) -> bool {
-        self.state.has_rows(node, space)
+    pub fn has_rows(
+        &self,
+        (node, info): (NodeKey, &NodeInfo<'_>),
+        space: &ConstraintSpace,
+    ) -> bool {
+        info.children.len() >= crate::incremental::RESUMED && self.state.has_rows(node, space)
     }
 
     /// Whether `fragment`, which `prev` placed for `node`, holds a layout that a boundary has

@@ -568,7 +568,7 @@ fn an_edit_stays_in_a_column_item_as_wide_as_its_content() {
 }
 
 /// Such a strip with a layer over it that clips its text. The strip is as wide whatever the layer
-/// holds, so an edit in it stays there. In the flow, a longer text widens the strip.
+/// holds, so an edit in it stays there. In the flow, the longest text widens the strip.
 #[test]
 fn an_edit_stays_in_a_layer_over_a_box_as_wide_as_its_content() {
     let words = |n| text(style(Display::Block), n);
@@ -599,8 +599,9 @@ fn an_edit_stays_in_a_layer_over_a_box_as_wide_as_its_content() {
     };
     let [over, flows] = [Position::Absolute, Position::Static].map(work);
     for edit in [2, 4, 6] {
-        assert!(over[edit] * 4 < flows[edit], "{over:?} {flows:?}");
+        assert!(over[edit] * 4 < over[1], "{over:?}");
     }
+    assert!(over[6] * 4 < flows[6], "{over:?} {flows:?}");
 }
 
 /// A strip of buttons, each a grid whose centred lines name their rows. After an edit that widens

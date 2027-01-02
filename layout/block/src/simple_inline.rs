@@ -196,7 +196,7 @@ fn try_answer_cold_block_inner(
     debug_assert!(depth == 0 || simple());
     // A patched port can resume the rows it saved even when the parent kept an older placement.
     if depth == 0 && !simple()
-        || s.is_scroll_container() && cold.has_patched(node) && cold.has_rows(node, sp)
+        || s.is_scroll_container() && cold.has_patched(node) && cold.has_rows((node, info), sp)
     {
         return None;
     }
