@@ -116,28 +116,75 @@ fn an_app_that_sends_requests_has_no_bridge_for_module_calls() {
     let block = &block[..block.find("if [ \"$profile\" = host-dev ]").unwrap()];
     let policy = &script[script.find("[ \"$app_code_http\"").unwrap()..];
     let policy = &policy[..policy.find("if [ \"$dev_host\"").unwrap()];
-    let (clients, _) = include_str!("../../host-sources.sh")
+    let (clients, inputs) = include_str!("../../host-sources.sh")
         .split_once("for f in ")
         .unwrap();
+    let choices = inputs.split_once("case \"$base\" in").unwrap().1;
+    let choices = choices.split_once("esac").unwrap().0;
     let probe = format!(
         r#"set -eu
-rustflags= app_code_http=0 actor_modules=0 app_ibc=$has_ibc
+rustflags= actor_modules=0 app_ibc=$has_ibc
 {policy}
 {block}
 {clients}
 [ "$has_ibex_http" = "$expected_client" ]
 echo $rustflags
+host_dir=host
+for base in LibraryHttpStub.kt LibrarySocketsStub.kt; do
+    f=$host_dir/$base
+    case "$base" in {choices} esac
+    set -- "$@" "$f"
+done
+printf '%s\n' "$@"
 "#
     );
     for (code, http, upload, download, secrets, flags) in [
         ("ts", "0", "0", "0", "0", ""),
+        (
+            "ts actor socket rust",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_actor_sockets --cfg exact_app_library \
+             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor socket rust compiled-ws",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_actor_sockets --cfg exact_app_sockets --cfg exact_app_library \
+             --cfg exact_no_actor_modules --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
         (
             "ts actor socket",
             "0",
             "0",
             "0",
             "0",
-            "--cfg exact_actor_sockets --cfg exact_app_sockets --cfg exact_app_http --cfg exact_no_actor_modules \
+            "--cfg exact_actor_sockets --cfg exact_no_actor_modules \
+             --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        // Only `app.ts` has `net.fetch`, so compiled code brings no client of its own.
+        (
+            "ts actor rust",
+            "1",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_http --cfg exact_no_library_http --cfg exact_app_library \
+             --cfg exact_no_actor_modules \
+             --cfg exact_no_module_calls --cfg exact_local_calls",
+        ),
+        (
+            "ts actor rust compiled-fetch",
+            "0",
+            "0",
+            "0",
+            "0",
+            "--cfg exact_app_http --cfg exact_app_library --cfg exact_no_actor_modules \
              --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
@@ -167,8 +214,8 @@ echo $rustflags
             "--cfg exact_app_http --cfg exact_no_module_calls --cfg exact_local_calls",
         ),
         (
-            "rust",
-            "1",
+            "rust compiled-fetch",
+            "0",
             "0",
             "0",
             "0",
@@ -251,6 +298,8 @@ echo $rustflags
                 ),
                 ("has_data_actor", has("actor")),
                 ("has_actor_sockets", has("socket")),
+                ("app_code_sockets", has("compiled-ws")),
+                ("app_code_http", has("compiled-fetch")),
                 ("has_app_code", has("rust")),
                 ("app_code_dev", has("dev")),
                 ("dev_host", has("host")),
@@ -268,7 +317,46 @@ echo $rustflags
             .output()
             .unwrap();
         assert!(output.status.success(), "{output:?}");
-        assert_eq!(String::from_utf8(output.stdout).unwrap().trim(), flags);
+        let selected = String::from_utf8(output.stdout).unwrap();
+        let mut lines = selected.lines();
+        assert_eq!(lines.next(), Some(flags), "{code}");
+        let files: Vec<_> = lines.collect();
+        assert_eq!(
+            files.contains(&"host/appcode/LibrarySockets.kt"),
+            code.contains("socket") || code.contains("compiled-ws"),
+            "{code}: {files:?}",
+        );
+        assert_eq!(
+            files.contains(&"host/appcode/LibraryHttp.kt"),
+            code.contains("compiled-fetch"),
+            "{code}: {files:?}",
+        );
+        let installer = if code.contains("compiled-ws") {
+            "host/appcode/LibrarySocketsInstall.kt"
+        } else {
+            "host/LibrarySocketsStub.kt"
+        };
+        assert_eq!(files.last(), Some(&installer), "{code}: {files:?}");
+    }
+}
+
+#[test]
+fn only_a_development_build_compiles_the_contract_for_development() {
+    let call = &super::BUILD[super::BUILD.find("if ! host_tool contract").unwrap()..];
+    let call = &call[..call.find(" -o \"$stage").unwrap()];
+    for (profile, flag) in [("host-dev", " --dev"), ("release", ""), ("web", "")] {
+        let out = std::process::Command::new("/bin/sh")
+            .args([
+                "-euc",
+                &format!("host_tool() {{ echo \"$*\"; }}\n{call}; then exit 1; fi"),
+            ])
+            .envs([("profile", profile), ("app_dir", "app")])
+            .output()
+            .unwrap();
+        assert_eq!(
+            String::from_utf8(out.stdout).unwrap(),
+            format!("contract build app/app.contract --target android{flag}\n"),
+        );
     }
 }
 

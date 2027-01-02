@@ -99,7 +99,7 @@ struct Work {
     silence: Duration,
     wake: OwnerWake,
     posted: Arc<AtomicBool>,
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_actor_sockets))]
     /// What happens outside the worker comes back to it here.
     jobs: mpsc::Sender<Job>,
     scope: Arc<Scope>,
@@ -122,7 +122,7 @@ pub(super) fn spawn(
     let http = host.http.clone().unwrap();
     #[cfg(exact_actor_sockets)]
     let sockets = host.sockets.clone();
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_actor_sockets))]
     let jobs = _worker.jobs.clone();
     #[cfg(not(exact_no_actor_modules))]
     let realm = _worker.realm.clone();
@@ -185,7 +185,7 @@ pub(super) fn spawn(
             client: None,
             wake,
             posted,
-            #[cfg(exact_app_http)]
+            #[cfg(any(exact_app_http, exact_actor_sockets))]
             jobs,
             scope,
             answers,

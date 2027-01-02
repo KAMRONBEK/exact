@@ -69,7 +69,7 @@ mod activities;
 mod app_http;
 #[cfg(exact_app_library)]
 mod app_library;
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 mod app_library_http;
 #[cfg(all(
     exact_app_library,
@@ -205,6 +205,7 @@ union JValue {
     i: JInt,
     #[cfg(any(
         exact_app_http,
+        exact_actor_sockets,
         exact_app_sockets,
         exact_app_timers,
         exact_app_life,
@@ -247,7 +248,12 @@ const FN_GET_DOUBLE_ARRAY_REGION: usize = 206;
 const FN_SET_DOUBLE_ARRAY_REGION: usize = 214;
 const FN_GET_JAVA_VM: usize = 219;
 const FN_GET_STRING_REGION: usize = 220;
-#[cfg(any(exact_app_http, exact_app_sockets, feature = "uniform"))]
+#[cfg(any(
+    exact_app_http,
+    exact_actor_sockets,
+    exact_app_sockets,
+    feature = "uniform"
+))]
 const FN_NEW_DIRECT_BYTE_BUFFER: usize = 229;
 
 // JNIInvokeInterface function table indices.

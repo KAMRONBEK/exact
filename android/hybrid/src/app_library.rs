@@ -8,18 +8,18 @@ use exact_core_engine::Capability;
 use exact_engine_api::{Call, Engine};
 #[cfg(not(any(exact_local_calls, exact_rust_sources)))]
 use exact_engine_api::{CallFailure, CallFailureKind, Reply};
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, not(exact_no_library_http)))]
 use exact_library_session::network::MakeClient;
 #[cfg(exact_app_sockets)]
 use exact_library_session::sockets::MakeSocketClient;
 pub use exact_library_session::{abi, AppLibraries, Libraries};
 use std::sync::Arc;
-#[cfg(any(exact_app_http, exact_app_sockets))]
+#[cfg(any(all(exact_app_http, not(exact_no_library_http)), exact_app_sockets))]
 use std::sync::OnceLock;
 
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, not(exact_no_library_http)))]
 use crate::library_factory::AndroidHttpInstall;
-#[cfg(exact_app_http)]
+#[cfg(all(exact_app_http, not(exact_no_library_http)))]
 pub use crate::library_factory::MakeTransfers;
 
 enum State {
@@ -33,7 +33,7 @@ enum State {
 /// the libraries close and answers arriving during teardown cannot wake a dead owner.
 pub(crate) struct AppLibraryState {
     wake: Option<Arc<dyn Fn() + Send + Sync>>,
-    #[cfg(exact_app_http)]
+    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
     http: Arc<OnceLock<AndroidHttpInstall>>,
     #[cfg(exact_app_sockets)]
     sockets: Arc<OnceLock<Arc<MakeSocketClient>>>,
@@ -74,7 +74,7 @@ impl Default for AppLibraryState {
     fn default() -> Self {
         Self {
             wake: None,
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, not(exact_no_library_http)))]
             http: Arc::new(OnceLock::new()),
             #[cfg(exact_app_sockets)]
             sockets: Arc::new(OnceLock::new()),
@@ -134,7 +134,7 @@ impl Drop for AppLibraryState {
 }
 
 impl AppLibraryState {
-    #[cfg(exact_app_http)]
+    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
     pub(crate) fn set_http(&self, install: AndroidHttpInstall) {
         let _ = self.http.set(install);
     }
@@ -168,7 +168,7 @@ fn unavailable_reply() -> Reply {
 
 impl Session {
     /// Installs the per-opening pooled HTTP client factory for compiled app libraries.
-    #[cfg(exact_app_http)]
+    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
     pub fn install_library_http(&mut self, make_client: Arc<MakeClient>) {
         self.app_libraries.set_http(AndroidHttpInstall {
             make_client,
@@ -179,7 +179,7 @@ impl Session {
 
     /// Installs the per-opening pooled HTTP client factory together with file root and
     /// background transfer backend factory.
-    #[cfg(exact_app_http)]
+    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
     pub fn install_library_http_with_options(
         &mut self,
         make_client: Arc<MakeClient>,
@@ -267,7 +267,7 @@ impl Session {
             exact_app_sockets
         ))]
         {
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, not(exact_no_library_http)))]
             let http = self.app_libraries.http.clone();
             #[cfg(exact_app_sockets)]
             let sockets_cell = self.app_libraries.sockets.clone();
@@ -332,7 +332,7 @@ impl Session {
                 crate::library_factory::build_android_library_bundle(
                     grants,
                     crate::library_factory::AndroidBundleInputs {
-                        #[cfg(exact_app_http)]
+                        #[cfg(all(exact_app_http, not(exact_no_library_http)))]
                         http: Some(crate::library_factory::AndroidHttpSource::Cell(
                             http.clone(),
                         )),
@@ -401,7 +401,7 @@ impl Session {
             exact_app_sockets
         )))]
         {
-            #[cfg(exact_app_http)]
+            #[cfg(all(exact_app_http, not(exact_no_library_http)))]
             {
                 let http = self.app_libraries.http.clone();
                 libraries.install(app, platform, |grants| {
@@ -413,7 +413,7 @@ impl Session {
                     )
                 })?;
             }
-            #[cfg(not(exact_app_http))]
+            #[cfg(any(not(exact_app_http), exact_no_library_http))]
             libraries.install(app, platform, |_| {
                 Ok((exact_library_session::NoNetwork, ()))
             })?;

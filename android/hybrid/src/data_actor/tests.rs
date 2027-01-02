@@ -76,6 +76,26 @@ fn boot_fixture((plan, code): (exact_plan::Plan, Vec<u8>)) -> Session {
         session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
         session
     };
+    // Without requests, the sockets start the worker.
+    #[cfg(all(exact_actor_sockets, not(exact_app_http)))]
+    let session = {
+        let mut session = session;
+        assert!(session
+            .data_actor
+            .as_ref()
+            .unwrap()
+            .worker
+            .as_ref()
+            .unwrap()
+            .idle
+            .is_some());
+        session.install_actor_sockets(ActorSockets {
+            resolve: Arc::new(|_| unreachable!()),
+            open: Arc::new(|_| Err("offline".into())),
+            silence: Duration::MAX,
+        });
+        session
+    };
     session
 }
 
@@ -208,6 +228,7 @@ export { notes };"#;
         }),
         silence: Duration::MAX,
     });
+    #[cfg(exact_app_http)]
     session.install_app_http(Arc::new(|_, _, _| None), Arc::new(|| {}));
     let worker = session
         .data_actor

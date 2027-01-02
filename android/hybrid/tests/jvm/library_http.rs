@@ -67,6 +67,19 @@ fn library_http_repair_tests_verify_step5b_repairs() {
     )));
     fs::create_dir_all(&stage.0).unwrap();
     let jar = stage.0.join("library-http-repair.jar");
+    // Substitute the JNI peer only. Both factories and the shared client run as in the APK.
+    let actor = stage.0.join("DataActor.kt");
+    let source = fs::read_to_string(host.join("ibex/DataActor.kt")).unwrap();
+    fs::write(
+        &actor,
+        source
+            .replace("DataActorNative.", "LibraryHttpRepairTest.ActorPeer.")
+            .replace(
+                "LibrarySocketsNative::",
+                "LibraryHttpRepairTest.ActorPeer::",
+            ),
+    )
+    .unwrap();
     run_checked(
         kotlinc()
             .args(["-jvm-target", "17", "-no-stdlib", "-no-reflect"])
@@ -76,7 +89,7 @@ fn library_http_repair_tests_verify_step5b_repairs() {
             .arg(host.join("appcode/LibraryHttpUrlPool.kt"))
             .arg(host.join("appcode/LibraryHttpEngine.kt"))
             .arg(host.join("appcode/LibraryTransferService.kt"))
-            .arg(host.join("DataActorStub.kt"))
+            .arg(actor)
             .arg(host.join("appcode/LibrarySockets.kt"))
             .arg(host.join("appcode/LibrarySocketsCodec.kt"))
             .arg(root.join("tests/jvm/LibraryHttpTest.kt"))

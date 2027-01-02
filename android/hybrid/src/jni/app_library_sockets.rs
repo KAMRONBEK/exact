@@ -7,13 +7,10 @@ use super::window::JniCallback;
 use super::{
     clear_exception, delete_global_ref, delete_local_ref, env_fn, new_global_ref, new_jstring,
     JByteArray, JClass, JInt, JLong, JMethodId, JNIEnv, JObject, JValue, JavaVM, ScopedEnv,
-    FN_CALL_VOID_METHOD_A, FN_GET_JAVA_VM, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS,
-    FN_NEW_DIRECT_BYTE_BUFFER, JNI_OK,
+    FN_CALL_VOID_METHOD_A, FN_GET_METHOD_ID, FN_GET_OBJECT_CLASS, FN_NEW_DIRECT_BYTE_BUFFER,
 };
 #[cfg(exact_actor_sockets)]
 use crate::data_actor::ActorRoute;
-#[cfg(exact_app_library)]
-use crate::Session;
 use exact_service_sockets::{
     AsyncWebSocketClient, OnWsEvent, SocketOpenRequest, WsErrorKind, WsEvent, WsFailure, WsFrame,
     WsMessageKind, WsOpened,
@@ -21,6 +18,11 @@ use exact_service_sockets::{
 use std::collections::BTreeMap;
 use std::ptr;
 use std::sync::{Arc, Mutex};
+#[cfg(all(exact_app_library, exact_app_sockets))]
+use {
+    super::{FN_GET_JAVA_VM, JNI_OK},
+    crate::Session,
+};
 
 const FN_CALL_OBJECT_METHOD_A: usize = 36;
 
@@ -522,7 +524,7 @@ impl Drop for JniSocketsClient {
 
 /// Reads a Kotlin `LibrarySocketsFactory` so that an open window and a headless background job
 /// share one WebSocket transport (`P11`).
-#[cfg(exact_app_library)]
+#[cfg(all(exact_app_library, exact_app_sockets))]
 pub(crate) unsafe fn factory_from_jni(
     env: JNIEnv,
     factory: JObject,
@@ -567,8 +569,8 @@ pub(crate) unsafe fn factory_from_jni(
     }))
 }
 
-#[cfg(exact_app_library)]
-session_jni!(Java_exact_android_LibrarySocketsNative_install(
+#[cfg(all(exact_app_library, exact_app_sockets))]
+session_jni!(Java_exact_android_LibrarySocketsInstall_install(
     env, session: &mut Session, factory: JObject,
 ) -> (), fallback(()) {
     match factory_from_jni(env, factory) {

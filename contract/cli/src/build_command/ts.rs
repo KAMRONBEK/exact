@@ -140,7 +140,7 @@ pub(super) fn build(
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }
     let actor = manifest.is_some_and(|m| !m.data_actor().is_empty());
-    if actor && matches!(options.target, Some("ios" | "macos")) && !options.dev {
+    if actor && matches!(options.target, Some("android" | "ios" | "macos")) && !options.dev {
         crate::Manifest::admit_release_sockets(module, Vec::new())
             .map_err(|why| error("contract-module-target-unsupported", why, module.to_str()))?;
     }

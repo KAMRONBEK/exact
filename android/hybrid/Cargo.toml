@@ -59,10 +59,10 @@ exact-scene = { path = "../../scene" }
 [target.'cfg(any(target_os = "android", exact_app_library))'.dependencies]
 libc = { version = "0.2", default-features = false }
 
-[target.'cfg(all(exact_app_library, not(exact_app_http)))'.dependencies]
+[target.'cfg(all(exact_app_library, any(not(exact_app_http), exact_no_library_http)))'.dependencies]
 exact-library-session = { path = "../../app-library/session" }
 
-[target.'cfg(all(exact_app_library, exact_app_http))'.dependencies]
+[target.'cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))'.dependencies]
 exact-library-session = { path = "../../app-library/session", features = ["http"] }
 
 [target.'cfg(exact_actor_sockets)'.dependencies]
@@ -373,6 +373,7 @@ unexpected_cfgs = { level = "warn", check-cfg = [
   'cfg(exact_actor_sockets)',
   'cfg(exact_app_code_dev)',
   'cfg(exact_app_http)',
+  'cfg(exact_no_library_http)',
   'cfg(exact_app_upload)',
   'cfg(exact_app_download)',
   'cfg(exact_event_streams)',

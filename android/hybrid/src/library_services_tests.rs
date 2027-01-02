@@ -1078,7 +1078,7 @@ fn android_windowless_background_handler_has_services_budget_cancel_and_seeded_f
     );
 
     // 3. Windowless handler sends granted HTTP and refuses ungranted origin when HTTP is linked.
-    #[cfg(all(exact_app_library, exact_app_http))]
+    #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
     {
         use exact_service_http::{AsyncHttpClient, HopEvent, HopRequest, OnHopEvent};
 

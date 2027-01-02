@@ -10,7 +10,7 @@
     all(
         exact_app_library,
         any(
-            exact_app_http,
+            all(exact_app_http, not(exact_no_library_http)),
             exact_app_sockets,
             exact_app_timers,
             exact_app_life,
@@ -26,11 +26,11 @@
 ))]
 use std::sync::Arc;
 
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 pub type MakeTransfers =
     dyn Fn(&str) -> Option<Arc<dyn exact_service_http::BackgroundTransferBackend>> + Send + Sync;
 
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 #[derive(Clone)]
 pub(crate) struct AndroidHttpInstall {
     pub(crate) make_client: Arc<exact_library_session::network::MakeClient>,
@@ -38,14 +38,14 @@ pub(crate) struct AndroidHttpInstall {
     pub(crate) make_transfers: Option<Arc<MakeTransfers>>,
 }
 
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 pub(crate) enum AndroidHttpSource {
     #[cfg(any(test, target_os = "android"))]
     Direct(AndroidHttpInstall),
     Cell(Arc<std::sync::OnceLock<AndroidHttpInstall>>),
 }
 
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 impl AndroidHttpSource {
     fn snapshot(&self) -> Option<AndroidHttpInstall> {
         match self {
@@ -94,7 +94,7 @@ impl AndroidSocketsSource {
 
 /// Builds the Android HTTP `Network` backend (pooled client, `data_dir/private` file root, and
 /// optional background transfer manager) for one compiled library opening.
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 pub(crate) fn build_android_http(
     grants: &str,
     http: Option<AndroidHttpSource>,
@@ -125,9 +125,9 @@ pub(crate) fn build_android_http(
     )
 }
 
-#[cfg(all(exact_app_library, exact_app_http))]
+#[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
 pub(crate) type AndroidHttpLayer = exact_library_session::network::Network;
-#[cfg(not(all(exact_app_library, exact_app_http)))]
+#[cfg(not(all(exact_app_library, exact_app_http, not(exact_no_library_http))))]
 pub(crate) type AndroidHttpLayer = exact_library_session::NoNetwork;
 
 #[cfg(any(
@@ -149,7 +149,7 @@ pub(crate) type AndroidHttpLayer = exact_library_session::NoNetwork;
     )
 ))]
 pub(crate) struct AndroidBundleInputs {
-    #[cfg(all(exact_app_library, exact_app_http))]
+    #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
     pub(crate) http: Option<AndroidHttpSource>,
     #[cfg(all(exact_app_library, exact_app_sockets))]
     pub(crate) sockets: Option<AndroidSocketsSource>,
@@ -210,7 +210,7 @@ pub(crate) struct AndroidBundleInputs {
     )
 ))]
 pub(crate) struct AndroidBundleCloses {
-    #[cfg(all(exact_app_library, exact_app_http))]
+    #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
     _http: exact_library_session::network::Closes,
     #[cfg(all(exact_app_library, exact_app_sockets))]
     _sockets: Arc<std::sync::Mutex<Option<exact_library_session::sockets::SocketCloses>>>,
@@ -248,9 +248,9 @@ pub(crate) fn build_android_library_bundle(
     ),
     String,
 > {
-    #[cfg(all(exact_app_library, exact_app_http))]
+    #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
     let (make_http, http_closes) = build_android_http(grants, inputs.http)?;
-    #[cfg(not(all(exact_app_library, exact_app_http)))]
+    #[cfg(not(all(exact_app_library, exact_app_http, not(exact_no_library_http))))]
     let make_http = exact_library_session::NoNetwork;
 
     #[cfg(all(exact_app_library, exact_app_sockets))]
@@ -365,7 +365,7 @@ pub(crate) fn build_android_library_bundle(
     };
 
     let closes = AndroidBundleCloses {
-        #[cfg(all(exact_app_library, exact_app_http))]
+        #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
         _http: http_closes,
         #[cfg(all(exact_app_library, exact_app_sockets))]
         _sockets: ws_closes_keep,
@@ -396,7 +396,7 @@ pub(crate) fn build_android_library_bundle(
 ))]
 #[derive(Default)]
 pub(crate) struct AndroidBackgroundNet {
-    #[cfg(all(exact_app_library, exact_app_http))]
+    #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
     pub(crate) http: Option<AndroidHttpInstall>,
     #[cfg(all(exact_app_library, exact_app_sockets))]
     pub(crate) sockets: Option<Arc<exact_library_session::sockets::MakeSocketClient>>,
@@ -441,7 +441,7 @@ pub(crate) fn run_android_background_with_factory(
     let (make_services, _closes) = build_android_library_bundle(
         grants,
         AndroidBundleInputs {
-            #[cfg(all(exact_app_library, exact_app_http))]
+            #[cfg(all(exact_app_library, exact_app_http, not(exact_no_library_http)))]
             http: net.http.map(AndroidHttpSource::Direct),
             #[cfg(all(exact_app_library, exact_app_sockets))]
             sockets: net.sockets.map(AndroidSocketsSource::Direct),

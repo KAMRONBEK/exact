@@ -15,7 +15,7 @@ use exact_js_ibex::{
     LocalRequest,
 };
 use exact_js_ibex::{IbexActorRuntime, IbexAppCarrier};
-#[cfg(exact_app_http)]
+#[cfg(any(exact_app_http, exact_actor_sockets))]
 use exact_service_http::HttpCalls;
 #[cfg(exact_actor_sockets)]
 use exact_service_sockets::{AsyncWebSocketClient, WsEvent};
@@ -26,7 +26,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc};
-#[cfg(exact_app_http)]
+#[cfg(any(exact_app_http, exact_actor_sockets))]
 use std::sync::{Mutex, MutexGuard, Weak};
 #[cfg(any(test, exact_actor_sockets))]
 use std::time::Duration;
@@ -152,12 +152,12 @@ struct Scope {
     over: AtomicBool,
     #[cfg(exact_app_secrets)]
     changing_secret: std::sync::Mutex<()>,
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_actor_sockets))]
     requests: Mutex<Vec<Weak<HttpCalls<()>>>>,
 }
 
 impl Scope {
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_actor_sockets))]
     /// What the scope still owns. A panic of the worker leaves it usable.
     fn requests(&self) -> MutexGuard<'_, Vec<Weak<HttpCalls<()>>>> {
         self.requests.lock().unwrap_or_else(|e| e.into_inner())
@@ -180,16 +180,16 @@ impl Scope {
 
     /// Revoke access even while the worker is busy.
     fn end(&self) {
-        #[cfg(exact_app_http)]
+        #[cfg(any(exact_app_http, exact_actor_sockets))]
         let requests = self.requests();
         #[cfg(exact_app_secrets)]
         let _guard = self.secret_guard();
         self.over.store(true, Ordering::Release);
-        #[cfg(exact_app_http)]
+        #[cfg(any(exact_app_http, exact_actor_sockets))]
         Self::cancel(requests);
     }
 
-    #[cfg(exact_app_http)]
+    #[cfg(any(exact_app_http, exact_actor_sockets))]
     fn cancel(mut requests: MutexGuard<'_, Vec<Weak<HttpCalls<()>>>>) {
         for request in requests.drain(..).filter_map(|r| r.upgrade()) {
             request.retain(|_| false);
@@ -432,6 +432,10 @@ impl Actor {
         let host = &self.host;
         #[cfg(exact_app_http)]
         if host.http.is_none() {
+            return;
+        }
+        #[cfg(all(exact_actor_sockets, not(exact_app_http)))]
+        if host.sockets.is_none() {
             return;
         }
         if let Some(worker) = &mut self.worker {
@@ -794,11 +798,16 @@ impl Actor {
 
 #[cfg(exact_actor_sockets)]
 impl Session {
-    /// Give the module of `dataActor` its WebSockets. Call this before
-    /// [`Session::install_app_http`], which starts the worker.
+    /// Give the module of `dataActor` its WebSockets. This starts the worker of an app without
+    /// requests. In an app with requests, call this before [`Session::install_app_http`], which
+    /// starts it.
     pub fn install_actor_sockets(&mut self, sockets: ActorSockets) {
         if let Some(actor) = &mut self.data_actor {
             actor.host.sockets = Some(Arc::new(sockets));
+            #[cfg(not(exact_app_http))]
+            if let Some(app) = &self.ibex {
+                actor.start(app);
+            }
         }
     }
 }

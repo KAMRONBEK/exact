@@ -64,10 +64,11 @@ uses a thread and the client of `exact:http`. One request may serve several call
 A reset revokes the request immediately. A thread inside a system name lookup
 can exit only once the lookup returns.
 
-Development APKs add WebSockets and `exact:secrets`. Release APKs refuse the
-`net.websocket` and `secret.keep` grants beside `dataActor` by name, until a run on a
-physical phone. Only a development APK whose module asks for
-`net.websocket` links the actor's socket client and checks for silence.
+Development and release APKs support WebSockets and `exact:secrets`.
+A release requires secure WebSockets, including in grants the bundle drops.
+Only a module that keeps a `net.websocket` grant links the actor's socket
+client and checks for silence. Sockets alone link no HTTP client. Compiled
+code gets its own HTTP client only with a `net.fetch` grant in `app.json`.
 Sockets use the WebSocket client of
 compiled libraries, which asks Rust for the addresses and port to dial. Rust resolves the
 name and applies the address check of `exact:http` with the `net.websocket`
@@ -82,8 +83,16 @@ encrypts each saved secret with a key from Android Keystore. Rotation keeps
 the activity, so the session and its actor survive.
 
 Installed hosts, host packs, the Play profile and apps with signed updates
-refuse `dataActor`, because the APK binds the source names. An app with `auth`, compiled
-app code or `rust.module` cannot have WebSockets or secrets in the actor.
+refuse `dataActor`, because the APK binds the source names. An app with `rust.module`
+cannot have WebSockets or secrets in the actor. An app with host sign-in
+or compiled sources can. Android does not add a host login's bearer to
+the actor's WebSocket handshake. Only a grant for compiled code installs
+the compiled socket factory. Each library opening gets its own pool with
+a 64 MiB message limit. Only the actor's pool uses the actor's address
+checks and 1 MiB message limit. Closing a connecting socket removes its
+entry. A late lookup can only name that socket in that pool. The actor
+keeps increasing socket numbers across resets, and a new login cannot
+receive the old reply.
 
 The window owner sends the module calls of the actor to Kotlin, through the
 queue that the other calls of `app.ts` use. A call belongs to the realm, because

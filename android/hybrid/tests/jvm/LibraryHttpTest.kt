@@ -791,6 +791,19 @@ object LibraryHttpTest {
         }
     }
 
+    internal data class WsEv(val kind: Int, val argLong: Long, val argInt: Int, val d1: ByteArray, val d2: ByteArray)
+
+    internal open class SocketPeer {
+        val events = LinkedBlockingQueue<WsEv>()
+        val released = java.util.concurrent.Semaphore(0)
+
+        fun onEvent(ctx: Long, id: Long, kind: Int, arg: Long, status: Int, body: ByteArray?, extra: ByteArray?) {
+            events.offer(WsEv(kind, arg, status, body ?: ByteArray(0), extra ?: ByteArray(0)))
+        }
+
+        fun release(ctx: Long) = released.release()
+    }
+
     internal fun upgrade(req: Req, out: java.io.OutputStream) {
         val key = req.headers.single { it.first.equals("sec-websocket-key", true) }.second
         val digest = MessageDigest.getInstance("SHA-1")
@@ -991,7 +1004,6 @@ object LibraryHttpTest {
             }
         }
 
-        data class WsEv(val kind: Int, val argLong: Long, val argInt: Int, val d1: ByteArray, val d2: ByteArray)
         val queues = ConcurrentHashMap<Long, LinkedBlockingQueue<WsEv>>()
         val releases = AtomicInteger(0)
         val pool = NioLibrarySocketsPool(

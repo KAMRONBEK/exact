@@ -249,8 +249,6 @@ impl Manifest {
     /// Check the declaration in that case and before a standalone Contract build.
     #[cfg(feature = "ts-imports")]
     pub fn admit_release_sockets(module: &Path, mut lines: Vec<String>) -> Result<(), String> {
-        use exact_grants::{Grant, GrantSet};
-
         if lines.is_empty() {
             let source = std::fs::read_to_string(module)
                 .map_err(|e| format!("{}: {e}", module.display()))?;
@@ -260,6 +258,12 @@ impl Manifest {
             };
             lines = export.sockets;
         }
+        Self::require_secure_sockets(&lines)
+    }
+
+    /// Check socket grants from either the declaration or the compiled module.
+    pub fn require_secure_sockets(lines: &[String]) -> Result<(), String> {
+        use exact_grants::{Grant, GrantSet};
         let grants = GrantSet::parse(&lines.join("\n"))?;
         if grants.iter().any(|grant| match grant {
             Grant::WebSocket(origin) | Grant::WebSocketSubdomains(origin) => origin.scheme != "wss",

@@ -958,7 +958,7 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
     };
     let budget = Duration::from_millis(timeout_ms.max(0) as u64);
     let _ = (http_factory, sockets_factory);
-    #[cfg(exact_app_http)]
+    #[cfg(all(exact_app_http, not(exact_no_library_http)))]
     let http = if !http_factory.is_null() {
         let Ok(h) = super::app_library_http::factory_from_jni(env, http_factory) else {
             return 1;
@@ -981,7 +981,7 @@ pub unsafe extern "C" fn Java_exact_android_LibraryServicesNative_runBackground(
         None
     };
     let net = crate::library_factory::AndroidBackgroundNet {
-        #[cfg(exact_app_http)]
+        #[cfg(all(exact_app_http, not(exact_no_library_http)))]
         http,
         #[cfg(exact_app_sockets)]
         sockets,

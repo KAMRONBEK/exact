@@ -494,7 +494,13 @@ pub fn run_android_background_task<S: Services + 'static>(
 #[path = "library_services_tests.rs"]
 mod tests;
 
-#[cfg(all(test, exact_app_library, exact_app_http, exact_app_sockets))]
+#[cfg(all(
+    test,
+    exact_app_library,
+    exact_app_http,
+    not(exact_no_library_http),
+    exact_app_sockets
+))]
 #[path = "library_services_network_tests.rs"]
 mod network_tests;
 
