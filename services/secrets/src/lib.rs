@@ -44,12 +44,6 @@ pub trait SecretStore: Send + Sync {
         let _ = (name, words);
         false
     }
-
-    /// `app.ts` asked to keep `value`, which the carrier may still refuse. Only a test store
-    /// listens, to leave the value out of its report.
-    fn offered(&self, name: &str, value: &str) {
-        let _ = (name, value);
-    }
 }
 
 /// Per-call state tracked for `exact:secrets` (open gate, CAS `seen` map, disclosure net).
@@ -193,16 +187,13 @@ impl ExactSecretCarrier {
     }
 
     /// Write `value`, or remove the item for `None`. A denied call says so whatever its value
-    /// is, and records nothing for the check of this call.
+    /// is, and records nothing.
     pub fn write(
         &self,
         principal: &str,
         name: &str,
         value: Option<&str>,
     ) -> Result<(), SecretFailure> {
-        if let Some(value) = value {
-            self.store.offered(name, value);
-        }
         self.admit(principal, name)?;
         if !self.armed.load(Ordering::Acquire) {
             return Err(self.deny(

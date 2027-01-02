@@ -20,9 +20,9 @@ struct Lines {
 }
 
 impl Lines {
-    fn push(&mut self, line: &str, limit: usize) {
+    fn push(&mut self, line: String, limit: usize) {
         self.bytes += line.len();
-        self.kept.push_back(line.into());
+        self.kept.push_back(line);
         while self.bytes > limit {
             let oldest = self.kept.pop_front();
             self.bytes -= oldest.expect("the kept lines hold the bytes").len();
@@ -34,7 +34,7 @@ impl Lines {
 impl Console {
     pub fn sink(&self) -> ConsoleSink {
         let lines = self.0.clone();
-        Arc::new(move |line| lines.lock().unwrap().push(line, 2 * LIMIT))
+        Arc::new(move |line| lines.lock().unwrap().push(line.into(), 2 * LIMIT))
     }
 
     /// The lines for a report, which must show none of the secrets of the test.
@@ -46,14 +46,8 @@ impl Console {
             ..Lines::default()
         };
         let lines: Vec<_> = heard.kept.iter().collect();
-        let mut left = heard.bytes;
-        for (line, withheld) in lines.iter().zip(secrets.withhold(&lines)) {
-            if left <= LIMIT {
-                shown.push(&withheld, LIMIT);
-            } else {
-                shown.dropped = true;
-            }
-            left -= line.len();
+        for line in secrets.withhold(&lines) {
+            shown.push(line, LIMIT);
         }
         let dropped = shown
             .dropped

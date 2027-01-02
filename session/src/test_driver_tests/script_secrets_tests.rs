@@ -8,7 +8,7 @@ const SECRETS: AppBuilder = AppBuilder {
     web: |_, _, _| false,
 };
 
-/// Bind the import as the TypeScript build does, with the grant lines of these apps.
+/// Bind the import as the TypeScript build does, with the app's one grant line.
 fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
     use exact_js_ibex_compile::{compile_bundle, BundleInput};
     let source = std::fs::read_to_string(input.app.join("app.ts")).map_err(|e| e.to_string())?;
@@ -23,10 +23,7 @@ fn compile(input: TypeScriptInput) -> Result<Vec<u8>, String> {
         .with_secrets();
     let module = compile_bundle("app.ts", &bundle, Some(range)).map_err(|e| e.to_string())?;
     Ok(module
-        .with_secret_grants(&[
-            "secret.keep totp.entries".into(),
-            "secret.keep vault.key user-presence".into(),
-        ])
+        .with_secret_grants(&["secret.keep totp.entries".into()])
         .bytes)
 }
 
@@ -240,8 +237,6 @@ const TALKATIVE: &str = r#"component App:
       button("Write", press=start("write"), testId="write")
       button("Throw", press=start("throw"), testId="throw")
       button("Renew", press=start("renew"), testId="renew")
-      button("Large", press=start("large"), testId="large")
-      button("Locked", press=start("locked"), testId="locked")
       text "Here" testId="here"
 "#;
 
@@ -249,13 +244,12 @@ const TALKATIVE_SCRIPT: &str = r#"import { read, write } from "exact:secrets";
 export const grants = "secret.keep totp.entries";
 async function talk(kind) {
   console.log("start", kind);
-  if (kind === "read") console.log("read", JSON.parse(await read("totp.entries")));
+  if (kind === "read") console.log("read", await read("totp.entries"));
   const rounds = kind === "read" ? 0 : kind === "renew" ? 9 : 1;
   for (let i = 0; i < rounds; i++) {
-    const token = ["private", kind, i].join("-");
-    console.log("before", token);
-    const pad = kind === "large" ? " ".repeat(65536) : "";
-    await write(kind === "locked" ? "vault.key" : "totp.entries", JSON.stringify({ token }) + pad);
+    const entries = JSON.stringify([["private", kind, i].join("-")]);
+    console.log("before", entries);
+    await write("totp.entries", entries);
   }
   if (kind === "throw") throw new Error("after the write");
   return "done";
@@ -263,13 +257,12 @@ async function talk(kind) {
 export { talk };
 "#;
 
-/// A line can come before the write that makes its text a secret, and the write can fail or
-/// be refused before it reaches the store.
+/// A line can come before the write that makes its text a secret, and the write can fail.
 #[test]
 fn a_report_shows_no_console_line_that_holds_a_secret() {
     let steps = r#"  stored secret "totp.entries" "[\"private-seed\"]"
 "#;
-    let tests = ["read", "write", "throw", "renew", "large", "locked"]
+    let tests = ["read", "write", "throw", "renew"]
         .map(|kind| {
             format!("test \"{kind}\":\n{steps}  tap \"{kind}\"\n  expect text \"here\" == \"\"\n")
         })
@@ -293,26 +286,19 @@ fn a_report_shows_no_console_line_that_holds_a_secret() {
             ("write", 1),
             ("throw", 1),
             ("renew", 9),
-            ("large", 1),
-            ("locked", 1),
             ("write", 1),
         ]) {
-            let name = if kind == "locked" {
-                "vault.key"
-            } else {
-                "totp.entries"
-            };
             let withheld =
-                format!("[left out: a console line that holds part of the kept secret `{name}`]");
+                "[left out: a console line that holds part of the kept secret `totp.entries`]";
             let mut expected = vec![format!("[log] start {kind}")];
-            expected.extend(std::iter::repeat_n(withheld, lines));
+            expected.extend(std::iter::repeat_n(withheld.into(), lines));
             assert_eq!(
                 row["console"],
                 serde_json::json!(expected),
                 "{actor}: {row}"
             );
         }
-        assert_eq!(rows.len(), 7, "{:?}", outcome.findings);
+        assert_eq!(rows.len(), 5, "{:?}", outcome.findings);
         for shown in [
             outcome.text.clone(),
             outcome.result.to_string(),

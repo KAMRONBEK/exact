@@ -41,25 +41,6 @@ fn found(text: &str) -> bool {
     text.chars().count() >= MIN_FOUND_CHARS
 }
 
-/// The strings of the kept `value` that the check finds, each with its place in the value.
-fn strings(value: &str) -> Vec<(String, String)> {
-    let mut texts = Vec::new();
-    match parse_json(value.as_bytes()) {
-        Some(parsed @ (JsonNode::Array(_) | JsonNode::Object(_) | JsonNode::String(_))) => {
-            leaves(&parsed, &mut String::new(), &mut texts)
-        }
-        _ => texts.push((value.to_owned(), String::new())),
-    }
-    texts.retain(|(text, _)| found(text));
-    texts
-}
-
-/// Each string of the kept `value` that the check finds, as it is and JSON-escaped.
-pub fn forms(value: &str) -> Vec<String> {
-    let both = |(text, _): (String, String)| [json_escape_inner(&text), text];
-    strings(value).into_iter().flat_map(both).collect()
-}
-
 /// The values that the running call or the actor read or wrote, oldest first.
 #[derive(Default)]
 pub struct Disclosure(Mutex<Vec<Known>>);
@@ -78,8 +59,16 @@ impl Disclosure {
             records[at..].rotate_left(1);
             return;
         }
-        let found: Vec<_> = strings(value)
+        let mut texts = Vec::new();
+        match parse_json(value.as_bytes()) {
+            Some(parsed @ (JsonNode::Array(_) | JsonNode::Object(_) | JsonNode::String(_))) => {
+                leaves(&parsed, &mut String::new(), &mut texts)
+            }
+            _ => texts.push((value.to_owned(), String::new())),
+        }
+        let found: Vec<_> = texts
             .into_iter()
+            .filter(|(text, _)| found(text))
             .map(|(text, path)| {
                 let escaped = json_escape_inner(&text);
                 Found {

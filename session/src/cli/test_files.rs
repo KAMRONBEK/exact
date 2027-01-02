@@ -5,6 +5,7 @@ use crate::test_driver::{self, messages, CompileMode, SuitePlan, TestResult};
 use crate::Carrying;
 use contract::PortCompiled;
 use contract_syntax::{Step, TestDecl};
+use exact_service_secrets::disclosure::one_line;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ENDING: &str = ".test.contract";
@@ -375,6 +376,7 @@ fn outcome(rows: Vec<Value>, text: String, findings: Vec<Diagnostic>) -> Outcome
     if rows.is_empty() {
         return Outcome::refused(findings);
     }
+    let text = text + &consoles(&rows);
     let mut result = Outcome::new(json!({ "tests": rows }), text);
     result.findings = findings;
     result
@@ -431,7 +433,7 @@ fn run_on(
     if lines.len() > 1 {
         lose_only_its_tests(&rows, &mut findings);
     }
-    let text = summary(&lines, &all) + &adapters(&rows) + &consoles(&rows);
+    let text = summary(&lines, &all) + &adapters(&rows);
     (rows, text, findings)
 }
 
@@ -447,7 +449,8 @@ fn adapters(rows: &[Value]) -> String {
     lines.collect()
 }
 
-/// What `app.ts` wrote to its console in each test that did not pass.
+/// What `app.ts` wrote to its console in each test that did not pass, with control characters
+/// escaped for the terminal.
 fn consoles(rows: &[Value]) -> String {
     let mut text = String::new();
     for row in rows {
@@ -455,10 +458,15 @@ fn consoles(rows: &[Value]) -> String {
             continue;
         };
         let file = row["file"].as_str().unwrap_or_default();
-        text.push_str(&format!("\nConsole of {} in {file}:", row["name"]));
+        text.push('\n');
+        if let Some(platform) = row["platform"].as_str() {
+            text.push_str(&format!("{platform}: "));
+        }
+        text.push_str(&format!("Console of {} in {file}:", row["name"]));
         for line in lines.iter().filter_map(Value::as_str) {
             text.push_str("\n  ");
-            text.push_str(&line.replace('\n', "\n    "));
+            let parts: Vec<_> = line.split('\n').map(one_line).collect();
+            text.push_str(&parts.join("\n    "));
         }
     }
     text
