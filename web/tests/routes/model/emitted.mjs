@@ -269,7 +269,7 @@ export function withoutStampGuard(source) {
 // One module registry per document. Preload and activation can request the
 // same route while its first import is pending. A seed can affect the
 // shared runtime, the route's own receipt handler or both.
-function splitScript(out, html, launch) {
+function splitScript(out, html, early, launch) {
   const map = JSON.parse(html.match(/<script type="importmap">([^<]+)<\/script>/)[1]);
   const runtime = routeSource(out, html);
   const sources = new Map([[runtime.path, runtime.source]]);
@@ -293,6 +293,8 @@ function splitScript(out, html, launch) {
       if (!modules.has(path)) modules.set(path, load(path));
       return modules.get(path);
     }
+    // The press recorder before the first control leaves its door on the root for the launch script.
+    new vm.Script(early).runInContext(context);
     new vm.Script(launch, {importModuleDynamically}).runInContext(context);
     // The launch script starts the page without a promise. Its modules end when no import adds one.
     return (async () => {
@@ -322,14 +324,15 @@ export function site(out, prepareScript, variant = '') {
         const html = inlineDevelopment(out, readFileSync(join(out, row.document), 'utf8'));
         const blocks = [...html.matchAll(/<script(?: data-exact-(?:inspector|route-requests))?>([\s\S]*?)<\/script>/g)].map(match => match[1]);
         let activation = blocks.pop();
+        const prefix = blocks.join('\n') + '\n';
         if (!activation) throw Error('no activation in ' + row.document);
         // Start the session before installing the first-event listeners that wake would abort.
         if (activation.includes('function _boot(')) activation = once(activation, 'function wake(){', 'return wake();$&');
         if (html.includes('<script type="importmap">')) {
           if (prepareScript) throw Error('Expected inline script for ' + variant);
-          scripts.set(row.document, {split: splitScript(out, html, activation)});
+          scripts.set(row.document, {split: splitScript(out, html, prefix, activation)});
         } else {
-          scripts.set(row.document, { prefix: blocks.join('\n') + '\n', activation: prepareScript ? prepareScript(activation) : activation });
+          scripts.set(row.document, { prefix, activation: prepareScript ? prepareScript(activation) : activation });
         }
       }
       const { prefix, activation, split } = scripts.get(row.document);
