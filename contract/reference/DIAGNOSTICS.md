@@ -7594,6 +7594,12 @@ The `border-radius` of `decoration …` takes one nonnegative length in points. 
 `…` cannot style a decoration. Use `color`, `background-color`, `border-radius`, `text-decoration`, `text-decoration-line`, `font-style` or `font-weight`
 ```
 
+### `lower-decoration-unseen`
+
+```text
+`…` has no `decoration`, so this field draws none of its spans. `…` declares `…`. Import each one that the spans name, as in `use { … } from` the path of that file, or declare it in `…`
+```
+
 ### `lower-default-surface`
 
 ```contract

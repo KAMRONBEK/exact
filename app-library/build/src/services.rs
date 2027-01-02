@@ -728,19 +728,47 @@ fn uses_keychain_access_group(code: &[CodeText]) -> bool {
     .in_code(code)
 }
 
+const DIRS: [&str; 4] = [
+    "files::dirs(",
+    "Files.dirs(",
+    "EXACT_FILE_DIRS",
+    "files.dirs(",
+];
+
 fn uses_shared_app_group_dir(code: &[CodeText]) -> bool {
     code.iter().any(|code| {
-        let reads_dirs = [
-            "files::dirs(",
-            "Files.dirs(",
-            "EXACT_FILE_DIRS",
-            "files.dirs(",
-        ]
-        .iter()
-        .any(|name| has_code_pattern(&code.text, name));
-        let shared = code.text.contains(".shared") || code.text.contains("EXACT_FILE_DIRS_SHARED");
-        reads_dirs && shared
+        code.text.contains("EXACT_FILE_DIRS_SHARED")
+            || (code.text.match_indices(".shared"))
+                .any(|(at, field)| reads_shared_dir(&code.text, at, at + field.len()))
     })
+}
+
+/// Whether the field `shared` between `at` and `end` is one of the answer of `dirs()`, and not of
+/// a value of the app's own: it follows the call, a name that the call is assigned to, or `dirs`.
+fn reads_shared_dir(text: &str, at: usize, end: usize) -> bool {
+    if text[end..].starts_with(|c: char| c == '_' || c.is_alphanumeric()) {
+        return false;
+    }
+    let calls = |text: &str| DIRS.iter().any(|call| has_code_pattern(text, call));
+    let before = text[..at].trim_end();
+    if before
+        .rsplit([';', '{', '}', '='])
+        .next()
+        .is_some_and(calls)
+    {
+        return true;
+    }
+    let name = before
+        .trim_end_matches(['?', '!'])
+        .rsplit(|c: char| c != '_' && !c.is_alphanumeric())
+        .next()
+        .unwrap_or("");
+    let assigned = |part: &str| {
+        let sides: Vec<_> = part.split('=').collect();
+        let names = |side: &str| has_code_pattern(side.lines().last().unwrap_or(""), name);
+        (sides.windows(2)).any(|pair| names(pair[0]) && calls(pair[1]))
+    };
+    name.to_ascii_lowercase().ends_with("dirs") || text.split([';', '{', '}']).any(assigned)
 }
 
 fn has_background_grant(manifest: &serde_json::Value) -> bool {

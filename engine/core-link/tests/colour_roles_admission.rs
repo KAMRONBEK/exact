@@ -1184,3 +1184,29 @@ component Board:
     assert!(android.contains(&format!("[0, {dot}]")));
     assert!(android.contains(&format!("[{}, {edge}]", 1f32.to_bits())));
 }
+
+/// The condition does not change which colours can arrive.
+#[test]
+fn ios_links_a_shape_colour_chosen_by_the_length_of_a_text() {
+    for paint in ["fill", "stroke"] {
+        for condition in [
+            "run.length > 3",
+            "run.trim().isEmpty()",
+            "run.includes(\"R\")",
+        ] {
+            let plan = contract::compile(&format!(
+                r##"component App:
+  view:
+    column:
+      for run in ["R", "RSTA"] key=run:
+        svg viewBox="0 0 92 92" width=90 height=90:
+          rect width=92 height=92 {paint}=({condition} ? "#24377b" : "#493986")
+"##
+            ))
+            .unwrap();
+            let missing = Default::default();
+            let gaps = exact_core_link::unlinked_uikit_paint(&plan, &missing);
+            assert_eq!(gaps.count(), 0, "{paint} by {condition}");
+        }
+    }
+}

@@ -2,8 +2,8 @@
 //! apps) into one browser ES module (LLP 1279 D1, D2, D4).
 
 use super::{
-    add_carrier_assets, add_mjs_asset, direct_pool_js, direct_runtime_js, hash12, verify_esm,
-    CompiledCode, Language, CLOSE, HOST, REQUIRED_EXPORTS, WITH,
+    add_carrier_assets, add_mjs_asset, direct_pool_js, direct_runtime_js, hash12, needs_ahead,
+    verify_esm, CompiledCode, Language, AHEAD_JS, CLOSE, HOST, REQUIRED_EXPORTS, WITH,
 };
 use crate::app_data::esm::AppModule;
 use crate::resource::quote;
@@ -202,6 +202,7 @@ pub(crate) fn build_direct_module(
 
     enum WasmAdapter {
         Plain,
+        Ahead,
         Swift(String),
         Kotlin(String, String),
     }
@@ -215,6 +216,7 @@ pub(crate) fn build_direct_module(
             .find_map(|(l, c)| (*l == lang).then_some(*c))
             .ok_or_else(|| format!("missing compiled WebAssembly for {}", lang.file_name()))?;
         let (bytes, adapter) = match compiled_code {
+            CompiledCode::Plain(b) if needs_ahead(b) => (b.as_slice(), WasmAdapter::Ahead),
             CompiledCode::Plain(b) => (b.as_slice(), WasmAdapter::Plain),
             CompiledCode::SwiftWasi(b) => {
                 let adapter_file = stage_swift_wasm_assets(&mut assets, &mut extra_modules);
@@ -332,12 +334,15 @@ pub(crate) fn build_direct_module(
     }
 
     let mut js = String::new();
+    if (mod_entries.iter()).any(|(_, adapter)| matches!(adapter, WasmAdapter::Ahead)) {
+        js.push_str(AHEAD_JS);
+    }
     let mut pool_asset: Option<(String, Vec<u8>)> = None;
     let mut kotlin_adapter_imported = false;
     let mut swift_adapter_imported = false;
     for (i, (_, adapter)) in mod_entries.iter().enumerate() {
         match adapter {
-            WasmAdapter::Plain => {}
+            WasmAdapter::Plain | WasmAdapter::Ahead => {}
             WasmAdapter::Swift(adapter_file) => {
                 if !swift_adapter_imported {
                     writeln!(
@@ -372,6 +377,10 @@ pub(crate) fn build_direct_module(
         match adapter {
             WasmAdapter::Plain => format!(
                 "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url)))",
+                quote(&format!("./{file}"))
+            ),
+            WasmAdapter::Ahead => format!(
+                "WebAssembly.compileStreaming(fetch(new URL({},import.meta.url))).then($ahead)",
                 quote(&format!("./{file}"))
             ),
             WasmAdapter::Swift(_) => format!(

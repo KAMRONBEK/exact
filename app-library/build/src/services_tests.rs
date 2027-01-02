@@ -261,6 +261,46 @@ fn check_service_grants_names_every_missing_grant_and_setting() {
     assert!(ios_err.contains("host.ios.appGroups"), "{ios_err}");
     let mac_err = check_service_grants(dir.path(), &empty, Some(Host::Macos)).unwrap_err();
     assert!(mac_err.contains("host.macos.appGroups"), "{mac_err}");
+    for (code, reads) in [
+        ("let p = exact_app::files::dirs().await?.shared;", true),
+        (
+            "let dirs = exact_app::files::dirs().await?; f(dirs.shared);",
+            true,
+        ),
+        (
+            "let f: Folders = exact_app::files::dirs().await?; f.shared",
+            true,
+        ),
+        (
+            "let d = exact_app::files::dirs().await?; self.shared.lib",
+            false,
+        ),
+        ("exact_app::files::dirs().await?; state.shared", false),
+        (
+            "let d = exact_app::files::dirs().await?; d.shared_by",
+            false,
+        ),
+    ] {
+        write_rs(&format!("async fn f() {{ {code} }}"));
+        let checked = check_service_grants(dir.path(), &empty, Some(Host::Ios));
+        assert_eq!(checked.is_err(), reads, "{code}: {checked:?}");
+    }
+    for (code, reads) in [
+        (
+            "let x = 1\nlet d = try await Files.dirs()\nuse(d.shared)",
+            true,
+        ),
+        (
+            "let d = try await Files.dirs()\nlet s = URLSession.shared",
+            false,
+        ),
+    ] {
+        let code = CodeText {
+            language: crate::Language::Swift,
+            text: code.into(),
+        };
+        assert_eq!(uses_shared_app_group_dir(&[code]), reads);
+    }
     let with_groups = serde_json::json!({
         "host": {
             "ios": { "appGroups": ["group.org.example.shared"] },

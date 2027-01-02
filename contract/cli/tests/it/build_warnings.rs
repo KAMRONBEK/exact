@@ -493,3 +493,24 @@ component Pick(options: string[], id: string):
         assert_eq!((bound.span.line, bound.span.col), (6, 7), "{bound:?}");
     }
 }
+
+/// A style of another file is not in scope, and a span's name is a value that only runs.
+#[test]
+fn a_field_without_the_decorations_of_another_file_names_both_files() {
+    let app = App::new();
+    app.write("app.contract", "use { Note } from \"./note.contract\"\ndecoration mention color=\"#d52052\"\ncomponent App:\n  view:\n    Note()\n");
+    let note = "component Note:\n  state note = \"hi\"\n  action typed(v: string):\n    note = v\n  view:\n    textarea value=note input=typed aria-label=\"Note\" decorations=TextDecorations(value=note, spans=[TextDecorationSpan(name=\"mention\", start=0, end=2)])\n";
+    app.write("note.contract", note);
+    let warnings = diagnostics(&app.run(&["app.contract", "--json"]), 0);
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert_eq!(warnings[0]["id"], "lower-decoration-unseen");
+    let file = warnings[0]["file"].as_str().unwrap();
+    assert!(file.ends_with("note.contract"), "{file}");
+    let message = warnings[0]["message"].as_str().unwrap();
+    for part in ["`note.contract`", "`app.contract`", "use { mention } from"] {
+        assert!(message.contains(part), "{message}");
+    }
+    let own = format!("decoration mention color=\"#d52052\"\n{note}");
+    app.write("note.contract", &own);
+    assert!(diagnostics(&app.run(&["app.contract", "--json"]), 0).is_empty());
+}

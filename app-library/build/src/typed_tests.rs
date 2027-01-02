@@ -39,7 +39,7 @@ fn notes_plans() -> ContractPlans {
 }
 
 #[test]
-fn refuses_colliding_source_method_names_and_colliding_enum_variants() {
+fn colliding_method_and_variant_names_are_refused_and_enum_values_take_their_own() {
     let err = Language::Rust
         .sources_in("exact_app::export!(App: addNote, add_note);\n")
         .unwrap_err();
@@ -54,16 +54,24 @@ fn refuses_colliding_source_method_names_and_colliding_enum_variants() {
     let mut plans = ContractPlans::from_plan(b.finish().unwrap());
     plans.string_enums.push(StringEnumDecl {
         name: "Kind".into(),
-        values: vec!["foo-bar".into(), "foo_bar".into()],
+        values: ["foo-bar", "foo_bar", "", "Empty"].map(String::from).into(),
         default: None,
     });
     let decl = direct::parse_export_header("exact_app::export!(App: ping);\n").unwrap();
-    let err = codegen::render_types_crate(&plans, &decl, &direct::AppDirectSurface::default())
-        .unwrap_err();
-    assert!(
-        err.contains("foo-bar") && err.contains("foo_bar") && err.contains("FooBar"),
-        "{err}"
-    );
+    let types =
+        codegen::render_types_crate(&plans, &decl, &direct::AppDirectSurface::default()).unwrap();
+    for (variant, value) in [
+        ("FooBar", "foo-bar"),
+        ("FooBar_", "foo_bar"),
+        ("Empty_", ""),
+        ("Empty", "Empty"),
+    ] {
+        let arm = format!("Self::{variant} => {value:?},");
+        assert!(types.contains(&arm), "{arm}: {types}");
+    }
+
+    let err = rust_naming::check_variants("Draft", ["fooBar", "FooBar"].into_iter()).unwrap_err();
+    assert!(err.contains("fooBar") && err.contains("FooBar"), "{err}");
 
     // Record colliding with generated `{Record}Row` type is refused.
     let mut b2 = PlanBuilder::new(0, 0);
@@ -256,7 +264,11 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
     let plans = ContractPlans {
         whole: whole.finish().unwrap(),
         host: Some(host.finish().unwrap()),
-        string_enums: Vec::new(),
+        string_enums: vec![StringEnumDecl {
+            name: "Kind".into(),
+            values: ["", "Opened", "Empty"].map(String::from).into(),
+            default: None,
+        }],
         tagged_enums: Vec::new(),
         call_records: BTreeSet::new(),
         contract_files: Vec::new(),
@@ -268,7 +280,9 @@ fn unused_host_method_compiles_without_warnings_using_whole_contract_types() {
         app.path().join(FILE),
         r#"#![deny(warnings)]
 use exact_app::{Error, Table};
-use exact_types::{MacInfo, Note};
+use exact_types::{Kind, MacInfo, Note};
+
+const _: () = assert!(Kind::Empty.as_str().len() == 5 && Kind::Empty_.as_str().is_empty());
 
 exact_app::export!(App: notes, macOnly);
 

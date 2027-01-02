@@ -158,6 +158,7 @@ A test answers the requests of `app.rs` as it does those of `app.ts`. See [Answe
 | `T?` | `Option<T>` |
 | `type Trip = { .. }` | `struct Trip`, with the same fields in Rust's spelling |
 | `enum Size = Small \| Large` | `enum Size { Small, Large }` |
+| `enum Kind = "" \| "Empty"` | `enum Kind { Empty_, Empty }`: `""` is `Empty`, and of two values with one Rust name, the one written differently takes a `_` |
 | `T[]` | `Table<T>` if `T` is a flat record of numbers, booleans and strings, otherwise `Vec<T>` |
 
 A `Table` is a list that Exact and your code share without a copy. Read it with `trips.iter()`, `trips.get(0)` or `trips.to_vec()`. Make one from any iterator with `.collect()`, from a `Vec` with `Table::from(rows)`, or row by row with `TableBuilder`. `trips.edit()` gives you a table to change, and copies the rows only if someone else still holds them.
@@ -402,6 +403,7 @@ let token = random_bytes(16);
 
 - On macOS, iOS, and Apple Watch, Exact arms `kqueue` (`EVFILT_TIMER`, `NOTE_NSECONDS | NOTE_CRITICAL`). On Linux and Android, it uses `timerfd_create(CLOCK_MONOTONIC)` (with `PR_SET_TIMERSLACK` set to 1 ns on Linux). On Windows, it uses high-resolution waitable timers (`CreateWaitableTimerExW` with `CREATE_WAITABLE_TIMER_HIGH_RESOLUTION`). On the web, it uses the browser's timers.
 - `sleep`, `interval`, `timeout`, `now`, `now_ms` and `Instant` follow `clock +N` in both `exact test` and `exact test web`.
+- These clocks stand still while your code runs and move on at an `.await` that waits. `start.elapsed()` after a loop is 0 ms. To time work, keep `performanceNow()` in a Contract `state` when you start the call and subtract it when the answer arrives, or use `std::time::Instant` in an app without a web build.
 - `random_bytes` and `random_array` draw from the system's secure random source (and from a deterministic seed in `exact test`).
 
 ## Follow the app's life
@@ -863,7 +865,7 @@ Use a source whose answer depends only on its arguments. Exact blocks HTTP, repe
 - **Background tasks and live activities:** Declare `background_tasks` and live activity `press` handlers answered directly by `app.rs` on iOS without linking a JavaScript engine. Compiled handlers run through the single windowless runner with arguments, reply bytes, the active plan (including delivered updates when `delivery.json` is present), all app services the app uses (timers, secrets, files, and `net.fetch` HTTP), iOS's task budget, and cancellation when `expirationHandler` runs or authorization is lost.
 - **Modules:** Combine `app.rs` with native `modules/`, web `modules: ["app-sources"]`, and `host.macos.store` (`store.rs`). Each source belongs to one owner.
 - **Data actors:** Use `dataActor` in `app.ts` beside compiled app code (including direct `exact:app` and `exact:table` calls) on macOS, iOS, Linux, the web, and `exact test`. On Android, `app.ts` cannot import `exact:app` or `exact:table` in an app with `dataActor`, so remove the import or `dataActor`. In an [account app](sign-in.md#keep-records-per-account) on iOS or macOS, export a source from the compiled code and call it from Contract instead of importing either module in `app.ts`. The macOS check and build refuse the import (and require `dataActor` for `app.ts`). `exact check ios` accepts it, with or without `dataActor`, but calls through `app.ts` fail in the built app.
-- **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app.
+- **Build-time web pages:** Mix `render=build` routes backed by pure `app.rs` sources with `render=client` routes backed by impure `app.rs` sources in the same web app. If `app.rs` reads the system clock, write `render=client` on every route that calls one of its sources, `notfound` included.
 
 ### Publishing to app stores
 

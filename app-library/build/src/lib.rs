@@ -608,6 +608,26 @@ pub fn check_all_sources_for(
         }
         by_lang.push((lang, exported));
     }
+    // A module or `store.rs` can answer a source whose name the Rust code also uses.
+    if owned.values().any(|lang| *lang == Language::Rust)
+        && !["modules", "store.rs"]
+            .iter()
+            .any(|own| app.join(own).exists())
+    {
+        let answered = |name: &String| {
+            owned.contains_key(name) || ts_exports.as_ref().is_some_and(|ts| ts.contains(name))
+        };
+        let rust = code_text::compiled_code(app);
+        let written = |name: &&String| {
+            let method = format!("fn {}(&self", rust_naming::field_name(name));
+            (rust.iter()).any(|c| c.language == Language::Rust && c.text.contains(&method))
+        };
+        if let Some(name) = plan_sources.iter().filter(|n| !answered(n)).find(written) {
+            return Err(format!(
+                "app.rs has `{name}`, but not in its `exact_app::export!` list. Add `{name}` there."
+            ));
+        }
+    }
     // Validate no duplicate direct function names across compiled files.
     let _ = direct::inspect(app)?;
     Ok(by_lang)

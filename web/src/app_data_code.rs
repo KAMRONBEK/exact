@@ -818,7 +818,7 @@ pub(crate) fn build_code_module(
         plan,
         rust_sources,
         rust_offered,
-        &wasm_file,
+        (&wasm_file, needs_ahead(&wasm_bytes)),
         &carrier_file,
         &runtime_file,
         kotlin_files
@@ -860,7 +860,7 @@ fn generate_esm(
     plan: &Plan,
     rust_sources: &[String],
     rust_offered: &[String],
-    wasm_file: &str,
+    (wasm_file, ahead): (&str, bool),
     carrier_file: &str,
     runtime_file: &str,
     kotlin: Option<(&str, &str)>,
@@ -995,9 +995,16 @@ fn generate_esm(
             "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W)).then($m=>$SA($m)).catch(e=>{$mod=null;throw e;});\n",
         );
     } else {
-        js.push_str(
-            "let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W)).catch(e=>{$mod=null;throw e;});\n",
-        );
+        let (ahead, then) = if ahead {
+            (AHEAD_JS, ".then($ahead)")
+        } else {
+            ("", "")
+        };
+        writeln!(
+            js,
+            "{ahead}let $mod;const $load=()=>$mod??=WebAssembly.compileStreaming(fetch($W)){then}.catch(e=>{{$mod=null;throw e;}});",
+        )
+        .unwrap();
     }
 
     let mut body = String::new();
@@ -1322,11 +1329,26 @@ pub(super) const WITH: &str = "exact:with";
 /// Connects page-level refresh and package host callbacks to the compiled module.
 pub(super) const HOST: &str = "exact:host";
 
+/// Chromium refuses `new WebAssembly.Instance` on a page's main thread for a module of more than
+/// 8 MB, as a development build can be. `$ahead` keeps instances that `WebAssembly.instantiate`
+/// made: one that gives the exports, one to open, and another for each that is taken.
+pub(super) const AHEAD_JS: &str = "\
+async function $ahead(m){const make=async()=>{let x={wake(){},read(){return 1;}};\
+const i=await WebAssembly.instantiate(m,{exact:{wake:o=>x.wake(o),read:(h,f,n,d)=>x.read(h,f,n,d)}});\
+return{exports:i.exports,bind(e){x=e;}};},pool=await Promise.all([make(),make()]);\
+return{instantiate({exact}){const i=pool.shift();if(!i)return new WebAssembly.Instance(m,{exact});\
+make().then(n=>pool.push(n),()=>{});i.bind(exact);return i;}};}\n";
+
+pub(super) fn needs_ahead(wasm: &[u8]) -> bool {
+    wasm.len() > 8 << 20
+}
+
 /// One library for the page. Closing ends its calls and requests, also those that still wait for
 /// the file, and the next call opens a new one. A page that the browser keeps for Back keeps its library.
 const LIBRARY_JS: &str = "\
 let $car=null,$g=0,$s=null,$ns=false,$h=null;\n\
 const $gone=()=>Error('the session closed'),$drop=()=>Error('the call was dropped');\n\
+const $no=e=>{console.error('exact: the compiled app code does not start, so its calls fail.',e);throw e;};\n\
 function $close(){$g++;const c=$car;$car=null;c?.close();}\n\
 function $with(s,f,ns=false){const p=$s,pn=$ns;$s=s;$ns=!!ns;try{return f();}finally{$s=p;$ns=pn;}}\n\
 function $host(h){$h=h;}\n\
@@ -1349,8 +1371,8 @@ for(const n of $T)if(!o.has(n)){c.close();throw Error('the compiled library does
 for(const n of o)if(!$T.includes(n)){c.close();throw Error('the compiled library exports unexpected source `'+n+'`');}\
 return c;}\n\
 globalThis.addEventListener?.('pagehide',e=>{if(!e.persisted)$close();});\n\
-async function $ask(s,a,t){const g=$g,sig=$s,ns=$ns;if(sig?.aborted)throw $drop();const m=await $load();if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
-const car=($car??=$check($open(m))),p=car.ask(s,a,t,ns?{stream:false}:undefined);\
+async function $ask(s,a,t){const g=$g,sig=$s,ns=$ns;if(sig?.aborted)throw $drop();const m=await $load().catch($no);if(g!==$g)throw $gone();if(sig?.aborted)throw $drop();\
+let car;try{car=$car??=$check($open(m));}catch(e){$no(e);}const p=car.ask(s,a,t,ns?{stream:false}:undefined);\
 try{if(!sig)return await p;return await new Promise((ok,no)=>{const on=()=>{car.drop(p.id);no($drop());};sig.addEventListener('abort',on,{once:true});p.then(v=>{sig.removeEventListener('abort',on);ok(v);},e=>{sig.removeEventListener('abort',on);no(e);});});}\
 catch(e){if(e?.unknown)e.code='E_UNKNOWN';throw e;}}\n";
 

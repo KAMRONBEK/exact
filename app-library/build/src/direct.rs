@@ -315,8 +315,14 @@ fn collect_contract_shapes(
         return Ok(Vec::new());
     }
     let text = fs::read_to_string(&canon).map_err(|e| format!("{}: {e}", canon.display()))?;
-    let file =
-        contract_syntax::parse(&text).map_err(|e| format!("{}: {}", canon.display(), e.message))?;
+    let refused = |e: &contract_syntax::SyntaxError| format!("{}: {}", canon.display(), e.message);
+    let mut file = contract_syntax::parse_source_partial_raw(&text, 0)
+        .map_err(|partial| partial.errors.first().map(refused).unwrap_or_default())?;
+    // These can name a source or a style of another file, which this one does not know.
+    file.components.clear();
+    file.styles.clear();
+    file.routes = None;
+    contract_syntax::normalize_merged(&mut file).map_err(|e| refused(&e))?;
     let mut shapes = file.shapes;
     let mut seen: BTreeSet<String> = shapes.iter().map(|s| s.name.clone()).collect();
     let parent = canon.parent().unwrap_or(root);

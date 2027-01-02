@@ -105,7 +105,7 @@ Each step replaces that page’s whole list. Separate regions with commas. Give 
 | `pick "photo" cancel` | Cancels the picker and keeps the previous selection. |
 | `pick "photo" error` | Fails the copy of the chosen files. The input's `error` action gets `"copy-failed"` once, and `input`, `change` and `cancel` stay silent. |
 | `back` | Goes Back, as the platform's Back does. |
-| `reload` | Reloads the app on the same storage. |
+| `reload` | Reloads the app on the same storage, at the URL that the test opened with `at`, or `/`. It does not return to a page that the app went to since. To reload on `/daily`, start the test with `at "/daily"`. |
 | `defer send saved`, `release send saved` | Keeps replies to the mutation `saved` pending in every component that has one, then delivers them. |
 | `defer call "search"`, `release call "search"` | Keeps replies to the source or package operation `search` pending, then [delivers them](#check-the-screen-while-a-read-is-pending). |
 | `defer fetch "url" method GET`, `release fetch "url" method GET` | [Keeps replies to matching requests pending](#deliver-an-old-reply-late), then delivers them. |

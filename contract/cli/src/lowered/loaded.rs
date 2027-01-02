@@ -598,6 +598,7 @@ pub(super) fn compile_loaded_once(
                     ..e.into()
                 }));
             }
+            own.extend(crate::decorations::unseen(&file, &sources, &app_root));
             let fallbacks = contract_lower::var_tokens::fallback_warning(&sources.var_fallbacks);
             own.extend(fallbacks.map(CompileError::warning));
             // A workspace's policy bounds what its compiler reads.

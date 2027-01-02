@@ -7,7 +7,8 @@ mod export;
 use crate::direct::{AppDirectSurface, ExportDecl};
 use crate::ir::{self, AppIr, DefaultVal, RecordIr, StringEnumIr, TaggedEnumIr, TypeRef};
 use crate::rust_naming::{
-    check_fields, check_source_methods, check_variants, field_name, type_name, variant_name,
+    check_fields, check_source_methods, check_variants, field_name, type_name, variant_in,
+    variant_name,
 };
 use exact_plan::Plan;
 use exact_slab::ColKind;
@@ -141,7 +142,6 @@ pub fn render_rust(ir: &AppIr) -> Result<String, String> {
                 ));
             }
         }
-        check_variants(&se.name, se.values.iter().map(String::as_str))?;
     }
     let all_type_names: BTreeSet<String> = seen_names.keys().cloned().collect();
 
@@ -205,7 +205,7 @@ fn emit_string_enum(out: &mut String, rust_name: &str, decl: &StringEnumIr) {
     let variants: Vec<(String, &str)> = decl
         .values
         .iter()
-        .map(|v| (variant_name(v), v.as_str()))
+        .map(|v| (variant_in(v, &decl.values), v.as_str()))
         .collect();
     let default_variant = variants
         .get(decl.default_index)
@@ -940,7 +940,10 @@ fn default_expr(val: &DefaultVal) -> String {
         DefaultVal::Number(n) => format!("{n:?}_f64"),
         DefaultVal::String(s) => format!("::std::string::String::from({s:?})"),
         DefaultVal::StringEnum { enum_name, value } => {
-            format!("{}::{}", type_name(enum_name), variant_name(value))
+            format!(
+                "{}::from_str({value:?}).unwrap_or_default()",
+                type_name(enum_name)
+            )
         }
         DefaultVal::EmptyList => "::std::vec::Vec::new()".into(),
         DefaultVal::None => "::core::option::Option::None".into(),

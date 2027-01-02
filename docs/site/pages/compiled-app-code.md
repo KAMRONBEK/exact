@@ -238,7 +238,9 @@ runs its WebAssembly build in Chrome. See
   a new binary release.
 - For **build-time web rendering**, use pure compiled sources on
   `render=build` routes and in `web.url_states`. The build calls them through
-  the same local library as `exact test`. A TypeScript source that imports a
+  the same local library as `exact test`. Code that reads the system clock has
+  no fixed answer: write `render=client` on each route that calls a source of
+  that file, `notfound` included. A TypeScript source that imports a
   direct function from `exact:app` needs the runtime bridge. Use
   `render=client` for that route.
 - For **request rendering**, `render_compiled` cannot run a compiled source
