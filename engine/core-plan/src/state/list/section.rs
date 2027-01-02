@@ -155,9 +155,9 @@ impl Loop {
         self.indexed = end <= LIMIT;
     }
 
-    fn measure(&mut self, row: usize, size: f64) {
+    fn measure(&mut self, row: usize, size: f64, estimate: f64) {
         let old = self.extents[row];
-        if !old.known || old.size.to_bits() != size.to_bits() {
+        if old.height(estimate).to_bits() != size.to_bits() {
             self.indexed = false;
         } else if old.fresh && old.seen {
             return;
@@ -473,7 +473,7 @@ impl Section {
         let Some((bottom, _)) = above else {
             for each in &mut next.loops {
                 for row in each.built.clone() {
-                    each.measure(row, 0.);
+                    each.measure(row, 0., next.estimate);
                 }
             }
             return Some(next);
@@ -496,7 +496,7 @@ impl Section {
                     next.loops[at].lead += core::mem::take(&mut lead);
                 }
                 Some((at, Some(row))) => {
-                    next.loops[at].measure(row, part.size);
+                    next.loops[at].measure(row, part.size, next.estimate);
                     total += part.size;
                     shown += f64::from(u8::from(part.top.is_some()));
                 }
@@ -1000,8 +1000,8 @@ fn a_section_index_skips_hidden_rows_and_shares_confirmed_heights() {
             .collect(),
         runs: None,
     });
-    rows.measure(0, 40.);
-    rows.measure(1, 0.);
+    rows.measure(0, 40., ROW);
+    rows.measure(1, 0., ROW);
     rows.index(ROW);
     assert!(rows.indexed);
     section.loops.push(rows);
@@ -1010,14 +1010,32 @@ fn a_section_index_skips_hidden_rows_and_shares_confirmed_heights() {
 
     let mut next = section.clone();
     let rows = &mut next.loops[0];
-    rows.measure(0, 40.);
+    rows.measure(0, 40., ROW);
     assert!(Rc::ptr_eq(&rows.extents, &section.loops[0].extents));
-    rows.measure(0, 40.1);
+    rows.measure(0, 40.1, ROW);
     assert!(!rows.indexed);
     rows.index(ROW);
     assert!(!rows.indexed);
     assert_eq!(next.row_at(40.), Some((0, 0)));
     assert_eq!(section.row_at(40.), Some((0, 2)));
+}
+
+#[test]
+fn confirming_a_row_estimate_keeps_the_section_index() {
+    let mut rows = Loop::new("rows");
+    rows.extents = Rc::new(vec![Extent::default(); WHOLE + 1]);
+    rows.index(32.);
+    rows.measure(1, 32., 32.);
+    assert!(rows.indexed);
+    let row = rows.extents[1];
+    assert!(row.known && row.fresh && row.seen);
+
+    rows.measure(2, 31., 32.);
+    assert!(!rows.indexed);
+    rows.index(33.);
+    assert_eq!(rows.extents[2].end, 33. + 32. + 31.);
+    rows.measure(3, 33., 33.);
+    assert!(rows.indexed);
 }
 
 #[test]
@@ -1046,8 +1064,8 @@ fn a_value_refresh_keeps_the_height_index_and_moves_follow_row_identity() {
         };
         rows.take(refresh((0..len).collect(), 1.));
         let mid = len / 2;
-        rows.measure(mid, 12.);
-        rows.measure(mid + 1, 24.);
+        rows.measure(mid, 12., ROW);
+        rows.measure(mid + 1, 24., ROW);
         rows.index(ROW);
         rows.held = Some(1);
         let before = rows.extents.clone();
