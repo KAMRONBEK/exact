@@ -38,6 +38,7 @@ pub type DirectAnswers = Arc<dyn Fn(&str, &[u8]) -> Option<exact_engine_api::Rep
 
 mod calls;
 pub(crate) mod clock;
+pub(crate) mod console;
 mod cookies;
 mod drag;
 mod emit;
@@ -534,6 +535,8 @@ pub struct TestResult {
     pub canvases: Vec<serde_json::Value>,
     /// The file with the last errors that the app itself printed.
     pub stderr: Option<String>,
+    /// What `app.ts` wrote to its console, if the test did not pass.
+    pub console: Vec<String>,
     pub(crate) watch: unarranged::Unarranged,
 }
 
@@ -751,7 +754,10 @@ fn run_case<T>(
             case.clock = Some(launch::wall_time(epoch + elapsed, zone)?);
         }
         if let Some(previous) = handle.take() {
+            // Closing an iterator can run app.ts. Keep only what the test steps wrote.
+            let console = std::mem::take(&mut faults.lock().console);
             close(previous)?;
+            faults.lock().console = console;
         }
         let started = app.start(dir.path(), mode, Some((case.clone(), setup)))?;
         let Started::New(session) = started else {
@@ -788,6 +794,10 @@ fn run_case<T>(
             }
         }
         result.failures.append(&mut table.errors);
+        let passed = result.failures.is_empty() && result.assertions.is_empty();
+        if result.unknown.is_some() || !passed {
+            result.console = table.console_report();
+        }
         result.hits = std::mem::take(&mut table.hits);
         result.carrier_asks = table.carrier_asks;
         table.active_step = test.span;

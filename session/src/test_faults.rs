@@ -696,6 +696,7 @@ impl DeferredReplies {
 pub(crate) struct Table {
     /// The date and zone that `app.ts` reads.
     pub clock: Option<exact_js_ibex::TestClock>,
+    pub console: crate::test_driver::console::Console,
     fetch: Prefixes,
     /// Each `defer fetch` or `defer call` that has held no reply. A reload drops its rule and
     /// keeps this.
@@ -1399,11 +1400,19 @@ fn secret_unmet(name: &str, span: Span) -> (Span, String) {
 pub(crate) struct KeptSecrets(pub(crate) Option<Faults>);
 
 impl KeptSecrets {
-    fn table(&self, name: &str) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
+    fn table(
+        &self,
+        name: &str,
+        write: Option<&str>,
+    ) -> Result<Option<std::sync::MutexGuard<'_, Table>>, String> {
         let Some(faults) = &self.0 else {
             return Ok(None);
         };
         let mut table = faults.lock();
+        // Check the report against the value even if the store refuses this write.
+        if let Some(value) = write {
+            table.secrets.disclosure.record(name, value);
+        }
         if table.secret_faults.remove(name).is_some() {
             return Err(format!("`fail secret {name:?}` failed this operation"));
         }
@@ -1413,7 +1422,15 @@ impl KeptSecrets {
 
 impl exact_service_secrets::SecretStore for KeptSecrets {
     fn read(&self, name: &str) -> Result<Option<String>, String> {
-        Ok(self.table(name)?.and_then(|t| t.secrets.read(name)))
+        let Some(mut table) = self.table(name, None)? else {
+            return Ok(None);
+        };
+        let value = table.secrets.read(name);
+        // The report looks for the newest values of a name, and a value in use is one of them.
+        if let Some(value) = &value {
+            table.secrets.disclosure.record(name, value);
+        }
+        Ok(value)
     }
 
     fn write(
@@ -1422,7 +1439,7 @@ impl exact_service_secrets::SecretStore for KeptSecrets {
         seen: Option<Option<&str>>,
         value: Option<&str>,
     ) -> Result<bool, String> {
-        let table = self.table(name)?;
+        let table = self.table(name, value)?;
         Ok(table.is_none_or(|mut t| t.secrets.write(name, seen, value)))
     }
 }

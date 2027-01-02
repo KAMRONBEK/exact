@@ -226,3 +226,100 @@ test "seeded":
     assert!(named, "{failure}");
     assert!(rows[1].2.is_empty(), "{rows:?}");
 }
+
+const TALKATIVE: &str = r#"component App:
+  mutation reply as shape string
+  action start(kind: string):
+    send reply = talk(kind)
+  view:
+    column:
+      button("Read", press=start("read"), testId="read")
+      button("Write", press=start("write"), testId="write")
+      button("Throw", press=start("throw"), testId="throw")
+      button("Renew", press=start("renew"), testId="renew")
+      text "Here" testId="here"
+"#;
+
+const TALKATIVE_SCRIPT: &str = r#"import { read, write } from "exact:secrets";
+export const grants = "secret.keep totp.entries";
+async function talk(kind) {
+  console.log("start", kind);
+  if (kind === "read") {
+    const token = await read("totp.entries");
+    console.log(token);
+    console.log({token});
+    if (token[0] === "[") console.log(JSON.parse(token)[0]);
+  }
+  const rounds = kind === "read" ? 0 : kind === "renew" ? 9 : 1;
+  for (let i = 0; i < rounds; i++) {
+    const entries = JSON.stringify([["private", kind, i].join("-")]);
+    if (kind !== "renew") console.log("before", entries);
+    await write("totp.entries", entries);
+    if (kind === "renew") console.log("after", entries);
+  }
+  if (kind === "throw") throw new Error("after the write");
+  return "done";
+}
+export { talk };
+"#;
+
+/// A line can come before the write that makes its text a secret, and the write can fail.
+#[test]
+fn a_report_shows_no_console_line_that_holds_a_secret() {
+    let steps = r#"  stored secret "totp.entries" "[\"private-seed\"]"
+"#;
+    let tests = ["read", "write", "throw", "renew"]
+        .map(|kind| {
+            format!("test \"{kind}\":\n{steps}  tap \"{kind}\"\n  expect text \"here\" == \"\"\n")
+        })
+        .concat();
+    let tests = format!(
+        r#"{tests}test "escaped":
+  stored secret "totp.entries" "private-\"a\\b"
+  tap "read"
+  expect text "here" == ""
+test "refused":
+  fail secret "totp.entries" as unavailable
+  tap "write"
+  expect text "here" == ""
+"#
+    );
+    let actor = r#","dataActor":{"scope":"session-reset","sources":["talk"]}"#;
+    for actor in ["", actor] {
+        let manifest = format!(r#"{{"app":{{"id":"dev.exact.notes","name":"Notes"}}{actor}}}"#);
+        let files = [
+            ("app.json", manifest.as_str()),
+            ("app.contract", TALKATIVE),
+            ("app.ts", TALKATIVE_SCRIPT),
+            ("app.test.contract", tests.as_str()),
+        ];
+        let outcome = super::script_http_tests::outcome_on(None, SECRETS, &files);
+        let rows = outcome.result["tests"].as_array().unwrap();
+        for (row, (kind, lines)) in rows.iter().zip([
+            ("read", 3),
+            ("write", 1),
+            ("throw", 1),
+            ("renew", 9),
+            ("read", 2),
+            ("write", 1),
+        ]) {
+            let withheld =
+                "[left out: a console line that holds part of the kept secret `totp.entries`]";
+            let mut expected = vec![format!("[log] start {kind}")];
+            expected.extend(std::iter::repeat_n(withheld.into(), lines));
+            assert_eq!(
+                row["console"],
+                serde_json::json!(expected),
+                "{actor}: {row}"
+            );
+        }
+        assert_eq!(rows.len(), 6, "{:?}", outcome.findings);
+        for shown in [
+            outcome.text.clone(),
+            outcome.result.to_string(),
+            format!("{:?}", outcome.findings),
+        ] {
+            assert!(!shown.contains("private-"), "{actor}: {shown}");
+        }
+    }
+}

@@ -947,3 +947,44 @@ export async function* dated() {
 "#;
     passes(dir.path(), suite);
 }
+
+/// Each call of an app with a stream of its own has an engine of its own.
+#[test]
+fn a_failed_test_reports_the_console_of_a_loop() {
+    let script = r#"import { packets } from "local/link";
+export async function* received(room: string) {
+  console.log("open", room);
+  for await (const packet of packets({ room })) {
+    console.log("got", packet.body.length);
+    yield { bytes: packet.body.length, last: packet.room };
+  }
+}
+export async function whole(room: string): Promise<number> {
+  console.warn("whole", room);
+  throw new Error("no");
+}
+export function label(): string {
+  return "plain";
+}
+"#;
+    let dir = app(PAGE, script, MODULE);
+    let suite = r#"test "Two packets":
+  answer events "packets" with [at 0 {"room":"birds","body":"AAEC"}, at 100 {"room":"birds","body":"Aw=="}]
+  clock +100
+  tap "count"
+  expect text "counted" == "3"
+"#;
+    if failures(dir.path(), suite, None).is_none() {
+        return;
+    }
+    let out = exact_cli::run(&["test".into()], dir.path());
+    assert_eq!(
+        out.result["tests"][0]["console"],
+        serde_json::json!([
+            "[log] open birds",
+            "[log] got 3",
+            "[log] got 1",
+            "[warn] whole birds"
+        ])
+    );
+}

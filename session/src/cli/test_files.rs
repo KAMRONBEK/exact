@@ -5,6 +5,7 @@ use crate::test_driver::{self, messages, CompileMode, SuitePlan, TestResult};
 use crate::Carrying;
 use contract::PortCompiled;
 use contract_syntax::{Step, TestDecl};
+use exact_service_secrets::disclosure::one_line;
 use std::collections::{BTreeMap, BTreeSet};
 
 const ENDING: &str = ".test.contract";
@@ -375,6 +376,7 @@ fn outcome(rows: Vec<Value>, text: String, findings: Vec<Diagnostic>) -> Outcome
     if rows.is_empty() {
         return Outcome::refused(findings);
     }
+    let text = text + &consoles(&rows);
     let mut result = Outcome::new(json!({ "tests": rows }), text);
     result.findings = findings;
     result
@@ -445,6 +447,30 @@ fn adapters(rows: &[Value]) -> String {
         .collect();
     let lines = named.iter().map(|name| format!("\nCanvas adapter: {name}"));
     lines.collect()
+}
+
+/// What `app.ts` wrote to its console in each test that did not pass, with control characters
+/// escaped for the terminal.
+fn consoles(rows: &[Value]) -> String {
+    let mut text = String::new();
+    for row in rows {
+        let Some(lines) = row["console"].as_array() else {
+            continue;
+        };
+        let file = one_line(row["file"].as_str().unwrap_or_default());
+        text.push('\n');
+        if let Some(platform) = row["platform"].as_str() {
+            text.push_str(&format!("{platform}: "));
+        }
+        let name = one_line(&row["name"].to_string());
+        text.push_str(&format!("Console of {name} in {file}:"));
+        for line in lines.iter().filter_map(Value::as_str) {
+            text.push_str("\n  ");
+            let parts: Vec<_> = line.split('\n').map(one_line).collect();
+            text.push_str(&parts.join("\n    "));
+        }
+    }
+    text
 }
 
 /// A refusal says that nothing ran, but another file or platform did.
@@ -602,6 +628,9 @@ fn report(
         if let Some(file) = result.stderr {
             row["stderr"] = json!(file);
         }
+        if !result.console.is_empty() {
+            row["console"] = json!(result.console);
+        }
         if !result.held_sends.is_empty() {
             row["held_sends"] = json!(result.held_sends);
         }
@@ -663,6 +692,15 @@ mod tests {
     fn places(outcome: &Outcome) -> Vec<(&str, usize)> {
         let ranges = outcome.findings.iter().map(|f| f.range.as_ref().unwrap());
         ranges.map(|r| (r.file.as_str(), r.line)).collect()
+    }
+
+    #[test]
+    fn a_console_heading_escapes_its_names() {
+        let row = json!({"file": "a\u{1b}[2J.test.contract", "name": "b\u{2028}c", "console": ["[log] hi"]});
+        assert_eq!(
+            consoles(&[row]),
+            "\nConsole of \"b\\u{2028}c\" in a\\u{1b}[2J.test.contract:\n  [log] hi"
+        );
     }
 
     #[test]

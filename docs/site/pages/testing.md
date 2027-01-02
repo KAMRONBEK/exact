@@ -1281,9 +1281,21 @@ error[verify.false] finding: A fact the app does not hold
   at        app.test.contract:7:3 (bytes 168..174)
 ```
 
+Use `console.log` in `app.ts` to see how a value changes during a test. When a step fails, the report shows the lines in order, even if a function threw or ran too long.
+
+```text
+1 tests, 1 failed
+Console of "Add one raises the count" in app.test.contract:
+  [log] adding {"count":2}
+```
+
+`console.info`, `console.warn` and `console.error` work too. A call keeps up to its first 64 KiB of output. A session actor gets 64 KiB per turn, so the limit resets when a module replies. The report shows the newest lines that fit in 64 KiB for the test. A test that passes shows no console. Neither does one that runs in a browser or on a device.
+
+Use made-up secrets in tests. The report checks each line against the last eight values of each [secret](typescript.md#keep-a-secret) that the test stored or the store was asked to keep, even if the write failed. It checks when the line arrives and again before showing it, in case a later write made the value a secret. A match replaces the line with a note naming the secret. The check looks for strings of 8 or more characters and their JSON-escaped forms, including string values and keys in JSON. It does not find shorter strings, numbers inside JSON or a value the app splits across calls or encodes another way.
+
 If a step names a test ID that no element on screen has, the message says why. It suggests the nearest test ID in the source for a misspelt one. For one the source has, it says that the element is not on screen at that step, so look for the state or reply that shows it.
 
-Add `--json` for each test's file, inputs, failures, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
+Add `--json` for each test's file, inputs, failures, console lines, injected replies and checkpoint. The [command reference](../../@main/cli/REFERENCE.md#test) has the full result schema.
 
 On Windows, run `exact test windows` in the app folder. Each test without `on` or with `windows` in its list opens a real window on a private desktop. Each test starts with fresh app storage. Install the [Windows build tools](platforms/windows.md#install-the-tools) and the matching Windows host source. Exact builds a test program for the app.
 
