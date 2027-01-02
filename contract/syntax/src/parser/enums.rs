@@ -318,10 +318,10 @@ impl Parser<'_> {
         let subject = Box::new(subject);
         Ok(match Self::match_cases(written, None, span)? {
             Cases::Option((var, some), none) => Expr::Match {
-                subject,
+                subject: subject.into(),
                 var,
-                some: Box::new(some),
-                none: Box::new(none),
+                some: crate::Part::new(some),
+                none: crate::Part::new(none),
                 span,
             },
             Cases::Listed(cases) => Expr::EnumMatch {

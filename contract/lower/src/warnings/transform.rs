@@ -640,12 +640,7 @@ fn read(value: &Expr, resolve: &impl Fn(&str) -> Option<Expr>) -> Option<Expr> {
         }
         Expr::Ternary(cond, a, b, _) => match read(cond, resolve)? {
             Expr::Bool(cond, _) => return read(if cond { a } else { b }, resolve),
-            cond => Expr::Ternary(
-                Box::new(cond),
-                Box::new(read(a, resolve)?),
-                Box::new(read(b, resolve)?),
-                span,
-            ),
+            cond => Expr::choice(cond, read(a, resolve)?, read(b, resolve)?, span),
         },
         Expr::Unary(op, value, _) => {
             let value = read(value, resolve)?;

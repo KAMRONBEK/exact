@@ -17,7 +17,7 @@ pub(crate) use stacks::normalize_stack_splits;
 mod visits;
 use super::{Component, Owner, SyntaxError};
 pub(super) use visits::{
-    optional_row_answer, restoration_errors, route_resource_lookup_expr, route_visits_expr,
+    restoration_errors, route_resource_lookup_expr, route_visits_expr, row_answer,
     shared_refreshes, visit_inputs, zero_expr_for_type,
 };
 
@@ -486,10 +486,10 @@ fn split_page_is(file: &File, routes: &RoutesDecl, row: &RouteDecl, span: Span) 
         visible = Expr::Binary(BinOp::And, Box::new(visible), Box::new(drawn), span);
     }
     Expr::Match {
-        subject: Box::new(call("at", vec![pages, Expr::Number(-1., span)])),
+        subject: crate::Part::new(call("at", vec![pages, Expr::Number(-1., span)])),
         var: "@page".into(),
-        some: Box::new(visible),
-        none: Box::new(Expr::Bool(false, span)),
+        some: crate::Part::new(visible),
+        none: crate::Part::new(Expr::Bool(false, span)),
         span,
     }
 }
@@ -914,9 +914,9 @@ fn detached(parent: &RouteDecl, stack: &Expr, span: Span) -> Expr {
         span,
     );
     let wrong = Expr::Match {
-        subject: Box::new(previous),
+        subject: crate::Part::new(previous),
         var: "@previous".into(),
-        some: Box::new(Expr::Binary(
+        some: crate::Part::new(Expr::Binary(
             BinOp::Ne,
             Box::new(Expr::Member(
                 Box::new(Expr::Ident("@previous".into(), span)),
@@ -926,7 +926,7 @@ fn detached(parent: &RouteDecl, stack: &Expr, span: Span) -> Expr {
             Box::new(Expr::Str(parent.name.clone(), span)),
             span,
         )),
-        none: Box::new(Expr::Bool(true, span)),
+        none: crate::Part::new(Expr::Bool(true, span)),
         span,
     };
     let first = Expr::Binary(
@@ -984,10 +984,10 @@ fn build_route_arms(
             );
             let at = |offset: f64| {
                 position(
-                    Expr::Ternary(
-                        Box::new(cond.clone()),
-                        Box::new(Expr::Number(offset + 1., span)),
-                        Box::new(Expr::Number(offset, span)),
+                    Expr::choice(
+                        cond.clone(),
+                        Expr::Number(offset + 1., span),
+                        Expr::Number(offset, span),
                         span,
                     ),
                     span,
@@ -1159,10 +1159,10 @@ fn decode_typed_route_value(
                 .unwrap_or(0.0);
             let parsed = Expr::Call("parseNumber".into(), vec![raw].into(), span);
             Expr::Match {
-                subject: Box::new(parsed),
+                subject: crate::Part::new(parsed),
                 var: "@n".into(),
-                some: Box::new(Expr::Ident("@n".into(), span)),
-                none: Box::new(Expr::Number(fallback, span)),
+                some: crate::Part::new(Expr::Ident("@n".into(), span)),
+                none: crate::Part::new(Expr::Number(fallback, span)),
                 span,
             }
         }
@@ -1186,12 +1186,7 @@ fn decode_typed_route_value(
         (_, "string") => {
             if let Some(def) = default_value.filter(|s| !s.is_empty()) {
                 let is_empty = Expr::Call("isEmpty".into(), vec![raw.clone()].into(), span);
-                return Expr::Ternary(
-                    Box::new(is_empty),
-                    Box::new(Expr::Str(def.to_owned(), span)),
-                    Box::new(raw),
-                    span,
-                );
+                return Expr::choice(is_empty, Expr::Str(def.to_owned(), span), raw, span);
             }
             raw
         }
@@ -1300,12 +1295,7 @@ fn route_component_args(
                 let mut allowed = vec![row];
                 allowed.extend(children.iter().copied().filter(|r| accepts(r)));
                 let allowed = visits_any(ROUTE_ENTRY_VAR, &allowed, span);
-                Expr::Ternary(
-                    Box::new(allowed),
-                    Box::new(raw),
-                    Box::new(Expr::Str(String::new(), span)),
-                    span,
-                )
+                Expr::choice(allowed, raw, Expr::Str(String::new(), span), span)
             } else {
                 raw
             };

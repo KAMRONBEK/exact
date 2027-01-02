@@ -468,13 +468,13 @@ fn choose(node: &Node, yes: Expr, no: Expr) -> Expr {
             span,
             ..
         } => Expr::Match {
-            subject: Box::new(subject.clone()),
+            subject: contract_syntax::Part::new(subject.clone()),
             var: var.clone(),
-            some: yes,
-            none: no,
+            some: yes.into(),
+            none: no.into(),
             span: *span,
         },
-        Node::When { cond, span, .. } => Expr::Ternary(Box::new(cond.clone()), yes, no, *span),
+        Node::When { cond, span, .. } => Expr::choice(cond.clone(), yes, no, *span),
         _ => unreachable!("only an `if` or a `match` is folded"),
     }
 }

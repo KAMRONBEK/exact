@@ -434,7 +434,7 @@ fn project(tree: &Expr, value_in: &dyn Fn(&str) -> Expr) -> Expr {
         (Expr::Str(x, _), Expr::Str(y, _)) if x == y => yes,
         (Expr::Number(x, _), Expr::Number(y, _)) if x == y => yes,
         (Expr::None(_), Expr::None(_)) => yes,
-        _ => Expr::Ternary(cond.clone(), Box::new(yes), Box::new(no), *span),
+        _ => Expr::choice(cond.clone(), yes, no, *span),
     }
 }
 

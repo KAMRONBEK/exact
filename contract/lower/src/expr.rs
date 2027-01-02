@@ -1211,7 +1211,7 @@ fn compile_ternary(
     let Expr::Ternary(c, a, b, _) = e else {
         unreachable!()
     };
-    if let Some(choice) = paths.filter(|p| p.starts_at(c)) {
+    if let Some(choice) = paths.filter(|p| p.starts_at(e)) {
         return l.emit_path(asm, choice, scope, locals, e.span());
     }
     compile(l, asm, c, scope, locals)?;

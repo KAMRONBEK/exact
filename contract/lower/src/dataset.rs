@@ -439,7 +439,7 @@ fn pan_switch(a: &Attr) -> Option<Attr> {
     let (yes, no) = if switch.off { (off, on) } else { (on, off) };
     Some(Attr {
         value: Expr::Ternary(
-            Box::new(switch.condition.clone()),
+            contract_syntax::Part::new(switch.condition.clone()),
             yes.into(),
             no.into(),
             a.span,

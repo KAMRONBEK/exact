@@ -113,12 +113,7 @@ fn radio_minimum(size: &Attr, attrs: &[Attr]) -> Result<Option<Attr>, LowerError
                 equals(arm, "extra-large"),
                 span,
             );
-            let minimum = Expr::Ternary(
-                Box::new(tall),
-                Box::new(height(48.)),
-                Box::new(height(0.)),
-                span,
-            );
+            let minimum = Expr::choice(tall, height(48.), height(0.), span);
             match binding {
                 Some(value) => Expr::Let {
                     name: "$radioSize".into(),
@@ -132,10 +127,10 @@ fn radio_minimum(size: &Attr, attrs: &[Attr]) -> Result<Option<Attr>, LowerError
         Ok(())
     })?;
     if !matches!(role.value, Expr::Str(..)) {
-        value = Expr::Ternary(
+        value = Expr::choice(
             equals(&role.value, "radio"),
-            Box::new(value),
-            Box::new(Expr::Number(0., role.span)),
+            value,
+            Expr::Number(0., role.span),
             role.span,
         );
     }

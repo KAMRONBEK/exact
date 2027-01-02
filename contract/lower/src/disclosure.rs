@@ -104,10 +104,10 @@ fn indicator(host: Option<&str>, open: &Expr, gap: f64, span: Span, instance: u3
             attr("color", word("-exact-tertiary-label"), span),
         ],
     });
-    let symbol = Expr::Ternary(
-        Box::new(open.clone()),
-        Box::new(word(&format!("symbol:{opened}"))),
-        Box::new(word(&format!("symbol:{closed}"))),
+    let symbol = Expr::choice(
+        open.clone(),
+        word(&format!("symbol:{opened}")),
+        word(&format!("symbol:{closed}")),
         span,
     );
     Node::Element {
@@ -213,7 +213,7 @@ impl Lowerer<'_> {
             let state = |now: &str, other: &str| {
                 let word = |s: &str| Box::new(Expr::Str(s.into(), toggle.span));
                 let open = Box::new(open.value.clone());
-                Box::new(Expr::Ternary(open, word(now), word(other), toggle.span))
+                Box::new(Expr::choice(open, word(now), word(other), toggle.span))
             };
             let field = |name: &str, value| Expr::NamedArg(name.into(), value, toggle.span);
             args.push(Expr::Call(
@@ -256,12 +256,7 @@ impl Lowerer<'_> {
                 }
             }
             let word = |s: &str| Box::new(Expr::Str(s.into(), span));
-            let shown = Expr::Ternary(
-                Box::new(open.value.clone()),
-                word("flex"),
-                word("none"),
-                span,
-            );
+            let shown = Expr::choice(open.value.clone(), word("flex"), word("none"), span);
             let content = children.split_off(1);
             children.push(Node::Element {
                 tag: "column".into(),

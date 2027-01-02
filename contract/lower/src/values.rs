@@ -67,10 +67,10 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
             format!("`glassGroup` takes a spacing in points or `\"auto\"`; given `\"{s}\"`"),
             *span,
         ),
-        Expr::Ternary(c, a, b, span) => Ok(Expr::Ternary(
+        Expr::Ternary(c, a, b, span) => Ok(Expr::choice(
             c.clone(),
-            Box::new(glass_group(a)?),
-            Box::new(glass_group(b)?),
+            glass_group(a)?,
+            glass_group(b)?,
             *span,
         )),
         Expr::Match {
@@ -82,8 +82,8 @@ pub(crate) fn glass_group(e: &Expr) -> Result<Expr, LowerError> {
         } => Ok(Expr::Match {
             subject: subject.clone(),
             var: var.clone(),
-            some: Box::new(glass_group(some)?),
-            none: Box::new(glass_group(none)?),
+            some: contract_syntax::Part::new(glass_group(some)?),
+            none: contract_syntax::Part::new(glass_group(none)?),
             span: *span,
         }),
         // A shared derive's `let`: its value rewritten only when it is a
@@ -524,7 +524,7 @@ pub(super) fn safe_area_ignore(value: &Expr) -> Result<(Expr, bool), LowerError>
             let (yes, align_yes) = safe_area_ignore(yes)?;
             let (no, align_no) = safe_area_ignore(no)?;
             Ok((
-                Expr::Ternary(condition.clone(), Box::new(yes), Box::new(no), *span),
+                Expr::choice(condition.clone(), yes, no, *span),
                 align_yes || align_no,
             ))
         }

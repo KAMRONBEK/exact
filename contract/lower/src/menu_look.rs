@@ -177,7 +177,7 @@ impl Lowerer<'_> {
 /// `text "✓"`, which keeps its room while it does not show.
 fn mark(shown: Expr, span: Span, instance: u32) -> Node {
     let shade = |opacity| Box::new(Expr::Number(opacity, span));
-    let opacity = Expr::Ternary(Box::new(shown), shade(1.), shade(0.), span);
+    let opacity = Expr::choice(shown, shade(1.), shade(0.), span);
     let rows = vec![
         ("aria-hidden", Expr::Bool(true, span)),
         ("opacity", opacity),

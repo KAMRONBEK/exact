@@ -35,18 +35,16 @@ fn appearance_choices<'a>(
                 result = result.union(appearance_choices(&arm.body, bindings));
             }
         }
-        Expr::Let {
-            name,
-            value: input,
-            body,
-            ..
-        }
-        | Expr::Match {
-            var: name,
-            subject: input,
-            some: body,
-            ..
-        } => {
+        Expr::Let { .. } | Expr::Match { .. } => {
+            let (name, input, body): (_, &Expr, &Expr) = match value {
+                Expr::Let {
+                    name, value, body, ..
+                } => (name, value, body),
+                Expr::Match {
+                    var, subject, some, ..
+                } => (var, subject, some),
+                _ => unreachable!("the two forms that bind a name"),
+            };
             let bound = appearance_choices(input, bindings);
             bindings.push((name, bound));
             result = appearance_choices(body, bindings);

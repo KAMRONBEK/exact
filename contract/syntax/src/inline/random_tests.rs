@@ -41,22 +41,22 @@ fn expr(rng: &mut Rng, depth: u32) -> Expr {
             Box::new(expr(rng, depth - 1)),
             s,
         ),
-        6 => Expr::Ternary(
-            Box::new(Expr::Binary(
+        6 => Expr::choice(
+            Expr::Binary(
                 BinOp::Eq,
                 Box::new(expr(rng, depth - 1)),
                 Box::new(expr(rng, depth - 1)),
                 s,
-            )),
-            Box::new(expr(rng, depth - 1)),
-            Box::new(expr(rng, depth - 1)),
+            ),
+            expr(rng, depth - 1),
+            expr(rng, depth - 1),
             s,
         ),
         _ => Expr::Match {
-            subject: Box::new(expr(rng, depth - 1)),
+            subject: crate::Part::new(expr(rng, depth - 1)),
             var: rng.name(),
-            some: Box::new(expr(rng, depth - 1)),
-            none: Box::new(expr(rng, depth - 1)),
+            some: crate::Part::new(expr(rng, depth - 1)),
+            none: crate::Part::new(expr(rng, depth - 1)),
             span: s,
         },
     }

@@ -1050,12 +1050,7 @@ impl Lowerer<'_> {
             Expr::Template(parts, first.span)
         };
         let value = match rm_ternary {
-            Some((cond, yes, sp)) => Expr::Ternary(
-                Box::new(cond.clone()),
-                Box::new(yes.clone()),
-                Box::new(value),
-                sp,
-            ),
+            Some((cond, yes, sp)) => Expr::choice(cond.clone(), yes.clone(), value, sp),
             None => value,
         };
         let mut out: Vec<Attr> = attrs
@@ -1086,10 +1081,10 @@ fn undeclared(attr: &str, name: &str, span: Span) -> LowerError {
 fn unset_as(value: &Expr, initial: &str) -> Expr {
     match value {
         Expr::None(span) => Expr::Str(initial.to_string(), *span),
-        Expr::Ternary(cond, yes, no, span) => Expr::Ternary(
+        Expr::Ternary(cond, yes, no, span) => Expr::choice(
             cond.clone(),
-            Box::new(unset_as(yes, initial)),
-            Box::new(unset_as(no, initial)),
+            unset_as(yes, initial),
+            unset_as(no, initial),
             *span,
         ),
         other => other.clone(),

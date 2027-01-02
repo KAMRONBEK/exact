@@ -217,7 +217,7 @@ fn list(value: &Expr, lists: &mut Choices, allow_tilt: bool) -> Result<Expr, Str
         }
         Expr::None(span) => Expr::None(*span),
         Expr::Ternary(cond, yes, no, span) => {
-            Expr::Ternary(cond.clone(), arm(yes)?, arm(no)?, *span)
+            Expr::choice(cond.clone(), arm(yes)?, arm(no)?, *span)
         }
         Expr::Match {
             subject,
@@ -228,8 +228,8 @@ fn list(value: &Expr, lists: &mut Choices, allow_tilt: bool) -> Result<Expr, Str
         } => Expr::Match {
             subject: subject.clone(),
             var: var.clone(),
-            some: arm(some)?,
-            none: arm(none)?,
+            some: arm(some)?.into(),
+            none: arm(none)?.into(),
             span: *span,
         },
         Expr::Let {
@@ -365,7 +365,7 @@ fn split(value: &Expr) -> Result<[Expr; 3], String> {
         Expr::None(span) => Ok([Expr::None(*span), Expr::None(*span), Expr::None(*span)]),
         Expr::Ternary(cond, yes, no, span) => {
             Ok(choices(split(yes)?, split(no)?, *span, |a, b| {
-                Expr::Ternary(cond.clone(), a, b, *span)
+                Expr::choice(cond.clone(), a, b, *span)
             }))
         }
         Expr::Match {
@@ -378,8 +378,8 @@ fn split(value: &Expr) -> Result<[Expr; 3], String> {
             Expr::Match {
                 subject: subject.clone(),
                 var: var.clone(),
-                some,
-                none,
+                some: some.into(),
+                none: none.into(),
                 span: *span,
             }
         })),

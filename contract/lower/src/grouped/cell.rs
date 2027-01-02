@@ -264,7 +264,7 @@ fn without_box(
                 if yes == no {
                     yes
                 } else {
-                    Expr::Ternary(cond.clone(), Box::new(yes), Box::new(no), *span)
+                    Expr::choice(cond.clone(), yes, no, *span)
                 }
             }
             Expr::Number(..) | Expr::Str(..) | Expr::Bool(..) | Expr::Some(..) => {
@@ -312,10 +312,10 @@ pub(super) fn spacing(
         let span = padding.span();
         match padding {
             Expr::None(_) => super::mv(fallback, span),
-            Expr::Ternary(cond, yes, no, _) => Expr::Ternary(
+            Expr::Ternary(cond, yes, no, _) => Expr::choice(
                 cond.clone(),
-                Box::new(minimum(yes, fallback)),
-                Box::new(minimum(no, fallback)),
+                minimum(yes, fallback),
+                minimum(no, fallback),
                 span,
             ),
             _ => super::mv("cell-min-height", span),

@@ -42,10 +42,10 @@ impl Shapes {
         for subject in subjects.into_iter().rev() {
             let span = subject.span();
             read = Box::new(Expr::Match {
-                subject,
+                subject: subject.into(),
                 var: Expr::OPT_BINDER.into(),
-                some: read,
-                none: Box::new(Expr::None(span)),
+                some: read.into(),
+                none: contract_syntax::Part::new(Expr::None(span)),
                 span,
             });
         }

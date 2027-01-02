@@ -274,7 +274,8 @@ impl<'a> Answer<'a> {
                 let within = under(scope, self.tests(cond, scope));
                 self.read(a, &within).or_else(|| self.read(b, &within))
             }
-            Expr::Match { subject, .. } | Expr::EnumMatch { subject, .. } => {
+            Expr::Match { .. } | Expr::EnumMatch { .. } => {
+                let (subject, _) = e.scoped_operands().next()?;
                 let value = self.value(subject, scope);
                 let within = under(scope, value.tests | self.tests(e, scope) & CURRENT);
                 e.scoped_operands().skip(1).find_map(|(arm, binds)| {

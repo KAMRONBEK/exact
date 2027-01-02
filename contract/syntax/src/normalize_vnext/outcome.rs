@@ -356,10 +356,10 @@ fn rewrite_outcome_expr(e: &mut Expr, ctx: &mut OutcomeCtx) {
                                 ctx.used_gates.insert(name.clone());
                             }
                             let ready = resource_ok_cond(&ctx.request(&name), gate.as_ref(), nspan);
-                            *e = Expr::Ternary(
-                                Box::new(ready),
-                                Box::new(Expr::Some(Box::new(Expr::Ident(name, nspan)), sp)),
-                                Box::new(Expr::None(sp)),
+                            *e = Expr::choice(
+                                ready,
+                                Expr::Some(Box::new(Expr::Ident(name, nspan)), sp),
+                                Expr::None(sp),
                                 sp,
                             );
                             return;
@@ -585,10 +585,10 @@ fn lower_resource_outcome_is(
 
 fn lower_mutation_outcome_is(name: &str, variant: OutcomeVariant, nspan: Span, sp: Span) -> Expr {
     let is_some = Expr::Match {
-        subject: Box::new(Expr::Ident(name.into(), nspan)),
+        subject: crate::Part::new(Expr::Ident(name.into(), nspan)),
         var: "__v".into(),
-        some: Box::new(Expr::Bool(true, sp)),
-        none: Box::new(Expr::Bool(false, sp)),
+        some: crate::Part::new(Expr::Bool(true, sp)),
+        none: crate::Part::new(Expr::Bool(false, sp)),
         span: sp,
     };
     let not_pend = Expr::Unary(

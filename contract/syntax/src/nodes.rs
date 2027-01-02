@@ -171,3 +171,83 @@ impl<T: std::fmt::Debug + 'static> std::fmt::Debug for Shared<T> {
         (**self).fmt(f)
     }
 }
+
+/// A part of a choice. Every read of an argument that is a choice can hold it without a copy of
+/// what is below, and it reads and changes like a [`Box`].
+#[derive(Clone)]
+pub struct Part(Arc<Expr>);
+
+impl Part {
+    /// Hold `value`.
+    pub fn new(value: Expr) -> Self {
+        Self(Arc::new(value))
+    }
+
+    /// The expression, without a copy if no other place holds it.
+    pub fn into_inner(self) -> Expr {
+        Arc::unwrap_or_clone(self.0)
+    }
+}
+
+impl Deref for Part {
+    type Target = Expr;
+
+    #[inline]
+    fn deref(&self) -> &Expr {
+        &self.0
+    }
+}
+
+impl DerefMut for Part {
+    fn deref_mut(&mut self) -> &mut Expr {
+        Arc::make_mut(&mut self.0)
+    }
+}
+
+impl AsRef<Expr> for Part {
+    fn as_ref(&self) -> &Expr {
+        &self.0
+    }
+}
+
+impl From<Expr> for Part {
+    fn from(value: Expr) -> Self {
+        Self::new(value)
+    }
+}
+
+impl From<Box<Expr>> for Part {
+    fn from(value: Box<Expr>) -> Self {
+        Self::new(*value)
+    }
+}
+
+impl From<Part> for Box<Expr> {
+    fn from(value: Part) -> Self {
+        Self::new(value.into_inner())
+    }
+}
+
+impl Expr {
+    /// `cond ? yes : no`.
+    pub fn choice(
+        cond: impl Into<Part>,
+        yes: impl Into<Part>,
+        no: impl Into<Part>,
+        span: crate::Span,
+    ) -> Self {
+        Self::Ternary(cond.into(), yes.into(), no.into(), span)
+    }
+}
+
+impl PartialEq for Part {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0) || self.0 == other.0
+    }
+}
+
+impl std::fmt::Debug for Part {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        (**self).fmt(f)
+    }
+}

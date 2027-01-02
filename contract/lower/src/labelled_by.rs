@@ -680,12 +680,7 @@ pub(super) fn fallback(value: Expr, other: Expr) -> Expr {
     Expr::Let {
         name,
         value: Box::new(value),
-        body: Box::new(Expr::Ternary(
-            Box::new(empty),
-            Box::new(other),
-            Box::new(title),
-            span,
-        )),
+        body: Box::new(Expr::choice(empty, other, title, span)),
         span,
     }
 }
@@ -697,9 +692,7 @@ fn flat(e: &Expr) -> Expr {
             s.split_ascii_whitespace().collect::<Vec<_>>().join(" "),
             span,
         ),
-        Expr::Ternary(test, a, b, _) => {
-            Expr::Ternary(test.clone(), Box::new(flat(a)), Box::new(flat(b)), span)
-        }
+        Expr::Ternary(test, a, b, _) => Expr::choice(test.clone(), flat(a), flat(b), span),
         _ => words(as_string_expr(e, span), span),
     }
 }
@@ -815,12 +808,9 @@ fn collect_label<'a>(
         let own = match (own, visibility) {
             (None, _) | (_, A11yVisibility::Hidden) => continue,
             (Some(text), A11yVisibility::Visible) => text,
-            (Some(text), A11yVisibility::Conditional(shown)) => Expr::Ternary(
-                Box::new(shown),
-                Box::new(text),
-                Box::new(Expr::Str(String::new(), span)),
-                span,
-            ),
+            (Some(text), A11yVisibility::Conditional(shown)) => {
+                Expr::choice(shown, text, Expr::Str(String::new(), span), span)
+            }
         };
         *title = Some(match title.take() {
             Some(first) => join_two(first, own, " ", span),

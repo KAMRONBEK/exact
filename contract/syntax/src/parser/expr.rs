@@ -185,7 +185,7 @@ impl Parser<'_> {
         let b = self.expr()?;
         let span = cond.span();
         self.built(below.max(self.last), span)?;
-        let mut expr = Expr::Ternary(Box::new(cond), Box::new(a), Box::new(b), span);
+        let mut expr = Expr::choice(cond, a, b, span);
         self.record_expression(start, &mut expr);
         self.finish(mark, crate::cst::SyntaxKind::TernaryExpr);
         Ok(expr)

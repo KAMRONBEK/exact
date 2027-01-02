@@ -290,7 +290,7 @@ fn menu_action(menu: &[SwipeButton], id: &str, at: Span) -> Result<Node, LowerEr
                 let role = |value: &str| Box::new(Expr::Str(value.into(), at));
                 implied(
                     name,
-                    Expr::Ternary(Box::new(condition.clone()), role(danger), role(normal), at),
+                    Expr::choice(condition.clone(), role(danger), role(normal), at),
                     at,
                 )
             }
@@ -977,7 +977,7 @@ fn shown(value: &Expr) -> Expr {
             _ => {
                 let hidden =
                     Expr::Binary(BinOp::Eq, value.clone().into(), text("none"), value.span());
-                Expr::Ternary(hidden.into(), text("none"), text("flex"), value.span())
+                Expr::choice(hidden, text("none"), text("flex"), value.span())
             }
         }
     })

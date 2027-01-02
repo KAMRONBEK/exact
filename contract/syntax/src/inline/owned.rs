@@ -103,12 +103,7 @@ pub(super) fn inline_each(
         };
         let mut items = with_lets(items, &ctx.lets);
         if let Some(Some(shown)) = mount {
-            items = Expr::Ternary(
-                Box::new(shown),
-                Box::new(items),
-                Box::new(Expr::List(Default::default(), *span)),
-                *span,
-            );
+            items = Expr::choice(shown, items, Expr::List(Default::default(), *span), *span);
         }
         ctx.row = Some(Box::new(Row {
             each: ResourceEach {
@@ -234,26 +229,8 @@ impl Row {
         span: crate::Span,
     ) -> Expr {
         let index = self.index.get_or_insert_with(|| "@rowIndex".into());
-        if matches!(shape, crate::TypeExpr::Option(..)) {
-            let index = Expr::Ident(index.clone(), span);
-            return super::routes::optional_row_answer(name, index, shape, span);
-        }
-        let at = Expr::Call(
-            "at".into(),
-            vec![
-                Expr::Ident(name.into(), span),
-                Expr::Ident(index.clone(), span),
-            ]
-            .into(),
-            span,
-        );
-        Expr::Match {
-            subject: Box::new(at),
-            var: "@answer".into(),
-            some: Box::new(Expr::Ident("@answer".into(), span)),
-            none: Box::new(fallback),
-            span,
-        }
+        let index = Expr::Ident(index.clone(), span);
+        super::routes::row_answer(name, index, shape, fallback, span)
     }
 }
 

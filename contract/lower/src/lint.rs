@@ -561,12 +561,7 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
             known_arms(yes, names, budget),
             known_arms(no, names, budget),
         ) {
-            (Some(yes), Some(no)) => Some(Expr::Ternary(
-                cond.clone(),
-                Box::new(yes),
-                Box::new(no),
-                *span,
-            )),
+            (Some(yes), Some(no)) => Some(Expr::choice(cond.clone(), yes, no, *span)),
             (one, other) => one.or(other),
         },
         Expr::Match {
@@ -582,8 +577,8 @@ fn known_arms(v: &Expr, names: &Substituted, budget: &mut usize) -> Option<Expr>
             (Some(some), Some(none)) => Some(Expr::Match {
                 subject: subject.clone(),
                 var: var.clone(),
-                some: Box::new(some),
-                none: Box::new(none),
+                some: contract_syntax::Part::new(some),
+                none: contract_syntax::Part::new(none),
                 span: *span,
             }),
             (one, other) => one.or(other),

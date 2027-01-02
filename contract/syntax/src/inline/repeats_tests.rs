@@ -495,6 +495,151 @@ component Control(value: {ty}):
     }
 }
 
+/// A region below an element must not keep the lists above it apart: an app with a condition in
+/// each of its cards would hold its whole view twice while the compiler chooses shared bodies.
+#[test]
+fn a_selection_reads_every_kind_of_region_from_the_checked_view() {
+    use crate::Node;
+    for region in [
+        "if on:\n          text label\n        else:\n          text \"off\"",
+        "if on:\n          if label == \"a\":\n            text label",
+        "for n in rows key=n:\n          text n",
+        "match pick:\n          case some(n):\n            text n\n          case none:\n            text \"none\"",
+        "match mark:\n          case New:\n            text label\n          case Old:\n            text \"old\"",
+        "@header:\n          text label",
+        "column role=\"tabpanel\":\n          text label",
+        "with style(color=\"red\"):\n          text label",
+        "let twice = label + label\n        text twice",
+        "Frame():\n          if on:\n            text label",
+    ] {
+        let source = format!(
+            r#"enum Mark = New | Old
+component App:
+  view:
+    column navigationKey="tabs":
+      Card(label="a")
+      Badge()
+component Card(label: string):
+  state on = false
+  state rows = ["x"]
+  state mark = Mark.New
+  state pick: string? = none
+  view:
+    column role="group":
+      row:
+        {region}
+component Frame:
+  slot
+  view:
+    column:
+      children
+component Badge:
+  view:
+    text "Badge"
+"#
+        );
+        let file = crate::parse(&source).unwrap_or_else(|e| panic!("{region}: {e:?}"));
+        let (checked, errors) = expand_checked(&file, true);
+        assert!(errors.is_empty(), "{region}: {errors:?}");
+        let keep = BTreeSet::from(["Badge".to_owned()]);
+        let select = |ex| super::expand_selective_sites(&file, &keep, None, true, ex);
+        let selected = select(&checked);
+        let group = |ex: &Expanded| {
+            let found = Node::walk(&ex.root.view).find_map(|node| match node {
+                Node::Element { attrs, children, .. } if attrs.iter().any(|a| a.name == "role") => {
+                    Some(children.as_ptr())
+                }
+                _ => None,
+            });
+            found.expect("the card")
+        };
+        assert_eq!(group(&selected.0), group(&checked), "{region}");
+        let mut empty = checked.clone();
+        empty.root.view.clear();
+        assert_eq!(select(&empty), selected, "{region}");
+    }
+}
+
+#[test]
+fn a_selection_reuses_the_fill_of_a_retained_call() {
+    let source = r#"component App:
+  view:
+    column:
+      Frame():
+        text "First"
+      Frame():
+        text "Second"
+component Frame:
+  slot
+  view:
+    row:
+      children
+"#;
+    let file = crate::parse(source).unwrap();
+    let keep = BTreeSet::from(["Frame".to_owned()]);
+    let (checked, errors) = expand_checked_selective(&file, true, &keep, true);
+    assert!(errors.is_empty(), "{errors:?}");
+    let (selected, _, errors) = super::expand_selective_sites(&file, &keep, None, true, &checked);
+    assert!(errors.is_empty(), "{errors:?}");
+    // The first call also shows the body for the checks. Only the second fill agrees.
+    let second = |ex: &Expanded| {
+        let crate::Node::Use { children, .. } = ex.root.view[0].children().nth(1).unwrap() else {
+            panic!("expected a retained Frame");
+        };
+        assert_eq!(children.len(), 1);
+        children.as_ptr()
+    };
+    assert_eq!(second(&checked), second(&selected));
+}
+
+/// Three reads in each of two calls should still hold just one copy of each part.
+#[test]
+fn every_read_of_an_argument_shares_the_parts_of_its_choice() {
+    use crate::{Expr, Node};
+    for tone in [
+        r#"step == 0 ? "new" : step == 1 ? "open" : "done""#,
+        r#"label ?? "new""#,
+    ] {
+        let source = format!(
+            r#"component App:
+  state step = 0
+  state label: string? = none
+  view:
+    column:
+      Outer(tone=({tone}))
+component Outer(tone: string):
+  view:
+    column:
+      Inner(tone=tone)
+      Inner(tone=tone)
+component Inner(tone: string):
+  view:
+    column padding=(tone == "open" ? 8 : 12) gap=(tone == "done" ? 0 : 4):
+      text tone
+"#
+        );
+        for (view, errors) in expand(&source) {
+            assert!(errors.is_empty(), "{errors:?}");
+            let reads: Vec<_> = Node::walk(&view.root.view)
+                .flat_map(Node::exprs)
+                .flat_map(Expr::walk)
+                .filter_map(|e| match e {
+                    Expr::Ternary(a, b, c, _) if matches!(b.as_ref(), Expr::Str(word, _) if word == "new") => {
+                        Some([a, b, c])
+                    }
+                    Expr::Match {
+                        subject, some, none, ..
+                    } => Some([subject, some, none]),
+                    _ => None,
+                })
+                .map(|parts| parts.map(|part| std::ptr::from_ref(part.as_ref())))
+                .collect();
+            assert_eq!(reads.len(), 6, "{tone}");
+            assert_eq!(BTreeSet::from_iter(reads).len(), 1, "{tone}");
+        }
+    }
+}
+
 #[test]
 fn a_settled_wrapper_keeps_the_owner_but_only_one_copy_of_state() {
     for (view, errors) in expand(&page("      Two(a=false)\n        Count()\n")) {

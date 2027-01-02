@@ -70,12 +70,7 @@ impl crate::Lowerer<'_> {
                     Box::new(Expr::Str("heading".into(), span)),
                     span,
                 );
-                Expr::Ternary(
-                    Box::new(active),
-                    Box::new(value),
-                    Box::new(Expr::None(span)),
-                    span,
-                )
+                Expr::choice(active, value, Expr::None(span), span)
             }
             _ => value,
         };
@@ -114,12 +109,9 @@ impl crate::Lowerer<'_> {
             Some(match e {
                 Expr::Number(n, _) => f(*n),
                 Expr::Str(v, _) => f(v.trim().parse().ok()?),
-                Expr::Ternary(c, yes, no, span) => Expr::Ternary(
-                    c.clone(),
-                    Box::new(leaves(yes, f)?),
-                    Box::new(leaves(no, f)?),
-                    *span,
-                ),
+                Expr::Ternary(c, yes, no, span) => {
+                    Expr::choice(c.clone(), leaves(yes, f)?, leaves(no, f)?, *span)
+                }
                 _ => return None,
             })
         }
@@ -156,7 +148,7 @@ impl crate::Lowerer<'_> {
                 Expr::None(_) => Expr::Bool(true, span),
                 Expr::Ternary(cond, yes, no, tspan) => match (font_absent(yes), font_absent(no)) {
                     (Expr::Bool(a, _), Expr::Bool(b, _)) if a == b => Expr::Bool(a, span),
-                    (yes, no) => Expr::Ternary(cond.clone(), Box::new(yes), Box::new(no), *tspan),
+                    (yes, no) => Expr::choice(cond.clone(), yes, no, *tspan),
                 },
                 Expr::Match {
                     subject,
@@ -169,8 +161,8 @@ impl crate::Lowerer<'_> {
                     (some, none) => Expr::Match {
                         subject: subject.clone(),
                         var: var.clone(),
-                        some: Box::new(some),
-                        none: Box::new(none),
+                        some: contract_syntax::Part::new(some),
+                        none: contract_syntax::Part::new(none),
                         span: *mspan,
                     },
                 },
@@ -196,12 +188,7 @@ impl crate::Lowerer<'_> {
                 weight = match font_absent(&font.value) {
                     Expr::Bool(false, _) => Expr::None(span),
                     Expr::Bool(true, _) => weight,
-                    absent => Expr::Ternary(
-                        Box::new(absent),
-                        Box::new(weight),
-                        Box::new(Expr::None(span)),
-                        span,
-                    ),
+                    absent => Expr::choice(absent, weight, Expr::None(span), span),
                 };
             }
         }

@@ -48,9 +48,7 @@ pub(crate) fn margins_said(attrs: &[Attr]) -> bool {
 /// wide as the card stays in it.
 fn widest(inset: &Expr) -> Expr {
     match inset {
-        Expr::Ternary(c, a, b, span) => {
-            Expr::Ternary(c.clone(), Box::new(widest(a)), Box::new(widest(b)), *span)
-        }
+        Expr::Ternary(c, a, b, span) => Expr::choice(c.clone(), widest(a), widest(b), *span),
         Expr::Str(v, span) => {
             // A destructive row's inset is its push button's padding on the
             // Mac (`grouped-button-padding-start`), and its widest that.

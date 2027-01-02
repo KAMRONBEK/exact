@@ -90,9 +90,7 @@ fn a_written_values_type_is_the_compilers() {
     use contract_types::Ty;
     let s = |t: &str| Expr::Str(t.into(), Span::default());
     let n = |v: f64| Expr::Number(v, Span::default());
-    let c = |a: Expr, b: Expr| {
-        Expr::Ternary(Box::new(s("c")), Box::new(a), Box::new(b), Span::default())
-    };
+    let c = |a: Expr, b: Expr| Expr::choice(s("c"), a, b, Span::default());
     assert_eq!(literal_ty(&n(1.0)), Ty::Number);
     assert_eq!(literal_ty(&c(s("8px"), s("auto"))), Ty::String);
     assert_eq!(literal_ty(&c(c(n(8.0), s("auto")), s("auto"))), Ty::String);

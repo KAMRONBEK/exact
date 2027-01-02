@@ -576,12 +576,7 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             if let Some(yes) = settled.flatten() {
                 return subst_expr(if yes { b } else { c }, s);
             }
-            Expr::Ternary(
-                Box::new(cond),
-                Box::new(subst_expr(b, s)),
-                Box::new(subst_expr(c, s)),
-                *span,
-            )
+            Expr::choice(cond, subst_expr(b, s), subst_expr(c, s), *span)
         }
         Expr::Match {
             subject,
@@ -590,10 +585,10 @@ pub(super) fn subst_expr<T: SubstitutionValue>(e: &Expr, s: &mut Subst<'_, T>) -
             none,
             span,
         } => {
-            let subject = Box::new(subst_expr(subject, s));
-            let none = Box::new(subst_expr(none, s));
+            let subject = crate::Part::new(subst_expr(subject, s));
+            let none = crate::Part::new(subst_expr(none, s));
             let var = s.enter(var, &|name| occurs(some, name));
-            let some = Box::new(subst_expr(some, s));
+            let some = crate::Part::new(subst_expr(some, s));
             s.leave();
             Expr::Match {
                 subject,

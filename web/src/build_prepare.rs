@@ -194,12 +194,19 @@ pub(crate) fn prepare_for(
     };
     let publishes = !options.development && !census.check_only;
     let full = original.as_deref().or_else(|| source.1.unpruned());
-    let large = !check_only && full.unwrap_or(source).0.nodes.len() > LARGE_PLAN;
-    if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
-        // Checking the omitted arms can itself project the entire site.
+    let large = !census.unpublished && census.large_plan(full.unwrap_or(source).0.nodes.len());
+    #[cfg(test)]
+    let record = |step| census.publication_work.preparation.borrow_mut().push(step);
+    let release = || {
         if large {
             exact_op::memory::release();
+            #[cfg(test)]
+            record("release");
         }
+    };
+    if let Some(unpruned) = full.or_else(|| publishes.then(settles)?) {
+        // Checking the omitted arms can itself project the entire site.
+        release();
         let outer_fit = census.embed.is_some();
         let jobs = census.jobs.clone();
         let assets = census.asset_cache.clone();
@@ -234,6 +241,8 @@ pub(crate) fn prepare_for(
                 || plan.derives.iter().any(|d| d.owner.is_some()));
         let findings = (may_retry || jobs.progress || jobs.listen.is_some())
             .then(|| Findings::new(&jobs, may_retry));
+        #[cfg(test)]
+        record("check");
         let (checked, first) = check(unpruned, findings);
         if let Err(errors) = checked {
             if !may_retry {
@@ -270,15 +279,15 @@ pub(crate) fn prepare_for(
         *installed = None;
     }
     drop(original);
+    release();
     if !check_only {
-        if large {
-            exact_op::memory::release();
-        }
         publication_memory(source.0.nodes.len(), kept);
     }
     if !census.unpublished && (census.jobs.progress || census.jobs.listen.is_some()) {
         census.findings = std::sync::Arc::new(Findings::new(&census.jobs, false));
     }
+    #[cfg(test)]
+    record("prepare");
     let mut prepared = prepare_plan(
         options,
         census,

@@ -160,12 +160,7 @@ pub(super) fn section(
             let Some(shown) = shown else {
                 return m(side, if count == 1 { with } else { without }, span);
             };
-            let value = Expr::Ternary(
-                Box::new(shown),
-                Box::new(mv(with, span)),
-                Box::new(mv(without, span)),
-                span,
-            );
+            let value = Expr::choice(shown, mv(with, span), mv(without, span), span);
             attr(side, value, span)
         };
         let header_shown = if header.is_some() && !fixed_top {

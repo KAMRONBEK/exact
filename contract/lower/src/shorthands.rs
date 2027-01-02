@@ -91,10 +91,10 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
             let i = if name == "text-box-edge" { 1 } else { index };
             Ok(Expr::Str(text_box(name, text, *span)?[i].clone(), *span))
         }
-        Expr::Ternary(cond, yes, no, span) => Ok(Expr::Ternary(
+        Expr::Ternary(cond, yes, no, span) => Ok(Expr::choice(
             cond.clone(),
-            Box::new(component(yes, name, index)?),
-            Box::new(component(no, name, index)?),
+            component(yes, name, index)?,
+            component(no, name, index)?,
             *span,
         )),
         Expr::Match {
@@ -106,8 +106,8 @@ pub(crate) fn component(value: &Expr, name: &str, index: usize) -> Result<Expr, 
         } => Ok(Expr::Match {
             subject: subject.clone(),
             var: var.clone(),
-            some: Box::new(component(some, name, index)?),
-            none: Box::new(component(none, name, index)?),
+            some: contract_syntax::Part::new(component(some, name, index)?),
+            none: contract_syntax::Part::new(component(none, name, index)?),
             span: *span,
         }),
         Expr::Let {
@@ -1345,12 +1345,9 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
                 },
                 _ => e.clone(),
             },
-            Expr::Ternary(c, yes, no, span) => Expr::Ternary(
-                c.clone(),
-                Box::new(side(yes, i)),
-                Box::new(side(no, i)),
-                *span,
-            ),
+            Expr::Ternary(c, yes, no, span) => {
+                Expr::choice(c.clone(), side(yes, i), side(no, i), *span)
+            }
             Expr::Match {
                 subject,
                 var,
@@ -1360,8 +1357,8 @@ pub(crate) fn sides(name: &str, value: &Expr) -> Result<Option<Vec<Expr>>, Lower
             } => Expr::Match {
                 subject: subject.clone(),
                 var: var.clone(),
-                some: Box::new(side(some, i)),
-                none: Box::new(side(none, i)),
+                some: contract_syntax::Part::new(side(some, i)),
+                none: contract_syntax::Part::new(side(none, i)),
                 span: *span,
             },
             Expr::Let {

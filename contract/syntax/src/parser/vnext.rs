@@ -315,10 +315,10 @@ impl Parser<'_> {
     pub(super) fn build_nullish_coalesce(&mut self, lhs: Expr, rhs: Expr, span: Span) -> Expr {
         let var = self.fresh_opt_var();
         Expr::Match {
-            subject: Box::new(lhs),
+            subject: crate::Part::new(lhs),
             var: var.clone(),
-            some: Box::new(Expr::Ident(var, span)),
-            none: Box::new(rhs),
+            some: crate::Part::new(Expr::Ident(var, span)),
+            none: crate::Part::new(rhs),
             span,
         }
     }
@@ -336,7 +336,7 @@ impl Parser<'_> {
                     none,
                     span: mspan,
                 } if var.starts_with(Expr::OPT_BINDER) && matches!(*none, Expr::None(_)) => {
-                    let inner = match *some {
+                    let inner = match some.into_inner() {
                         Expr::Some(inner_val, _) => {
                             Expr::Some(Box::new(Expr::Member(inner_val, field, span)), span)
                         }
@@ -345,7 +345,7 @@ impl Parser<'_> {
                     Expr::Match {
                         subject,
                         var,
-                        some: Box::new(inner),
+                        some: crate::Part::new(inner),
                         none,
                         span: mspan,
                     }
@@ -353,13 +353,13 @@ impl Parser<'_> {
                 other => {
                     let var = p.fresh_opt_var();
                     Expr::Match {
-                        subject: Box::new(other),
+                        subject: crate::Part::new(other),
                         var: var.clone(),
-                        some: Box::new(Expr::Some(
+                        some: crate::Part::new(Expr::Some(
                             Box::new(Expr::Member(Box::new(Expr::Ident(var, span)), field, span)),
                             span,
                         )),
-                        none: Box::new(Expr::None(span)),
+                        none: crate::Part::new(Expr::None(span)),
                         span,
                     }
                 }
@@ -405,10 +405,10 @@ impl Parser<'_> {
             let var = self.fresh_opt_var();
             let is_some = field == "isSome";
             return Ok(Expr::Match {
-                subject: Box::new(recv),
+                subject: crate::Part::new(recv),
                 var,
-                some: Box::new(Expr::Bool(is_some, span)),
-                none: Box::new(Expr::Bool(!is_some, span)),
+                some: crate::Part::new(Expr::Bool(is_some, span)),
+                none: crate::Part::new(Expr::Bool(!is_some, span)),
                 span,
             });
         }
@@ -475,8 +475,7 @@ impl Parser<'_> {
                         vec![Expr::List(vec![tv_ref()].into(), span), tl_ref()].into(),
                         span,
                     );
-                    let branch =
-                        Expr::Ternary(Box::new(cond), Box::new(removed), Box::new(added), span);
+                    let branch = Expr::choice(cond, removed, added, span);
                     Expr::Let {
                         name: tl,
                         value: Box::new(recv),

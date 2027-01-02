@@ -415,10 +415,10 @@ fn wire_root_tablists(
                     let hide_cond = hide_routes_cond(route_slot, hide_routes, span);
                     attrs.push(Attr {
                         name: "display".into(),
-                        value: Expr::Ternary(
-                            Box::new(hide_cond),
-                            Box::new(Expr::Str("none".into(), *el_span)),
-                            Box::new(base_display),
+                        value: Expr::choice(
+                            hide_cond,
+                            Expr::Str("none".into(), *el_span),
+                            base_display,
                             *el_span,
                         ),
                         span: *el_span,

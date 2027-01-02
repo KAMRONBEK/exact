@@ -403,7 +403,7 @@ fn add(
                         span,
                     );
                     let this = Box::new(of(Some(word)));
-                    Expr::Ternary(Box::new(same), this, Box::new(other), span)
+                    Expr::choice(same, this, other, span)
                 }),
             };
             Ok(())

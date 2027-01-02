@@ -522,15 +522,10 @@ impl Bindings<'_> {
         let replace = |value, from, to| call("replaceAll", vec![value, from, to]);
         let point = replace(format(1.1, 1.), format(1., 0.), string(""));
         let choose = |a, b, yes, no| {
-            Expr::Ternary(
-                Box::new(Expr::Binary(
-                    crate::BinOp::Eq,
-                    Box::new(a),
-                    Box::new(b),
-                    span,
-                )),
-                Box::new(yes),
-                Box::new(no),
+            Expr::choice(
+                Expr::Binary(crate::BinOp::Eq, Box::new(a), Box::new(b), span),
+                yes,
+                no,
                 span,
             )
         };
@@ -557,10 +552,10 @@ impl Bindings<'_> {
             "includes",
             vec![call("toString", vec![parsed.clone()]), string("e")],
         );
-        let keep = Expr::Ternary(
-            Box::new(exponential),
-            Box::new(some(localize(ident("@decimal")))),
-            Box::new(Expr::None(span)),
+        let keep = Expr::choice(
+            exponential,
+            some(localize(ident("@decimal"))),
+            Expr::None(span),
             span,
         );
         self.generated.push(crate::Action {
@@ -608,10 +603,10 @@ impl Bindings<'_> {
         let text = call("toString", vec![bind.value.clone()]);
         bind.name = "value".into();
         bind.value = Expr::Match {
-            subject: Box::new(current(&draft)),
+            subject: crate::Part::new(current(&draft)),
             var: "@text".into(),
-            some: Box::new(ident("@text")),
-            none: Box::new(localize(text)),
+            some: crate::Part::new(ident("@text")),
+            none: crate::Part::new(localize(text)),
             span,
         };
         for (event, handler) in [("input", &edit), ("blur", &commit), ("submit", &commit)] {

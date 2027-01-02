@@ -45,15 +45,19 @@ pub struct CheckJobs {
 }
 
 impl crate::census::Census {
+    pub(crate) fn large_plan(&self, nodes: usize) -> bool {
+        let large = nodes > crate::build_prepare::LARGE_PLAN;
+        #[cfg(test)]
+        let large = large || self.publication_work.large_plan;
+        large
+    }
+
     pub(crate) fn projection_workers(&self, nodes: usize) -> usize {
         let available = std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get);
         #[cfg(test)]
         let available = self.publication_work.available_threads.unwrap_or(available);
-        let large = nodes > crate::build_prepare::LARGE_PLAN;
-        #[cfg(test)]
-        let large = large || self.publication_work.large_plan;
         let workers = self.jobs.workers(available);
-        if large {
+        if self.large_plan(nodes) {
             workers.min(2)
         } else {
             workers
