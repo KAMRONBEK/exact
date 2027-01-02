@@ -409,9 +409,10 @@ component Badge:
     let mut empty = checked.clone();
     empty.root.view.clear();
     for limit in [2, 1] {
-        let filter = |_: &str, span: crate::Span, _: bool, _: &[super::Instance], _: u32| {
-            limit == 2 || span == first
-        };
+        let filter =
+            |_: &str, span: crate::Span, _: bool, _: &[super::Instance], _: Option<u32>| {
+                limit == 2 || span == first
+            };
         let select = |ex| super::expand_selective_sites(&file, &keep, Some(&filter), true, ex);
         let (ex, bodies, errors) = select(&checked);
         assert!(errors.is_empty(), "{errors:?}");

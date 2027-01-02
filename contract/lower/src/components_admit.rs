@@ -6,8 +6,8 @@ use crate::components::{
 };
 use crate::components_admit_sites::{
     attr_is_literal, attrs_of, called_by, holding, keeps, mostly_repeats, places_scroller,
-    propagate_dimension_props, prune_elements, reads_rows, scrollers, RouteChoices, Selection,
-    SiteFilter, UseContexts, ID_REFS,
+    propagate_dimension_props, prune_elements, reads_rows, scrollers, Cause, RouteChoices,
+    Selection, SiteFilter, UseContexts, UseEntry, ID_REFS,
 };
 use crate::components_costs::detail;
 #[cfg(test)]
@@ -34,13 +34,6 @@ pub(crate) use ids::names_elsewhere;
 use ids::RepeatedIds;
 use sites::{site_step, SiteStep};
 
-/// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
-/// Note: `button` and `list` are checked per-element below (bare `button` with
-/// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
-/// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
-/// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
-/// A `text` or a `p` has a context of its own ([`ContextKey::in_text`]).
-const BAD_TAGS: &[&str] = &["dl", "g", "label", "option", "select", "svg", "time"];
 /// The element tags a compiled body may hold. Their lowering reads `parent_tag` only for
 /// a paragraph, which [`ContextKey::in_text`] tells, or for a `select`, table, row or SVG
 /// parent, none of which is [`PLAIN`].
@@ -49,13 +42,6 @@ const BAD_TAGS: &[&str] = &["dl", "g", "label", "option", "select", "svg", "time
 const BODY_TAGS: &[&str] = &[
     "view", "column", "row", "text", "image", "hr", "progress", "svg", "g", "path", "circle",
     "rect", "line", "polyline", "polygon",
-];
-/// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
-/// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
-/// `list` that [`reads_rows`] is excepted, and a `scroll` counts if it is a [`plain_scroller`].
-const PLAIN: &[&str] = &[
-    "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
-    "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
 ];
 /// What a body's root may be: its own lowering then reads `parent_tag` only to ask
 /// whether it is a paragraph, which [`ContextKey::in_text`] tells.
@@ -133,34 +119,6 @@ fn display_only(c: &Component, classes: bool) -> bool {
         | Node::Hole(_) => false,
         _ => true,
     })
-}
-
-/// What the elements around a node say about a call there.
-#[derive(Clone, Copy, Default)]
-struct Place {
-    /// The nearest element is a [`PLAIN`] container.
-    plain: bool,
-    /// The nearest element is a popover.
-    popover: bool,
-    /// Inside `a11y-merge`.
-    merged: bool,
-    /// The nearest element is a paragraph that can hold a shared call among its runs.
-    in_text: bool,
-    /// Inside an element that every shared body would have to know.
-    bad: bool,
-    /// Inside a virtualized list with the platform's rows.
-    cell: bool,
-    windowed: bool,
-    /// Where a button is a box.
-    boxed: bool,
-    dialog: bool,
-    header: bool,
-    pinned: bool,
-    /// Where an element around it changes how a scroller lowers.
-    scroller: bool,
-    route: bool,
-    /// Inside a `for` or a shared body.
-    repeated: bool,
 }
 
 /// The components that read more of their place than the others, also through a component that
@@ -414,6 +372,9 @@ pub(crate) fn prepare_with_expanded_tier(
         })
     };
     let placed_vars = crate::var_tokens::placed(file);
+    if let Some(trace) = detail(&mut census) {
+        trace.start();
+    }
     let repeats = crate::components_frames::draw_children_twice(&file.components);
     let expands = |name: &str| repeats.contains(name) && apart.contains(name);
     let page_roots = contract_types::page_roots(file, types);
@@ -765,12 +726,15 @@ pub(crate) fn prepare_with_expanded_tier(
         if keep.is_empty() || over(pass) {
             return None;
         }
-        let retain =
-            |name: &str, span, popover, instances: &[contract_syntax::Instance], parent: u32| {
-                allowed_sites.as_ref().is_none_or(|sites| {
-                    sites.contains_instance(name, span, popover, instances, parent)
-                })
-            };
+        let retain = |name: &str,
+                      span,
+                      popover,
+                      instances: &[contract_syntax::Instance],
+                      parent: Option<u32>| {
+            allowed_sites
+                .as_ref()
+                .is_none_or(|sites| sites.retains(name, span, popover, instances, parent))
+        };
         let reused = sites::published_selection(
             &mut previous,
             file,
@@ -807,7 +771,9 @@ pub(crate) fn prepare_with_expanded_tier(
             Some((ex, called)) => (ex, called, Vec::new()),
             None => select(shares)?,
         };
-        let mut chains = contract_syntax::inline::CallChainInterner::new();
+        let mut chains = allowed_sites
+            .as_ref()
+            .map_or_else(Default::default, |sites| sites.chains().clone());
         // An arm that left a body took its scrollers along.
         let pruned = (!empty_guard_props.is_empty()).then(|| scrollers(&called));
         let scrollers = pruned.as_ref().unwrap_or(&around.scrollers);
@@ -839,10 +805,9 @@ pub(crate) fn prepare_with_expanded_tier(
         if let Some(routes) = &file.routes {
             for (name, at) in crate::components_frames::page_calls(&ex.root.view, &routes.slot) {
                 let sites = contexts.get_mut(name).filter(|_| page_roots.contains(name));
-                for (span, _, context, why) in sites.into_iter().flatten() {
-                    if *span == at {
-                        (*context, *why) = (None, Some("page-root"));
-                    }
+                for site in sites.into_iter().flatten().filter(|site| site.span == at) {
+                    (site.context, site.why) = (None, Some("page-root"));
+                    site.around = None;
                 }
             }
         }
@@ -886,9 +851,10 @@ pub(crate) fn prepare_with_expanded_tier(
                     );
                     for (name, list) in body_ctxs {
                         body_called.insert(name);
-                        for &(sp, chain, ctx, _) in &list {
-                            body_sites.push((name, sp, chain, ctx, c.name.as_str()));
-                            body_site_owner.insert((name, sp, chain), c.name.as_str());
+                        for site in &list {
+                            let (span, chain) = (site.span, site.chain);
+                            body_sites.push((name, span, chain, site.context, c.name.as_str()));
+                            body_site_owner.insert((name, span, chain), c.name.as_str());
                         }
                         let own = contexts.entry(name).or_default();
                         own.extend(list);
@@ -940,7 +906,7 @@ pub(crate) fn prepare_with_expanded_tier(
         let mut next_keep = BTreeSet::new();
         let mut defs = BTreeMap::new();
         let mut site_contexts = SiteContexts::new();
-        let mut site_filter = SiteFilter::new(chains);
+        let mut site_filter = SiteFilter::new(allowed_sites.as_ref(), chains, &contexts);
         for name in &keep {
             let all = contexts.get(name.as_str()).map_or(&[][..], Vec::as_slice);
             if allowed_sites.is_none() {
@@ -954,21 +920,22 @@ pub(crate) fn prepare_with_expanded_tier(
             // caller's placement. Its shared body assumes a plain parent.
             let forwards_root = c.is_some_and(crate::components_frames::forwards_root);
             let mut by_ctx: BTreeMap<ContextKey, Vec<(Span, u32)>> = BTreeMap::new();
-            for &(span, chain, ctx, why) in all {
-                let reason = match ctx {
-                    None => why.unwrap_or("placement"),
+            // Why each call stays inline, unless a later step keeps it.
+            let mut reasons: BTreeMap<(Span, u32, Option<ContextKey>), &'static str> =
+                BTreeMap::new();
+            for site in all {
+                let reason = match site.context {
+                    None => site.why.unwrap_or("tainted"),
                     Some(key) if key.a11y_merged && !has_a11y_tmpl => "missing-a11y-template",
                     Some(key) if forwards_root && key != ContextKey::default() => {
                         "forwarded-root-placement"
                     }
                     Some(key) => {
-                        by_ctx.entry(key).or_default().push((span, chain));
-                        continue;
+                        by_ctx.entry(key).or_default().push((site.span, site.chain));
+                        "insufficient-context-uses"
                     }
                 };
-                if let Some(trace) = detail(&mut census) {
-                    trace.site(name, span, reason);
-                }
+                reasons.insert((site.span, site.chain, site.context), reason);
             }
             let had_valid_ctx = !by_ctx.is_empty();
             let min_uses = if single_use(name) {
@@ -977,6 +944,7 @@ pub(crate) fn prepare_with_expanded_tier(
                 let nested = body_called.contains(name.as_str());
                 c.map_or(2, |c| crate::components_frames::min_uses(c, nested))
             };
+            let in_body = |span, chain| body_site_owner.get(&(name.as_str(), span, chain));
             // A single readout in a shared body is already shared. When it owns no
             // state or actions, its caller can supply the only frame it needs.
             let embedded = all.len() == 1
@@ -992,26 +960,26 @@ pub(crate) fn prepare_with_expanded_tier(
             let mut groups: Vec<(ContextKey, Vec<(Span, u32)>)> = by_ctx
                 .into_iter()
                 .filter(|(_, spans)| {
-                    let enough =
-                        !embedded && site_weight(name.as_str(), spans, min_uses) >= min_uses;
-                    if !enough {
-                        if let Some(trace) = detail(&mut census) {
-                            trace.insufficient(name, spans);
-                        }
-                    }
-                    enough
+                    // One call outside every shared body does not repay a body of its own.
+                    let lone = !single_use(name)
+                        && matches!(spans[..], [(span, chain)] if in_body(span, chain).is_none())
+                        && places.get(name.as_str()).is_none_or(|&count| count < 2);
+                    !embedded && !lone && site_weight(name.as_str(), spans, min_uses) >= min_uses
                 })
                 .collect();
             groups.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.cmp(&b.0)));
             groups.truncate(2);
             if groups.is_empty() {
+                if let Some(trace) = detail(&mut census) {
+                    trace.sites(name, all, &reasons, &style_map);
+                }
                 if let Some(cs) = census.as_deref_mut() {
                     cs.drop_candidate(
                         name,
                         if forwards_root
                             && !had_valid_ctx
-                            && all.iter().any(|(_, _, ctx, _)| {
-                                ctx.is_some_and(|key| key != ContextKey::default())
+                            && all.iter().any(|site| {
+                                site.context.is_some_and(|key| key != ContextKey::default())
                             })
                         {
                             "forwarded-root-placement"
@@ -1025,43 +993,43 @@ pub(crate) fn prepare_with_expanded_tier(
             // Key per-occurrence disambiguation by `(span, exact_interned_chain_id)` so a tainted
             // caller of an inlined helper only forces that caller's occurrence inline. Retained
             // occurrences sharing `(span, popover_child)` must agree on the rest of their context
-            // because lowering looks up `site_contexts` by `(name, span, popover_child)`.
+            // because lowering looks up `site_contexts` by `(name, span, popover_child)`. The
+            // context of the call in a shared body keeps its calls, as that body needs it, or else
+            // the context of the most occurrences. The others expand.
             let variant = |c: ContextKey| ContextKey {
                 popover_child: false,
                 ..c
             };
-            let agree = |key| {
-                move |prev: &mut Option<ContextKey>| {
-                    if *prev != key {
-                        *prev = None;
-                    }
-                }
-            };
             let mut occ_ctx: BTreeMap<(Span, u32), Option<ContextKey>> = BTreeMap::new();
-            for &(span, chain, ctx, _) in all {
-                let key = ctx.map(variant);
+            for site in all {
+                let key = site.context.map(variant);
                 occ_ctx
-                    .entry((span, chain))
-                    .and_modify(agree(key))
+                    .entry((site.span, site.chain))
+                    .and_modify(|prev| *prev = prev.filter(|_| *prev == key))
                     .or_insert(key);
             }
-            let mut span_pop_ctx: BTreeMap<(Span, bool), Option<ContextKey>> = BTreeMap::new();
-            let retained_ctxs: BTreeSet<ContextKey> = groups.iter().map(|&(ctx, _)| ctx).collect();
-            for &(span, chain, ctx, _) in all {
-                let Some(c) = ctx else {
-                    continue;
-                };
-                if !retained_ctxs.contains(&c) {
-                    continue;
+            let agrees = |span, chain, ctx| {
+                occ_ctx.get(&(span, chain)).copied().flatten() == Some(variant(ctx))
+            };
+            let mut span_pop_ctx: BTreeMap<(Span, bool), (usize, ContextKey)> = BTreeMap::new();
+            for (ctx, spans) in &groups {
+                let mut counts: BTreeMap<Span, usize> = BTreeMap::new();
+                for &(span, chain) in spans.iter().filter(|&&(sp, ch)| agrees(sp, ch, *ctx)) {
+                    let count = counts.entry(span).or_default();
+                    *count = match in_body(span, chain) {
+                        Some(_) => usize::MAX,
+                        None => count.saturating_add(1),
+                    };
                 }
-                if occ_ctx.get(&(span, chain)).copied().flatten() != Some(variant(c)) {
-                    continue;
+                // `groups` starts with the context of the most calls, which a tie keeps.
+                for (span, count) in counts {
+                    let most = span_pop_ctx
+                        .entry((span, ctx.popover_child))
+                        .or_insert((count, *ctx));
+                    if count > most.0 {
+                        *most = (count, *ctx);
+                    }
                 }
-                let key = Some(variant(c));
-                span_pop_ctx
-                    .entry((span, c.popover_child))
-                    .and_modify(agree(key))
-                    .or_insert(key);
             }
             let mut kept_any = false;
             let mut dropped = crate::components_census::site_drop_reason(all, had_valid_ctx, true);
@@ -1069,12 +1037,12 @@ pub(crate) fn prepare_with_expanded_tier(
                 let clean: Vec<(Span, u32)> = spans
                     .into_iter()
                     .filter(|&(sp, ch)| {
-                        occ_ctx.get(&(sp, ch)).copied().flatten() == Some(variant(ctx))
-                            && span_pop_ctx
-                                .get(&(sp, ctx.popover_child))
-                                .copied()
-                                .flatten()
-                                == Some(variant(ctx))
+                        let most = span_pop_ctx.get(&(sp, ctx.popover_child));
+                        let keeps = agrees(sp, ch, ctx) && most.is_some_and(|m| m.1 == ctx);
+                        if !keeps {
+                            reasons.insert((sp, ch, Some(ctx)), "ambiguous-use-span");
+                        }
+                        keeps
                     })
                     .collect();
                 if site_weight(name.as_str(), &clean, min_uses) < min_uses {
@@ -1087,6 +1055,9 @@ pub(crate) fn prepare_with_expanded_tier(
                         Node::walk(&ex.root.view).chain(bodies.flat_map(|c| Node::walk(&c.view)));
                     if !drawings.repay(name, &clean_spans, nodes, options.web_target) {
                         dropped = "conditional-svg";
+                        for &(sp, ch) in &clean {
+                            reasons.insert((sp, ch, Some(ctx)), dropped);
+                        }
                         continue;
                     }
                 }
@@ -1095,7 +1066,11 @@ pub(crate) fn prepare_with_expanded_tier(
                 for (sp, ch) in clean {
                     site_contexts.insert((name.clone(), sp, ctx.popover_child), ctx);
                     site_filter.insert(name.clone(), sp, ctx.popover_child, ch, ctx);
+                    reasons.remove(&(sp, ch, Some(ctx)));
                 }
+            }
+            if let Some(trace) = detail(&mut census) {
+                trace.sites(name, all, &reasons, &style_map);
             }
             if kept_any {
                 next_keep.insert(name.clone());
@@ -1129,6 +1104,9 @@ pub(crate) fn prepare_with_expanded_tier(
                 initial = Some(Box::new((keep, (ex, called))));
             }
             unfiltered = None;
+            if let Some(trace) = detail(&mut census) {
+                trace.restart(&next_keep);
+            }
             keep = next_keep;
             allowed_sites = None;
             continue;
@@ -1188,6 +1166,9 @@ pub(crate) fn prepare_with_expanded_tier(
                     selection.keep_root(ex);
                 }
                 unfiltered = None;
+                if let Some(trace) = detail(&mut census) {
+                    trace.restart(&next_keep);
+                }
                 keep = next_keep;
                 allowed_sites = None;
                 continue;

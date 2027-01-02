@@ -4,8 +4,9 @@ use super::*;
 
 /// Filter calls by name, span, whether the nearest element is a popover, and the enclosing
 /// instance ancestry (`(instances, parent_instance)`). An inlined helper can put one call
-/// in both clean and tainted contexts.
-pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool, &[Instance], u32) -> bool + 'a;
+/// in both clean and tainted contexts. Without a parent, whether the call is retained wherever it
+/// stands.
+pub type KeepSite<'a> = dyn Fn(&str, crate::Span, bool, &[Instance], Option<u32>) -> bool + 'a;
 
 /// Retain calls to `compiled` components that pass the site filter and inline
 /// the rest (LLP 1243.002 D4). As in the `checked` expansion, keep the arms

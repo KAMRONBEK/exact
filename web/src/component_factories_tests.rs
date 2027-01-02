@@ -1019,55 +1019,6 @@ component Icon(name: string, size: number):
     )
 }
 
-#[test]
-fn a_shared_component_with_an_if_at_its_root_shows_the_arm_of_its_call() {
-    let source = r#"component App:
-  state on = true
-  state items = ["a", "b"]
-  state log = ""
-  action flip:
-    on = !on
-  action add:
-    items = items.concat(["c"])
-  action pick(id: string):
-    log = `${log}${id}`
-  view:
-    column:
-      text log
-      button "Flip" press=flip
-      button "Add" press=add
-      Card(title="A", on=on, pick=pick)
-      text "between"
-      Card(title="B", on=!on, pick=pick)
-      Card(title="C", on=!on, pick=pick)
-      list:
-        for item in items key=item:
-          Card(title=item, on=on, pick=pick)
-      for item in items key=item:
-        Card(title=item, on=!on, pick=pick)
-
-component Card(title: string, on: bool, pick: action(string)):
-  state taps = 0
-  action tap:
-    taps = taps + 1
-    pick(title)
-  view:
-    if on:
-      row padding=4:
-        button press=tap appearance="none":
-          text `${title}${taps}`
-        text title aria-label=title
-    elif taps > 1:
-      text `${title} was pressed ${taps}`
-"#;
-    let events = "
-const press = (...at) => { for (const i of at) { buttons(root)[i].onclick(ev()); show(); } };
-press(2, 2, 3, 1, 0, 2, 3, 0, 2, 1, 5);
-require('node:assert/strict').match(walk(root)[0], /^AAa/);
-";
-    runs_alike("Card", source, 4, events);
-}
-
 /// `press` and `resize` for the events of `runs_alike`; each shows the page after it.
 const STEPS: &str = "
 const press = (...at) => { for (const i of at) { buttons(root)[i].onclick(ev()); show(); } };
@@ -1315,6 +1266,8 @@ component Card(id: string, open: bool):
     }
 }
 
+#[path = "component_choice_tests.rs"]
+mod choices;
 #[path = "component_list_tests.rs"]
 mod lists;
 

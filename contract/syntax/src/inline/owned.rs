@@ -578,9 +578,10 @@ impl Ctx<'_> {
         let mounts = self.checked.is_some() && !rows && self.draws_again(name);
         let (mut state, mut work) = (false, false);
         let here = self.fill.as_deref().filter(|fill| !fill.unknown);
-        let mut pending = vec![(children, self.popover_child, Some(here))];
+        let mut pending = vec![(children, self.popover_child, Some((here, self.instance)))];
         let mut seen = BTreeSet::new();
         while let Some((nodes, popover, around)) = pending.pop() {
+            let instance = around.map(|(_, instance)| instance);
             for node in nodes {
                 let child_popover = match node {
                     Node::Element { attrs, .. } => is_popover(attrs),
@@ -590,7 +591,9 @@ impl Ctx<'_> {
                     pending.push((list, child_popover, around));
                 }
                 match node {
-                    Node::Use { name, span, .. } if !self.retained(name, *span, popover) => {
+                    Node::Use { name, span, .. }
+                        if !self.retained_in(name, *span, popover, instance) =>
+                    {
                         let Some(&index) = self.component_index.get(name.as_str()) else {
                             continue;
                         };
@@ -608,18 +611,19 @@ impl Ctx<'_> {
                             pending.push((&c.view, popover, None));
                         }
                     }
-                    Node::Children { .. } | Node::Slot { .. } => match around {
+                    Node::Children { .. } | Node::Slot { .. } => {
+                        let Some((Some(fill), _)) = around else {
+                            continue;
+                        };
                         // Each place of a fill with a `localId` needs an id of its own.
-                        Some(Some(fill)) if mounts && !fill.local_ids => {
-                            let outer = fill.outer.as_deref().filter(|fill| !fill.unknown);
-                            let lists = fill.named.values().chain([&fill.nodes]);
-                            pending
-                                .extend(lists.map(|list| (list.as_slice(), popover, Some(outer))));
+                        if fill.local_ids {
+                            return Declares::Copies;
                         }
-                        Some(Some(_)) => return Declares::Copies,
-                        None if !mounts && here.is_some() => return Declares::Copies,
-                        _ => {}
-                    },
+                        let outer = fill.outer.as_deref().filter(|fill| !fill.unknown);
+                        let lists = fill.named.values().chain([&fill.nodes]);
+                        let around = Some((outer, fill.instance));
+                        pending.extend(lists.map(|list| (list.as_slice(), popover, around)));
+                    }
                     _ => {}
                 }
             }

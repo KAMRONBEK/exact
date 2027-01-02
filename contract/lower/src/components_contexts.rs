@@ -1,5 +1,69 @@
-//! What the elements around each call say about it, read from an expanded view.
+//! Where the calls of an expanded view stand, and what around each keeps it inline.
 use super::*;
+
+/// Keep uses inline when lowering depends on an ancestor or a label needs the title text.
+/// Note: `button` and `list` are checked per-element below (bare `button` with
+/// `appearance="none"` and non-cell `list` with `listStyle="none"` do not taint
+/// pure-display bodies; `LLP 1243.002` D4). A `canvas` or a bare `button` changes only the
+/// look of a button ([`Lowerer::drawn_apart`](crate::Lowerer::drawn_apart)).
+/// A `text` or a `p` has a context of its own ([`ContextKey::in_text`]).
+const BAD_TAGS: &[&str] = &["dl", "g", "label", "option", "select", "svg", "time"];
+/// A use can share a body under these parents. Section containers, `ul`, `ol`, `li` and
+/// table cells lower to a `view` whose semantic tag leaves child lowering unchanged. A
+/// `list` that [`reads_rows`] is excepted, and a `scroll` counts if it is a [`plain_scroller`].
+const PLAIN: &[&str] = &[
+    "view", "column", "row", "button", "link", "main", "header", "section", "nav", "article",
+    "aside", "dialog", "footer", "fieldset", "legend", "list", "ul", "ol", "li", "td", "th",
+];
+/// Attributes that a cost report names on the element that keeps a call inline.
+const ROW_ATTRS: &[&str] = &[
+    "virtualized",
+    "reorderdrop",
+    "-exact-max-zoom",
+    "-exact-scroll-clip-margin",
+    "swipeLeading",
+    "swipeTrailing",
+];
+const WINDOW_ATTRS: &[&str] = &["virtualized"];
+const SCROLLER_ATTRS: &[&str] = &["navigationScroll", "viewport-fit"];
+const INHERITED_ATTRS: &[&str] = &["-exact-control-size", crate::system_spacing::DEFAULT_GAP];
+
+/// Keep `n` as the nearest element that is `on`.
+fn set<'a>(at: &mut Option<&'a Node>, n: &'a Node, on: bool) {
+    if on {
+        *at = Some(n);
+    }
+}
+
+/// What the nodes around a call say about it. Each `Option` holds the nearest node that says so.
+#[derive(Clone, Copy, Default)]
+struct Place<'a> {
+    /// The nearest element, or the call whose windowed list holds the node.
+    near: Option<&'a Node>,
+    /// `near` is a [`PLAIN`] container.
+    plain: bool,
+    /// `near` is a popover.
+    popover: bool,
+    /// `near` is a paragraph that can hold a shared call among its runs.
+    in_text: bool,
+    /// Inside `a11y-merge`.
+    merged: Option<&'a Node>,
+    /// Inside a node that every shared body would have to know.
+    bad: Option<Cause<'a>>,
+    /// Inside a virtualized list with the platform's rows.
+    cell: Option<&'a Node>,
+    windowed: Option<&'a Node>,
+    /// Where a button is a box.
+    boxed: Option<&'a Node>,
+    dialog: Option<&'a Node>,
+    header: Option<&'a Node>,
+    pinned: Option<&'a Node>,
+    /// Where an element around it changes how a scroller lowers.
+    scroller: Option<&'a Node>,
+    route: Option<&'a Node>,
+    /// Inside a `for` or a shared body.
+    repeated: bool,
+}
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its
 /// nearest element is a [`PLAIN`] container or a paragraph with no tainting ancestor and the
@@ -65,7 +129,7 @@ pub(super) fn use_contexts<'a>(
         repeated: root_plain,
         ..Place::default()
     };
-    let mut stack: Vec<(&Node, Place, Vec<&str>)> = caller
+    let mut stack: Vec<(&Node, Place<'a>, Vec<&str>)> = caller
         .view
         .iter()
         .rev()
@@ -114,12 +178,34 @@ pub(super) fn use_contexts<'a>(
                             && own.is_some_and(|own| own.contains(from))
                     })
                 });
-                let reads_place = at.dialog && around.reads_dialog(file, name, args, children)
-                    || at.header && around.readouts.contains(name.as_str())
-                    || at.scroller && scrollers.contains(name.as_str())
-                    || at.route && around.route_choices.has(name)
-                    || at.windowed && around.scrolled.has_window(name)
-                    || (at.in_text || at.windowed) && around.pictures.contains(name.as_str());
+                let pictures = around.pictures.contains(name.as_str());
+                let refuses = |node: Option<&'a Node>, attrs, refuses: bool| {
+                    refuses.then_some(Cause { node: node?, attrs })
+                };
+                let reads_place = refuses(
+                    at.dialog,
+                    &[],
+                    at.dialog.is_some() && around.reads_dialog(file, name, args, children),
+                )
+                .or_else(|| refuses(at.header, &[], around.readouts.contains(name.as_str())))
+                .or_else(|| {
+                    refuses(
+                        at.scroller,
+                        SCROLLER_ATTRS,
+                        scrollers.contains(name.as_str()),
+                    )
+                })
+                .or_else(|| refuses(at.route, &["navigationKey"], around.route_choices.has(name)))
+                .or_else(|| {
+                    refuses(
+                        at.windowed,
+                        WINDOW_ATTRS,
+                        pictures || around.scrolled.has_window(name),
+                    )
+                })
+                .or_else(|| refuses(at.near, &[], at.in_text && pictures))
+                .or_else(|| refuses(at.boxed, &[], at.boxed.is_some() && boxed(name)))
+                .or_else(|| refuses(at.cell, WINDOW_ATTRS, !task_frames.contains_key(name)));
                 let sized_scroll = strict
                     && around.scrolled.in_sized_box(name)
                     && around.children_may_scroll(children);
@@ -127,7 +213,7 @@ pub(super) fn use_contexts<'a>(
                     (None, Some("unproved_action"))
                 } else if !tint_ok || !dim_ok || !opt_paint_ok {
                     (None, Some("unproved_tint"))
-                } else if at.pinned && caller_mode.is_some_and(|reads| reads(name)) {
+                } else if at.pinned.is_some() && caller_mode.is_some_and(|reads| reads(name)) {
                     (None, Some("caller_mode"))
                 } else if repeated
                     .is_some_and(|ids| ids.in_call(file, name, args, caller, &shadowed))
@@ -141,16 +227,11 @@ pub(super) fn use_contexts<'a>(
                     (None, Some("scroller_reads_children"))
                 } else if sized_scroll {
                     (None, Some("sized_children_scroll"))
-                } else if (at.plain || at.in_text)
-                    && !at.bad
-                    && !reads_place
-                    && !(at.boxed && boxed(name))
-                    && (!at.cell || task_frames.contains_key(name))
-                {
+                } else if (at.plain || at.in_text) && at.bad.is_none() && reads_place.is_none() {
                     (
                         Some(ContextKey {
                             popover_child: at.popover,
-                            a11y_merged: at.merged,
+                            a11y_merged: at.merged.is_some(),
                             style: 0,
                             in_text: at.in_text,
                             sectioned: around.scrolled.sectioned(name, children),
@@ -160,19 +241,45 @@ pub(super) fn use_contexts<'a>(
                 } else {
                     (None, Some("tainted"))
                 };
-                out.entry(name.as_str())
-                    .or_default()
-                    .push((*span, chain, context, bad_kind));
+                let cause = match (context, bad_kind) {
+                    (Some(key), _) if key.a11y_merged => refuses(at.merged, &["a11y-merge"], true),
+                    (Some(key), _) => {
+                        refuses(at.near, &["popover"], key.popover_child || key.in_text)
+                    }
+                    (_, Some("caller_mode")) => refuses(at.pinned, &["-exact-mode"], true),
+                    (_, Some("tainted")) => at
+                        .bad
+                        .or_else(|| refuses(at.near, ROW_ATTRS, !at.plain && !at.in_text))
+                        .or(reads_place),
+                    _ => None,
+                };
+                out.entry(name.as_str()).or_default().push(UseEntry {
+                    span: *span,
+                    chain,
+                    context,
+                    why: bad_kind,
+                    around: cause,
+                });
                 let window = around.scrolled.in_window(name);
                 let sections = around.scrolled.in_sections(name);
-                at.bad |= around.scrolled.in_list(name) || sections && !window;
+                if around.scrolled.in_list(name) || sections && !window {
+                    at.bad = Some(Cause {
+                        node: n,
+                        attrs: &[],
+                    });
+                }
                 // A timed component keeps its frame, as in a windowed list without the call.
-                at.cell |= sections && window;
+                set(&mut at.cell, n, sections && window);
                 if window {
-                    (at.plain, at.windowed) = (false, true);
+                    (at.plain, at.near, at.windowed) = (false, Some(n), Some(n));
                 }
             }
-            Node::WithStyle { .. } => at.bad |= strict,
+            Node::WithStyle { .. } if strict => {
+                at.bad = Some(Cause {
+                    node: n,
+                    attrs: &[],
+                })
+            }
             Node::Element { children, .. } if children.is_empty() => continue,
             Node::Element { tag, attrs, .. } => {
                 let bad_button =
@@ -188,36 +295,52 @@ pub(super) fn use_contexts<'a>(
                     && !reads_rows(tag, attrs)
                     && (PLAIN.contains(&tag.as_str()) || tag == "scroll" && plain_scroller(attrs));
                 at.popover = contract_syntax::inline::is_popover(attrs);
-                at.merged |= merges
-                    .clone()
-                    .any(|a| matches!(a.value, Expr::Bool(true, _)));
+                at.near = Some(n);
+                let merged = |a: &Attr| matches!(a.value, Expr::Bool(true, _));
+                set(&mut at.merged, n, merges.clone().any(merged));
                 at.in_text = around.runs && crate::tags::paragraph(tag);
-                at.bad |= strict
+                let role = |a: &Attr| {
+                    a.name == "role"
+                        && match &a.value {
+                            Expr::Str(role, _) => role == "alertdialog",
+                            _ => dialog,
+                        }
+                };
+                let taint: Option<&'static [&'static str]> = if bad_button {
+                    Some(&["appearance"])
+                } else if styled_list && !virtual_cell {
+                    Some(&["listStyle"])
+                } else if bad_a11y_merge {
+                    Some(&["a11y-merge"])
+                } else if attrs.iter().any(role) {
+                    Some(&["role"])
+                } else if BAD_TAGS.contains(&tag.as_str()) {
+                    Some(&[])
+                } else if strict
                     && crate::components_frames::sets_inherited_style(tag, attrs, styles)
-                    || BAD_TAGS.contains(&tag.as_str())
-                    || bad_button
-                    || (styled_list && !virtual_cell)
-                    || bad_a11y_merge
-                    || attrs.iter().any(|a| {
-                        a.name == "role"
-                            && match &a.value {
-                                Expr::Str(role, _) => role == "alertdialog",
-                                _ => dialog,
-                            }
-                    });
-                at.cell |= virtual_cell;
-                at.windowed |= windowed;
-                at.boxed |= crate::buttons::boxes_buttons(n);
-                at.header |= tag == "header";
-                at.dialog |= dialog;
-                if caller_mode.is_some() && !at.pinned {
+                {
+                    Some(INHERITED_ATTRS)
+                } else {
+                    None
+                };
+                if let Some(attrs) = taint {
+                    at.bad = Some(Cause { node: n, attrs });
+                }
+                set(&mut at.cell, n, virtual_cell);
+                set(&mut at.windowed, n, windowed);
+                set(&mut at.boxed, n, crate::buttons::boxes_buttons(n));
+                set(&mut at.header, n, tag == "header");
+                set(&mut at.dialog, n, dialog);
+                if caller_mode.is_some() && at.pinned.is_none() {
                     let pin = |a: &Attr| a.name == "-exact-mode";
-                    at.pinned = attrs.iter().any(pin)
+                    let pinned = attrs.iter().any(pin)
                         || attrs.iter().any(|a| a.name == "class")
                             && crate::class::classed(attrs, &file.styles).iter().any(pin);
+                    set(&mut at.pinned, n, pinned);
                 }
-                at.route |= around.route_choices.read_by(n);
-                at.scroller |= !around.scrollers.is_empty() && places_scroller(n, styles);
+                set(&mut at.route, n, around.route_choices.read_by(n));
+                let places = !around.scrollers.is_empty() && places_scroller(n, styles);
+                set(&mut at.scroller, n, places);
             }
             Node::Each { .. } => at.repeated = true,
             _ => {}

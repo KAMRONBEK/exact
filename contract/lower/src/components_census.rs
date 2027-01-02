@@ -7,6 +7,7 @@
 //! `EXACT_FRAMING_CENSUS` environment variable.
 
 use crate::components::ContextKey;
+use crate::components_admit_sites::UseEntry;
 use contract_syntax::{Expanded, File, Node, Span};
 use exact_plan::Plan;
 use std::collections::BTreeMap;
@@ -213,17 +214,13 @@ impl FramingCensus {
     }
 
     /// Record observed context counts for `name` from the latest site-classification pass.
-    pub(crate) fn set_contexts(
-        &mut self,
-        name: &str,
-        entries: &[(Span, u32, Option<ContextKey>, Option<&'static str>)],
-    ) {
+    pub(crate) fn set_contexts(&mut self, name: &str, entries: &[UseEntry<'_>]) {
         let Some(c) = self.entry_mut(name) else {
             return;
         };
         c.context_counts.clear();
-        for &(_, _, ctx, bad_kind) in entries {
-            let label = match (ctx, bad_kind) {
+        for site in entries {
+            let label = match (site.context, site.why) {
                 (Some(ctx), _) if ctx == ContextKey::default() => "default".to_owned(),
                 (Some(ctx), _) => ctx.def_name(""),
                 (None, kind) => kind.unwrap_or("tainted").to_owned(),
@@ -390,7 +387,7 @@ pub(crate) fn emit_env_report(census: &FramingCensus) {
 
 /// Classify why a candidate failed per-site context grouping (called only when census is active).
 pub(crate) fn site_drop_reason(
-    all: &[(Span, u32, Option<ContextKey>, Option<&'static str>)],
+    all: &[UseEntry<'_>],
     had_valid_ctx: bool,
     had_groups: bool,
 ) -> &'static str {
@@ -398,7 +395,7 @@ pub(crate) fn site_drop_reason(
         return "no-reachable-uses";
     }
     if !had_valid_ctx {
-        let every = |reason| all.iter().all(|&(_, _, _, kind)| kind == Some(reason));
+        let every = |reason| all.iter().all(|site| site.why == Some(reason));
         return if every("unproved_tint") {
             "unproved-svg-tint"
         } else if every("repeated-id") {

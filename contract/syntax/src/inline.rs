@@ -1004,11 +1004,22 @@ impl<'a> Ctx<'a> {
     }
 
     fn retained(&self, name: &str, span: crate::Span, popover: bool) -> bool {
+        self.retained_in(name, span, popover, Some(self.instance))
+    }
+
+    /// Whether a call is retained in `instance`, or in every one that has it.
+    fn retained_in(
+        &self,
+        name: &str,
+        span: crate::Span,
+        popover: bool,
+        instance: Option<u32>,
+    ) -> bool {
         self.compiled.is_some_and(|set| set.contains(name))
             && !self.unshared.contains(&span)
             && self
                 .compiled_sites
-                .is_none_or(|keep| keep(name, span, popover, &self.instances, self.instance))
+                .is_none_or(|keep| keep(name, span, popover, &self.instances, instance))
     }
 
     /// Whether this call to a component with or without a `slot` shows its body.

@@ -1,8 +1,13 @@
 //! The sharing decisions of one candidate plan, before it has any rows (LLP 1243.002 D4).
-use crate::{components::Prepared, FramingCensus, LowerError};
+use crate::components::{ContextKey, Prepared};
+use crate::components_admit_sites::{Cause, UseEntry};
+use crate::{FramingCensus, LowerError};
 use contract_syntax::{Attr, Component, Expanded, Expr, File, Instance, Node, Span};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[cfg(test)]
 #[derive(Default, Debug, PartialEq, Eq)]
@@ -32,11 +37,28 @@ impl CostOutput {
     pub const HEADER: &'static [u8] = b"{\"kind\":\"version\",\"version\":1}\n";
 }
 
+/// Calls at one place of the source that stay inline for one reason.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Refused {
+    reason: &'static str,
+    /// What around the calls causes it.
+    blocker: Option<Value>,
+    calls: usize,
+}
+
+impl Refused {
+    /// The most frequent reason, the first one on a tie.
+    fn most(all: &[Self]) -> Option<&Self> {
+        all.iter().rev().max_by_key(|cause| cause.calls)
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Detail {
     files: Arc<[String]>,
     blockers: BTreeMap<String, Value>,
-    sites: BTreeMap<(String, Span), &'static str>,
+    /// Why the calls at each place stay inline.
+    sites: BTreeMap<(String, Span), Vec<Refused>>,
     rows: Vec<u8>,
 }
 
@@ -67,14 +89,67 @@ impl Detail {
         self.block(name, at);
     }
 
-    pub(crate) fn site(&mut self, name: &str, span: Span, reason: &'static str) {
-        self.sites.insert((name.to_owned(), span), reason);
+    /// Forget an earlier admission of the file.
+    pub(crate) fn start(&mut self) {
+        self.blockers.clear();
+        self.sites.clear();
     }
 
-    pub(crate) fn insufficient(&mut self, name: &str, spans: &[(Span, u32)]) {
-        for &(span, _) in spans {
-            self.site(name, span, "insufficient-context-uses");
+    /// The next pass examines every call of the components in `keep` again.
+    pub(crate) fn restart(&mut self, keep: &BTreeSet<String>) {
+        self.sites.retain(|(name, _), _| !keep.contains(name));
+    }
+
+    /// Record the calls that a pass found in `all` and that stay inline for `reasons`.
+    pub(crate) fn sites(
+        &mut self,
+        name: &str,
+        all: &[UseEntry<'_>],
+        reasons: &BTreeMap<(Span, u32, Option<ContextKey>), &'static str>,
+        styles: &BTreeMap<&str, &[Attr]>,
+    ) {
+        for site in all {
+            let Some(&reason) = reasons.get(&(site.span, site.chain, site.context)) else {
+                continue;
+            };
+            let blocker = site.around.map(|cause| self.around(cause, styles));
+            let causes = self.sites.entry((name.to_owned(), site.span)).or_default();
+            match causes
+                .iter_mut()
+                .find(|c| c.reason == reason && c.blocker == blocker)
+            {
+                Some(cause) => cause.calls += 1,
+                None => causes.push(Refused {
+                    reason,
+                    blocker,
+                    calls: 1,
+                }),
+            }
         }
+    }
+
+    /// The node around a call that keeps it inline, with the attribute that makes it do so.
+    fn around(&self, cause: Cause<'_>, styles: &BTreeMap<&str, &[Attr]>) -> Value {
+        let (tag, attrs) = match cause.node {
+            Node::Element { tag, attrs, .. } => (tag.as_str(), &attrs[..]),
+            Node::Use { name, span, .. } => return self.at("call", name, *span),
+            node => return self.at("style", "with style", node.span()),
+        };
+        let mut at = self.at("element", tag, cause.node.span());
+        // An element's own attribute replaces the same one of its class.
+        let class = crate::class::rows(attrs, &|name| styles.get(name).copied(), &[]);
+        let class = class.ok().flatten().map_or_else(Vec::new, |(_, rows)| rows);
+        let written = cause.attrs.iter().find_map(|name| {
+            let mut rows = attrs.iter().rev().chain(class.iter().rev());
+            rows.find(|a| a.name == *name)
+        });
+        if let Some(a) = written {
+            at["attribute"] = self.at("attribute", &a.name, a.span);
+        } else if let [name @ ("appearance" | "listStyle")] = cause.attrs {
+            // Without it a button and a list have the look of the platform.
+            at["attribute"] = json!({"kind": "attribute", "name": name});
+        }
+        at
     }
 
     pub(crate) fn uncovered(&mut self, owner: &str, child: &str, span: Span) {
@@ -82,8 +157,8 @@ impl Detail {
         at["reason"] = json!(self
             .sites
             .get(&(child.to_owned(), span))
-            .copied()
-            .unwrap_or("ambiguous-use-span"));
+            .and_then(|causes| Refused::most(causes))
+            .map_or("ambiguous-use-span", |cause| cause.reason));
         self.block(owner, at);
     }
 
@@ -108,8 +183,12 @@ impl Calls {
         }
     }
 
+    fn copied(self) -> usize {
+        self.instances - self.shared
+    }
+
     fn describe(self, row: &mut Value, reason: Option<&str>, blocker: Option<&Value>) {
-        let copied = self.instances.saturating_sub(self.shared);
+        let copied = self.copied();
         row["shared"] = json!(self.shared);
         row["copied"] = json!(copied);
         row["decision"] = json!(match (self.shared, copied) {
@@ -119,7 +198,7 @@ impl Calls {
             _ => "mixed",
         });
         if copied != 0 {
-            row["reason"] = json!(reason.unwrap_or("placement"));
+            row["reason"] = json!(reason.unwrap_or("children-own-state"));
             if let Some(blocker) = blocker {
                 row["blocker"] = blocker.clone();
             }
@@ -134,27 +213,26 @@ fn count_calls(
     prepared: Option<&Prepared>,
     mut visit: impl FnMut(&str, Span, bool),
 ) {
-    let mut count = |instances: &[Instance], body: &Component| {
-        for instance in instances.iter().skip(1) {
+    let mut count = |instances: Option<&[Instance]>, body: &Component| {
+        for instance in instances.unwrap_or_default().iter().skip(1) {
             visit(&instance.component, instance.call, false);
         }
         for node in Node::walk(&body.view) {
             if let Node::Use { name, span, .. } = node {
+                // A body that stays as written has no instances, and shares every call in it.
+                if instances.is_none() {
+                    visit(name, *span, false);
+                }
                 visit(name, *span, true);
             }
         }
     };
     let ex = prepared.map_or(full, |p| &p.expanded);
-    count(&ex.instances, &ex.root);
+    count(Some(&ex.instances), &ex.root);
     if let Some(p) = prepared {
         let bodies: BTreeMap<_, _> = p.called.iter().map(|c| (&c.name, c)).collect();
         for (name, _) in p.defs.keys() {
-            let instances = ex
-                .body_instances
-                .get(name)
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            count(instances, bodies[name]);
+            count(ex.body_instances.get(name).map(Vec::as_slice), bodies[name]);
         }
     }
 }
@@ -268,23 +346,46 @@ impl FramingCensus {
                     child["reason"] = json!(why.unwrap_or("cannot-copy-child"));
                 }
             }
-            let first_copy = calls
+            let refused = |span| {
+                let causes = detail.sites.get(&(c.name.clone(), span));
+                causes.map_or(&[][..], Vec::as_slice)
+            };
+            // A blocker of the component says more than the places of its calls.
+            let whole = reason.filter(|_| blocker.is_some());
+            let most_copies = calls
                 .iter()
-                .find(|(_, count)| count.instances > count.shared);
-            let site_reason = |span| detail.sites.get(&(c.name.clone(), span)).copied();
-            let cause = reason.or_else(|| first_copy.and_then(|(&span, _)| site_reason(span)));
+                .rev()
+                .filter(|(_, count)| count.copied() > 0)
+                .max_by_key(|(_, count)| count.copied());
+            let cause = reason.or_else(|| {
+                let (&span, _) = most_copies?;
+                Some(Refused::most(refused(span))?.reason)
+            });
             total.describe(&mut component, cause, blocker.as_ref());
             if cause.is_some() && blocker.is_none() {
-                if let Some((&span, _)) = first_copy {
+                if let Some((&span, _)) = most_copies {
                     component["blocker"] = detail.at("call", c.declared_name(), span);
                 }
             }
-            detail.record(component);
+            let mut rows = vec![component];
             for (&span, &count) in calls {
                 let mut call = detail.at("call", c.declared_name(), span);
                 call["id"] = json!(c.name);
-                let why = reason.or_else(|| detail.sites.get(&(c.name.clone(), span)).copied());
-                count.describe(&mut call, why, blocker.as_ref());
+                let causes = if whole.is_none() { refused(span) } else { &[] };
+                let most = Refused::most(causes);
+                let why = most.map(|cause| cause.reason).or(reason);
+                let around = most.map_or(blocker.as_ref(), |cause| cause.blocker.as_ref());
+                count.describe(&mut call, why, around);
+                if count.copied() > 0 && causes.len() > 1 {
+                    let causes = causes.iter().map(|cause| {
+                        let mut row = json!({"reason": cause.reason, "calls": cause.calls});
+                        if let Some(blocker) = &cause.blocker {
+                            row["blocker"] = blocker.clone();
+                        }
+                        row
+                    });
+                    call["causes"] = causes.collect();
+                }
                 if let Some(input) = call["blocker"]["argument"].as_str() {
                     if let Some(a) = arguments
                         .get(&span)
@@ -293,7 +394,10 @@ impl FramingCensus {
                         call["argument"] = detail.at("argument", &a.name, a.span);
                     }
                 }
-                detail.record(call);
+                rows.push(call);
+            }
+            for row in rows {
+                detail.record(row);
             }
         }
         (output.write)(&detail.rows).map_err(|message| LowerError {

@@ -722,15 +722,11 @@ component Editor(key: string, submit: action()):
         assert_eq!(plan.component_defs.len(), 1);
         assert_eq!(targets(&plan), ["Badge", "Badge"]);
 
-        // `a11y-merge=true` conflicts with plain `Badge` at the same `(span, popover_child)`
-        // key and keeps all uses inline.
+        // `a11y-merge=true` has the same `(span, popover_child)` key as the plain calls. On a tie
+        // those keep the body, and the merged ones expand.
         let merged = src.replace("column popover=\"manual\"", "column a11y-merge=true");
-        let merged_plan =
-            contract::compile_at_tier(&merged, contract::ComponentTier::Frames).unwrap();
-        assert!(
-            merged_plan.component_uses.is_empty(),
-            "column a11y-merge=true"
-        );
+        let merged = contract::compile_at_tier(&merged, contract::ComponentTier::Frames).unwrap();
+        assert_eq!(targets(&merged), ["Badge", "Badge"]);
 
         // Under a native `button`, exact interned call-chain filtering (`CallChainInterner`)
         // keeps only the tainted `Pair` uses inside `button` inline while still sharing

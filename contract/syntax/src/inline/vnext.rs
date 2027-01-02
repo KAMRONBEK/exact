@@ -106,7 +106,7 @@ pub(super) fn inline_non_compiled_body_uses(
                     Node::Element { attrs, .. } => is_popover(attrs),
                     Node::Use { name, span, .. } => {
                         expand |= !compiled.contains(name)
-                            || sites.is_some_and(|keep| !keep(name, *span, popover, &[], 0));
+                            || sites.is_some_and(|keep| !keep(name, *span, popover, &[], Some(0)));
                         popover
                     }
                     Node::When { cond, .. } => {
@@ -1096,25 +1096,15 @@ impl CallChainInterner {
         self.lookup(parent_id, inst.call)
     }
 
-    /// Check whether `id` in `self` represents the exact same `(parent, span)` chain as
-    /// `other_id` in `other` (even when two interners assigned different numeric IDs).
-    pub fn same_chain(&self, mut id: u32, other: &Self, mut other_id: u32) -> bool {
-        loop {
-            if id == Self::ROOT || other_id == Self::ROOT {
-                return id == other_id;
-            }
-            let (Some(&(p1, s1)), Some(&(p2, s2))) = (
-                self.nodes.get(id as usize),
-                other.nodes.get(other_id as usize),
-            ) else {
-                return false;
-            };
-            if s1 != s2 {
-                return false;
-            }
-            id = p1;
-            other_id = p2;
+    /// The id in `self` of each chain of `other`, by its id there. Two interners can number the same
+    /// chains differently.
+    pub fn ids_of(&self, other: &Self) -> Vec<Option<u32>> {
+        let mut ids = vec![Some(Self::ROOT)];
+        // A chain is interned after its parent.
+        for &(parent, span) in &other.nodes[1..] {
+            ids.push(ids[parent as usize].and_then(|parent| self.lookup(parent, span)));
         }
+        ids
     }
 
     /// Check whether `id` in `self` represents the exact same ancestry as `instances[instance]`.
