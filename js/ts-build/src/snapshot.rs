@@ -82,6 +82,9 @@ pub(super) struct CheckerWork {
     pub(super) table: bool,
     pub(super) runtime_table: bool,
     pub(super) mounts: SourceMounts,
+    /// The first import of a package of host operations that is more than a type, with its file and
+    /// offset.
+    pub(super) package_import: Option<(PathBuf, u32, String)>,
     /// Whether the next build may start from this stage.
     pub(super) kept: bool,
     bytes: u64,
@@ -551,6 +554,9 @@ impl Stager<'_> {
             }
             for types_pkg in refs.reference_types {
                 self.resolve_bare_specifier(dir, &types_pkg, true)?;
+            }
+            if self.work.package_import.is_none() {
+                self.work.package_import = refs.package.map(|(id, at)| (rel.clone(), at, id));
             }
             for (spec, runtime) in refs.specifiers {
                 self.work.reader |= runtime && spec == "exact:fetch";
@@ -1188,6 +1194,8 @@ struct ModuleRefs {
     storage: bool,
     /// Each module and whether the import survives type erasure.
     specifiers: Vec<(String, bool)>,
+    /// The first import of a package of host operations that survives type erasure, and its offset.
+    package: Option<(String, u32)>,
     direct_imports: BTreeSet<String>,
     direct_wildcard: bool,
     upload_progress: bool,
@@ -1201,6 +1209,15 @@ fn literal_string(literal: &StringLiteral<'_>) -> String {
         .as_str()
         .map(str::to_owned)
         .unwrap_or_else(|| literal.value.display().to_string())
+}
+
+impl ModuleRefs {
+    fn import(&mut self, id: String, runtime: bool, at: oxc_span::Span) {
+        if runtime && self.package.is_none() && crate::local::hosted(&id) {
+            self.package = Some((id.clone(), at.start));
+        }
+        self.specifiers.push((id, runtime));
+    }
 }
 
 impl<'a> Visit<'a> for ModuleRefs {
@@ -1287,7 +1304,7 @@ impl<'a> Visit<'a> for ModuleRefs {
                 _ => true,
             });
         }
-        self.specifiers.push((id, runtime));
+        self.import(id, runtime, it.span);
     }
 
     fn visit_export_from_declaration(&mut self, it: &ExportFromDeclaration<'a>) {
@@ -1308,7 +1325,7 @@ impl<'a> Visit<'a> for ModuleRefs {
                 .iter()
                 .any(|row| !row.export_kind.is_type() && row.local.name() == "uploadProgress");
         }
-        self.specifiers.push((id, runtime));
+        self.import(id, runtime, it.span);
     }
 
     fn visit_export_all_declaration(&mut self, it: &ExportAllDeclaration<'a>) {
@@ -1317,25 +1334,28 @@ impl<'a> Visit<'a> for ModuleRefs {
             self.direct_wildcard = true;
         }
         self.upload_progress |= !it.export_kind.is_type() && id == crate::HTTP_CAPABILITY;
-        self.specifiers.push((id, !it.export_kind.is_type()));
+        self.import(id, !it.export_kind.is_type(), it.span);
     }
 
     fn visit_import_expression(&mut self, it: &ImportExpression<'a>) {
         if let Expression::StringLiteral(source) = &it.source {
-            self.specifiers.push((literal_string(source), true));
+            self.import(literal_string(source), true, it.span);
         }
         walk::walk_import_expression(self, it);
     }
 
     fn visit_ts_import_type(&mut self, it: &TSImportType<'a>) {
-        self.specifiers.push((literal_string(&it.source), false));
+        self.import(literal_string(&it.source), false, it.span);
         walk::walk_ts_import_type(self, it);
     }
 
     fn visit_ts_import_equals_declaration(&mut self, it: &TSImportEqualsDeclaration<'a>) {
         if let TSModuleReference::ExternalModuleReference(ext) = &it.module_reference {
-            self.specifiers
-                .push((literal_string(&ext.expression), !it.import_kind.is_type()));
+            self.import(
+                literal_string(&ext.expression),
+                !it.import_kind.is_type(),
+                it.span,
+            );
         }
         walk::walk_ts_import_equals_declaration(self, it);
     }
@@ -1344,7 +1364,7 @@ impl<'a> Visit<'a> for ModuleRefs {
         if let Expression::Identifier(callee) = &it.callee {
             if callee.name == "require" {
                 if let Some(Argument::StringLiteral(source)) = it.arguments.first() {
-                    self.specifiers.push((literal_string(source), true));
+                    self.import(literal_string(source), true, it.span);
                 }
             }
         }
@@ -1414,6 +1434,30 @@ impl ModuleRefs {
             text.replace_range(at..at + 1, " ");
         }
     }
+}
+
+/// The packages of host operations that `modules` import, also only for their types.
+pub(super) fn package_imports(
+    modules: &BTreeMap<String, Vec<u8>>,
+) -> Result<BTreeSet<String>, BuildError> {
+    let mut packages = BTreeSet::new();
+    for bytes in modules.values() {
+        let text = std::str::from_utf8(bytes).unwrap_or_default();
+        if !["local/", "@exact/"]
+            .iter()
+            .any(|scope| text.contains(scope))
+        {
+            continue;
+        }
+        let refs = scan_module(
+            &Allocator::default(),
+            &mut text.to_owned(),
+            SourceType::ts(),
+        )?;
+        let ids = refs.specifiers.into_iter().map(|(id, _)| id);
+        packages.extend(ids.filter(|id| crate::local::generated(id)));
+    }
+    Ok(packages)
 }
 
 fn extract_xml_attr<'a>(tag: &'a str, attr: &str) -> Option<&'a str> {

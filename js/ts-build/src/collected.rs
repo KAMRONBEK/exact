@@ -1,5 +1,5 @@
 //! Check the exact bytes selected by the static web linker, without a native bundle.
-use crate::{check, snapshot::CheckerWork, BuildError, BuildMode, BuildRequest};
+use crate::{check, snapshot, snapshot::CheckerWork, BuildError, BuildMode, BuildRequest};
 use std::path::{Component, Path};
 use std::{collections::BTreeMap, fs};
 
@@ -35,6 +35,7 @@ pub(crate) fn write_contract_dts(
 /// Use the Contract compiler's source harness for a previously resolved app graph, also declaring
 /// `exact:app` and `exact:table` when `direct` is present.
 pub fn check_collected_with_direct(
+    app: &Path,
     checker: &Path,
     modules: &BTreeMap<String, Vec<u8>>,
     contract_dts: &str,
@@ -60,6 +61,10 @@ pub fn check_collected_with_direct(
         fs::create_dir_all(dest.parent().unwrap())?;
         fs::write(dest, bytes)?;
         work.account(bytes.len());
+    }
+    // The page links no package here, but a file can import the types of one.
+    for id in snapshot::package_imports(modules)? {
+        crate::local::stage(app, &stage, &id, false, None)?;
     }
     let contract_text = write_contract_dts(&stage, contract_dts, direct)?;
     let source = fs::read_to_string(stage.join("app.ts"))?;

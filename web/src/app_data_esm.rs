@@ -296,6 +296,7 @@ pub(crate) fn prepare_with_direct(
             Ok(format!("./m{index}.mjs"))
         };
         if !type_only {
+            admit::check_imports(root, client.is_some(), &parsed.program, &name, source)?;
             let mut positions = maps.as_ref().map(|_| MapWriter::default());
             let module = transpile_and_admit(
                 &semantic,
@@ -347,11 +348,6 @@ pub(crate) fn prepare_with_direct(
                 .into());
             }
         }
-    }
-    if local && client.is_some() {
-        return Err(
-            "dataActor on the web cannot call a package from app.ts. Call it from Contract".into(),
-        );
     }
     let has_direct_imports = !direct_fns.is_empty() || direct_table;
     if !packages.is_empty() {
@@ -654,6 +650,9 @@ fn transpile_and_admit(
             | ast::Statement::FunctionDeclaration(_)
             | ast::Statement::ClassDeclaration(_)
             | ast::Statement::EmptyStatement(_) => {}
+            ast::Statement::TSImportEqualsDeclaration(import) if import.import_kind.is_type() => {
+                edits.push((import.span, String::new()));
+            }
             ast::Statement::TSEnumDeclaration(_)
             | ast::Statement::TSNamespaceDeclaration(_)
             | ast::Statement::TSGlobalDeclaration(_)

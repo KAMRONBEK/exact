@@ -749,7 +749,8 @@ impl Loader<'_, '_> {
             judged,
         );
         let mut leaves_out_slots = false;
-        let run = selected.map(|mut selected| {
+        #[cfg_attr(not(feature = "ts-imports"), allow(unused_mut))]
+        let mut run = selected.map(|mut selected| {
             self.exchange(&mut selected);
             let (run, placed) = self.calls(
                 &mut imports,
@@ -768,6 +769,10 @@ impl Loader<'_, '_> {
         #[cfg(feature = "ts-imports")]
         if let Some(run) = run.as_ref().filter(|_| select_scripts) {
             self.select_script(&scripts, &compiled, &mut written, run);
+        }
+        #[cfg(feature = "ts-imports")]
+        if target == Some("web") && !scripts.is_empty() {
+            self.select_page_script(&scripts, &compiled, &manifest.json, &mut written, &mut run);
         }
         self.keep_going = false;
         let sources = &self.sources;

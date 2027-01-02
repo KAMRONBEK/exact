@@ -91,6 +91,26 @@ impl PreflightDiagnostic {
         }
     }
 
+    /// The refusal at `span` in `file` of an import of `package`.
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn unsupported_import(
+        file: &Path,
+        span: Span,
+        package: String,
+        remedy: String,
+    ) -> Self {
+        let file = file.canonicalize().unwrap_or_else(|_| file.into());
+        Self {
+            code: "contract-module-target-unsupported".into(),
+            file: file.clone(),
+            pointer: String::new(),
+            name: Some(package),
+            remedy,
+            call: Some(Box::new((file, span))),
+            span: None,
+        }
+    }
+
     /// A refusal in authored source has a span in place of a manifest pointer.
     pub fn source_span(&self) -> Option<Span> {
         self.call_span().or(self.span)
@@ -322,6 +342,17 @@ impl PackageRequirements {
             Self::Interface(interface) => (&[][..], interface.operations.as_slice()),
         };
         module.iter().map(|row| &row.operation).chain(interface)
+    }
+
+    /// The reason of a package that the web does not have, and the hosts that have it.
+    #[cfg(feature = "ts-imports")]
+    pub(crate) fn lacks_web(&self) -> Option<(&str, Vec<&'static str>)> {
+        let Self::Module(module) = self else {
+            return None;
+        };
+        let why = module.target_refusals.get("web")?;
+        let has = |host: &&&str| !module.target_refusals.contains_key(**host);
+        Some((why, MODULE_TARGETS.iter().filter(has).copied().collect()))
     }
 
     /// Whether the package's declaration refuses the slice on the target.

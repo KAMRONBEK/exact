@@ -16,8 +16,9 @@ use exact_kernel_style::{NodeType, PropId};
 use exact_module_schema::local::clipboard::{
     PACKAGE_ID as CLIPBOARD, READ_IMAGE, READ_TEXT, WRITE_HTML, WRITE_IMAGE, WRITE_TEXT, WRITE_URL,
 };
+pub(crate) use exact_module_schema::local::page_script::{app_sources, app_web_entry};
 use exact_module_schema::local::{
-    device, media, photos, vision, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
+    device, media, page_script, photos, vision, MAPS, MAPS_PROVIDER, MEDIA_PROVIDER, NOTIFICATIONS,
 };
 use exact_plan::{EventKind, NodesRow, Opcode, ResourcesRow, StrId};
 pub(crate) use runtime::{address, host_address, note_refreshes, runtime};
@@ -548,7 +549,8 @@ impl Modules {
         } else if trusted && app.join("app.ts").is_file() {
             let exclude = exact_library_build::sources(app).unwrap_or_default();
             let (text, names) = crate::app_data::types::signatures_excluding(plan, map, &exclude)?;
-            if file_picker || shares_files || shows_file || saves_file || !names.is_empty() {
+            let calls_file = file_picker || shares_files || shows_file || saves_file;
+            if page_script::runs(app, manifest, !names.is_empty(), calls_file) {
                 account_named = account;
                 let handlers: Vec<_> = [
                     (file_picker, "pickFiles"),
@@ -591,7 +593,12 @@ impl Modules {
                     app_bundle,
                     observe,
                 )
-                .map_err(|e| Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code())))?;
+                .map_err(|e| {
+                    if e.code == exact_js_ts_build::PAGE_PACKAGE {
+                        return package_import(app, manifest, &e);
+                    }
+                    Refused::build(e, |e| format!("app.ts [{}]: {e}", e.code()))
+                })?;
                 if files.contains_key("exact-rust.wasm") {
                     modules.workers.verified = true;
                     in_rust.push(format!("{APP_FILES}exact-rust.wasm"));
@@ -1171,13 +1178,6 @@ pub(crate) fn native_view_tag<'a>(plan: &'a exact_plan::Plan, node: &NodesRow) -
         .find_map(|b| crate::plan::literal_string(plan, b.expr))
 }
 
-pub(crate) fn app_web_entry(app: &Path) -> Option<&'static str> {
-    let dir = app.join("modules/web");
-    ["index.mjs", "index.js"]
-        .into_iter()
-        .find(|name| dir.join(name).is_file())
-}
-
 /// The files that move with a directory's scripts, and the directory they move to.
 fn addressed_directory(assets: &BTreeMap<String, Vec<u8>>, from: &str) -> (Vec<String>, String) {
     let member = |name: &&String| {
@@ -1343,10 +1343,26 @@ fn beyond_policy(path: &str, js: &[u8], workers: crate::chunk_api::Workers) -> b
         || lower.match_indices("//").any(remote)
 }
 
-pub(crate) fn app_sources(manifest: &Value) -> bool {
-    manifest["modules"]
-        .as_array()
-        .is_some_and(|tags| tags.iter().any(|tag| tag == "app-sources"))
+/// The refusal at the import that `error` names.
+fn package_import(app: &Path, manifest: &Value, error: &exact_js_ts_build::BuildError) -> Refused {
+    let Some(at) = &error.location else {
+        return Refused::App(error.message.clone());
+    };
+    let text = std::fs::read_to_string(&at.file).unwrap_or_default();
+    let line: usize = text
+        .split_inclusive('\n')
+        .take(at.line.saturating_sub(1) as usize)
+        .map(str::len)
+        .sum();
+    let start = line + at.col.saturating_sub(1) as usize;
+    let file = at.file.strip_prefix(app).unwrap_or(&at.file);
+    let file = file.to_string_lossy().replace('\\', "/");
+    Refused::package_import(
+        page_script::bundling(manifest),
+        &error.message,
+        exact_js_ts_build::package_hosts(app, &error.message),
+        (&file, &text, start..start),
+    )
 }
 
 fn bundle_app_web_dir(app: &Path, assets: &mut BTreeMap<String, Vec<u8>>) -> Result<(), String> {
@@ -1422,3 +1438,6 @@ mod tests;
 
 #[cfg(test)]
 mod local_tests;
+#[cfg(test)]
+#[path = "package_import_tests.rs"]
+mod package_import_tests;

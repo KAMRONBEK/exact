@@ -1594,6 +1594,38 @@ Run `exact check web` and `exact dev web`. The page shows a hash beginning with 
 - `app.ts` can import operations and types from an app-owned `local/<slug>` module listed in `app.json` (on the web, iOS, macOS, Android and Linux).
 - `app.ts` can also import operations and types from a [standard package](../../@main/modules/PACKAGES.md#call-a-package-from-typescript) listed in `app.json`, such as `import { getCurrentPosition } from "@exact/location"`. Operations that need a press stay in Contract.
 
+### Import a package that the web does not have
+
+On the web, a file of `app.ts` can call a package if the package has a web implementation and `app.json` has neither `app-sources` nor `dataActor`. With either setting, call the package from Contract. An `import type` is always allowed. `exact check web` and the build refuse an import that the page cannot run. The message gives its file and line, the package and the platforms that have it.
+
+An import for another platform can stay if the page does not run `app.ts`. That is so if the page reads no source of `app.ts`, or if it has `app-sources` and its own `modules/web/index.mjs`. In this app, only iOS reads `readDraft`:
+
+```contract
+type Page = { platform: string }
+
+component App:
+  resource page = exactPage() as shape Page
+  view:
+    column:
+      if page.platform == "ios":
+        Draft()
+      else:
+        text "Your drafts are on your phone"
+
+component Draft:
+  resource draft = readDraft() as shape string else empty()
+  view:
+    text draft
+```
+
+`modules/draft-store` has an `ios` folder and no `web` folder, and declares `async load() -> string`. This `app.ts` passes `exact check web`:
+
+```ts
+import { load } from "local/draft-store"
+
+export const readDraft = () => load()
+```
+
 ## Keep a secret
 
 `exact:secrets` reads and changes small strings in the device's secret store, such as the keys of an authenticator app. Declare each name with a `secret.keep` line in `grants`, and pass each name as a literal:
