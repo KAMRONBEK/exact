@@ -47,13 +47,27 @@ pub(super) fn check(
         repeats,
         inputs: BTreeMap::new(),
     };
+    // The screen that an app without one gets for an unknown address stands at its `routes` line.
+    let routes = checked.file.routes.as_ref();
     let mut named = BTreeSet::new();
     for part in shown.parts(&checked.expanded.root.view) {
-        if words(part) && named.insert(part.span()) {
+        let span = part.span();
+        if words(part) && named.insert(span) {
+            let message = match routes {
+                Some(routes) if routes.span == span => {
+                    let declare = if routes.rows.iter().any(|row| row.notfound) {
+                        "Show"
+                    } else {
+                        "Add `notfound` to `routes` and show"
+                    };
+                    format!("the view shows no screen for an unknown address, so the app gets one with the English words \"Page not found\" and \"Go Home\" in every language. {declare} a screen for `notfound` with texts from `t(\"key\")`")
+                }
+                _ => "these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t(\"key\")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to".into(),
+            };
             out.push(LowerError {
                 id: "lower-text-untranslated",
-                message: "these words stay as written in every language of this app's `strings` tables. Put them in the tables and write `t(\"key\")`. If they are the same in every language, as a name is, give the element the `lang` they are in. `head` takes no `lang`: put them in the base table alone, which every other language falls back to".into(),
-                span: part.span(),
+                message,
+                span,
             });
         }
     }

@@ -121,3 +121,51 @@ fn an_app_in_one_language_is_quiet() {
     // An empty table chooses only how dates and numbers are written.
     assert_eq!(lines_with(VIEW, &[("en", TABLE), ("ja", "{}")]), [0; 0]);
 }
+
+#[test]
+fn the_screen_for_an_unknown_address_is_named_by_the_route_it_lacks() {
+    let check = |notfound: &str, shown: &str| {
+        let folder = Folder::new();
+        for language in ["en", "de"] {
+            folder.write(&format!("strings/{language}.json"), TABLE);
+        }
+        let source = format!(
+            r#"routes nav:
+  home "/"
+{notfound}component App:
+  view:
+    main navigationKey=`${{top(nav).id}}`:
+      for entry in stack(nav) key=entry.id:
+        if entry.name == "home":
+          column navigationKey=`${{entry.id}}`:
+            text t("save")
+{shown}"#
+        );
+        folder.write("app.contract", &source);
+        let path = folder.at("app.contract");
+        let report = contract::CompileSession::new().check_path_source_for_target(
+            &path,
+            &source,
+            Some("ios"),
+        );
+        assert!(report.ok, "{source}\n{:?}", report.diagnostics);
+        let found = report.diagnostics.into_iter().map(|d| d.error);
+        let found = found.filter(|e| e.id == "lower-text-untranslated");
+        found.map(|e| (e.span.line, e.message)).collect::<Vec<_>>()
+    };
+    for (notfound, repair) in [
+        ("", "Add `notfound` to `routes` and show a screen"),
+        ("  notfound\n", ". Show a screen for `notfound`"),
+    ] {
+        let found = check(notfound, "");
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].0 == 1 && found[0].1.contains(repair), "{found:?}");
+    }
+    let shown = r#"        if entry.name == "notfound":
+          column navigationKey=`${entry.id}`:
+            text t("save")
+            link href="/":
+              text t("save")
+"#;
+    assert_eq!(check("  notfound\n", shown), []);
+}
