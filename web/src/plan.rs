@@ -337,6 +337,7 @@ pub(crate) struct Facts {
     /// The constant lists that a page prints once and names, each at its place.
     pub(crate) shared_lists: OnceCell<Vec<crate::expr::fns::ConstantList>>,
     pub(crate) printed_fns: RefCell<crate::expr::fns::Printed>,
+    pub(crate) component_derives: crate::expr::component_derives::Facts,
     pub(crate) action_functions: RefCell<BTreeMap<u32, String>>,
     pub(crate) view: Arc<ViewIndex>,
     #[cfg(test)]
@@ -689,35 +690,6 @@ pub(crate) struct ScrollSites {
 }
 
 impl<'p> Plan<'p> {
-    /// Projection and the live patch use the same sites as route capture.
-    pub(crate) fn scroll_sites(&self) -> &ScrollSites {
-        self.facts.view.scroll_sites.get_or_init(|| {
-            let mut sites = ScrollSites::default();
-            for (site, node) in self.view_nodes() {
-                if crate::route_scroll::is_scroller(self, site, &node) {
-                    match crate::projection::props::direct(self, site, PropId::ScrollRestoration) {
-                        Some("manual") => sites.manual.push(site),
-                        _ => sites.automatic.push(site),
-                    }
-                }
-            }
-            sites
-        })
-    }
-
-    /// Whether a route session reads marks on the scroll boxes. A long selector tests each
-    /// mounted element against the sites of every page.
-    pub(crate) fn needs_scroll_marks(&self, development: bool) -> bool {
-        crate::routes::activated(self, development)
-            && !crate::routes::standalone(self)
-            && self.scroll_sites().automatic.len() >= 8
-    }
-
-    pub(crate) fn marked_scroller(&self, site: usize) -> bool {
-        self.facts.route_options.mark_scrollers
-            && self.scroll_sites().automatic.binary_search(&site).is_ok()
-    }
-
     pub(crate) fn route_entry_type(&self) -> Option<TypesId> {
         self.types
             .iter()

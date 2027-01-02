@@ -138,3 +138,46 @@ for (const kind of ['routed', 'local']) {
     }
   }
 }
+
+for (const mode of ['release', 'development']) {
+  for (const links of [14, 30, 90]) {
+    test(`two calls of a component each show ${links} derived values in ${mode}`, async () => {
+      const server = await serve(join(root, 'conditions', 'component', mode, `${links}`));
+      const page = await browser.newPage();
+      const errors = [];
+      page.on('pageerror', error => errors.push(error.message));
+      const each = (id, read) => page.getByTestId(id).evaluateAll(all => all.map(
+        one => [one.textContent, one.getBoundingClientRect().width, getComputedStyle(one).color],
+      )).then(all => all.map(one => one[read]));
+      const check = async (width, color, values) => {
+        await page.getByTestId('text').filter({ hasText: values[1] }).first().waitFor();
+        expect(await each('text', 0)).toEqual(values);
+        expect(await each('text', 2)).toEqual([color, color]);
+        expect(await each('width', 1)).toEqual([width, width]);
+        expect(await each('optional', 0)).toEqual([`${width}`, `${width}`]);
+        expect(await each('branch', 0)).toEqual(width === 120 ? ['open', 'open'] : []);
+      };
+      const last = 2 ** (links - 1);
+      try {
+        await page.goto(new URL('/', server.url).href);
+        await check(80, 'rgb(0, 0, 255)', ['0', '0']);
+        expect(await each('row', 1)).toEqual([80, 80, 80, 80]);
+        await page.getByTestId('go').click();
+        await check(120, 'rgb(255, 0, 0)', [`${last}`, `${3 * last}`]);
+        expect(await each('row', 1)).toEqual([120, 120, 120, 120]);
+        await page.getByTestId('keep').last().click();
+        await page.getByTestId('kept').filter({ hasText: `${6 * last}` }).waitFor();
+        expect(await each('kept', 0)).toEqual(['0', `${6 * last}`]);
+        // The trap undoes its own turn, and the page takes the next press.
+        await page.getByTestId('fail').last().click();
+        await page.getByTestId('keep').first().click();
+        await page.getByTestId('kept').filter({ hasText: `${2 * last}` }).first().waitFor();
+        expect(await each('kept', 0)).toEqual([`${2 * last}`, `${6 * last}`]);
+        expect(errors).toEqual([]);
+      } finally {
+        await page.close();
+        server.stop(true);
+      }
+    });
+  }
+}

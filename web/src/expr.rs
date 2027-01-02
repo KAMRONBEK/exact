@@ -16,6 +16,8 @@ mod alternatives;
 mod analysis;
 #[path = "expr_calls.rs"]
 mod calls;
+#[path = "expr_component_derives.rs"]
+pub(crate) mod component_derives;
 #[path = "expr_finite.rs"]
 mod finite_eval;
 #[path = "expr_fns.rs"]
@@ -109,6 +111,8 @@ pub(crate) struct Scope {
     pub(crate) pending_derives: Option<crate::derive::Pending>,
     /// Compiler-owned callee capture used during single-pass derive lowering.
     pub(crate) derive_callees: Option<crate::derive::CalleeMap>,
+    /// This is the function of a derive, which has the values found so far.
+    in_derive_function: bool,
     pub(crate) gesture: bool,
     pub(crate) ordered: bool,
     pub(crate) page: bool,

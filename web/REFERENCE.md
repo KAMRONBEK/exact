@@ -1828,9 +1828,36 @@ component App:
       view width=(total > 0 ? 120 : 80) height=10
 ```
 
-A component that the page shares between its calls is an exception: its script
-repeats the whole chain at each read. Work out a long chain in the parent and
-pass the result as a prop.
+A component that the page shares between its calls can hold such a chain too.
+The script holds the code of each long derived value once. A derived value is
+worked out only if the branch that reads it is taken:
+
+```contract
+component App:
+  state open = false
+  action toggle:
+    open = !open
+  view:
+    column:
+      button "Toggle" press=toggle
+      Meter(open=open, step=1)
+      Meter(open=open, step=2)
+
+component Meter:
+  props:
+    open: bool
+    step: number
+  derive unit = open ? step : 0
+  derive pair = unit + unit
+  derive total = pair + pair
+  view:
+    column:
+      text `${total}`
+      view width=(total > 4 ? 120 : 80) height=10
+```
+
+Inside a component a chain can be 100 values long. Declare a longer one in the
+root component and pass its last value as a prop.
 
 What counts is how many different results the tests can combine to. If a
 style has too many, `web.static-required` names the derived value that holds

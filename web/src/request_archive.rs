@@ -198,7 +198,7 @@ impl Server {
             binding_only, member_collection, local_rows, member_version, visit_resource_inputs,
             binding_instances, own_instances, leaf_slots, leaf_row_slots, binding_graph,
             keeps_records, passive_lists, hatch_bindings, derive_functions, shared_derives,
-            shared_fns, shared_lists, printed_fns, action_functions, view, name_guards,
+            shared_fns, shared_lists, printed_fns, component_derives, action_functions, view, name_guards,
             route_handlers, excluded_def_arms, route_arms, late_popovers, undrawn_routes,
             route_selections, cold_region, route_href, fragment_href, route_encode,
             embed_non_doc, href_writes, reached, local_slots, conditional_mutations, writable,

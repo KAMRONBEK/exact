@@ -68,6 +68,12 @@ fn literal(definition: String) -> Function {
     }
 }
 
+/// Keep the definition of `name`, which the page writes if its script calls it.
+pub(super) fn declare(plan: &Plan, name: &str, definition: String) {
+    let mut printed = plan.facts.printed_fns.borrow_mut();
+    printed.insert(name.to_owned(), literal(definition));
+}
+
 /// Whether the operand of `op` is a place in the code.
 pub(crate) fn target(op: Opcode) -> bool {
     use Opcode::{Filter, Jump, JumpIfFalse, JumpIfNone, Map};
