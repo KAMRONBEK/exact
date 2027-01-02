@@ -7,7 +7,7 @@ import {suiteBrowser} from '../../tools/browser/launch.mjs';
 import {turnBrowser,fixtureReady,selectByTyping} from './support/browser.mjs';
 let browser,server,temp,html,site,publicationMode;
 const seedFailures=[];
-function test(name,check){for(const mode of ['release','development'])browserTest(`${mode} ${name}`,async()=>{publicationMode=mode;await check()})}
+function test(name,check,limit){for(const mode of ['release','development'])browserTest(`${mode} ${name}`,async()=>{publicationMode=mode;await check()},limit)}
 function once(s,a,b){const count=s.split(a).length-1;if(count!==1){seedFailures.push({anchor:a,count});throw Error('seed needs one anchor: '+a)}return s.replace(a,b)}
 beforeAll(async()=>{
  temp=process.env.EXACT_NATIVE_CONTROLS ?? mkdtempSync(resolve(tmpdir(),'exact-native-controls-'));
@@ -139,6 +139,115 @@ test('cold selection mutation is refused in both published documents',async()=>{
 async function checkbox(e,send){const rows=[];async function read(){const tree=(await ax(send,'input'))[0];rows.push({role:tree.role,name:tree.name,checked:tree.states.checked,dom:await e(`document.querySelector('input').checked`),errors:await e('pageErrors')})}await read();for(let i=0;i<2;i++){await checkGesture(e,send);await read()}return rows}
 for(const kind of ['checkbox','switch'])for(const event of ['input','change','multiple'])for(const accepted of [false,true])for(const dev of [false,true])test(`${kind} ${event} ${accepted} ${dev} carries a native boolean gesture`,async()=>{const rows=await page(`${kind}-${event}-${accepted}-${dev}`,checkbox);expect(rows.map(({role,name,checked})=>({role,name,checked}))).toEqual(JSON.parse(readFileSync(resolve(temp,`${kind}-runner-${accepted}.json`),'utf8')));expect(rows.map(r=>String(r.dom))).toEqual(rows.map(r=>r.checked));expect(rows.flatMap(r=>r.errors)).toEqual([])});
 for(const kind of ['checkbox','switch'])test('static '+kind+' exposes the published checked state and native activation',async()=>{await page(kind+'-static',async(e,send)=>{expect(await e(`document.querySelector('input').checked`)).toBe(true);expect(await e(`document.querySelectorAll('label').length`)).toBe(0);await checkGesture(e,send);expect(await e(`document.querySelector('input').checked`)).toBe(false);expect((await ax(send,'input'))[0].states.checked).toBe('false')})});
+/** Opens a page of `switch-look` and gives `check` the page and a reader of the colours at parts of a
+ * control: each is a share of the width on the middle line, or a pair of shares of width and height. */
+async function switches(engine,check,{seed=s=>s,launch,...options}={}){
+ const shared=await suiteBrowser(engine,launch);
+ const context=await shared.newContext({viewport:{width:320,height:400},...options});
+ try{
+  const view=await context.newPage();
+  await view.setContent(seed(readFileSync(resolve(temp,`switch-look-${publicationMode==='development'}.html`),'utf8')));
+  const colours=async(id,...parts)=>{
+   const shot=await view.locator(`[data-testid=${id}]`).screenshot({animations:'disabled'});
+   return view.evaluate(async([data,parts])=>{
+    const image=await createImageBitmap(await(await fetch(`data:image/png;base64,${data}`)).blob());
+    const ink=new OffscreenCanvas(image.width,image.height).getContext('2d');
+    ink.drawImage(image,0,0);
+    return parts.map(part=>{const [x,y=.5]=[part].flat();return[...ink.getImageData(Math.floor(image.width*x),Math.floor(image.height*y),1,1).data.slice(0,3)]});
+   },[shot.toString('base64'),parts]);
+  };
+  await check(view,colours);
+ }finally{await context.close()}
+}
+const white=[255,255,255],black=[0,0,0],grey=[134,134,139];
+// Opening Firefox on a loaded machine can take longer than the default limit.
+const hang=30000;
+const luminance=rgb=>rgb.map(v=>v/255).map(v=>v<=.04045?v/12.92:((v+.055)/1.055)**2.4).reduce((sum,v,i)=>sum+v*[.2126,.7152,.0722][i],0);
+const contrast=(a,b)=>{const [low,high]=[luminance(a),luminance(b)].sort((a,b)=>a-b);return(high+.05)/(low+.05)};
+async function switchLook(view,colours){
+ const box=id=>view.locator(`[data-testid=${id}]`).boundingBox();
+ const size=async id=>{const {width,height}=await box(id);return [width,height]};
+ expect(await size('plain')).toEqual([38,22]);
+ // The thumb of an off switch is at the start of a grey track.
+ expect(await colours('plain',.25,.75)).toEqual([white,grey]);
+ await view.locator('[data-testid=plain]').focus();
+ await view.keyboard.press('Space');
+ expect(await view.getByRole('switch',{name:'Plain'}).isChecked()).toBe(true);
+ const [filled,thumb]=await colours('plain',.25,.75);
+ expect(thumb).toEqual(white);
+ expect(filled).not.toEqual(grey);
+ expect(await view.locator('[data-testid=plain]').evaluate(n=>getComputedStyle(n).outlineStyle)).not.toBe('none');
+ expect(await colours('own',.25,.75)).toEqual([[204,68,17],white]);
+ // A light accent takes a dark thumb.
+ expect(await colours('light',.25,.75)).toEqual([[255,221,0],black]);
+ expect(await colours('rtl',.25)).toEqual([white]);
+ expect(await view.locator('[data-testid=disabled]').evaluate(n=>getComputedStyle(n).opacity)).toBe('0.5');
+ // The author's size and colours win, and the thumb follows the size.
+ expect(await size('author')).toEqual([60,30]);
+ expect(await colours('author',.25,.6,.9)).toEqual([[0,128,0],white,white]);
+ expect(await colours('shown',.75)).toEqual([white]);
+ expect(await size('auto')).toEqual([38,22]);
+ expect(await colours('auto',.25,.75,.95)).toEqual([filled,white,filled]);
+ await view.locator('[data-testid=add]').click();
+ expect(await size('added')).toEqual([38,22]);
+ expect(await colours('added',.75)).toEqual([white]);
+}
+for(const engine of ['chromium','firefox']){
+ test(`${engine} draws a switch as a track with a thumb`,()=>switches(engine,switchLook),hang);
+ for(const [from,to] of [['1fr auto 0fr','0fr auto 1fr'],['margin-inline-start:auto;',''],["switch:''","'data-none':''"]])test(`${engine} refuses a switch without ${from}`,async()=>{
+  const seed=s=>{const seeded=s.replaceAll(from,to);expect(seeded).not.toBe(s);return seeded};
+  expect(await rejectionMessage(switches(engine,switchLook,{seed}))).toContain('toEqual');
+ },hang);
+ // The corner of the box is outside the rounded track.
+ for(const [colorScheme,ground] of [['light',white],['dark',[28,28,30]]])test(`${engine} keeps an off switch visible in a ${colorScheme} page`,()=>switches(engine,async(view,colours)=>{
+  const [corner,thumb,track]=await colours('plain',[0,0],.25,.75);
+  expect(corner).toEqual(ground);
+  for(const beside of [corner,thumb])expect(contrast(track,beside)).toBeGreaterThan(3);
+ },{colorScheme}),hang);
+ test(`${engine} leaves a switch without an appearance to its author`,()=>switches(engine,async(view,colours)=>{
+  const green=[0,128,0];
+  for(const id of ['drawn','turned'])expect(await colours(id,[0,0],.25,.75)).toEqual([green,green,green]);
+  expect(await view.getByRole('switch',{name:'Drawn'}).isChecked()).toBe(true);
+ }),hang);
+ test(`${engine} fills a switch that is on without knowing the accent of the system`,()=>switches(engine,async(view,colours)=>{
+  expect(await colours('rtl',.75,.25)).toEqual([[11,102,214],white]);
+ },{seed:s=>s.replaceAll(/\bAccentColor(Text)?\b/g,'UnknownColor')}),hang);
+ test(`${engine} draws a switch in forced colours`,()=>switches(engine,async(view,colours)=>{
+  const [thumb,track]=await colours('plain',.25,.75);
+  expect(contrast(thumb,track)).toBeGreaterThan(4.5);
+  // The person's own palette fills a switch that is on.
+  const [fill,ink]=await colours('own',.25,.75);
+  for(const other of [ink,track,[204,68,17]])expect(fill).not.toEqual(other);
+  // So it does where the author gave the track a colour.
+  expect(await colours('author',.25,.8)).toEqual([fill,ink]);
+ },{forcedColors:'active'}),hang);
+ test(`${engine} moves the thumb at once with reduced motion, and a finger has a target of 44 pixels`,async()=>{
+  const lasts=view=>view.locator('[data-testid=plain]').evaluate(n=>getComputedStyle(n).transitionDuration);
+  await switches(engine,async view=>expect(await lasts(view)).toBe('0.15s'));
+  await switches(engine,async view=>{
+   expect(await lasts(view)).toBe('0s');
+   const place=id=>view.locator(`[data-testid=${id}]`).boundingBox();
+   const {x,y}=await place('plain');
+   await view.touchscreen.tap(x+19,y-8);
+   expect(await view.getByRole('switch',{name:'Plain'}).isChecked()).toBe(true);
+   // Chromium gives a tap beside a control to the nearest one, so a hit test reads the edges.
+   const hits=async(id,dx,dy)=>{
+    const {x,y}=await place(id);
+    return view.evaluate(([id,x,y])=>document.elementFromPoint(x,y).dataset.testid===id,[id,x+dx,y+dy]);
+   };
+   expect([await hits('plain',-2,11),await hits('plain',-4,11),await hits('plain',19,-12)]).toEqual([true,false,false]);
+   // A switch 30 pixels high needs 7 more on each side.
+   expect([await hits('author',30,-6),await hits('author',30,-9)]).toEqual([true,false]);
+  },{reducedMotion:'reduce',hasTouch:true});
+ },hang);
+}
+test('firefox draws a switch with a dark thumb on a light accent of the desktop',async()=>{
+ const firefoxUserPrefs={'ui.use_standins_for_native_colors':false,'ui.accentcolor':'#ffdd00','ui.accentcolortext':'#000000'};
+ await switches('firefox',async(view,colours)=>{
+  await view.locator('[data-testid=plain]').click();
+  expect(await colours('plain',.25,.75)).toEqual([[255,221,0],black]);
+ },{launch:{firefoxUserPrefs}});
+},hang);
 test('missing checked repair is refused by the native boolean comparison',async()=>{const rows=await page('checkbox-input-false-true',checkbox,s=>once(s,'n.checked=n.model;',''));expect(rows.map(r=>String(r.dom))).not.toEqual(JSON.parse(readFileSync(resolve(temp,'checkbox-runner-false.json'),'utf8')).map(r=>r.checked))});
 test('a text payload is refused by the native boolean comparison',async()=>{const rows=await page('checkbox-input-true-true',checkbox,s=>once(s,'const p0=e.target.checked;','const p0=e.target.value;'));expect(rows.map(({role,name,checked})=>({role,name,checked}))).not.toEqual(JSON.parse(readFileSync(resolve(temp,'checkbox-runner-true.json'),'utf8')))});
 async function rangeControl(e,send){const rows=[];async function read(){const tree=(await ax(send,'input'))[0];rows.push({role:tree.role,name:tree.name,value:tree.value,min:tree.states.valuemin,max:tree.states.valuemax,dom:await e(`document.querySelector('input').value`),errors:await e('pageErrors')})}await read();for(const fraction of [.3,.8,1,0,.25]){await pointer(e,send,'input',fraction);await read()}return rows}

@@ -1393,7 +1393,7 @@ final class SessionView: SessionViewBase {
             continue
           }
           let name = parts[1].lowercased()
-          applyWindowScheme(name == "dark" ? 2 : name == "light" ? 1 : 0)
+          applyWindowScheme(scriptScheme(self, name == "dark" ? 2 : name == "light" ? 1 : 0))
         case "hover":
           let found = target()
           guard let v = found.id.flatMap({ mountedMacView(self, $0) }),

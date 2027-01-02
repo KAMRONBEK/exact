@@ -595,8 +595,9 @@ fn wraps_to_one_column(s: &BoxStyle) -> bool {
 
 /// Whether the content width of an image among the items of the container follows from its own
 /// width, or else from its natural size or a height: one in pixels, or a percentage of one that the
-/// style of the container gives. The height of a row that stretches it, which can also come from the
-/// boxes around the row, would set its width.
+/// style of the container gives. Where both its sizes are percentages, a container with a ratio takes
+/// its height from this width, so the image counts with its natural one. The height of a row that
+/// stretches it, which can also come from the boxes around the row, would set its width.
 fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
     let in_row = !container.flex_direction.is_column();
     let stretched = matches!(
@@ -608,7 +609,9 @@ fn image_width_is_simple(s: &BoxStyle, container: &BoxStyle) -> bool {
             && [s.min_size[1], s.max_size[1]] == [LengthValue::Auto; 2]
             && (s.size[1].is_nonneg_finite_px()
                 || s.size[1].is_auto() && !(in_row && stretched)
-                || s.size[1].is_percentage() && container.size[1].is_nonneg_finite_px())
+                || s.size[1].is_percentage()
+                    && (container.size[1].is_nonneg_finite_px()
+                        || s.size[0].is_percentage() && container.aspect_ratio.is_some()))
             && !(in_row && !s.flex_basis.is_auto())
 }
 
@@ -701,6 +704,19 @@ fn bounded_item_widths(
         contribution(content.min_content, sums[0]),
         contribution(content.max_content, sums[1]),
     ])
+}
+
+/// Whether the ratio of a container can give it a width from a height: one of its own, or that of its
+/// edges above and below where the ratio takes them in.
+#[cold]
+#[inline(never)]
+fn takes_width_by_ratio(tree: &dyn LayoutTree, s: &BoxStyle) -> bool {
+    let calc = tree.calc_table();
+    [s.size[1], s.min_size[1], s.max_size[1]] != [LengthValue::Auto; 3]
+        || s.ratio_box_sizing() == BoxSizing::BorderBox
+            && (s.padding[0].reads_basis(calc)
+                || s.padding[2].reads_basis(calc)
+                || widened_by_edges(tree, s))
 }
 
 /// Whether the ratio of an item can count for its content width in a way that only the general solver
@@ -831,7 +847,7 @@ fn simple_flex_intrinsic(
     if s.display != Display::Flex
         || s.writing != Writing::default()
         || (s.flex_wrap != FlexWrap::Nowrap && !is_row && !wraps_to_one_column(s))
-        || s.aspect_ratio.is_some()
+        || s.aspect_ratio.is_some() && takes_width_by_ratio(tree, s)
         || s.block.is_some()
         || s.size[0].is_intrinsic_keyword() && !s.fits_content()
         || s.flex_item_keywords != FlexItemKeywords::default()
@@ -1001,7 +1017,8 @@ fn simple_flex_intrinsic(
                         return None;
                     }
                     let edges = cpad[0] + cpad[2] + cs.border.top + cs.border.bottom;
-                    let basis = if cs.size[1].is_percentage() {
+                    let given = s.size[1].is_nonneg_finite_px();
+                    let basis = if cs.size[1].is_percentage() && given {
                         Some(given_inner_height(node, tree)?)
                     } else {
                         None

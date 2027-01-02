@@ -460,7 +460,9 @@ fn authored_nodes(
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);
         }
-        if let Some([why, fix]) = crate::swipes::refusal(plan, &node) {
+        if let Some([why, fix]) =
+            crate::swipes::refusal(plan, exact_plan::NodesId(site as u32), &node)
+        {
             let mut diagnostic = refusal(STATIC, why, fix);
             diagnostic.range = provenance::range(map, site, app).ok();
             census.record_refusal(format!("node:{site}"), diagnostic);

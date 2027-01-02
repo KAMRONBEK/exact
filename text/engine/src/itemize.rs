@@ -521,6 +521,7 @@ async fn fallback_runs(
             let cut = origin + at + limit;
             let (last, after) = match &**bounds {
                 GraphemeBounds::EveryByte(_) => (cut, cut + 1),
+                GraphemeBounds::Explicit(v) if cut < v[0] => (cut, cut + 1),
                 GraphemeBounds::Explicit(v) => {
                     let i = v.partition_point(|&byte| byte <= cut);
                     (v[i - 1], v[i])

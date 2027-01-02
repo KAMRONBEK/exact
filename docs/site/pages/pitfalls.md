@@ -536,7 +536,7 @@ component Tab(size: number):
 
 Exact copies a component into each place that calls it when the calls can't share one body. A component that draws its `children` in two branches puts them in two places, and ten of those around each other put the innermost view in 1,024 places. The type check can hold such a view once for all its places. When at least half of the calls are such repeats, the passes that choose which components share a body do the same. A plan needs a copy for each place where the components can't share a body.
 
-When a view starts with an `if`, Exact normally needs four uses to share the body. One call in a fill can count several times when the wrapper draws it in different arms. Each arm of the root `if` can hold one direct component call, one supported element or nothing. A `with style` around an arm’s call prevents sharing. Here four calls share one `Panel` body without an extra `column` around the `if`. Press a counter and only its own count changes.
+When a view starts with an `if` or a `match`, Exact normally needs four uses to share the body. One call in a fill can count several times when the wrapper draws it in different arms. Each arm or case can hold one direct component call, one supported element or nothing. A `with style` around an arm’s call prevents sharing. Here four calls share one `Panel` body without an extra `column` around the `if`. Press a counter and only its own count changes.
 
 ```contract
 component App:
@@ -641,8 +641,44 @@ Match `component` declarations to `call` sites by `id`. Both give the name, file
 - For `single-use`, a copy avoids the cost of a separate body. For `insufficient-context-uses`, too few calls have the same placement. Leave these alone unless many copies come from a parent.
 - For `literal-input`, check the named attribute and argument. For example, if all the widths are in pixels, try a `number` input and pass `width=8` in place of a string such as `width="8px"`.
 - For `repeated-id` on the web, the call gives its element a literal `id` that another element also has, and an action such as `focus("search")` names an element by a literal `id`. Each of these calls keeps its own copy so that the action finds the element in its own row or page. Give each element a different `id`, or leave it out where nothing needs it. In a loop over `stack(nav)` every literal `id` counts as repeated, because two visits of one screen can be open together. An `id` from an `inject`, a `data` constant or a condition on a prop can equal any literal, so beside one each call with such an `id` or a literal one is a copy. Calls without an `id` share.
+- For `tainted`, something around the call changes how its component is laid out or drawn, so the call needs its own copy. `blocker` names the nearest such element with its file and line, and its `attribute` where one causes it. An `attribute` without a line is one that the element lacks: a `list` without `listStyle="none"` and a `button` without `appearance="none"` have the look of the platform. Set it if you draw that look yourself. Otherwise leave the copy, or write the component once inside a `for` over the data. A `blocker` of kind `call` is a component that puts its `children` in such a place. Without a `blocker`, the call has no element around it in the page.
+- For `forwarded-root-placement`, the view of the component is only a call, or a choice with a call in an arm, and the call stands directly in the popover or the paragraph that `blocker` names. Put a `column` or a `row` around it there.
+- For `missing-a11y-template`, the element in `blocker` has `a11y-merge=true` and the compiler cannot build its label from a shared body, for example because the component has a button or state.
+- For `ambiguous-use-span`, one line of the source stands in several kinds of place, such as inside and outside an `a11y-merge=true`. The most frequent kind shares, and these calls are the others.
+- For `children-own-state`, the `children` of the call hold a copied component with its own state, or work such as a `mutation`. That state belongs to the place that draws it. If that component can share its body, this call can too.
+- For `disallowed-view-root`, the view of the component has several nodes, or starts with one that a shared body cannot start with, such as a `for` or an `input`. `blocker` gives the first node. Put the view in one `column` or `row`. A choice shares as it is when each arm holds one element other than an `svg`, one call or nothing.
 - For `has-host-or-ambient-decls`, the named declaration needs its caller's scope. Keep the declaration where it belongs. If most of the cost is in a repeated view, try putting that view in a child that takes its data as arguments.
 - For `nested-dag-pruned`, follow the child in `blocker` and its own `reason`. A child may share at a direct call even when its parent must be copied. A `local-provider` can change an injected value by caller. With `provider-not-state`, the root provider cannot supply a matching state slot. If the dependency is local, try passing the value explicitly.
+
+A call inside a copied component is looked at on its own, in each copy. Its `blocker` is then an element around the copy, which can be in another file. If the copies have different causes, `reason` and `blocker` give the most frequent one, and `causes` lists each with its number of `calls`.
+
+Here `Panel` only forwards to `Core`. The two calls in the `column` share both bodies. The call in the `list` copies both, and the report names that `list` and its missing `listStyle` for `Panel` and for `Core`. With `list listStyle="none":` all three share.
+
+```contract
+component App:
+  view:
+    column:
+      Panel(label="Mail"):
+        text "3 new"
+      Panel(label="Files"):
+        text "12 files"
+      list:
+        Panel(label="Trash"):
+          text "Empty"
+
+component Panel(label: string):
+  slot
+  view:
+    Core(label=label):
+      children
+
+component Core(label: string):
+  slot
+  view:
+    row gap=8:
+      text label
+      children
+```
 
 In this app the `Field` in each row has the id that `find` names, so it is a copy with the reason `repeated-id`. The other two share a body.
 

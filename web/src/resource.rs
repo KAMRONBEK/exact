@@ -774,6 +774,9 @@ impl<'a> NodeContext<'a> {
         if crate::control::readonly(plan, id, &node) {
             attrs.push("readonly:''".into());
         }
+        if props::switches(plan, id) {
+            attrs.push("switch:''".into());
+        }
         let crate::bindings::styles::Parts {
             static_css: styles,
             live_css,
@@ -1101,8 +1104,8 @@ impl<'a> NodeContext<'a> {
                         children
                     };
                     // The port can read state that none of its rows read. A supplied loop
-                    // already keeps its rows at the call.
-                    let own_rows = window.is_some_and(|w| w.measured)
+                    // already keeps its rows at the call. A role that changes needs a new array.
+                    let own_rows = window.is_some_and(|w| w.measured && !w.project_sections)
                         && plan.slots_at(Some(node_id), node.arm).next().is_none()
                         && crate::plan::bindings(plan, &node)
                             .any(|b| active::depends(plan, b.expr));

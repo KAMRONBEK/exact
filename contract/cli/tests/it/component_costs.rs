@@ -432,3 +432,133 @@ component Leaf:
     assert_eq!(child["reason"], leaf["reason"]);
     assert_eq!(child["line"], 9);
 }
+
+/// `Wrap` forwards to `Core`. Two calls share in a `column`, and one stands in `place` on line 10.
+fn placed(place: &str) -> String {
+    format!(
+        r#"component App:
+  state n = 0
+  action go:
+    n = n + 1
+  view:
+    column:
+      text `${{n}}`
+      Wrap(label="a")
+      Wrap(label="b")
+      {place}:
+        Wrap(label="c")
+component Wrap(label: string):
+  view:
+    Core(label=label)
+component Core(label: string):
+  view:
+    row:
+      text label
+"#
+    )
+}
+
+#[test]
+fn a_copied_call_names_the_element_and_the_attribute_around_it() {
+    let app = App::new();
+    // The attribute, and whether the element has it. Without one the platform draws its own look.
+    for (place, tag, attribute, written, reason) in [
+        ("list", "list", "listStyle", false, "tainted"),
+        ("button press=go", "button", "appearance", false, "tainted"),
+        (
+            "column -exact-control-size=\"small\"",
+            "column",
+            "-exact-control-size",
+            true,
+            "tainted",
+        ),
+        (
+            "column id=\"menu\" popover=\"manual\"",
+            "column",
+            "popover",
+            true,
+            "forwarded-root-placement",
+        ),
+        (
+            "row a11y-merge=true",
+            "row",
+            "a11y-merge",
+            true,
+            "missing-a11y-template",
+        ),
+    ] {
+        let (rows, _) = built(&app, &placed(place));
+        let calls = rows.iter().filter(|r| r["kind"] == "call");
+        let copied: Vec<_> = calls.filter(|r| r["copied"] == 1).collect();
+        // `Wrap` in this place, and the one line of `Core`, which also stands in the shared body.
+        assert_eq!(copied.len(), 2, "{place}: {rows:?}");
+        for call in copied {
+            let around = &call["blocker"];
+            assert_eq!(around["kind"], "element", "{place}: {call}");
+            assert_eq!(around["name"], tag, "{place}");
+            assert_eq!(around["line"], 10, "{place}");
+            assert_eq!(around["file"], "app.contract", "{place}");
+            assert_eq!(around["attribute"]["name"], attribute, "{place}");
+            assert_eq!(around["attribute"]["line"] == 10, written, "{place}");
+        }
+        assert_eq!(row(&rows, "component", "Wrap")["reason"], reason, "{place}");
+    }
+}
+
+/// One line can stand in several copies of its caller, each with something else around it.
+#[test]
+fn a_line_copied_for_several_reasons_lists_each() {
+    let app = App::new();
+    let source = placed("list").replace(
+        "component Wrap(",
+        "      list:\n        Wrap(label=\"d\")\n      button press=go:\n        Wrap(label=\"e\")\ncomponent Wrap(",
+    );
+    let (rows, _) = built(&app, &source);
+    let core = row(&rows, "call", "Core");
+    assert_eq!((&core["shared"], &core["copied"]), (&1.into(), &3.into()));
+    let causes = core["causes"].as_array().unwrap();
+    let lines: Vec<_> = causes.iter().map(|c| &c["blocker"]["line"]).collect();
+    assert_eq!(lines, [10, 12, 14]);
+    assert!(causes
+        .iter()
+        .all(|c| c["calls"] == 1 && c["reason"] == "tainted"));
+}
+
+#[test]
+fn a_call_whose_children_hold_state_says_so() {
+    let app = App::new();
+    let (rows, _) = built(
+        &app,
+        r#"component App:
+  view:
+    column:
+      Box():
+        text "a"
+      Box():
+        text "b"
+      Box():
+        Counter()
+component Box:
+  slot
+  view:
+    column padding=4:
+      children
+component Counter:
+  state n = 0
+  action up:
+    n = n + 1
+  view:
+    button press=up appearance="none":
+      text `${n}`
+"#,
+    );
+    let copied: Vec<_> = rows
+        .iter()
+        .filter(|r| r["kind"] == "call" && r["copied"] == 1 && r["name"] == "Box")
+        .collect();
+    let [call] = copied[..] else {
+        panic!("{rows:?}")
+    };
+    assert_eq!(call["line"], 8);
+    assert_eq!(call["reason"], "children-own-state");
+}

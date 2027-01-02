@@ -18,6 +18,8 @@ mod capture;
 mod clipboard;
 #[path = "../../contract/cli/tests/it/docs/examples.rs"]
 mod examples;
+#[path = "table/information.rs"]
+mod information;
 #[path = "table/ios.rs"]
 mod ios;
 #[path = "table/ios_development.rs"]

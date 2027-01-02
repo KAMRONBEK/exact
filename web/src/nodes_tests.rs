@@ -378,6 +378,7 @@ fn cases() -> Value {
                 props::Disposition::Route => "the URL projection owns this row",
                 props::Disposition::List(..) => "the list lowering owns containment, estimates and edge margins; its runner and browser comparisons cover these rows",
                 props::Disposition::GroupedRow => "the site presentation owns the grouped row flags; its grouped-list comparison covers this row",
+                props::Disposition::SwipeRow => "the place of the content among its actions comes from the site; the swipe row comparison covers this row",
                 props::Disposition::Attribute(..) => unreachable!(),
             };
             assert!(!reason.is_empty());
@@ -876,7 +877,6 @@ fn chrome_properties_without_a_presenter_refuse_with_the_mechanism_and_fix() {
         P::ContextTarget,
         P::ContextMagnify,
         P::BackgroundMaterial,
-        P::SwipeLeading,
         P::MenuRemove,
         P::MenuKeys,
     ] {

@@ -837,7 +837,7 @@ pub(crate) fn emit_use_call(
                 for window in crate::list_window::filled(plan, Some(slot_arm)) {
                     census.list_windows.include(window);
                     pitch = pitch.or(window.call_pitch());
-                    measured |= window.measured;
+                    measured |= window.measured && !window.project_sections;
                 }
                 if measured {
                     // The call makes a fresh slot function even when its rows have not changed.

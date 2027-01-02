@@ -1008,6 +1008,49 @@ fn seeded_probe_drags_an_element_and_reports_a_drag_without_effect() {
 }
 
 #[test]
+#[ignore = "changes the scheme of a packaged AppKit app in a hidden window"]
+fn a_scheme_step_is_the_setting_that_the_page_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    fs::write(
+        app.join("app.json"),
+        r#"{"app":{"id":"org.example.probescheme","name":"ProbeScheme"}}"#,
+    )
+    .unwrap();
+    fs::write(
+        app.join("app.contract"),
+        r#"type Viewport = { prefersColorScheme: string }
+component App:
+  resource vp = exactViewport() as shape Viewport
+  state log = ""
+  action note:
+    log = `${log} ${vp.prefersColorScheme}`
+  view:
+    column:
+      button "Note" press=note testId="note"
+      text `read${log}`
+"#,
+    )
+    .unwrap();
+    let cache = workspace_root().join("target/macos-probe-scheme");
+    let host = exact_macos::build::build_or_stamp_dev_host(app, &cache).unwrap();
+    let noted = |schemes: &[&str]| {
+        let step = |name: &&str| format!("scheme:{name};wait:300;press:note");
+        let script: Vec<_> = schemes.iter().map(step).collect();
+        let probe = app.join("report");
+        run_with_probe_and_options(
+            &host.executable,
+            &probe,
+            Some(&script.join(";")),
+            &["--exact-appearance", "light"],
+        )
+    };
+    let report = noted(&["dark", "light", "dark", "system"]);
+    let texts = probe_texts(&report);
+    assert!(texts.contains(&"read dark light dark light"), "{report}");
+}
+
+#[test]
 #[ignore = "steps through the tabs of a packaged AppKit app in a hidden window"]
 fn seeded_probe_takes_the_element_of_the_open_tab() {
     let dir = tempfile::tempdir().unwrap();

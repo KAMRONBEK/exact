@@ -216,14 +216,16 @@ pub fn restore(plan: &Plan, ty: TypesId, text: &[u8]) -> Option<Value> {
 
 /// Window values have one line per declared state. A blank line leaves its default in place.
 /// Across schemas, match by name and skip values that no longer fit, but refuse damaged records.
+/// `slots` are those states, in order. The caller reads them, as a plan has their table only in an app
+/// that restores windows, and this crate is in every app that keeps a setting.
 pub fn restore_window_values(
     plan: &Plan,
+    slots: &[SlotsId],
     text: &str,
     same_states: bool,
 ) -> Option<Vec<(SlotsId, Value)>> {
-    let rows = &plan.restoration_state;
     let lines = text.strip_suffix('\n')?.split('\n');
-    if same_states && lines.clone().count() != rows.len() {
+    if same_states && lines.clone().count() != slots.len() {
         return None;
     }
     let mut writes = Vec::new();
@@ -234,7 +236,7 @@ pub fn restore_window_values(
         }
         let (name, value) = line.split_once('=')?;
         let slot = if same_states {
-            let id = rows[index].slot;
+            let id = slots[index];
             if plan.str(plan.slot(id).name) != name {
                 return None;
             }
@@ -243,9 +245,8 @@ pub fn restore_window_values(
             if name.is_empty() || !seen.insert(name) {
                 return None;
             }
-            rows.iter()
-                .map(|row| row.slot)
-                .find(|&id| plan.str(plan.slot(id).name) == name)
+            let mut slots = slots.iter().copied();
+            slots.find(|&id| plan.str(plan.slot(id).name) == name)
         };
         let write = slot.and_then(|id| {
             let v = restore(plan, plan.slot(id).ty, value.as_bytes())?;

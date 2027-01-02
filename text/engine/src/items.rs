@@ -687,14 +687,34 @@ impl Flow {
             self.cell_styles.shrink_to_fit();
         }
         if !self.is_ascii() && self.cells.len() > 1024 {
-            let mut indices = Vec::with_capacity(self.text.len());
-            for (i, c) in self.cells.iter().enumerate() {
+            // After the first multibyte cell every byte offset exceeds its cell index.
+            let mut start = 0;
+            let mut last = self.cells.len() - 1;
+            while start < last {
+                let mid = (start + last) / 2;
+                if self.cells[mid + 1].byte() == mid + 1 {
+                    start = mid + 1;
+                } else {
+                    last = mid;
+                }
+            }
+            let mut indices = Vec::with_capacity(self.text.len() - start);
+            for (i, c) in self.cells.iter().enumerate().skip(start) {
                 charge!(work);
                 let idx = i as u32;
                 indices.push(idx);
                 indices.extend(core::iter::repeat_n(idx + 1, c.ch().len_utf8() - 1));
             }
             self.indices = indices;
+        }
+    }
+
+    /// Number of leading ASCII bytes omitted from the byte-to-cell table.
+    pub(crate) fn unindexed_ascii(&self) -> usize {
+        if self.indices.is_empty() {
+            0
+        } else {
+            self.text.len() - self.indices.len()
         }
     }
 
@@ -827,8 +847,12 @@ impl Flow {
         if self.is_ascii() {
             byte.min(self.cells.len())
         } else if !self.indices.is_empty() {
+            let start = self.unindexed_ascii();
+            if byte < start {
+                return byte;
+            }
             self.indices
-                .get(byte)
+                .get(byte - start)
                 .map_or(self.cells.len(), |&i| i as usize)
         } else {
             self.cells.partition_point(|c| c.byte() < byte)

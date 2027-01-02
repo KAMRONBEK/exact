@@ -5,7 +5,24 @@ const open=new Map(),boxes=new MutationObserver(moved),end=new AbortController()
 const on=(type,run,at=root)=>at.addEventListener(type,run,{capture:true,passive:true,signal:end.signal});
 const swipe=node=>node?.closest?.('[data-exact-swipe]');
 const key=node=>node._k??node.dataset.k;
-const shown=node=>Math.abs(node.scrollLeft)>=1;
+/*leading{*/// How far the row is from its rest, where its content starts at its own start edge.
+function away(node){
+  const content=node.children[node.dataset.exactSwipe].getBoundingClientRect(),start=node.getBoundingClientRect().left+node.clientLeft;
+  return getComputedStyle(node).direction==='rtl'?content.right-start-node.clientWidth:content.left-start;
+}
+const reset=(node,behavior)=>node.scrollTo({left:node.scrollLeft+away(node),behavior});
+// The browser scrolls a new row with leading actions to its content. A page of many rows gets this scroll
+// from each, so it reads no layout for them. Input in a row ends the wait, because the scroll can come
+// before this script.
+const placed=new WeakSet();
+const places=node=>node.dataset.exactSwipe!=='0'&&!placed.has(node);
+for(const type of ['pointerdown','wheel','keydown','focusin'])on(type,({target})=>{
+  const node=swipe(target);
+  if(node)placed.add(node);
+});
+/*}else{*/const away=node=>node.scrollLeft;
+const reset=(node,behavior)=>node.scrollTo({left:0,behavior});
+/*}leading*/const shown=node=>Math.abs(away(node))>=1;
 // `hears` is the row's action. An open row keeps the one that it opened with, for when it has left.
 function rest(node,now,hears=node._swiped?.()){
   if(now===open.has(node))return;
@@ -23,31 +40,31 @@ function close(node){
   const row=open.get(node);
   if(row.closing!=null)return;
   if(!shown(node))return rest(node,false);
-  row.closing=Math.abs(node.scrollLeft);
+  row.closing=Math.abs(away(node));
   const still=matchMedia('(prefers-reduced-motion:reduce)').matches;
-  node.scrollTo({left:0,behavior:still?'instant':'smooth'});
+  reset(node,still?'instant':'smooth');
 }
 function dismiss(except){
   for(const node of open.keys())if(node!==except)close(node);
 }
-// A row that leaves is closed. So is one that moves, which puts it back at its start, and the
+// A row that leaves is closed. So is one that moves, which puts it back at its content, and the
 // element of a windowed row that now shows another one.
 function moved(){
   for(const [node,was] of [...open]){
     const other=key(node)!==was.key;
-    if(other)node.scrollTo({left:0,behavior:'instant'});
+    if(other)reset(node,'instant');
     if(other||!root.contains(node))rest(node,false,was.hears);
     else if(!shown(node))rest(node,false);
   }
 }
 on('scroll',({target})=>{
-  if(target!==swipe(target))return;
+  if(target!==swipe(target)/*leading{*/||places(target)/*}else{*//*}leading*/)return;
   const row=open.get(target);
-  // A smooth close only moves toward zero. A reversal takes the row back before scrollend.
+  // A smooth close only moves toward the content. A reversal takes the row back before scrollend.
   if(row?.closing!=null){
-    const left=Math.abs(target.scrollLeft);
-    // An instant close can reach zero without a scrollend.
-    if(!left)return rest(target,false);
+    const left=Math.abs(away(target));
+    // An instant close can reach the content without a scrollend.
+    if(left<1)return rest(target,false);
     if(left<=row.closing){row.closing=left;return}
     row.closing=undefined;
   }
@@ -55,6 +72,7 @@ on('scroll',({target})=>{
 });
 on('scrollend',({target})=>{
   if(target!==swipe(target))return;
+  /*leading{*/if(places(target)){placed.add(target);return}/*}else{*//*}leading*/
   const row=open.get(target);
   if(row)row.closing=undefined;
   rest(target,shown(target));
@@ -71,9 +89,10 @@ on('pointerup',e=>{
 },root.ownerDocument);
 // On touch the browser picks the button after pointerup. Leave it in place until then.
 on('click',e=>{if(!e.detail||tap)dismiss();tap=false},root.ownerDocument);
-on('focusout',e=>{
-  const node=swipe(e.target);
-  if(open.has(node)&&!node.contains(e.relatedTarget))close(node);
+// The browser can leave the content out of place when the focus comes to it from an action.
+on('focusout',({target,relatedTarget:to})=>{
+  const node=swipe(target);
+  if(open.has(node)&&(!node.contains(to)||node.children[node.dataset.exactSwipe].contains(to)))close(node);
 });
 /*added*/
 }

@@ -240,3 +240,38 @@ export const keyedWidgets = ({node, focus, key, canceled, walk}) => async p => {
   await focus(p, 'three');
   await key(p, 'ArrowRight', 'four');
 };
+
+export function segmentDrags({node, mouseClick}) {
+  return async p => {
+    await p.evaluate(`self.hits=[];
+      for(const b of document.querySelectorAll('[role=radio]'))
+        b.addEventListener('click',()=>hits.push(b.dataset.testid))`);
+    await mouseClick(p,'red','blue');
+    assert.equal(await p.evaluate(`${node('blue')}.ariaChecked`),'true');
+    await mouseClick(p,'blue');
+    assert.deepEqual(await p.evaluate('hits'),['blue','blue']);
+    await p.evaluate(`${node('blue')}.parentNode.style.direction='rtl'`);
+    await mouseClick(p,'blue','red');
+    await mouseClick(p,'red','before');
+    // Simulate a release whose click never reaches the group listener.
+    await p.evaluate(`window.addEventListener('click',e=>e.stopImmediatePropagation(),{capture:true,once:true})`);
+    await mouseClick(p,'red','before');
+    await p.evaluate(`(()=>{
+      const b=${node('blue')},r=b.getBoundingClientRect();
+      b.parentNode.dispatchEvent(new MouseEvent('click',{
+        bubbles:true,detail:1,clientX:r.x+r.width/2,clientY:r.y+r.height/2
+      }));
+    })()`);
+    assert.deepEqual(await p.evaluate('hits'),['blue','blue','red']);
+  };
+}
+
+export function headerDrag({node, mouseClick}) {
+  return async p => {
+    const count = () => p.evaluate(`${node('count')}.textContent`);
+    await mouseClick(p, 'one', 'two');
+    assert.equal(await count(), '1');
+    await mouseClick(p, 'one', 'blocked');
+    assert.equal(await count(), '1');
+  };
+}

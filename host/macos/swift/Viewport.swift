@@ -13,7 +13,7 @@ final class AppViewport {
   }
 
   private var observation: NSKeyValueObservation?
-  private var source: WindowSource?
+  fileprivate var source: WindowSource?
   private var last: Sample?
   private var fitting = false
   private(set) var opening = false

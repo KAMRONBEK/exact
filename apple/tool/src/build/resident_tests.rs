@@ -680,12 +680,11 @@ fn only_synced_watch_previews_need_the_phone_link() {
         "app":{"id":"dev.exact.workout","name":"Workout"},
         "watch":{"source":"watch.contract","component":"App"}
     });
-    let host = |json: &serde_json::Value| {
+    let select = |json: &serde_json::Value| {
         fs::write(dir.join("app.json"), json.to_string()).unwrap();
         Resident::preflight_interactive("workout", dir)
-            .unwrap()
-            .host
     };
+    let host = |json: &serde_json::Value| select(json).unwrap().host;
     assert!(matches!(host(&manifest), InteractiveHost::Resident));
     manifest["watch"]["sync"] = serde_json::json!({"state":["reps"]});
     if links_whole_apps() {
@@ -695,6 +694,14 @@ fn only_synced_watch_previews_need_the_phone_link() {
     } else {
         assert!(matches!(host(&manifest), InteractiveHost::Resident));
     }
+    manifest["watch"]["sync"] = serde_json::json!({"secrets":["totp.entries"]});
+    let error = select(&manifest).unwrap_err();
+    assert!(
+        error
+            .to_string()
+            .contains(contract::Manifest::WATCH_SECRETS_UNAVAILABLE),
+        "{error}"
+    );
 }
 
 #[test]

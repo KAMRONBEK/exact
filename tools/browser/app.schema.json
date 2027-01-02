@@ -1254,9 +1254,20 @@
                 "pattern": "^[A-Za-z_][A-Za-z0-9_-]*$"
               },
               "description": "Root `persist` states of both entries. The watch writes them and the phone reads them."
+            },
+            "secrets": {
+              "type": "array",
+              "minItems": 1,
+              "uniqueItems": true,
+              "items": {
+                "type": "string",
+                "pattern": "^(?!exact\\.presence\\.)(?!\\.+(?![\\s\\S]))[a-z0-9._-]{1,64}(?![\\s\\S])",
+                "x-hint": "use a valid secret.keep name of 1–64 lowercase letters, digits, dots, underscores or hyphens"
+              },
+              "description": "Each string must name a secret that app.ts keeps without a presence policy. iPhone builds refuse this list until the phone can send secrets."
             }
           },
-          "description": "Persisted states exchanged by the iPhone and watch apps."
+          "description": "Persisted states and kept secrets exchanged by the iPhone and watch apps."
         }
       },
       "description": "The app's watch entry: its own live plan (state, resources, timers, handlers), the app's screen on Apple Watch. Not a widget: no families, preview props or refresh.",

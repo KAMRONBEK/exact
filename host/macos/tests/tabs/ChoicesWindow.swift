@@ -254,8 +254,26 @@ extension ExactMacAppDelegate {
     spin()
     expect(first.selectedSegment == 0)
     expect(scene.order.contains { scene.text($0) == "list 2" })
+    let segments = first.cell!.accessibilityChildren() as! [NSAccessibilityProtocol]
+    _ = segments[0].accessibilityPerformPress()
+    expect(first.selectedSegment == 0 && scene.order.contains { scene.text($0) == "list 3" })
+    expect(window.makeFirstResponder(first))
+    func key(_ code: UInt16, _ text: String, repeatKey: Bool = false) {
+      first.keyDown(
+        with: NSEvent.keyEvent(
+          with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0,
+          windowNumber: window.windowNumber, context: nil, characters: text,
+          charactersIgnoringModifiers: text, isARepeat: repeatKey, keyCode: code)!)
+    }
+    key(124, "\u{f703}")
+    key(49, " ")
+    key(49, " ", repeatKey: true)
+    expect(first.selectedSegment == 0)
+    // Once the worker answers Lose it has handled both key events.
     press("Lose")
     expect(strip == nil && ids.allSatisfy { !host.views[$0]!.isHidden })
+    expect(
+      scene.order.contains { scene.text($0) == "list 4" }, "Space presses the selected radio once")
     press("Lose")
     expect(strip != nil && names() == ["List", "Grid"])
     let mode = scene.order.first { scene.name($0) == "Mode" }!

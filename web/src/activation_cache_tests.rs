@@ -165,8 +165,8 @@ fn route_workers_compute_each_script_once() {
 }
 
 #[test]
-fn split_templates_carry_description_list_spacing_and_the_font_of_a_textarea() {
-    let area = "                textarea value=\"\" aria-label=\"Note\"\n                dl\n";
+fn split_templates_carry_the_defaults_of_lists_fields_and_switches() {
+    let area = "                textarea value=\"\" aria-label=\"Note\"\n                input type=\"checkbox\" switch checked=true aria-label=\"Loud\"\n                dl\n";
     let source = guide(6)
         .replace("Portal Home", &"Guide ".repeat(210))
         .replace("                dl\n", area);
@@ -185,6 +185,7 @@ fn split_templates_carry_description_list_spacing_and_the_font_of_a_textarea() {
         for rule in [
             "[data-exact-layout=d]{margin-block:1em}",
             "@layer{textarea{font-family:inherit}}",
+            "@layer{input[switch]{",
         ] {
             assert!(template.contains(rule), "{path} has no {rule}");
         }

@@ -13,6 +13,7 @@ use exact_text_tables::{
 #[derive(Clone)]
 pub(crate) enum GraphemeBounds {
     EveryByte(usize),
+    /// Includes the end sentinel. Every byte before the first entry is also a boundary.
     Explicit(Vec<usize>),
 }
 
@@ -23,7 +24,9 @@ impl GraphemeBounds {
         if flow.is_ascii() {
             Self::EveryByte(flow.text.len())
         } else {
-            boundary_steps_compact(&flow.text, flow.cells.len(), Some(false), work).await
+            // Replay the final ASCII cell. A combining mark can attach to it.
+            let start = flow.unindexed_ascii().saturating_sub(1);
+            explicit(&flow.text, start, flow.cells.len() - start, work).await
         }
     }
 
@@ -31,14 +34,15 @@ impl GraphemeBounds {
     pub(crate) fn len(&self) -> usize {
         match self {
             Self::EveryByte(len) => len + 1,
-            Self::Explicit(bounds) => bounds.len(),
+            Self::Explicit(bounds) => bounds[0] + bounds.len(),
         }
     }
 
     pub(crate) fn iter(&self) -> impl ExactSizeIterator<Item = usize> + '_ {
         (0..self.len()).map(|i| match self {
             Self::EveryByte(_) => i,
-            Self::Explicit(bounds) => bounds[i],
+            Self::Explicit(bounds) if i < bounds[0] => i,
+            Self::Explicit(bounds) => bounds[i - bounds[0]],
         })
     }
 
@@ -46,6 +50,7 @@ impl GraphemeBounds {
     pub(crate) fn ceil(&self, byte: usize) -> usize {
         match self {
             Self::EveryByte(_) => byte,
+            Self::Explicit(bounds) if byte < bounds[0] => byte,
             Self::Explicit(bounds) => bounds[bounds.partition_point(|&b| b < byte)],
         }
     }
@@ -54,7 +59,7 @@ impl GraphemeBounds {
     pub(crate) fn contains(&self, byte: usize) -> bool {
         match self {
             Self::EveryByte(len) => byte <= *len,
-            Self::Explicit(bounds) => bounds.binary_search(&byte).is_ok(),
+            Self::Explicit(bounds) => byte < bounds[0] || bounds.binary_search(&byte).is_ok(),
         }
     }
 }
@@ -98,12 +103,21 @@ pub(crate) async fn boundary_steps_compact(
             return GraphemeBounds::EveryByte(text.len());
         }
     }
+    explicit(text, 0, if ascii { text.len() } else { scalars }, work).await
+}
+
+async fn explicit(
+    text: &str,
+    start: usize,
+    scalars: usize,
+    work: &mut crate::work::Work,
+) -> GraphemeBounds {
     let mut state = GraphemeState::default();
-    let mut bounds = Vec::with_capacity(if ascii { text.len() } else { scalars } + 1);
-    for (i, c) in text.char_indices() {
+    let mut bounds = Vec::with_capacity(scalars + 1);
+    for (i, c) in text[start..].char_indices() {
         charge!(work);
         if state.advance(c) {
-            bounds.push(i);
+            bounds.push(start + i);
         }
     }
     bounds.push(text.len());

@@ -152,7 +152,7 @@ thread_local! {
     static ASKED: RefCell<(Vec<IntrinsicInput>, Vec<MinMaxSizes>)> = RefCell::default();
 }
 
-/// Asks its only child the questions of [`ASKED`], in place of a flex container.
+/// Asks its only child the questions of [`ASKED`], in place of a flex container or a grid.
 struct Asks;
 impl SolverFrame for Asks {
     fn step(&mut self, ctx: &mut StepContext<'_>, _: &mut Budget) -> FrameStep {
@@ -171,9 +171,10 @@ impl SolverFrame for Asks {
                 };
                 return FrameStep::Finish(FrameAnswer::Layout(ctx.arena.insert(done)));
             }
+            let node = ctx.tree.children(ctx.node)[0];
             FrameStep::Ask(Question {
-                node: ctx.tree.children(ctx.node)[0],
-                solver: Solver::Grid,
+                node,
+                solver: ctx.tree.style(node).display.child_solver(),
                 kind: QuestionKind::Intrinsic(questions.remove(0)),
             })
         })
@@ -224,6 +225,104 @@ fn a_grid_does_not_answer_with_widths_kept_for_another_question() {
         assert_ne!(one_alone, other_alone);
         assert_eq!(answers(&[one, other]), [one_alone, other_alone]);
         assert_eq!(answers(&[other, one]), [other_alone, one_alone]);
+    }
+}
+
+/// A block and a flex container with a ratio have the same content widths on the fast path and in the
+/// general solver: an edit can have one answer for what the other answered before.
+#[test]
+fn a_box_with_a_ratio_has_one_content_width() {
+    let [percent, whole] = [0.3, 1.].map(LengthValue::Percent);
+    let flex = |direction| {
+        let mut flex = style(Display::Flex);
+        flex.flex_direction = direction;
+        flex
+    };
+    let edges: [fn(&mut BoxStyle); 11] = [
+        |_| {},
+        |s| s.padding = [px(8.); 4],
+        |s| s.padding[0] = px(30.),
+        |s| s.padding[2] = LengthValue::Percent(0.3),
+        |s| s.padding[0] = LengthValue::Percent(0.3),
+        |s| s.border.top = units(30),
+        |s| s.min_size[1] = px(70.),
+        |s| s.max_size[1] = px(10.),
+        |s| s.size[1] = px(70.),
+        |s| s.min_size[0] = LengthValue::Keyword(SizeKeyword::MaxContent),
+        |s| s.max_size[0] = LengthValue::Keyword(SizeKeyword::MinContent),
+    ];
+    let widths = [LengthValue::Auto, px(60.), percent, whole];
+    let given = |width: f32, height: f32| {
+        let mut given = style(Display::Block);
+        given.size = [px(width), px(height)];
+        node(given, vec![])
+    };
+    let wrapping = |height| {
+        let mut wrapping = flex(FlexDirection::Column);
+        (wrapping.flex_wrap, wrapping.size[1]) = (FlexWrap::Wrap, height);
+        node(wrapping, vec![given(50., 40.), given(50., 40.)])
+    };
+    let picture = |width, height| {
+        let mut picture = style(Display::Block);
+        picture.size = [width, height];
+        let mut picture = image(picture);
+        picture.0.aspect_ratio = None;
+        picture
+    };
+    let contents: [&dyn Fn() -> Vec<Node>; 7] = [
+        &|| vec![given(20., 20.)],
+        &|| vec![given(50., 40.), given(50., 40.), given(50., 40.)],
+        &|| vec![wrapping(whole)],
+        &|| vec![wrapping(LengthValue::Auto)],
+        &|| vec![picture(whole, whole)],
+        &|| vec![picture(LengthValue::Auto, whole)],
+        &|| vec![picture(px(50.), LengthValue::Auto)],
+    ];
+    let plain = IntrinsicInput {
+        percent_basis: [Some(units(320)), None],
+        ..IntrinsicInput::new(HeightKnown::First)
+    };
+    let mut content = plain;
+    content.ignore_preferred_inline_size = true;
+    let mut unbounded = plain;
+    unbounded.ignore_inline_bounds = true;
+    let answers = |page: &Node, budget| {
+        let mut tree = SimpleTree::default();
+        let root = insert(&mut tree, None, page);
+        ASKED.set((vec![plain, content, unbounded], vec![]));
+        let mut registry = registry();
+        registry.grid = |_, _| Ok(Box::new(Asks));
+        let mut job = LayoutReleases::default().into_job(1, 1, tree, registry);
+        job.start(root, viewport(), Solver::Grid).unwrap();
+        while !matches!(job.step(&mut Budget::new(budget)), Poll::Done(_)) {}
+        ASKED.take().1
+    };
+    let mut containers = vec![style(Display::Block)];
+    for direction in [FlexDirection::Row, FlexDirection::Column] {
+        for wrap in [FlexWrap::Nowrap, FlexWrap::Wrap] {
+            containers.push(flex(direction));
+            containers.last_mut().unwrap().flex_wrap = wrap;
+        }
+    }
+    for (container, sizing) in containers
+        .iter()
+        .flat_map(|c| [BoxSizing::BorderBox, BoxSizing::ContentBox].map(|sizing| (c, sizing)))
+    {
+        for (width, (edge, edit)) in widths
+            .iter()
+            .flat_map(|w| edges.iter().enumerate().map(move |e| (w, e)))
+        {
+            let mut tile = container.clone();
+            (tile.box_sizing, tile.size[0]) = (sizing, *width);
+            tile.aspect_ratio = Some(AspectRatio::new(1., 1.));
+            edit(&mut tile);
+            for (kind, kids) in contents.iter().enumerate() {
+                let page = node(style(Display::Grid), vec![node(tile.clone(), kids())]);
+                let [fast, general] = [u32::MAX, 1].map(|budget| answers(&page, budget));
+                let of = (tile.display, tile.flex_direction, tile.flex_wrap);
+                assert_eq!(fast, general, "{of:?} {sizing:?} {width:?} {edge} {kind}");
+            }
+        }
     }
 }
 

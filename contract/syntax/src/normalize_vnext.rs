@@ -321,6 +321,7 @@ fn component_needs_normalization(c: &Component) -> bool {
                 a.name == STYLE_LIST_ATTR
                     || a.name == "-exact-rotor"
                     || a.name == "bind"
+                    || (tag == "dialog" && a.name == "close")
                     || (tag == "input" && a.name == "multiple")
             }) || positional
                 .iter()

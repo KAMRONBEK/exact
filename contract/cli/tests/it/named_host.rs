@@ -148,6 +148,43 @@ fn a_warning_of_one_host_is_said_for_that_host() {
     }
 }
 
+/// A build leaves out what stands under a condition on another platform.
+#[test]
+fn a_warning_of_one_host_leaves_out_the_arms_of_the_others() {
+    let page = "type Page = { platform: string }\ncomponent App:\n  resource page = exactPage() as shape Page\n";
+    // Nests what follows `view` in an arm for `host`.
+    let arm = |source: &str, view: &str, other: &str, host: &str| {
+        let (head, _) = source.split_once(view).unwrap();
+        let indent = &view[..view.len() - view.trim_start().len()];
+        let body = source[head.len()..].lines();
+        let body: String = body.map(|line| format!("  {line}\n")).collect();
+        let arm = format!("{indent}if page.platform == \"{host}\":\n{body}");
+        format!("{head}{arm}{indent}else:\n{indent}  {other}\n")
+            .replacen("component App:\n", page, 1)
+            .replacen("component App\n", page, 1)
+    };
+    let back = r#"button "Other" id="close" press=back"#;
+    let all = r#""ios":{},"macos":{},"web":{},"android":{},"linux":{}"#;
+    let app = |host| arm(APP, "      column navigationKey=screen", back, host);
+    let beside = super::fixed_beside::route(
+        "column flex=1 min-height=0\n  list flex=1 min-height=0\n    text \"row\"\n  row\n    text \"320 messages\"",
+    );
+    let beside = |host| arm(&beside, "          column flex=1", "text \"Other\"", host);
+    for host in ["ios", "macos", "web", "android"] {
+        for source in [app("linux"), beside("linux")] {
+            assert_eq!(said(&source, all, Some(host)), [""; 0], "{host}\n{source}");
+        }
+    }
+    assert_eq!(
+        said(&beside("ios"), all, Some("ios")),
+        ["lower-list-beside-fixed"]
+    );
+    assert_eq!(
+        said(&app("macos"), all, Some("macos")),
+        ["forma-unreachable"]
+    );
+}
+
 #[test]
 fn circular_buttons_need_an_apple_host_and_a_symbol() {
     let source = r#"component App:

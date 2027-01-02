@@ -1,9 +1,26 @@
 //! The watch entry: the app's own live plan for Apple Watch, rooted at a component the author
 //! writes for the wrist, in its own file. Not a widget: it keeps state, resources, timers and
 //! handlers. @ref LLP 1126.002 D4, LLP 1126 D10.
+use super::auth::valid_secret;
 use super::Manifest;
+use exact_data_seam::grants;
 use serde_json::Value;
 use std::collections::BTreeSet;
+
+/// The names under `watch.sync.secrets`: kept-secret names, each once.
+fn sync_secrets(names: &Value) -> Result<Vec<String>, String> {
+    let error = "watch.sync.secrets must list kept-secret names, each once";
+    let mut secrets = Vec::new();
+    let mut seen = BTreeSet::new();
+    for name in names.as_array().filter(|v| !v.is_empty()).ok_or(error)? {
+        let name = name.as_str().filter(|n| valid_secret(n)).ok_or(error)?;
+        if !seen.insert(name) {
+            return Err(error.into());
+        }
+        secrets.push(name.to_owned());
+    }
+    Ok(secrets)
+}
 
 /// Its key in the envelope's `plans` map and its file, `plans/watch.plan`.
 pub const WATCH_KIND: &str = "watch";
@@ -21,6 +38,8 @@ pub struct WatchEntry {
     pub sync: Vec<String>,
     /// Root persisted states owned by the watch.
     pub watch_state: Vec<String>,
+    /// The `secret.keep` names of `app.ts` that the phone shares with the watch (LLP 1126.002 D8).
+    pub secrets: Vec<String>,
 }
 
 impl WatchEntry {
@@ -95,11 +114,16 @@ impl Manifest {
             .to_owned();
         let mut sync = Vec::new();
         let mut watch_state = Vec::new();
+        let mut secrets = Vec::new();
         if let Some(value) = object.get("sync") {
-            let error = "watch.sync must list each state once under state or watchState";
+            let error = "watch.sync must list each state once under state or watchState and each kept secret once under secrets";
             let lists = value.as_object().filter(|v| !v.is_empty()).ok_or(error)?;
             let mut seen = BTreeSet::new();
             for (key, names) in lists {
+                if key == "secrets" {
+                    secrets = sync_secrets(names)?;
+                    continue;
+                }
                 let target = match key.as_str() {
                     "state" => &mut sync,
                     "watchState" => &mut watch_state,
@@ -133,7 +157,41 @@ impl Manifest {
             independent,
             sync,
             watch_state,
+            secrets,
         }))
+    }
+
+    /// A build cannot honor this list until the phone can send secrets.
+    pub fn admit_watch_build(&self) -> Result<(), String> {
+        if let Some(names) = self.json.pointer("/watch/sync/secrets") {
+            sync_secrets(names)?;
+            return Err(Self::WATCH_SECRETS_UNAVAILABLE.into());
+        }
+        Ok(())
+    }
+
+    /// Build plans, linked apps and development hosts share this refusal.
+    pub const WATCH_SECRETS_UNAVAILABLE: &str = "The phone cannot send secrets to the watch yet. Remove watch.sync.secrets from app.json to build.";
+
+    /// A plain name gives the watch no presence policy (LLP 1126.002 D8).
+    pub fn admit_watch_secrets(names: &[String], kept: &[String]) -> Result<(), String> {
+        let lines = kept
+            .iter()
+            .filter(|line| line.split_whitespace().next() == Some("secret.keep"))
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let grants =
+            grants::parse(&lines).map_err(|why| format!("app.ts grants: {}", why.join("; ")))?;
+        for name in names {
+            if !grants.secrets().any(|kept| kept == name) {
+                return Err(format!("watch.sync.secrets names `{name}`, which app.ts does not keep. Add `secret.keep {name}` to its grants or remove the name."));
+            }
+            if grants.presence().any(|(protected, _)| protected == name) {
+                return Err(format!("The plain name `{name}` in watch.sync.secrets would let the watch open the copy without the phone's presence check. Remove `{name}` from watch.sync.secrets."));
+            }
+        }
+        Ok(())
     }
 
     /// The manifest for a widget, an activity or the watch page. The system draws those, and only
@@ -148,7 +206,7 @@ impl Manifest {
         manifest
     }
 
-    /// `watch.sync` and background tasks each need the iPhone app's delegate. The sender is
+    /// State sync and background tasks each need the iPhone app's delegate. The sender is
     /// linked with the core, which an app with a collection does not have.
     pub fn admit_watch_sync(&self, collection: bool) -> Result<(), String> {
         let syncs = self.watch()?.is_some_and(|watch| watch.syncs());
@@ -193,6 +251,7 @@ mod tests {
                 independent: true,
                 sync: Vec::new(),
                 watch_state: Vec::new(),
+                secrets: Vec::new(),
             }))
         );
         let outbound = json!({"source": "watch.contract", "component": "AppWatch", "sync": {"state": ["routine", "_day-goal"]}});
@@ -269,14 +328,65 @@ mod tests {
             (synced(json!({"state": [1]})), "watch.sync must list"),
             (synced(json!({"state": ["a\"b"]})), "watch.sync must list"),
             (synced(json!({"state": ["2goal"]})), "watch.sync must list"),
-            (
-                synced(json!({"state": ["a"], "every": 5})),
-                "watch.sync must list",
-            ),
+            (synced(json!({"state": ["a"], "every": 5})), "secrets"),
         ] {
             let err = manifest(json!({ "watch": watch })).watch().unwrap_err();
             assert!(err.contains(said), "{err}");
         }
+    }
+
+    #[test]
+    fn reads_the_shared_secrets() {
+        let watch =
+            synced(json!({"state": ["routine"], "secrets": ["totp.entries", "backup-key"]}));
+        let entry = manifest(json!({ "watch": watch }))
+            .watch()
+            .unwrap()
+            .unwrap();
+        assert_eq!(entry.secrets, ["totp.entries", "backup-key"]);
+        assert_eq!(entry.sync, ["routine"]);
+        let only = synced(json!({"secrets": ["totp.entries"]}));
+        let phone = manifest(json!({ "watch": only, "background_tasks": [{"id":"refresh"}] }));
+        phone.admit_watch_sync(false).unwrap();
+        let entry = phone.watch().unwrap().unwrap();
+        assert!(!entry.syncs());
+        for invalid in [
+            json!({"secrets": []}),
+            json!({"secrets": "totp.entries"}),
+            json!({"secrets": ["a", "a"]}),
+            json!({"secrets": [""]}),
+            json!({"secrets": ["two words"]}),
+            json!({"secrets": [1]}),
+        ] {
+            let err = manifest(json!({ "watch": synced(invalid) }))
+                .watch()
+                .unwrap_err();
+            assert!(err.contains("watch.sync.secrets must list"), "{err}");
+        }
+    }
+
+    #[test]
+    fn shares_only_kept_secrets_without_presence() {
+        let names = |list: &[&str]| list.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        let kept = names(&[
+            "clock",
+            "secret.keep totp.entries",
+            "secret.keep face user-presence",
+        ]);
+        assert_eq!(
+            Manifest::admit_watch_secrets(&names(&["totp.entries"]), &kept),
+            Ok(())
+        );
+        assert_eq!(Manifest::admit_watch_secrets(&[], &[]), Ok(()));
+        let err = Manifest::admit_watch_secrets(&names(&["backup"]), &kept).unwrap_err();
+        assert!(
+            err.contains("`backup`, which app.ts does not keep"),
+            "{err}"
+        );
+        let err = Manifest::admit_watch_secrets(&names(&["totp.entries"]), &[]).unwrap_err();
+        assert!(err.contains("does not keep"), "{err}");
+        let err = Manifest::admit_watch_secrets(&names(&["face"]), &kept).unwrap_err();
+        assert!(err.contains("without the phone's presence check"), "{err}");
     }
 
     #[test]

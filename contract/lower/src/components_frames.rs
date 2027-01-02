@@ -181,11 +181,9 @@ pub(crate) fn copyable(
             };
             framed_element(tag, &attrs, (in_svg, classes, false)).is_ok()
         }
-        Node::MatchArms { .. }
-        | Node::Empty(_)
-        | Node::Section { .. }
-        | Node::Slot { .. }
-        | Node::Hole(_) => false,
+        // A request answers in the scope of its owner.
+        Node::MatchArms { outcome, .. } => outcome.is_none(),
+        Node::Empty(_) | Node::Section { .. } | Node::Slot { .. } | Node::Hole(_) => false,
         _ => true,
     });
     ok && (!scrolls || crate::scroll_bounds::bounded_anywhere(c, styles))
@@ -307,6 +305,9 @@ pub(crate) fn framed_candidate<'a>(
             Node::When { .. } | Node::Match { .. } | Node::Each { .. } if svg_root && !icon => {
                 return Err("conditional-svg");
             }
+            Node::MatchArms { .. } if in_svg => return Err("conditional-svg"),
+            // A request answers in the scope of its owner.
+            Node::MatchArms { outcome: None, .. } => {}
             Node::Element {
                 tag,
                 attrs,
@@ -605,9 +606,9 @@ pub(crate) fn image_roots(components: &[Component]) -> BTreeSet<&str> {
 fn find_root<'a>(view: &'a [Node], test: &impl Fn(&Node) -> bool) -> Option<&'a Node> {
     match view {
         [Node::WithStyle { body, .. }] => find_root(body, test),
-        [Node::When {
-            then, otherwise, ..
-        }] => find_root(then, test).or_else(|| find_root(otherwise, test)),
+        [node @ (Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. })] => {
+            (node.child_lists().into_iter()).find_map(|arm| find_root(arm, test))
+        }
         [node] if test(node) => Some(node),
         _ => None,
     }
@@ -629,12 +630,11 @@ fn root_element_tag(view: &[Node]) -> Option<&str> {
         }
         Node::WithStyle { body, .. } => root_element_tag(body),
         // Each arm mounts one root or none, in the region that takes the place of the root.
-        Node::When {
-            then, otherwise, ..
-        } if [then, otherwise].iter().all(|arm| {
-            matches!(&arm[..], [] | [Node::Use { .. }])
-                || root_element_tag(arm).is_some_and(|tag| tag != "svg")
-        }) =>
+        node @ (Node::When { .. } | Node::Match { .. } | Node::MatchArms { .. })
+            if node.child_lists().into_iter().all(|arm| {
+                matches!(arm, [] | [Node::Use { .. }])
+                    || root_element_tag(arm).is_some_and(|tag| tag != "svg")
+            }) =>
         {
             Some("if")
         }

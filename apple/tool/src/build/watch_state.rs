@@ -10,6 +10,7 @@ impl Selected {
         action: &BuildAction<'_>,
         manifest: &contract::Manifest,
     ) -> Result<()> {
+        manifest.admit_watch_build()?;
         if !action.uses_app_id() {
             return Ok(());
         }

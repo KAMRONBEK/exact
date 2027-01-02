@@ -414,6 +414,8 @@ let macKeyFlags = SceneFlag.fieldKey
 "#,
         );
     }
+    swift_sources!(swift; selected.system_scheme => [include_str!("../swift/ScriptScheme.swift")]
+        else "@inline(__always) func scriptScheme(_: some NSView, _ scheme: UInt32) -> UInt32 { scheme }\n");
     emit_host_init_and_window_links(selected, swift);
     crate::links_desktop::emit_live_regions(selected, swift);
     crate::links_desktop::emit_default_focus(selected, swift);

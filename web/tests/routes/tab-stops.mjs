@@ -8,7 +8,7 @@ import {siteFor} from '../routes-browser.mjs';
 import {serveStatic} from '../../serve/serve.mjs';
 import {fixtureReady} from '../support/browser.mjs';
 import {once} from '../support/differential.mjs';
-import {widgetKeys, keyedWidgets, wrappedGroups, dialogRecovery} from './widget-keys.mjs';
+import {headerDrag, segmentDrags, widgetKeys, keyedWidgets, wrappedGroups, dialogRecovery} from './widget-keys.mjs';
 
 const node = id => `document.querySelector('[data-testid="${id}"]')`;
 const active = p => p.evaluate('document.activeElement.dataset.testid');
@@ -33,13 +33,18 @@ async function key(p, name, expected, modifiers = 0) {
   }
 }
 
-async function mouseClick(p, id) {
-  const point=await p.evaluate(`(()=>{
+async function mouseClick(p, id, end=id) {
+  const center=id=>p.evaluate(`(()=>{
     const {x,y,width,height}=${node(id)}.getBoundingClientRect();
     return {x:x+width/2,y:y+height/2};
   })()`);
-  for(const type of ['mousePressed','mouseReleased']){
-    await p.call('Input.dispatchMouseEvent',{type,...point,button:'left',clickCount:1});
+  const start=await center(id), finish=end===id?start:await center(end);
+  const types=end===id?['mousePressed','mouseReleased']:['mousePressed','mouseMoved','mouseReleased'];
+  for(const type of types){
+    const point=type==='mousePressed'?start:finish;
+    await p.call('Input.dispatchMouseEvent',{
+      type,...point,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1
+    });
   }
 }
 
@@ -355,6 +360,7 @@ const recovery = {
     await stop(p,'tablist','three');
     await keyFrom(p,'Bold','Tab','three');
   },
+  'radio drag and repeat click each press the destination once': segmentDrags({node, mouseClick}),
   async 'radio arrows press and menu arrows only focus'(p) {
     await focus(p,'red');
     assert.equal(await canceled(p,'ArrowRight','blue'),true);
@@ -969,6 +975,10 @@ export function tabStopTests({test,tab,afterAll}) {
       } finally {await p.close();}
     });
   }
+  for(const kind of ['local-header','local-component']){
+    test(`tab lists drag in a header/${kind}`,()=>serve(kind,'release',headerDrag({node,mouseClick})),300000);
+  }
+
   test('tab lists a script can open a dialog on the first press',()=>serve('inline-dialog','release',async p=>{
     await p.evaluate(`${node('sort')}.click()`);
     assert.equal(await p.evaluate(`${node('presses')}.textContent`),'1');

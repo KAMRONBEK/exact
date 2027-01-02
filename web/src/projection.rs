@@ -747,7 +747,9 @@ pub(crate) fn project_plan<'p>(
         styles::add_alert_rules(plan, false);
     }
     page.part_style = plan.facts.part_rules.borrow().iter().cloned().collect();
-    page.part_style.push_if(swipes, crate::swipes::RULE);
+    if swipes {
+        page.part_style.push_str(&crate::swipes::rules(plan));
+    }
     page.part_style.push_if(fits, crate::view_that_fits::RULE);
     // Only the finished page tells us whether a hint can need ::after for a shortcut.
     for rule in plan.facts.materials.borrow().iter() {

@@ -409,6 +409,7 @@ pub(super) fn open(
         crate::control::readonly(plan, site.0 as usize, &authored),
         " readonly",
     );
+    attrs.push_if(props::switches(plan, site.0 as usize), " switch");
     // Adoption by position keeps the published attributes on the upgraded field.
     attrs.push_if(
         plan.facts.replies.handle_sites.contains(&(site.0 as usize))

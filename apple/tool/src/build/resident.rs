@@ -442,6 +442,7 @@ pub(super) fn preview_manifest(map: &contract::SourceMap) -> Result<contract::Ma
 
 pub(super) fn read_manifest(app: &Path) -> Result<contract::Manifest> {
     let manifest = contract::Manifest::read(app)?;
+    manifest.admit_watch_build().map_err(Failure::check)?;
     if exact_apple_stamp::icons::has_alternates(&manifest.json) {
         exact_apple_stamp::icons::catalog(app, &manifest.json, false).map_err(Failure::check)?;
     }

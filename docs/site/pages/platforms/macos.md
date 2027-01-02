@@ -731,7 +731,7 @@ Separate the steps with `;`. The pages of other tabs and the pages under the top
 | `hover:<testId>`, `contextmenu:<testId>` | Moves the pointer to the middle of the element, or opens its context menu there. |
 | `request-close:<testId>` | Asks an open `dialog` to close, as Escape does. |
 | `resize:<width>:<height>` | Sets the size of the window's content in points. The window stops at `minWidth` and `minHeight`, as for a person, and the step is then missed. |
-| `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. |
+| `scheme:<name>` | Uses `light` or `dark`, or follows the system with any other name. `exactViewport().prefersColorScheme` changes with it. |
 
 ## Capture and measure a hidden window
 

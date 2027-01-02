@@ -73,12 +73,7 @@ fn read_fallback(text: &str) -> (usize, Vec<Range<usize>>) {
         context: &flow.text,
     };
     let mut work = crate::work::Work::scheduled(Default::default());
-    let bounds = crate::work::finish(boundary_steps_compact(
-        &flow.text,
-        flow.cells.len(),
-        Some(flow.is_ascii()),
-        &mut Default::default(),
-    ));
+    let bounds = crate::work::finish(GraphemeBounds::for_flow(&flow, &mut Default::default()));
     let mut task = pin!(itemize_steps(
         &flow,
         &style,
@@ -139,6 +134,8 @@ fn fallback_windows_keep_context_and_stitch_font_runs() {
 fn default_fallback_limit_yields_between_ascii_windows() {
     let (_, windows) = read_fallback(&"a".repeat(10_000));
     assert_eq!(windows, [0..4096, 4096..8192, 8192..10_000]);
+    let (_, windows) = read_fallback(&("a".repeat(8192) + "\u{301}"));
+    assert_eq!(windows, [0..4096, 4096..8191, 8191..8194]);
 }
 
 #[test]

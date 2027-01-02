@@ -551,6 +551,7 @@ pub(crate) mod tests {
                 sync: Vec::new(),
                 independent: true,
                 watch_state: Vec::new(),
+                secrets: Vec::new(),
             };
             crate::compile_watch(&self.0, &entry)
         }
@@ -767,6 +768,7 @@ component PhoneValue:
                 } else {
                     vec![]
                 },
+                secrets: Vec::new(),
             };
             let errors = crate::compile_watch(&app.0, &entry)
                 .err()

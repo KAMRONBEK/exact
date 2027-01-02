@@ -344,3 +344,117 @@ component Panel(on: bool):
 "#;
     shares_alike("dead", source, &[]);
 }
+
+const LABELS: &str = r#"enum Mode = "idle" | "busy" | "off"
+enum Mark = Count(n: number) | Word(words: string) | Blank
+component App:
+  state mode: Mode = "idle"
+  state mark = Mark.Count(1)
+  state note: string? = none
+  state items = ["a", "b"]
+  action next:
+    mode = match mode { case "idle" => "busy", case "busy" => "off", case "off" => "idle" }
+    mark = match mark { case Count(n) => Mark.Word(`w${n}`), case Word(words) => Mark.Blank, case Blank => Mark.Count(7) }
+    note = note == none ? some("new") : none
+    items = ["b", "a"]
+  view:
+    column:
+      button "Next" press=next testId="next"
+      for item in items key=item:
+        row:
+          Label(mode=mode, title=item)
+          Badge(mark=mark)
+          Hint(note=note, title=item)
+      Label(mode=mode, title="c")
+      Label(mode="off", title="d")
+      Label(mode="busy", title="e")
+      Badge(mark=mark)
+      Badge(mark=Mark.Word("fixed"))
+      Badge(mark=Mark.Blank)
+      Hint(note=note, title="h")
+      Hint(note=some("fixed"), title="i")
+      Hint(note=none, title="j")
+component Label(mode: Mode, title: string):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    match mode:
+      case "idle":
+        button press=tap testId=title appearance="none":
+          text `${title}${taps}`
+      case "busy":
+        Dots(title=title)
+      case "off":
+        text `${title} is off after ${taps}`
+component Dots(title: string):
+  view:
+    row:
+      text "..."
+      text title
+component Badge(mark: Mark):
+  view:
+    match mark:
+      case Count(n):
+        row:
+          text `${n + 1}`
+      case Word(words):
+        text words
+      case Blank:
+        column padding=2:
+          text "blank"
+component Hint(note: string?, title: string):
+  view:
+    match note:
+      case some(words):
+        text `${title}: ${words}`
+      case none:
+"#;
+
+#[test]
+fn a_match_at_the_root_shares_one_body() {
+    let steps = r#"test "each case":
+  tap "a"
+  tap "b"
+  tap "next"
+  tap "next"
+  tap "next"
+  tap "c"
+  tap "next"
+"#;
+    let shared = [("Badge", 4), ("Dots", 1), ("Hint", 4), ("Label", 4)];
+    shares_alike("labels", &format!("{LABELS}{steps}"), &shared);
+    shares_alike("every press", LABELS, &shared);
+}
+
+/// A `match` of several cases is a chain of regions. Each later case is in the arm of the one
+/// before it, and the body around the `match` keeps its own state.
+#[test]
+fn a_match_inside_an_element_shares_two_calls() {
+    let source = r#"enum Mode = "idle" | "busy" | "off"
+component App:
+  state mode: Mode = "idle"
+  action next:
+    mode = match mode { case "idle" => "busy", case "busy" => "off", case "off" => "idle" }
+  view:
+    column:
+      button "Next" press=next testId="next"
+      Chip(mode=mode)
+      Chip(mode="off")
+component Chip(mode: Mode):
+  state taps = 0
+  action tap:
+    taps = taps + 1
+  view:
+    button press=tap appearance="none":
+      match mode:
+        case "idle":
+          text `idle ${taps}`
+        case "busy":
+          text "busy"
+        case "off":
+          row:
+            text `off ${taps}`
+"#;
+    shares_alike("chips", source, &[("Chip", 2)]);
+}

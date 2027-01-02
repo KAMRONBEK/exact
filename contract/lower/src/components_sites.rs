@@ -41,7 +41,7 @@ pub(super) fn site_step<'a>(
     for (&name, list) in contexts {
         if list
             .iter()
-            .any(|&(span, chain, ctx, _)| !covered(name, span, chain, ctx))
+            .any(|site| !covered(name, site.span, site.chain, site.context))
         {
             if uncovered.is_empty() && allowed != Some(sites) {
                 return SiteStep::Filter;
@@ -64,11 +64,20 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
     let ctx = ContextKey::default();
     let span = Span::point(1, 1);
     let other = Span::point(2, 1);
+    let call = |span, context| UseEntry {
+        span,
+        chain: 0,
+        context,
+        why: None,
+        around: None,
+    };
+    let third = Span::point(3, 1);
     let mut contexts = UseContexts::from([
-        ("Card", vec![(span, 0, Some(ctx), None)]),
-        ("Label", vec![(other, 0, Some(ctx), None)]),
+        ("Card", vec![call(span, Some(ctx))]),
+        ("Label", vec![call(other, Some(ctx))]),
     ]);
-    let mut retained = SiteFilter::new(contract_syntax::inline::CallChainInterner::new());
+    let chains = contract_syntax::inline::CallChainInterner::new();
+    let mut retained = SiteFilter::new(None, chains, &contexts);
     retained.insert("Card".into(), span, false, 0, ctx);
     retained.insert("Label".into(), other, false, 0, ctx);
     assert_eq!(
@@ -76,10 +85,7 @@ fn a_stalled_site_filter_inlines_only_the_uncovered_component() {
         SiteStep::Ready
     );
     // Model an expansion that left a tainted call in the tree even after filtering.
-    contexts
-        .get_mut("Card")
-        .unwrap()
-        .push((Span::point(3, 1), 0, None, Some("tainted")));
+    contexts.get_mut("Card").unwrap().push(call(third, None));
     assert_eq!(
         site_step(&contexts, vec![], None, &retained, None),
         SiteStep::Filter
@@ -237,7 +243,10 @@ pub(super) fn root_counts<'a>(
         let has_a11y_tmpl = a11y_templates.contains_key(name);
         let count = list
             .iter()
-            .filter(|&&(_, _, ctx, _)| ctx.is_some_and(|c| !c.a11y_merged || has_a11y_tmpl))
+            .filter(|site| {
+                site.context
+                    .is_some_and(|c| !c.a11y_merged || has_a11y_tmpl)
+            })
             .count();
         root_clean_counts.insert(name, count);
     }

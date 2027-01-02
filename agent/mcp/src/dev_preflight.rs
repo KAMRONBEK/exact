@@ -12,6 +12,7 @@ use contract::{CompileSession, WorkspacePolicy};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
+use crate::tools::tool_call;
 use crate::{
     json_encoded_len, jsonrpc_error, jsonrpc_result, parse_rpc_frame, push_json_item_len,
     serve_jsonl_stdio, RpcFrame, SessionBudget, SessionBudgetUsage, MAX_FRAME_BYTES,
@@ -178,17 +179,8 @@ impl DevPreflightSession {
         }
         self.usage.calls += 1;
 
-        let Some(obj) = params.as_object() else {
-            return Err((-32602, "tools/call requires an object params".into()));
-        };
-        let Some(name) = obj.get("name").and_then(Value::as_str) else {
-            return Err((-32602, "tools/call requires string `name`".into()));
-        };
-        let args = match obj.get("arguments") {
-            Some(Value::Object(map)) => map,
-            None => return Err((-32602, "tools/call requires object `arguments`".into())),
-            _ => return Err((-32602, "tools/call `arguments` must be an object".into())),
-        };
+        let (name, args) = tool_call(params)?;
+        let args = args.as_ref();
         let (payload, is_error) = match name {
             "check" => self.tool_check(args)?,
             "check_source" => self.tool_check_source(args)?,

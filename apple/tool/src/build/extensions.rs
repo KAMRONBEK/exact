@@ -507,10 +507,12 @@ impl Bundles {
         mut opts: PlistOptions,
     ) -> Result<Json> {
         let root = map.compiled_app_root();
+        let mut missing_tools = false;
         if self.bytecode_grants.is_none() {
             let selected = if root.join("app.ts").is_file() {
-                exact_core_plan::has_app_sources(plan)
-                    && exact_js_ts_build::Tools::resolve().is_ok()
+                let used = exact_core_plan::has_app_sources(plan);
+                missing_tools = used && exact_js_ts_build::Tools::resolve().is_err();
+                used && !missing_tools
             } else {
                 root.join("app.ibc").is_file()
             };
@@ -565,6 +567,13 @@ impl Bundles {
             info.insert(widget, widgets::extension_info(widget_opts, simulator));
         }
         if let Some(entry) = manifest.watch()? {
+            if !entry.secrets.is_empty() {
+                if missing_tools {
+                    return Err("Cannot compare watch.sync.secrets with the secret.keep grants in app.ts because the TypeScript tools are missing.".into());
+                }
+                let lines = self.bytecode_grants.as_deref().unwrap_or_default();
+                contract::Manifest::admit_watch_secrets(&entry.secrets, lines)?;
+            }
             let key = manifest.watch_bundle_id(id);
             let e = signing
                 .get_mut(&key)

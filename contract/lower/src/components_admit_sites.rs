@@ -6,26 +6,59 @@ use crate::routes::NavPlace;
 use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
-pub(crate) type UseEntry = (Span, u32, Option<ContextKey>, Option<&'static str>);
-pub(crate) type UseContexts<'a> = BTreeMap<&'a str, Vec<UseEntry>>;
+/// One call that an expansion retains, as [`crate::components_admit`] finds it.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct UseEntry<'a> {
+    pub(crate) span: Span,
+    pub(crate) chain: u32,
+    pub(crate) context: Option<ContextKey>,
+    /// Why the call has no context.
+    pub(crate) why: Option<&'static str>,
+    /// What around the call refuses it or gives it a context of its own.
+    pub(crate) around: Option<Cause<'a>>,
+}
 
-/// Exact per-occurrence selective retention filter.
+/// A node around a call, with those of its attributes that can matter to the call. A report names
+/// the first that is set.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Cause<'a> {
+    pub(crate) node: &'a Node,
+    pub(crate) attrs: &'static [&'static str],
+}
+
+pub(crate) type UseContexts<'a> = BTreeMap<&'a str, Vec<UseEntry<'a>>>;
+
+/// Which calls the next expansion retains, per occurrence.
 /// Chains are interned as `(parent_id, call_span)` in `chains`, so every occurrence key is
 /// `(component, span, popover_child, chain_id)` with zero `Vec<Span>` cloning.
-/// `PartialEq` compares by exact `(parent, span)` ancestry even if two passes interned
-/// chains in different orders.
 #[derive(Debug, Clone)]
 pub(crate) struct SiteFilter {
     chains: contract_syntax::inline::CallChainInterner,
     sites: BTreeMap<(String, Span, bool, u32), ContextKey>,
+    /// Every call that a pass has examined. One inside a call that the last pass refused is new in
+    /// the next expansion, and has to be retained there to be examined.
+    examined: BTreeSet<(Span, u32)>,
 }
 
 impl SiteFilter {
-    pub(crate) fn new(chains: contract_syntax::inline::CallChainInterner) -> Self {
+    /// The filter of a pass over `contexts`, whose chains `chains` holds. It starts from those that
+    /// the `previous` one numbered.
+    pub(crate) fn new(
+        previous: Option<&SiteFilter>,
+        chains: contract_syntax::inline::CallChainInterner,
+        contexts: &UseContexts<'_>,
+    ) -> Self {
+        let mut examined = previous.map_or_else(BTreeSet::new, |f| f.examined.clone());
+        examined.extend(contexts.values().flatten().map(|u| (u.span, u.chain)));
         Self {
             chains,
             sites: BTreeMap::new(),
+            examined,
         }
+    }
+
+    pub(crate) fn chains(&self) -> &contract_syntax::inline::CallChainInterner {
+        &self.chains
     }
 
     pub(crate) fn insert(
@@ -51,39 +84,44 @@ impl SiteFilter {
             .copied()
     }
 
-    pub(crate) fn contains_instance(
+    /// Whether the next expansion retains this call: it can share, or no pass has examined it.
+    /// Without a `parent`, whether that holds wherever the call stands.
+    pub(crate) fn retains(
         &self,
         name: &str,
         span: Span,
         popover: bool,
         instances: &[contract_syntax::Instance],
-        parent: u32,
+        parent: Option<u32>,
     ) -> bool {
-        let Some(chain) = self.chains.lookup_instance(instances, parent) else {
-            return false;
+        let shares = |chain| self.get(name, span, popover, chain).is_some();
+        let Some(parent) = parent else {
+            let mut examined = self.examined.range((span, 0)..=(span, u32::MAX));
+            return examined.all(|&(_, chain)| shares(chain));
         };
-        self.sites
-            .contains_key(&(name.to_owned(), span, popover, chain))
+        self.chains
+            .lookup_instance(instances, parent)
+            .filter(|&chain| self.examined.contains(&(span, chain)))
+            .is_none_or(shares)
     }
 }
 
+/// Two passes can intern the same chains in different orders.
 impl PartialEq for SiteFilter {
     fn eq(&self, other: &Self) -> bool {
-        if self.sites.len() != other.sites.len() {
-            return false;
-        }
-        self.sites.iter().all(|((name, span, pop, cid), ctx)| {
-            if other.sites.get(&(name.clone(), *span, *pop, *cid)) == Some(ctx)
-                && self.chains.same_chain(*cid, &other.chains, *cid)
-            {
-                return true;
-            }
-            let lo = (name.clone(), *span, *pop, 0u32);
-            let hi = (name.clone(), *span, *pop, u32::MAX);
-            other.sites.range(lo..=hi).any(|((_, _, _, ocid), octx)| {
-                octx == ctx && self.chains.same_chain(*cid, &other.chains, *ocid)
+        let ids = self.chains.ids_of(&other.chains);
+        self.sites.len() == other.sites.len()
+            && self.examined.len() == other.examined.len()
+            && other.examined.iter().all(|&(span, chain)| {
+                ids[chain as usize].is_some_and(|id| self.examined.contains(&(span, id)))
             })
-        })
+            && other
+                .sites
+                .iter()
+                .all(|((name, span, popover, chain), ctx)| {
+                    ids[*chain as usize]
+                        .is_some_and(|id| self.get(name, *span, *popover, id) == Some(*ctx))
+                })
     }
 }
 

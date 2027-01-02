@@ -6,7 +6,7 @@ use crate::events::Template;
 use crate::expr::Scope;
 use crate::plan::Plan;
 use crate::sanitize::UrlSink;
-use exact_kernel_style::{NodeType, PropId, PropValue};
+use exact_kernel_style::{NodeType, PropId, PropValue, StyleId};
 use std::fmt::{Display, Write};
 
 #[path = "destructive.rs"]
@@ -36,6 +36,7 @@ pub(crate) enum Disposition {
     Attribute(&'static str, Printer, Target),
     List(&'static str, Printer),
     GroupedRow,
+    SwipeRow,
     Text,
     Element,
     Route,
@@ -311,9 +312,8 @@ pub(crate) fn disposition(id: PropId) -> Disposition {
         P::ContextMagnify => Behaviour("contextMagnify needs native preview gesture ownership; use authored dialog content"),
         P::ToolbarPlacement => Inert("the browser lays out the authored toolbar row where it is written"),
         P::BackgroundMaterial => Behaviour("backgroundMaterial needs material and backdrop compositing; use an authored background-color"),
-        P::SwipeContent => Elsewhere("the content of a swipe is the first child of its scroll"),
-        P::SwipeLeading => Behaviour("swipeLeading needs a row that starts at the end of its leading actions; use swipeTrailing"),
-        P::SwipeTrailing => Attribute(crate::swipes::ATTRIBUTE, Printer::String, Target::Any),
+        P::SwipeContent => SwipeRow,
+        P::SwipeLeading | P::SwipeTrailing => Elsewhere("the attribute of `swipeContent` says where the actions are"),
         P::SharedElement => Attribute("data-exact-shared", Printer::String, Target::Any),
         P::MenuRemove => Behaviour("menuRemove needs a menu controller; use authored dialog buttons"),
         P::MenuKeys => Behaviour("menuKeys needs a menu keyboard controller; use authored dialog buttons"),
@@ -827,6 +827,19 @@ pub(crate) fn direct(plan: &exact_plan::Plan, site: usize, id: PropId) -> Option
     crate::plan::literal_string(plan, binding(plan, site, id)?.expr)
 }
 
+/// Whether the element is a checkbox that HTML's `switch` attribute makes a switch. The author draws
+/// one whose `appearance` is or can become `none`: a thumb of ours could not be removed.
+pub(crate) fn switches(plan: &Plan, site: usize) -> bool {
+    direct(plan, site, PropId::Type) == Some("checkbox")
+        && direct(plan, site, PropId::AccessibilityRole) == Some("switch")
+        && crate::mode::style(
+            plan,
+            &plan.node(exact_plan::NodesId(site as u32)),
+            StyleId::Appearance,
+        )
+        .is_none_or(|b| crate::plan::literal_string(plan, b.expr) == Some("auto"))
+}
+
 /// The attribute that a write to the property changes on this element.
 pub(crate) fn written(plan: &Plan, site: usize, id: PropId) -> Option<(&'static str, Printer)> {
     if id == PropId::Placeholder && crate::hint_fit::choices(plan, site) {
@@ -953,8 +966,8 @@ pub(crate) fn expression_scoped(
             format!("'{}':{expr}", id.name())
         });
     }
-    if matches!(disposition(id), Disposition::GroupedRow) {
-        let (name, text) = crate::grouped::row(plan, site, value.parse().ok())?;
+    if let Some(row) = crate::grouped::of_site(plan, site, id, || value.parse().ok()) {
+        let (name, text) = row?;
         return Ok(format!("'{name}':{}", crate::resource::quote(&text)));
     }
     if paint_parts::MATERIAL.contains(&id) {
@@ -1286,8 +1299,8 @@ pub(crate) fn attribute_at(
         let fonts = crate::decorations::change_letters(plan, site);
         return Ok(pick(fonts, " data-exact-fonts").into());
     }
-    if matches!(disposition(id), Disposition::GroupedRow) {
-        let (name, text) = crate::grouped::row(plan, site, value.as_bool())?;
+    if let Some(row) = crate::grouped::of_site(plan, site, id, || value.as_bool()) {
+        let (name, text) = row?;
         return Ok(html_attribute(name, &text));
     }
     if id == PropId::ImageSource && node.style.mask.has(exact_kernel_style::StyleId::TintColor) {

@@ -362,6 +362,14 @@ fn grouped_list_browser_products() {
                 text `Item ${s}.${i}`
 "#;
         emit(format!("window-{development}"), window.into());
+        let head = window.find("      list listStyle").unwrap();
+        let (list, rows) = window[head..].split_once('\n').unwrap();
+        let list = list.trim_start();
+        let supplied = format!(
+            "{}      Cards(listed=listed):\n{rows}      Cards(listed=!listed):\n{rows}component Cards(listed: bool):\n  slot\n  view:\n    {list}\n      children\n",
+            &window[..head]
+        );
+        emit(format!("window-supplied-{development}"), supplied);
         let design = app.join("app.forma");
         std::fs::write(
             &design,
@@ -617,6 +625,10 @@ component App:
             link href="/notes" id="mail" width="100%" flex-shrink=0 testId="swiped":
               text "Mail"
               Count(value=3)
+            button "Read" id="read" width=80 flex-shrink=0 press=change
+          scroll swipeContent="mail" swipeLeading=SwipeActions(ids=["read"]):
+            link href="/notes" id="mail" width="100%" flex-shrink=0 testId="led":
+              text "Archive"
             button "Read" id="read" width=80 flex-shrink=0 press=change
 "#
             .into(),

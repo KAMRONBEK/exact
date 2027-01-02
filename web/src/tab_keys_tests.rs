@@ -813,6 +813,7 @@ component Item:
         own_grid: false,
         own_groups: false,
         group_keys: false,
+        segments: false,
         press: false,
     };
     assert_eq!(script, Some(expected));
@@ -1114,6 +1115,37 @@ component App:
             script.groups,
             std::array::from_fn(|i| matches!(ROLE_KEYS[i].role, "tablist" | "toolbar")),
             "{source}"
+        );
+    }
+}
+
+#[test]
+fn only_radio_actions_and_header_tabs_need_drag_selection() {
+    for (container, group, role, action, expected) in [
+        ("column", "radiogroup", "radio", "press=pick", true),
+        ("column", "radiogroup", "radio", "", false),
+        ("header", "tablist", "tab", "press=pick", true),
+        ("column", "tablist", "tab", "press=pick", false),
+    ] {
+        let compiled = contract::compile(&format!(
+            r#"component App:
+  state second = false
+  action pick:
+    second = true
+  view:
+    {container}:
+      row role="{group}":
+        button "One" role="{role}"
+        button "Two" role="{role}" {action}
+      text (second ? "Two" : "One")
+"#
+        ))
+        .unwrap();
+        let script = select(&Plan::new(&compiled)).script.unwrap();
+        assert_eq!(
+            install(script, false).contains("pointerdown"),
+            expected,
+            "{container} {group} {action}"
         );
     }
 }

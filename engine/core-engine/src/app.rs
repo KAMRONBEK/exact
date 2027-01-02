@@ -1174,7 +1174,10 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         {
             return None;
         }
-        exact_plan_observe::restore_window_values(&self.plan, text, schema == expected_schema)
+        let states = self.plan.restoration_state.iter();
+        let slots: Vec<_> = states.map(|row| row.slot).collect();
+        let same_states = schema == expected_schema;
+        exact_plan_observe::restore_window_values(&self.plan, &slots, text, same_states)
     }
 
     #[cfg(exact_restoration_state)]
