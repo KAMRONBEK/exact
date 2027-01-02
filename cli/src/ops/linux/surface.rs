@@ -30,7 +30,7 @@ impl Library {
         let sdk = exact_apple_tool::root();
         let out = root.join("target/exact-linux/surface");
         let file = product.join(api::surfaces::FILE);
-        let read = self.write(&sdk, root, &out, &file)?;
+        let read = self.write(&sdk, root, api::surfaces::models(app), &out, &file)?;
         if let Some(surfaces) = &mut app.surfaces {
             surfaces.seal(&file)?;
         }

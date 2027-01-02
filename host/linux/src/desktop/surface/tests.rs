@@ -5,6 +5,9 @@ use super::super::{appearance, Background};
 use super::*;
 use crate::desktop::wait_tests::wait;
 
+#[cfg(feature = "surface-models")]
+mod models;
+
 const DIALS: &str = r#"type Note = { id: string, title: string }
 type Seen = { level: number }
 collection notes: Note key id origin:
@@ -89,7 +92,7 @@ impl Window<'_> {
     }
     fn says(&self, (key, name): &(Key, String), said: Said) {
         let name = name.as_str().into();
-        let event = Box::new(Event {
+        let event = Box::new(Event::Said {
             key: *key,
             name,
             said,
@@ -118,6 +121,8 @@ impl Window<'_> {
             Pass::Close(key) => format!("close {key:?}"),
             Pass::Args(key, _) => format!("args {key:?}"),
             Pass::Text(name, text) => format!("{name} {text}"),
+            #[cfg(feature = "surface-models")]
+            Pass::Model(key, _) => format!("model {key:?}"),
         });
         words.collect()
     }

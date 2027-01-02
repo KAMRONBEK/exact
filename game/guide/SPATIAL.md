@@ -977,7 +977,7 @@ component App:
 
 On iOS and macOS, build the preview without an origin collection. The collection host cannot answer model calls. To add these calls to an existing iOS or Mac app, ship a new binary before sending a plan update.
 
-Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS and macOS the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
+Each canvas has its own places. You can reveal a mounted canvas and load a model in the same action. A request fails if the canvas is missing or still hidden after the action. On iOS, macOS and Linux the action can also create the canvas. The download waits for the game to finish starting. Use a separate mutation for the first canvas if both can load at once. A later request for the same place cancels the earlier download. Each file has 30 seconds and 96 MiB. The server must return HTTP 200 without redirecting.
 
 The mutation returns `true` for a load and `false` for a clear after the display takes a frame with the change. A skipped frame leaves the reply pending. On devices without presentation times the host keeps drawing until the first changed frame leaves the GPU’s three in-flight slots. Home keeps the model. Removing the canvas ends its requests, even if another canvas takes the same name.
 
@@ -1005,7 +1005,7 @@ component App:
         button `${clip.name}, ${clip.duration.toFixed(2)} s` press=play(clip)
 ```
 
-**Load a model in a Linux window.** Of the games that a Linux window shows, only `exact-game-animated-preview`, which [the toolchain provides](../trials/linux/README.md), has a place for a model. Its canvas is named `world` and fills the window, and the controls go inside it. [This page](../trials/linux/preview/app.contract) has a field for the address, both calls and the list of animations.
+**Load a model in a Linux window.** Of the games that [the toolchain provides](../trials/linux/README.md) for Linux, only `exact-game-animated-preview` has a place for a model. Its canvas is named `world` and fills the window, and the controls go inside it. [This page](../trials/linux/preview/app.contract) has a field for the address, both calls and the list of animations.
 
 ```contract
 component App:
@@ -1022,12 +1022,41 @@ component App:
         text (model?.shown ?? false) ? "Loaded" : "Empty"
 ```
 
-The calls take a converted bundle and follow the rules above: one request for each place, two places at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. `exact check linux` refuses both calls for any other game, [your own](../GUIDE.md#in-an-app-on-linux) too, so load models into your own game on the web, iOS, macOS and Android. Windows shows no games.
+The calls take a converted bundle and follow the rules above: one request for each place, two places of a canvas at once, 30 seconds, 96 MiB and a direct HTTPS address. The answer shows together with the frame that it is about. A later request for a place ends the download of the earlier one. A model that the game is already loading can still appear before its replacement. Use a mutation for each request when the page must know that, since a mutation keeps only the answer of its last send. Closing the window ends the downloads. `exact check linux` refuses both calls for a game without places. Windows shows no games.
+
+[Your own game](../GUIDE.md#in-an-app-on-linux) takes models on a canvas of any name and size. Export `places` from its crate, as for Android, and install the presenters with the `surface-models` feature:
+
+```sh
+cargo install --locked --profile linux --path host/linux --features local,sends,commands,script-http,surface-models,wayland-desktop --bins
+```
+
+Name the game in `app.json`. This one is the [preview](../fixtures/model-preview/src/lib.rs), which reserves `stage`:
+
+```json
+{"app":{"id":"org.example.viewer","name":"Viewer"},"host":{"linux":{}},"worlds":{"viewer":"exact-game-model-preview"}}
+```
+
+```contract
+component App:
+  mutation shown as shape bool
+  action preview(url: string):
+    send shown = loadModel("viewer", "stage", url)
+  action clear:
+    send shown = unloadModel("viewer", "stage")
+  view:
+    column padding=16 gap=8:
+      canvas surface=viewer() width=320 height=240 aria-label="Model"
+      button "Preview" press=preview("https://example.org/chair.model")
+      button "Clear" press=clear
+      text match failure(shown) { case some(why) => why.message, case none => (shown ?? false) ? "Loaded" : "Empty" }
+```
+
+A request fails if its canvas leaves, and its download ends. It also fails if the window has not shown the canvas yet, as under `display="none"`. Once the canvas has been shown, a request made while it is hidden waits until it is shown again.
 
 For your own game, set `models = true` in `[package.metadata.exact.world]` in the game’s `Cargo.toml`. For an animated model like Fox, use `Solids::new().animated_models(assets, 1, 256)` as above. Add the solids to the renderer and return the animation state from the reservation. Fox needs room for 24 joints and a 1,024 px colour texture. To make it walk, emit `Animate` beside its `ModelLook` using the Walk clip.
 
 - On iOS and macOS, enable the `models` feature of `exact-apple-world`. In `apple_world`, pass the reservation to `sides.install_models(&mut world, uploads)?` before calling `RenderedWorld::from_hosted`, as in the [preview constructor](../fixtures/model-preview/src/hosted.rs). The app supplies the download controller. A 60 Hz game can enable `glb` to accept a self-contained GLB at a direct HTTPS URL too.
-- On Android, export `places`. Send the converted bundle.
+- On Android and Linux, export `places`. Send the converted bundle.
 
 **A Java worker with an embedded Android world.** For a custom host with one game, enable the `models` feature on `exact-game-android`. In the game's `impl Library`, set `const PLACES: Option<exact_game_android::Places> = Some(places);`. Compile [WorldModels.java](../../android/shell/models/dev/exact/shell/WorldModels.java) with the shell. Keep its class name and native methods when shrinking the app.
 

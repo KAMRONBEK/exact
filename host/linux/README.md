@@ -89,7 +89,7 @@ Pin all of them to the same revision and copy its `rust-toolchain.toml`. The bui
 - `package-motion` if it has a transition, an animation, a transform, a `visibility` or a gesture.
 - `popover-commands` if an action opens or closes a popover, a popover hears `toggle`, or a button has `popovertargetaction="show"` or `"toggle"`.
 
-Give `exact-linux-api` the same `commands`, `web-links`, `context-menus`, `popover-commands`, `tray` and `surfaces` as `exact-linux`. Without them the build can refuse to pack an app that uses them. To pack a JPEG of more than 4 megapixels, give it `local-photos`, and give `exact-linux` one of `reads`, `sends` and `commands`. An app that opens this way has no `iframe` and does not call `openWindow`.
+Give `exact-linux-api` the same `commands`, `web-links`, `context-menus`, `popover-commands`, `tray`, `surfaces` and `surface-models` as `exact-linux`. Without them the build can refuse to pack an app that uses them. To pack a JPEG of more than 4 megapixels, give it `local-photos`, and give `exact-linux` one of `reads`, `sends` and `commands`. An app that opens this way has no `iframe` and does not call `openWindow`.
 
 ```rust
 // build.rs

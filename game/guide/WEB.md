@@ -378,15 +378,14 @@ An app's own source or module named `loadModel` or `unloadModel` keeps its
 meaning. A function that only `app.ts` exports cannot have that name and a
 literal first argument.
 
-On iOS, macOS and Android, name the game under `worlds` in `app.json`.
+On iOS, macOS, Android and Linux, name the game under `worlds` in `app.json`.
 Give `loadModel` a direct HTTPS URL
 for the converted model. A relative path such as `/uploads/fox.model` fails.
 Set `models = true` under `[package.metadata.exact.world]` in the game's
-`Cargo.toml`. On Android, export `places`. See the
+`Cargo.toml`. On Android and Linux, export `places`. See the
 [native setup and example](SPATIAL.md#load-an-upload-into-a-running-renderer)
-for each host. On Linux the page [names the provided animated
-preview](SPATIAL.md#load-an-upload-into-a-running-renderer) and gives
-`loadModel` a converted model at the same kind of address.
+for each host. Linux takes the same settings as Android, and its
+[presenters need `surface-models`](SPATIAL.md#load-an-upload-into-a-running-renderer).
 
 `exact check` refuses the calls for tvOS and Windows. If only the web
 version of your app loads models, put the `send` under

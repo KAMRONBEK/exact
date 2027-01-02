@@ -545,7 +545,9 @@ pub(super) fn bake_worlds(
             cmd.args(["run", "--locked", "--manifest-path"])
                 .arg(&manifest_for_bake)
                 .args(["-p", package, "--example", "bake_shaders", "--", mode])
-                .env_remove("CARGO_ENCODED_RUSTFLAGS");
+                .env_remove("CARGO_ENCODED_RUSTFLAGS")
+                // The baker runs on this machine, also in a build for another one.
+                .env_remove("CARGO_BUILD_TARGET");
             cmd
         };
         let run = |cmd: &mut Command| -> Result<bool> {

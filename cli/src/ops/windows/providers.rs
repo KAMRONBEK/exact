@@ -607,7 +607,7 @@ pub(super) fn link(
     if let Some(library) = surfaces {
         let out = root.join("target/exact-windows/surface");
         let file = folder.join("surface.dll");
-        let read = library.write(&source, root, &out, &file)?;
+        let read = library.write(&source, root, false, &out, &file)?;
         let digest = digest(&file)?;
         built_surface = super::SurfaceBuild {
             read,
