@@ -1234,11 +1234,7 @@ impl LayoutJob {
                 })));
         }
         // A box with a parent reads the page of its root. If it becomes a root again, its page is new.
-        if let Some(height) = self.tree.set_page(key, None) {
-            if self.state.txn.active {
-                (self.state.txn.undo).push(TxnUndo::Page(key, Some(height)));
-            }
-        }
+        self.leave_page(key);
         if old_parent.is_none() && self.state.accepted_roots.contains_key(&key) {
             // A root given a parent: its layout as a root is retired, so that being a
             // root again later is a first layout and not a change from this one.
@@ -1282,7 +1278,17 @@ impl LayoutJob {
         });
     }
 
+    /// Takes the height of its page from `key`, until the turn is undone.
+    fn leave_page(&mut self, key: NodeKey) {
+        if let Some(height) = self.tree.set_page(key, None) {
+            if self.state.txn.active {
+                (self.state.txn.undo).push(TxnUndo::Page(key, Some(height)));
+            }
+        }
+    }
+
     fn detach_for_removal(&mut self, key: NodeKey) -> Box<RemoveUndo> {
+        self.leave_page(key);
         // A box inside can go on elsewhere.
         if !self.tree.children(key).is_empty() {
             self.leaves_containing_blocks(key);

@@ -167,11 +167,6 @@ impl SimpleTree {
         let Some(height) = height else {
             return self.pages.remove(&root);
         };
-        if !self.pages.contains_key(&root) {
-            let mut pages = core::mem::take(&mut self.pages);
-            pages.retain(|root, _| self.contains(*root));
-            self.pages = pages;
-        }
         self.pages.insert(root, height)
     }
 

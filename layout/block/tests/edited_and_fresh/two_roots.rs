@@ -268,3 +268,43 @@ fn a_box_reads_the_height_of_the_page_that_it_is_in() {
     let (out, _) = turn(out, moved, Available::MaxContent, false);
     assert_eq!(out, alone);
 }
+
+/// A turn that gives a page another root and another height is undone. The first root then settles
+/// at the height its page had, which breaks the lines of vertical text.
+#[test]
+fn a_root_that_comes_back_settles_at_the_height_of_its_page() {
+    let mut vertical = style(Display::Block);
+    vertical.writing.mode = WritingMode::VerticalRl;
+    vertical.leaf_sizing = LeafSizing::BlockText;
+    let (mut job, all) = job_of(&[block(vec![text(vertical, 9)])]);
+    let lay_out = |job: &mut LayoutSession, root, height| {
+        let mut space = in_width(320);
+        space.available[1] = Available::Definite(units(height));
+        let (roots, slices) = ([(root, space, Solver::Block)], LayoutCheckpoints::default());
+        let mut task = job.txn_revalidate_roots(&roots, &slices);
+        let done = slices.run_to_completion(task.as_mut(), &mut Budget::new(u32::MAX));
+        drop(task);
+        done.unwrap();
+    };
+    let shown = |job: &LayoutSession| {
+        let (accepted, mut now) = (job.accepted_fragment(all[0]).unwrap(), vec![]);
+        boxes(job, accepted, LayoutPoint::default(), &mut now, &mut vec![]);
+        now
+    };
+    job.begin_txn();
+    lay_out(&mut job, all[0], 60);
+    while !job.commit_txn(&mut Budget::new(u32::MAX)) {}
+    let first = shown(&job);
+
+    job.begin_txn();
+    // After an edit of the root itself, the turn's other edits do not settle it.
+    job.txn_set_style(all[0], sized(px(300.), LengthValue::Auto));
+    let other = job.txn_insert(None, style(Display::Block));
+    job.txn_reparent(all[1], other, 0);
+    job.txn_remove_begin(all[0]);
+    while !job.txn_remove_step() {}
+    lay_out(&mut job, other, 400);
+    while job.rollback_txn(&mut Budget::new(u32::MAX)).is_none() {}
+    job.settle();
+    assert_eq!(shown(&job), first);
+}
