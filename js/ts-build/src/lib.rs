@@ -5,7 +5,7 @@ mod admit;
 mod bindings;
 mod bun;
 mod bundler;
-use bundler::{run_bundler, Target};
+use bundler::{run_bundler, PackageTarget, Target};
 pub mod calls;
 pub mod check;
 mod collected;
@@ -710,8 +710,8 @@ fn build_staged(
         }
     }
     fs::write(stage.join("app.contract.d.ts"), types.as_bytes())?;
-    let attempt = |condition| {
-        snapshot.work.package_condition.set(condition);
+    let attempt = |target| {
+        snapshot.work.package_target.set(target);
         let checker = (!skip)
             .then(|| {
                 check::types(
@@ -756,14 +756,14 @@ fn build_staged(
     };
     // A browser export may need a DOM, so it only replaces a default that
     // cannot be bundled.
-    let built = attempt(None).or_else(|default| {
-        if !publication.confined()
-            || default.code != "contract-ts-bundle"
-            || !stage.join("node_modules").is_dir()
-        {
+    let built = attempt(PackageTarget::Native).or_else(|default| {
+        let Some(retry) = publication.retry_target() else {
+            return Err(default);
+        };
+        if default.code != "contract-ts-bundle" || !stage.join("node_modules").is_dir() {
             return Err(default);
         }
-        match attempt(Some("browser")) {
+        match attempt(retry) {
             Err(error) if error.code == "contract-ts-bundle" => Err(default),
             result => result,
         }

@@ -629,3 +629,125 @@ export const other = () => import("./other");
         }
     });
 }
+
+#[test]
+fn package_conditions_select_the_checked_page_source() {
+    let Some(tools) = super::resolve_tools_or_skip("page imports") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write(app, &[
+        ("app.json", r#"{"app":{"name":"Browser","id":"example.browser"},"modules":["app-sources"]}"#),
+        ("package.json", r##"{"type":"module","imports":{"#label":{"browser":"./web.ts","default":"./fallback.ts"}}}"##),
+        ("app.contract", "component App:\n  resource label = title() as shape string\n  view:\n    text label\n"),
+    ]);
+    let (types, sources) = super::compile_contract_seam(&app.join("app.contract"));
+    let mut cache = Default::default();
+    let mut page = |import: &str, web: &str, default: &str| {
+        write(app, &[
+            ("app.ts", &format!("import {{label}} from '{import}'; export async function title(): Promise<string> {{return label()}}")),
+            ("web.ts", &format!("export function label(): string {{return {web}}}")),
+            ("fallback.ts", &format!("export function label(): string {{return {default}}}")),
+        ]);
+        exact_js_ts_build::bundle_app_sources(
+            &tools,
+            app,
+            "example.browser",
+            &Default::default(),
+            &Default::default(),
+            &types,
+            &sources,
+            &[],
+            &[],
+            false,
+            None,
+            None,
+            Some(&mut cache),
+            |_| {},
+        )
+        .map(|files| String::from_utf8(files["index.mjs"].clone()).unwrap())
+    };
+    for (import, web, fallback, valid) in [
+        ("#label", "'browser-string'", "'fallback-string'", true),
+        ("#label", "123", "'fallback-string'", false),
+        ("#label", "'browser-string'", "123", true),
+        ("./web", "123", "'fallback-string'", false),
+    ] {
+        let result = page(import, web, fallback);
+        if valid {
+            let js = result.unwrap();
+            assert!(
+                js.contains("browser-string") && !js.contains("fallback-string"),
+                "{js}"
+            );
+        } else {
+            let error = result.unwrap_err().message;
+            assert!(
+                error.contains("web.ts(") && error.contains("TS2322") && error.contains("browser"),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
+fn package_conditions_distinguish_page_handlers_from_native_calls() {
+    let Some(tools) = super::resolve_tools_or_skip("handler exports") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let app = dir.path();
+    write(
+        app,
+        &[
+            (
+                "app.ts",
+                "import {word} from 'choice'; export async function session() {return word}",
+            ),
+            (
+                "node_modules/choice/package.json",
+                r#"{"exports":{"worker":"./bad.ts","node":"./bad.ts","browser":"./web.ts","import":"./native.ts","default":"./bad.ts"}}"#,
+            ),
+            (
+                "node_modules/choice/bad.ts",
+                "export const word: string = 123",
+            ),
+            (
+                "node_modules/choice/web.ts",
+                "export const word: string = 'page-word'",
+            ),
+            (
+                "node_modules/choice/native.ts",
+                "export const word: string = 123",
+            ),
+        ],
+    );
+    let files = exact_js_ts_build::bundle_app_sources(
+        &tools,
+        app,
+        "example.browser",
+        &Default::default(),
+        &Default::default(),
+        "export interface TypeScriptSources {}",
+        &[],
+        &["session"],
+        &[],
+        false,
+        None,
+        None,
+        None,
+        |_| {},
+    )
+    .unwrap();
+    assert!(std::str::from_utf8(&files["index.mjs"])
+        .unwrap()
+        .contains("page-word"));
+    let error = actor(app, if super::bundles_with_bun() { "bun" } else { "" }).unwrap_err();
+    assert!(
+        error.contains("native.ts(")
+            && error.contains("TS2322")
+            && error.contains("native TypeScript"),
+        "{error}"
+    );
+}
