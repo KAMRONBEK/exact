@@ -11,7 +11,7 @@ use crate::state_looks::StateLooks;
 use origins::WrittenRows;
 
 /// [`ElementStep::rows`] of a grouped list: its sections stand between it and its rows.
-const GROUPED: u8 = 3;
+pub(super) const GROUPED: u8 = 3;
 
 pub(super) struct ElementStep<'n> {
     pub(super) id: NodesId,
@@ -55,6 +55,22 @@ impl Lowerer<'_> {
         } else {
             None
         }
+    }
+
+    /// The sections of a grouped list with its sheet, written in the list or supplied by a call.
+    pub(super) fn sections_in(
+        &self,
+        list: grouped::Sheet,
+        children: &[Node],
+    ) -> Result<Vec<Node>, LowerError> {
+        let class = grouped::ClassRows {
+            inspect: self.sites.is_some(),
+            rows: &|a| self.class_rows(a),
+            without_inherited: &|a| self.without_inherited(a),
+            cx: Some(&self.cx),
+            follow: grouped::Follow::Never,
+        };
+        grouped::sections(list, children, class, &self.declaration_arms)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -652,18 +668,7 @@ impl Lowerer<'_> {
                 let reorder = self.reorder_sections(expanded, children, scope)?;
                 let given = reorder.as_deref().unwrap_or(children);
                 listed = grouped::list_rows(list, *span, cover, expanded, given);
-                sections = Some(grouped::sections(
-                    list,
-                    given,
-                    grouped::ClassRows {
-                        inspect: self.sites.is_some(),
-                        rows: &|a| self.class_rows(a),
-                        without_inherited: &|a| self.without_inherited(a),
-                        cx: Some(&self.cx),
-                        follow: grouped::Follow::Never,
-                    },
-                    &self.declaration_arms,
-                )?);
+                sections = Some(self.sections_in(list, given)?);
                 (
                     listed.as_slice(),
                     sections.as_deref().expect("sections just set"),
@@ -754,7 +759,10 @@ impl Lowerer<'_> {
         let expanded = spaced.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.007 D5 — a route that scrolls a grouped list is on
         // the grouped background, unless its author said otherwise.
-        let grouped_page = self.nav_place.grouped_page(tag, expanded, children, *span);
+        let style = |name: &str| self.styles.get(name).map(Vec::as_slice);
+        let components = (&self.file.components[..], &style as &dyn Fn(&str) -> _);
+        let page = &self.nav_place;
+        let grouped_page = page.grouped_page(tag, expanded, children, components, *span);
         let expanded = grouped_page.as_deref().unwrap_or(expanded);
         // @ref LLP 1116.009 D3 — and a sheet is never transparent.
         let sheet_page = self.nav_place.sheet_page(expanded, *span);

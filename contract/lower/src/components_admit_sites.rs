@@ -2,7 +2,8 @@
 //! for compiled-once component admission.
 
 use crate::components::ContextKey;
-use contract_syntax::{Attr, Component, Expr, Node, Span};
+use crate::routes::NavPlace;
+use contract_syntax::{Attr, Component, Expr, File, Node, Span};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(crate) type UseEntry = (Span, u32, Option<ContextKey>, Option<&'static str>);
@@ -400,32 +401,88 @@ pub(crate) fn holding(
     }
 }
 
-/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, is the
-/// scroller of its route, or decides with a grouped list the ground of its route.
-pub(crate) fn places_scroller(
-    n: &Node,
-    styles: &BTreeMap<&str, &[Attr]>,
-    grouped_calls: &BTreeSet<&str>,
-) -> bool {
-    let Node::Element {
-        attrs, children, ..
-    } = n
-    else {
+fn scrolls(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, .. } if crate::components_frames::is_scroller(tag))
+}
+
+pub(crate) fn scrollers(components: &[Component]) -> BTreeSet<&str> {
+    holding(components, |c| Node::walk(&c.view).any(scrolls))
+}
+
+/// Whether `n` is a scroller, or a box that an `overflow` of its own or of its class can scroll.
+pub(crate) fn may_scroll<'s>(n: &Node, style: &dyn Fn(&str) -> Option<&'s [Attr]>) -> bool {
+    let overflow = |a: &Attr| a.name == "style" || a.name.contains("overflow");
+    let classed = |a: &Attr| {
+        a.name == "class"
+            && crate::class::rows(std::slice::from_ref(a), style, &[]).map_or(true, |class| {
+                class.is_some_and(|(_, rows)| rows.iter().any(overflow))
+            })
+    };
+    scrolls(n) || attrs_of(n).any(|a| overflow(a) || classed(a))
+}
+
+/// The components whose first scroller depends on the call. A copy can discard an arm after
+/// substituting the caller's props, so such a call stays inline in a route with a grouped list,
+/// which takes its background from the first scroller.
+#[derive(Default)]
+pub(crate) struct RouteChoices<'a> {
+    names: BTreeSet<&'a str>,
+    /// The components with a grouped list.
+    grouped: BTreeSet<&'a str>,
+}
+
+impl<'a> RouteChoices<'a> {
+    pub(crate) fn new(file: &'a File) -> Self {
+        let components = &file.components;
+        let grouped = holding(components, |c| Node::walk(&c.view).any(is_grouped_list));
+        if file.routes.is_none() || grouped.is_empty() {
+            return Self::default();
+        }
+        let style = |name: &str| {
+            let found = file.styles.iter().find(|s| s.name == name)?;
+            Some(&found.attrs[..])
+        };
+        let scrolling = holding(components, |c| {
+            Node::walk(&c.view).any(|n| may_scroll(n, &style))
+        });
+        let names = holding(components, |c| {
+            scrolling.contains(c.name.as_str()) && !NavPlace::stable_scroller(&c.view)
+        });
+        Self { names, grouped }
+    }
+
+    pub(crate) fn has(&self, name: &str) -> bool {
+        self.names.contains(name)
+    }
+
+    /// Whether `n` is a route that can take its background from a grouped list in it.
+    pub(crate) fn read_by(&self, n: &Node) -> bool {
+        let grouped = |n: &Node| match n {
+            Node::Use { name, .. } => self.grouped.contains(name.as_str()),
+            n => is_grouped_list(n),
+        };
+        !self.names.is_empty()
+            && attrs_of(n).any(|a| a.name == "navigationKey")
+            && Node::walk(std::slice::from_ref(n)).any(grouped)
+    }
+}
+
+fn is_grouped_list(n: &Node) -> bool {
+    matches!(n, Node::Element { tag, attrs, .. } if NavPlace::grouped_list(tag, attrs))
+}
+
+/// Whether a scroller inside `n` lowers by what `n` says: it covers the sides of a window, or
+/// is the scroller of its route.
+pub(crate) fn places_scroller(n: &Node, styles: &BTreeMap<&str, &[Attr]>) -> bool {
+    let Node::Element { attrs, .. } = n else {
         return false;
     };
     let places = |a: &Attr| {
         a.name.starts_with("-exact-safe-area")
             || matches!(a.name.as_str(), "navigationScroll" | "viewport-fit")
     };
-    let grouped = |n: &Node| {
-        matches!(n, Node::Use { name, .. } if grouped_calls.contains(name.as_str()))
-            || matches!(n, Node::Element { tag, attrs, .. }
-            if tag == "list" && !attr_is_literal(attrs, styles, "listStyle", "none")
-                && attrs.iter().any(|a| matches!(a.name.as_str(), "listStyle" | "class")))
-    };
     attrs.iter().any(|a| {
         places(a)
-            || a.name == "navigationKey" && Node::walk(children).any(grouped)
             || a.name == "class"
                 && (a.value.walk()).any(|e| {
                     matches!(e, Expr::Ident(style, _)

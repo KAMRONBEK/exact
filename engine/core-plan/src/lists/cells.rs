@@ -131,7 +131,7 @@ struct Cells {
     links: RegionLinks,
     inset: f64,
     fields: Box<[(u32, u8)]>,
-    sections: Vec<(NodesId, SectionSpace)>,
+    sections: Vec<(u32, SectionSpace)>,
 }
 impl Cells {
     fn get(program: &dyn Any) -> Result<&Self, Trap> {
@@ -322,12 +322,13 @@ fn section_space(
     }
 }
 
-pub(crate) fn section_spacing(program: &dyn Any, list: NodesId) -> Option<SectionSpace> {
+/// Calls can share a list while their loops supply sections with different margins.
+pub(crate) fn section_spacing(program: &dyn Any, region: u32) -> Option<SectionSpace> {
     Cells::get(program)
         .ok()?
         .sections
         .iter()
-        .find(|(id, _)| *id == list)
+        .find(|(id, _)| *id == region)
         .map(|(_, space)| *space)
 }
 
@@ -372,7 +373,8 @@ pub(crate) fn select(
         };
         if let Some(mask) = mask_for(&lists, list.0) {
             if mask & keep & SECTION != 0 {
-                roots.push((NodesId(i as u32), list, None));
+                let region = p.arm(node.arm.unwrap()).region;
+                roots.push((NodesId(i as u32), region.0, None));
             }
             let mask = node_mask(p, NodesId(i as u32), mask & keep & !SECTION);
             if mask != 0 {
@@ -388,7 +390,9 @@ pub(crate) fn select(
     }
     let sections: Vec<_> = roots
         .into_iter()
-        .filter_map(|(id, list, footer)| Some((list, section_space(p, id, host, footer.as_ref())?)))
+        .filter_map(|(id, region, footer)| {
+            Some((region, section_space(p, id, host, footer.as_ref())?))
+        })
         .collect();
     if fields.is_empty() && sections.is_empty() {
         return (links, program);

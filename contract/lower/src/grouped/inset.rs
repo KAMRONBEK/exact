@@ -6,7 +6,7 @@ use super::{err, is, m, metric, mv, n, s, Attr, Expr, LowerError, Node, Span, St
 const STYLES: [&str; 3] = ["inset-grouped", "grouped", "plain"];
 
 /// What `listStyle` asks for: a style and the words after it.
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Look {
     pub style: &'static str,
     pub sidebar: bool,
@@ -107,6 +107,19 @@ pub(crate) struct Sheet {
     pub(super) source: bool,
     /// Its host puts each section in a slot of its own, where no margin collapses.
     pub(super) windowed: bool,
+}
+
+impl Sheet {
+    /// The sheet of the list that a shared body puts around the `children` of its calls. The
+    /// body admits no `cardInset` there.
+    pub(crate) fn around_children(look: Look, host: Option<&str>, windowed: bool) -> Self {
+        Self {
+            look,
+            inset: None,
+            source: host == Some("macos") && look.sidebar,
+            windowed,
+        }
+    }
 }
 
 pub(crate) fn sheet(
