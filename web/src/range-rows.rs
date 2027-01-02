@@ -1006,7 +1006,10 @@ pub(crate) fn position_values(plan: &Plan, live: &[String], census: &mut Census)
     Some(format!("{{{},toString:{print}}}", fields.join(",")))
 }
 
-fn position_writer(plan: &Plan) -> Option<String> {
+// Only a range of empty, style-only views produces a position object.
+// On a key match, the node already has the right parent and place. Leave
+// unexpected children and extra declarations to the full patch.
+fn positioned_leaf(plan: &Plan) -> Option<String> {
     let names = positions(plan)?;
     let support = pick(names.contains(&"translate"), "&&'translate' in node.style");
     let mut changes = Vec::new();
@@ -1018,9 +1021,11 @@ fn position_writer(plan: &Plan) -> Option<String> {
     let count = names.len();
     let changed = changes.join("||");
     Some(format!(
-        "if(name==='style'&&typeof value==='object'&&node._row{support}){{\
-         const prev=node._row.attrs.style;if({changed}){{\
-         const css=node.style;{writes}if(css.length==={count})continue;}}}}"
+        "else if(node&&node._row!==row&&typeof row.attrs.style==='object'&&!node.firstChild{support}){{\
+         const value=row.attrs.style,prev=node._row.attrs.style;if({changed}){{\
+         const css=node.style;{writes}if(css.length==={count}){{\
+         const cls=row.attrs.class;if(cls&&node.getAttribute('class')!==cls)node.setAttribute('class',cls);\
+         node._row=row;node.onclick=null;cursor=node.nextElementSibling;continue;}}}}}}"
     ))
 }
 
@@ -1065,21 +1070,21 @@ pub(crate) fn ordered_dom(
     }
     // A fixed text row has no handlers or children. Once its text node
     // exists, change it in place and let the normal cursor step run.
+    let leaf = if plain { positioned_leaf(plan) } else { None }.unwrap_or_default();
     let matched = pick(plan.facts.range_prior.get() && !crate::leaf_updates::text_preview(plan), "else if(node?._text&&node._row?.attrs===row.attrs&&Object.hasOwn(row,'path')){const value=String(row.text);if(node._text.data!==value)node._text.data=value;node._row=row;}");
     source.patch_all(&[
         (
             "let node=old.get(row.key);const fresh=!node;old.delete(row.key);",
-            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}const fresh=!node;"),
+            &format!("let node=cursor;if(old||node&&node._row?.key!==row.key){{if(!old){{old=remainingRows(parent,node,rows);cursor=old.values().next().value;}}node=old.get(row.key);old.delete(row.key);}}{matched}{leaf}const fresh=!node;"),
         ),
         ATTRIBUTE_KEYS,
     ])?;
     let end = hooks.walk_end(&source)?;
     source.insert_str(end, "if(cursor&&!old)remainingRows(parent,cursor);");
     if plan.facts.mapped_range.get() {
-        let writer = if plain { position_writer(plan) } else { None }.unwrap_or_default();
         source.patch(
             ATTRIBUTE_KEYS.1,
-            &format!("if(node._row?.attrs!==row.attrs){OWN_ATTRIBUTES}{writer}"),
+            &format!("if(node._row?.attrs!==row.attrs){OWN_ATTRIBUTES}"),
         )?;
     }
     Ok(source)
