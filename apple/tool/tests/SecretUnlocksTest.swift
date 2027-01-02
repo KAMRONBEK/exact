@@ -212,8 +212,15 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
       } catch ModuleCallError.invalidArgument(let field, _) where field == "hold" {}
     }
     check(evaluated == nil, "a refused hold prompted")
-    let scene = view.window?.windowScene
-    check(scene != nil, "the view has no scene")
+    guard let window, let scene = window.windowScene else {
+      failures.append("the view has no scene")
+      return
+    }
+    let extra = UIWindow(windowScene: scene)
+    extra.rootViewController = UIViewController()
+    extra.isHidden = false
+    defer { extra.windowScene = nil }
+    let original = extra.subviews
     func holding(_ reason: String) async throws -> LAContext? {
       do {
         let status = try await prompt(reason, secret: held, hold: true)
@@ -227,6 +234,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     check(
       try await prompt("background", secret: held, hold: true) == .failed && evaluated == nil,
       "a prompt completed after its scene entered the background")
+    check(extra.subviews == original, "a pending prompt covered the scene")
+    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
     weak var first = try await holding("hold")
     let page = UIViewController()
     page.modalPresentationStyle = .fullScreen
@@ -240,11 +249,26 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     check(first == nil && second != nil, "a new hold did not replace the old one")
     NotificationCenter.default.post(name: UIScene.willDeactivateNotification, object: scene)
     check(second != nil, "an inactive scene ended the hold")
+    check(extra.subviews == original, "an inactive scene was covered")
     check(
       try await prompt("write", secret: held) == .authenticated && second != nil,
       "a write prompt ended the hold")
+    let windows = [window, extra]
+    let contents = windows.map { $0.subviews }
     NotificationCenter.default.post(name: UIScene.didEnterBackgroundNotification, object: scene)
     check(second == nil, "the background left the hold")
+    for (window, before) in zip(windows, contents) {
+      guard let cover = window.subviews.last, !before.contains(cover) else {
+        failures.append("a visible window was uncovered at background entry")
+        continue
+      }
+      check(
+        cover.frame == window.bounds && !cover.isHidden && cover.alpha == 1
+          && cover.backgroundColor?.cgColor.alpha == 1 && !cover.isUserInteractionEnabled,
+        "the cover left content visible or intercepted touches")
+    }
+    NotificationCenter.default.post(name: UIScene.didActivateNotification, object: scene)
+    check(windows.map { $0.subviews } == contents, "activation left a cover")
     weak var locked = try await holding("locked")
     NotificationCenter.default.post(
       name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)

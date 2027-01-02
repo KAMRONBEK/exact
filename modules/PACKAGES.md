@@ -2503,6 +2503,9 @@ name until that time passes, its screen goes to the background or the device
 locks. A screen that is only inactive, as under Control Center, keeps it. A
 `write` or `remove` still needs its own prompt, which leaves the hold in
 place. iOS refuses `hold` for a name without `hold=`, before any prompt.
+When a screen with a live hold goes to the background, iOS covers it until it
+is active again, so the app switcher's picture shows no value that the hold
+read.
 
 The mutation's `then` action also runs after cancellation. Check the status
 before sending the operation that uses the unlock.
