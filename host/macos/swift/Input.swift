@@ -169,7 +169,10 @@ extension SessionView {
     var hit = contentHit(at: windowPoint, in: pane)
     // A list moving under a resting pointer hands hover to its row once it settles.
     if resting, appDefersRestingPointer(hit) { return }
-    if hit != nil, mountMacLinks(self, at: windowPoint, in: (pane ?? pointerRoot).window) {
+    // A paragraph that only passes under the pointer needs no view.
+    if hit != nil, motion != nil || !appDefersRestingPointer(hit),
+      mountMacLinks(self, at: windowPoint, in: (pane ?? pointerRoot).window)
+    {
       hit = contentHit(at: windowPoint, in: pane)
     }
     if let motion { pointerInput.moved(self, motion, hit) }
@@ -195,7 +198,7 @@ extension SessionView {
   }
 
   func refreshPointerTarget() {
-    guard !routeSheets.transitioning else { return }
+    guard !routeSheets.transitioning, !restingCursor.rests else { return }
     if let (page, screen) = appPointedPopover(self), let window = page.window {
       updatePointerTarget(
         windowPoint: window.convertPoint(fromScreen: screen), resting: true, in: page)
@@ -239,11 +242,13 @@ extension SessionView {
   }
 
   override func mouseMoved(with event: NSEvent) {
+    restingCursor.wake()
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     updatePointerTarget(windowPoint: event.locationInWindow, motion: event)
   }
 
   func leavePointer(_ event: NSEvent? = nil) {
+    restingCursor.wake()
     pointerInput.leaveHover()
     clearAppPointedPopover(self)
     interest.update(self, nil, keyboard: false)
@@ -253,6 +258,7 @@ extension SessionView {
   }
 
   override func mouseExited(with event: NSEvent) {
+    restingCursor.wake()
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     guard appPointedPopover(self) == nil else { return }
     leavePointer(event)
@@ -262,6 +268,11 @@ extension SessionView {
   override func cursorUpdate(with event: NSEvent) {
     guard tracksPointer(event) else { return pointAppPopover(self, event) }
     updatePointerTarget(windowPoint: event.locationInWindow, entry: event)
+    if let window = pointerRoot.window, event.belongs(to: window),
+      appDefersRestingPointer(contentHit(at: event.locationInWindow))
+    {
+      restingCursor.rest(in: window)
+    }
   }
 
   override func rightMouseDown(with event: NSEvent) {

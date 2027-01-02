@@ -436,6 +436,34 @@ fn the_uniform_renderer_gives_a_text_a_view_when_one_is_asked_for() {
 }
 
 #[test]
+#[ignore = "scrolls an AppKit window under a pointer that rests"]
+fn a_link_that_passes_under_the_pointer_gets_no_view() {
+    let page = r#"component Page:
+  state on = false
+  action flip:
+    on = !on
+  view:
+    scroll testId="pane" width=300 height=200 background-color="canvas":
+      for i in range(50) key=i:
+        row testId=`row-${i}` width=300 background-color="canvas":
+          :hover:
+            background-color="rgb(200, 220, 255)"
+          text "•" testId=`mark-${i}` width=20 user-select="none"
+          text testId=`line-${i}`:
+            text `Line ${i} with `
+            text "a link" role="link" press=flip
+"#;
+    let app = tempfile::tempdir().unwrap();
+    let id = json!({"id": "com.example.passing", "name": "Passing"});
+    let manifest = json!({"name": "Passing", "app": id, "renderer": "uniform"});
+    std::fs::write(app.path().join("app.json"), manifest.to_string()).unwrap();
+    std::fs::write(app.path().join("app.contract"), page).unwrap();
+    let out = snapshot_target().join("macos-resting-pointer");
+    let exercise = include_str!("RestingPointer.swift");
+    crate::exercise_window(app.path(), &out, "Passing", exercise, false);
+}
+
+#[test]
 #[ignore = "builds a release app and presses a link in its window"]
 fn the_uniform_renderer_shows_links_and_columns_that_appkit_keeps() {
     let page = r#"component Page:

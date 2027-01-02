@@ -213,8 +213,8 @@ final class SceneScrollView: NSScrollView, MacAccessibilityLeaf {
         endsByTimer = false
         settleTimer?.invalidate()
         settleTimer = nil
-        knob = nil
-        pendingPosition = nil
+        (knob, pendingPosition) = (nil, nil)
+        host?.restingCursor.wake()
         listAnchor?.liveStart = nil
         flippedDoc.finishOrder()
         host?.deferredWrites.resume(self)

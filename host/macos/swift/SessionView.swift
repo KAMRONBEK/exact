@@ -67,6 +67,7 @@ final class SessionView: SessionViewBase {
   var press = MacPress()
   var hoverPath = MacHoverPath()
   var currentCursor: NSCursor = .arrow
+  let restingCursor = MacRestingCursor()
   let pointerInput = AppPointerInput()
   var scrollReportsStorage, fieldStorage, transportStorage, callsStorage: AnyObject?
   private(set) var retired = false

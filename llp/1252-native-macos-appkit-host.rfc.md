@@ -1927,7 +1927,11 @@ a stationary row preserves its hover target. When any enclosing
 scene scroll view is live, a revision leaves hover
 and cursor alone under a resting pointer. A moving row can
 still send a leave before reuse. Pointer motion updates the
-target immediately. Scroll settlement checks it again. Select this
+target immediately. Scroll settlement checks it again. AppKit asks
+for the cursor at each step of such a scroll. Answer the first time,
+which ends the hover of a row that moved away. Then turn the cursor
+rectangles of the window off until the scroll settles or the pointer
+moves. Select this
 deferral with the scroll host. A window without scene scroll views
 updates the pointer immediately, including over a local web reader.
 
