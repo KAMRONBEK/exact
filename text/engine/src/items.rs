@@ -215,6 +215,11 @@ impl Items {
             )
         }
     }
+    /// The text that follows is another source text, though it can share the style of the
+    /// text before it. An inline box without edges has a rectangle for each of its texts.
+    pub fn begin_text(&mut self, source: usize, style: usize) {
+        self.append(ItemKind::Text, "", source..source, style);
+    }
     pub fn push(&mut self, kind: ItemKind, source: Range<usize>, style: usize) {
         match kind {
             ItemKind::InlineBoxStart {
@@ -329,8 +334,8 @@ pub struct AtomicCell {
 pub struct Cell {
     byte: u32,
     /// Bits 0..21 hold the scalar, bit 21 the collapsed wrap, bits 22..24
-    /// a place's following separator, bits 24..28 the tag and bit 28 whether
-    /// letter spacing follows.
+    /// a place's following separator, bits 24..28 the tag, bit 28 whether
+    /// letter spacing follows and bit 29 whether another source text begins.
     ch_and_tag: u32,
 }
 
@@ -340,6 +345,7 @@ const BEFORE_SPACE: u32 = 1 << 22;
 const BEFORE_BREAK: u32 = 1 << 23;
 const TAG_SHIFT: u32 = 24;
 const LETTER_SPACING: u32 = 1 << 28;
+const BEGINS_TEXT: u32 = 1 << 29;
 const CHAR_MASK: u32 = 0x001F_FFFF;
 
 impl Cell {
@@ -367,6 +373,14 @@ impl Cell {
     }
     pub(crate) fn collapsed_wrap(self) -> bool {
         self.ch_and_tag & COLLAPSED_WRAP != 0
+    }
+
+    pub(crate) fn begin_text(&mut self) {
+        self.ch_and_tag |= BEGINS_TEXT;
+    }
+
+    pub(crate) fn begins_text(self) -> bool {
+        self.ch_and_tag & BEGINS_TEXT != 0
     }
 
     pub(crate) fn space_letter(&mut self) {

@@ -402,6 +402,7 @@ impl PaintJob {
                         p.itemization.context(i).is_some()
                             && p.itemization.context(i) == p.itemization.context(i - 1)
                             && p.flow.style(i - 1) == p.flow.style(i)
+                            && !cell.begins_text()
                             && !separate(before)
                             && !separate(cell)
                     })
@@ -496,6 +497,7 @@ impl PaintJob {
                     *closes
                 } else {
                     c.is_place()
+                        || c.is_empty_inline()
                         || (self.first..self.ink_end).contains(cell) && !c.is_bidi_control()
                 };
                 if !bx.culled && bx.cells.start.max(self.start) == *cell {
@@ -574,7 +576,12 @@ impl PaintJob {
                 });
                 self.pieces
                     .place(*index, *cell..*cell + 1, piece_baseline, interval);
-                if !bx.culled && !trimmed && !(c.is_bidi_control() || c.is_forced_break()) {
+                let held = if c.is_forced_break() {
+                    self.pieces.ends_with(*index, *cell)
+                } else {
+                    !c.is_bidi_control() && (!trimmed || c.is_empty_inline() || c.is_place())
+                };
+                if !bx.culled && held {
                     let i = *cell - self.start;
                     // The opener travels beside the next cell. Its level
                     // puts it on that cell's visual left or right.
@@ -586,6 +593,8 @@ impl PaintJob {
                     let boundary = [opening && !rtl, opening && rtl];
                     self.pieces
                         .fragment(*index, *cell, *visual, boundary, *interval);
+                } else if !bx.culled && !c.is_bidi_control() {
+                    self.pieces.skip(*index, *visual);
                 }
                 if bx.culled && !empty {
                     let style = p.flow.style(*cell);
@@ -1047,6 +1056,7 @@ impl PaintJob {
             )
             .with_paint_positions(p.settings.applies(PlaceRule::RemovedBesideNext))
             .with_kept_spaces(keep_spaces)
+            .with_leading_edge(p.flow.cells[self.start].is_closing_edge())
             // White space the line keeps before or among the places
             // that end it is the line's trailing white space (UAX #9
             // L1). Where the line removed it, a place stays beside the

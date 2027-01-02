@@ -16,7 +16,7 @@ enum Held {
     Newline,
 }
 
-/// Neighbouring cells of a line in one style and one innermost inline box.
+/// Neighbouring cells of a line in one source text, style and innermost inline box.
 struct Part {
     held: Held,
     cells: Range<usize>,
@@ -72,7 +72,10 @@ impl PaintJob {
                 let same = |i: usize| (p.itemization.context(i), p.flow.style(i));
                 let (inline, style) = same(at);
                 let mut until = at;
-                while until < end && same(until) == (inline, style) {
+                while until < end
+                    && same(until) == (inline, style)
+                    && (until == at || !cells[until].begins_text())
+                {
                     let kept = match held {
                         Held::Text => cells[until].is_text(),
                         // An edge keeps its space on the line.

@@ -554,6 +554,20 @@ impl PreparedCore {
             && whitespace::collapses(self.styles[self.flow.style(i)].white_space)
     }
 
+    pub(super) fn preserved_newline(&self, end: usize) -> bool {
+        end > 0
+            && self.flow.cells[end - 1].ch() == '\n'
+            && !whitespace::collapses(self.styles[self.flow.style(end - 1)].white_space)
+    }
+
+    /// The line can also wrap before a preserved newline of text that wraps.
+    pub(super) fn wrapping_newline(&self, end: usize) -> bool {
+        self.preserved_newline(end)
+            && whitespace::wraps(whitespace::wrapping_mode(
+                &self.styles[self.flow.style(end - 1)],
+            ))
+    }
+
     pub(super) fn hangs_at(&self, i: usize) -> bool {
         self.flow
             .cells
