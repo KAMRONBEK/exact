@@ -82,8 +82,7 @@ if (!/^script-src [^;]* 'wasm-unsafe-eval'.*; worker-src [^;]*blob:;/.test(polic
             let mut envelope: serde_json::Value = serde_json::from_str(&stale).unwrap();
             for export in [false, true] {
                 if export {
-                    envelope["result"]["request_server"] =
-                        json!({"path":"private.json","sha256":"0".repeat(64)});
+                    envelope["result"]["request_server"] = json!({"path":"private.json","places":"private.places","sha256":"0".repeat(64)});
                 }
                 fs::write(request.out.with_extension("json"), envelope.to_string()).unwrap();
                 let run = crate::tests::bun::run(&format!(
@@ -98,7 +97,12 @@ try {{ staticPublication({}); }} catch (error) {{ console.error(error.message); 
                         && error.contains("exact build web --release"),
                     "{error}"
                 );
-                for flag in ["--request-server", "--public-source", "SHA-256"] {
+                for flag in [
+                    "--request-server",
+                    "--public-source",
+                    "SHA-256",
+                    "both private files",
+                ] {
                     assert_eq!(error.contains(flag), export, "{error}");
                 }
             }

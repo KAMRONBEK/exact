@@ -38,8 +38,6 @@ struct Seen {
     places: BTreeSet<(String, String, String, usize)>,
     /// The refused documents, with the number of their refusals.
     refused: BTreeMap<String, usize>,
-    /// Documents that follow a refused one on their thread. Their scripts were not printed.
-    unfinished: BTreeSet<String>,
     /// A step failed or needs the files of the complete site.
     needs_site: bool,
     passed: Accounted,
@@ -53,8 +51,8 @@ struct Again {
     refused: AtomicBool,
 }
 
-/// Records of complete documents only. Once a worker has a refusal, it can skip printing
-/// scripts. None of that document or its successors can answer for a later check.
+/// Records of complete documents only. A refused document can lack its script, so it cannot answer
+/// for a later check.
 #[derive(Default)]
 pub(crate) struct Accounted {
     emitted: Records,
@@ -144,7 +142,6 @@ impl Findings {
     pub(crate) fn restart(&self) {
         let mut seen = self.seen();
         seen.refused.clear();
-        seen.unfinished.clear();
         seen.needs_site = false;
         seen.passed = Accounted::default();
         self.projected.store(0, Relaxed);
@@ -204,25 +201,22 @@ impl Findings {
         Ok(())
     }
 
-    /// Account for a projected document, which raised `census.refused` from `before`.
+    /// Account for a projected document.
     pub(crate) fn document(
         &self,
         census: &Census,
-        before: usize,
         plan: &Plan,
         map: &contract::SourceMap,
         app: &Path,
         (url, file): &(String, String),
     ) -> Result<(), Box<Diagnostic>> {
         self.projected.fetch_add(1, Relaxed);
-        let refusals = census.refused - before;
+        let refusals = census.refused - census.refused_before;
         if refusals > 0 {
             self.sites(census, plan, map, app, Some(url));
             if self.may_retry {
                 self.seen().refused.insert(file.clone(), refusals);
             }
-        } else if self.may_retry && !census.refusals.is_empty() {
-            self.seen().unfinished.insert(file.clone());
         }
         self.end_again(census, refusals > 0)
     }
@@ -247,8 +241,8 @@ impl Findings {
             return Ok(());
         };
         again.refused.store(true, Relaxed);
-        let refusal = census.refusals.values().next().expect("a refusal");
-        Err(Box::new(refusal.clone()))
+        // Another worker can have refused the script of this document. It tells why.
+        (census.refusals.values().next()).map_or(Ok(()), |refusal| Err(Box::new(refusal.clone())))
     }
 
     fn sites(
@@ -338,9 +332,7 @@ impl Findings {
         let mut seen = self.seen();
         let mut refused: Vec<_> = seen.refused.iter().collect();
         refused.sort_by_key(|(_, refusals)| std::cmp::Reverse(**refusals));
-        let refused = refused.into_iter().map(|(file, _)| file);
-        let rest = (seen.unfinished.iter()).filter(|file| !seen.refused.contains_key(*file));
-        let files: Vec<_> = refused.chain(rest).cloned().collect();
+        let files: Vec<_> = refused.into_iter().map(|(file, _)| file.clone()).collect();
         let whole = seen.needs_site || files.is_empty() || files.len() >= self.projected();
         let passed = if whole {
             Accounted::default()
@@ -397,6 +389,25 @@ component App:
             "{full:?}"
         );
         assert_eq!(check(true), full);
+    }
+
+    /// Workers share the scripts that cannot be printed. Only the one that tried knows why.
+    #[test]
+    fn a_recheck_ends_at_a_script_that_another_worker_refused() {
+        let (_dir, options) = fixture("component App:\n  view:\n    text \"x\"\n");
+        let source = options.app.join("app.contract");
+        let (raw, map) = contract::compile_path_mapped(&source).unwrap();
+        let plan = Plan::new(&raw);
+        let findings = Findings::again(Vec::new(), true, Accounted::default());
+        let doc = ("/".into(), "index.html".into());
+        let end = |census: &Census| findings.document(census, &plan, &map, &options.app, &doc);
+        let mut census = Census::default();
+        census.refused = 1;
+        assert!(end(&census).is_ok());
+        assert!(findings.ended());
+        let why = Diagnostic::new(exact_diag::ids::CHECK_FINDING, "why");
+        census.record_refusal("script", why);
+        assert_eq!(end(&census).unwrap_err().message, "why");
     }
 
     #[test]
@@ -471,11 +482,11 @@ component App:
   view:
     svg viewBox="0 0 24 24":
       if true:
-        Dot(size=3)
-component Dot(size: number):
-  state ink = size > 2 ? "red" : "blue"
+        Dot()
+component Dot:
+  state inks = ["red", "blue"]
   view:
-    circle r=size fill=ink
+    circle r=3 fill=(first(inks) ?? "red")
 "#,
         );
         let events = Arc::new(Mutex::new(Vec::new()));

@@ -85,7 +85,7 @@ impl Scene {
         let planes = Planes::new(&[
             1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
         ]);
-        let mut spans = self.list.spans(&(0..u64::MAX));
+        let mut spans = self.list.spans(&(0..u64::MAX), false);
         boxes.filter(&mut spans, &planes);
         self.list
             .iter()
@@ -124,7 +124,7 @@ fn splitting_a_full_chunk_refits_the_moved_half() {
         }
         assert!(scene.fits(Refit::All));
         scene.add(1, false);
-        assert_eq!(scene.list.spans(&(0..u64::MAX)).len(), 2);
+        assert_eq!(scene.list.spans(&(0..u64::MAX), false).len(), 2);
         assert_eq!(scene.fits(mode), passes);
     }
 }
@@ -140,9 +140,9 @@ fn joining_sparse_chunks_refits_the_appended_neighbour() {
             scene.remove(i);
         }
         assert!(scene.fits(Refit::All));
-        assert_eq!(scene.list.spans(&(0..u64::MAX)).len(), 2);
+        assert_eq!(scene.list.spans(&(0..u64::MAX), false).len(), 2);
         scene.remove(256);
-        assert_eq!(scene.list.spans(&(0..u64::MAX)).len(), 1);
+        assert_eq!(scene.list.spans(&(0..u64::MAX), false).len(), 1);
         assert_eq!(scene.fits(mode), passes);
     }
 }

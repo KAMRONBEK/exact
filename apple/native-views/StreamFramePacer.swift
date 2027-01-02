@@ -167,14 +167,6 @@ func makeLibraryStreamPacer(_ presenter: AnyObject?) -> AnyObject? {
   MainActor.assumeIsolated { ExactStreamFramePacer(presenter: presenter) }
 }
 
-@MainActor
-func scheduleLibraryStreamFrame(
-  _ pacer: AnyObject?, _ worker: UnsafeMutableRawPointer, _ flush: @escaping @MainActor () -> Bool
-) {
-  guard exact_mac_calls_has_pending_latest(worker) else { return }
-  (pacer as? ExactStreamFramePacer)?.schedule(flush)
-}
-
 func cancelLibraryStreamFrame(_ pacer: AnyObject?) {
   guard let pacer = pacer as? ExactStreamFramePacer else { return }
   if Thread.isMainThread {
@@ -182,16 +174,4 @@ func cancelLibraryStreamFrame(_ pacer: AnyObject?) {
   } else {
     DispatchQueue.main.async { pacer.cancel() }
   }
-}
-
-@MainActor
-func pumpLibraryStreamFrame(_ worker: UnsafeMutableRawPointer, _ session: UnsafeMutableRawPointer)
-  -> Bool
-{
-  exact_mac_calls_pump_frame(worker, session)
-}
-
-@MainActor
-func hasPendingLibraryLatestStream(_ worker: UnsafeMutableRawPointer) -> Bool {
-  exact_mac_calls_has_pending_latest(worker)
 }

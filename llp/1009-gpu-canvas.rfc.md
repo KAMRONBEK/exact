@@ -441,8 +441,14 @@ the Linux entry names. The build bakes a game's shaders and assets with the game
 own `bake_shaders` example, as for iOS and Android, and the library makes each game through the
 `hosted_world` function that those hosts call. A message of the page is a recorded input, and the
 game's record goes to `exactSurface`. A game gets pointer, wheel, key and focus inputs, and a hidden
-canvas suspends it. At rest it draws nothing until an input. It has no places for models and cannot
-capture the pointer.
+canvas suspends it. At rest it draws nothing until an input. It cannot capture the pointer.
+
+A page whose entry calls `loadModel` or `unloadModel` has a library that also exports each game's
+`places`, and it needs a presenter with the `surface-models` feature. Other apps link no HTTP client for
+it. The build refuses a call to a game that does not set `models = true`. The window downloads a model by
+the rules of LLP 1183.007 L6 and passes it with the next turn of the canvas. The library hands its game
+one change before a frame and answers after the frame that shows it. A canvas that leaves or fails answers
+every request that its library still has.
 
 The library links ALSA only if one of its games depends on `exact-game-audio-player`, and the Debian package
 then depends on it. A silent game asks nothing more of the machine. A game is heard while its canvas is shown.

@@ -480,7 +480,8 @@ impl ConstraintSpace {
         };
         let transfer = |v: U| style.transfer_border_size(ratio, edges, 0, v);
         let range = |lo, hi| [transfer(lo), if hi == U::MAX { hi } else { transfer(hi) }];
-        let stretch = |basis, inline| resolve_stretch(style, 1, basis, inline, edges[1], calc);
+        let least = edges[1] - style.gutter_extent(1);
+        let stretch = |basis, inline| resolve_stretch(style, 1, basis, inline, least, calc);
         let block_length = |v: LengthValue| {
             if v.is_stretch() {
                 stretch(Some(block.available), self.percent_basis[0])
@@ -488,7 +489,8 @@ impl ConstraintSpace {
                 self.border_size(style, 1, v, edges[1], calc)
             }
         };
-        let min = block_length(style.min_size[1])?.unwrap_or(edges[1]);
+        let min = block_length(style.min_size[1])?
+            .unwrap_or_else(|| style.least_border_size(1, edges[1]));
         let max = block_length(style.max_size[1])?.unwrap_or(U::MAX);
         let preferred = if auto_block && block.auto != AutoSize::FitContent {
             LengthValue::Keyword(SizeKeyword::Stretch)

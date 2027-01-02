@@ -418,7 +418,7 @@ fn a_line_gap_advances_only_the_baselines_after_the_first() {
 #[test]
 fn a_gap_stops_at_the_last_visible_line_with_a_clamp() {
     for (words, visible) in [("HH", 1), ("HH\\nHH", 2), ("HH\\nHH\\nHH", 2)] {
-        let measure = |height: &str| {
+        let measure = |height: &str, dpi: u32| {
             let source = format!(
                 r##"component App:
   view:
@@ -426,7 +426,8 @@ fn a_gap_stops_at_the_last_visible_line_with_a_clamp() {
       text "{words}" white-space="pre-line" line-clamp=2 color="#000000" {height}
 "##
             );
-            let d = open(&source, (160, 140), 96);
+            let width = 160 * dpi / 96;
+            let d = open(&source, (width, 140 * dpi / 96), dpi);
             let row = d
                 .view
                 .labels
@@ -439,19 +440,22 @@ fn a_gap_stops_at_the_last_visible_line_with_a_clamp() {
             let frame = &d.host.presented().unwrap().frame;
             let ink: Vec<_> = frame
                 .pixels
-                .chunks_exact(160)
+                .chunks_exact(width as usize)
                 .enumerate()
                 .filter(|(_, row)| row.iter().any(|&p| p != 0xffffffff))
                 .map(|(y, _)| y as i32)
                 .collect();
             (row.shape.2, ink[0], *ink.last().unwrap())
         };
-        let (height, top, bottom) = measure("");
         let extra = 4 * (visible - 1);
-        assert_eq!(
-            measure(r#"line-height="calc(1lh + 4px)""#),
-            (height + extra, top, bottom + extra)
-        );
+        for dpi in [96, 120, 192] {
+            let (height, top, bottom) = measure("", dpi);
+            assert_eq!(
+                measure(r#"line-height="calc(1lh + 4px)""#, dpi),
+                (height + extra, top, bottom + extra * dpi as i32 / 96),
+                "{words} at {dpi} DPI"
+            );
+        }
     }
 }
 

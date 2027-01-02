@@ -729,7 +729,8 @@ impl<
                 .waiting
                 .pop_front()
                 .ok_or(CoreFault::InvalidPlan)?;
-            result.start(self, plan, index, candidate, Rc::unwrap_or_clone(next))?;
+            let pending = Rc::unwrap_or_clone(next);
+            result.start(self, plan, index, candidate, pending, false)?;
         }
         for Send {
             index,
@@ -850,7 +851,7 @@ impl<
                 _ => {}
             }
             result.adjust_refreshes(self, plan, index, delta, None)?;
-            result.start(self, plan, index, candidate, pending)?;
+            result.start(self, plan, index, candidate, pending, synthetic)?;
         }
         // The server may have taken a send that was in flight before this turn, so its
         // cancellation refreshes. A send of this turn never left and only stops counting.
@@ -960,12 +961,16 @@ impl<const F: usize> MutationChanges<F> {
         index: usize,
         candidate: &mut Mutation<F>,
         pending: Pending,
+        kept_reply: bool,
     ) -> Result<(), CoreFault> {
         let cause = match &pending.work {
             Ok(_) => {
-                // A send that starts clears the failure an earlier one left.
                 if OWNERS == 0 || pending.id.seq != DETACHED {
-                    candidate.failure = None;
+                    // A kept send cleared its failure when it created the operation.
+                    // Reserving its reply can come after a different write was refused.
+                    if !kept_reply {
+                        candidate.failure = None;
+                    }
                     *self.opening.entry(index).or_default() += 1;
                 }
                 self.opens.push((index, pending));

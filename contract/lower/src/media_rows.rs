@@ -78,7 +78,7 @@ fn payload(value: Expr) -> Expr {
             span,
         },
         Expr::Ternary(c, yes, no, _) => {
-            Expr::Ternary(c, Box::new(payload(*yes)), Box::new(payload(*no)), span)
+            Expr::choice(c, payload(yes.into_inner()), payload(no.into_inner()), span)
         }
         Expr::Match {
             subject,
@@ -89,15 +89,15 @@ fn payload(value: Expr) -> Expr {
         } => Expr::Match {
             subject,
             var,
-            some: Box::new(payload(*some)),
-            none: Box::new(payload(*none)),
+            some: contract_syntax::Part::new(payload(some.into_inner())),
+            none: contract_syntax::Part::new(payload(none.into_inner())),
             span,
         },
         _ => Expr::Match {
-            subject: Box::new(value),
+            subject: contract_syntax::Part::new(value),
             var: "$style".into(),
-            some: Box::new(Expr::Ident("$style".into(), span)),
-            none: Box::new(Expr::None(span)),
+            some: contract_syntax::Part::new(Expr::Ident("$style".into(), span)),
+            none: contract_syntax::Part::new(Expr::None(span)),
             span,
         },
     }

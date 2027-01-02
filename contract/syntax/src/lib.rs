@@ -76,7 +76,7 @@ pub use inline::{
 pub use lexer::{Lexer, Token, TokenKind};
 pub use midi::MidiStep;
 pub use module_decl::{ModuleDecl, ModuleKind, PlatformWords};
-pub use nodes::{Args, Nodes};
+pub use nodes::{Args, Nodes, Part};
 pub use normalize_vnext::fallback::{authored_message, copied_source, is_source_copy, other_copy};
 pub use normalize_vnext::sizing::{check_style_name, sized_components};
 pub use normalize_vnext::{

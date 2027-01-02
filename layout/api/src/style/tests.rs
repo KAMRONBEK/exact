@@ -308,6 +308,44 @@ fn vertical_writes_visit_only_the_affected_ancestor_path() {
 }
 
 #[test]
+fn anchor_percentages_round_from_the_low_edge_even_outside_the_span() {
+    use crate::anchor_offset;
+
+    let span = LayoutUnit::from_raw(250);
+    for (decimal, forward, reverse) in [
+        ("63.8", 160, 91),
+        ("-0.2", -1, 251),
+        ("100.2", 251, 0),
+        ("1e-50", 0, 250),
+    ] {
+        let percent = decimal.parse::<AuthoredPercentage>().unwrap();
+        assert_eq!(
+            anchor_offset(span, Some(percent), false),
+            Some(LayoutSum::from_raw(forward))
+        );
+        assert_eq!(
+            anchor_offset(span, Some(percent), true),
+            Some(LayoutSum::from_raw(reverse))
+        );
+    }
+    for (decimal, expected) in [
+        ("97.89999771118165", 31),
+        ("97.899997711181647", 32),
+        ("97.899997711181648", 31),
+    ] {
+        let percent = decimal.parse::<AuthoredPercentage>().unwrap();
+        assert_eq!(
+            anchor_offset(LayoutUnit::from_raw(1500), Some(percent), true),
+            Some(LayoutSum::from_raw(expected)),
+            "{decimal}"
+        );
+    }
+    let huge = "1e50".parse::<AuthoredPercentage>().unwrap();
+    assert_eq!(anchor_offset(span, Some(huge), false), None);
+    assert_eq!(anchor_offset(span, Some(huge), true), None);
+}
+
+#[test]
 fn authored_lengths_resolve_with_one_rounding_rule() {
     let mut calc = CalcTable::default();
     let pure = calc.insert(CalcExpression {

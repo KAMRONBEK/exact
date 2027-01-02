@@ -643,12 +643,7 @@ fn flagged(attrs: &[Attr], name: &str, yes: Expr, otherwise: Expr, span: Span) -
             ..
         })
         | None => otherwise,
-        Some(a) => Expr::Ternary(
-            Box::new(a.value.clone()),
-            Box::new(yes),
-            Box::new(otherwise),
-            span,
-        ),
+        Some(a) => Expr::choice(a.value.clone(), yes, otherwise, span),
     }
 }
 

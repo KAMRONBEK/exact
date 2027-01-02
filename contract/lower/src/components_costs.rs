@@ -4,6 +4,21 @@ use contract_syntax::{Attr, Component, Expanded, Expr, File, Instance, Node, Spa
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc};
 
+#[cfg(test)]
+#[derive(Default, Debug, PartialEq, Eq)]
+pub(crate) struct AdmissionWork {
+    pub(crate) walks: usize,
+    pub(crate) nodes: usize,
+    /// Folds of the design admission made.
+    pub(crate) foldings: usize,
+    /// Expanded style values admission checked.
+    pub(crate) style_checks: usize,
+    /// Prior values in the buckets searched by admission.
+    pub(crate) style_probes: usize,
+    /// Conditions and arms of style values that admission prepared to compare.
+    pub(crate) style_parts: usize,
+}
+
 /// Source names and the destination for a compile's provisional admission records.
 pub struct CostOutput {
     /// Paths as shown in the development map, in source order.

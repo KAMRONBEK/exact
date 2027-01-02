@@ -968,6 +968,9 @@ impl<'a> Resolver<'a> {
                 self.expr(arg);
             }
             for b in c.states.iter().chain(&c.derives) {
+                if let Expr::Typed(_, ty, _) = &b.expr {
+                    self.ty(ty);
+                }
                 self.expr(&b.expr);
             }
             for r in &c.resources {

@@ -11,7 +11,7 @@ use exact_plan::bytecode::{instructions, Instruction};
 use exact_plan::{Code, Opcode, Stdlib, TypeKind, TypesId, Value};
 use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Default)]
 pub(crate) struct StyleFacts {
@@ -20,6 +20,10 @@ pub(crate) struct StyleFacts {
     subjects: RefCell<HashMap<exact_plan::RegionsId, Subject>>,
     /// The values that calls of a shared component pass for each prop.
     passed: RefCell<HashMap<u32, Option<Value>>>,
+    /// The strings that an unwritten state can start with.
+    started: RefCell<HashMap<u32, Option<Value>>>,
+    /// The states whose strings a style, a role or a material can read.
+    styled: OnceCell<BTreeSet<u32>>,
 }
 
 #[derive(Clone, Default)]
@@ -104,6 +108,36 @@ impl Entry {
         })
     }
 
+    /// Recover the joined enum of a list literal only when every item has a closed domain.
+    pub(super) fn list_type(plan: &Plan, items: &[Self]) -> Option<StyleType> {
+        let common = Self::common_type(items);
+        if common != Some(StyleType::Text)
+            || !matches!(items.first()?.style_type, Some(StyleType::Enum(_)))
+        {
+            return common;
+        }
+        let mut members = std::collections::BTreeSet::new();
+        for item in items {
+            let Some(StyleType::Enum(ty)) = item.style_type else {
+                return common;
+            };
+            members.extend(plan.type_(ty).fields.iter().map(|id| plan.field(id).name));
+        }
+        plan.types
+            .iter()
+            .enumerate()
+            .find_map(|(i, ty)| {
+                (ty.kind == TypeKind::String
+                    && ty.fields.len as usize == members.len()
+                    && ty
+                        .fields
+                        .iter()
+                        .all(|id| members.contains(&plan.field(id).name)))
+                .then_some(StyleType::Enum(TypesId(i as u32)))
+            })
+            .or(common)
+    }
+
     // Compare repeated conditions on the path to a possibly empty list.
     pub(super) fn arm(&self, taken: bool) -> (&str, bool) {
         match &self.negates {
@@ -185,17 +219,30 @@ impl Entry {
             _ => return,
         };
         // An inlined alias already carries the choices of the prop it reads.
-        if op.op == O::LoadDerive
-            && matches!(
-                self.style_type,
-                Some(StyleType::Text | StyleType::Record(_))
-            )
-            && !self.closed
-        {
-            self.among = passed(plan, id as u32);
+        let text = self.style_type == Some(StyleType::Text);
+        let record = matches!(self.style_type, Some(StyleType::Record(_)));
+        if !self.closed {
+            self.among = match op.op {
+                O::LoadDerive if text || record => passed(plan, id as u32),
+                O::LoadSlot if text => started(plan, id as u32),
+                _ => return,
+            };
             self.closed = self.among.is_some();
         }
     }
+}
+
+/// Adds the values that `code` can give to `found`. Returns false if the build cannot name them all.
+fn collect_literals(probe: &Plan, code: Code, scope: Scope, found: &mut Vec<Value>) -> bool {
+    let mut scope = scope.typed_choices();
+    scope.validate_only = true;
+    let mut add = |value: &Value| {
+        if !found.contains(value) {
+            found.push(value.clone());
+        }
+        Ok(String::new())
+    };
+    finite_lower(probe, code, &scope, &mut add, None).is_ok()
 }
 
 /// The values that the calls of a shared component pass for the prop `id`, where the build knows
@@ -209,26 +256,91 @@ fn passed(plan: &Plan, id: u32) -> Option<Value> {
     let mut found = Vec::new();
     let mut calls = plan.component_uses.iter().filter(|call| call.def == def);
     let closed = calls.all(|call| {
-        let mut scope = Scope::at_use(&probe, call).typed_choices();
-        scope.validate_only = true;
         let arg = plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr;
-        finite_lower(
-            &probe,
-            arg,
-            &scope,
-            &mut |value| {
-                if !found.contains(value) {
-                    found.push(value.clone());
-                }
-                Ok(String::new())
-            },
-            None,
-        )
-        .is_ok()
+        collect_literals(&probe, arg, Scope::at_use(&probe, call), &mut found)
     });
     let known = closed.then(|| Value::list(found));
     (plan.facts.styles.passed.borrow_mut()).insert(id, known.clone());
     known
+}
+
+/// The strings that a state can start with, where nothing writes it later and the build knows
+/// them all. What the start value reads can change afterwards without changing the state.
+fn started(plan: &Plan, id: u32) -> Option<Value> {
+    if !crate::bindings::only_starts(plan, id) {
+        return None;
+    }
+    if let Some(known) = plan.facts.styles.started.borrow().get(&id) {
+        return known.clone();
+    }
+    let probe = plan.style_probe();
+    let slot = &plan.slots[id as usize];
+    let scope = Scope::at_arm(&probe, slot.owner);
+    let mut found = Vec::new();
+    let known = collect_literals(&probe, slot.init, scope, &mut found).then(|| Value::list(found));
+    (plan.facts.styles.started.borrow_mut()).insert(id, known.clone());
+    known
+}
+
+/// Every state whose value can reach a style, a role or a material. Only these print the strings
+/// that a state can have.
+fn styled(plan: &Plan) -> BTreeSet<u32> {
+    use exact_kernel_style::PropId::{AccessibilityRole, BackgroundMaterial};
+    let closed_props = [AccessibilityRole, BackgroundMaterial].map(|id| id as u16);
+    let closed = |b: &exact_plan::BindingsRow| {
+        b.kind == exact_plan::BindingKind::Style || closed_props.contains(&b.id)
+    };
+    // A row or a match can carry the value to what stands in its arm.
+    let around = |arm| {
+        plan.arm_path(arm)
+            .map(|(_, region)| plan.region(region).subject)
+    };
+    let mut pending = Vec::new();
+    for node in plan.nodes.iter() {
+        let before = pending.len();
+        pending.extend(
+            crate::plan::bindings(plan, &node)
+                .filter(closed)
+                .map(|b| b.expr),
+        );
+        if pending.len() > before {
+            pending.extend(around(node.arm));
+        }
+    }
+    let mut found = BTreeSet::new();
+    let mut props = BTreeSet::new();
+    crate::active::visit(plan, pending, |ops, pending| {
+        for op in ops {
+            let id = op.args[0] as u32;
+            if op.op == Opcode::LoadSlot && found.insert(id) {
+                let slot = &plan.slots[id as usize];
+                pending.push(slot.init);
+                pending.extend(around(slot.owner));
+            }
+            let prop = (op.op == Opcode::LoadDerive).then(|| plan.component_prop(id));
+            let Some((def, prop)) = prop.flatten().filter(|_| props.insert(id)) else {
+                continue;
+            };
+            for call in plan.component_uses.iter().filter(|call| call.def == def) {
+                pending.push(plan.arg(exact_plan::ArgsId(call.args.start + prop)).expr);
+                pending.extend(around(plan.caller_arm(call)));
+            }
+        }
+    });
+    found
+}
+
+/// The strings that a style knows for a state that nothing writes, as a script array.
+pub(crate) fn start_strings(plan: &Plan, id: u32) -> Option<String> {
+    let styles = &plan.facts.styles;
+    if !styles.styled.get_or_init(|| styled(plan)).contains(&id) {
+        return None;
+    }
+    let Some(Value::List(items)) = started(plan, id) else {
+        return None;
+    };
+    let items: Option<Vec<_>> = items.iter().map(super::literal).collect();
+    Some(format!("[{}]", items?.join(",")))
 }
 
 fn subject(plan: &Plan, scope: &Scope, depth: u64) -> Subject {
@@ -1068,7 +1180,10 @@ pub(crate) fn finite_lower(
                 "(v=>{{{absent}{arms}throw Error('expected an enum member')}})({})",
                 value.js
             ))
-        } else if let Some(slot) = value.slot.filter(|_| cx.scope.validate_only) {
+        } else if let Some(slot) = value
+            .slot
+            .filter(|_| cx.scope.validate_only && (value.option || !value.closed))
+        {
             // No CSS is emitted, so a mutable slot needs only a check of its possible strings.
             let names = crate::option_color::literals(cx.plan, slot)
                 .ok_or("choose between literal strings for this style")?;
@@ -1137,7 +1252,7 @@ pub(crate) fn finite_lower(
                 return map(&items[0]);
             }
             let mut arms = String::new();
-            let mut seen = std::collections::BTreeSet::new();
+            let mut seen = BTreeSet::new();
             for item in items.iter() {
                 if item.as_str().is_some_and(|text| !seen.insert(text)) {
                     continue;

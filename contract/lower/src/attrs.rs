@@ -541,10 +541,10 @@ impl Lowerer<'_> {
                                 a.span,
                             );
                         }
-                        Expr::Ternary(
-                            Box::new(other.clone()),
-                            Box::new(Expr::Str("tab-accessory".into(), a.span)),
-                            Box::new(Expr::Str(String::new(), a.span)),
+                        Expr::choice(
+                            other.clone(),
+                            Expr::Str("tab-accessory".into(), a.span),
+                            Expr::Str(String::new(), a.span),
                             a.span,
                         )
                     }
@@ -915,12 +915,7 @@ impl Lowerer<'_> {
                         let word = |b: bool| Expr::Str(b.to_string(), a.span);
                         let value = match a.value {
                             Expr::Bool(b, _) => word(b),
-                            _ => Expr::Ternary(
-                                Box::new(a.value.clone()),
-                                Box::new(word(true)),
-                                Box::new(word(false)),
-                                a.span,
-                            ),
+                            _ => Expr::choice(a.value.clone(), word(true), word(false), a.span),
                         };
                         Some(vec![Attr { value, ..a.clone() }])
                     }
@@ -1372,7 +1367,7 @@ impl Lowerer<'_> {
                 if prop == PropId::NavigationDetent
                     && matches!(value, Expr::Str(s, _) if s == "auto")
                 {
-                    if self.cx.named_host.is_some_and(|host| host != "ios")
+                    if self.cx.refusing_host().is_some_and(|host| host != "ios")
                         || !siblings.iter().any(|other| other.name == "popover")
                     {
                         return err(
@@ -1402,7 +1397,7 @@ impl Lowerer<'_> {
                 // words.
                 if let (Ty::Bool, Some((yes, no))) = (&ty, values::bool_words(prop)) {
                     let word = |w: &str| Box::new(Expr::Str(w.into(), a.span));
-                    let words = Expr::Ternary(Box::new(value.clone()), word(yes), word(no), a.span);
+                    let words = Expr::choice(value.clone(), word(yes), word(no), a.span);
                     (asm, depth) = (Asm::new(), locals);
                     expr::compile(self, &mut asm, &words, scope, &mut depth)?;
                 }

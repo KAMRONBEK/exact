@@ -425,12 +425,13 @@ impl Resolver<'_, '_> {
                 self.expr(some, end)?;
                 self.expr(none, end)?;
             }
-            Expr::Ternary(_, a, b, _)
-            | Expr::Let {
-                value: a, body: b, ..
-            } => {
+            Expr::Ternary(_, a, b, _) => {
                 self.expr(a, end)?;
                 self.expr(b, end)?;
+            }
+            Expr::Let { value, body, .. } => {
+                self.expr(value, end)?;
+                self.expr(body, end)?;
             }
             Expr::EnumMatch { arms, .. } => {
                 for arm in arms {
@@ -555,12 +556,7 @@ impl Resolver<'_, '_> {
                 } else {
                     Expr::Some(Box::new(value), span)
                 };
-                let subject = Expr::Ternary(
-                    Box::new(test),
-                    Box::new(Expr::None(span)),
-                    Box::new(present),
-                    span,
-                );
+                let subject = Expr::choice(test, Expr::None(span), present, span);
                 options.push((subject, false));
             } else if let Ty::Option(inner) = ty {
                 options.push((value, *inner == Ty::Number));
@@ -625,10 +621,10 @@ impl Resolver<'_, '_> {
                 }
             }
             value = Expr::Match {
-                subject: Box::new(subject),
+                subject: contract_syntax::Part::new(subject),
                 var,
-                some: Box::new(some),
-                none: Box::new(value),
+                some: contract_syntax::Part::new(some),
+                none: contract_syntax::Part::new(value),
                 span,
             };
         }

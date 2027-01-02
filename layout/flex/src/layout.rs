@@ -827,18 +827,7 @@ impl Layout {
     fn border_size(&self) -> LayoutSize {
         let c = &self.c;
         let inner = self.inner();
-        let axes = [0, 1].map(|a| {
-            // If an explicit fixed border size was handed in by the parent (e.g. a
-            // flex item whose CSS height is smaller than its reserved scrollbar
-            // gutter), keep the fixed border size rather than expanding to `edges`.
-            if let Some((fixed, _)) = self.space.fixed[a] {
-                if c.inner[a] == Some(inner[a]) && fixed < c.metrics.edges[a] {
-                    return fixed;
-                }
-            }
-            inner[a] + c.metrics.edges[a]
-        });
-        physical_size(c.writing, axes)
+        physical_size(c.writing, [0, 1].map(|a| inner[a] + c.metrics.edges[a]))
     }
     /// A flex scroll container's reversed physical axes.
     fn scroll_axes(&self) -> [bool; 2] {

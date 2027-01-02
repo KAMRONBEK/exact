@@ -167,10 +167,15 @@ component App:
             let Expr::Ternary(test, red, blue, span) = args.pop().unwrap() else {
                 unreachable!()
             };
-            let mut choice = *blue.clone();
+            let mut choice = blue.clone().into_inner();
             for i in (0..n - 1).rev() {
                 let path = if i < split { &red } else { &blue };
-                choice = Expr::Ternary(test.clone(), path.clone(), Box::new(choice), span);
+                choice = Expr::Ternary(
+                    test.clone(),
+                    path.clone(),
+                    contract_syntax::Part::new(choice),
+                    span,
+                );
             }
             args.push(choice);
             let (plan, meter) = lower_checked(&checked, SharingMeter::default());

@@ -464,9 +464,15 @@ fn compile_list(
     locals: &mut u16,
 ) -> Result<Ty, LowerError> {
     let mut item = Ty::Unknown;
+    let mut joined = false;
     for x in items {
         let t = compile(l, asm, x, scope, locals)?;
+        joined |= matches!((&item, &t), (Ty::Enum(a), Ty::Enum(b)) if a != b);
         item = item.unify(&t).unwrap_or(Ty::Unknown);
+    }
+    // A derive declares its item type. An inline list has only the constructor in bytecode.
+    if joined && matches!(item, Ty::Enum(_)) {
+        l.ty_id(&item)?;
     }
     asm.list(members(items.len(), span)?);
     Ok(Ty::List(Box::new(item)))
@@ -1211,7 +1217,7 @@ fn compile_ternary(
     let Expr::Ternary(c, a, b, _) = e else {
         unreachable!()
     };
-    if let Some(choice) = paths.filter(|p| p.starts_at(c)) {
+    if let Some(choice) = paths.filter(|p| p.starts_at(e)) {
         return l.emit_path(asm, choice, scope, locals, e.span());
     }
     compile(l, asm, c, scope, locals)?;

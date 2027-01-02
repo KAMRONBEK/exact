@@ -59,9 +59,10 @@ extension SessionView {
       #else
         let element = rowAccessElement(self, node, parent)
       #endif
-      element.isAccessibilityElement = role != .list && role != .listitem
+      let name = snapshot.name(id)
+      element.isAccessibilityElement = !name.isEmpty || (role != .list && role != .listitem)
       element.accessibilityIdentifier = testIdentifier(id) ?? String(id)
-      element.accessibilityLabel = snapshot.name(id)
+      element.accessibilityLabel = name
       element.accessibilityTraits = role.traits(for: node.kind)
       element.accessibilityFrameInContainerSpace =
         frame.origin.x.isFinite && frame.origin.y.isFinite && frame.size.width.isFinite

@@ -1215,7 +1215,7 @@ pub(crate) fn script(
         window_pins,
     ));
     stages::development(plan, &mut js, development, local, read_only, routed);
-    if let Some(paths) = paths.filter(|_| census.refusals.is_empty()) {
+    if let Some(paths) = paths.filter(|_| !census.refuses_document()) {
         view = crate::routes::instances(
             plan,
             (&mut head, &mut js),

@@ -332,10 +332,10 @@ impl RuntimeDial {
         // `@` begins no authored name, so nothing here is captured.
         let (v, q) = ("@dial.value", "@dial.steps");
         let bound = |op, at: f64, otherwise| {
-            Expr::Ternary(
-                Box::new(binary(op, name(v), number(at, span))),
-                Box::new(number(at, span)),
-                Box::new(otherwise),
+            Expr::choice(
+                binary(op, name(v), number(at, span)),
+                number(at, span),
+                otherwise,
                 span,
             )
         };

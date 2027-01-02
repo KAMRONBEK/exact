@@ -19,14 +19,15 @@ func buttonChecks(_ host: SessionView, _ expected: Snapshot, _ id: UInt32) -> [S
   var config = UIButton.Configuration.plain()
   let joined = captions.map { $0.1 }.joined(separator: " ")
   if !joined.isEmpty { config.title = joined }
-  if let size = expected.font(title ?? id) {
-    let font = UIFont.preferredFont(forTextStyle: .body, compatibleWith: host.traitCollection)
-      .withSize(CGFloat(size))
-    config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
-      var out = incoming
-      out.font = font
-      return out
+  // Layout measures these plain captions in the system font. UIKit supplies the
+  // Dynamic Type size when the caption has no size of its own.
+  let size = expected.font(title ?? id).map(CGFloat.init)
+  config.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+    var out = incoming
+    if let points = size ?? incoming.uiKit.font?.pointSize {
+      out.uiKit.font = UIFont.systemFont(ofSize: points)
     }
+    return out
   }
   let ink: ExactSceneTextColour? =
     title.flatMap { expected.row($0, .textcolour) } ?? expected.row(id, .textcolour)

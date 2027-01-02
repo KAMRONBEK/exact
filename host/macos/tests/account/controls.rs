@@ -404,11 +404,18 @@ EXACT_EXPORT(Rooms, title, ticks);
     )
     .unwrap();
     let compiled = contract::compile_path_collection_mapped(&entry).unwrap();
-    let why = crate::admit::admit_collection(&compiled).unwrap_err();
-    assert!(
-        why.contains("ticks") && why.contains("Return one value"),
-        "{why}"
-    );
+    crate::admit::admit_collection(&compiled).unwrap();
+    let presented = compile_presented_app(dir, None, true).unwrap();
+    let selected = select_session(&presented, &mut config, true, dir, &manifest.json).unwrap();
+    assert!(selected.archive_plan.app_services.streams);
+    let sources = host_sources(&selected, dir, false);
+    assert!(sources
+        .iter()
+        .any(|p| p.ends_with("StreamFramePacer.swift")));
+    assert!(!sources.iter().any(|p| p.ends_with("AppWorker.swift")));
+    assert!(emit_links(&selected)
+        .0
+        .contains("exact_account_view_calls_pump_frame("));
 }
 
 #[test]

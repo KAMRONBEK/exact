@@ -40,6 +40,12 @@ exact close
 
 The last screen is for Palo Alto.
 
+On a Mac, run `exact dev ios` from the same directory. Tap **Ink** to switch
+from the blue glass sky to paper, then **Glass** to switch back. Tap **Deck**
+and scroll below the map. Tap a departure to bring its card to the front.
+On an iPad with a pointer, choose **Change station**, type `Palo` and move
+the pointer over **Palo Alto**. The row lights up until the pointer leaves.
+
 ## Run the tests
 
 `app.test.contract` holds the app's own tests, which use the same steps:
@@ -75,6 +81,8 @@ See [testing](testing.md) for more steps and expectations.
 | File | What it holds |
 | --- | --- |
 | `app.contract` | The views, the routes and the actions |
+| `surfaces.ios.contract` | The iOS sky and the stack of up to seven departures. Other targets use the canvases in `surfaces.contract` |
+| `departure.contract` | The departure fields and the countdown shared by the boards and cards |
 | `app.rs` | Typed compiled app code (`exact_app::export!`) that answers every `resource` and widget `refresh` |
 | `schedule/` | Zero-dependency Rust crate (`caltrain-schedule`) with the corridor timetable shared by `app.rs` and the map drawer |
 | `data/` | Canvas 2D line map drawer (`map`) over `caltrain-schedule` |
@@ -142,15 +150,15 @@ installation. See [developing for Linux](platforms/linux.md) for the Linux tools
 
 ## Check a platform
 
-On a Mac, `exact dev ios` opens the app in the Simulator, `exact build macos --release --unsigned`
+On a Mac, `exact build macos --release --unsigned`
 builds the Mac app and Mac widget extension, and `exact build android` writes an
 APK. On all of them, `app.rs` compiles to native code (`AppCode.dylib`, static
 library, or `libexact_app_code.so`) and answers every resource while the app
 runs. On iOS the drawing-only `logic/` crate (`export_draw!`) draws the track
-and the trains of the line map over the shared `schedule/` crate. Android
-presents the canvas children directly. The sky and the panel with the next stop
-are drawn by shaders, so on these platforms you see their text without the
-effects.
+and the trains of the line map over the shared `schedule/` crate. Contract
+layers gradients behind the scroll view and draws each departure as a
+button. Android presents the canvas children directly, without the sky
+and card effects.
 
 The Apple Watch app and watch widget extension link compiled `app.rs` directly.
 To run the watch app on a paired simulator,

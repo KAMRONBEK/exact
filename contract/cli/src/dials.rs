@@ -2,7 +2,7 @@
 
 use crate::CompileError;
 use contract_syntax::scope::{dial_word, expand_dials, Dials, Kind, RuntimeDial, Scope};
-use contract_syntax::{Action, Binding, Component, File, Span};
+use contract_syntax::{Binding, File, Span};
 
 /// Whether a source can use one of the words.
 pub(crate) fn named(texts: &[std::sync::Arc<str>]) -> bool {
@@ -76,19 +76,19 @@ pub(crate) fn expand(
     expand_dials(file, dials).map_err(|all| all.into_iter().map(CompileError::from).collect())
 }
 
-/// Give a preview's root what the app's `root` declares for its dials.
-pub(crate) fn preview(
-    root: &Component,
-    states: &mut Vec<Binding>,
-    derives: &mut Vec<Binding>,
-    actions: &mut Vec<Action>,
-    provides: &mut Vec<Binding>,
-) {
+/// Give the root of `sample`, which was made from `app` after [`expand`], what the app's root
+/// declares for its dials.
+pub(crate) fn preview(app: &File, sample: &mut File) {
+    let (Some(app), Some(root)) = (app.components.first(), sample.components.first_mut()) else {
+        return;
+    };
     let of = |b: &&Binding| dial_word(&b.name);
-    states.extend(root.states.iter().filter(of).cloned());
-    derives.extend(root.derives.iter().filter(of).cloned());
-    actions.extend(root.actions.iter().filter(|a| dial_word(&a.name)).cloned());
-    provides.extend(root.provides.iter().filter(of).cloned());
+    root.states.extend(app.states.iter().filter(of).cloned());
+    root.derives.extend(app.derives.iter().filter(of).cloned());
+    let actions = app.actions.iter().filter(|a| dial_word(&a.name));
+    root.actions.extend(actions.cloned());
+    root.provides
+        .extend(app.provides.iter().filter(of).cloned());
 }
 
 /// The plan records which dials need the host. Only the source map can locate them.

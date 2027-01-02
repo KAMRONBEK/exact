@@ -10,6 +10,8 @@ use crate::components_admit_sites::{
     SiteFilter, UseContexts, ID_REFS,
 };
 use crate::components_costs::detail;
+#[cfg(test)]
+pub(crate) use crate::components_costs::AdmissionWork;
 use crate::components_empty;
 use crate::components_frames::{action_prop_params, plain_scroller, Signatures, SVG_INNER_TAGS};
 use crate::components_inputs::{
@@ -128,19 +130,6 @@ fn display_only(c: &Component, classes: bool) -> bool {
         | Node::Hole(_) => false,
         _ => true,
     })
-}
-
-#[cfg(test)]
-#[derive(Default, Debug, PartialEq, Eq)]
-pub(crate) struct AdmissionWork {
-    pub(crate) walks: usize,
-    pub(crate) nodes: usize,
-    /// Folds of the design admission made.
-    pub(crate) foldings: usize,
-    /// Expanded style values admission checked.
-    pub(crate) style_checks: usize,
-    /// Prior values in the buckets searched by admission.
-    pub(crate) style_probes: usize,
 }
 
 /// Each retained use site's context in an expanded view: `Some(ContextKey)` when its

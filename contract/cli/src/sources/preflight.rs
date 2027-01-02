@@ -88,6 +88,7 @@ fn finish_admission(mut loader: Loader<'_, '_>, path: &Path, refused: &mut Refus
         } else {
             Ok(())
         },
+        None,
     );
     loader.observe_paths();
     let later = std::mem::take(&mut loader.refused);
@@ -442,7 +443,7 @@ impl Loader<'_, '_> {
                                 .unwrap_or_default();
                             loader.sources.manifest = Some(manifest.clone());
                             let path = loader.root_given.clone();
-                            let loaded = loader.finish(&path, Ok(()));
+                            let loaded = loader.finish(&path, Ok(()), None);
                             let refused = std::mem::take(&mut loader.refused);
                             Some(Box::new(
                                 refused.join(loaded).map(|file| (file, loader.sources)),

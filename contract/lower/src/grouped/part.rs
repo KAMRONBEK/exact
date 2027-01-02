@@ -198,9 +198,7 @@ pub(super) fn part(child: &Node, at: Place<'_>, texts: &mut Count) -> Node {
                     Expr::Str(SECONDARY.into(), at)
                 }
             };
-            let choose = |c: &Expr, a: Expr, b: Expr| {
-                Expr::Ternary(Box::new(c.clone()), Box::new(a), Box::new(b), at)
-            };
+            let choose = |c: &Expr, a: Expr, b: Expr| Expr::choice(c.clone(), a, b, at);
             // Beside a field the title keeps its words' width, and the row
             // wraps instead (`field_beside_label`).
             let squeeze = || field.is_none().then(|| n("min-width", 0.0, at));

@@ -28,8 +28,8 @@ fn a_shape_is_renamed_in_the_parameters_of_a_store() {
     let dir = tempfile::tempdir().unwrap();
     let app = dir.path().join("app.contract");
     let desk = dir.path().join("desk.contract");
-    let root = "use Order, Desk from \"./desk.contract\"\ncomponent App:\n  store desk = Desk(Order(id=\"a\"))\n  view:\n    text desk.draft\n";
-    let source = "type Order = { id: string }\n\nstore Desk(first: Order):\n  state draft = first.id\n\nstore Idle(only: Order):\n  state one = only\n  action put(to: Order):\n    one = to\n";
+    let root = "use Order, Desk from \"./desk.contract\"\ncomponent App:\n  state selected: Order = Order(id=\"b\")\n  store desk = Desk(Order(id=\"a\"))\n  view:\n    text desk.draft\n";
+    let source = "type Order = { id: string }\n\nstore Desk(first: Order):\n  state draft = first.id\n\nstore Idle(only: Order):\n  state one: Order = only\n  action put(to: Order):\n    one = to\n";
     std::fs::write(&app, root).unwrap();
     std::fs::write(&desk, source).unwrap();
     let mut editor = Editor::start(json!({}), json!([]));
@@ -178,6 +178,36 @@ component Board:
         );
         apply_rename(&edits, &app, source, old, new);
         contract::compile_path(&app).unwrap();
+    }
+    editor.quit();
+}
+
+#[test]
+fn a_view_completes_members_of_an_owned_or_injected_store() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = uri(&dir.path().join("app.contract"));
+    std::fs::write(dir.path().join("desk.contract"), "store Desk(first: string):\n  state draft = first\n  derive long = draft.length > 3\n  action clear:\n    draft = \"\"\n").unwrap();
+    let top = "use Desk from \"./desk.contract\"\ncomponent App:\n  store desk = Desk(\"a\")\n  provide:\n    desk\n  view:\n    ";
+    let reader = "Reader()\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    ";
+    let mut editor = Editor::start(json!({}), json!([]));
+    for (n, child) in ["", reader].into_iter().enumerate() {
+        let items = editor.complete(
+            &app,
+            2 * n as i32 + 1,
+            false,
+            &format!("{top}{child}text desk.|"),
+        );
+        let mut names = labels(&items);
+        names.sort();
+        assert_eq!(names, ["clear", "draft", "long"]);
+        let items = editor.complete(
+            &app,
+            2 * n as i32 + 2,
+            false,
+            &format!("{top}{child}text desk.dr|"),
+        );
+        assert_eq!(labels(&items), ["draft"]);
+        assert_eq!(items[0]["textEdit"]["newText"], "draft");
     }
     editor.quit();
 }

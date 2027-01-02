@@ -359,18 +359,6 @@ fn a_keyed_task_needs_one_supported_frame() {
     );
     let live = boot(contract::compile(&rows).unwrap()).unwrap();
     assert_eq!(live.timer_due_ms(), Some(3000.));
-    let unsupported = KEYED_CARD.replace("3000, reveal", "3000, reveal, wait=idle");
-    let error = contract::compile(&unsupported).unwrap_err();
-    assert_eq!(error.id, "syntax-child-request-place");
-    assert!(error
-        .message
-        .contains("remove `wait=` from all tasks in `Card`"));
-    let stateless = "component App:\n  state id = 1\n  action next:\n    id = id + 1\n  view:\n    column:\n      Card(done=next) key=id\ncomponent Card(done: action):\n  task later mount:\n    after(3000, done)\n  view:\n    text \"card\"\n";
-    let error = contract::compile(stateless).unwrap_err();
-    assert!(
-        error.message.contains("declare a `state` in `Card`"),
-        "{error}"
-    );
     let request = KEYED_CARD.replace(
         "  state revealed",
         "  resource items = items() as shape string[]\n  state revealed",
@@ -378,6 +366,108 @@ fn a_keyed_task_needs_one_supported_frame() {
     let plan = contract::compile(&request).unwrap();
     assert_eq!(plan.timers.len(), 2);
     assert_eq!(plan.resources.len(), 1);
+}
+
+/// A row runs a task in a component frame, which has no scheduling options.
+#[test]
+fn a_task_in_a_row_takes_no_scheduling_option() {
+    let rows = KEYED_CARD.replace(
+        "      Card(",
+        "      for row in [1, 2] key=row:\n        Card(",
+    );
+    for (option, name) in [("wait=update", "wait="), ("tolerance=50", "tolerance=")] {
+        let source = rows.replace("3000, reveal", &format!("3000, reveal, {option}"));
+        let error = contract::compile(&source).unwrap_err();
+        assert_eq!(error.id, "syntax-child-request-place");
+        let remedy = format!("remove `{name}` from all tasks in `Card`");
+        assert!(error.message.contains(&remedy), "{error}");
+    }
+}
+
+/// The card declares no state, so the call expands and its arm mounts the task.
+#[test]
+fn a_keyed_task_runs_without_state() {
+    let card = r#"component App:
+  state id = 1
+  state open = true
+  state fired = ""
+  action next:
+    id = id + 1
+  action toggle:
+    open = !open
+  action done(n: number):
+    fired = `${fired}${n}`
+  view:
+    column:
+      button "Next" press=next testId="next"
+      button "Toggle" press=toggle testId="toggle"
+      text fired testId="fired"
+      if open:
+        Card(id=id, done=done) key=id
+component Card(id: number, done: action(number)):
+  action end:
+    done(id)
+  task later mount:
+    after(3000, end)
+  view:
+    text "card"
+"#;
+    let inner = "component Card(id: number, done: action(number)):\n  state shown = true\n  view:\n    column:\n      if shown:\n        Timer(id=id, done=done)\ncomponent Timer(";
+    let nested = card.replace("component Card(", inner);
+    let passed = card
+        .replace("  action end:\n    done(id)\n", "")
+        .replace("3000, end", "3000, done")
+        .replace("done: action(number)", "done: action")
+        .replace("done=done", "done=done(id)");
+    for source in [card, &nested, &passed] {
+        let plan = contract::compile(source).unwrap_or_else(|e| panic!("{e}\n{source}"));
+        assert_eq!((plan.root_timers(), plan.timers.len()), (0, 1));
+        let mut r = boot(plan.redecode().unwrap()).unwrap();
+        let press = |r: &mut Runner<StubData>, id| {
+            let button = find_by_test_id(r, id).unwrap();
+            r.dispatch(button, Event::Press).unwrap();
+        };
+        let fired = |r: &Runner<StubData>| texts(r, ["fired"])[0].clone().unwrap();
+        r.advance(1000.).unwrap();
+        press(&mut r, "next");
+        assert_eq!(r.timer_due_ms(), Some(4000.));
+        r.advance(3999.).unwrap();
+        assert_eq!(fired(&r), "");
+        r.advance(4000.).unwrap();
+        assert_eq!(fired(&r), "2");
+        assert_eq!(r.timer_due_ms(), None);
+        r.advance(9000.).unwrap();
+        assert_eq!(fired(&r), "2");
+        // Closing the arm ends the task, and the same key then starts it afresh.
+        press(&mut r, "next");
+        press(&mut r, "toggle");
+        assert_eq!(r.timer_due_ms(), None);
+        r.advance(10000.).unwrap();
+        press(&mut r, "toggle");
+        assert_eq!(r.timer_due_ms(), Some(13000.));
+    }
+}
+
+/// A host refuses an option that it does not run by the option's name. macOS runs `wait=update`.
+#[test]
+fn a_keyed_task_keeps_its_scheduling_options() {
+    for (option, fields) in [
+        ("wait=update", (2, 0, 0)),
+        ("wait=idle, max=500", (4, 500, 0)),
+        ("tolerance=50", (0, 0, 50)),
+    ] {
+        let source = KEYED_CARD.replace("3000, reveal", &format!("3000, reveal, {option}"));
+        let plan = contract::compile(&source).unwrap();
+        let timers = || {
+            plan.timers
+                .iter()
+                .map(|t| (t.wait, t.max_ms, t.tolerance_ms))
+        };
+        assert!(timers().any(|found| found == fields), "{option}");
+        assert_eq!(plan.root_timers(), 0);
+        let live = boot(plan).unwrap();
+        assert_eq!(live.timer_due_ms(), Some(3000.));
+    }
 }
 
 #[test]

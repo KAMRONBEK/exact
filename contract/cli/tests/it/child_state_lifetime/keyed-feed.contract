@@ -1,0 +1,29 @@
+type User = { name: string }
+type Post = { title: string }
+
+source lookup(id: string) -> User:
+  url "https://notes.example/user/{id}"
+source feed(name: string) -> Post:
+  url "https://notes.example/feed/{name}"
+
+component App:
+  state selected = ""
+  action select(id: string):
+    selected = id
+  view:
+    column:
+      button "A" press=select("a") testId="a"
+      button "B" press=select("b") testId="b"
+      button "Close" press=select("") testId="close"
+      if selected != "":
+        Profile(id=selected) key=selected
+
+component Profile(id: string):
+  resource user = lookup(id)
+  resource post = feed(user.name) when current(user)
+  action again:
+    refresh user
+  view:
+    column:
+      button "Again" press=again testId="again"
+      text `${user.name}|${current(post) ? post.title : "-"}` testId="status"

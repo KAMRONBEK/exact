@@ -468,8 +468,8 @@ impl GridFrame {
         let preferred = resolve_length(style.size[child_axis], None, calc)?;
         let edges = axis_edges[child_axis];
         let outer_size = |v: LayoutUnit| style.specified_border_size(v, child_axis, edges);
-        let min_bound =
-            resolve_minimum(style.min_size[child_axis], None, calc)?.map_or(edges, outer_size);
+        let min_bound = resolve_minimum(style.min_size[child_axis], None, calc)?
+            .map_or_else(|| edges - style.gutter_extent(child_axis), outer_size);
         let max_bound = resolve_length(style.max_size[child_axis], None, calc)?
             .map_or(LayoutUnit::MAX, outer_size);
         let limits = [min_bound, max_bound];

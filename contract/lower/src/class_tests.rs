@@ -25,18 +25,8 @@ fn a_class_choice_agrees_on_a_list_style_with_its_words() {
 #[test]
 fn default_axes_follows_computed_vertical_overflow() {
     let cond = Expr::Ident("wide".into(), Span::default());
-    let both_clipped = Expr::Ternary(
-        Box::new(cond.clone()),
-        Box::new(lit("hidden")),
-        Box::new(lit("clip")),
-        Span::default(),
-    );
-    let mixed = Expr::Ternary(
-        Box::new(cond),
-        Box::new(lit("hidden")),
-        Box::new(lit("auto")),
-        Span::default(),
-    );
+    let both_clipped = Expr::choice(cond.clone(), lit("hidden"), lit("clip"), Span::default());
+    let mixed = Expr::choice(cond, lit("hidden"), lit("auto"), Span::default());
     assert!(default_axes(&[], &[]));
     assert!(default_axes(&[attr("overflow-x", lit("hidden"))], &[]));
     assert!(default_axes(&[attr("overflow-y", lit("auto"))], &[]));

@@ -47,14 +47,16 @@ impl Surfaces {
         })
     }
 
+    /// `models` says whether the page loads models into the games.
     pub(super) fn write(
         &self,
         sdk: &Path,
         root: &Path,
+        models: bool,
         out: &Path,
         file: &Path,
     ) -> Result<BTreeSet<PathBuf>, String> {
-        let (built, read) = shared::linux_library(sdk, root, &self.rows, &self.given, out)
+        let (built, read) = shared::linux_library(sdk, root, &self.rows, &self.given, models, out)
             .map_err(|e| e.to_string())?;
         std::fs::copy(built, file).map_err(|e| e.to_string())?;
         Ok(read)

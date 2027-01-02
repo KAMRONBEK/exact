@@ -28,7 +28,7 @@ pub(crate) fn load_partial_in(
     app_root: &Path,
     refused: &mut Refused,
 ) -> Result<(File, Sources), Vec<CompileError>> {
-    let (file, sources) = load_partial_with_sources(cx, path, src, app_root, refused);
+    let (file, sources) = load_partial_with_sources(cx, path, src, app_root, refused, None);
     file.map(|file| (file, sources))
 }
 
@@ -39,6 +39,7 @@ pub(crate) fn load_partial_with_sources(
     src: &str,
     app_root: &Path,
     refused: &mut Refused,
+    samples: Option<&mut crate::previews::Samples>,
 ) -> (Result<File, Vec<CompileError>>, Sources) {
     #[cfg(test)]
     super::LOADS.with(|loads| loads.set(loads.get() + 1));
@@ -53,7 +54,7 @@ pub(crate) fn load_partial_with_sources(
     });
     let mut loader = Loader::new(cx, app_root, path, path.to_path_buf(), src, &root_key);
     let authored = loader.load_root(&root_key, src);
-    let loaded = loader.finish(path, authored);
+    let loaded = loader.finish(path, authored, samples);
     loader.observe_paths();
     *refused = std::mem::take(&mut loader.refused);
     (loaded, loader.sources)
@@ -83,6 +84,28 @@ pub(super) fn standalone_routes(file: &mut File) -> bool {
 }
 
 impl Loader<'_, '_> {
+    pub(super) fn observe_paths(&mut self) {
+        if let Some(paths) = &mut self.cx.observed_paths {
+            paths.extend_from_slice(&self.sources.paths);
+            paths.extend_from_slice(&self.sources.consulted);
+        }
+    }
+
+    pub(super) fn selected_entry(&self, file: &File) -> Option<File> {
+        // A session without a host or a target answers `exactPage().platform` as the web.
+        let hostless = self.cx.hostless.then_some("web");
+        let target = self.cx.page_target.as_deref().or(hostless)?;
+        let manifest = self.sources.manifest.as_ref();
+        let started = manifest.map_or_else(Vec::new, |m| m.started_actions());
+        contract_syntax::select_platform(file, target, &exact_plan::page::PLATFORMS, &started)
+    }
+
+    pub(super) fn load_inputs(&mut self) -> Result<(), Vec<CompileError>> {
+        self.load_implicit_packages()?;
+        self.load_api_bases()?;
+        self.load_static_data()
+    }
+
     // Scope the table like inline rows, retaining the source ID of every span.
     pub(super) fn import_routes(
         &mut self,

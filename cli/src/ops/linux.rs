@@ -122,6 +122,8 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let turns = turns.then_some((api::ORIENTATION, api::ORIENTATION_REPAIR));
     let surface = app.surfaces.is_some();
     let surface = surface.then_some((api::surfaces::PART, api::surfaces::REPAIR));
+    let models = api::surfaces::models(app);
+    let models = models.then_some((api::surfaces::MODELS, api::surfaces::MODELS_REPAIR));
     let streams = !app.streams.is_empty();
     let streams = streams.then_some((api::STREAMS, api::STREAMS_REPAIR));
     let sockets = api::sockets(&app.streams);
@@ -147,7 +149,7 @@ fn parts(app: &api::App, plan: &exact_plan::Plan) -> Vec<Part> {
     let client = documents && !app.data_actor.is_empty();
     let client = client.then_some((api::CLIENT, api::CLIENT_REPAIR));
     // The first missing part is named, and the feature of `popovers` brings `context` too.
-    let parts = tray.into_iter().chain(reader).chain(surface);
+    let parts = tray.into_iter().chain(reader).chain(surface).chain(models);
     parts
         .chain(popovers)
         .chain(context)

@@ -23,10 +23,10 @@ fn shared_numeric_lets_are_checked_once_per_binding() {
             Expr::Number(0.5, span)
         } else {
             let name = format!("a{}", depth - 1);
-            Expr::Ternary(
-                Box::new(Expr::Bool(true, span)),
-                Box::new(Expr::Ident(name.clone(), span)),
-                Box::new(Expr::Ident(name, span)),
+            Expr::choice(
+                Expr::Bool(true, span),
+                Expr::Ident(name.clone(), span),
+                Expr::Ident(name, span),
                 span,
             )
         };
@@ -63,10 +63,10 @@ fn shared_numeric_lets_are_checked_once_per_binding() {
 fn expanded_let_checks_only_the_branch_its_body_uses() {
     let span = Span::point(1, 1);
     let string_span = Span::point(1, 12);
-    let choice = Expr::Ternary(
-        Box::new(Expr::Bool(true, span)),
-        Box::new(Expr::Number(0.5, span)),
-        Box::new(Expr::Ident("label".into(), string_span)),
+    let choice = Expr::choice(
+        Expr::Bool(true, span),
+        Expr::Number(0.5, span),
+        Expr::Ident("label".into(), string_span),
         span,
     );
     let mut scope = Scope::default();
@@ -105,20 +105,16 @@ fn mixed_types_inside_computed_arms_and_match_subjects_are_found() {
     let mixed_span = Span::point(1, 12);
     let mut scope = Scope::default();
     scope.push(vec![("label".into(), Ref::Local(0), Ty::String)]);
-    let mixed = Expr::Ternary(
-        Box::new(Expr::Bool(true, span)),
-        Box::new(Expr::Ident("label".into(), span)),
-        Box::new(Expr::Number(1.0, span)),
+    let mixed = Expr::choice(
+        Expr::Bool(true, span),
+        Expr::Ident("label".into(), span),
+        Expr::Number(1.0, span),
         mixed_span,
     );
-    let nested = Expr::Ternary(
-        Box::new(Expr::Bool(true, span)),
-        Box::new(Expr::Number(0.5, span)),
-        Box::new(Expr::Call(
-            "toString".into(),
-            vec![mixed.clone()].into(),
-            span,
-        )),
+    let nested = Expr::choice(
+        Expr::Bool(true, span),
+        Expr::Number(0.5, span),
+        Expr::Call("toString".into(), vec![mixed.clone()].into(), span),
         span,
     );
     assert_eq!(
@@ -131,20 +127,17 @@ fn mixed_types_inside_computed_arms_and_match_subjects_are_found() {
         ),
         Some((mixed_span, None))
     );
-    let subject = Expr::Ternary(
-        Box::new(Expr::Bool(true, span)),
-        Box::new(Expr::Some(
-            Box::new(Expr::Ident("label".into(), span)),
-            span,
-        )),
-        Box::new(Expr::Some(Box::new(Expr::Number(1.0, span)), span)),
+    let subject = Expr::choice(
+        Expr::Bool(true, span),
+        Expr::Some(Box::new(Expr::Ident("label".into(), span)), span),
+        Expr::Some(Box::new(Expr::Number(1.0, span)), span),
         mixed_span,
     );
     let matched = Expr::Match {
-        subject: Box::new(subject),
+        subject: contract_syntax::Part::new(subject),
         var: "x".into(),
-        some: Box::new(Expr::Ident("x".into(), span)),
-        none: Box::new(Expr::Number(0.0, span)),
+        some: contract_syntax::Part::new(Expr::Ident("x".into(), span)),
+        none: contract_syntax::Part::new(Expr::Number(0.0, span)),
         span,
     };
     assert_eq!(

@@ -439,7 +439,7 @@ fn pan_switch(a: &Attr) -> Option<Attr> {
     let (yes, no) = if switch.off { (off, on) } else { (on, off) };
     Some(Attr {
         value: Expr::Ternary(
-            Box::new(switch.condition.clone()),
+            contract_syntax::Part::new(switch.condition.clone()),
             yes.into(),
             no.into(),
             a.span,
@@ -812,7 +812,7 @@ impl Lowerer<'_> {
     pub(crate) fn check_hint_size(&mut self, attr: &Attr, from_class: bool) -> Option<Attr> {
         let native = self.cx.android_target
             || matches!(
-                self.cx.named_host,
+                self.cx.refusing_host(),
                 Some("ios" | "macos" | "linux" | "windows")
             );
         let (id, message) = if !(native || self.cx.web_target)
@@ -1113,7 +1113,7 @@ impl Lowerer<'_> {
                 continue;
             }
             if a.name == HINT_SIZE {
-                let apple = matches!(self.cx.named_host, Some("ios" | "macos"));
+                let apple = matches!(self.cx.refusing_host(), Some("ios" | "macos"));
                 if apple
                     && (self.in_header || self.bottom_toolbar_parent)
                     && crate::search::is_search(tag, attrs)

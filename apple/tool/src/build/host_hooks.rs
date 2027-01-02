@@ -692,7 +692,7 @@ func withTabHints(_ host: SessionView, _ scene: Snapshot, _ update: ((UInt32) ->
         let library_http = self.app_http && self.app_code;
         let library_transfers = library_http && self.app_services.transfers;
         let library_sockets = self.app_services.sockets && self.app_code;
-        let library_services = self.app_code && self.app_services.any();
+        let library_services = !self.account_view && self.app_code && self.app_services.any();
         let library_streams = self.app_code && self.app_services.streams;
         out.when(worker && !ibex_http, crate::build::APP_HTTP_STUB);
         out.when(worker && !library_http, crate::build::LIBRARY_HTTP_STUB);

@@ -667,7 +667,7 @@ impl<'a> Cx<'a> {
         let c = Box::new(self.place(c, bound, false, depth, nodes)?);
         let a = Box::new(self.place(a, bound, true, depth, nodes)?);
         let b = Box::new(self.place(b, bound, true, depth, nodes)?);
-        Ok(Expr::Ternary(c, a, b, span))
+        Ok(Expr::choice(c, a, b, span))
     }
 
     #[inline(never)]
@@ -692,10 +692,10 @@ impl<'a> Cx<'a> {
         let some = Box::new(self.place(some, bound, true, depth, nodes)?);
         let none = Box::new(self.place(none, bound, true, depth, nodes)?);
         Ok(Expr::Match {
-            subject,
+            subject: subject.into(),
             var: var.clone(),
-            some,
-            none,
+            some: some.into(),
+            none: none.into(),
             span: *span,
         })
     }
@@ -771,10 +771,10 @@ fn freshen(e: &Expr, fresh: &mut u32) -> Expr {
             let renamed = BTreeMap::from([(var.clone(), name.clone())]);
             let some = renamed_locals(&some, &renamed);
             Expr::Match {
-                subject: Box::new(freshen(subject, fresh)),
+                subject: crate::Part::new(freshen(subject, fresh)),
                 var: name,
-                some: Box::new(some),
-                none: Box::new(freshen(none, fresh)),
+                some: crate::Part::new(some),
+                none: crate::Part::new(freshen(none, fresh)),
                 span: *span,
             }
         }
@@ -1059,7 +1059,7 @@ fn try_map_children(
         }
         Expr::Ternary(x, y, z, s) => {
             let (x, y) = (Box::new(f(x)?), Box::new(f(y)?));
-            Expr::Ternary(x, y, Box::new(f(z)?), *s)
+            Expr::choice(x, y, f(z)?, *s)
         }
         Expr::Match {
             subject,
@@ -1070,10 +1070,10 @@ fn try_map_children(
         } => {
             let (subject, some) = (Box::new(f(subject)?), Box::new(f(some)?));
             Expr::Match {
-                subject,
+                subject: subject.into(),
                 var: var.clone(),
-                some,
-                none: Box::new(f(none)?),
+                some: some.into(),
+                none: crate::Part::new(f(none)?),
                 span: *span,
             }
         }

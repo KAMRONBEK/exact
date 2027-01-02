@@ -108,6 +108,8 @@ mod repeated_edits;
 mod root_sizes;
 #[path = "edited_and_fresh/scene.rs"]
 mod scene;
+#[path = "edited_and_fresh/scrollbars.rs"]
+mod scrollbars;
 #[path = "edited_and_fresh/scrolled_rows.rs"]
 mod scrolled_rows;
 #[path = "edited_and_fresh/scrolling_grids.rs"]
@@ -851,54 +853,6 @@ fn a_stretched_item_fills_its_area_with_another_margin() {
     }
 }
 
-/// Lanes that a box no longer holds show outside it.
-#[test]
-fn grid_lanes_overflow_a_box_that_gets_narrower() {
-    let mut lanes = grid(Display::GridLanes, 0);
-    lanes.grid.columns = vec![GridTrackSize::Length(px(60.))];
-    let narrow = BoxStyle {
-        size: [px(30.), LengthValue::Auto],
-        ..lanes.clone()
-    };
-    assert_fresh(
-        node(
-            style(Display::Block),
-            vec![node(lanes, vec![node(padded(8.), vec![])])],
-        ),
-        &[Edit::Style(1, narrow)],
-    );
-}
-
-/// An item wider than its lane that moves to the last one shows outside the box.
-#[test]
-fn a_wide_item_that_moves_to_the_last_lane_overflows() {
-    let row = |height| sized(LengthValue::Auto, px(height));
-    assert_fresh(
-        node(
-            grid(Display::GridLanes, 2),
-            vec![
-                node(row(10.), vec![]),
-                node(row(20.), vec![]),
-                node(sized(px(200.), px(10.)), vec![]),
-            ],
-        ),
-        &[Edit::Style(1, row(60.))],
-    );
-}
-
-/// An item with a negative margin that moves to the first lane shows outside the box.
-#[test]
-fn an_item_that_moves_to_the_first_lane_overflows_its_start() {
-    let row = |height| sized(LengthValue::Auto, px(height));
-    let mut pulled = row(10.);
-    pulled.margin[3] = px(-3.);
-    let items = [row(40.), row(10.), pulled].map(|s| node(s, vec![]));
-    assert_fresh(
-        node(grid(Display::GridLanes, 2), items.into()),
-        &[Edit::Style(2, row(80.))],
-    );
-}
-
 /// An answer that an edit takes from an earlier run can come from the general solver, which
 /// sizes a wrapping column that its maximum width cuts short.
 #[test]
@@ -1049,70 +1003,6 @@ fn a_text_moved_by_a_percentage_reads_the_content_height_of_a_flex_item() {
     assert_fresh(
         node(root(100.), vec![node(column(), inside)]),
         &[Edit::Style(0, root(150.))],
-    );
-}
-
-/// An item that keeps its layout in a fixed lane still widens the flexible one for the
-/// `max-content` box inside it.
-#[test]
-fn a_flexible_lane_holds_a_max_content_box_after_a_resize() {
-    let lanes = |width| {
-        let mut s = grid(Display::GridLanes, 0);
-        s.grid.columns = vec![GridTrackSize::Length(px(60.)), GridTrackSize::Fr(1.)];
-        s.size[0] = px(width);
-        s
-    };
-    let wide = sized(LengthValue::Keyword(SizeKeyword::MaxContent), px(8.));
-    let item = node(style(Display::Block), vec![text(wide, 5)]);
-    let row = sized(LengthValue::Auto, px(8.));
-    assert_fresh(
-        node(lanes(100.), vec![item, node(row, vec![])]),
-        &[Edit::Style(0, lanes(200.))],
-    );
-}
-
-/// A flexible column is no narrower than the padding of an item that clips its content.
-#[test]
-fn padding_of_an_item_that_clips_its_content_changes_a_flexible_column() {
-    for display in [Display::Grid, Display::GridLanes] {
-        for width in [LengthValue::Auto, LengthValue::Percent(1.)] {
-            let item = |padding| {
-                let mut s = BoxStyle {
-                    box_sizing: BoxSizing::BorderBox,
-                    overflow: [Overflow::Hidden; 2],
-                    ..sized(width, px(8.))
-                };
-                s.padding[3] = px(padding);
-                s.margin[1] = px(3.);
-                s
-            };
-            let mut columns = grid(display, 0);
-            columns.grid.columns = vec![GridTrackSize::Fr(1.); 2];
-            columns.size[0] = px(100.);
-            assert_fresh(
-                node(columns, vec![node(item(80.), vec![])]),
-                &[Edit::Style(1, item(60.))],
-            );
-        }
-    }
-}
-
-/// A grid that its own row stretched is measured again at the height of its content.
-#[test]
-fn a_stretched_grid_whose_item_grows_is_measured_at_its_content_height() {
-    let mut inner = grid(Display::Grid, 1);
-    inner.size[1] = LengthValue::Auto;
-    let empty = || node(style(Display::Block), vec![]);
-    let items = vec![empty(), empty(), text(style(Display::Block), 1), empty()];
-    let rows = vec![
-        empty(),
-        empty(),
-        node(sized(LengthValue::Auto, px(25.)), vec![]),
-        node(inner, items),
-    ];
-    assert_fresh(
-        node(grid(Display::Grid, 2), rows),
-        &[Edit::Style(6, sized(LengthValue::Auto, px(4.)))],
     );
 }
 

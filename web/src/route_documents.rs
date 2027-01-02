@@ -301,24 +301,6 @@ pub(crate) fn project(
     alone: Alone<'_, '_>,
     out: &mut Out,
 ) -> Result<(), Box<Diagnostic>> {
-    let mut at = 0;
-    let projected = project_each(shared, plan, census, docs, alone, out, &mut at);
-    if let (Err(d), Some(doc)) = (&projected, docs.get(at)) {
-        census.findings.failed(d, doc);
-    }
-    projected
-}
-
-/// `at` is the index of the document that the projection came to.
-fn project_each(
-    shared: &Shared<'_>,
-    plan: &plan::Plan<'_>,
-    census: &mut census::Census,
-    docs: &[(String, String)],
-    alone: Alone<'_, '_>,
-    out: &mut Out,
-    at: &mut usize,
-) -> Result<(), Box<Diagnostic>> {
     let options = shared.options;
     let all_tabs = shared.all_tabs;
     let map = shared.map;
@@ -365,14 +347,19 @@ fn project_each(
     let timed = || shared.edit_measure.then(edit_timing::start).flatten();
     let findings = census.findings.clone();
     let mut passed = (findings.may_retry && shared.drops_documents && shared.routes.len() > 1)
-        .then(|| provisional::Accounted::take(census, &mut out.local_sites));
+        .then(|| {
+            [
+                provisional::Accounted::take(census, &mut out.local_sites),
+                Default::default(),
+            ]
+        });
+    let mut failed = None;
     for (index, doc) in docs.iter().enumerate() {
         if findings.ended() {
             break;
         }
-        *at = index;
         let (url, file) = doc;
-        let refused = census.refused;
+        census.refused_before = census.refused;
         OpenStage::Project(index + 1, docs.len()).report(options, census)?;
         census.css_sheet.next_doc();
         census.mode_css.clone_from(shared.control_mode_css);
@@ -430,7 +417,8 @@ fn project_each(
         let mut page_icons = None;
         let mut share_url_reader = false;
         let mut undrawn = BTreeSet::new();
-        let (mut page, route_proof, route_draws, own_selection, tx_doc) = runner
+        let classes = census.css_sheet.enabled;
+        let projected = runner
             .and_then(|mut runner| {
                 if !readers.is_empty() {
                     let bake = markup::row::Bake::prepare(plan, &runner, std::mem::take(readers))
@@ -602,7 +590,7 @@ fn project_each(
                             let facts = (
                                 region_tx::constant_derives(&projection_plan, &runner),
                                 tx_opt::has_reactive_each(&projection_plan),
-                                tx_opt::has_cold_interactive_handlers(&projection_plan),
+                                tx_opt::cold_interactive_handler(&projection_plan).is_some(),
                             );
                             split_facts.insert(arms.clone(), facts.clone());
                             facts
@@ -634,7 +622,6 @@ fn project_each(
                 share_url_reader = can_share_url_reader && live_page;
                 let share_views =
                     shared.client_shell && census.data_regions && shared.routes.len() > 1;
-                let classes = census.css_sheet.enabled;
                 census.css_sheet.enabled &= !(share_url_reader || share_views);
                 let turned = std::mem::take(&mut census.local_turn);
                 let mut page = projection::project_plan(
@@ -648,7 +635,6 @@ fn project_each(
                         turn_candidate && (development_view || activates && snapshot.is_none()),
                     ),
                 )?;
-                census.css_sheet.enabled = classes;
                 // The app's data exempted it from the checks of a page without a script.
                 if own.is_some_and(|own| !own.live) && !census.local_turn {
                     admission::admit_static(plan, map, app, census)?;
@@ -708,19 +694,31 @@ fn project_each(
                     d.message = format!("Authored notfound route: {}", d.message);
                 }
                 d
-            })?;
+            });
+        census.css_sheet.enabled = classes;
+        let (mut page, route_proof, route_draws, own_selection, tx_doc) = match projected {
+            Ok(projected) => projected,
+            Err(d) => {
+                // The other documents can have mistakes of their own.
+                findings.failed(&d, doc);
+                census.fail_document(&mut failed, d);
+                continue;
+            }
+        };
         let routed_paint = census.uniform.as_ref().is_some_and(|paint| paint.routed());
         if census.uniform.is_some()
             && !routed_paint
             && !page.uniform_paint
-            && census.refusals.is_empty()
+            && !census.refuses_document()
         {
             let mut finding = diagnostic::unsupported(
                 "The page has no visible fill for the Web Uniform trial",
                 "Include an eligible box in the page, or remove `renderer` from app.json",
             );
             finding.range = provenance::range(map, 0, app).ok();
-            return Err(finding);
+            findings.failed(&finding, doc);
+            census.fail_document(&mut failed, finding);
+            continue;
         }
         crate::finish_edit(projecting, "project route", || {
             json!({
@@ -807,7 +805,7 @@ fn project_each(
         if let Some(retry) = page.retry_masks().filter(|_| census.embed.is_none()) {
             out.mask_retries.insert(file.clone(), retry);
         }
-        findings.document(census, refused, whole, map, app, doc)?;
+        findings.document(census, whole, map, app, doc)?;
         // A live picker paints the base table while the saved choice loads.
         // A scriptless sibling keeps the language declared for its static text.
         let picker = !page.activation.is_empty() && commands::selected(plan).locale;
@@ -1011,19 +1009,27 @@ fn project_each(
         let mut html = html.into_bytes();
         html.extend_from_slice(paint_tail.as_bytes());
         out.files.insert(file.clone(), html);
-        if let Some(records) = &mut passed {
-            if census.refusals.is_empty() {
-                records.include(&provisional::Accounted::take(census, &mut out.local_sites));
-            }
+        if let Some([records, refused]) = &mut passed {
+            let own = provisional::Accounted::take(census, &mut out.local_sites);
+            let records = match census.refuses_document() {
+                true => refused,
+                false => records,
+            };
+            records.include(&own);
         }
         if drops && plan.nodes.len() > build_prepare::LARGE_PLAN {
             // The allocator would keep the most that each worker ever used.
             exact_op::memory::release();
         }
     }
-    if let Some(mut records) = passed {
+    // After the documents, any refusal counts.
+    census.refused_before = 0;
+    if let Some(d) = failed {
+        return Err(d);
+    }
+    if let Some([mut records, refused]) = passed {
         findings.save(&records);
-        records.include(&provisional::Accounted::take(census, &mut out.local_sites));
+        records.include(&refused);
         records.restore(census, &mut out.local_sites);
     }
     Ok(())
@@ -1230,6 +1236,7 @@ pub(crate) fn project_parallel(
 ) -> Result<(), Box<Diagnostic>> {
     // The first development document supplies the sites and inspector for every script.
     let first = usize::from(shared.options.development);
+    let mut failed = None;
     if first != 0 {
         let mut project_run = |docs, census: &mut census::Census| {
             let alone = Alone {
@@ -1239,9 +1246,14 @@ pub(crate) fn project_parallel(
             };
             project(shared, plan, census, docs, alone, out)
         };
-        project_run(&routes[..first], census)?;
+        if let Err(d) = project_run(&routes[..first], census) {
+            census.fail_document(&mut failed, d);
+        }
         if census.inspector.is_none() {
-            return project_run(&routes[first..], census);
+            if let Err(d) = project_run(&routes[first..], census) {
+                census.fail_document(&mut failed, d);
+            }
+            return failed.map_or(Ok(()), Err);
         }
     }
     let routes = &routes[first..];
@@ -1298,8 +1310,8 @@ pub(crate) fn project_parallel(
                         readers: &mut Default::default(),
                     };
                     let mut part = Out::default();
-                    project(shared, &plan, &mut census, docs, alone, &mut part)?;
-                    Ok((part, census.into_worker_delta()))
+                    let projected = project(shared, &plan, &mut census, docs, alone, &mut part);
+                    (projected, part, census.into_worker_delta())
                 };
                 let handle = worker.spawn_scoped(scope, run);
                 handle.expect("a route projection thread starts")
@@ -1308,17 +1320,19 @@ pub(crate) fn project_parallel(
         handles
             .into_iter()
             .map(|handle| handle.join().expect("a route projection thread panicked"))
-            .collect::<Vec<Result<_, Box<Diagnostic>>>>()
+            .collect::<Vec<_>>()
     });
     drop(worker_census);
     #[cfg(feature = "worker-counts")]
     census.jobs.record("project", results.len());
-    for (index, result) in results.into_iter().enumerate() {
-        let (part, delta) = result?;
+    for (index, (projected, part, delta)) in results.into_iter().enumerate() {
         census.merge_worker(delta, first + index * chunk);
         out.merge(part);
+        if let Err(d) = projected {
+            census.fail_document(&mut failed, d);
+        }
     }
-    Ok(())
+    failed.map_or(Ok(()), Err)
 }
 
 /// Before `pages` replace earlier ones. A page projected again can have no script left, as when the

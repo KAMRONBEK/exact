@@ -983,7 +983,7 @@ fn groups_can_change_role_or_come_from_the_editor() {
 fn an_unknown_role_keeps_the_rules_of_every_group() {
     let group = |role: &str| {
         let source = group_beside_a_radio(&format!(
-            "row role={role}:\n        button \"Open\" role=\"tab\""
+            "row role={role}:\n        button \"Open\" role=\"tab\" press=hear(\"menu\")"
         ));
         let script = select(&Plan::new(&source)).script.unwrap();
         (script.groups, rules(script))

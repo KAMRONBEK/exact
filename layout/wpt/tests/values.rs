@@ -443,7 +443,7 @@ fn basis_only(word: &str) -> bool {
 }
 
 pub fn expand_static(name: &str, value: &str) -> Result<Declarations, String> {
-    if name == "anchor-name" || value.starts_with("anchor-size(") {
+    if crate::anchors::handles(name, value) {
         return Ok(vec![(
             name.into(),
             crate::anchors::declaration(name, value)?,

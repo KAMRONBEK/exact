@@ -30,7 +30,9 @@ mod layout_step;
 mod media_session;
 mod midi;
 mod migration;
-pub(crate) use migration::{attribute_value_end, parsed_with_edits, shorten_optional_types};
+pub(crate) use migration::{
+    attribute_value_end, parsed_with_edits, parsed_with_edits_mode, shorten_optional_types,
+};
 mod names;
 mod on_block;
 pub use names::is_reserved;

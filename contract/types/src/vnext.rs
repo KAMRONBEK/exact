@@ -846,7 +846,11 @@ fn check_previews(file: &File, types: &Types, sink: &mut Sink) {
             sink.keep(infer(&opt.value, &scope, &types.shapes));
         }
         for prov in &p.provides {
-            sink.keep(infer(&prov.expr, &scope, &types.shapes));
+            if let Some(used) = contract_syntax::stores::preview_store(file, prov) {
+                crate::stores::check_call(file, &used, &scope, types, sink);
+            } else {
+                sink.keep(infer(&prov.expr, &scope, &types.shapes));
+            }
         }
         check_preview_nodes(&p.body, &scope, types, file, sink);
     }

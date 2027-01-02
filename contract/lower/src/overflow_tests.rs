@@ -16,12 +16,7 @@ fn computed() -> Expr {
     Expr::Ident("o".into(), Span::default())
 }
 fn choice(yes: &str, no: &str) -> Expr {
-    Expr::Ternary(
-        Box::new(computed()),
-        Box::new(lit(yes)),
-        Box::new(lit(no)),
-        Span::default(),
-    )
+    Expr::choice(computed(), lit(yes), lit(no), Span::default())
 }
 fn cases(rows: &[Attr], y: &str) -> Vec<(Option<String>, Option<String>)> {
     Overflow::of(rows, y)

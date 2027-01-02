@@ -231,12 +231,7 @@ fn bind_rotor(
     );
     attrs.push(Attr {
         name: attr.name,
-        value: Expr::Ternary(
-            Box::new(member),
-            Box::new(name.clone()),
-            Box::new(Expr::Str(String::new(), span)),
-            span,
-        ),
+        value: Expr::choice(member, name.clone(), Expr::Str(String::new(), span), span),
         written: false,
         span,
     });
@@ -547,10 +542,10 @@ pub(super) fn resolve_style_item(
                             (ra.value.clone(), ra.span)
                         } else {
                             (
-                                Expr::Ternary(
+                                Expr::choice(
                                     cond.clone(),
-                                    Box::new(ra.value.clone()),
-                                    Box::new(rb.value.clone()),
+                                    ra.value.clone(),
+                                    rb.value.clone(),
                                     *span,
                                 ),
                                 *span,
@@ -562,9 +557,9 @@ pub(super) fn resolve_style_item(
                             (ra.value.clone(), ra.span)
                         } else {
                             (
-                                Expr::Ternary(
+                                Expr::choice(
                                     cond.clone(),
-                                    Box::new(ra.value.clone()),
+                                    ra.value.clone(),
                                     fallback(),
                                     *span,
                                 ),
@@ -577,10 +572,10 @@ pub(super) fn resolve_style_item(
                             (rb.value.clone(), rb.span)
                         } else {
                             (
-                                Expr::Ternary(
+                                Expr::choice(
                                     cond.clone(),
                                     fallback(),
-                                    Box::new(rb.value.clone()),
+                                    rb.value.clone(),
                                     *span,
                                 ),
                                 rb.span,

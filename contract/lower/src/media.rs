@@ -148,12 +148,7 @@ pub(crate) fn audio_rows(
             rows.extend(sized());
             rows.extend(attrs.iter().filter(|a| a.name != "display").cloned());
             let on = shown.unwrap_or_else(|| Expr::Str("block".into(), span));
-            let display = Expr::Ternary(
-                Box::new(bound.clone()),
-                Box::new(on),
-                Box::new(Expr::Str("none".into(), span)),
-                span,
-            );
+            let display = Expr::choice(bound.clone(), on, Expr::Str("none".into(), span), span);
             rows.push(attr("display", display));
         }
     }

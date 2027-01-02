@@ -941,11 +941,11 @@ fn constant_arm_site(shell: &str, last: &str) -> String {
   view:
     svg viewBox="0 0 24 24":
       if true:
-        Dot(size=3)
-component Dot(size: number):
-  state ink = size > 2 ? "red" : "blue"
+        Dot()
+component Dot:
+  state inks = ["red", "blue"]
   view:
-    circle r=size fill=ink
+    circle r=3 fill=(first(inks) ?? "red")
 "#
     )
 }
@@ -1060,29 +1060,108 @@ component App:
     main:
       svg viewBox="0 0 24 24":
         if true:
-          Dot(size=3)
+          Dot()
       text top(nav).name
-component Dot(size: number):
-  state ink = size > 2 ? "red" : "blue"
+component Dot:
+  state inks = ["red", "blue"]
   view:
-    circle r=size fill=ink
+    circle r=3 fill=(first(inks) ?? "red")
 "#;
 
 #[test]
 fn check_tells_asset_errors_before_retry_even_outside_projection() {
     for (source, views) in [
-        (r#""assets/photo.png""#, 0),
-        (r#"`assets/${top(nav).name}.png`"#, 2),
+        // The second check comes to this image before the documents.
+        (r#""assets/photo.png""#, 2),
+        (r#"`assets/${top(nav).name}.png`"#, 4),
     ] {
         let image = format!(r#"image({source}, alt="Photo")"#);
         let site = TWO_PAGES.replace("text top(nav).name", &image);
         let (result, rows) = check_progress(&site, "1");
         assert_eq!(result["verdict"], "findings", "{result:#}");
         assert!(tells_first(&rows), "{rows:#?}");
-        assert_eq!(documents(&rows), 2 * views);
+        assert_eq!(documents(&rows), views);
         let told = rows.iter().filter(|r| r["finding"] == "web.input-invalid");
         assert_eq!(told.count(), result["findings"].as_array().unwrap().len());
     }
+}
+
+/// A site of 20 pages that answer a request each, where `marks` adds lines to some of them.
+fn pages_with(marks: &[(usize, &str)]) -> String {
+    let mut site = String::from(
+        "source count() -> number:\n  url \"https://api.example.com/count\"\nroutes nav:\n",
+    );
+    let mut view = String::new();
+    let mut pages = String::new();
+    for i in 0..20 {
+        let path = if i == 0 {
+            String::new()
+        } else {
+            format!("p{i}")
+        };
+        let word = if i == 0 { "if" } else { "elif" };
+        site += &format!("  p{i} \"/{path}\" render=build\n");
+        view += &format!("      {word} top(nav).name == \"p{i}\":\n        P{i}()\n");
+        pages += &format!(
+            r#"component P{i}:
+  state n = 0
+  resource total = count() as shape number else empty()
+  action note:
+    n = n + 1
+  view:
+    column:
+      text `Page {i} ${{n}} ${{total}}`
+      button "Note" press=note
+"#
+        );
+        for (_, mark) in marks.iter().filter(|(page, _)| *page == i) {
+            pages += &format!("      {mark}\n");
+        }
+    }
+    format!("{site}component App:\n  view:\n    main:\n{view}{pages}")
+}
+
+#[test]
+fn check_names_the_mistakes_of_every_page() {
+    const LABEL: &str = r#"text "x" aria-labelledby="alpha""#;
+    const INK: &str = "text \"omega\" color=`x${n}`";
+    const ALPHA: &str = r#"image("assets/alpha.png", alt="x")"#;
+    const OMEGA: &str = r#"image("assets/omega.png", alt="x")"#;
+    const LINK: &str = "a href=`javascript:${n}alpha`:\n        text \"x\"";
+    const CUT: &str = "column cut=note:\n        text \"omega\"";
+    let mut runs = Vec::new();
+    for (first, last) in [(LABEL, INK), (LINK, CUT), (CUT, LABEL), (ALPHA, OMEGA)] {
+        // Two pages of one worker, and two that four workers do not share.
+        for at in [(16, 17), (5, 18)] {
+            for jobs in ["1", "4"] {
+                runs.push((first, last, at, jobs));
+            }
+        }
+    }
+    let check = |(first, last, at, jobs): &(&str, &str, (usize, usize), &str)| {
+        let source = pages_with(&[(at.0, first), (at.1, last)]);
+        let args = ["check", "web", "--release", "--jobs", jobs, "--json"];
+        let (result, _) = web_progress(&source, &args);
+        assert_eq!(result["verdict"], "findings", "{result:#}");
+        let findings = result["findings"].as_array().unwrap();
+        // A finding names its mistake in the message or by its line.
+        let lines: Vec<_> = source.lines().collect();
+        let names = |name: &str| {
+            let named = findings.iter().filter(|finding| {
+                let line = finding["range"]["line"].as_u64().unwrap_or(0) as usize;
+                let mut own = lines[line.saturating_sub(1)..].iter().take(2);
+                finding.to_string().contains(name) || own.any(|line| line.contains(name))
+            });
+            named.count()
+        };
+        let both = (names("alpha"), names("omega"));
+        assert_eq!(both, (1, 1), "{first} {last} {at:?} {jobs}: {findings:#?}");
+    };
+    std::thread::scope(|scope| {
+        for runs in runs.chunks(4) {
+            scope.spawn(move || runs.iter().for_each(check));
+        }
+    });
 }
 
 #[test]

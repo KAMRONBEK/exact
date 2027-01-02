@@ -414,7 +414,7 @@ fn while_shown(text: Expr, visibility: A11yVisibility, span: Span) -> Expr {
 /// `cond ? then : otherwise`, where a missing text is empty.
 fn either(cond: Expr, then: Option<Expr>, otherwise: Option<Expr>, span: Span) -> Expr {
     let text = |t: Option<Expr>| Box::new(t.unwrap_or_else(|| Expr::Str(String::new(), span)));
-    Expr::Ternary(Box::new(cond), text(then), text(otherwise), span)
+    Expr::choice(cond, text(then), text(otherwise), span)
 }
 
 fn extract_when(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>, LowerError> {
@@ -452,10 +452,10 @@ fn extract_match(node: &mut Node, mode: &Extraction<'_>) -> Result<Option<Expr>,
     match (s, n) {
         (None, None) => Ok(None),
         (s, n) => Ok(Some(Expr::Match {
-            subject: Box::new(subject.clone()),
+            subject: contract_syntax::Part::new(subject.clone()),
             var: some.0.clone(),
-            some: Box::new(s.unwrap_or_else(|| Expr::Str(String::new(), *span))),
-            none: Box::new(n.unwrap_or_else(|| Expr::Str(String::new(), *span))),
+            some: contract_syntax::Part::new(s.unwrap_or_else(|| Expr::Str(String::new(), *span))),
+            none: contract_syntax::Part::new(n.unwrap_or_else(|| Expr::Str(String::new(), *span))),
             span: *span,
         })),
     }
@@ -714,12 +714,7 @@ pub(super) fn join_two(left: Expr, right: Expr, separator: &str, span: Span) -> 
             Expr::Let {
                 name: r_name,
                 value: Box::new(right),
-                body: Box::new(Expr::Ternary(
-                    Box::new(is_empty),
-                    Box::new(left),
-                    Box::new(joined),
-                    span,
-                )),
+                body: Box::new(Expr::choice(is_empty, left, joined, span)),
                 span,
             }
         }
@@ -743,12 +738,7 @@ pub(super) fn join_two(left: Expr, right: Expr, separator: &str, span: Span) -> 
             Expr::Let {
                 name: l_name,
                 value: Box::new(left),
-                body: Box::new(Expr::Ternary(
-                    Box::new(is_empty),
-                    Box::new(right),
-                    Box::new(joined),
-                    span,
-                )),
+                body: Box::new(Expr::choice(is_empty, right, joined, span)),
                 span,
             }
         }
@@ -778,15 +768,10 @@ pub(super) fn join_two(left: Expr, right: Expr, separator: &str, span: Span) -> 
                 ],
                 span,
             );
-            let inner = Expr::Ternary(
-                Box::new(l_empty),
-                Box::new(r_ref),
-                Box::new(Expr::Ternary(
-                    Box::new(r_empty),
-                    Box::new(l_ref),
-                    Box::new(joined),
-                    span,
-                )),
+            let inner = Expr::choice(
+                l_empty,
+                r_ref,
+                Expr::choice(r_empty, l_ref, joined, span),
                 span,
             );
             Expr::Let {

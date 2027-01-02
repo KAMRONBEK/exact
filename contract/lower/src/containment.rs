@@ -131,10 +131,10 @@ pub(crate) fn contain_intrinsic_height_wire(
 
 fn rewrite(e: &Expr, name: &str, span: Span) -> Result<Expr, LowerError> {
     match values::style_input(e) {
-        Expr::Ternary(cond, yes, no, s) => Ok(Expr::Ternary(
+        Expr::Ternary(cond, yes, no, s) => Ok(Expr::choice(
             cond.clone(),
-            Box::new(rewrite(yes, name, yes.span())?),
-            Box::new(rewrite(no, name, no.span())?),
+            rewrite(yes, name, yes.span())?,
+            rewrite(no, name, no.span())?,
             *s,
         )),
         Expr::Match {
@@ -146,8 +146,8 @@ fn rewrite(e: &Expr, name: &str, span: Span) -> Result<Expr, LowerError> {
         } => Ok(Expr::Match {
             subject: subject.clone(),
             var: var.clone(),
-            some: Box::new(rewrite(some, name, some.span())?),
-            none: Box::new(rewrite(none, name, none.span())?),
+            some: contract_syntax::Part::new(rewrite(some, name, some.span())?),
+            none: contract_syntax::Part::new(rewrite(none, name, none.span())?),
             span: *s,
         }),
         Expr::EnumMatch {

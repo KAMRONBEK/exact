@@ -1402,12 +1402,7 @@ impl crate::Lowerer<'_> {
             }
             Some(to) => {
                 let empty = Expr::Binary(BinOp::Eq, Box::new(to.clone()), Box::new(word("")), span);
-                Expr::Ternary(
-                    Box::new(empty),
-                    Box::new(word("inherit")),
-                    Box::new(word("LinkText")),
-                    span,
-                )
+                Expr::choice(empty, word("inherit"), word("LinkText"), span)
             }
         })
     }

@@ -16,7 +16,7 @@ Without `keep`, `on failed(e)` receives a `Failure` with `code`, `message` and `
 | `refused` | Exact did not allow the request, or the answer was too large. In the second case the server has answered |
 | `error`, or a server's refusal string | Inspect the message and the server's records; this alone does not prove a write was undone |
 
-Use `keep` when repeating the write could buy or charge twice. With `keep`, connection failures and timeouts cause retries, rather than calling `on failed`. The handler receives a definite refusal, `storage` when the first record cannot be saved, `offline` when the sending time ends without a possible delivery, or `closed` when closing proves that nothing happened. A refusal of a repeat reaches it only after closing confirms that result. A lost operation stays visible through `operation`, rather than calling the handler.
+Use `keep` when repeating the write could buy or charge twice. With `keep`, connection failures and timeouts cause retries, rather than calling `on failed`. The handler receives a definite refusal, `storage` when the first record cannot be saved, `offline` when the sending time ends without a possible delivery, or `closed` when closing proves that nothing happened. A refusal of a repeat reaches it only after closing confirms that result. A lost operation stays visible through `operation`, rather than calling the handler. The server may have made its change, so the resources that `refreshes` names are asked again.
 
 ## Keep a purchase
 

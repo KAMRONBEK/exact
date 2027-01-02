@@ -744,3 +744,59 @@ component Entry:
     .unwrap();
     assert_eq!(split.encode(), flat.encode());
 }
+
+#[test]
+fn formatting_and_migrating_members_keeps_the_owners_store_and_imported_style() {
+    let app = App::new();
+    let root = app.write("app.contract", "store Desk:\n  state draft = \"\"\n  action edit(value: string):\n    draft = value\ncomponent App:\n  store desk = Desk()\n  members \"./part.contract\"\n  view:\n    button desk.draft press=reset\n");
+    app.write("styles.contract", "style Card:\n  padding=12\n");
+    let style = "use Card from \"./styles.contract\"\ncomponent Note:\n  view:\n    text \"Note\" style=[Card]\n";
+    for (start, call) in [
+        ("", "desk.edit(\"a\")"),
+        (style, "desk.edit(\"b\")"),
+        (style, "let value = 1"),
+    ] {
+        let source = format!(
+            "{start}members App:\n  state names: string[] = []\n  action reset:\n    {call}  \n"
+        );
+        let part = app.write("part.contract", &source);
+        let before = contract::compile_path(&root).unwrap().encode();
+        let mut session = contract::CompileSession::new();
+        for canonical in [false, true] {
+            let formatted =
+                contract::format_source_at(&part, &source, canonical, |_| Ok(())).unwrap();
+            assert!(formatted.contains(call));
+            app.write("part.contract", &formatted);
+            assert_eq!(contract::compile_path(&root).unwrap().encode(), before);
+        }
+        let legacy = source.replace("string[]", "list<string>");
+        let after = session.migrate_path_source(&part, &legacy).unwrap();
+        assert!(after.contains("names: string[]"));
+        app.write("part.contract", &after);
+        assert_eq!(contract::compile_path(&root).unwrap().encode(), before);
+    }
+}
+
+/// The `app.contract` beside a members file can be missing or belong to another app.
+#[test]
+fn a_members_file_keeps_its_own_error_if_app_contract_is_not_its_owner() {
+    let app = App::new();
+    app.write("main.contract", "store Desk:\n  action edit(value: string):\n    let same = value\ncomponent App:\n  store desk = Desk()\n  members \"./part.contract\"\n  view:\n    text \"x\"\n");
+    let source = "members App:\n  action reset:\n    desk.edit(\"a\")\n";
+    let part = app.write("part.contract", source);
+    for entry in [None, Some("component App:\n  view:\n    text missing(\n")] {
+        if let Some(entry) = entry {
+            app.write("app.contract", entry);
+        }
+        for canonical in [false, true] {
+            let error =
+                contract::format_source_at(&part, source, canonical, |_| Ok(())).unwrap_err();
+            let file = error.file.as_ref().and_then(|f| f.file_name()?.to_str());
+            assert_eq!(
+                (&*error.id, file),
+                ("syntax-expected-statement", Some("part.contract")),
+                "{entry:?}"
+            );
+        }
+    }
+}

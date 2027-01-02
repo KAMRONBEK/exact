@@ -113,6 +113,15 @@ pub(super) enum Text {
     Marked = 4,
     /// The folder for the save of a game.
     Folder = 5,
+    /// The place in a game that the next model goes to.
+    #[cfg(feature = "surface-models")]
+    Place = 6,
+    /// A converted model, with the number of its request in place of the time.
+    #[cfg(feature = "surface-models")]
+    Model = 7,
+    /// Empties the place, with the same number.
+    #[cfg(feature = "surface-models")]
+    NoModel = 8,
 }
 #[derive(Clone, Copy)]
 pub(super) enum Told {
@@ -123,6 +132,8 @@ pub(super) enum Told {
     Caret = 4,
     #[cfg(feature = "test-receipts")]
     Report = 5,
+    #[cfg(feature = "surface-models")]
+    Model = 6,
 }
 
 /// When to ask for the next frame.

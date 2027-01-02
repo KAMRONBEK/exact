@@ -167,6 +167,8 @@ pub(crate) struct Census {
     pub refusals: BTreeMap<RefusalKey, exact_diag::Diagnostic>,
     /// How often this thread refused something, also what `refusals` already has.
     pub(crate) refused: usize,
+    /// What `refused` was when the projection came to this document.
+    pub(crate) refused_before: usize,
     pub(crate) findings: Arc<crate::provisional::Findings>,
     pub native: bool,
     pub fragment_mode: Option<String>,
@@ -535,6 +537,7 @@ impl Census {
         self.emitted_handlers += other.emitted_handlers;
         self.route_selectors.extend(other.route_selectors);
         self.image_requests.extend(other.image_requests);
+        self.refused += other.refusals.len();
         for (k, d) in other.refusals {
             self.refusals.entry(k).or_insert(d);
         }
@@ -583,6 +586,29 @@ impl Census {
             shadow_edit: Some(ShadowEdit::default()),
             edit_scripts: Some(Default::default()),
             ..Self::default()
+        }
+    }
+
+    /// Whether this document was refused. What an earlier one lacks says nothing about it.
+    pub(crate) fn refuses_document(&self) -> bool {
+        self.refused != self.refused_before
+    }
+
+    /// Notes the error that ended a document. The caller returns the first of them in `failed`.
+    pub(crate) fn fail_document(
+        &mut self,
+        failed: &mut Option<Box<exact_diag::Diagnostic>>,
+        d: Box<exact_diag::Diagnostic>,
+    ) {
+        let place = |d: &exact_diag::Diagnostic| {
+            let at = d.range.as_ref().map(|at| (at.file.clone(), at.start));
+            format!("document {at:?}")
+        };
+        match failed {
+            None => *failed = Some(d),
+            // A mistake that the documents share fails each of them.
+            Some(first) if first.message == d.message && place(first) == place(&d) => {}
+            Some(_) => self.record_refusal(place(&d), *d),
         }
     }
 

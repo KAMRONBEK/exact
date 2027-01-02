@@ -3,6 +3,9 @@ use crate::diagnostic::Refused;
 use exact_engine_api::{Calls as _, Engine as _, Reply};
 use std::{cell::Cell, rc::Rc, time::Instant};
 
+#[path = "start_value_tests.rs"]
+mod starts;
+
 const SCRIPT: &[u8] = include_bytes!("../../apps/web-fixture/data/app.ts");
 
 #[derive(Clone, Default)]
@@ -176,6 +179,7 @@ fn baked_guard_browser_publications() {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| temp.path().to_owned());
     crate::derive_chain_tests::publish_conditions(&out.join("conditions"));
+    starts::publish(&out.join("starts"));
     let out = out.join("guards");
     for (mode, development) in [("release", false), ("development", true)] {
         let app = temp.path().join(mode);

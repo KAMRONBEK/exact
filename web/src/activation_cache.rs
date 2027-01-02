@@ -13,7 +13,7 @@ use crate::census::{Census, Records};
 use crate::plan::{Facts, Plan};
 use crate::projection::{styles::LayoutDefaults, Page};
 use std::cell::Cell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 use std::ops::Range;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 
@@ -136,6 +136,8 @@ struct Bounded {
 pub(crate) struct ActivationCache {
     /// `None` while a worker computes the script.
     entries: HashMap<ActivationInput, Option<Arc<ActivationOutput>>>,
+    /// The scripts that cannot be printed. Whoever tried has recorded why.
+    refused: HashSet<ActivationInput>,
     /// The limits of a check, which keeps no document that could hold the scripts as well.
     bounded: Option<Bounded>,
     #[cfg(test)]
@@ -341,6 +343,12 @@ impl ActivationCache {
             return crate::resource::script(plan, page, census);
         };
         let key = Self::key(plan, page, census);
+        if cache.lock().refused.contains(&key) {
+            census.taken_scripts.last = Weak::new();
+            census.refused += 1;
+            return Ok(());
+        }
+        let refused = census.refused;
         let mut claim = match cache.output(key) {
             Ok(output) => {
                 apply_output(plan, page, census, &output);
@@ -364,8 +372,11 @@ impl ActivationCache {
         let printed = crate::resource::script(plan, page, census);
         let own = std::mem::replace(&mut census.emitted, emitted);
         include(&mut census.emitted, &own);
+        if printed.is_err() || census.refused != refused {
+            cache.lock().refused.insert(claim.key.clone());
+        }
         printed?;
-        if census.refusals.is_empty() {
+        if census.refused == refused {
             claim.output = Some(ActivationOutput {
                 activation: Arc::clone(&page.activation),
                 activation_view: page.activation_view.clone(),

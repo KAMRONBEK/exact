@@ -356,10 +356,10 @@ pub(crate) fn over(value: Expr, under: &Expr) -> Expr {
             body: Box::new(over(*body, under)),
             span,
         },
-        Expr::Ternary(c, a, b, span) => Expr::Ternary(
+        Expr::Ternary(c, a, b, span) => Expr::choice(
             c,
-            Box::new(over(*a, under)),
-            Box::new(over(*b, under)),
+            over(a.into_inner(), under),
+            over(b.into_inner(), under),
             span,
         ),
         Expr::Match {
@@ -371,8 +371,8 @@ pub(crate) fn over(value: Expr, under: &Expr) -> Expr {
         } => Expr::Match {
             subject,
             var,
-            some: Box::new(over(*some, under)),
-            none: Box::new(over(*none, under)),
+            some: contract_syntax::Part::new(over(some.into_inner(), under)),
+            none: contract_syntax::Part::new(over(none.into_inner(), under)),
             span,
         },
         other => other,
@@ -420,7 +420,7 @@ fn cases(
     match value {
         Expr::None(_) => true,
         Expr::Ternary(c, a, b, _) => {
-            let not = Expr::Unary(contract_syntax::UnOp::Not, c.clone(), span);
+            let not = Expr::Unary(contract_syntax::UnOp::Not, c.clone().into(), span);
             cases(a, Some(and(&condition, (**c).clone())), span, out)
                 && cases(b, Some(and(&condition, not)), span, out)
         }
@@ -452,12 +452,7 @@ pub(crate) fn choose(
         let Some(condition) = condition else {
             return Ok(value);
         };
-        return Ok(Expr::Ternary(
-            Box::new(condition),
-            Box::new(value),
-            Box::new(under),
-            span,
-        ));
+        return Ok(Expr::choice(condition, value, under, span));
     }
     let mut chosen = Vec::new();
     if !cases(&value, condition, span, &mut chosen) {
@@ -471,7 +466,7 @@ pub(crate) fn choose(
         .into_iter()
         .rev()
         .fold(under, |rest, (c, v)| match c {
-            Some(c) => Expr::Ternary(Box::new(c), Box::new(v), Box::new(rest), span),
+            Some(c) => Expr::choice(c, v, rest, span),
             None => v,
         }))
 }

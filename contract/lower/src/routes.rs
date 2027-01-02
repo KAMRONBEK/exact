@@ -6,16 +6,18 @@ use contract_types::routes::{PathPart, Reservation, ANDROID_DETENTS};
 
 #[derive(Default)]
 pub(super) struct PathChoice<'a> {
-    prefixes: Vec<(&'a Expr, String)>,
+    /// Each choice whose tail is shared, from the last one up, its condition and its prefix.
+    prefixes: Vec<(&'a Expr, &'a Expr, String)>,
     last: Vec<PathPart<'a>>,
     reservations: Vec<Reservation>,
 }
 
 impl PathChoice<'_> {
-    pub(super) fn starts_at(&self, test: &Expr) -> bool {
+    /// By the choice and not by its condition, which several choices of a chain can share.
+    pub(super) fn starts_at(&self, choice: &Expr) -> bool {
         self.prefixes
             .last()
-            .is_some_and(|(first, _)| std::ptr::eq(*first, test))
+            .is_some_and(|(first, ..)| std::ptr::eq(*first, choice))
     }
 }
 
@@ -128,12 +130,7 @@ fn route_dispatch_expr(entry_var: &str, pairs: &[(String, Expr)], span: Span) ->
             Box::new(Expr::Str(route.clone(), span)),
             span,
         );
-        expr = Expr::Ternary(
-            Box::new(cond),
-            Box::new(value.clone()),
-            Box::new(expr),
-            span,
-        );
+        expr = Expr::choice(cond, value.clone(), expr, span);
     }
     Some(expr)
 }
@@ -717,14 +714,14 @@ impl Lowerer<'_> {
             let Expr::Ternary(test, yes, no, _) = e else {
                 break;
             };
-            arms.push((test.as_ref(), yes));
+            arms.push((e, test.as_ref(), yes));
             e = no;
         }
         let Some(mut choice) = self.unguarded_path(e, scope) else {
             return PathChoice::default();
         };
         let tail = &choice.last[1..];
-        for (test, path) in arms.into_iter().rev() {
+        for (at, test, path) in arms.into_iter().rev() {
             let Some(mut parts) = self.unguarded_path(path, scope) else {
                 break;
             };
@@ -743,7 +740,7 @@ impl Lowerer<'_> {
             {
                 break;
             }
-            choice.prefixes.push((test, std::mem::take(prefix)));
+            choice.prefixes.push((at, test, std::mem::take(prefix)));
         }
         choice
     }
@@ -764,7 +761,7 @@ impl Lowerer<'_> {
             asm.str(self.b.str(prefix));
         } else {
             let end = asm.label();
-            for (test, text) in choice.prefixes.iter().rev() {
+            for (_, test, text) in choice.prefixes.iter().rev() {
                 crate::expr::compile(self, asm, test, scope, locals)?;
                 let next = asm.label();
                 asm.jump_if_false(next)

@@ -98,15 +98,16 @@ class AccountWindows: NSObject {
     for id in windows.keys.sorted() {
       guard let shown = windows[id], let window = shown.window else { continue }
       let mount = exact_account_origin_window_mount(origin, id)
-      if mount == shown.mount {
-        if mount != 0 { window.page?.take() }
-        continue
+      if mount != shown.mount {
+        windows[id]?.mount = mount
+        if mount != 0 { windows[id]?.opened = true }
+        window.replace(
+          at: shown.url, with: mount == 0 ? nil : exact_account_origin_window_view(origin, id),
+          pictures: host?.entries.showPictures)
+      } else if mount != 0 {
+        window.page?.take()
       }
-      windows[id]?.mount = mount
-      if mount != 0 { windows[id]?.opened = true }
-      window.replace(
-        at: shown.url, with: mount == 0 ? nil : exact_account_origin_window_view(origin, id),
-        pictures: host?.entries.showPictures)
+      if mount != 0 { scheduleAccountStreamFrame(window.page) }
     }
   }
 
@@ -129,3 +130,5 @@ class AccountWindows: NSObject {
     if let origin { exact_account_origin_finish(origin, 3000) }
   }
 }
+
+@MainActor private func scheduleAccountStreamFrame<T>(_ view: @autoclosure () -> T?) {}

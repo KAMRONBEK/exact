@@ -14,7 +14,7 @@ impl Lowerer<'_> {
         {
             return Ok(children);
         }
-        if self.cx.named_host == Some("tvos") {
+        if self.cx.refusing_host() == Some("tvos") {
             return err(
                 "lower-collection-template",
                 "tvOS cannot show a virtualized list with a fixed view. Use a root canvas with text and buttons in rows or columns.",

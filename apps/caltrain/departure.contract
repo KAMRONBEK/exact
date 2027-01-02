@@ -1,0 +1,9 @@
+type Departure = {
+  id: string,
+  train: number,
+  service: string,
+  headsign: string,
+  at: number,
+}
+
+fn countdownText(at: number, now: number) -> string = max(0, -floor(-((at - now) / 60000))).toString()

@@ -367,14 +367,22 @@ impl Server {
         let Some(path) = path else {
             return Some(hole.candidates);
         };
+        // A store contributes qualified names to the scope. A local binding
+        // shadows its alias, including when the binding itself has fields.
         let mut parts = path.split('.');
-        let receiver = parts.next()?;
-        let mut ty = hole
-            .in_scope
-            .iter()
-            .find(|(n, _)| n == receiver)?
-            .1
-            .as_str();
+        let alias = parts.next()?;
+        let lookup = |name: &str| hole.in_scope.iter().find(|(n, _)| n == name);
+        let mut ty = if let Some((_, ty)) = lookup(alias) {
+            ty.as_str()
+        } else if let Some(member) = parts.next() {
+            lookup(&format!("{alias}.{member}"))?.1.as_str()
+        } else {
+            let names = hole.in_scope.iter().filter_map(|(name, _)| {
+                let (receiver, member) = name.split_once('.')?;
+                (receiver == alias && !member.contains('.')).then(|| member.to_owned())
+            });
+            return Some(names.collect());
+        };
         let graph = self
             .compiler
             .editor_symbols_json(root, None)

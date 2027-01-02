@@ -436,6 +436,7 @@ fn prepare_inner(
         });
     }
     page_motion::admit(&mut plan, standalone)?;
+    let fix = "Check the web settings in app.json and the referenced files under assets/";
     let mut collected = assets::collect(
         &plan,
         app,
@@ -446,9 +447,10 @@ fn prepare_inner(
         faces,
         resolve,
     )
-    .map_err(input_error(
-        "Check the web settings in app.json and the referenced files under assets/",
-    ))?;
+    .map_err(input_error(fix))?;
+    for (name, why) in &collected.refused {
+        census.record_refusal(format!("asset:{name}"), *input_error(fix)(why.clone()));
+    }
     if standalone && collected.reads > 0 {
         let icons = admitted.check_files(app, "web");
         icons.map_err(input_error("Correct the icon or `assets` in app.json"))?;
@@ -1290,7 +1292,7 @@ fn prepare_inner(
         head::settle_hidden(&plan, census);
     }
     if standalone && !census.image_requests.is_empty() {
-        assets::image_paths::check(&plan, routed, &files, census);
+        assets::image_paths::check(&plan, routed, &files, &collected.refused, census);
     }
     if census.refusals.is_empty() {
         census.finish(&plan, base_live || census.local_turn, &routes, map, app)?;

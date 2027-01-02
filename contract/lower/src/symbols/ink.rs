@@ -62,10 +62,10 @@ pub(crate) fn symbol_ink(
                 at,
             );
             out.push(Attr {
-                value: Expr::Ternary(
-                    Box::new(is_symbol),
-                    Box::new(Expr::Str("currentcolor".into(), at)),
-                    Box::new(tint.value.clone()),
+                value: Expr::choice(
+                    is_symbol,
+                    Expr::Str("currentcolor".into(), at),
+                    tint.value.clone(),
                     at,
                 ),
                 ..tint.clone()

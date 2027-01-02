@@ -218,11 +218,13 @@ fn only_its_owner_reads_an_inner_store() {
 #[test]
 fn a_refused_place_names_the_member_and_the_store_line() {
     let app = |members: &str, shown: &str, row: &str| {
-        refused(&format!("{SOURCES}store Desk:\n{members}\ncomponent App:\n  state open = true\n  view:\n    column:\n{shown}\ncomponent Row:\n  store desk = Desk()\n  view:\n    {row}\n"))
+        format!("{SOURCES}store Desk:\n{members}\ncomponent App:\n  state open = true\n  view:\n    column:\n{shown}\ncomponent Row:\n  store desk = Desk()\n  view:\n    {row}\n")
     };
     let read = "  resource order = load(1) as shape string else empty()\n";
     let task = "  state n = 0\n  action tick:\n    n = n + 1\n  task beat mount:\n    every(1s, tick, wait=idle)\n";
     let row = "      for n in [1, 2] key=n:\n        Row()\n";
+    let keyed = app(task, "      Row() key=open\n", "text \"x\"");
+    assert_eq!(contract::compile(&keyed).unwrap().timers.len(), 1);
     for (members, shown, id, member) in [
         (
             "  state draft = \"\" persist\n",
@@ -250,7 +252,7 @@ fn a_refused_place_names_the_member_and_the_store_line() {
         ),
         (task, row, "syntax-child-request-place", "desk.beat"),
     ] {
-        let error = app(members, shown, "text \"x\"");
+        let error = refused(&app(members, shown, "text \"x\""));
         assert_eq!(error.id, id, "{error}");
         let line = format!("`{member}` comes from the line `store desk = Desk(…)` in `Row`.");
         assert!(error.message.contains(&line), "{error}");
@@ -301,7 +303,6 @@ fn a_refusal_names_the_owner_among_two_with_one_alias() {
         (own, "row", state, "desk.order"),
         (own, "screen", state, "desk.order"),
         (task, "row", place, "desk.beat"),
-        (task, "screen", place, "desk.beat"),
         (
             "  derive open = top(nav).name\n",
             "child",
@@ -761,20 +762,249 @@ fn a_state_that_starts_from_a_request_names_the_store_line() {
     assert!(error.message.contains(line), "{error}");
 }
 
-/// A schedule that no owner can make right is refused in a store that nobody owns.
 #[test]
-fn the_schedules_of_a_store_without_an_owner_are_checked() {
+fn schedules_are_checked_once_even_when_nobody_uses_the_owner() {
+    let app = "component App:\n  view:\n    text \"x\"\n";
+    let tasks =
+        |task: &str| format!("  state n = 0\n  action tick:\n    n = n + 1\n  task beat {task}\n");
+    for valid in ["key=n:\n    change(tick)", "mount:\n    every(frame, tick)"] {
+        contract::compile(&format!("{app}\nstore Clock:\n{}", tasks(valid))).unwrap();
+    }
     for (task, id) in [
         ("mount:\n    change(tick)", "lower-change-task"),
         ("mount:\n    every(0, tick)", "lower-timer-interval"),
         ("mount:\n    after(1.5, tick)", "lower-timer-interval"),
     ] {
-        let store = |task: &str| {
-            format!("component App:\n  view:\n    text \"x\"\n\nstore Desk:\n  state n = 0\n  action tick:\n    n = n + 1\n  task beat {task}\n")
+        let tasks = tasks(task);
+        let store = format!("store Clock:\n{tasks}");
+        let owner = "component Panel:\n  store clock = Clock()\n  view:\n    text \"x\"\n";
+        for (source, lines) in [
+            (format!("{app}\n{store}"), 0),
+            (format!("{app}\n{owner}\n{store}"), 1),
+            (format!("component App:\n  store a = Clock()\n  store b = Clock()\n  view:\n    text \"x\"\n\n{store}"), 2),
+            (format!("{app}\ncomponent Panel:\n{tasks}  view:\n    text \"x\"\n"), 0),
+        ] {
+            let root = Folder::app(&[("app.contract", &source)]);
+            let errors = contract::compile_path_all(&root, false).err().expect(&source);
+            assert_eq!(errors.len(), 1, "{errors:?}");
+            let e = &errors[0];
+            assert_eq!((&*e.id, e.related.len()), (id, lines), "{e}");
+        }
+    }
+}
+
+#[test]
+fn a_bad_refresh_argument_in_a_nested_store_names_its_owner() {
+    let source = format!("{SOURCES}store Inner(order: string):\n  mutation sent as shape string refreshes order\n\nstore Desk:\n  store inner = Inner(\"a\")\n\ncomponent App:\n  store desk = Desk()\n  view:\n    text \"x\"\n");
+    let root = Folder::app(&[("app.contract", &source)]);
+    let error = contract::compile_path(&root).unwrap_err();
+    assert_eq!(error.id, "type-refreshes-not-resource", "{error}");
+    assert_eq!(error.related.len(), 1, "{error}");
+    assert_eq!(
+        error.related[0].note,
+        "`store desk = Desk(…)` puts this store into `App`"
+    );
+}
+
+#[test]
+fn the_second_source_takes_the_store_argument_just_like_the_first() {
+    let app = |store: bool| {
+        let resource = "  resource order = load(1) as shape string else load(n)\n";
+        let (desk, members, read) = if store {
+            (
+                format!("store Desk(n: number):\n{resource}\n"),
+                "  store desk = Desk(selected)\n",
+                "desk.order",
+            )
+        } else {
+            (String::new(), resource, "order")
         };
-        let error = refused(&store(task));
-        assert_eq!((&*error.id, error.related.len()), (id, 0), "{error}");
-        contract::compile(&store("key=n:\n    change(tick)")).unwrap();
-        contract::compile(&store("mount:\n    every(frame, tick)")).unwrap();
+        let members = members.replace("load(n)", "load(selected)");
+        format!("{SOURCES}{desk}component App:\n  state selected = 7\n  state n = 2\n{members}  view:\n    text {read}\n")
+    };
+    same(&app(true), &app(false), &[("desk.", "")]);
+}
+
+#[test]
+fn a_preview_gives_a_store_to_its_reader() {
+    let app = "store Desk(first: string):\n  state draft = first\n  action clear:\n    draft = \"\"\ncomponent App:\n  store desk = Desk(\"Live\")\n  provide:\n    desk\n  view:\n    Reader()\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    button desk.draft press=desk.clear\n";
+    let preview = "\npreview \"Draft\":\n  provide:\n    desk = Desk(\"Sample\")\n  Reader()\n";
+    let source = format!("{app}{preview}");
+    let entry = Folder::app(&[("app.contract", &source)]);
+    let report = contract::verify_previews_path_json(&entry, None, None).unwrap();
+    assert_eq!(report["ok"], true, "{report}");
+    assert!(
+        report["previews"][0]["a11y_tree"]
+            .to_string()
+            .contains("Sample"),
+        "{report}"
+    );
+    assert_eq!(
+        contract::compile_path(&entry).unwrap().encode(),
+        contract::compile(app).unwrap().encode()
+    );
+    let mut session = contract::CompileSession::new();
+    session
+        .compile_dev_preview(&entry, "macos", "Draft")
+        .unwrap();
+    let bad = source.replace("Desk(\"Sample\")", "Desk(7)");
+    let report = contract::verify_previews_path_json(&entry, None, Some(&bad)).unwrap();
+    assert_eq!(report["ok"], false, "{report}");
+    assert_eq!(
+        contract::compile(&bad).unwrap_err().id,
+        "type-store-argument"
+    );
+    let missing = source.replace("Desk(\"Sample\")", "Desk()");
+    assert_eq!(
+        contract::compile(&missing).unwrap_err().id,
+        "syntax-store-arguments"
+    );
+}
+
+/// The app compiles, because these two rules are checked against the instance of the preview.
+#[test]
+fn a_preview_is_refused_for_a_store_argument_that_breaks_a_where_or_a_refresh() {
+    let bounded = "store Desk(first: number where 0..10):\n  state count = first\ncomponent App:\n  store desk = Desk(1)\n  provide:\n    desk\n  view:\n    Reader()\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    text `${desk.count}`\npreview \"P\":\n  provide:\n    desk = Desk(11)\n  Reader()\n";
+    let refreshed = format!("{SOURCES}store Desk(list: string):\n  mutation sent as shape string refreshes list\n  action pay:\n    send sent = save(1)\ncomponent App:\n  resource list = load(1) as shape string else empty()\n  store desk = Desk(list)\n  provide:\n    desk\n  view:\n    Reader()\ncomponent Reader:\n  inject:\n    desk: Desk\n  view:\n    button \"Pay\" press=desk.pay\npreview \"P\":\n  provide:\n    desk = Desk(\"a\")\n  Reader()\n");
+    for (source, argument, id) in [
+        (bounded, "Desk(11)", "type-refinement-violated"),
+        (&refreshed, "Desk(\"a\")", "type-refreshes-not-resource"),
+    ] {
+        contract::compile(source).unwrap();
+        let line = source.lines().position(|l| l.contains(argument)).unwrap() + 1;
+        let entry = Folder::app(&[("app.contract", source)]);
+        let report = contract::verify_previews_path_json(&entry, None, None).unwrap();
+        let found = &report["previews"][0]["diagnostics"];
+        assert_eq!(found.as_array().unwrap().len(), 1, "{report}");
+        assert_eq!(
+            (found[0]["id"].as_str(), found[0]["line"].as_u64()),
+            (Some(id), Some(line as u64))
+        );
+        let errors = contract::CompileSession::new()
+            .compile_dev_preview(&entry, "macos", "P")
+            .err()
+            .unwrap();
+        assert_eq!((&*errors[0].id, errors[0].span.line as usize), (id, line));
+    }
+}
+
+#[test]
+fn a_preview_uses_the_imported_store_and_the_apps_design() {
+    let app = r#"use Desk as Orders, Reader from "./orders.contract"
+component App:
+  view:
+    text "Page"
+preview "Sample":
+  provide:
+    desk = Orders()
+  Reader()
+"#;
+    let orders = r#"store Desk:
+  derive paper = "var(--paper)"
+component Reader:
+  inject:
+    desk: Desk
+  view:
+    text desk.paper
+"#;
+    let entry = Folder::app(&[
+        ("app.contract", app),
+        ("orders.contract", orders),
+        ("app.forma", "forma t\n\ntheme\n  paper = #cccccc\n"),
+    ]);
+    let report = contract::verify_previews_path_json(&entry, None, None).unwrap();
+    assert_eq!(
+        report["previews"][0]["a11y_tree"][0]["label"], "paper",
+        "{report}"
+    );
+}
+
+/// Every preview of a file with a store under `provide:` has the values that the app gives to
+/// names such as `dial` and `share`, whether or not the preview itself gives the store.
+#[test]
+fn a_preview_with_a_store_reads_dials_shares_and_tokens_as_the_app_does() {
+    let app = r#"store Desk(tone: string):
+  derive paper = tone
+  derive hue = dial("hue")
+  mutation sent as shape string
+  action pass:
+    send sent = share(url="https://a.example")
+component App:
+  store desk = Desk("var(--ink)")
+  provide:
+    desk
+  view:
+    column:
+      Reader()
+      Plain()
+component Reader:
+  inject:
+    desk: Desk
+  view:
+    column:
+      text `${desk.paper} ${desk.hue} ${dial("hue")}` color=desk.paper
+      button "Share" press=desk.pass
+component Plain:
+  mutation sent as shape string
+  action pass:
+    send sent = share(url="https://a.example")
+  view:
+    button `${dial("hue")}` press=pass
+preview "Reader":
+  provide:
+    desk = Desk("var(--paper)")
+  Reader()
+preview "Owner":
+  App()
+preview "Plain":
+  Plain()
+"#;
+    let design =
+        "forma t\n\ndials\n  hue: number = 295  in 0..360  step=1  runtime\n\ntheme\n  ink = oklch(0.2 0.1 hue)\n  paper = #cccccc\n";
+    let entry = Folder::app(&[("app.contract", app), ("app.forma", design)]);
+    let report = contract::verify_previews_path_json(&entry, None, None).unwrap();
+    let shown: Vec<_> = (report["previews"].as_array().unwrap().iter())
+        .map(|p| (p["a11y_tree"][0]["label"].as_str(), &p["diagnostics"]))
+        .collect();
+    let none = serde_json::json!([]);
+    assert_eq!(
+        shown,
+        [
+            (Some("paper 295 295"), &none),
+            (Some("ink 295 295"), &none),
+            (Some("295"), &none)
+        ]
+    );
+    for name in ["Reader", "Owner", "Plain"] {
+        let built = contract::CompileSession::new()
+            .compile_dev_preview(&entry, "macos", name)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let contract::PortCompiled::Ordinary(plan, _) = built else {
+            panic!("a preview is one plan");
+        };
+        let plan = format!("{plan:?}");
+        let token = ["var(--ink", "var(--paper"].map(|t| plan.contains(t));
+        assert_eq!(token, [false; 2], "{name}");
+    }
+}
+
+#[test]
+fn a_guard_keeps_the_types_of_the_root_states() {
+    let app = |store: bool| {
+        let (declaration, member, prefix) = if store {
+            (
+                "store Desk:\n  state count: number where 0..10 = 1\n",
+                "store desk = Desk()",
+                "desk.",
+            )
+        } else {
+            ("", "state count: number where 0..10 = 1", "")
+        };
+        format!("routes nav:\n  home \"/\" Home\n  far \"/far\" Home\n    when {prefix}count > 0 else redirect home\n{declaration}component App:\n  {member}\n  state name: string where !isEmpty = \"ok\"\n  view:\n    main:\n      outlet\ncomponent Home:\n  view:\n    text \"Hi\"\n")
+    };
+    same(&app(true), &app(false), &[("desk.", "")]);
+    for source in [app(false), app(true)] {
+        let invalid = source.replace("0..10 = 1", "0..10 = 11");
+        assert_eq!(refused(&invalid).id, "type-refinement-violated");
     }
 }

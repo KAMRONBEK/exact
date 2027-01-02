@@ -282,8 +282,10 @@ pub(super) fn inline_element(
         let then = ctx.in_arm(tag, 0, super::Gate::Panel, |ctx| {
             inline_children(children, 0, subst, ctx)
         });
+        let mut arm = panel_arm(tag, then, span);
+        reuse_lists(&mut arm[0], ctx.checked);
         ctx.checked = outer;
-        panel_arm(tag, then, span)
+        arm
     } else {
         let in_element = std::mem::replace(&mut ctx.in_element, true);
         let children = inline_children(children, 0, subst, ctx);
@@ -344,7 +346,7 @@ fn element_attrs(attrs: &[Attr], check_panel: bool, subst: &mut Subst<'_, Expr>)
             }
             // `none` alone has no type. The size that it clears gives it one.
             let (cleared, own) = (Box::new(value), Box::new(subst_expr(own, subst)));
-            value = Expr::Ternary(Box::new(Expr::Bool(true, a.span)), cleared, own, a.span);
+            value = Expr::choice(Expr::Bool(true, a.span), cleared, own, a.span);
         }
         if a.name == "popover" {
             made.popover = true;
@@ -416,18 +418,65 @@ fn push_element(
             .map(|e| map_positional(tag, e, |e| subst_expr(e, subst)))
             .collect()
     };
-    let children = match ctx.checked.and_then(|view| view.first()) {
-        Some(Node::Element { children: old, .. }) if same_children(&children, old) => old.clone(),
-        _ => children.into(),
-    };
     out.push(Node::Element {
         tag: tag.to_owned(),
         positional,
         attrs: made.attrs,
-        children,
+        children: children.into(),
         span,
         instance: ctx.instance,
     });
+}
+
+/// Let `node` hold the lists of its equal in the checked view, which `checked` starts with. A list
+/// that still differs keeps all lists above it apart, so this is done for each kind of node.
+pub(super) fn reuse_lists(node: &mut Node, checked: Option<&[Node]>) {
+    let Some(old) = checked.and_then(<[Node]>::first) else {
+        return;
+    };
+    let reuse = |list: &mut Nodes, old: &Nodes| {
+        if same_children(list, old) {
+            list.clone_from(old);
+        }
+    };
+    match (node, old) {
+        (Node::Element { children: a, .. }, Node::Element { children: b, .. })
+        | (Node::Use { children: a, .. }, Node::Use { children: b, .. })
+        | (Node::Each { body: a, .. }, Node::Each { body: b, .. })
+        | (Node::Let { body: a, .. }, Node::Let { body: b, .. })
+        | (Node::WithStyle { body: a, .. }, Node::WithStyle { body: b, .. })
+        | (Node::Section { body: a, .. }, Node::Section { body: b, .. }) => reuse(a, b),
+        (
+            Node::When {
+                then, otherwise, ..
+            },
+            Node::When {
+                then: old,
+                otherwise: old_otherwise,
+                ..
+            },
+        ) => {
+            reuse(then, old);
+            reuse(otherwise, old_otherwise);
+        }
+        (
+            Node::Match { some, none, .. },
+            Node::Match {
+                some: old,
+                none: old_none,
+                ..
+            },
+        ) => {
+            reuse(&mut some.1, &old.1);
+            reuse(none, old_none);
+        }
+        (Node::MatchArms { arms, .. }, Node::MatchArms { arms: old, .. }) => {
+            for (arm, old) in arms.iter_mut().zip(old) {
+                reuse(&mut arm.body, &old.body);
+            }
+        }
+        _ => {}
+    }
 }
 
 /// Compare one level only. A child list below this one has already been compared, so a

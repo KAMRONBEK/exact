@@ -125,11 +125,14 @@ impl Lowerer<'_> {
         size: Option<&Attr>,
         at: Span,
     ) -> Result<(), LowerError> {
+        if self.cx.every_arm {
+            return Ok(());
+        }
         let target = self.cx.named_host.or(self.cx.shortcut_platform);
         if let Some(host) = target.filter(|host| !matches!(*host, "ios" | "macos")) {
             return refuse(
                 at,
-                format!("`{host}` has no native segmented control. Target iOS or macOS"),
+                format!("`{host}` has no native segmented control. Put the row under `if page.platform == \"ios\" || page.platform == \"macos\":`, with `page` from `exactPage()`"),
             );
         }
         if self.cx.drawn_controls {
@@ -270,7 +273,7 @@ impl Lowerer<'_> {
                 return refuse(node.span(), "put the radio buttons directly in the row");
             };
             let span = *span;
-            if target == Some("ios")
+            if matches!(target, None | Some("ios"))
                 && tag == "box"
                 && face.is_empty()
                 && literal(attrs, "position") == Some("absolute")

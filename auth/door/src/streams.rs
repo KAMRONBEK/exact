@@ -94,12 +94,79 @@ pub enum ActorRead {
     End,
 }
 
+/// A compiled stream keeps the ticket of its resource until it ends.
+#[cfg(feature = "compiled-streams")]
+pub enum CompiledRead {
+    Open { lossless: bool },
+    Value(u64, Vec<u8>),
+    Table(u64, exact_engine_api::SharedBytes),
+    Bytes(u64, exact_engine_api::SharedBytes),
+    Failed(exact_engine_api::CallFailure),
+    End,
+}
+
+#[cfg(feature = "compiled-streams")]
+impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: crate::Windows>
+    AccountDoor<'_, B, D, W>
+{
+    /// Includes steps that waited for another holder of the credential lease.
+    pub fn stale_compiled_reads(&self) -> u64 {
+        self.stale_compiled
+    }
+
+    pub fn compiled_read(&mut self, cap: &DoorCapability, step: CompiledRead) -> Verdict {
+        self.deliver_step(cap, Delivery::Compiled(step))
+    }
+}
+
 pub(crate) enum Delivery {
+    #[cfg(feature = "compiled-streams")]
+    Compiled(CompiledRead),
     Reply(Reply),
     #[cfg(feature = "account-modules")]
     Module(u64, exact_plan::Value),
     #[cfg(feature = "account-actor")]
     Read(ActorRead, Box<dyn FnOnce(bool)>),
+}
+
+impl<B: LeasedBackend + 'static, D: StoreDirectory + 'static, W: crate::Windows>
+    AccountDoor<'_, B, D, W>
+{
+    pub(crate) fn deliver_step(&mut self, capability: &DoorCapability, reply: Delivery) -> Verdict {
+        // A lease can become available between samples, before the scheduled pump.
+        if cfg!(any(
+            feature = "account-modules",
+            feature = "account-actor",
+            feature = "compiled-streams"
+        )) && !self.replies.is_empty()
+        {
+            self.pump();
+        } else {
+            self.follow();
+        }
+        if self.contended {
+            self.replies.push((capability.clone(), reply));
+            return Verdict::Queued;
+        }
+        let verdict = self.hand_delivery(capability, reply);
+        self.pump();
+        verdict
+    }
+
+    pub(crate) fn hand_delivery(
+        &mut self,
+        capability: &DoorCapability,
+        reply: Delivery,
+    ) -> Verdict {
+        #[cfg(feature = "compiled-streams")]
+        let compiled = matches!(reply, Delivery::Compiled(_));
+        let verdict = self.try_delivery(capability, reply);
+        #[cfg(feature = "compiled-streams")]
+        if compiled && verdict == Verdict::StaleGeneration {
+            self.stale_compiled += 1;
+        }
+        verdict
+    }
 }
 
 impl Delivery {
@@ -115,6 +182,38 @@ impl Delivery {
             return engine.deliver(&cap.inner, retired);
         }
         match self {
+            #[cfg(feature = "compiled-streams")]
+            Self::Compiled(step) => {
+                use exact_engine_api::{CallFailure, CallFailureKind};
+                let ticket = &cap.inner;
+                let verdict = match step {
+                    CompiledRead::Open { lossless } => engine.open_stream_read(ticket, lossless),
+                    CompiledRead::Value(sequence, value) => {
+                        engine.publish_stream_value_bytes(ticket, sequence, &value)
+                    }
+                    CompiledRead::Table(sequence, table) => {
+                        engine.publish_stream_table(ticket, sequence, &table)
+                    }
+                    CompiledRead::Bytes(sequence, bytes) => {
+                        engine.publish_stream_bytes(ticket, sequence, &bytes)
+                    }
+                    CompiledRead::Failed(failure) => {
+                        return engine.deliver(ticket, Reply::Called(Err(failure)))
+                    }
+                    CompiledRead::End => return engine.finish_actor_read(ticket),
+                };
+                let reason = match verdict {
+                    Verdict::AppRefused => "This call cannot receive a stream. Return one value.",
+                    Verdict::CommitRefused => {
+                        "The stream value was refused. Check the resource shape."
+                    }
+                    _ => return verdict,
+                };
+                engine.deliver(
+                    ticket,
+                    Reply::Called(Err(CallFailure::new(CallFailureKind::Unavailable, reason))),
+                )
+            }
             #[cfg(feature = "account-modules")]
             Self::Module(sequence, value) => {
                 engine.publish_module_value(&cap.inner, sequence, value)

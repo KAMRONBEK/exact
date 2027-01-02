@@ -1062,3 +1062,54 @@ fn a_height_that_is_not_definite_breaks_a_column_that_it_shrinks() {
         assert_eq!(width, units(95));
     }
 }
+
+/// The rows of a grid at its maximum height shrink around a wrapping column only if that holds a
+/// box, which can be positioned. Chromium's heights; Firefox's are the same around an empty one.
+#[test]
+fn an_empty_wrapping_column_shrinks_no_row() {
+    let mut wrapping = column();
+    wrapping.flex_wrap = FlexWrap::Wrap;
+    let mut grid = style(Display::Grid);
+    grid.grid.columns = vec![GridTrackSize::Auto; 2];
+    grid.max_size[1] = px(6.);
+    let mut clips = style(Display::Block);
+    clips.overflow = [Overflow::Hidden; 2];
+    let mut positioned = style(Display::Block);
+    positioned.position = Position::Absolute;
+    let high = node(sized(px(5.), px(20.)), vec![]);
+    for nested in [false, true] {
+        let page = |inside: &[BoxStyle]| {
+            let inside = inside.iter().map(|s| node(s.clone(), vec![])).collect();
+            let mut item = node(wrapping.clone(), inside);
+            if nested {
+                item = node(flex(FlexDirection::Row), vec![item]);
+            }
+            let beside = node(clips.clone(), vec![high.clone()]);
+            node(
+                style(Display::Block),
+                vec![node(grid.clone(), vec![beside, item])],
+            )
+        };
+        // The boxes are the page, the grid, the one beside, its content, the item.
+        let at = 4 + usize::from(nested);
+        let height = |inside: &[BoxStyle], edits: &[Edit]| {
+            let after = turns(&in_width(320), &page(inside), edits, Lay::Edited).0;
+            after.last().unwrap()[2].2.height
+        };
+        for shown in [style(Display::Block), positioned.clone()] {
+            assert_eq!(height(&[], &[]), units(20));
+            assert_eq!(height(&[style(Display::None)], &[]), units(20));
+            assert_eq!(height(core::slice::from_ref(&shown), &[]), units(6));
+            let (add, remove) = (Edit::Add(at, shown.clone()), Edit::Remove(at + 1));
+            assert_fresh(page(&[]), &[add, remove]);
+            let turns = [style(Display::None), shown.clone()].map(|s| Edit::Style(at + 1, s));
+            assert_fresh(page(&[shown.clone()]), &turns);
+            let moves = [Edit::Move(at + 1, 0, 0), Edit::Move(at + 1, at, 0)];
+            assert_fresh(page(&[shown.clone()]), &moves);
+            let hidden = page(&[style(Display::None), shown]);
+            let turns =
+                [style(Display::None), style(Display::Block)].map(|s| Edit::Style(at + 2, s));
+            assert_fresh(hidden, &turns);
+        }
+    }
+}

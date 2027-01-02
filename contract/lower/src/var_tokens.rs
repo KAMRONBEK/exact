@@ -360,11 +360,11 @@ fn mentions(e: &Expr, at: &impl Fn(Span) -> bool) -> bool {
         Expr::Ternary(_, l, r, _)
         | Expr::Match {
             some: l, none: r, ..
-        }
+        } => mentions(l, at) || mentions(r, at),
+        Expr::Binary(contract_syntax::BinOp::Add, l, r, _)
         | Expr::Let {
             value: l, body: r, ..
         } => mentions(l, at) || mentions(r, at),
-        Expr::Binary(contract_syntax::BinOp::Add, l, r, _) => mentions(l, at) || mentions(r, at),
         Expr::EnumMatch { arms, .. } => arms.iter().any(|arm| mentions(&arm.body, at)),
         Expr::Typed(inner, ..) => mentions(inner, at),
         _ => false,

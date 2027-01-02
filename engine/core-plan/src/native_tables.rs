@@ -1203,6 +1203,15 @@ fn allows_route(
     })
 }
 
+/// Whether `arm` stands on a route's screen: in a loop over a stack of visits.
+#[cfg(not(exact_core_no_std))]
+pub fn on_screen(plan: &Plan, arm: exact_plan::ArmsId) -> bool {
+    use crate::code::{route_loop, RouteLoop};
+    let region = |arm| plan.arm(arm).region;
+    core::iter::successors(Some(arm), |&arm| plan.region(region(arm)).arm)
+        .any(|arm| route_loop(plan, region(arm).0) == Some(RouteLoop::Stack))
+}
+
 /// The routes among `of` whose visits can show this keyed page. The compiler inlines navigation
 /// attributes at each call, so the enclosing arms include the guards at that call. The list is
 /// empty for a page outside a loop over a stack.

@@ -677,7 +677,7 @@ The phases come in this order. `inputs` and `select` run inside `admit`, and `ap
 | `rewrite` | Changes the view for `chrome`, `a11y-merge` or a `var(--token)` that a component passes on. |
 | `admit` | Decides which components share one body. |
 | `inputs` | Checks the values that each call passes. |
-| `select` | Leaves out the shared bodies and reuses unchanged children of elements from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
+| `select` | Leaves out the shared bodies and reuses unchanged children from the checked view. In a pass with `"places":0`, branches share one copy of `children` where they can. One with `"places":1` gives every place its own copy, for the plan. |
 | `lower` | Writes the plan. |
 | `warnings` | Looks for warnings in the full view. `kept` is how many nodes of the last `select` stay in memory for the compile after `prune`. It is 0 when there are more than 16,384. |
 | `apart` | Copies the calls that share a warning about an argument, so that each place gets its own. |
@@ -727,9 +727,20 @@ The first pair of `web_views` lines measures the release projection. If it passe
 
 Each `finding` gives the error ID and message. Look for `file` and `line` when the error has a source location. A page error also names the first `page` that reported it. A width the publisher cannot compute can appear before it checks any page. The `exact dev web` command above writes the same records when you set `EXACT_FRAMING_CENSUS=progress`.
 
-These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
+One run names the mistakes of every page, whatever `--jobs` is, and every missing image. Each page is checked even if an earlier one has an error. An error that stops a page hides the later errors of that page until you fix it.
+
+These errors are provisional. A second check can clear an error that depends on state inside a constant condition such as `if true`, for example a colour that reads the first item of a list in state. The `web_recheck` phase starts with the pages that had errors and stops if one still fails. When the second check passes, the terminal clears the notice and the ending record has `"cleared":1`. Use the command's final result to tell whether the app passed.
 
 In most apps the check keeps no pages, so `bytes` on its `web_views` line is small however many pages there are. The publisher counts the bytes of the documents at this step. A script shared by several routes can still be waiting to be split into modules, outside those documents. The check keeps its pages if the app uses server-driven screens. In a release it also keeps them if the build splits a page or a client shell into regions or modules, or if a page can start its script at the first input. The `web_publish` line follows that check, after the build releases the full plan and its source locations. Here `nodes` counts the final plan and `kept` counts the view nodes in parsed files saved for the next edit, at most 16,384.
+
+`rss_mib` includes pages that the compiler has freed but the allocator still holds. A phase can start with a high reading and need little of that memory. For plans over 16,384 nodes, `exact check web` and the build ask the allocator on macOS and Linux with glibc to return unused pages before the publisher starts work. To see when the process sets a new high, follow `peak_rss_mib`.
+
+```sh
+EXACT_FRAMING_CENSUS=progress exact check web 2> progress.txt
+grep -E '"(phase|ended)":' progress.txt | grep -oE '"(phase|ended)":"[a-z_]+"|"peak_rss_mib":[0-9]+' | paste - -
+```
+
+Each row has the start or the end of a phase and the peak so far. If the peak is the same at both ends of `apart`, an earlier phase set it.
 
 Compare `live_bytes` with `footprint_bytes` on that line. The first counts memory the allocator still has in use across the process. The second is the physical footprint on macOS, or the process's share of resident and swapped pages on Linux. A large gap can include freed space on pages that still hold live data. These fields appear only where the host supplies both measurements. If memory grows after this line, look at `web_prepare`, `web_views`, `web_regions`, `web_documents` and `web_assets` to see which step is running.
 

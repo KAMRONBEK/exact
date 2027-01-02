@@ -29,7 +29,7 @@ pub(crate) fn check(
 
     // 1. Validate base types for every declared refinement (`type-refinement-type`).
     for r in refinements {
-        if let Some(ty) = target_ty(file, types, &r.target) {
+        if let Some(ty) = target_ty(file, types, &expanded.root, &r.target) {
             if !kind_matches_ty(&r.kind, &ty) {
                 sink.push(TypeError::new(
                     "type-refinement-type",
@@ -151,10 +151,18 @@ fn kind_matches_ty(kind: &RefinementKind, ty: &Ty) -> bool {
     }
 }
 
-fn target_ty(file: &File, types: &Types, target: &RefinementTarget) -> Option<Ty> {
+fn target_ty(
+    file: &File,
+    types: &Types,
+    root: &Component,
+    target: &RefinementTarget,
+) -> Option<Ty> {
     // The component or the store of this name, with its types.
     let declared = |name: &str| {
-        let components = file.components.iter().zip(&types.components);
+        // The router and other synthesized slots are in the expanded root.
+        let components = std::iter::once(root)
+            .chain(file.components.iter().skip(1))
+            .zip(&types.components);
         let mut all = components.chain(file.stores().iter().zip(&types.stores));
         all.find(|(c, _)| c.name == name)
     };
@@ -439,7 +447,7 @@ impl<'a> Checker<'a, '_> {
         }
 
         // Check state initializers (using props + previously declared states) and seed states.
-        for (i, st) in c.states.iter().enumerate() {
+        for st in &c.states {
             self.check_expr(&st.expr, &env, scope, Some(c));
             let target = RefinementTarget::State {
                 component: c.name.clone(),
@@ -449,7 +457,7 @@ impl<'a> Checker<'a, '_> {
                 self.verify_expr(&st.expr, r, &env, scope);
                 VarFact::from_kind(&r.kind)
             } else {
-                VarFact::from_ty(ct.slots.get(i).unwrap_or(&Ty::Unit))
+                VarFact::from_ty(scope.lookup(&st.name).map_or(&Ty::Unit, |(_, ty)| ty))
             };
             env.remove(&st.name);
             self.states.insert(st.name.clone(), base);

@@ -53,7 +53,7 @@ pub(crate) fn implied<'s>(
                 let no = class_bare(no, span, style);
                 match (&yes, &no) {
                     (Expr::Bool(a, _), Expr::Bool(b, _)) if a == b => yes,
-                    _ => Expr::Ternary(cond.clone(), Box::new(yes), Box::new(no), span),
+                    _ => Expr::choice(cond.clone(), yes, no, span),
                 }
             }
             _ => Expr::Bool(true, span),

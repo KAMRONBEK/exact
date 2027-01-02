@@ -16,6 +16,7 @@ doctest = false
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(exact_no_system_spacing)', 'cfg(exact_wall_clock)', 'cfg(exact_native_measure)', 'cfg(exact_tier2_text)', 'cfg(exact_page)', 'cfg(exact_account_display)', 'cfg(exact_bundle_version)', 'cfg(exact_root_settings)'] }
 
 [features]
+compiled-streams = ["exact-engine-origin/app-modules"]
 account-modules = ["exact-engine-origin/app-modules"]
 account-actor = ["exact-engine-origin/app-modules"]
 stream-retirement = ["exact-engine-origin/event-streams"]

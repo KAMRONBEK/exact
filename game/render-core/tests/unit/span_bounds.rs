@@ -27,7 +27,7 @@ fn list(size: u32, seed: bool) -> List {
 
 fn check(size: u32, seed: bool) -> Result<(), String> {
     let list = list(size, seed);
-    let spans = list.spans(&(0..u64::MAX));
+    let spans = list.spans(&(0..u64::MAX), true);
     if spans.iter().map(|(a, b)| b - a).sum::<u32>() != size {
         return Err("full batch lost entries".into());
     }
@@ -46,7 +46,7 @@ fn check(size: u32, seed: bool) -> Result<(), String> {
         size as u64..u64::MAX,
     ] {
         let got: Vec<_> = list
-            .spans(&keys)
+            .spans(&keys, true)
             .into_iter()
             .flat_map(|(a, b)| a..b)
             .collect();
@@ -122,4 +122,27 @@ fn seeded_full_chunk_search_is_refused() {
 #[test]
 fn a_release_list_fits_in_32_bytes() {
     assert!(size_of::<List>() <= 32);
+}
+
+#[test]
+fn one_draw_per_contiguous_run_of_a_batch() {
+    let mut list = list(5 * CHUNK, false);
+    let all = 0..u64::MAX;
+    assert_eq!(list.spans(&all, true), [(0, 5 * CHUNK)]);
+    assert_eq!(list.spans(&all, false).len(), 5);
+    // Leave a hole in the second chunk and exchange two physical slots.
+    // The last two records of the first chunk share a key.
+    list.chunks[1].entries.pop();
+    list.chunks[2].id = 4;
+    list.chunks[4].id = 2;
+    let keys = 255..1026;
+    assert_eq!(
+        list.spans(&keys, true),
+        [
+            (CHUNK - 2, 2 * CHUNK - 1),
+            (4 * CHUNK, 5 * CHUNK),
+            (3 * CHUNK, 4 * CHUNK),
+            (2 * CHUNK, 2 * CHUNK + 4),
+        ]
+    );
 }

@@ -43,13 +43,7 @@ impl Parser<'_> {
             self.next();
             if self.at_ident("state") {
                 self.next();
-                let (name, _) = self.ident()?;
-                if self.at_punct(".") || self.at_punct("[") {
-                    return self.err(
-                        "syntax-property-name",
-                        "a property names a state or a derive by its bare name; fields are stage 2",
-                    );
-                }
+                let name = self.property_slot()?;
                 let test = if self.eat_punct("==") {
                     if self.at_ident("old") || self.at_ident("not") {
                         if !after {
@@ -128,7 +122,7 @@ impl Parser<'_> {
                     self.expect_word("writes")?;
                     let mut names = Vec::new();
                     while !self.property_line_end() {
-                        names.push(self.ident()?.0);
+                        names.push(self.property_slot()?);
                     }
                     PropertyForm::OnlyWrites(names)
                 }
@@ -153,6 +147,20 @@ impl Parser<'_> {
         };
         self.newline()?;
         Ok(PropertyLine { span, form })
+    }
+
+    // The app resolves a single dot as a store member. Fields and indices
+    // cannot name slots in a property.
+    fn property_slot(&mut self) -> R<String> {
+        let (mut name, _) = self.ident()?;
+        if self.eat_punct(".") {
+            name.push('.');
+            name.push_str(&self.ident()?.0);
+        }
+        if self.at_punct(".") || self.at_punct("[") {
+            return self.err("syntax-property-name", "Name a state or derive, such as `count` or `desk.count`. To check a field or list item, give it a derive.");
+        }
+        Ok(name)
     }
 
     fn property_line_end(&self) -> bool {

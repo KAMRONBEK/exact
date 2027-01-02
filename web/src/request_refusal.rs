@@ -6,7 +6,40 @@ use exact_plan::{BindingsId, ResourcesId};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-const PAGE: &str = "<!doctype html><title>Server error</title><h1>This route cannot be served</h1>";
+fn page(lang: Option<&str>, status: u16) -> String {
+    let tag = lang.unwrap_or("en");
+    let language = tag
+        .split('-')
+        .next()
+        .unwrap_or_default()
+        .to_ascii_lowercase();
+    let text = match language.as_str() {
+        "fr" => "Page indisponible",
+        "es" => "Página no disponible",
+        "de" => "Seite nicht verfügbar",
+        "it" => "Pagina non disponibile",
+        "pt" => "Página indisponível",
+        "ja" => "ページを表示できません",
+        "zh" => "页面暂时无法显示",
+        "ko" => "페이지를 표시할 수 없습니다",
+        "ar" => "الصفحة غير متاحة",
+        "ur" => "صفحہ دستیاب نہیں ہے",
+        "he" => "הדף אינו זמין",
+        "ru" => "Страница недоступна",
+        "hi" => "पेज उपलब्ध नहीं है",
+        "en" => "This route cannot be served",
+        _ => return page(None, status),
+    };
+    let tag = crate::sanitize::escape(tag);
+    let dir = if matches!(language.as_str(), "ar" | "ur" | "he") {
+        r#" dir="rtl""#
+    } else {
+        ""
+    };
+    format!(
+        r#"<!doctype html><html lang="{tag}"{dir}><meta charset="utf-8"><title>{status}</title><h1>{text}</h1>"#
+    )
+}
 
 #[derive(Clone, Debug)]
 pub(super) struct Refusal {
@@ -18,7 +51,8 @@ pub(super) struct Refusal {
 #[derive(Clone, Debug)]
 pub(super) struct Cause {
     code: String,
-    /// The part of the plan: `node:3` or `binding:7`, as the census names it, or `resource:item`.
+    /// The part of the plan: `node:3`, `handler:3` or `binding:7`, as the census names it, or
+    /// `resource:item`.
     site: String,
 }
 
@@ -70,6 +104,11 @@ type Place = (usize, usize, usize);
 /// no sources, so the build computes it.
 #[derive(Default, Serialize, Deserialize)]
 pub(super) struct Places {
+    #[serde(skip)]
+    pub(super) external: Option<(std::path::PathBuf, String)>,
+    #[serde(skip)]
+    loaded: std::sync::OnceLock<Option<Box<Places>>>,
+    root: Option<String>,
     files: Vec<String>,
     nodes: Vec<Option<Place>>,
     bindings: Vec<Option<Place>>,
@@ -82,6 +121,7 @@ impl Places {
         let Some((map, app)) = plan.places else {
             return places;
         };
+        places.root = map.root_component_name().map(str::to_owned);
         let mut ranges = NodeRanges::new(map);
         places.bindings = vec![None; plan.bindings.len()];
         for (site, node) in plan.nodes.iter().enumerate() {
@@ -122,7 +162,7 @@ impl Places {
             *rows.get(index)?
         };
         let (file, line, column) = match kind {
-            "node" => row(&self.nodes),
+            "node" | "handler" => row(&self.nodes),
             "binding" => row(&self.bindings),
             "resource" => self.resources.get(id).copied(),
             _ => None,
@@ -130,17 +170,73 @@ impl Places {
         Some(format!("{}:{line}:{column}", self.files.get(file)?))
     }
 
-    /// Gives a refused answer its page and its log line. The line has the pattern of the route and
-    /// not its address. It has the reason only if the build knew it, because a later one can quote
-    /// the request.
-    pub fn explain(&self, answer: &mut Answer, pattern: &str, prepared: bool) {
+    fn location(&self, site: &str) -> Option<String> {
+        if let Some((path, pin)) = &self.external {
+            return match self
+                .loaded
+                .get_or_init(|| super::archive::read_places(path, pin).map(Box::new))
+            {
+                Some(places) => places.location(site),
+                None => Some("source locations unavailable".into()),
+            };
+        }
+        let root = self.root.as_ref();
+        self.find(site)
+            .or_else(|| root.map(|name| format!("component {name}")))
+    }
+
+    pub fn explain(
+        &self,
+        answer: &mut Answer,
+        pattern: &str,
+        prepared: bool,
+        lang: Option<&str>,
+        elapsed_ms: u128,
+    ) {
         let Some(cause) = answer.cause.take() else {
             return;
         };
-        let why = answer.refusal.clone().filter(|_| prepared);
-        let parts = [self.find(&cause.site), Some(cause.code), why];
-        let parts: Vec<_> = parts.into_iter().flatten().collect();
-        answer.html = PAGE.into();
-        answer.log = Some(format!("Cannot serve {pattern}: {}", parts.join(": ")));
+        let mut parts = Vec::new();
+        let gateway = matches!(answer.status, 502 | 504);
+        if gateway {
+            parts.push(format!("{} in {elapsed_ms} ms", answer.status));
+            if let Some(name) = cause.site.strip_prefix("resource:") {
+                parts.push(format!("resource {name}"));
+            }
+        }
+        parts.extend(self.location(&cause.site));
+        if !gateway {
+            parts.push(cause.code);
+        }
+        // Only preparation and fixed gateway messages are independent of request data.
+        if prepared || gateway {
+            parts.extend(answer.refusal.clone());
+        }
+        answer.html = page(lang, answer.status);
+        let line = format!("Cannot serve {pattern}: {}", parts.join(": "));
+        answer.log = Some(line.replace(['\r', '\n'], " "));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::page;
+
+    #[test]
+    fn every_language_has_a_page_of_its_own() {
+        let english = page(None, 502);
+        let mut pages = vec![english.clone()];
+        for language in [
+            "fr", "es", "de", "it", "pt", "ja", "zh", "ko", "ar", "ur", "he", "ru", "hi",
+        ] {
+            let html = page(Some(&format!("{language}-X")), 502);
+            assert!(html.contains(&format!(r#"lang="{language}-X""#)), "{html}");
+            let rtl = ["ar", "ur", "he"].contains(&language);
+            assert_eq!(html.contains(r#" dir="rtl""#), rtl, "{html}");
+            let text = html.split("<h1>").nth(1).unwrap().to_owned();
+            assert!(!pages.iter().any(|page| page.ends_with(&text)), "{html}");
+            pages.push(html);
+        }
+        assert_eq!(page(Some("tlh"), 502), english);
     }
 }

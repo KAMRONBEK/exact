@@ -163,7 +163,7 @@ fn compile_path_lowered(
     // what parsed, and the refusals lead what they report (`Refused::join`).
     let mut refused = sources::Refused::default();
     let (loaded, mut sources) =
-        sources::load_partial_with_sources(cx, path, src, &app_root, &mut refused);
+        sources::load_partial_with_sources(cx, path, src, &app_root, &mut refused, None);
     if let PathMode::Check(checked) = &mut mode {
         if let Some(edits) = &mut cx.signatures {
             edits.capture(&sources);
@@ -606,7 +606,7 @@ fn compile_file_lowered_with_holes<'a>(
         if designs {
             apart.to_mut().names.vnext_mut().expand_all_calls = true;
         }
-        let result = loop {
+        let mut result = loop {
             let result = once(&apart);
             let at = needs_calls_apart(&result).filter(|_| shared.excess().is_none());
             let Some(at) = at else {
@@ -618,12 +618,13 @@ fn compile_file_lowered_with_holes<'a>(
             return Err(vec![crate::budget::refusal(excess)]);
         }
         // No errors means that the build stopped where the design server asked.
-        match *result {
-            Err(all) if !all.is_empty() => Err(all),
-            done => Ok(done),
+        match result.as_mut() {
+            Err(all) if !all.is_empty() => Err(std::mem::take(all)),
+            _ => Ok(result),
         }
     };
-    or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?
+    let result = or_keyed(file, compile).map_err(|all| crate::design_faults::first(file, all))?;
+    *result
 }
 
 fn has_keyed_call(file: &File) -> bool {
@@ -830,6 +831,7 @@ fn compile_file_as_shared<'a>(
     let mut lower_options = LowerOptions {
         shortcut_platform: platform,
         named_host,
+        every_arm: cx.selected.is_some(),
         hostless: cx.hostless,
         android_target: host == Some("android"),
         ios_target: host == Some("ios"),
@@ -851,6 +853,10 @@ fn compile_file_as_shared<'a>(
     let shared = checked.expanded.shared_calls().clone();
     let result = match analysis {
         Ok(_) => {
+            let schedules = contract_lower::declared_schedules(file);
+            if !schedules.is_empty() {
+                return Err(each(schedules));
+            }
             let phase = progress::phase("evaluate", || []);
             vnext::eval_asserts(&checked)?;
             crate::assert_scenarios::eval_scenarios(&checked)?;
@@ -916,9 +922,7 @@ fn compile_file_as_shared<'a>(
                 }
                 // A component nothing uses is not lowered; its literal values
                 // are checked as the lint checks them (LLP 1156.005 D3).
-                let mut unused =
-                    contract_lower::lint_unused_with_views(file, Some(&declared_views));
-                unused.extend(contract_lower::unowned_schedules(file));
+                let unused = contract_lower::lint_unused_with_views(file, Some(&declared_views));
                 match unused.is_empty() {
                     true => Ok(built),
                     false => Err(each(unused)),

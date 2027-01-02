@@ -94,10 +94,10 @@ fn needs_type_lowercase(value: &Expr) -> bool {
 fn canonical_type_expr(value: &Expr) -> Option<Expr> {
     match value {
         Expr::Str(kind, span) => Some(Expr::Str(kind.to_ascii_lowercase(), *span)),
-        Expr::Ternary(cond, yes, no, span) => Some(Expr::Ternary(
+        Expr::Ternary(cond, yes, no, span) => Some(Expr::choice(
             cond.clone(),
-            Box::new(canonical_type_expr(yes)?),
-            Box::new(canonical_type_expr(no)?),
+            canonical_type_expr(yes)?,
+            canonical_type_expr(no)?,
             *span,
         )),
         Expr::Let {

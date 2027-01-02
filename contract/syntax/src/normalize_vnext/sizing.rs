@@ -532,15 +532,10 @@ fn choose(by: &Expr, values: &[Expr], first: usize, span: Span) -> Expr {
     let (low, high) = values.split_at(half);
     let middle = first + half;
     let below = Expr::Number(middle as f64, span);
-    Expr::Ternary(
-        Box::new(Expr::Binary(
-            BinOp::Lt,
-            Box::new(by.clone()),
-            Box::new(below),
-            span,
-        )),
-        Box::new(choose(by, low, first, span)),
-        Box::new(choose(by, high, middle, span)),
+    Expr::choice(
+        Expr::Binary(BinOp::Lt, Box::new(by.clone()), Box::new(below), span),
+        choose(by, low, first, span),
+        choose(by, high, middle, span),
         span,
     )
 }
@@ -760,7 +755,7 @@ impl Choices {
                 }
                 let (yes, yes_computed) = self.choose(yes)?;
                 let (no, no_computed) = self.choose(no)?;
-                let pick = |yes, no| Expr::Ternary(cond.clone(), Box::new(yes), Box::new(no), span);
+                let pick = |yes, no| Expr::choice(cond.clone(), yes, no, span);
                 let computed = match (yes_computed, no_computed) {
                     (None, None) => None,
                     (yes, no) => {

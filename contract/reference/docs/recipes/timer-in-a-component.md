@@ -36,8 +36,7 @@ It continues while another tab is selected.
 To restart a child's state and timer together, give its call a key.
 With `Card(id=selected, title=title) key=selected`, a title edit keeps the
 deadline of a `mount` task. Switching cards starts a fresh timer, even on a
-return to the first card. Use a child with local state and `after`, `every`,
-`every(frame)` or `change`, without scheduling options.
+return to the first card. The child can own any task, also without a `state`.
 
 Here, the button starts the charge, and a second press pauses it.
 
@@ -81,7 +80,8 @@ test "the capsule charges until it is paused":
 
 **Targets** Web, iOS, Android, macOS, Linux. The row example also works on Windows.
 
-A child that keeps its own frame in a keyed row can use the same timers as a keyed call. Each avatar below
+A child with a `state` in a keyed row can run `after`, `every`, `every(frame)` and
+`change` without scheduling options. Each avatar below
 shows its initials 600 ms after it mounts. Moving a row or changing a prop
 keeps the deadline. Removing the row cancels its timer.
 
@@ -127,9 +127,9 @@ task to restart it when a value changes. Tasks due together run in mount
 order and share a presentation. One clock advance allows 4,096 fires.
 
 On iOS, Android, macOS, Linux and Windows, a screen shown by `outlet` can
-run a timer for each visit. Declare `state` on the screen and omit scheduling
-options such as `wait=`. A child on that screen can do the same outside a
-tab panel if it has its own state and no mutation or data resource.
+run a timer for each visit. Outside a tab panel, a child on that screen can do
+the same if it has its own state, no mutation or data resource and no
+scheduling option such as `wait=`.
 
 On the web and tvOS, keep the timer and its state in the root. Pass values
 and actions to the screen with `provide` and `inject`.

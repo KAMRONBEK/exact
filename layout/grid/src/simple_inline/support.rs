@@ -565,7 +565,7 @@ pub(super) fn least_height(
     let least = resolve_minimum(style.min_size[1], None, calc).ok()?;
     let most = resolve_length(style.max_size[1], None, calc).ok()?;
     let height = resolve_length(style.size[1], None, calc).ok()?;
-    let least = least.map_or(edges, border);
+    let least = least.map_or_else(|| edges - style.gutter_extent(1), border);
     let height = height.map_or(least, |v| {
         border(v).min(most.map_or(LayoutUnit::MAX, border))
     });
@@ -874,6 +874,7 @@ fn simple_stretch_fixed(
     {
         return Some(available_size.max(edges));
     }
+    let edges = edges + cs.gutter_extent(axis);
     let [min, max] = space.border_limits(cs, axis, edges, calc).ok()?;
     Some(available_size.min(max).max(min))
 }
@@ -1150,7 +1151,7 @@ pub(super) fn intrinsic_inline_bounds(
     let border = |v| style.specified_border_size(v, 0, edges);
     let min = resolve_minimum(style.min_size[0], None, calc)
         .ok()?
-        .map_or(edges, border);
+        .map_or_else(|| edges - style.gutter_extent(0), border);
     let max = resolve_length(style.max_size[0], None, calc)
         .ok()?
         .map_or(LayoutUnit::MAX, border);

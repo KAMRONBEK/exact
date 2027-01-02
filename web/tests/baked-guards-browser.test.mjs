@@ -212,3 +212,85 @@ for (const mode of ['release', 'development']) {
     });
   }
 }
+
+const dot = '[data-testid="dot"]:not([inert] *,[hidden] *)';
+const colors = (page, selector, property) => page.locator(selector).evaluateAll(
+  (all, property) => all.map(one => getComputedStyle(one)[property]), property);
+const [red, blue, green] = ['rgb(255, 0, 0)', 'rgb(0, 0, 255)', 'rgb(0, 128, 0)'];
+
+for (const mode of ['release', 'development']) {
+  test(`a ${mode} page paints what a state in an arm starts with`, async () => {
+    const smallest = await serve(join(root, 'starts', 'smallest', mode));
+    const kinds = await serve(join(root, 'starts', 'kinds', mode));
+    const page = await browser.newPage();
+    try {
+      await page.goto(smallest.url.href);
+      expect(await colors(page, dot, 'fill')).toEqual([red]);
+      for (const [path, ink] of [['/', red], ['/shop', blue]]) {
+        await page.goto(new URL(path, kinds.url).href);
+        const visible = id => `[data-testid="${id}"]:not([inert] *,[hidden] *)`;
+        expect(await colors(page, visible('text'), 'color')).toEqual([ink]);
+        expect(await colors(page, visible('image'), 'borderTopColor')).toEqual([ink]);
+        expect(await colors(page, visible('box'), 'backgroundColor')).toEqual([ink]);
+        expect(await colors(page, visible('row'), 'color')).toEqual([red, blue]);
+      }
+    } finally {
+      await page.close();
+      smallest.stop(true);
+      kinds.stop(true);
+    }
+  });
+
+  test(`a ${mode} state keeps its start value until its view mounts again`, async () => {
+    const server = await serve(join(root, 'starts', 'local', mode));
+    const page = await browser.newPage();
+    try {
+      await page.goto(server.url.href);
+      expect(await colors(page, dot, 'color')).toEqual([red]);
+      await page.getByTestId('less').click();
+      await page.locator(dot, { hasText: '2' }).waitFor();
+      expect(await colors(page, dot, 'color')).toEqual([red]);
+      await page.getByTestId('leave').click();
+      await page.locator(dot).waitFor({ state: 'detached' });
+      await page.getByTestId('leave').click();
+      await page.locator(dot).waitFor();
+      expect(await colors(page, dot, 'color')).toEqual([blue]);
+    } finally {
+      await page.close();
+      server.stop(true);
+    }
+  });
+
+  test(`a ${mode} reload restores a start value only if the release still has it`, async () => {
+    let release = 'routed';
+    const sites = Object.fromEntries(await Promise.all(['routed', 'next-release'].map(
+      async name => [name, await serve(join(root, 'starts', name, mode))])));
+    const page = await browser.newPage();
+    // Both releases answer at one origin, as on a host.
+    await page.route('**/*', async route => {
+      const { pathname } = new URL(route.request().url());
+      const response = await fetch(new URL(pathname, sites[release].url));
+      await route.fulfill({
+        status: response.status,
+        contentType: response.headers.get('Content-Type'),
+        body: Buffer.from(await response.arrayBuffer()),
+      });
+    });
+    try {
+      await page.goto('http://release.test/');
+      await page.getByTestId('less').click();
+      await page.locator(dot, { hasText: '2' }).waitFor();
+      expect(await colors(page, dot, 'color')).toEqual([red]);
+      await page.reload();
+      await page.locator(dot).waitFor();
+      expect(await colors(page, dot, 'color')).toEqual([red]);
+      release = 'next-release';
+      await page.reload();
+      await page.locator(dot).waitFor();
+      expect(await colors(page, dot, 'color')).toEqual([green]);
+    } finally {
+      await page.close();
+      for (const site of Object.values(sites)) site.stop(true);
+    }
+  });
+}

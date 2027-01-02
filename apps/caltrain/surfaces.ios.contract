@@ -1,0 +1,45 @@
+use Departure, countdownText from "./departure.contract"
+
+component SkySurface:
+  props:
+    material: string
+    selectedId: string
+  slot
+  view:
+    view width="100%" height="100%" testId="sky"
+      background-image=(material == "glass" ? "radial-gradient(80% 34% at 12% 32%, #15bcb977, #15bcb900), radial-gradient(85% 45% at 95% 55%, #7363edaa, #7363ed00), linear-gradient(155deg, #060e2a, #123a64, #091331)" : material == "ink" ? "linear-gradient(155deg, #fffbf1, #f4e7ce, #dfc396)" : "linear-gradient(#a7dfc9, #72d5b4, #89bcaa)")
+      children
+
+component DepartureStack:
+  props:
+    board: Departure[]
+    focus: string?
+    open: bool
+    nowMs: number
+    select: action
+  derive selected = match focus { case some(id) => id, case none => "" }
+  view:
+    column width="100%" testId="deck":
+      for d, i in board.slice(0, 7) key=d.id:
+        button press=select(d.id) aria-label=`Train ${d.train}` testId=`card-${d.id}`
+          appearance="none"
+          text-align="start"
+          position="relative"
+          z-index=(selected == d.id ? 8 : i)
+          margin-top=(i == 0 ? 0 : -22)
+          margin-bottom=(selected == d.id ? 24 : 0)
+          margin-left=(selected == d.id ? 0 : 12 - i * 2)
+          margin-right=(selected == d.id ? 0 : 12 - i * 2)
+          border-radius=16
+          border-style="solid"
+          border-width=2
+          border-color=(selected == d.id ? "AccentColor" : "-exact-separator")
+          background-color=(selected == d.id ? "light-dark(#ffe8e5, #512a2a)" : "-exact-secondary-grouped-background")
+          padding="12px 14px 28px"
+          row gap=12 align-items="center":
+            row gap=4 align-items="flex-end":
+              text countdownText(d.at, nowMs) font-size="1.75em" font-weight=800
+              text "min" font-size="0.8125em" color="-exact-secondary-label"
+            column flex=1 gap=3:
+              text `${formatTime(d.at, 0, "short")} · Train ${d.train}` font-weight=600
+              text `${d.service} to ${d.headsign}` font-size="0.8125em" color="-exact-secondary-label"

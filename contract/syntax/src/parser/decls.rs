@@ -531,7 +531,7 @@ impl Parser<'_> {
         let no = self.expr()?;
         let span = condition.span();
         self.built(depth.max(self.last), span)?;
-        let mut next = Expr::Ternary(Box::new(condition), Box::new(yes), Box::new(no), span);
+        let mut next = Expr::choice(condition, yes, no, span);
         self.record_expression(start, &mut next);
         self.finish(mark, crate::cst::SyntaxKind::TernaryExpr);
         self.newline()?;

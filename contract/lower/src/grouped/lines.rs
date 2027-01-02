@@ -149,9 +149,7 @@ pub(super) fn stack_lines(children: &[Node], own: &[Attr]) -> Vec<Node> {
                 // the unconditional first line does by writing no colour.
                 let colour =
                     |title: bool| Expr::Str(if title { "inherit" } else { SECONDARY }.into(), at);
-                let choose = |c: &Expr, a: Expr, b: Expr| {
-                    Expr::Ternary(Box::new(c.clone()), Box::new(a), Box::new(b), at)
-                };
+                let choose = |c: &Expr, a: Expr, b: Expr| Expr::choice(c.clone(), a, b, at);
                 let (mut sheet, next) = match texts.clone() {
                     Count::Known(0) => (Vec::new(), Count::Known(1)),
                     Count::Known(count) => (

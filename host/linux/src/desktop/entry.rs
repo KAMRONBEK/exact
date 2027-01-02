@@ -226,6 +226,7 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let turns = cfg!(feature = "orientation").then_some(api::ORIENTATION);
     let pulls = cfg!(feature = "gtk-refresh").then_some(api::REFRESH);
     let surface = cfg!(feature = "surfaces").then_some(api::surfaces::PART);
+    let models = cfg!(feature = "surface-models").then_some(api::surfaces::MODELS);
     let video = cfg!(feature = "videos").then_some(api::videos::PART);
     let sounds = cfg!(feature = "sounds").then_some(api::sounds::PART);
     let streams = cfg!(feature = "event-streams").then_some(api::STREAMS);
@@ -248,7 +249,8 @@ pub(super) fn linked(protocol: String, provider: Option<api::Provider>) -> Strin
     let files = None::<&str>;
     let kept = cfg!(feature = "picture-cache").then_some(api::PICTURES);
     let sidebar = cfg!(feature = "custom-sidebar").then_some(api::SIDEBAR);
-    let parts = tray.into_iter().chain(reader).chain(surface).chain(context);
+    let parts = tray.into_iter().chain(reader).chain(surface);
+    let parts = parts.chain(models).chain(context);
     #[cfg(feature = "popover-commands")]
     let parts = parts.chain([api::POPOVERS]);
     // An account has one window.

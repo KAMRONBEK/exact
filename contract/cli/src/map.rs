@@ -894,6 +894,14 @@ impl SourceMap {
         Some((self.sources.path(site.span), (site.span, site.end)))
     }
 
+    /// The app instance, even when another component declares its entire view.
+    pub fn root_component_name(&self) -> Option<&str> {
+        self.sites
+            .instances
+            .first()
+            .map(|root| root.component.as_str())
+    }
+
     /// The component whose view declared this element, including inlined views.
     pub fn node_component_name(&self, node: usize) -> Option<&str> {
         let site = self.sites.nodes.get(node)?;

@@ -9,10 +9,10 @@ pub(crate) fn additional(
     controller: bool,
 ) -> Result<Expr, super::LowerError> {
     if let Some(Expr::Ternary(condition, yes, no, span)) = waiver {
-        return Ok(Expr::Ternary(
+        return Ok(Expr::choice(
             condition.clone(),
-            Box::new(additional(value, Some(yes), controller)?),
-            Box::new(additional(value, Some(no), controller)?),
+            additional(value, Some(yes), controller)?,
+            additional(value, Some(no), controller)?,
             *span,
         ));
     }
@@ -22,10 +22,10 @@ pub(crate) fn additional(
     };
     let words = match style_input(value) {
         Expr::Ternary(condition, yes, no, span) => {
-            return Ok(Expr::Ternary(
+            return Ok(Expr::choice(
                 condition.clone(),
-                Box::new(additional(yes, waiver, controller)?),
-                Box::new(additional(no, waiver, controller)?),
+                additional(yes, waiver, controller)?,
+                additional(no, waiver, controller)?,
                 *span,
             ))
         }
@@ -54,10 +54,10 @@ pub(crate) fn additional(
 
 pub(crate) fn safe_area_padding(value: &Expr) -> Result<Expr, super::LowerError> {
     match style_input(value) {
-        Expr::Ternary(condition, yes, no, span) => Ok(Expr::Ternary(
+        Expr::Ternary(condition, yes, no, span) => Ok(Expr::choice(
             condition.clone(),
-            Box::new(safe_area_padding(yes)?),
-            Box::new(safe_area_padding(no)?),
+            safe_area_padding(yes)?,
+            safe_area_padding(no)?,
             *span,
         )),
         Expr::Str(words, span) if exact_kernel_style::safe_area::padding(words, 0.).is_some() => {

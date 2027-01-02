@@ -111,6 +111,17 @@ pub struct SessionCache {
 }
 
 impl crate::CompileSession {
+    /// Let go of the last lowered plan. Its next compile lowers again.
+    pub fn forget_plan(&mut self) {
+        self.cache.lowered = None;
+    }
+
+    /// How many plans this session holds: the last one, and the one it was pruned from.
+    pub fn kept_plans(&self) -> usize {
+        let sites = |last: &Arc<Lowered>| last.sites.as_ref().is_some_and(|s| s.unpruned.is_some());
+        (self.cache.lowered.as_ref()).map_or(0, |last| 1 + usize::from(sites(last)))
+    }
+
     /// A web build collects warnings, so it cannot use an earlier lowered plan.
     /// Keep the most recent parses that fit and report their authored view nodes.
     pub fn trim_for_web_publication(&mut self) -> usize {

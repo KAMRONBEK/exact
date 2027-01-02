@@ -170,12 +170,29 @@ impl crate::CompileSession {
         path: &Path,
         source: &str,
     ) -> Result<String, Vec<SyntaxError>> {
-        let mut after = migrate(source)?;
-        if !after.contains('(') && !after.contains("with") {
+        let (mut after, standalone) = match migrate(source) {
+            Ok(after) => (after, None),
+            Err(errors) => {
+                let raw = contract_syntax::parse_source_partial_raw(source, 0);
+                let file = match &raw {
+                    Ok(file) => Some(file),
+                    Err(partial) => partial.file.as_deref(),
+                };
+                if file.is_none_or(|f| f.members.is_none()) {
+                    return Err(errors);
+                }
+                (
+                    contract_syntax::migrate::migrate_members(source)?,
+                    Some(errors),
+                )
+            }
+        };
+        let members = standalone.is_some();
+        if !members && !after.contains('(') && !after.contains("with") {
             return Ok(after);
         }
         let Ok(mut root) = crate::app_root(path) else {
-            return Ok(after);
+            return standalone.map_or(Ok(after), Err);
         };
         if let Some(policy) = self.workspace_policy() {
             if !root.starts_with(policy.root()) {
@@ -186,7 +203,16 @@ impl crate::CompileSession {
         self.with_cx(|cx| {
             let mut tables = None;
             let mut tried_tables = false;
-            while let Ok((file, _)) = crate::sources::load_in(cx, path, &after, &root) {
+            let mut refused = standalone;
+            let key = crate::cx::contract_key(path);
+            let load = |cx: &mut _, text: &str| {
+                let app = members.then(|| crate::formatting::load_in_app(cx, &key, text));
+                app.flatten().unwrap_or_else(|| {
+                    crate::sources::load_in(cx, path, text, &root).map(|(file, _)| (file, 0))
+                })
+            };
+            while let Ok((file, id)) = load(cx, &after) {
+                refused = None;
                 let Err(errors) = crate::sources::check_source_types(&file, tables.clone()) else {
                     break;
                 };
@@ -200,7 +226,7 @@ impl crate::CompileSession {
                     }
                 }
                 let copies = errors.iter().filter(|e| {
-                    e.span.source_id == 0
+                    e.span.source_id == id
                         && matches!(e.id, "type-legacy-record-copy" | "type-record-base")
                 });
                 let edits = copies
@@ -229,7 +255,7 @@ impl crate::CompileSession {
                     break;
                 }
             }
-            Ok(())
+            refused.map_or(Ok(()), Err)
         })?;
         Ok(after)
     }

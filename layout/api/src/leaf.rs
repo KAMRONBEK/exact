@@ -491,7 +491,7 @@ impl LeafConstraints {
                     resolve_length(values[a], space.percent_basis[a], calc)?
                         .map(|v| style.specified_border_size(v, a, edges[a]))
                 };
-                out[a] = size.map(|v| v - edges[a]);
+                out[a] = size.map(|v| (v - edges[a]).max(ZERO));
             }
             Ok(out)
         };
@@ -510,7 +510,7 @@ impl LeafConstraints {
                 if min[a].is_none() {
                     min[a] = space
                         .border_minimum(style, a, edges[a], calc)?
-                        .map(|v| v - edges[a]);
+                        .map(|v| (v - edges[a]).max(ZERO));
                 }
             }
             min.map(Option::unwrap_or_default)
@@ -709,7 +709,7 @@ fn answer(
     let calc = ctx.tree.calc_table();
     let padding = resolve_nonneg_edges(&style.padding, space.padding_basis(), calc)?;
     let mut edges = edge_extents(style.writing, padding, style.padding_edge_inset());
-    space.fit_edges(style, &mut edges);
+    space.fit_edges(style, &mut edges, calc)?;
     let content =
         if style.has_content_block_limits() && !intrinsic_query && !space.ignore_own_bounds[1] {
             Some(content_block(source, space, ctx, epoch, memos.as_deref_mut(), budget)? - edges[1])

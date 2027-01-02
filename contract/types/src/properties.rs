@@ -188,10 +188,10 @@ fn strip_old_calls(expr: &Expr, allow_old: bool, c: &Component, sink: &mut Sink)
             Box::new(strip_old_calls(b, allow_old, c, sink)?),
             *span,
         )),
-        Expr::Ternary(cond, t, e, span) => Some(Expr::Ternary(
-            Box::new(strip_old_calls(cond, allow_old, c, sink)?),
-            Box::new(strip_old_calls(t, allow_old, c, sink)?),
-            Box::new(strip_old_calls(e, allow_old, c, sink)?),
+        Expr::Ternary(cond, t, e, span) => Some(Expr::choice(
+            strip_old_calls(cond, allow_old, c, sink)?,
+            strip_old_calls(t, allow_old, c, sink)?,
+            strip_old_calls(e, allow_old, c, sink)?,
             *span,
         )),
         Expr::Call(name, args, span) => {

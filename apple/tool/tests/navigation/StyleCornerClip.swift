@@ -816,6 +816,12 @@ struct StyleCornerClipMain {
     for vertical in [false, true] {
       var radii: Radii = [(90, 40), (0, 0), (0, 0), (0, 0)]
       if vertical { radii[0] = (40, 90) }
+      let width: CGFloat = vertical ? 80 : 0
+      let height: CGFloat = vertical ? 0 : 80
+      let empty = roundedBoxPath(5, 7, width, height, radii, inset: true)
+      check(
+        empty.boundingBoxOfPath == CGRect(x: 5, y: 7, width: width, height: height),
+        "empty inset lost its clip rectangle")
       let path = roundedBoxPath(10, 10, 80, 80, radii, inset: true)
       func filled(_ x: CGFloat, _ y: CGFloat) -> Bool {
         path.contains(vertical ? CGPoint(x: y, y: x) : CGPoint(x: x, y: y))

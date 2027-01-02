@@ -402,7 +402,7 @@ export function blurRedirectTests(page,once){
  }
 
  for(const [name,kind,path,method] of [
-  ['blur-window-reset','push','/other','pushState'],
+  ['blur-window-reset','push','/other','replaceState'],
   ['blur-window-reset-release','cold','/redirect','replaceState'],
  ]){
   test(name+' discards the queued window when blur resets the guarded session',async()=>{

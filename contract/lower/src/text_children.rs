@@ -152,10 +152,10 @@ impl Lowerer<'_> {
                         Box::new(Expr::Str("none".into(), at)),
                         at,
                     );
-                    let width = Expr::Ternary(
-                        Box::new(none),
-                        Box::new(Expr::Str("min-content".into(), at)),
-                        Box::new(Expr::Str("auto".into(), at)),
+                    let width = Expr::choice(
+                        none,
+                        Expr::Str("min-content".into(), at),
+                        Expr::Str("auto".into(), at),
                         at,
                     );
                     Some(self.expr_code(&width, scope, locals)?)

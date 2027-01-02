@@ -284,10 +284,10 @@ fn subst_expr(expr: &Expr, map: &BTreeMap<&str, &Expr>) -> Expr {
             Box::new(subst_expr(b, map)),
             *s,
         ),
-        Expr::Ternary(c, t, e, s) => Expr::Ternary(
-            Box::new(subst_expr(c, map)),
-            Box::new(subst_expr(t, map)),
-            Box::new(subst_expr(e, map)),
+        Expr::Ternary(c, t, e, s) => Expr::choice(
+            subst_expr(c, map),
+            subst_expr(t, map),
+            subst_expr(e, map),
             *s,
         ),
         Expr::Member(obj, f, s) => Expr::Member(Box::new(subst_expr(obj, map)), f.clone(), *s),
@@ -338,10 +338,10 @@ fn subst_expr(expr: &Expr, map: &BTreeMap<&str, &Expr>) -> Expr {
             let mut inner = map.clone();
             inner.remove(var.as_str());
             Expr::Match {
-                subject: Box::new(subst_expr(subject, map)),
+                subject: contract_syntax::Part::new(subst_expr(subject, map)),
                 var: var.clone(),
-                some: Box::new(subst_expr(some, &inner)),
-                none: Box::new(subst_expr(none, map)),
+                some: contract_syntax::Part::new(subst_expr(some, &inner)),
+                none: contract_syntax::Part::new(subst_expr(none, map)),
                 span: *span,
             }
         }

@@ -1153,6 +1153,7 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
         ctx.site_depth += usize::from(is_site);
         ctx.reach_depth((0, ctx.site_depth));
         ctx.sites += usize::from(is_site);
+        let before = out.len();
         if ctx.sites >= ctx.count_at && ctx.count(n.span()) {
             ctx.site_depth -= usize::from(is_site);
             break;
@@ -1255,6 +1256,12 @@ fn inline_nodes(nodes: &[Node], subst: &mut Subst<'_, Expr>, ctx: &mut Ctx<'_>) 
             ),
         }
         ctx.site_depth -= usize::from(is_site);
+        // The nodes of a call or a fill put in place have gone through here on their own.
+        if let (Some(view), [node]) = (checked, &mut out[before..]) {
+            if is_site || matches!(node, Node::Use { .. }) {
+                vnext::reuse_lists(node, view.get(before..));
+            }
+        }
     }
     ctx.checked = checked;
     out

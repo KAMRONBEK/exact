@@ -4,7 +4,7 @@
 
 use crate::{CompileError, RelatedLocation};
 use contract_syntax::{Component, File, Span, VisitSpans};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 struct Line {
     span: Span,
@@ -25,34 +25,48 @@ pub(crate) struct StoreLines(Vec<(BTreeSet<(u32, u32)>, Vec<Line>)>);
 
 impl StoreLines {
     pub(crate) fn of(file: &File) -> StoreLines {
-        // The loader asks before the stores are taken out of the components.
-        let (among, components): (Vec<_>, Vec<_>) =
-            (file.components.iter()).partition(|c| c.stores.declared);
-        let all: Vec<_> = among.into_iter().chain(file.stores()).collect();
-        let stores = all.iter().map(|store| {
+        // Walk the written lines before lifting can fail. Text-only compilation
+        // supplies the same declarations after lifting, with qualified copies.
+        let declarations = file.components.iter().filter(|c| c.stores.declared);
+        let all: BTreeMap<_, _> = declarations
+            .chain(file.stores())
+            .map(|c| (c.name.as_str(), c))
+            .collect();
+        if all.is_empty() {
+            return Self::default();
+        }
+        let mut owners = BTreeMap::<_, Vec<Line>>::new();
+        for c in file.components.iter().filter(|c| !c.stores.declared) {
+            for used in c.stores.lines().filter(|u| !u.alias.contains('.')) {
+                let Some(store) = all.get(used.store.as_str()) else {
+                    continue;
+                };
+                let mut pending = vec![*store];
+                let mut seen = BTreeSet::new();
+                while let Some(inner) = pending.pop() {
+                    if !seen.insert(&inner.name) {
+                        continue;
+                    }
+                    owners.entry(&inner.name).or_default().push(Line {
+                        span: used.span,
+                        written: format!("`store {} = {}(…)`", used.alias, store.declared_name()),
+                        owner: c.declared_name().to_owned(),
+                    });
+                    pending.extend(
+                        inner
+                            .stores
+                            .lines()
+                            .filter_map(|u| all.get(u.store.as_str()).copied()),
+                    );
+                }
+            }
+        }
+        let stores = owners.into_iter().map(|(name, lines)| {
             let mut places = BTreeSet::new();
-            Component::clone(store).visit_spans(&mut |span| {
+            Component::clone(all[name.as_str()]).visit_spans(&mut |span| {
                 places.insert(line_of(*span));
             });
-            let lines = components.iter().flat_map(|c| {
-                let copies = c.stores.lifted.iter();
-                let copies = copies.filter(|used| used.store == store.name);
-                // A store inside another has the alias `outer.inner`.
-                let lines = copies.filter_map(|used| {
-                    let alias = used.alias.split('.').next()?;
-                    c.stores.written().find(|line| line.alias == alias)
-                });
-                lines.map(|used| {
-                    let named = all.iter().find(|store| store.name == used.store);
-                    let store = named.map_or(&*used.store, |store| store.declared_name());
-                    Line {
-                        span: used.span,
-                        written: format!("`store {} = {store}(…)`", used.alias),
-                        owner: c.declared_name().to_owned(),
-                    }
-                })
-            });
-            (places, lines.collect())
+            (places, lines)
         });
         StoreLines(stores.collect())
     }

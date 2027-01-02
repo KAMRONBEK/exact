@@ -5,6 +5,8 @@
     surface_test.py --panes exact    the four terminals alone, beside a live Rust query
     surface_test.py --game exact     the games that an app brings as its own: the one that `game new` copies, and
                                      one that plays a sound, reads a baked asset and goes on after a restart
+    surface_test.py --models exact   the models that a page loads over HTTPS into a game that the app names. The
+                                     presenters have `surface-models` too.
     surface_test.py --pace exact     the pictures a second of 200 by 60 changing cells
 
 `exact` is the CLI beside presenters that have the `script-http`, `app-code` and `surfaces` features. The surfaces
@@ -17,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -26,6 +29,7 @@ from Xlib.ext import damage
 
 from desktop_test import interaction, request_close, until
 from focus import give_focus
+from model_test import certificate, serve, triangle
 
 ROOT = Path(__file__).resolve().parents[4]
 CONTRACT = """
@@ -1013,6 +1017,95 @@ pcm.!default {{
     print("Kept passed")
 
 
+MODELS = """
+component App:
+  state shown = true
+  mutation model as shape bool
+  action load(name: string):
+    send model = loadModel("arena", "stage", `SITE/${name}.model`)
+  action clear:
+    send model = unloadModel("arena", "stage")
+  action swap:
+    shown = !shown
+  action open:
+    shown = true
+    send model = loadModel("arena", "stage", "SITE/still.model")
+  view:
+    main padding=20 gap=8 display="flex" flex-direction="column":
+      if shown:
+        canvas surface=arena() width=320 height=180 aria-label="Board"
+      text `Model ${pending(model) ? "pending" : (model ?? false) ? "loaded" : "none"}`
+      text match failure(model) { case some(why) => `Refused: ${why.message}`, case none => "Fine" }
+      button "Load" press=load("still")
+      button "Missing" press=load("missing")
+      button "Stall" press=load("stalled")
+      button "Clear" press=clear
+      button "Swap" press=swap
+      button "Open" press=open
+"""
+
+
+def models(cli):
+    """A page fills, empties and fills again the place of a game on a canvas of any name. A request whose
+    canvas leaves fails, and the action that shows the next canvas also loads its model. A page at rest shows
+    that a download ended."""
+    with tempfile.TemporaryDirectory() as folder:
+        folder = Path(folder)
+        site, app = folder / "site", folder / "app"
+        site.mkdir()
+        app.mkdir()
+        certificate(site)
+        (site / "still.glb").write_bytes(triangle())
+        subprocess.run(["cargo", "run", "--locked", "--manifest-path", ROOT / "game/Cargo.toml", "-p",
+                        "exact-game-model-preview", "--example", "convert", site / "still.glb"], check=True)
+        asked, release = [], threading.Event()
+        server = serve(site, asked, release)
+        (app / "app.contract").write_text(
+            MODELS.replace("SITE", f"https://localhost:{server.server_port}"))
+        (app / "app.json").write_text(json.dumps({
+            "app": {"id": "org.exact3.models", "name": "Models"},
+            "host": {"linux": {}}, "worlds": {"arena": "exact-game-model-preview"}}))
+        env = {"XDG_DATA_HOME": str(folder / "data"), "SSL_CERT_FILE": str(site / "ca.pem")}
+        try:
+            with Shown(built(cli, app), "Models", (560, 560), env) as shown:
+                def lit():
+                    """The bright pixels of the canvas, which only the model draws."""
+                    data = shown.picture("Board")
+                    return sum(min(pixel) > 100 for pixel in zip(data[0::4], data[1::4], data[2::4]))
+
+                def press(name):
+                    shown.click(shown.get(name))
+
+                shown.get("Model none")
+                shown.until("an empty stage", lambda: lit() == 0)
+                for _ in range(2):
+                    press("Load")
+                    shown.get("Model loaded")
+                    shown.until("the model", lambda: lit() > 200)
+                    press("Clear")
+                    shown.get("Model none")
+                    shown.until("an empty stage again", lambda: lit() == 0)
+                press("Missing")
+                shown.get("Refused: The server did not return a model (HTTP 404).")
+                press("Stall")
+                shown.until("the request", lambda: "/stalled.model" in asked)
+                press("Swap")
+                shown.get("Refused: Game canvas `arena` closed before the request finished.")
+                press("Open")
+                shown.get("Model loaded")
+                shown.until("the model on the next canvas", lambda: lit() > 200)
+                asked.clear()
+                press("Stall")
+                shown.until("the second request", lambda: "/stalled.model" in asked)
+                shown.until("a game at rest", lambda: shown.paints(0.5) == 0)
+                release.set()
+                shown.until("the failure", lambda: shown.says("Refused: The model did not arrive"))
+        finally:
+            release.set()
+            server.shutdown()
+    print("Models passed")
+
+
 def pace(cli):
     with tempfile.TemporaryDirectory() as folder:
         program = probe(cli, folder, 200, 60, (1600, 1020), True)
@@ -1029,6 +1122,8 @@ if __name__ == "__main__":
     elif len(sys.argv) == 3 and sys.argv[1] == "--game":
         game(str(Path(sys.argv[2]).resolve()))
         kept(str(Path(sys.argv[2]).resolve()))
+    elif len(sys.argv) == 3 and sys.argv[1] == "--models":
+        models(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 3 and sys.argv[1] == "--panes":
         panes(str(Path(sys.argv[2]).resolve()))
     elif len(sys.argv) == 2:
@@ -1039,4 +1134,4 @@ if __name__ == "__main__":
         game(cli)
         kept(cli)
     else:
-        sys.exit("usage: surface_test.py [--game | --panes | --pace] exact")
+        sys.exit("usage: surface_test.py [--game | --models | --panes | --pace] exact")

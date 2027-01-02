@@ -743,7 +743,7 @@ pub(crate) fn script(plan: &Plan, page: &mut Page, census: &mut Census) -> Resul
         all.part_rules.borrow_mut().extend(route.part_rules.take());
         page.route_href |= route.route_href.get();
         let mut script = std::sync::Arc::unwrap_or_clone(std::mem::take(&mut page.activation));
-        if !census.refusals.is_empty() {
+        if census.refuses_document() {
             page.shape_data.clear();
             return Ok(());
         }

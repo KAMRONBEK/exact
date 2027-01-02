@@ -47,7 +47,7 @@ fn resident_caltrain_home() {
 }
 
 #[test]
-#[ignore = "tracks the UIKit observations still awaited by Caltrain Home"]
+#[ignore = "checks iPhone surfaces, station input and the iPad pointer"]
 fn resident_caltrain_home_remaining_coverage() {
     run_caltrain_home(true);
 }
@@ -182,21 +182,7 @@ fn run_caltrain_home(check_coverage: bool) {
     assert_eq!(texts(&mut host, "station-search"), [""]);
     let picker = canvas_work(&host);
     eprintln!("Station control opens the picker: {home} -> {picker}");
-    let typed = host.send(Record::Type {
-        test_id: "station-search".into(),
-        text: "Palo".into(),
-    });
-    assert!(
-        matches!(
-            typed.result,
-            Ok(Answered::Input {
-                verdict: Verdict::Accepted,
-                ..
-            })
-        ),
-        "{typed:?}"
-    );
-    assert_eq!(texts(&mut host, "station-search"), ["Palo"]);
+    search_palo_alto(&mut host);
     let before_selection = canvas_work(&host);
     eprintln!("Station search finds the result: {picker} -> {before_selection}");
     press(&mut host, "station-paloalto");
@@ -221,7 +207,7 @@ fn run_caltrain_home(check_coverage: bool) {
         "Caltrain checkout changed during Home"
     );
     if check_coverage {
-        check_remaining_coverage(&mut host);
+        check_remaining_coverage(host, &app);
     } else if host.seed == "measure-caltrain-home" {
         seed_automatic_insets(&mut host);
         seed_broken_board_mask(&mut host);
@@ -275,16 +261,13 @@ fn caltrain_census_requires_changed_pixels_and_the_observed_key() {
         findings(
             json!({"station":true, "glass":0, "stack":{"card":"card-departure", "pixels":25}})
         ),
-        (vec!["glass pixels", "result hover"], Vec::<String>::new()),
+        ["glass pixels"],
     );
     assert_eq!(
         findings(
             json!({"station":false, "glass":25, "stack":{"card":"card-departure", "pixels":0}})
         ),
-        (
-            vec!["station key", "stack pixels", "result hover"],
-            Vec::<String>::new(),
-        ),
+        ["station key", "stack pixels"],
     );
     assert_eq!(
         findings(json!({
@@ -292,21 +275,15 @@ fn caltrain_census_requires_changed_pixels_and_the_observed_key() {
             "glass":{"error":"no screenshot image before interaction"},
             "stack":{"error":"the surface kept changing after interaction"},
         })),
-        (
-            vec!["result hover"],
-            vec![
-                "station key: search field is not hittable".to_owned(),
-                "glass pixels: no screenshot image before interaction".to_owned(),
-                "stack pixels: the surface kept changing after interaction".to_owned(),
-            ],
-        ),
+        [
+            "station key: search field is not hittable",
+            "glass pixels: no screenshot image before interaction",
+            "stack pixels: the surface kept changing after interaction",
+        ],
     );
     assert_eq!(
         findings(json!({"station":true, "glass":25, "stack":{"error":"card is not hittable"}})),
-        (
-            vec!["result hover"],
-            vec!["stack pixels: card is not hittable".to_owned()]
-        ),
+        ["stack pixels: card is not hittable"],
     );
     assert!(
         serde_json::from_value::<Census>(json!({"station":true, "glass":25, "stack":null}))
@@ -326,13 +303,10 @@ fn caltrain_census_reports_uncommitted_surface_taps() {
         .unwrap();
         assert_eq!(
             census_findings(census, &turns),
-            (
-                vec!["result hover"],
-                vec![
-                    "glass pixels: the Ink tap did not commit a material change".into(),
-                    "stack pixels: the departure card tap did not commit a focus change".into(),
-                ],
-            ),
+            [
+                "glass pixels: the Ink tap did not commit a material change",
+                "stack pixels: the departure card tap did not commit a focus change",
+            ],
         );
     }
 }
@@ -345,10 +319,7 @@ fn caltrain_census_refuses_a_different_departures_focus_write() {
     .unwrap();
     assert_eq!(
         census_findings(census, &[surface_turn(Verdict::Accepted)]),
-        (
-            vec!["result hover"],
-            vec!["stack pixels: the departure card tap did not commit a focus change".into()],
-        ),
+        ["stack pixels: the departure card tap did not commit a focus change"],
     );
 }
 
@@ -408,11 +379,11 @@ fn committed_focus(turns: &[AppCallTurn], card: &str) -> bool {
         })
 }
 
-fn census_findings(census: Census, turns: &[AppCallTurn]) -> (Vec<&'static str>, Vec<String>) {
-    let (mut remaining, mut failures) = (Vec::new(), Vec::new());
+fn census_findings(census: Census, turns: &[AppCallTurn]) -> Vec<String> {
+    let mut failures = Vec::new();
     match census.station {
         Observation::Observed(true) => {}
-        Observation::Observed(false) => remaining.push("station key"),
+        Observation::Observed(false) => failures.push("station key".into()),
         Observation::Failed { error } => failures.push(format!("station key: {error}")),
     }
     let committed_writes = || {
@@ -444,16 +415,95 @@ fn census_findings(census: Census, turns: &[AppCallTurn]) -> (Vec<&'static str>,
     ] {
         match observation {
             Observation::Observed(_) if !witnessed => failures.push(format!("{name}: {missing}")),
-            Observation::Observed(0) => remaining.push(name),
+            Observation::Observed(0) => failures.push(name.into()),
             Observation::Observed(_) => {}
             Observation::Failed { error } => failures.push(format!("{name}: {error}")),
         }
     }
-    remaining.push("result hover");
-    (remaining, failures)
+    failures
 }
 
-fn check_remaining_coverage(host: &mut Ios) {
+fn check_remaining_coverage(mut host: Ios, app: &Path) {
+    let dir = Scratch::at(census_observer_path().unwrap());
+    let observer = build_observer(&dir.0, &host.product.identifier).unwrap();
+    let command = observer(host.device_id().unwrap(), "testCaltrainCensus").unwrap();
+    check_phone(&mut host, &dir.0, command);
+    host.stop().unwrap();
+    host.close().unwrap();
+
+    // Install the same product on the iPad, with a fresh simulator and turn record.
+    let pad = Simulator::pad(&format!("caltrain-pad-{}", std::process::id())).unwrap();
+    let mut host = host;
+    let holder = exact_session_host::lease::Holder::current("caltrain", app).unwrap();
+    let mut device = pool::Device::borrow_ready(holder, &pad.id).unwrap();
+    exact_apple_tool::simulator::record_lease(&host.lease, "caltrain", Some(&pad.id)).unwrap();
+    device.install(&host.product).unwrap();
+    host.device = Some(device);
+    host.start_with("").unwrap();
+    check_pad(&mut host, observer(&pad.id, "testResultHover").unwrap());
+}
+
+fn search_palo_alto(host: &mut Ios) {
+    let typed = host.send(Record::Type {
+        test_id: "station-search".into(),
+        text: "Palo".into(),
+    });
+    assert!(
+        matches!(
+            typed.result,
+            Ok(Answered::Input {
+                verdict: Verdict::Accepted,
+                ..
+            })
+        ),
+        "{typed:?}"
+    );
+    assert_eq!(texts(host, "station-search"), ["Palo"]);
+}
+
+fn check_pad(host: &mut Ios, command: std::process::Command) {
+    let opened = host.send(Record::Open("/stations".into()));
+    assert!(matches!(opened.result, Ok(Answered::Opened(Ok(ref url))) if url == "/stations"));
+    search_palo_alto(host);
+    let before = read_turns(host).unwrap();
+    crate::control_session_tests::xcode(command).unwrap();
+    let after = read_turns(host).unwrap();
+    let turns = after.strip_prefix(before.as_slice()).unwrap();
+    let hover = turns
+        .iter()
+        .filter(|turn| turn.verdict == Verdict::Accepted)
+        .filter_map(|turn| {
+            use exact_apple_tool::calls_wire::{NativeCause, NativeInput};
+            let AppCallCause::Native(NativeCause::Event(NativeInput::Native {
+                kind, target, ..
+            })) = &turn.cause
+            else {
+                return None;
+            };
+            let value = |slot: &str| {
+                turn.writes
+                    .iter()
+                    .find(|w| w.slot == slot)
+                    .map(|w| w.value.as_str())
+            };
+            Some((
+                kind.as_str(),
+                target.node,
+                value("hoverId"),
+                value("hoverOn")?,
+            ))
+        })
+        .collect::<Vec<_>>();
+    let [("HoverEnter", entered, Some(r#""paloalto""#), "true"), ("HoverLeave", left, _, "false")] =
+        hover.as_slice()
+    else {
+        panic!("expected pointer entry and exit on Palo Alto: {turns:?}")
+    };
+    assert_eq!(entered, left, "the pointer left a different station row");
+    eprintln!("Palo Alto pointer events: {hover:?}");
+}
+
+fn check_phone(host: &mut Ios, dir: &Path, command: std::process::Command) {
     let deck = host.send(Record::Open("/web-deck".into()));
     assert!(matches!(deck.result, Ok(Answered::Opened(Ok(ref url))) if url == "/web-deck"));
     assert_eq!(texts(host, "deck-loaded"), ["false"]);
@@ -461,19 +511,14 @@ fn check_remaining_coverage(host: &mut Ios) {
     assert_eq!(texts(host, "deck-message"), ["deck-tapped"]);
     let home = host.send(Record::Open("/".into()));
     assert!(matches!(home.result, Ok(Answered::Opened(Ok(ref url))) if url == "/"));
-    let (observation, turns) =
-        observe_caltrain(host).expect("read Caltrain pixels, key and committed turns");
+    let (observation, turns) = observe_caltrain(host, &dir.join("focus-witness"), command)
+        .expect("read Caltrain pixels, key and committed turns");
     eprintln!("Caltrain UIKit census: {observation:?}");
-    let (remaining, failures) = census_findings(observation, &turns);
+    let failures = census_findings(observation, &turns);
     assert!(
         failures.is_empty(),
         "UIKit census observation failed:\n{}",
         failures.join("\n"),
-    );
-    assert!(
-        remaining.is_empty(),
-        "UIKit census awaiting: {}",
-        remaining.join(", ")
     );
 }
 
@@ -502,7 +547,10 @@ fn caltrain_census_observers_own_distinct_projects() {
     );
 }
 
-fn observe_caltrain(host: &mut Ios) -> Result<(Census, Vec<AppCallTurn>), String> {
+fn build_observer(
+    dir: &Path,
+    identifier: &str,
+) -> Result<impl Fn(&str, &str) -> Result<std::process::Command, String>, String> {
     use crate::control_session_tests::{xcode, xcode_command};
     use exact_apple_tool::{root, run, strings};
 
@@ -510,8 +558,7 @@ fn observe_caltrain(host: &mut Ios) -> Result<(Census, Vec<AppCallTurn>), String
         Ok(directory) => directory,
         Err(_) => checked(run("xcode-select", &strings(&["-p"])))?,
     };
-    let dir = Scratch::at(census_observer_path()?);
-    let project = dir.0.join("Observe.xcodeproj");
+    let project = dir.join("Observe.xcodeproj");
     let scheme = "xcshareddata/xcschemes/Observe.xcscheme";
     checked(fs::create_dir_all(project.join(scheme).parent().unwrap()))?;
     let template = root().join("apple/tool/tests/dialog_access/Observe.xcodeproj");
@@ -519,48 +566,63 @@ fn observe_caltrain(host: &mut Ios) -> Result<(Census, Vec<AppCallTurn>), String
         checked(fs::copy(template.join(path), project.join(path)))?;
     }
     let source = include_str!("../tests/caltrain-observation/Observe.swift");
-    let bundle = checked(serde_json::to_string(&host.product.identifier))?;
-    let witness = dir.0.join("focus-witness");
+    let bundle = checked(serde_json::to_string(identifier))?;
+    let witness = dir.join("focus-witness");
     checked(fs::create_dir(&witness))?;
+    let pictures = std::env::var_os("EXACT_CALTRAIN_PICTURES")
+        .map(|path| checked(serde_json::to_string(&checked(fs::canonicalize(path))?)))
+        .transpose()?
+        .unwrap_or_else(|| "nil".into());
     let witness_path = checked(serde_json::to_string(&witness))?;
     checked(fs::write(
-        dir.0.join("Observe.swift"),
+        dir.join("Observe.swift"),
         format!(
-            "{source}\nprivate let bundleIdentifier = {bundle}\nprivate let focusWitnessPath = {witness_path}\n"
+            "{source}\nprivate let bundleIdentifier = {bundle}\nprivate let focusWitnessPath = {witness_path}\nprivate let picturePath: String? = {pictures}\n"
         ),
     ))?;
-    let derived = dir.0.join("build");
-    xcode(xcode_command(
+    let derived = dir.join("build");
+    let mut build = xcode_command(
         &developer,
         &project,
         &derived,
         "generic/platform=iOS Simulator",
         "build-for-testing",
-    )?)?;
-    let destination = format!(
-        "id={}",
-        host.device_id().ok_or("Caltrain has no simulator")?
-    );
-    let read_turns = |host: &mut Ios| -> Result<Vec<AppCallTurn>, String> {
-        let response = host
-            .call_exchange(AppCallRequest::Inspect)
-            .map_err(|error| error.message)?;
-        Ok(response
-            .inspection
-            .ok_or("Caltrain returned no turn record")?
-            .turns)
-    };
-    let before = read_turns(host)?;
-    let command = xcode_command(
-        &developer,
-        &project,
-        &derived,
-        &destination,
-        "test-without-building",
     )?;
+    build.arg("TARGETED_DEVICE_FAMILY=1,2");
+    xcode(build)?;
+    Ok(move |device: &str, test: &str| {
+        let mut command = xcode_command(
+            &developer,
+            &project,
+            &derived,
+            &format!("id={device}"),
+            "test-without-building",
+        )?;
+        command.arg(format!("-only-testing:Observe/Observe/{test}"));
+        Ok(command)
+    })
+}
+
+fn read_turns(host: &mut Ios) -> Result<Vec<AppCallTurn>, String> {
+    let response = host
+        .call_exchange(AppCallRequest::Inspect)
+        .map_err(|error| error.message)?;
+    Ok(response
+        .inspection
+        .ok_or("Caltrain returned no turn record")?
+        .turns)
+}
+
+fn observe_caltrain(
+    host: &mut Ios,
+    witness: &Path,
+    command: std::process::Command,
+) -> Result<(Census, Vec<AppCallTurn>), String> {
+    use crate::control_session_tests::xcode;
+    let before = read_turns(host)?;
     let log = std::thread::scope(|scope| {
         let run = scope.spawn(move || xcode(command));
-        witness_focus_tap(&witness, || run.is_finished(), || read_turns(host))?;
+        witness_focus_tap(witness, || run.is_finished(), || read_turns(host))?;
         run.join().map_err(|_| "the Caltrain observer panicked")?
     })?;
     let mut records = log

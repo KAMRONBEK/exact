@@ -708,13 +708,13 @@ pub(crate) fn menu_only(
                 );
             }
             Expr::Str(..) => *word("selection"),
-            shown => Expr::Ternary(
-                Box::new(Expr::Binary(
+            shown => Expr::choice(
+                Expr::Binary(
                     BinOp::Eq,
                     Box::new(shown.clone()),
                     word("none"),
                     display.span,
-                )),
+                ),
                 word("selection"),
                 word("selection only"),
                 display.span,

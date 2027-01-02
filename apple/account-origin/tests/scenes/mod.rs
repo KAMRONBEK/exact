@@ -18,6 +18,7 @@ fn check(dir: &Path, scenes: &str) -> Option<i32> {
         .arg(&program)
         .arg(file)
         .arg(manifest().join("swift/AccountWindows.swift"))
+        .arg(manifest().join("swift/AccountStreamFrames.swift"))
         .arg(manifest().join("tests/scenes/Check.swift"))
         .output()
         .unwrap();

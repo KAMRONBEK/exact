@@ -31,12 +31,7 @@ pub(crate) struct Choice {
 // Visit result leaves, keeping guards and lexical bindings intact.
 fn leaves(e: &Expr, f: &impl Fn(&Expr) -> Expr) -> Expr {
     match e {
-        Expr::Ternary(c, a, b, s) => Expr::Ternary(
-            c.clone(),
-            Box::new(leaves(a, f)),
-            Box::new(leaves(b, f)),
-            *s,
-        ),
+        Expr::Ternary(c, a, b, s) => Expr::choice(c.clone(), leaves(a, f), leaves(b, f), *s),
         Expr::Match {
             subject,
             var,
@@ -46,8 +41,8 @@ fn leaves(e: &Expr, f: &impl Fn(&Expr) -> Expr) -> Expr {
         } => Expr::Match {
             subject: subject.clone(),
             var: var.clone(),
-            some: Box::new(leaves(some, f)),
-            none: Box::new(leaves(none, f)),
+            some: contract_syntax::Part::new(leaves(some, f)),
+            none: contract_syntax::Part::new(leaves(none, f)),
             span: *span,
         },
         Expr::Let {
@@ -100,12 +95,7 @@ impl Choice {
         // no declaration has no winner, even if another arm sets the row.
         let literal = crate::states::literal_role(name, &condition);
         let value = if class.is_some() {
-            Expr::Ternary(
-                Box::new(condition.clone()),
-                Box::new(yes.value),
-                Box::new(no.value),
-                span,
-            )
+            Expr::choice(condition.clone(), yes.value, no.value, span)
         } else {
             crate::states::choose(
                 (!literal).then(|| condition.clone()),

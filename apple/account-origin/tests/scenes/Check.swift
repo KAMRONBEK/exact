@@ -65,6 +65,7 @@ typealias Bytes = UnsafePointer<UInt8>
   /// The location that each mount shows, by its session.
   var shown: [Raw: String] = [:]
   var mounted: UInt64 = 0
+  var pending: Set<Raw> = []
 }
 @MainActor let double = Origin()
 
@@ -117,7 +118,22 @@ final class AccountOriginHost {
   var session: Raw?
   let window: UIWindow? = nil
   init(_ session: Raw) { self.session = session }
-  func take() {}
+  var frame: (() -> Bool)?
+  var takes = 0
+  func take() { takes += 1 }
+}
+
+@MainActor final class ExactStreamFramePacer {
+  weak var page: SessionView?
+  init(presenter: SessionView) { page = presenter }
+  func schedule(_ flush: @escaping () -> Bool) { page?.frame = flush }
+}
+func cancelLibraryStreamFrame(_: ExactStreamFramePacer) {}
+@MainActor func exact_account_view_has_pending_latest(_ session: Raw) -> Bool {
+  double.pending.contains(session)
+}
+@MainActor func exact_account_view_calls_pump_frame(_ session: Raw) -> Bool {
+  double.pending.remove(session) != nil
 }
 @MainActor func lend(_ text: String?, _ count: UnsafeMutablePointer<Int>) -> Bytes? {
   count.pointee = text?.utf8.count ?? 0
@@ -227,7 +243,12 @@ struct View { let safeAreaLayoutGuide = Guide() }
   static func main() {
     // The first scene stays when it asks to close, and the scene that it asks for opens at its
     // place, which the system does not learn.
+    // A caption arrived before the pump handed the scene its first view.
+    double.pending.insert(Raw(bitPattern: 1)!)
     let first = connect()
+    let shown = page(first)!
+    expect(shown.frame != nil, 17)
+    expect(shown.frame?() == false && shown.takes == 1 && double.pending.isEmpty, 18)
     let scenes = AccountScenes.shared()
     expect(place(first) == "/", 1)
     ask(first, (1, "/", true), (2, "", false))

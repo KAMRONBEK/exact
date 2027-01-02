@@ -337,6 +337,7 @@ mod seeds {
         // Both select two elements; the record tells one call from two.
         let pair = r#"<div class="t" style="height:10px" data-expected-height="10"></div><div class="t" id="u" data-expected-height="0"></div>"#;
         let anchor = anchor_page();
+        let stretch = simple("", crate::findings::anchor_insets::STRETCH);
         vec![
             same("control", control.clone(), "pass"),
             same("anchor-border-box", anchor.clone(), "pass"),
@@ -358,6 +359,11 @@ mod seeds {
                 believed: anchor,
                 edit: Some(("anchor-size(--A height)", "anchor-size(--A width)")),
                 status: "reading-differs",
+            },
+            same("anchor-insets", stretch.clone(), "pass"),
+            Seed {
+                edit: Some(("anchor(--A right)", "anchor(--A left)")),
+                ..same("anchor-wrong-edge", stretch, "reading-differs")
             },
             same("serif-digits", digits.clone(), "pass"),
             same(

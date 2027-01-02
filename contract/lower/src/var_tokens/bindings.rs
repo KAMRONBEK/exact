@@ -407,12 +407,7 @@ fn specialize(e: &mut Expr, id: usize, bound: &mut Vec<String>, changes: &Replac
                 Box::new(Expr::Str(raw.clone(), span)),
                 span,
             );
-            body = Expr::Ternary(
-                Box::new(test),
-                Box::new(Expr::Str(css.clone(), span)),
-                Box::new(body),
-                span,
-            );
+            body = Expr::choice(test, Expr::Str(css.clone(), span), body, span);
         }
         *e = Expr::Let {
             name,

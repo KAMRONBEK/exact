@@ -698,7 +698,7 @@ fn map_lists(
                 let pairs = map_arms(view, (then.into(), otherwise.into()), key, span)?;
                 for (name, then, other) in pairs {
                     let (cond, then, other) = (Box::new(cond.clone()), then.into(), other.into());
-                    let list = Expr::Ternary(cond, then, other, span);
+                    let list = Expr::Ternary(cond.into(), then, other, span);
                     chunks.entry(name).or_default().push(list);
                 }
             }
@@ -711,10 +711,10 @@ fn map_lists(
             } => {
                 for (name, some, none) in map_arms(view, (some.into(), none.into()), key, span)? {
                     let list = Expr::Match {
-                        subject: Box::new(subject.clone()),
+                        subject: contract_syntax::Part::new(subject.clone()),
                         var: local.clone(),
-                        some: Box::new(some),
-                        none: Box::new(none),
+                        some: contract_syntax::Part::new(some),
+                        none: contract_syntax::Part::new(none),
                         span,
                     };
                     chunks.entry(name).or_default().push(list);

@@ -1,7 +1,7 @@
 //! Expressions.
 
 use super::{EnumMatchArm, IdCarrier, OutcomeSubject, OutcomeVariant, TypeExpr};
-use crate::{Args, Span};
+use crate::{Args, Part, Span};
 use std::num::NonZeroU32;
 
 /// A binary operator.
@@ -86,17 +86,17 @@ pub enum Expr {
     /// A binary operation.
     Binary(BinOp, Box<Expr>, Box<Expr>, Span),
     /// `cond ? a : b`.
-    Ternary(Box<Expr>, Box<Expr>, Box<Expr>, Span),
+    Ternary(Part, Part, Part, Span),
     /// `match subject { case some(x) => a, case none => b }`.
     Match {
         /// Subject.
-        subject: Box<Expr>,
+        subject: Part,
         /// Bound name in the `some` arm.
         var: String,
         /// `some` arm.
-        some: Box<Expr>,
+        some: Part,
         /// `none` arm.
-        none: Box<Expr>,
+        none: Part,
         /// Where.
         span: Span,
     },

@@ -854,6 +854,15 @@ impl<'a> Rewriter<'a> {
                 self.expr(&mut opt.value)?;
             }
             for b in &mut p.provides {
+                if let Expr::Call(name, args, span) = &mut b.expr {
+                    if self.scope.get(Kind::Call, name).is_none()
+                        && self.scope.get(Kind::Component, name).is_some()
+                    {
+                        self.scope.rename(Kind::Component, name, *span)?;
+                        self.exprs(args)?;
+                        continue;
+                    }
+                }
                 self.expr(&mut b.expr)?;
             }
             self.nodes(&mut p.body)?;

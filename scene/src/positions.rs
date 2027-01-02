@@ -124,12 +124,16 @@ impl Sides {
 
 impl Snapshot {
     /// The projection must already agree with the materialized field value.
-    pub fn plain_leaf(&self, node: u32, host: Host, [tx, ty]: [f32; 2]) -> bool {
+    pub fn plain_leaf(&self, node: u32, host: Host, position: [f32; 2]) -> bool {
+        self.plain_translation(node, position) && self.tier(node, host) == Some(Tier::View)
+    }
+
+    /// Whether the renderer can move this leaf box by shifting its drawing alone.
+    pub fn plain_translation(&self, node: u32, [tx, ty]: [f32; 2]) -> bool {
         self.item(node).is_some_and(|i| i.node.kind == Kind::Box as u32 && i.children.is_empty())
             && self.row::<Transform>(node).map_or(tx == 0. && ty == 0., |(t, _)| {
                 *t == Position::new(node, tx, ty).transform()
             })
-            && self.tier(node, host) == Some(Tier::View)
             && self.row::<BoxShadow>(node).is_none()
             && self.row::<PressFeedback>(node).is_none()
             && self.row::<KeyframeAnim>(node).is_none()

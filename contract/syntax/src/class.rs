@@ -104,12 +104,9 @@ pub fn for_each_cond<'a>(expr: &'a Expr, f: &mut impl FnMut(&'a Expr)) {
 /// `none` leaves unchanged.
 pub fn map_conds(expr: &Expr, f: &mut impl FnMut(&Expr) -> Expr) -> Expr {
     match expr {
-        Expr::Ternary(cond, yes, no, span) => Expr::Ternary(
-            Box::new(f(cond)),
-            Box::new(map_conds(yes, f)),
-            Box::new(map_conds(no, f)),
-            *span,
-        ),
+        Expr::Ternary(cond, yes, no, span) => {
+            Expr::choice(f(cond), map_conds(yes, f), map_conds(no, f), *span)
+        }
         other => other.clone(),
     }
 }
@@ -121,12 +118,7 @@ pub fn fold_expr(expr: &Expr) -> Expr {
             if let Some(b) = eval_const_bool(cond) {
                 fold_expr(if b { yes } else { no })
             } else {
-                Expr::Ternary(
-                    cond.clone(),
-                    Box::new(fold_expr(yes)),
-                    Box::new(fold_expr(no)),
-                    *span,
-                )
+                Expr::choice(cond.clone(), fold_expr(yes), fold_expr(no), *span)
             }
         }
         other => other.clone(),

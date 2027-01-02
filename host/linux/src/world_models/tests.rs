@@ -47,9 +47,14 @@ struct Game {
 }
 
 impl Places for Game {
-    fn change(&mut self, id: u64, place: &str, bundle: Option<&[u8]>) -> Result<(), String> {
-        self.asked
-            .push((id, place.into(), bundle.map(<[u8]>::to_vec)));
+    fn change(
+        &mut self,
+        id: u64,
+        _: Canvas,
+        place: &str,
+        bundle: Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        self.asked.push((id, place.into(), bundle));
         assert_eq!(self.asked.len(), 1, "one request for each frame");
         Ok(())
     }

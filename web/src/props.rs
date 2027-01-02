@@ -477,8 +477,7 @@ pub(crate) fn fixed_markup(
     inert_binding(binding)
         || dataset(binding)
         || crate::bindings::fixed_style(plan, binding)
-        || state_attribute(node, binding)
-            && !crate::active::reads_changing_state(plan, binding.expr)
+        || state_attribute(node, binding) && !crate::active::outgrows_markup(plan, binding.expr)
 }
 
 pub(crate) fn live(plan: &Plan) -> bool {
@@ -493,7 +492,7 @@ pub(crate) fn live(plan: &Plan) -> bool {
                         )
                         && crate::active::reads_state(plan, b.expr))
                         || state_attribute(&node, &b)
-                            && crate::active::reads_changing_state(plan, b.expr)
+                            && crate::active::outgrows_markup(plan, b.expr)
                         || (dataset(&b) && crate::active::depends(plan, b.expr))
                 })
         })

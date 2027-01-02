@@ -118,14 +118,14 @@ pub(super) fn split(
         values.push(Binding {
             name: std::mem::replace(&mut r.name, first.clone()),
             expr: Expr::Match {
-                subject: Box::new(Expr::Ident(first.clone(), r.span)),
+                subject: crate::Part::new(Expr::Ident(first.clone(), r.span)),
                 var: "@answer".into(),
-                some: Box::new(if nullable {
+                some: crate::Part::new(if nullable {
                     Expr::Some(Box::new(answer), r.span)
                 } else {
                     answer
                 }),
-                none: Box::new(Expr::Ident(other.name.clone(), r.span)),
+                none: crate::Part::new(Expr::Ident(other.name.clone(), r.span)),
                 span: r.span,
             },
             span: r.span,

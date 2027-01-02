@@ -1246,6 +1246,46 @@ fn snapshot_data_requires_constant_words() {
     assert!(failures.is_empty(), "{failures:#?}");
 }
 
+/// This error ends the page that has it, and only that page.
+#[test]
+fn each_snapshot_page_names_its_own_error() {
+    let root = tempfile::tempdir().unwrap();
+    let source = r#"routes nav
+  home "/" render=build
+  plain "/plain" render=build
+  shop "/shop" render=build
+
+component App
+  state name = "a"
+  action change
+    name = name + "!"
+  view
+    main
+      button press=change
+        text "Change"
+      if top(nav).name == "home"
+        text "Home" data-first=name
+      elif top(nav).name == "shop"
+        text "Shop" data-last=name
+      else
+        text "Plain"
+"#;
+    for development in [false, true] {
+        let mut manifest = data_manifest(&["first", "last"], true);
+        manifest["web"]["url_states"] = serde_json::json!(["/", "/plain", "/shop"]);
+        let app = root.path().join(development.to_string());
+        let request = prepare(&app, &manifest, source, development);
+        let findings = build(&request).findings;
+        let mut told: Vec<_> = findings.iter().map(|f| f.message.as_str()).collect();
+        told.sort_unstable();
+        let expected = [
+            "\"data-first\" on snapshot route \"/\" must be constant",
+            "\"data-last\" on snapshot route \"/shop\" must be constant",
+        ];
+        assert_eq!(told, expected, "{development}: {findings:#?}");
+    }
+}
+
 #[test]
 fn snapshot_constant_data_preserves_delivery() {
     const DATA: &str = " data-fixed=\"baked\"";

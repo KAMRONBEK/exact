@@ -251,12 +251,6 @@ impl StreamInbox {
         }
     }
 
-    fn mark_latest(&mut self, ticket: u64) -> bool {
-        let was_empty = self.latest_dirty.is_empty();
-        self.latest_dirty.insert(ticket);
-        was_empty
-    }
-
     fn has_pending_latest(&self) -> bool {
         !self.latest_dirty.is_empty()
     }
@@ -287,6 +281,14 @@ fn map_failure(why: Failure) -> CallFailure {
     }
 }
 
+/// Windows sharing a library can have different display clocks.
+#[derive(Clone, Copy, PartialEq)]
+enum Receiver {
+    Once,
+    Session,
+    Window,
+}
+
 impl Answered {
     fn give(&self, ticket: u64, answer: Answer) {
         let reply = match answer {
@@ -303,7 +305,7 @@ impl Answered {
         }
     }
 
-    fn give_stream(&self, ticket: u64, event: StreamEvent) {
+    fn give_stream(&self, ticket: u64, receiver: Receiver, event: StreamEvent) {
         let wake = {
             let mut inbox = self.streams.lock().unwrap_or_else(|e| e.into_inner());
             match event {
@@ -328,7 +330,9 @@ impl Answered {
                     match state.kind {
                         StreamKind::Latest => {
                             state.latest = Some(sample);
-                            inbox.mark_latest(ticket)
+                            let wake =
+                                receiver == Receiver::Window || inbox.latest_dirty.is_empty();
+                            inbox.latest_dirty.insert(ticket) && wake
                         }
                         StreamKind::Every { .. } => {
                             let first = state.every.is_empty();
@@ -555,13 +559,13 @@ impl<Cap> Libraries<Cap> {
     /// Asks the owning library for `source` and returns `true`, or leaves it untouched and returns
     /// `false` when no library offers it.
     pub fn ask(&mut self, ticket: u64, cap: Cap, source: &str, args: Vec<u8>) -> bool {
-        self.ask_tables(ticket, cap, source, args, Vec::new(), true)
+        self.ask_tables(ticket, cap, source, args, Vec::new(), Receiver::Session)
     }
 
     /// Asks the owning library for one-shot `source` without accepting a stream (`Work::StreamOpen`
     /// fails immediately naming the source).
     pub fn ask_one_shot(&mut self, ticket: u64, cap: Cap, source: &str, args: Vec<u8>) -> bool {
-        self.ask_tables(ticket, cap, source, args, Vec::new(), false)
+        self.ask_tables(ticket, cap, source, args, Vec::new(), Receiver::Once)
     }
 
     fn ask_tables(
@@ -571,29 +575,29 @@ impl<Cap> Libraries<Cap> {
         source: &str,
         args: Vec<u8>,
         tables: Vec<Table>,
-        allow_stream: bool,
+        receiver: Receiver,
     ) -> bool {
         let Some(owner) = self.owner(source) else {
             return false;
         };
         let answered = self.answered.clone();
-        let id = if allow_stream {
-            let answered_stream = self.answered.clone();
-            self.open[owner].1.ask_streaming(
-                source,
-                args,
-                tables,
-                move |answer| {
-                    answered.give(ticket, answer);
-                },
-                move |event| {
-                    answered_stream.give_stream(ticket, event);
-                },
-            )
-        } else {
-            self.open[owner].1.ask(source, args, tables, move |answer| {
-                answered.give(ticket, answer);
-            })
+        let reply = move |answer| answered.give(ticket, answer);
+        let carrier = &mut self.open[owner].1;
+        // Each callback names its receiver, so that it captures nothing for it.
+        let id = match receiver {
+            Receiver::Once => carrier.ask(source, args, tables, reply),
+            Receiver::Session => {
+                let answered = self.answered.clone();
+                carrier.ask_streaming(source, args, tables, reply, move |event| {
+                    answered.give_stream(ticket, Receiver::Session, event)
+                })
+            }
+            Receiver::Window => {
+                let answered = self.answered.clone();
+                carrier.ask_streaming(source, args, tables, reply, move |event| {
+                    answered.give_stream(ticket, Receiver::Window, event)
+                })
+            }
         };
         self.asked.insert(ticket, (owner, id, cap));
         true
@@ -603,6 +607,34 @@ impl<Cap> Libraries<Cap> {
     /// Flat-record list arguments for library sources are encoded in one pass from plan bytes
     /// straight into IBSL table memory; `app.ts` calls are left untouched.
     pub fn take(&mut self, calls: &mut Vec<Call<Cap>>, ticket_of: impl Fn(&Cap) -> u64) {
+        self.take_calls(calls, ticket_of, Receiver::Session);
+    }
+
+    /// Wake each window on its first buffered sample, even when another
+    /// window is waiting for a frame. A build without a frame hook takes only replies.
+    pub fn take_window_calls(
+        &mut self,
+        calls: &mut Vec<Call<Cap>>,
+        ticket_of: impl Fn(&Cap) -> u64,
+        streams: bool,
+    ) {
+        self.take_calls(
+            calls,
+            ticket_of,
+            if streams {
+                Receiver::Window
+            } else {
+                Receiver::Once
+            },
+        );
+    }
+
+    fn take_calls(
+        &mut self,
+        calls: &mut Vec<Call<Cap>>,
+        ticket_of: impl Fn(&Cap) -> u64,
+        receiver: Receiver,
+    ) {
         if self.open.is_empty() {
             return;
         }
@@ -613,7 +645,11 @@ impl<Cap> Libraries<Cap> {
                 continue;
             }
             let ticket = ticket_of(&call.capability);
-            let allow_stream = !self.mutations.contains(&call.target);
+            let receiver = if self.mutations.contains(&call.target) {
+                Receiver::Once
+            } else {
+                receiver
+            };
             if let Some(layouts) = self.layouts.get(&call.source) {
                 match tables::split_call_args(&call.source, layouts, &call.args) {
                     Ok((args, tables)) => {
@@ -623,7 +659,7 @@ impl<Cap> Libraries<Cap> {
                             &call.source,
                             args,
                             tables,
-                            allow_stream,
+                            receiver,
                         );
                     }
                     Err(why) => {
@@ -647,7 +683,7 @@ impl<Cap> Libraries<Cap> {
                     &call.source,
                     call.args,
                     Vec::new(),
-                    allow_stream,
+                    receiver,
                 );
             }
         }
@@ -698,9 +734,24 @@ impl<Cap> Libraries<Cap> {
     /// sample of each `latest-value` stream. Pass `flush_latest = false` on non-frame wakes so
     /// `every-value` streams and lifecycle events deliver immediately while `latest-value` samples
     /// coalesce until the next display frame.
-    pub fn drain_streams(
+    pub fn drain_streams(&mut self, flush_latest: bool, visit: impl FnMut(StreamNotice<'_, Cap>)) {
+        self.drain_ready(flush_latest.then_some(|_: &Cap| true), true, visit);
+    }
+
+    /// One library can serve windows with independent display clocks. Leave a
+    /// final buffered value and its end together until that window's frame.
+    pub fn drain_window_streams(
         &mut self,
-        flush_latest: bool,
+        frame: impl Fn(&Cap) -> bool,
+        visit: impl FnMut(StreamNotice<'_, Cap>),
+    ) {
+        self.drain_ready(Some(frame), false, visit);
+    }
+
+    fn drain_ready(
+        &mut self,
+        frame: Option<impl Fn(&Cap) -> bool>,
+        flush_on_end: bool,
         mut visit: impl FnMut(StreamNotice<'_, Cap>),
     ) {
         enum Pending {
@@ -728,11 +779,17 @@ impl<Cap> Libraries<Cap> {
                 .unwrap_or_else(|e| e.into_inner());
             let mut tickets: Vec<u64> = std::mem::take(&mut inbox.immediate).into_iter().collect();
             inbox.immediate_set.clear();
-            if flush_latest {
-                let latest = std::mem::take(&mut inbox.latest_dirty);
-                for ticket in latest {
-                    if !tickets.contains(&ticket) {
-                        tickets.push(ticket);
+            let on_frame = |ticket: &u64| {
+                frame.as_ref().is_some_and(|select| {
+                    self.asked
+                        .get(ticket)
+                        .is_some_and(|(_, _, cap)| select(cap))
+                })
+            };
+            if frame.is_some() {
+                for ticket in &inbox.latest_dirty {
+                    if on_frame(ticket) && !tickets.contains(ticket) {
+                        tickets.push(*ticket);
                     }
                 }
             }
@@ -757,7 +814,7 @@ impl<Cap> Libraries<Cap> {
                 let mut clear_latest = false;
                 match state.kind {
                     StreamKind::Latest => {
-                        if flush_latest || state.terminal.is_some() {
+                        if on_frame(&ticket) || flush_on_end && state.terminal.is_some() {
                             clear_latest = true;
                             if let Some(sample) = state.latest.take() {
                                 state.sequence += 1;
@@ -783,6 +840,9 @@ impl<Cap> Libraries<Cap> {
                             demand_grants.push((ticket, u32::try_from(count).unwrap_or(u32::MAX)));
                         }
                     }
+                }
+                if state.latest.is_some() {
+                    continue;
                 }
                 let terminal = state.terminal.take();
                 let answered = state.sequence > 0;
@@ -855,6 +915,20 @@ impl<Cap> Libraries<Cap> {
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .has_pending_latest()
+    }
+
+    pub fn has_pending_latest_for(&self, matches: impl Fn(&Cap) -> bool) -> bool {
+        self.answered
+            .streams
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .latest_dirty
+            .iter()
+            .any(|ticket| {
+                self.asked
+                    .get(ticket)
+                    .is_some_and(|(_, _, cap)| matches(cap))
+            })
     }
 
     /// Drains coalesced source names requested via `EXACT_REFRESH`.
@@ -1002,11 +1076,70 @@ mod tests {
     use std::ffi::c_void;
 
     #[test]
+    fn each_window_wakes_once_and_keeps_its_last_value_until_its_frame() {
+        use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
+
+        let wakes = Arc::new(AtomicUsize::new(0));
+        let count = wakes.clone();
+        let mut libs = Libraries::new(move || {
+            count.fetch_add(1, SeqCst);
+        });
+        for id in [1, 2] {
+            libs.asked.insert(id, (0, id, id));
+            libs.answered.give_stream(
+                id,
+                Receiver::Window,
+                StreamEvent::Opened {
+                    kind: StreamKind::Latest,
+                },
+            );
+        }
+        libs.drain_window_streams(
+            |_| false,
+            |event| assert!(matches!(event, StreamNotice::Opened { .. })),
+        );
+        wakes.store(0, SeqCst);
+        for id in [1, 2] {
+            for value in [0, 1] {
+                libs.answered.give_stream(
+                    id,
+                    Receiver::Window,
+                    StreamEvent::Sample(StreamSample::Bytes(vec![value])),
+                );
+            }
+        }
+        assert_eq!(wakes.load(SeqCst), 2);
+        libs.answered
+            .give_stream(2, Receiver::Window, StreamEvent::Ended);
+        libs.drain_window_streams(|_| false, |_| panic!("a value escaped before a frame"));
+        let mut sent = false;
+        libs.drain_window_streams(
+            |id| *id == 2,
+            |event| match event {
+                StreamNotice::Sample {
+                    cap: &2,
+                    sequence: 1,
+                    sample: StreamSampleData::Bytes(bytes),
+                } => {
+                    assert_eq!(bytes, [1]);
+                    assert!(!sent);
+                    sent = true;
+                }
+                StreamNotice::Ended { cap: 2 } => assert!(sent),
+                _ => panic!("unexpected delivery"),
+            },
+        );
+        assert!(!libs.asked.contains_key(&2));
+        assert!(libs.has_pending_latest_for(|id| *id == 1));
+    }
+
+    #[test]
     fn a_live_subscription_is_idle_between_deliveries() {
         let mut libs = Libraries::<()>::new(|| {});
         libs.asked.insert(1, (0, 1, ()));
         libs.answered.give_stream(
             1,
+            Receiver::Session,
             StreamEvent::Opened {
                 kind: StreamKind::Latest,
             },
@@ -1014,8 +1147,11 @@ mod tests {
         libs.drain_streams(false, |_| {});
         assert!(!libs.idle());
         for _ in 0..2 {
-            libs.answered
-                .give_stream(1, StreamEvent::Sample(StreamSample::Bytes(vec![])));
+            libs.answered.give_stream(
+                1,
+                Receiver::Session,
+                StreamEvent::Sample(StreamSample::Bytes(vec![])),
+            );
             assert!(!libs.idle());
             libs.drain_streams(true, |_| {});
             assert!(libs.idle());

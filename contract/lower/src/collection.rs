@@ -856,10 +856,10 @@ impl Lowerer<'_> {
             Ok(Ty::Option(held)) if matches!(*held, Ty::List(_) | Ty::BoundedList(..)) => {
                 let keys = "selectedKeys".to_owned();
                 Expr::Match {
-                    subject: state,
-                    some: Box::new(some(Expr::Ident(keys.clone(), at))),
+                    subject: state.into(),
+                    some: contract_syntax::Part::new(some(Expr::Ident(keys.clone(), at))),
                     var: keys,
-                    none: Box::new(Expr::Bool(false, at)),
+                    none: contract_syntax::Part::new(Expr::Bool(false, at)),
                     span: at,
                 }
             }

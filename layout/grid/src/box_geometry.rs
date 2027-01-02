@@ -163,7 +163,7 @@ impl BoxGeometry {
         let box_edges =
             core::array::from_fn(|a| start[a] + padding_sides[a][1] + border_sides[a][1]);
         let mut edges = box_edges;
-        space.fit_edges(style, &mut edges);
+        space.fit_edges(style, &mut edges, calc)?;
         if style.display == Display::Table && !style.grid.columns.is_empty() {
             for a in 0..2 {
                 let gap = used_gap(style.gap[a], None, calc)?;
@@ -182,7 +182,9 @@ impl BoxGeometry {
             && (space.ignore_own_size[1]
                 || matches!(style.size[1], LengthValue::Auto | LengthValue::Keyword(_)))
             && style.min_size[1].reads_basis(calc);
-        let mut limits = [[LayoutUnit::ZERO, LayoutUnit::MAX]; 2];
+        // A scrollbar can take more room than the box has (CSS Overflow 3 §4.1).
+        let least = [0, 1].map(|a| style.least_border_size(a, LayoutUnit::ZERO));
+        let mut limits = least.map(|least| [least, LayoutUnit::MAX]);
         let mut repeat_limits = limits;
         let mut basis = [None; 2];
         let (mut definite, mut has_own_height) = ([false; 2], false);
@@ -190,7 +192,7 @@ impl BoxGeometry {
             let resolve = |value| {
                 space
                     .border_size(style, axis, value, box_edges[axis], calc)
-                    .map(|size| size.map(|v| (v - edges[axis]).max(LayoutUnit::ZERO)))
+                    .map(|size| size.map(|v| (v - edges[axis]).max(least[axis])))
             };
             // Even an unclamped intrinsic contribution counts complete
             // repeats against definite limits (CSS Grid 2 §7.2.3.2), also
@@ -211,9 +213,7 @@ impl BoxGeometry {
                 let min = space
                     .border_minimum(style, axis, box_edges[axis], calc)?
                     .filter(|_| counts(&style.min_size[axis]) && !(late && axis == 1))
-                    .map_or(LayoutUnit::ZERO, |v| {
-                        (v - edges[axis]).max(LayoutUnit::ZERO)
-                    });
+                    .map_or(least[axis], |v| (v - edges[axis]).max(least[axis]));
                 let max = resolve(style.max_size[axis])?
                     .filter(|_| counts(&style.max_size[axis]))
                     .unwrap_or(LayoutUnit::MAX);
@@ -277,7 +277,7 @@ impl BoxGeometry {
             let bounded = max != LayoutUnit::MAX;
             let max = bounded.then(|| width(max)).flatten();
             [
-                width(min).unwrap_or(LayoutUnit::ZERO),
+                width(min).unwrap_or(least[0]),
                 max.unwrap_or(LayoutUnit::MAX),
             ]
         };
@@ -298,7 +298,7 @@ impl BoxGeometry {
         {
             if geometry.ratio.is_some() {
                 let height = geometry.ratio_block(style, &space, calc)?;
-                let height = height.map(|h| (h - edges[1]).max(LayoutUnit::ZERO));
+                let height = height.map(|h| (h - edges[1]).max(least[1]));
                 if let Some(width) = height.and_then(|h| geometry.transfer(0, h)) {
                     geometry.ratio_minimum[0] = style.automatic_content_minimum(0);
                     geometry.basis[0] = Some(geometry.clamp(0, width));
@@ -310,7 +310,7 @@ impl BoxGeometry {
                 && matches!(style.display, Display::Grid | Display::GridLanes)
             {
                 if let Available::Definite(width) = space.available[0] {
-                    let mut width = (width - edges[0]).max(LayoutUnit::ZERO);
+                    let mut width = (width - edges[0]).max(least[0]);
                     width = width.max(transferred[0]).min(transferred[1]);
                     geometry.basis[0] = Some(geometry.clamp(0, width));
                     definite[0] = true;
@@ -333,7 +333,24 @@ impl BoxGeometry {
                 geometry.fit_ratio_block(style, &space, inline, definite[0]);
             }
         }
+        if style.has_gutter() {
+            geometry.fit_edges();
+        }
         Ok(geometry)
+    }
+
+    /// A box smaller than its edges with the scrollbar has no room for content, and edges of its
+    /// own size.
+    #[cold]
+    fn fit_edges(&mut self) {
+        for a in 0..2 {
+            let most = self.basis[a].unwrap_or_else(|| self.clamp(a, LayoutUnit::MAX));
+            if most < LayoutUnit::ZERO {
+                self.edges[a] = self.edges[a] + most;
+                self.basis[a] = self.basis[a].map(|v| v - most);
+                self.limits[a] = self.limits[a].map(|v| v - most);
+            }
+        }
     }
 
     /// Whether the grid is laid out the same once its content height `inner` is given. At its
@@ -388,5 +405,8 @@ impl BoxGeometry {
                 self.basis[1].is_some() && space.ratio_block_grows_to_content(style);
         }
         self.definite_block |= from_inline && self.basis[1].is_some();
+        if style.has_gutter() {
+            self.fit_edges();
+        }
     }
 }
