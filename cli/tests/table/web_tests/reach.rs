@@ -140,6 +140,7 @@ fn seeded_a_choice_comes_after_the_focus_handler() {
   state first = "2026-01-01"
   state closed = false
   state draft = "old"
+  state size = 1e308
   state log = ""
   action edit(value: string):
     draft = value
@@ -147,6 +148,8 @@ fn seeded_a_choice_comes_after_the_focus_handler() {
     draft = "new"
   action away:
     focus("draft")
+  action grow:
+    size = size * 10
   action note:
     log = log + "focus;"
   action pick(value: string):
@@ -190,6 +193,13 @@ fn seeded_a_choice_comes_after_the_focus_handler() {
       input type="date" value=day change=pick focus=close readonly=closed aria-label="Fixed" testId="fixed"
       input type="date" value=day change=pick focus=away aria-label="Away" testId="away"
       input id="draft" value=draft input=edit focus=fill aria-label="Draft" testId="draft"
+      input type="date" value=day change=pick focus=grow aria-label="Broken" testId="broken"
+      input value=draft input=edit focus=close readonly=closed aria-label="Fixed text" testId="fixedText"
+      input value=draft input=edit focus=close disabled=closed aria-label="Off text" testId="offText"
+      input value=draft input=edit focus=away aria-label="Away text" testId="awayText"
+      input value=draft input=edit focus=close display=(closed ? "none" : "block") aria-label="Hidden text" testId="hiddenText"
+      if !closed:
+        input value=draft input=edit focus=close aria-label="Gone text" testId="goneText"
 "#;
     let suite = r#"test "the handler changes another state":
   type "day" "2026-10-10"
@@ -236,6 +246,34 @@ test "the test expects refusal of an option the handler did not load":
   expect state shape == "line"
 test "the test expects refusal of a valid date":
   type "day" "2026-10-10" expect refusal // wrong: accepted
+test "the test expects refusal where the handler refuses too":
+  type "broken" "2026-02-30" expect refusal
+test "the app refuses the handler":
+  type "broken" "2026-02-30" // wrong: the app refused the input
+test "the test expects refusal of text, fixedText":
+  type "fixedText" "x" expect refusal
+  expect state draft == "old"
+test "the test expects refusal of text, offText":
+  type "offText" "x" expect refusal
+  expect state draft == "old"
+test "the test expects refusal of text, awayText":
+  type "awayText" "x" expect refusal
+  expect state draft == "new"
+test "the test expects refusal of text, hiddenText":
+  type "hiddenText" "x" expect refusal
+  expect state draft == "old"
+test "the test expects refusal of text, goneText":
+  type "goneText" "x" expect refusal
+  expect state draft == "old"
+test "the test expects refusal of text at the end":
+  type "offText" "x" append expect refusal
+  expect state draft == "old"
+test "the handler locks the text":
+  type "fixedText" "x" append // wrong: the field is read-only
+test "the handler locks the field of a paste":
+  type "fixedText" paste "x" // wrong: the field is read-only
+test "the test expects refusal of valid text":
+  type "draft" "x" expect refusal // wrong: accepted
 test "append to what the handler wrote":
   type "draft" "!" append
   expect state draft == "new!"

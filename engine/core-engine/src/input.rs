@@ -557,10 +557,8 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         #[cfg(exact_engine_development)] mut detail: Option<&mut Detail>,
     ) -> Verdict {
         #[cfg(exact_engine_development)]
-        if let Event::Text { node, .. } | Event::Append { node, .. } | Event::Paste { node, .. } =
-            event
-        {
-            if let Some(verdict) = self.authored_edit_focus(*node, writes, detail.as_deref_mut()) {
+        if self.authored_test() {
+            if let Some(verdict) = self.authored_edit_focus(event, writes, detail.as_deref_mut()) {
                 return verdict;
             }
             // Record the whole replacement, as for an ordinary text edit.

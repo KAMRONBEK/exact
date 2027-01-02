@@ -80,6 +80,8 @@ function begin(host,watch,{form,target,at,keyboard},type){
   }
   // A pointer that was already there sends no event.
   watch(type,at=>node.contains(at),()=>form==='hover'&&node.matches(':hover'));
+  // A `focus` handler can replace the control with one that has the same test ID.
+  exactGesture.node=node;
   return {x,y};
 }
 // Where a drag ends. Its own element often covers the place, so the place need only be in view.
@@ -125,20 +127,22 @@ function select(host,watch,target){
   node.focus();
   node.select();
 }
+// Why the control takes no edit once its `focus` handler has run.
+function barred(host,watch,{target}){
+  const {node}=exactGesture;
+  if(document.activeElement!==node||host.node(target)!==node)return 'the target did not receive focus';
+  if(node.readOnly)return 'the field is read-only';
+}
 // The browser draws the list of a `select` and the picker of a date outside the page, so the choice
 // is made in the page.
-function focusChoice(host,watch,{target}){
-  const node=host.node(target);
+function focusChoice(){
+  const {node}=exactGesture;
   if(node.localName!=='select'&&!/^(date|time|datetime-local|range)$/.test(node.type))return false;
-  // A focus action can replace the control with one that has the same test ID.
-  exactGesture.choice=node;
   node.focus();
   return true;
 }
-function choose(host,watch,{target,text}){
-  const node=exactGesture.choice;
-  if(document.activeElement!==node||host.node(target)!==node)return 'the target did not receive focus';
-  if(node.readOnly)return 'the field is read-only';
+function choose(host,watch,{text}){
+  const {node}=exactGesture;
   const send=()=>['input','change'].forEach(type=>node.dispatchEvent(new Event(type,{bubbles:true})));
   if(node.localName!=='select'){
     const before=node.value;
@@ -201,7 +205,6 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     await keyboard('keyUp',event);
   }
   async function enter(target,command){
-    await inputBox('type',target);
     await requireFocus('type',target);
     await edit(command==='selectAll'?'a':'End',command);
   }
@@ -388,16 +391,19 @@ export function gestures({cdp,call,evaluate,surface,observe,traverse,inputBox,re
     if(!('x' in point))fail(point.disabled??point.reason,point.missing);
     if(!step.offer&&step.mouse!==false&&form!=='pinch')await mouse('mouseMoved',point);
     const choice=form==='type'&&await page(focusChoice,step);
-    if(choice){
+    if(form==='type'||form==='paste'){
+      if(!choice)await inputBox('type',target);
       // Read the value, limits and options from the revision presented after focus.
       await observe('gesture');
-      const reason=await page(choose,step);
+      const reason=await page(barred,step)??(choice?await page(choose,step):undefined);
       if(reason){
-        await evaluate('exactGesture()');
+        await evaluate(surface+'.delivery?.finish()');
+        const {refusal}=await evaluate('exactGesture()');
         if(refused)return;
-        fail(reason);
+        fail(refusal?'the app refused the input: '+refusal:reason);
       }
-    }else await perform(point,{...step,fail});
+    }
+    if(!choice)await perform(point,{...step,fail});
     await observe('gesture');
     const {received,refusal}=await evaluate('exactGesture()');
     if(form==='drop'&&refused){

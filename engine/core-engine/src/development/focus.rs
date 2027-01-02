@@ -157,13 +157,15 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
     /// cannot follow. A control that takes no edit keeps its own refusal and gets no focus.
     pub(crate) fn authored_edit_focus(
         &mut self,
-        node: u32,
+        event: &Event,
         writes: &mut Vec<Write>,
         detail: Option<&mut Detail>,
     ) -> Option<Verdict> {
-        if !self.authored_test() {
-            return None;
-        }
+        let (node, paste) = match event {
+            Event::Text { node, .. } | Event::Append { node, .. } => (*node, false),
+            Event::Paste { node, .. } => (*node, true),
+            _ => return None,
+        };
         let (session, id) = self.mounted_node(node)?;
         let (kind, _) = self.view.sites.site(session.core(), id)?;
         // A picker on a phone opens without the keyboard focus.
@@ -173,7 +175,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         };
         let takes = match kind {
             Kind::Field => true,
-            Kind::Date | Kind::Time | Kind::DateTimeLocal | Kind::Range | Kind::Select => !phone(),
+            Kind::Date | Kind::Time | Kind::DateTimeLocal | Kind::Range | Kind::Select => {
+                !paste && !phone()
+            }
             _ => false,
         };
         if !takes || self.locked_field(id) || self.aria_disabled(&session.reader(), id) {
@@ -188,18 +192,24 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
         // The handler can move the focus on with `focus` or `blur`, or take the control away.
         let verdict = self.present_authored(moved, writes);
         let after = self.live_focus();
+        let held = after == Some(target);
+        let follows = verdict == Verdict::Accepted && held && !self.locked_field(id);
         if let Some(detail) = detail {
             detail.focus_changed = before != after;
+            if !follows {
+                detail.skip_action();
+            }
+        }
+        if follows {
+            return None;
         }
         if verdict != Verdict::Accepted {
             return Some(verdict);
         }
-        let reason = if after != Some(target) {
-            "the target did not receive focus"
-        } else if self.locked_field(id) {
+        let reason = if held {
             "the field is read-only"
         } else {
-            return None;
+            "the target did not receive focus"
         };
         self.log
             .refused

@@ -1070,3 +1070,22 @@ fn notification_click_records_the_root_handler() {
         Some("receive")
     );
 }
+
+#[test]
+fn appending_needs_an_authored_test() {
+    let dir = tempfile::tempdir().unwrap();
+    let app = compile(
+        &dir,
+        r#"component App:
+  state note = "a"
+  view:
+    input bind=note aria-label="Note" testId="note"
+"#,
+    );
+    let mut engine = CoreEngine::compiled_for_verification(&app, 1).unwrap();
+    engine.open("/").unwrap();
+    let node = find(&mut engine, "note");
+    let text = "b".to_string();
+    assert_eq!(engine.post(Event::Append { node, text }), Verdict::Queued);
+    assert_eq!(engine.run(), Verdict::AppRefused);
+}

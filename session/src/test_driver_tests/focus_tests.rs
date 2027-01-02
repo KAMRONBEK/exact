@@ -583,3 +583,31 @@ test "edits":
     )
     .unwrap();
 }
+
+#[test]
+fn an_edit_that_cannot_follow_the_focus_runs_no_action() {
+    let dir = Dir::fresh().unwrap();
+    std::fs::write(dir.0.join("app.contract"), EDITS).unwrap();
+    let mode = CompileMode::Authored;
+    let last = |source: &str| {
+        let test = parse(&dir.0, source, mode).unwrap();
+        let carrier = crate::built_carrier();
+        run(&dir.0, carrier, &test[0], mode, |client, _| {
+            let Answer::Record(turns) = call(client, Op::Record(Range::Since(None)))? else {
+                panic!("no record");
+            };
+            Ok(turns.last().unwrap().clone())
+        })
+        .unwrap()
+        .0
+    };
+    for field in ["off", "locked", "gone", "away"] {
+        let source = format!("test \"lost\":\n  type \"{field}\" \"x\" expect refusal\n");
+        let turn = last(&source);
+        assert!(turn.skipped_action, "{field}: {turn:?}");
+        assert_eq!(turn.handler, crate::api::Handler::Absent, "{field}");
+    }
+    // A picker takes no paste, so it gets no focus either.
+    let turn = last("test \"paste\":\n  type \"day\" paste \"2026-10-10\"\n");
+    assert!(turn.writes.is_empty(), "{turn:?}");
+}
