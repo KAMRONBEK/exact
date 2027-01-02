@@ -1320,6 +1320,27 @@ impl Node {
     /// can append a fresh suffix to the binder when it renames a child's view.
     pub(crate) const USE_BINDER: &str = "@componentKey";
 
+    /// The `children` of the retained call at `span` in a region that always shows. Its arm owns
+    /// the state that they declare, so each place that mounts them starts that state afresh.
+    pub(crate) fn owning_fill(tag: u32, children: Vec<Node>, span: Span) -> Node {
+        Node::When {
+            tag,
+            cond: Expr::Bool(true, span),
+            then: children.into(),
+            otherwise: Nodes::new(),
+            span,
+        }
+    }
+
+    /// The `children` of the call at `span` as written, without the region that an expansion
+    /// puts around those that declare state.
+    pub fn fill_of(children: &[Node], span: Span) -> &[Node] {
+        match children {
+            [Node::When { then, span: at, .. }] if *at == span => then,
+            _ => children,
+        }
+    }
+
     /// Whether this region gives one component call an explicit identity.
     pub fn is_keyed_use(&self) -> bool {
         matches!(self, Self::Each { var, .. } if var.starts_with(Self::USE_BINDER))

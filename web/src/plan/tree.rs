@@ -271,6 +271,14 @@ impl Plan<'_> {
         call.is_some_and(|call| self.keyed_fills().contains(&call.def))
     }
 
+    /// How many such calls `arm` is in the children of. Each has an outlet step in a key there.
+    pub(crate) fn keyed_fills_around(&self, arm: Option<ArmsId>) -> usize {
+        let call = |arm| (self.arm_path(arm).last()).and_then(|(root, _)| self.fill_call(root));
+        std::iter::successors(call(arm), |site| call(self.caller_arm(site)))
+            .filter(|site| self.keyed_fills().contains(&site.def))
+            .count()
+    }
+
     /// Every arm around children that a component shows more than once.
     pub(crate) fn keyed_fill_arms(&self) -> impl Iterator<Item = ArmsId> + '_ {
         self.component_use_frames

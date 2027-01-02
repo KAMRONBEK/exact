@@ -56,9 +56,10 @@ fn constant_svg_conditions_leave_the_state_of_their_taken_arm() {
 }
 
 /// A row keeps a condition that is its whole content, so only one copy of the fill loses its child.
+/// `with style` around its `children` keeps `Twice` inline, with a copy for each place.
 #[test]
 fn a_fill_that_loses_a_child_in_one_copy_leaves_other_arms_out() {
-    let source = "component App\n  view\n    column\n      Twice()\n        if false\n          Box()\n      Icon(name=\"cart\")\n\ncomponent Twice\n  slot\n  view\n    column\n      children\n      for x in [1] key=x\n        children\n\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if name == \"search\"\n        Dot()\n\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n";
+    let source = "component App\n  view\n    column\n      Twice()\n        if false\n          Box()\n      Icon(name=\"cart\")\n\ncomponent Twice\n  slot\n  view\n    column\n      with style(color=\"#112233\")\n        children\n      for x in [1] key=x\n        children\n\ncomponent Box\n  state wide = 4\n  view\n    column width=wide\n\ncomponent Icon\n  props\n    name: string\n  view\n    svg width=24 height=24 viewBox=\"0 0 24 24\"\n      if name == \"search\"\n        Dot()\n\ncomponent Dot\n  state ink = \"red\"\n  view\n    circle cx=12 cy=12 r=8 fill=ink\n";
     let file = contract_syntax::parse(source).unwrap();
     let checked = contract_types::check(&file, contract_lower::tags::style).unwrap();
     let analysis = contract_analyze::check(&checked).unwrap();

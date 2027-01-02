@@ -515,7 +515,7 @@ fn lower_with_sites(
         .collect();
     cx.native_scene = native_scene(profile, capture);
     let instances = if text_styles.is_some() && ex.instances != full_ex.instances {
-        components_frames::checked_instances(full_ex, ex, false)
+        components_frames::checked_instances(full_ex, ex)
     } else {
         Vec::new()
     };

@@ -62,14 +62,14 @@ impl InstanceSlots<'_> {
             } else if arm.is_some_and(framed) {
                 -1
             } else {
-                // A supplied row inherits the loops around the call. A repeated
-                // fill also has an outlet step in its key, before the row.
+                // A supplied row inherits the loops around the call. Each repeated
+                // fill around it also has an outlet step in its key, before the row.
                 let loops = plan
                     .lexical_arms(arm)
                     .into_iter()
                     .filter(|&(_, id)| plan.region(id).kind == exact_plan::RegionKind::Each)
                     .count();
-                (loops + usize::from(plan.in_keyed_fill(arm))) as isize
+                (loops + plan.keyed_fills_around(arm)) as isize
             };
             framed_only &= depth < 0 || arm.is_none();
             depths.push(depth);

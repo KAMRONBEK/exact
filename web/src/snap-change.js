@@ -1,13 +1,14 @@
 // The `id` of an element and the key of the innermost loop row around it. A row's path ends with its
 // key as JSON and the number of its repetition, `"B":0`. A component or an outlet adds a step, `["u",0]`
-// or `:u0`. An adopted node can have only its site in `data-k`, so the climb goes on until a row is found.
+// or `:u0`. An outlet can hold more steps. Only row keys contain a colon.
+// An adopted node can have only its site in `data-k`, so the climb goes on until a row is found.
 // A fixed `id` in a loop has the element's site and row after it on the page, as `card@7:%5B...%5D`.
 function snapTarget(n){
   if(!n)return null;
   const id=/*marks{*/(n._card?n._card()?.id??'':n.id)/*}else{*/n.id/*}marks*//*embedded{*/.replace(__own,'')/*}else{*//*}embedded*/.replace(/@\d+:%5B\S*%5D$/,'');
   for(let e=n;e&&e!==r;e=e.parentElement){
     let path=(e._k??e.dataset?.k)?.match(/^n\d+(.+)$/)?.[1];
-    if(path?.[0]==='[')path=JSON.parse(path).findLast(step=>typeof step[0]==='number')?.[1];
+    if(path?.[0]==='[')path=JSON.parse(path).flat(Infinity).findLast(part=>typeof part==='string'&&part.includes(':'));
     const key=path?.match(/("(?:[^"\\]|\\.)*"|[^":]+):\d+(?::[us]\d+)*$/)?.[1];
     if(key)return [id,String(JSON.parse(key))];
   }

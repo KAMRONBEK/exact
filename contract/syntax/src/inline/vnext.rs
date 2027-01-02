@@ -538,6 +538,7 @@ pub(super) fn inline_compiled_use(
     name: &str,
     args: &[Attr],
     children: &[Node],
+    owns: bool,
     span: Span,
     subst: &mut Subst<'_, Expr>,
     ctx: &mut Ctx<'_>,
@@ -607,7 +608,16 @@ pub(super) fn inline_compiled_use(
         let before = ctx.lifted_work();
         // The retained body determines the parent of this fill.
         let parent = std::mem::replace(&mut ctx.wrapper_parent, WrapperParent::Restricted);
-        let fill = inline_children(children, 0, subst, ctx);
+        let fill = if owns {
+            let tag = ctx.tag();
+            let shown = super::Gate::Shown(Expr::Bool(true, span));
+            let fill = ctx.in_arm(tag, 0, shown, |ctx| {
+                inline_children(children, 0, subst, ctx)
+            });
+            vec![Node::owning_fill(tag, fill, span)]
+        } else {
+            inline_children(children, 0, subst, ctx)
+        };
         ctx.wrapper_parent = parent;
         ctx.check_fill(name, span, before);
         fill

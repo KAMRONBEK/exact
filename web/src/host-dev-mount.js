@@ -7,10 +7,15 @@ filter(n=>sites.includes(+n.dataset.site)).map(n=>{
 /*component-frames{*/        const invalid=()=>Error('Invalid emitted row frame; rebuild the development publication');
         if(!Array.isArray(frames))throw invalid();
         for(const frame of frames){
-          if(!Array.isArray(frame)||frame.length!==2)throw invalid();
+          if(!Array.isArray(frame))throw invalid();
           const [kind,key]=frame;
-/*slot-frames{*/          if(kind==='s'&&Number.isSafeInteger(key)&&key>=0)continue;
-/*}else{*//*}slot-frames*/          if(kind==='u'&&Number.isSafeInteger(key)&&key>=0){
+/*slot-frames{*/          if(kind==='s'&&Number.isSafeInteger(key)&&key>=0){
+            // An outlet holds the steps between its call and its place. They come before the rest.
+            frames.splice(frames.indexOf(frame)+1,0,...frame.slice(2));
+            continue;
+          }
+/*}else{*//*}slot-frames*/          if(frame.length!==2)throw invalid();
+          if(kind==='u'&&Number.isSafeInteger(key)&&key>=0){
             if(e===n)use_id=key;
           }else if(Number.isSafeInteger(kind)&&kind>=0&&typeof key==='string'&&/:\d+$/.test(key)){
             keys.push(key.slice(0,key.lastIndexOf(':')));

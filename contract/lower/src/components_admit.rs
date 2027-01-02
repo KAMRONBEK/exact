@@ -221,6 +221,7 @@ fn use_contexts<'a>(
                 children,
                 span,
             } => {
+                let children = Node::fill_of(children, *span);
                 let chain = use_parents.get(use_idx).map_or(
                     contract_syntax::inline::CallChainInterner::ROOT,
                     |&parent| chains.intern_instance(instances, parent),
@@ -527,9 +528,20 @@ pub(crate) struct Prepared {
 }
 
 fn has_constant_arm(c: &Component) -> bool {
-    Node::walk(&c.view).any(|n| {
-        matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some())
-    })
+    let settled = |n: &Node| matches!(n, Node::When { cond, .. } if contract_syntax::inline::settled(cond).is_some());
+    let mut pending = vec![c.view.as_slice()];
+    while let Some(nodes) = pending.pop() {
+        for n in nodes {
+            if settled(n) {
+                return true;
+            }
+            match n {
+                Node::Use { children, span, .. } => pending.push(Node::fill_of(children, *span)),
+                _ => pending.extend(n.child_lists()),
+            }
+        }
+    }
+    false
 }
 
 pub(crate) fn shared_constant(called: &[Component], keep: &BTreeSet<String>) -> bool {

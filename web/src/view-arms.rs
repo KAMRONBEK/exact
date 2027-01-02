@@ -620,8 +620,11 @@ pub(crate) fn repeat_keys_qualified(plan: &Plan, instances: bool, census: &Censu
                 .slots
                 .iter()
                 .enumerate()
-                .any(|(id, s)| s.owner.is_some() && (joined || plan.delayed_slot(id)))
-            // Each copy of repeated children finds the state around them by its key.
+                .any(|(id, s)| {
+                    s.owner.is_some()
+                        && (joined || plan.delayed_slot(id) || plan.keyed_fills_around(s.owner) > 0)
+                })
+            // Repeated children can also read state that belongs to an arm around their call.
             || plan.keyed_fill_arms().any(|arm| plan.slots.iter().any(|s| s.owner == Some(arm)))
     }
 }

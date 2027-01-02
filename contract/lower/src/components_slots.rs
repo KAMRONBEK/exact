@@ -621,7 +621,10 @@ pub(crate) fn places<'n, 's>(
         window: false,
         height: None,
     };
-    let calls = &mut vec![c.name.as_str()];
+    let calls = &mut Calls {
+        around: vec![c.name.as_str()],
+        read: BTreeMap::new(),
+    };
     visit(&c.view, outside, components, style, calls, &mut found);
     found
 }
@@ -638,12 +641,19 @@ pub(crate) fn parent<'n>(places: &BTreeSet<Place<'n>>, call: Option<&'n str>) ->
     }
 }
 
+/// The components around the visited node, and the places found in each body already read, by the
+/// place of its call.
+struct Calls<'n> {
+    around: Vec<&'n str>,
+    read: BTreeMap<(&'n str, Place<'n>), BTreeSet<Place<'n>>>,
+}
+
 fn visit<'n, 's>(
     nodes: &'n [Node],
     place: Place<'n>,
     components: &'n [Component],
     style: &dyn Fn(&str) -> Option<&'s [Attr]>,
-    calls: &mut Vec<&'n str>,
+    calls: &mut Calls<'n>,
     found: &mut BTreeSet<Place<'n>>,
 ) {
     for node in nodes {
@@ -685,13 +695,20 @@ fn visit<'n, 's>(
             Node::Element { .. } => {}
             Node::Use { name, children, .. } if draws(children) => {
                 let callee = components.iter().find(|c| c.name == *name);
-                let Some(callee) = callee.filter(|_| !calls.contains(&name.as_str())) else {
+                let Some(callee) = callee.filter(|_| !calls.around.contains(&name.as_str())) else {
                     continue;
                 };
-                let mut inner = BTreeSet::new();
-                calls.push(name);
-                visit(&callee.view, place, components, style, calls, &mut inner);
-                calls.pop();
+                let inner = match calls.read.get(&(name.as_str(), place)) {
+                    Some(inner) => inner.clone(),
+                    None => {
+                        let mut inner = BTreeSet::new();
+                        calls.around.push(name);
+                        visit(&callee.view, place, components, style, calls, &mut inner);
+                        calls.around.pop();
+                        calls.read.insert((name, place), inner.clone());
+                        inner
+                    }
+                };
                 for place in inner {
                     visit(children, place, components, style, calls, found);
                 }
