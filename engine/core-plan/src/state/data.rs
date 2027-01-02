@@ -540,6 +540,13 @@ impl Staging<'_> {
             }
             for (is_failed, value) in [(false, pending), (true, Failure::option(failure.as_ref()))]
             {
+                // Its open operations decide whether a kept mutation is pending (`project_kept`).
+                #[cfg(all(exact_kept_mutations, not(exact_core_no_std)))]
+                if !is_failed
+                    && (self.plan.kept_mutations.iter()).any(|r| r.mutation.0 as usize == *index)
+                {
+                    continue;
+                }
                 let cell = mutation_cell(self.state.mutation_start, *index, is_failed);
                 self.stage(turn, cell, value)?;
             }

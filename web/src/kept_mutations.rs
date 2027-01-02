@@ -123,7 +123,10 @@ pub(crate) fn wire(plan: &Plan, reached: &[u32], mut runtime: String) -> Checked
         .any(|row| plan.fetch_server(row).is_some());
     let select = |js: &str| crate::routes::select_template(js, "servers", servers);
     let adapter = without_exports(&select(include_str!("kept-adapter.js")))?;
-    let mut bridge = select(include_str!("kept-page.js"));
+    let refreshes = (plan.kept_mutations.iter())
+        .any(|row| plan.mutations[row.mutation.0 as usize].refreshes.len > 0);
+    let mut bridge =
+        crate::routes::select_template(&select(include_str!("kept-page.js")), "refresh", refreshes);
     bridge.patch("/*kept.app*/", &quote(&plan.app_id))?;
     bridge.patch(
         "/*kept.trace*/",

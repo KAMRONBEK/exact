@@ -521,10 +521,12 @@ test('account freeze yields its lease and resume confirms the account',()=>gener
   };
 }),15000);
 
-test('Lost only changes pending and the operation slot, and none forgets it',()=>generated('release-page-lost',{mode:'lost'},async(page)=>{
+test('Lost runs no handler but reads the resources again, and none forgets it',()=>generated('release-page-lost',{mode:'lost'},async(page,state)=>{
   await page.clock.install();await page.getByTestId('buy').click();
   await page.getByTestId('phase').filter({hasText:'checking'}).waitFor();
+  state.stock=6;
   await page.clock.fastForward(1100);await page.getByTestId('phase').filter({hasText:'lost'}).waitFor();
+  await page.getByTestId('stock').filter({hasText:'6'}).waitFor({timeout:5000});
   assert.equal(await page.getByTestId('message').textContent(),'');
   assert.equal(await page.getByTestId('pending').textContent(),'idle');
   assert.equal(await page.getByTestId('answer').textContent(),'');
@@ -742,6 +744,31 @@ for(const fault of ['cut','large'])test('a 2xx '+fault+' body is Lost',()=>visit
   await wait(page,()=>window.adapter.keeper.calls.size===0&&window.operations[0]?.state==='Checking');
   assert.equal(await page.evaluate(()=>window.events.length),0);
 }),15000);
+
+test('an unreadable reply awaiting delivery refreshes stock without a handler',()=>generated('release-page',{mode:'success'},async(page,state)=>{
+  await page.getByTestId('stock').filter({hasText:'7'}).waitFor();
+  await page.evaluate(async()=>{window.decode=(await import('/kept.js')).decode;window.holdAcknowledgement=true;});
+  await page.getByTestId('buy').click();
+  await wait(page,()=>window.pumps>0);
+  await page.evaluate(()=>dispatchEvent(new PageTransitionEvent('pagehide',{persisted:true})));
+  const [saved]=await records(page);
+  assert.equal(saved.seen,false);
+  assert.equal(saved.phase,'Done');
+  // Let the first read finish before the new release takes the lock and delivers the reply.
+  await page.addInitScript(()=>{
+    const request=navigator.locks.request.bind(navigator.locks);
+    navigator.locks.request=(...args)=>new Promise(resolve=>{window.takeLock=()=>resolve(request(...args));});
+  });
+  await page.goto(origin+'/?generated=release-page-type');
+  await page.getByTestId('stock').filter({hasText:'6'}).waitFor();
+  await wait(page,()=>!!window.takeLock);
+  state.stock=5;
+  await page.evaluate(()=>{window.takeLock();});
+  await page.getByTestId('phase').filter({hasText:'lost'}).waitFor();
+  await page.getByTestId('stock').filter({hasText:'5'}).waitFor();
+  assert.equal(await page.getByTestId('message').textContent(),'');
+  assert.equal(state.requests.length,1);
+},transactions),15000);
 
 for(const kind of ['release-page','release-routed'])test(kind+' keeps an unreadable saved answer as lost across an update',()=>generated(kind,{mode:'success'},async(page,state)=>{
   await page.getByTestId('buy').click();await page.getByTestId('answer').filter({hasText:'receipt'}).waitFor();

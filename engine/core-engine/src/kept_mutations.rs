@@ -32,7 +32,8 @@ pub(crate) struct Runtime {
     pub(super) launched: bool,
     mutations: BTreeSet<String>,
     pub wake: Option<i64>,
-    windows: Vec<u64>,
+    // Window order decides who can take over a reply. Each window consumes new sends once.
+    windows: Vec<(u64, BTreeSet<Key>)>,
     window_owners: BTreeMap<u64, BTreeMap<String, String>>,
     carriers: BTreeMap<String, u64>,
     #[cfg(exact_servers)]
@@ -106,6 +107,12 @@ impl Runtime {
     fn operations(&self) -> impl Iterator<Item = (&Record, State)> {
         self.machines.values().flat_map(Machine::operations)
     }
+    fn snapshot(&mut self, window: u64, accepted: &mut BTreeSet<Key>) -> Vec<(Record, State)> {
+        if let Some((_, sends)) = self.windows.iter_mut().find(|(id, _)| *id == window) {
+            accepted.append(sends);
+        }
+        self.operations().map(|(r, s)| (r.clone(), s)).collect()
+    }
     fn has_owner(&self, key: &Key) -> bool {
         self.window_owners
             .values()
@@ -121,7 +128,7 @@ impl Runtime {
                     .is_some_and(|o| o.get(&key.0) == Some(&key.1))
             })
             .or_else(|| {
-                self.windows.iter().copied().find(|w| {
+                self.windows.iter().map(|(id, _)| *id).find(|w| {
                     self.window_owners
                         .get(w)
                         .is_some_and(|o| o.get(&key.0) == Some(&key.1))
@@ -164,10 +171,9 @@ impl Runtime {
         }
     }
     fn set_window(&mut self, window: u64, owners: BTreeMap<String, String>, now: i64) {
-        if !self.windows.contains(&window) {
-            self.windows.push(window);
+        if self.window_owners.insert(window, owners.clone()).is_none() {
+            self.windows.push((window, BTreeSet::new()));
         }
-        self.window_owners.insert(window, owners.clone());
         if self.launched {
             for (name, owner) in owners {
                 self.ensure((name, owner), Vec::new(), now);
@@ -315,7 +321,7 @@ impl Runtime {
         for (old, batch) in events {
             for effect in batch {
                 if matches!(effect, Effect::Cancel(_)) {
-                    if self.windows.contains(&old) {
+                    if self.window_owners.contains_key(&old) {
                         self.events.entry(old).or_default().push(effect);
                     }
                     continue;
@@ -389,7 +395,7 @@ impl Runtime {
         self.last_time = now;
     }
     pub(crate) fn leave(&mut self, window: u64, now: i64) {
-        self.windows.retain(|w| *w != window);
+        self.windows.retain(|(id, _)| *id != window);
         self.window_owners.remove(&window);
         let lost: Vec<_> = self
             .carriers
@@ -622,6 +628,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             });
         }
         let waits;
+        let mut accepted = BTreeSet::new();
         let (events, operations, changed) = {
             let mut guard = app.kept_mutations.0.lock().unwrap();
             let runtime = guard.get_or_insert_with(|| Runtime::without_store(&app));
@@ -674,10 +681,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             }
             self.kept_mutations.seen = Some(runtime.revision);
             let events = runtime.events.remove(&window).unwrap_or_default();
-            let operations = runtime
-                .operations()
-                .map(|(r, s)| (r.clone(), s))
-                .collect::<Vec<_>>();
+            let operations = runtime.snapshot(window, &mut accepted);
             (events, operations, revision)
         };
         let mut acted = false;
@@ -740,8 +744,6 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                         }
                         #[cfg(exact_engine_development)]
                         self.observe_kept_outcome(&id);
-                        let lost = matches!(outcome, Outcome::Lost);
-                        let unreadable = matches!(&outcome, Outcome::Done(text) if self.decode_kept(index, text).is_none());
                         #[cfg(exact_engine_development)]
                         let failure = match &outcome {
                             Outcome::Failed(f) => Some(f.code.clone()),
@@ -757,44 +759,42 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                             )),
                             Outcome::Lost => Err(exact_core_plan::WorkFailure::retired()),
                         };
-                        self.project_kept(&operations);
-                        let result = if lost || unreadable {
-                            None
-                        } else {
-                            let issued = self.session.as_mut().unwrap().prepare_kept_reply(index);
-                            let cap = match issued {
-                                Ok(cap) => cap,
-                                Err(_) => {
-                                    if let Some(runtime) =
-                                        app.kept_mutations.0.lock().unwrap().as_mut()
-                                    {
-                                        runtime
-                                            .events
-                                            .entry(window)
-                                            .or_default()
-                                            .push(Effect::Tell { id, outcome: retry });
-                                    }
-                                    self.kept_mutations.tell_retry =
-                                        Some(self.kept_mutations.sampled_engine + 1000.);
-                                    continue;
+                        #[cfg(exact_engine_development)]
+                        let handled = answer.is_ok() || failure.is_some();
+                        self.project_kept(&operations, &mut accepted);
+                        // A retired answer runs no handler, but the server may have applied the
+                        // write, so its turn asks the resources of `refreshes` again.
+                        let issued = self.session.as_mut().unwrap().prepare_kept_reply(index);
+                        let cap = match issued {
+                            Ok(cap) => cap,
+                            Err(_) => {
+                                if let Some(runtime) = app.kept_mutations.0.lock().unwrap().as_mut()
+                                {
+                                    runtime
+                                        .events
+                                        .entry(window)
+                                        .or_default()
+                                        .push(Effect::Tell { id, outcome: retry });
                                 }
-                            };
-                            let delivered = self
+                                self.kept_mutations.tell_retry =
+                                    Some(self.kept_mutations.sampled_engine + 1000.);
+                                continue;
+                            }
+                        };
+                        let delivered = self
+                            .session
+                            .as_mut()
+                            .unwrap()
+                            .deliver_answer_at(cap, answer, None);
+                        if delivered.is_err() {
+                            let _ = self
                                 .session
                                 .as_mut()
                                 .unwrap()
-                                .deliver_answer_at(cap, answer, None);
-                            if delivered.is_err() {
-                                let _ = self
-                                    .session
-                                    .as_mut()
-                                    .unwrap()
-                                    .kept_transport(None, Some(cap));
-                            }
-                            Some(delivered)
-                        };
-                        match result {
-                            Some(Ok(receipt)) => {
+                                .kept_transport(None, Some(cap));
+                        }
+                        match delivered {
+                            Ok(receipt) => {
                                 let turn = self.recorded();
                                 self.record_root_state(Ok(receipt.writes));
                                 if let Some((action, error)) = receipt.refused {
@@ -802,15 +802,16 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                                     self.log.refused.push((turn, reason));
                                 }
                                 #[cfg(exact_engine_development)]
-                                self.observe_kept_handler(&id, index, &actor, failure);
+                                if handled {
+                                    self.observe_kept_handler(&id, index, &actor, failure);
+                                }
                             }
-                            None => {}
-                            Some(Err(error)) => {
+                            Err(error) => {
                                 self.record_root_state(Err(error));
                             }
                         }
 
-                        self.project_kept(&operations);
+                        self.project_kept(&operations, &mut accepted);
                         if let Some(runtime) = app.kept_mutations.0.lock().unwrap().as_mut() {
                             let queued = self
                                 .session
@@ -891,23 +892,20 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             );
         }
         let (operations, revision, follow_up) = {
-            let guard = app.kept_mutations.0.lock().unwrap();
-            let runtime = guard.as_ref().unwrap();
+            let mut guard = app.kept_mutations.0.lock().unwrap();
+            let runtime = guard.as_mut().unwrap();
             #[cfg(exact_servers)]
             let follow_up = self.kept_mutations.tell_retry.is_none()
                 && runtime.ready_rejection(window).is_some();
             #[cfg(not(exact_servers))]
             let follow_up = false;
             (
-                runtime
-                    .operations()
-                    .map(|(r, s)| (r.clone(), s))
-                    .collect::<Vec<_>>(),
+                runtime.snapshot(window, &mut accepted),
                 runtime.revision,
                 follow_up,
             )
         };
-        self.project_kept(&operations);
+        self.project_kept(&operations, &mut accepted);
         self.kept_mutations.seen = Some(revision);
         self.kept_mutations.busy = false;
         if self.kept_mutations.input_writes.is_none() && (acted || changed != revision) {
@@ -1034,9 +1032,17 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     );
                     runtime.carriers.insert(id.clone(), window);
                     runtime.step(Input::Send { record, queue, now });
-                    if !runtime.operations().any(|(r, _)| r.id == id)
-                        && !runtime.tells.contains_key(&id)
-                    {
+                    let created = runtime.operations().any(|(r, _)| r.id == id);
+                    if created {
+                        for (id, sends) in &mut runtime.windows {
+                            if *id == window
+                                || runtime.window_owners[id].get(&key.0) == Some(&key.1)
+                            {
+                                sends.insert(key.clone());
+                            }
+                        }
+                    }
+                    if !created && !runtime.tells.contains_key(&id) {
                         runtime.carriers.remove(&id);
                     } else {
                         #[cfg(exact_engine_development)]
@@ -1063,8 +1069,9 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             answer.graphql,
         )
     }
-    fn project_kept(&mut self, operations: &[(Record, State)]) {
+    fn project_kept(&mut self, operations: &[(Record, State)], accepted: &mut BTreeSet<Key>) {
         use exact_plan::Value;
+        let mut resets = Vec::new();
         let mut writes = Vec::new();
         let mut flags = Vec::new();
         let mut pending_updates = Vec::new();
@@ -1083,13 +1090,11 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                 .find(|(_, s)| !matches!(s, State::Done | State::Failed | State::Lost))
                 .copied()
                 .or_else(|| records.last().copied());
-            let unreadable = chosen.is_some_and(|(r, state)| {
-                *state == State::Done
-                    && r.answer
-                        .as_ref()
-                        .and_then(|a| self.decode_kept(index, a))
-                        .is_none()
-            });
+            let answer = chosen
+                .filter(|(_, state)| *state == State::Done)
+                .and_then(|(r, _)| r.answer.as_ref())
+                .and_then(|text| self.decode_kept(index, text));
+            let unreadable = matches!(chosen, Some((_, State::Done))) && answer.is_none();
             let value = chosen
                 .filter(|(_, s)| !matches!(s, State::Done | State::Failed) || unreadable)
                 .map_or(Value::NONE, |(r, state)| {
@@ -1116,10 +1121,18 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
                     ))
                 });
             let current = chosen.map(|(r, _)| r.id.clone());
-            if self.kept_mutations.visible.get(&index) != current.as_ref() {
-                if session.slot(mutation.slot) != Some(&Value::NONE) {
-                    writes.push((mutation.slot, Value::NONE));
+            let key = (name.to_owned(), owner);
+            let changed = self.kept_mutations.visible.get(&index) != current.as_ref();
+            let answer = answer.map(Value::some);
+            // A send clears the previous failure. Another window may already have its answer.
+            if accepted.contains(&key) {
+                resets.push((mutation.slot, answer.unwrap_or(Value::NONE)));
+            } else if let Some(value) = answer.or_else(|| changed.then_some(Value::NONE)) {
+                if session.slot(mutation.slot) != Some(&value) {
+                    writes.push((mutation.slot, value));
                 }
+            }
+            if changed {
                 if let Some(id) = current {
                     self.kept_mutations.visible.insert(index, id);
                 } else {
@@ -1132,8 +1145,7 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             let pending = records
                 .iter()
                 .any(|(_, s)| !matches!(s, State::Done | State::Failed | State::Lost));
-            let waits = (self.kept_mutations.intents.iter()).any(|q| q.sends(index, &owner));
-            let key = (name.to_owned(), owner);
+            let waits = (self.kept_mutations.intents.iter()).any(|q| q.sends(index, &key.1));
             #[cfg(exact_servers)]
             let waits = waits
                 || (self.kept_app()).is_some_and(|app| {
@@ -1149,21 +1161,14 @@ impl<const DATA: bool, const EDITS: bool, const ROUTES: bool, const SELECT: u32>
             {
                 flags.push((index, pending));
             }
-            if let Some((r, State::Done)) = chosen {
-                if let Some(value) = r
-                    .answer
-                    .as_ref()
-                    .and_then(|b| self.decode_kept(index, b))
-                    .map(Value::some)
-                {
-                    if session.slot(mutation.slot) != Some(&value) {
-                        writes.push((mutation.slot, value));
-                    }
-                }
-            }
         }
-        let applied = if !writes.is_empty() || !flags.is_empty() {
-            let result = self.session.as_mut().unwrap().project_kept(writes, flags);
+        accepted.clear();
+        let applied = if !writes.is_empty() || !flags.is_empty() || !resets.is_empty() {
+            let result = self
+                .session
+                .as_mut()
+                .unwrap()
+                .project_kept(writes, flags, resets);
             self.kept_mutations.projecting = true;
             let verdict = self.record_root_state(result);
             self.kept_mutations.projecting = false;

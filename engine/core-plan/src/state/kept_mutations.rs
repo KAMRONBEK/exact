@@ -12,7 +12,8 @@ pub enum Intent {
 #[derive(Default)]
 pub(super) struct Local {
     pub intents: Vec<(Intent, String)>,
-    pub projecting: bool,
+    /// Writes from the records skip mutation assignment, which would clear the last failure.
+    pub projected: Option<Vec<(SlotsId, Value)>>,
 }
 
 pub(super) fn collect(
@@ -114,14 +115,15 @@ impl<const DATA: bool, const SELECT: u32> Session<DATA, SELECT> {
         &mut self,
         writes: Vec<(SlotsId, Value)>,
         flags: Vec<(usize, bool)>,
+        resets: Vec<(SlotsId, Value)>,
     ) -> Result<Vec<SlotsId>, ActionError> {
-        self.kept_mutations.projecting = true;
+        self.kept_mutations.projected = Some(writes);
         let result = self.settle_intents(ActionIntents {
-            writes,
+            writes: resets,
             kept_flags: flags,
             ..Default::default()
         });
-        self.kept_mutations.projecting = false;
+        self.kept_mutations.projected = None;
         result
     }
     pub fn kept_transport(
