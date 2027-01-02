@@ -641,6 +641,9 @@ fn an_at_read_derive_uses_its_own_row_frame_after_reorder() {
 
 #[test]
 fn derived_row_estimate_requires_a_positive_exact_literal() {
+    assert!(exact_core_plan::lists::repair_for("list.estimate")
+        .unwrap()
+        .contains("`estimated-item-height` to a literal such as `40`"));
     let source = include_str!("fixtures/row-estimate.contract");
     for (pitch, maximum) in [("40", 3000.), ("40.015625", 3001.25), ("64", 4920.)] {
         let p = compile(&source.replace("pitch = 40", &format!("pitch = {pitch}")));

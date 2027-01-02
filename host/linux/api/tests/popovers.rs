@@ -150,3 +150,14 @@ component App:
     let refused = describe(&source.replace(r#"("card", "#, r#"("cart", "#)).unwrap_err();
     assert!(refused.contains("the `id` of an element"), "{refused}");
 }
+
+#[test]
+fn every_dialog_command_must_be_supported() {
+    let page = with(
+        r#"button "Open" id="here" press=open("card")"#,
+        r#"button "Open" id="here" press=open("card") command=(shown ? "show-modal" : "close")"#,
+    );
+    assert_eq!(check(&page), Ok(Provider::Commands));
+    let bad = page.replace(r#": "close""#, r#": "toggle-popover""#);
+    assert!(check(&bad).unwrap_err().contains("toggle-popover"));
+}

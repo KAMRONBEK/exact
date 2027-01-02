@@ -476,6 +476,9 @@ fn angles<const SELECT: u32>(plan: &Plan, b: &BindingsRow, planar: bool) -> Opti
         if ty.is_some_and(|ty| !value.conforms(plan, ty)) {
             return None;
         }
+        if matches!(value, Value::Option(None)) {
+            return Some(());
+        }
         let rotation = rotation_value(plan, &value)?;
         moves |= if planar {
             planar_degrees(rotation)? % 360. != 0.

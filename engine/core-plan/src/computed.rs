@@ -400,7 +400,7 @@ fn dynamic_style(
     property: P,
     tracked: Option<(u16, bool)>,
 ) -> Option<Binding> {
-    let is_open = guarded_values::<GUARD_CALLS>(p, b, |_| Some(())).is_none();
+    let is_open = crate::code::style_values::<GUARD_CALLS, false>(p, b, |_| Some(())).is_none();
     (is_open && property != P::LINE_HEIGHT && open_style_supported(property)).then(|| {
         Box::new(DynamicStyle {
             binding: *b,

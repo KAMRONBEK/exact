@@ -398,6 +398,9 @@ fn set(
     #[cfg(exact_dials)]
     let value = accent.as_ref().unwrap_or(value);
     if id == K::Rotate {
+        if matches!(value, Value::Option(None)) {
+            return Some(Declaration::Paint(super::paint::PaintOp::clear_rotation()));
+        }
         let (axis, degrees) = super::paint::rotation(value)?;
         if unsets(binding.id, value) {
             return Some(Declaration::Paint(super::paint::PaintOp::clear_rotation()));

@@ -1093,7 +1093,9 @@ fn dynamic_paint<const ROWS: u32>(p: &Plan, b: &BindingsRow) -> bool {
             crate::support::binding(b.kind, b.id),
             Some(Paint(_) | PlaceholderColour)
         ))
-        && crate::code::guarded_values::<ROWS>(p, b, |_| Some(())).is_none()
+        // A field can name a paint that only the runtime reader handles.
+        // Keep that reader when preparing the projected alternatives failed.
+        && crate::code::style_values::<ROWS, false>(p, b, |_| Some(())).is_none()
 }
 
 fn prepare_node<const BOUND: bool, const DYNAMIC: bool, const ROWS: u32>(

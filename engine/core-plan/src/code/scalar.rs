@@ -131,6 +131,10 @@ pub(crate) fn scalar_choice<const SELECT: u32>(
     calls: bool,
     degrees: bool,
 ) -> bool {
+    if !degrees && crate::paint::rotates(b) && super::domain::projection::optional_angle(p, b, arm)
+    {
+        return true;
+    }
     let mode = if degrees {
         Expression::Arithmetic
     } else {
