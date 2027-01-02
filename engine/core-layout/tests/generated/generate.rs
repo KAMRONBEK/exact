@@ -47,8 +47,9 @@ pub fn generate(
         let buttons = of(&|item| item.kind == LayoutKind::Button);
         let removable = of(&|item| !item.holder);
         let pick = |list: &[usize], bits: &mut Bits| list.get(bits.next(list.len())).copied();
-        // Pages and their headers are plain boxes and often hold a button.
-        let kind = |bits: &mut Bits| match if pages { bits.next(4) } else { 4 } {
+        // Pages and their headers are plain boxes and often hold a button. Plain boxes have lines.
+        let plain = pages || draw == Draw::Lines;
+        let kind = |bits: &mut Bits| match if plain { bits.next(4) } else { 4 } {
             0 | 1 => LayoutKind::Container,
             2 => LayoutKind::ButtonBox,
             _ => LayoutKind::ALL[bits.next(LayoutKind::ALL.len())],

@@ -9,12 +9,14 @@
 //! text and absent text, between field and text area and between box and dialog, a
 //! viewport, and a keyed row inserted, moved and deleted. In some sequences a host covers
 //! boxes and sets pages aside too (`pages`), and some start from a long list (`lists`).
+//! Some draw inline flex boxes, over the driver that only a plan with `inline-flex` links.
 //! The layout is read once a turn or after every edit, and done whole or in steps. Half the
 //! sequences, and all that start from a list, measure with the core's own monospace grid,
 //! whose answer depends on the offered width. The others measure with a grid that also moves
 //! a first line. That one is a custom measurer, whose answers the solvers' short paths do not
 //! take; those of the core's grid and of a platform's text they do. `Coverage` counts what
-//! was generated, and its check fails for a kind, an edit or a property never produced.
+//! was generated, and its check fails for a kind, an edit or a property never produced, and when
+//! no inline flex box took part in a line.
 #![allow(dead_code)]
 pub mod lists;
 mod moves;
@@ -30,7 +32,7 @@ use exact_core::{
     style_ir::*,
     CoreFault, CoreSession, CoreVerdict, RefusalCause, SlotId,
 };
-use exact_core_layout::{inspectable_driver, CoreLayoutDriver};
+use exact_core_layout::{inspectable_driver, inspectable_inline_driver, CoreLayoutDriver};
 use std::{
     cell::RefCell,
     collections::{BTreeMap, HashMap},
@@ -60,7 +62,14 @@ pub enum Draw {
     Lists,
     /// Boxes, most of whose edits change nothing but the insets of one.
     Moves,
+    /// Boxes, some of them inline flex, over the driver that a plan with `inline-flex` links.
+    Lines,
 }
+
+const INLINE_FLEX: (StylePropId, StyleValue) = (
+    StylePropId::DISPLAY,
+    StyleValue::Display(Display::InlineFlex),
+);
 
 /// The edits a generated turn makes, by name.
 pub const EDITS: [&str; 22] = [
@@ -110,6 +119,8 @@ pub struct Coverage {
     pub driver: [usize; DRIVER.len()],
     pub properties: BTreeMap<StylePropId, usize>,
     pub measurers: [usize; 2],
+    /// Inline flex boxes in a block, counted after each turn that is kept.
+    pub inline_flex: usize,
     pub unsent_promotions_in_flight: usize,
 }
 
@@ -122,6 +133,7 @@ impl Default for Coverage {
             driver: [0; DRIVER.len()],
             properties: BTreeMap::new(),
             measurers: [0; 2],
+            inline_flex: 0,
             unsent_promotions_in_flight: 0,
         }
     }
@@ -130,6 +142,7 @@ impl Default for Coverage {
 impl Coverage {
     pub fn add(&mut self, other: &Coverage) {
         let sum = |a: &mut [usize], b: &[usize]| a.iter_mut().zip(b).for_each(|(a, b)| *a += b);
+        self.inline_flex += other.inline_flex;
         self.unsent_promotions_in_flight += other.unsent_promotions_in_flight;
         sum(&mut self.kinds, &other.kinds);
         sum(&mut self.roots, &other.roots);
@@ -181,6 +194,9 @@ impl Coverage {
         }
         if self.measurers.contains(&0) {
             out.push("a measurer".into());
+        }
+        if self.inline_flex == 0 {
+            out.push("an inline flex box in a line".into());
         }
         out.sort();
         out.dedup();
@@ -451,6 +467,22 @@ impl GridMeasure for Host {
 /// A session over the full solver set's driver, measured by the core's monospace grid
 /// (`measurer` 0) or by `Host` (1).
 pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) {
+    session_over(inspectable_driver(), seed, measurer)
+}
+
+/// The session that a sequence of `draw` runs in, and the fresh ones it is compared with.
+pub fn session_of(draw: Draw, seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) {
+    if draw == Draw::Lines {
+        return session_over(inspectable_inline_driver::<true, true>(), seed, measurer);
+    }
+    session(seed, measurer)
+}
+
+fn session_over(
+    driver: CoreLayoutDriver,
+    seed: Seed,
+    measurer: usize,
+) -> (CoreSession, Rc<RefCell<Seen>>) {
     let seen = Rc::new(RefCell::new(Seen::default()));
     seen.borrow_mut().coverage.measurers[measurer] += 1;
     let mut s = if measurer == 0 {
@@ -462,7 +494,7 @@ pub fn session(seed: Seed, measurer: usize) -> (CoreSession, Rc<RefCell<Seen>>) 
     use exact_core_layout::templates::{Breadth, Track};
     let columns = [Track::Size(Breadth::Fr(1.)), Track::Size(Breadth::Px(24.))];
     s.set_layout_driver(Some(Box::new(Probe {
-        inner: inspectable_driver().with_tracks(BTreeMap::from([(1, columns.into())])),
+        inner: driver.with_tracks(BTreeMap::from([(1, columns.into())])),
         seed,
         seen: seen.clone(),
         before: None,
@@ -968,13 +1000,22 @@ fn declarations(
         *coverage.properties.entry(property).or_default() += 1;
         style.push((property, value));
     }
+    if table.contains(&INLINE_FLEX) && bits.next(3) == 0 {
+        style.push(INLINE_FLEX);
+    }
     // The compiler lets only a block choose among its children (LLP 1186.009, D4).
-    let display = |d| StyleValue::Display(d);
-    let display_of = style.iter().rfind(|(p, _)| *p == StylePropId::DISPLAY);
-    if display_of.is_some_and(|(_, v)| ![Display::Block, Display::None].map(display).contains(v)) {
+    if ![Display::Block, Display::None].contains(&display_of(&style)) {
         style.retain(|(p, _)| *p != StylePropId::VIEW_THAT_FITS);
     }
     style
+}
+
+fn display_of(style: &[(StylePropId, StyleValue)]) -> Display {
+    let mut displays = style.iter().rev().filter_map(|(_, value)| match value {
+        StyleValue::Display(display) => Some(*display),
+        _ => None,
+    });
+    displays.next().unwrap_or(Display::Block)
 }
 
 /// The kind drawn for a child of `parent`. The compiler lets a table hold another only in its
@@ -985,6 +1026,16 @@ fn within(parent: LayoutKind, kind: LayoutKind) -> LayoutKind {
         return LayoutKind::Container;
     }
     kind
+}
+
+/// Whether a block holds the box as inline flex, so that it takes part in a line.
+fn in_a_line(items: &[Item], item: &Item) -> bool {
+    let block = |parent: &Item| {
+        parent.kind == LayoutKind::Container && display_of(&parent.style) == Display::Block
+    };
+    item.alive
+        && display_of(&item.style) == Display::InlineFlex
+        && item.parent.is_some_and(|parent| block(&items[parent]))
 }
 
 #[path = "generate.rs"]
@@ -1005,9 +1056,9 @@ pub fn sequence(
 ) -> Result<Counts, String> {
     let measurer = match draw {
         Draw::Lists => 0,
-        Draw::Boxes | Draw::Pages | Draw::Moves => (seed_bits as usize >> 3) & 1,
+        Draw::Boxes | Draw::Pages | Draw::Moves | Draw::Lines => (seed_bits as usize >> 3) & 1,
     };
-    let (live, seen) = session(seed, measurer);
+    let (live, seen) = session_of(draw, seed, measurer);
     let how = (turns, prefixes, draw);
     let result = run(seed_bits, live, &seen, measurer, how, coverage);
     coverage.add(&seen.borrow().coverage);
@@ -1022,7 +1073,11 @@ fn run(
     (turns, prefixes, draw): (usize, bool, Draw),
     coverage: &mut Coverage,
 ) -> Result<Counts, String> {
-    let table = admitted::layout_values();
+    let mut table = admitted::layout_values();
+    // A plan without `inline-flex` links a driver that refuses it, and its tables lack it.
+    if draw != Draw::Lines {
+        table.retain(|row| *row != INLINE_FLEX);
+    }
     let mut bits = Bits::new(seed_bits);
     let mut items: Vec<Item> = Vec::new();
     let mut ids: Vec<Option<SlotId>> = Vec::new();
@@ -1103,6 +1158,7 @@ fn run(
         match (&verdict, end) {
             (Ok(()), End::Keep | End::KeepEach) => {
                 items = after.clone();
+                coverage.inline_flex += items.iter().filter(|item| in_a_line(&items, item)).count();
                 since = next;
                 counts[1] += 1;
             }
@@ -1110,7 +1166,7 @@ fn run(
             (Err(kept), End::Keep | End::KeepEach) => {
                 // The solver refused: a fresh session in the state the turn would
                 // leave refuses alike, by the same name.
-                let fresh_verdict = next.fresh(&after, measurer).built;
+                let fresh_verdict = next.fresh(&after, draw, measurer).built;
                 // A reversed scroller is refused when its style is written, so a turn that
                 // only passes through one is refused too. No app's turn does: the engine
                 // writes a box's direction once a turn, and not to a box the turn removes.
@@ -1120,7 +1176,7 @@ fn run(
                         && replay
                             .iter()
                             .skip(1)
-                            .map(|(_, items)| pages::Since::default().fresh(items, measurer))
+                            .map(|(_, items)| pages::Since::default().fresh(items, draw, measurer))
                             .any(|fresh| fresh.built.as_ref().err() == Some(kept))
                 };
                 if fresh_verdict.as_ref().err() != Some(kept) && !passed() {
@@ -1147,7 +1203,7 @@ fn run(
             seen: fresh_seen,
             ids: fresh_ids,
             built,
-        } = since.fresh(&items, measurer);
+        } = since.fresh(&items, draw, measurer);
         if let Err(refused) = built {
             return Err(fail(
                 turn_index,

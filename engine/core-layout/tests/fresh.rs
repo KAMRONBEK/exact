@@ -29,7 +29,7 @@ use generated::{sequence, Coverage, Draw, Seed};
 
 const SEQUENCES: u64 = 96;
 /// Sequences of a day that found a fault or a gap in the law.
-const FOUND: [(u64, Draw); 14] = [
+const FOUND: [(u64, Draw); 15] = [
     (0x5467_672e_922a_2097, Draw::Boxes),
     (0xadbd_2f69_ad2d_1c60, Draw::Boxes),
     (0xee79_83b4_0024_f6c1, Draw::Boxes),
@@ -44,16 +44,17 @@ const FOUND: [(u64, Draw); 14] = [
     (0x860c_86e4_e125_fb18, Draw::Boxes),
     (0x412c_7d09_0ac0_09f1, Draw::Boxes),
     (0xf34b_38c0_6e16_21af, Draw::Pages),
+    (0x4540_21de_755d_453b, Draw::Lines),
 ];
 const TURNS: usize = 48;
 
 /// The first sequences are the fixed ones, and each day has as many of its own: each number
 /// is drawn without the edits of a host's pages and with them, and of every four one also from
-/// a long list and one as boxes that move.
+/// a long list and one as boxes that move. The other two also draw inline flex boxes.
 fn seeds(day: u64) -> impl Iterator<Item = (u64, Draw)> {
     (day * SEQUENCES + 1..=(day + 1) * SEQUENCES).flat_map(|i| {
         let bits = i.wrapping_mul(0x9e37_79b9_7f4a_7c15);
-        let fourth = [Draw::Lists, Draw::Moves].get(i as usize % 4);
+        let fourth = [Draw::Lists, Draw::Moves, Draw::Lines, Draw::Lines].get(i as usize % 4);
         [(bits, Draw::Boxes), (bits, Draw::Pages)]
             .into_iter()
             .chain(fourth.map(|&draw| (bits, draw)))
@@ -133,7 +134,13 @@ fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
             "a refusal a fresh session does not make",
         ),
     ] {
-        for draw in [Draw::Boxes, Draw::Pages, Draw::Lists, Draw::Moves] {
+        for draw in [
+            Draw::Boxes,
+            Draw::Pages,
+            Draw::Lists,
+            Draw::Moves,
+            Draw::Lines,
+        ] {
             let drawn = |s| sequence(s, seed, TURNS, false, draw, &mut Coverage::default());
             let refused = (1..=SEQUENCES)
                 .find_map(|s| drawn(s).err())
@@ -147,7 +154,8 @@ fn everything_published_is_a_fresh_layout_after_every_generated_turn() {
 }
 
 /// The coverage check is seen to fail: a generator that never removes a native button
-/// with its caption, or never draws one property, is named by it.
+/// with its caption, never draws one property, or never puts an inline flex box in a line, is
+/// named by it.
 #[test]
 fn the_coverage_check_names_what_was_never_generated() {
     let mut coverage = Coverage::default();
@@ -171,6 +179,9 @@ fn the_coverage_check_names_what_was_never_generated() {
     assert!(without_property
         .missing()
         .contains(&format!("property {property:?}")));
+    // `Draw::Boxes` draws no inline flex box.
+    let missing = coverage.missing();
+    assert!(missing.contains(&"an inline flex box in a line".to_string()));
     let mut without_kind = coverage;
     without_kind.kinds[2] = 0;
     assert!(without_kind.missing().contains(&"kind Field".to_string()));
@@ -1078,4 +1089,53 @@ fn metadata_gets_no_box_when_the_box_around_it_goes() {
             s.turn(|t| t.remove(dialog)).unwrap();
         }
     }
+}
+
+/// A turn can read the layout while a box is inline flex and then give it another display. Only
+/// the driver that a plan with `inline-flex` links lays out the state between.
+#[test]
+fn a_box_read_while_it_is_inline_flex_is_laid_out_as_a_fresh_one() {
+    use exact_core::layout_seam::{Constraints, LayoutKind::*};
+    use exact_core::style_ir::{Display, FlexDirection, StylePropId as P, StyleValue as V};
+    let inline = || generated::site(&[(P::DISPLAY, V::Display(Display::InlineFlex))]);
+    let column = || {
+        generated::site(&[
+            (P::DISPLAY, V::Display(Display::Flex)),
+            (P::FLEX_DIRECTION, V::FlexDirection(FlexDirection::Column)),
+        ])
+    };
+    let bounds = Constraints::new(320 * 64, 480 * 64);
+    let mounted = |draw, style| {
+        let (mut s, _) = generated::session_of(draw, Seed::None, 0);
+        let boxes = s.turn(|t| {
+            let root = t.layout_node("", None, Container, bounds, Default::default())?;
+            let inner = t.layout_node("", Some(root), Container, bounds, style)?;
+            let text = t.layout_node("Row", Some(inner), Text, bounds, Default::default())?;
+            Ok([root, inner, text])
+        });
+        (s, boxes.unwrap())
+    };
+    let rects = |s: &exact_core::CoreSession, boxes: [exact_core::SlotId; 3]| {
+        boxes.map(|id| s.layout_output(id).unwrap().rect)
+    };
+    let (mut s, boxes) = mounted(Draw::Lines, Default::default());
+    let mut between = 0;
+    s.turn(|t| {
+        t.set_layout_style(boxes[1], inline())?;
+        between = t.layout_rect(boxes[1])?.width;
+        t.set_layout_style(boxes[1], column())
+    })
+    .unwrap();
+    let (fresh, fresh_boxes) = mounted(Draw::Lines, column());
+    assert_eq!(rects(&s, boxes), rects(&fresh, fresh_boxes));
+    let full = s.layout_output(boxes[1]).unwrap().rect.width;
+    assert!(0 < between && between < full, "{between} in {full}");
+
+    let (mut plain, boxes) = mounted(Draw::Boxes, Default::default());
+    let refused = plain.turn(|t| {
+        t.set_layout_style(boxes[1], inline())?;
+        t.layout_rect(boxes[1])?;
+        t.set_layout_style(boxes[1], column())
+    });
+    assert!(refused.is_err(), "the other drivers have no lines");
 }
