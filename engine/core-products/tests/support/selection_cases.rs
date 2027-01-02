@@ -784,6 +784,16 @@ component App:
     ),
     ("caption", "component App:\n  view:\n    view direction=\"rtl\":\n      button:\n        text \"Save\" text-align=\"center\"\n", " direction=\"rtl\"", ""),
     (
+        "block-control",
+        r#"component App:
+  state hidden = false
+  view:
+    input aria-label="Name" display=(hidden ? "none" : "block")
+"#,
+        r#" display=(hidden ? "none" : "block")"#,
+        "",
+    ),
+    (
         "bound-block",
         r#"component App:
   state hidden = false

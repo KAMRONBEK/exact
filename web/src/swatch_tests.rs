@@ -185,11 +185,12 @@ component App:
         )
     };
     build(&app("inks.concat([ink])")).unwrap();
+    build(&app("[ink, other]")).unwrap();
     for items in [
         "inks.concat(names)",
         "inks.concat(others)",
         "(flag ? inks : others)",
-        "[ink, other]",
+        "[ink, names.at(0) ?? other]",
         "inks.map(x => flag ? x : other)",
     ] {
         let error = build(&app(items)).err().expect(items);
@@ -369,4 +370,28 @@ component Press(fg: Ink, press: action()):
     assert!(!html.contains("expected an enum member"));
     let bad = source.replace("\"blue\"\ncomponent", "\"blue\" | \"bad-ink\"\ncomponent");
     assert!(build(&bad).unwrap_err().contains("bad-ink"));
+}
+
+#[test]
+fn a_list_of_fields_checks_every_colour_in_both_enums() {
+    let source = r#"type A = {first: enum<"red", "blue", "purple">}
+type B = {second: enum<"green", "gold", "navy">}
+component App:
+  state a = A(first="red")
+  state b = B(second="green")
+  action switchColours:
+    a = A(first="purple")
+    b = B(second="navy")
+  view:
+    column:
+      button "Change" press=switchColours
+      for x, i in [a.first, b.second] key=i:
+        text "Colour" color=x
+"#;
+    build(source).unwrap();
+    for unused in ["blue", "gold"] {
+        let bad = source.replace(unused, "bad-colour");
+        let error = build(&bad).err().unwrap();
+        assert!(error.contains("bad-colour"), "{error}");
+    }
 }

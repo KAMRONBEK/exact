@@ -23,6 +23,12 @@ fn compile_checked(
 ) -> Result<Until, String> {
     let path = app.join("app.contract");
     let mut source = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    if expression.lines().all(|line| {
+        let line = line.trim_start();
+        line.is_empty() || line.starts_with("//")
+    }) {
+        return Err("no expression after --state".into());
+    }
     // Parse the one expression first, so it cannot introduce declarations.
     let probe =
         format!("component Probe\n  derive observation = {expression}\n  view\n    text \"\"\n");
@@ -33,14 +39,23 @@ fn compile_checked(
     }
     let whole = 0..expression.len();
     let mut parts = vec![whole];
+    let mut contextual = None;
     if let Expr::Binary(
         BinOp::Eq | BinOp::Ne | BinOp::Lt | BinOp::Le | BinOp::Gt | BinOp::Ge,
-        _,
-        _,
+        left,
+        right,
         _,
     ) = &root.derives[0].expr
     {
         parts.extend(operands(expression)?);
+        let empty = |e: &Expr| {
+            matches!(e, Expr::None(_)) || matches!(e, Expr::List(items, _) if items.is_empty())
+        };
+        contextual = match (empty(left), empty(right)) {
+            (true, false) => Some(1),
+            (false, true) => Some(2),
+            _ => None,
+        };
     }
     let parsed = contract_syntax::parse(&source).map_err(|e| {
         let error = CompileError {
@@ -62,19 +77,22 @@ fn compile_checked(
         .ok_or("indent the root component's body in app.contract")?;
     let [offset, _] = crate::authored::Shift::range(&source, body[0].span);
     let indent = " ".repeat(body[1].span.col as usize - 1);
-    let mut names = vec![];
+    let mut prefix = "sessionWaitObservation".to_owned();
+    while source.contains(&prefix) || expression.contains(&prefix) {
+        prefix.push('X');
+    }
+    let names: Vec<_> = (0..parts.len()).map(|i| format!("{prefix}{i}")).collect();
     let mut declarations = String::new();
     let mut inserted = vec![];
     let mut line = source[..offset as usize].matches('\n').count() as u32 + 1;
     for (i, part) in parts.into_iter().enumerate() {
-        let name = format!("sessionWaitObservation{i}");
-        if source.contains(&name) {
-            return Err(format!("reserved observation name `{name}`; rename it"));
+        let mut head = format!("{indent}derive {} = ", names[i]);
+        if contextual == Some(i) {
+            // The untaken arm supplies the other operand's type without reading it again.
+            head += &format!("false ? {} : ", names[3 - i]);
         }
-        let head = format!("{indent}derive {name} = ");
         let text = &expression[part.clone()];
         declarations += &format!("{head}{text}\n");
-        names.push(name);
         let lines = text.matches('\n').count() as u32 + 1;
         inserted.push(Inserted {
             bytes: part,
@@ -94,6 +112,18 @@ fn compile_checked(
         if let Some(part) = part {
             error.span = part.in_expression(expression, error.span);
             error.file = Some(Path::new(ARGUMENT).into());
+            for (name, role) in
+                names
+                    .iter()
+                    .zip(["", "the left operand of ", "the right operand of "])
+            {
+                if error.message.contains(name) {
+                    error.message = error
+                        .message
+                        .replace(&format!("`{name}`"), &format!("{role}`{expression}`"))
+                        .replace(name, expression);
+                }
+            }
             return error.to_string();
         }
         // The app's own error: compile the app as written for the lines it gives.

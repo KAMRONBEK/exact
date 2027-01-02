@@ -840,12 +840,12 @@ pub(super) fn style_entries<const EMIT: bool>(
         if id == StyleId::Display {
             let block = forms.iter().any(|(v, _)| v.as_str() == Some("block"));
             bound_block |= block;
-            // The flow check covers a panel's guard. A text's needs the scope reader.
-            let text = |n: exact_plan::NodesRow| {
-                n.node_type == exact_kernel_style::NodeType::Text as u8
+            // Only a block panel checks its guard in the flow check.
+            let needs_scope = |n: exact_plan::NodesRow| {
+                n.node_type != exact_kernel_style::NodeType::View as u8
                     && n.bindings.iter().any(|id| id == binding)
             };
-            if !block || p.nodes.iter().any(text) {
+            if !block || p.nodes.iter().any(needs_scope) {
                 bound_display = true;
                 reader(index, R::DisplayScope)?;
                 if components {

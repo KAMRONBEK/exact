@@ -108,6 +108,36 @@ impl Entry {
         })
     }
 
+    /// Recover the joined enum of a list literal only when every item has a closed domain.
+    pub(super) fn list_type(plan: &Plan, items: &[Self]) -> Option<StyleType> {
+        let common = Self::common_type(items);
+        if common != Some(StyleType::Text)
+            || !matches!(items.first()?.style_type, Some(StyleType::Enum(_)))
+        {
+            return common;
+        }
+        let mut members = std::collections::BTreeSet::new();
+        for item in items {
+            let Some(StyleType::Enum(ty)) = item.style_type else {
+                return common;
+            };
+            members.extend(plan.type_(ty).fields.iter().map(|id| plan.field(id).name));
+        }
+        plan.types
+            .iter()
+            .enumerate()
+            .find_map(|(i, ty)| {
+                (ty.kind == TypeKind::String
+                    && ty.fields.len as usize == members.len()
+                    && ty
+                        .fields
+                        .iter()
+                        .all(|id| members.contains(&plan.field(id).name)))
+                .then_some(StyleType::Enum(TypesId(i as u32)))
+            })
+            .or(common)
+    }
+
     // Compare repeated conditions on the path to a possibly empty list.
     pub(super) fn arm(&self, taken: bool) -> (&str, bool) {
         match &self.negates {

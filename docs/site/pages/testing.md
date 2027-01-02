@@ -1684,6 +1684,8 @@ exact requests ios
 exact wait ios --state 'count == 2' --within 5000
 ```
 
+To wait until an optional selection clears, use `exact wait --state 'pick == none' --within 5000` with `state pick: number? = none`. For a list declared as `state rows: number[] = []`, use `exact wait --state 'rows == []' --within 5000`. Add `ios` after `wait` to read the open app on the device.
+
 `exact style ios` and `exact lookup ios` read it too. Each command answers from the screen as it is now, and again after a save. `exact requests ios` lists the HTTP requests still waiting for an answer. It leaves out calls to `app.ts`.
 
 To let a command or an agent act in the app, press `a` in the `exact dev` terminal. The terminal prints that agent input is on. Then these commands work, with your account and your data:

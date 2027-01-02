@@ -1393,3 +1393,21 @@ fn optional_display_selects_only_the_option_match() {
 
 #[path = "support/apple_forms.rs"]
 mod apple_forms;
+
+#[test]
+fn block_control_needs_its_linked_guard() {
+    const WITH: Links = include!(concat!(env!("OUT_DIR"), "/block-control.with.rs"));
+    const WITHOUT: Links = include!(concat!(env!("OUT_DIR"), "/block-control.without.rs"));
+    assert!(WITHOUT.styles.and_then(|s| s.display_scope).is_none());
+    let plan = Plan::decode(include_bytes!(concat!(
+        env!("OUT_DIR"),
+        "/block-control.plan"
+    )))
+    .unwrap();
+    let missing = WITH
+        .in_column(StyleColumn::Web)
+        .admit_linked::<{ WITH.data.is_some() }, { WITH.selection() }>(&plan)
+        .unwrap()
+        .missing;
+    assert!(missing.is_empty(), "{missing:?}");
+}

@@ -32,8 +32,6 @@ fn a_refusal_names_the_place_that_is_wrong() {
         ("n == zz", "--state:1:6 [type-unknown-name]"),
         ("  ((\"\u{e9}\" == zz))", "--state:1:12 [type-unknown-name]"),
         ("(n == 1\n  && zz)", "--state:2:6 [type-unknown-name]"),
-        // Only the right operand, compiled alone, is refused here.
-        ("(pick == none)", "--state:1:10 [type-cannot-infer]"),
         ("n ==", "--state:1:5 [syntax-expected-expression]"),
         ("(n == 1", "--state:1:8 [syntax-expected]"),
         ("n = 1", "--state:1:3 [syntax-expected-newline]"),
@@ -41,7 +39,8 @@ fn a_refusal_names_the_place_that_is_wrong() {
             "(n == 1\n  && )",
             "--state:2:6 [syntax-expected-expression]",
         ),
-        ("", "give one Contract expression"),
+        ("", "no expression"),
+        ("// comment", "no expression"),
         (
             "n == 1\n  view:\n    text \"b\"",
             "--state:2:3 [syntax-duplicate-declaration]",
@@ -53,6 +52,21 @@ fn a_refusal_names_the_place_that_is_wrong() {
     ] {
         let refused = refusal(APP, expression);
         assert!(refused.starts_with(place), "{expression:?}: {refused}");
+    }
+    for expression in ["none", "[]"] {
+        let message = refusal(APP, expression);
+        assert!(
+            message.contains(expression) && !message.contains("sessionWaitObservation"),
+            "{message}"
+        );
+    }
+    for expression in ["none == none", "[] == []"] {
+        let message = refusal(APP, expression);
+        assert!(
+            message.contains(&format!("left operand of `{expression}`"))
+                && !message.contains("sessionWaitObservation"),
+            "{message}"
+        );
     }
     for (wrong, place) in [
         (APP.replace("${n}", "${zz}"), "5:13 [type-unknown-name]"),
@@ -125,4 +139,21 @@ fn seeded_nameless_miss_is_refused() {
     assert_eq!(acceptance(false), Ok(()));
     assert_eq!(acceptance(true), Err("nameless miss"));
     eprintln!("seed miss names nothing: refused");
+}
+
+#[test]
+fn empty_operands_keep_the_comparison_type() {
+    let app = tempfile::tempdir().unwrap();
+    std::fs::write(app.path().join("app.contract"),
+        "component App:\n  state pick: number? = none\n  state rows: number[] = []\n  view:\n    text \"Test\"\n").unwrap();
+    for (expression, value) in [
+        ("pick == none", "null"),
+        ("none == pick", "null"),
+        ("rows == []", "[]"),
+        ("[] == rows", "[]"),
+    ] {
+        let until = compile(Default::default(), app.path(), expression).unwrap();
+        let actual = values(&until, Ok(vec![value.into()])).unwrap();
+        assert_eq!(actual, ["true", value, value], "{expression}");
+    }
 }
