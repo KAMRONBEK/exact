@@ -1,3 +1,3 @@
 module:
   requires device.photos-add
-  present saveImage(path: string) -> string
+  async saveImage(path: string) -> string

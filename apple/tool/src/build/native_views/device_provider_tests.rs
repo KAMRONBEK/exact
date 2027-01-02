@@ -1017,6 +1017,38 @@ component App:
             }
         }
     }
+    fs::write(
+        app.join("app.ts"),
+        r#"import { fetch } from "exact:http";
+import { saveImage } from "local/gallery";
+
+export const grants = `net.fetch https://media.example.com
+fs.write app:/data/photos`;
+
+export async function downloadAndSave(): Promise<string> {
+  const reply = await fetch("https://media.example.com/edit.png", {
+    exactBodyTo: "app:/data/photos/edit.png"
+  });
+  if (!reply.exactBodyTo) return "failed";
+  return await saveImage({ path: reply.exactBodyTo.path });
+}
+"#,
+    )
+    .unwrap();
+    fs::write(
+        &entry,
+        r#"component App:
+  mutation result as shape string
+  action keep:
+    send result = downloadAndSave()
+  view:
+    button "Save" press=keep
+"#,
+    )
+    .unwrap();
+    for host in ["ios", "android"] {
+        contract::compile_path_ported_for_target(&entry, host).unwrap();
+    }
 }
 
 #[path = "window_scene_tests.rs"]
