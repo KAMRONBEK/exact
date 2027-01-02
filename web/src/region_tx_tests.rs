@@ -1213,3 +1213,42 @@ fn standalone_date_helpers_carry_only_the_names_they_read() {
         assert!(!script.contains("Sonntag") && !script.contains("Sunday"));
     }
 }
+
+#[test]
+fn split_routes_share_only_the_mutations_they_emit() {
+    let source = two_pages(
+        "",
+        r#"type Reply = { tags: string[2], active: bool, title: string, count: number }
+source save() -> Reply:
+  url "https://shop.example/save"
+  method "POST"
+"#,
+        r#"  mutation first as shape Reply
+  mutation second as shape Reply
+  action sendFirst:
+    send first = save()
+  action sendSecond:
+    send second = save()
+"#,
+        r#"        button "Save first" press=sendFirst
+        button "Save second" press=sendSecond
+"#,
+    );
+    let manifest =
+        r#"{"app":{"id":"test.shop","name":"Shop"},"grants":["net.fetch https://shop.example"]}"#;
+    let (dir, built) = crate::tests::build_app(manifest, &source, false);
+    assert_eq!(built.exit_code, 0, "{:?}", built.findings);
+    let regions = &built.result["regions"];
+    let read = |file: &str| {
+        std::fs::read_to_string(dir.path().join("out").join(file.trim_start_matches('/'))).unwrap()
+    };
+    let boot = |file: &str| read(regions["entries"][file]["boot"].as_str().unwrap_or(file));
+    let home = boot("index.html");
+    let second = boot("second/index.html");
+    let template = read(regions["templates"]["second"].as_str().unwrap());
+    assert!(template.contains("regionRegisterMutations("));
+    assert!(!template.contains("$read"));
+    assert!(home.contains("function $max("));
+    assert!(!home.contains("const $read"));
+    assert!(second.contains("const $read"));
+}

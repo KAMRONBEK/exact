@@ -48,7 +48,10 @@ pub(crate) fn limit(plan: &Plan, ty: TypesId, value: &str, path: Option<&str>) -
     };
     plan.facts.list_maximum.set(true);
     match path {
-        Some(path) => format!("$max({value},{maximum},{})", crate::resource::quote(path)),
+        Some(path) => format!(
+            "$max({value},{maximum},{})",
+            crate::resource::sources::limit_path(path)
+        ),
         None => format!("$max({value},{maximum})"),
     }
 }

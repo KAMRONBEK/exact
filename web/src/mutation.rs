@@ -478,7 +478,7 @@ pub(crate) fn script(
     js.push(';');
     let preparation_failures = preparation_failures(plan);
     if crate::resource::sources::extended(plan) {
-        let mut helpers = crate::resource::sources::helpers(plan);
+        let mut helpers = crate::resource::sources::common_helpers(plan);
         if preparation_failures {
             helpers.patch(
                 "would have a line break');",

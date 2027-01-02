@@ -28,7 +28,7 @@ fn a_marked_list_leaves_out_the_items_that_do_not_match() {
         let keyed = keyed_row(&plan, row).unwrap();
         let app = crate::app_data::esm::resource_row(&plan, row).unwrap();
         let object = decode_app(&plan, row.ty, name, Some("1"), marks).unwrap();
-        let page = decode_reply(&plan, row.ty, "v", Some(name), true, None, marks).unwrap();
+        let page = decode_reply(&plan, row.ty, "v", Some(name), true, None, marks, false).unwrap();
         decoders.push_str(&format!(
             "{name}:[v=>{first},{http}.decode,{keyed}.decode,{app}.decode,v=>{object},
             (v,charge=()=>{{}},text=v=>v)=>{page}],"
@@ -74,7 +74,17 @@ fn an_exception_inside_an_item_fails_the_answer() {
         .unwrap();
     let marks = Marks::of(&plan, "posts");
     let decode = decode_app(&plan, row.ty, "posts", Some("1"), marks).unwrap();
-    let page = decode_reply(&plan, row.ty, "v", Some("posts"), true, Some("1"), marks).unwrap();
+    let page = decode_reply(
+        &plan,
+        row.ty,
+        "v",
+        Some("posts"),
+        true,
+        Some("1"),
+        marks,
+        false,
+    )
+    .unwrap();
     let maximum =
         crate::list_maximum::runtime(&plan, false, crate::list_maximum::Carrier::Transaction);
     let page_list = page_list(&plan);

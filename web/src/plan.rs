@@ -280,6 +280,8 @@ pub(crate) struct Facts {
     pub(crate) expr_helpers: Cell<crate::expr::Helpers>,
     pub(crate) expr_finite: Cell<bool>,
     pub(crate) list_maximum: Cell<bool>,
+    /// The records that one reader of the script reads for every answer, and the checks they require.
+    pub(crate) shared_readers: RefCell<BTreeMap<u32, crate::resource::sources::Reader>>,
     pub(crate) scalar_decoder: Cell<bool>,
     pub(crate) array_decoder: Cell<bool>,
     pub(crate) flat_view: Cell<bool>,

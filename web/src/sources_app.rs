@@ -12,7 +12,7 @@ pub(crate) fn decode_app(
     app: Option<&str>,
     marks: Marks<'_>,
 ) -> Checked<String> {
-    decode_reply(plan, ty, "v", Some(path), false, app, marks)
+    decode_reply(plan, ty, "v", Some(path), false, app, marks, true)
 }
 
 /// `$fields` reads the records of app.ts as a native app does, in the order of their type. Only a

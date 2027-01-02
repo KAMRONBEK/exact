@@ -190,7 +190,7 @@ impl Server {
             scoped_dialog, unscoped_dialog, action_clock, focus_paths, wall_fields,
             option_lines, formats, adoption, viewport_bake, derive_cache, styles,
             snapshot_index, shapes, live_rows, shares_list_budget, expr_helpers, expr_finite,
-            list_maximum, scalar_decoder, array_decoder, flat_view, open_row_edits, index_reads,
+            list_maximum, shared_readers, scalar_decoder, array_decoder, flat_view, open_row_edits, index_reads,
             parent_keys, kept_site, outer_item_reads, route_inputs, view_each, multiple_lists,
             inline_arms, each_prefix, indexed_lists, viewport_lists, compared_rows,
             display_rows, filtered_rows, range_selection, mapped_range, fixed_buttons,
