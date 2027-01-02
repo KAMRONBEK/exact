@@ -3,8 +3,8 @@
 //! for a screen reader.
 
 use super::cell::{own_layout, text_lines, texts};
-use super::value::{box_rows, cut, written};
-use super::{attr, count, hidden, n, s, ClassRows, SECONDARY};
+use super::value::{box_rows, cut, leave_room, takes_rest, written};
+use super::{count, hidden, n, s, ClassRows, SECONDARY};
 use contract_syntax::{Attr, Expr, Node, Span};
 
 /// Marks the box around a laid out pair.
@@ -127,8 +127,12 @@ pub(super) fn laid_out(row: &Node, class: ClassRows<'_>) -> Option<Node> {
     box_attrs.splice(0..0, sheet);
     let value = parts[1].child_lists().flatten();
     let keeps = cut(&value.flat_map(|c| written(c, class)).collect::<Vec<_>>());
+    let yields = takes_rest(&parts[1], class) && !takes_rest(&parts[0], class);
+    if yields {
+        leave_room(&mut parts[1], class, *box_span);
+    }
     for (part, title) in parts.iter_mut().zip([true, false]) {
-        column(part, title, keeps, native);
+        column(part, title, yields, keeps, native);
     }
     if native && !linked {
         if whole {
@@ -152,9 +156,10 @@ fn described(tag: &mut String, attrs: &mut Vec<Attr>, native: bool, span: Span) 
     }
 }
 
-/// The `dt` or the `dd`. The title grows to push the value to the far edge. Beside a value that
-/// its author cuts to a line it does not shrink, since a fraction of a point breaks a word.
-fn column(part: &mut Node, title: bool, keeps: bool, native: bool) {
+/// The `dt` or the `dd`. The title grows to push the value to the far edge, unless it `yields` the
+/// line to a value that grows. Beside a value that its author cuts to a line it does not shrink,
+/// since a fraction of a point breaks a word.
+fn column(part: &mut Node, title: bool, yields: bool, keeps: bool, native: bool) {
     let Node::Element {
         tag, attrs, span, ..
     } = part
@@ -164,7 +169,7 @@ fn column(part: &mut Node, title: bool, keeps: bool, native: bool) {
     let span = *span;
     let mut sheet = vec![n("min-width", 0.0, span)];
     if title {
-        sheet.push(attr("flex-grow", Expr::Number(1.0, span), span));
+        sheet.push(n("flex-grow", if yields { 0.0 } else { 1.0 }, span));
         if keeps {
             sheet.push(n("flex-shrink", 0.0, span));
             sheet.push(s("max-width", "100%", span));
